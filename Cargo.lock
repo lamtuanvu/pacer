@@ -1858,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "pacer-plugin-agent-session-protocol",
  "pacer-plugin-assistant-protocol",
@@ -1868,6 +1868,7 @@ dependencies = [
  "pacer-plugin-install-protocol",
  "pacer-plugin-protocol",
  "pacer-plugin-workflow-protocol",
+ "ryu-js",
  "serde",
  "serde_json",
  "tokio",
