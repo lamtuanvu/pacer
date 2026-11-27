@@ -48,6 +48,11 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - Needs you and Dispatch show review-gate actions as secondary buttons, the terminal's detail pane agrees with its list about a step under review, and a review gate can no longer be dismissed or snoozed (dismissing it dismissed the task under review).
 - A task that a workflow review is waiting on cannot be dismissed, archived or cleaned (also on a remote host) and keeps its worktree, and "Send back to resolve" reports success only when the task actually resumed; a task already dismissed or without its worktree says so and keeps the conflict.
 - A generated run whose code cannot be added to the run branch is shown in Needs you with the reason.
+- Stopping a whole run keeps the parent's choose or generate step `stopped` too, with no `step_failed` wake-up left on the stopped tree; stopping one chosen or generated child alone fails that parent step and wakes the orchestrator, so it can choose again or stop.
+- A merged pull request counts as published only when its head equals the approved tip and, when the local run branch still exists, the current local branch tip; later accepted work that was not pushed is refused as before, with and without the draft opt-in.
+- A retried choose step: only the child that currently owns the step can owe a publication, so once the replacement records its own publication the root can finish instead of failing on a superseded attempt's owed approval.
+- A publication is recorded only with a tip confirmed from GitHub or the remote (an open pull request's head, or the remote branch), never `unknown`; an approved tip is recorded only once the pull request really has it.
+- A closed pull request is recovered by a new open pull request of the same branch that carries the approved tip, which then counts as the run's published pull request.
 
 ## [0.18.8] - 2026-11-26
 

@@ -2084,6 +2084,116 @@ test("a merged pull request whose head is the approved tip counts as published e
   expect(unpublishedApproval(s.w.ctx, s.run.id)).toBeNull();
 });
 
+for (const how of ["approval", "draft_opt_in"] as const) {
+  test(`a merged pull request at the old tip does not count while the run branch has later work (${how})`, async () => {
+    const s = await shipped(how);
+    // The pull request was merged at the tip that was published; the run branch
+    // now has later accepted work that was not pushed. Nothing is owed.
+    const mergedTip = s.w.git(s.w.remote, "rev-parse", s.branch).toLowerCase();
+    s.moreWork("later.txt");
+    s.w.pr({ state: "MERGED", isDraft: how === "draft_opt_in", headRefOid: mergedTip });
+    const refused = { code: "not_allowed", message: expect.stringMatching(/merged: the later work was not pushed/) };
+    if (how === "approval") {
+      await expect(s.publish(false)).rejects.toMatchObject(refused);
+      await expect(s.publish(true)).rejects.toMatchObject(refused);
+    } else {
+      await expect(s.publish(true)).rejects.toMatchObject(refused);
+    }
+    s.untouched();
+  });
+}
+
+test("an approved tip is recorded as published only once the pull request has it", async () => {
+  const s = await shipped("approval");
+  const firstTip = s.w.git(s.w.remote, "rev-parse", s.branch).toLowerCase();
+  s.moreWork("b.txt");
+  const bTip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${bTip}`,
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  // The person moves the run branch back to the already-published tip, and the
+  // open pull request still has that older tip: the approved tip must not be
+  // recorded as published.
+  s.w.git(s.w.repo, "update-ref", `refs/heads/${s.branch}`, firstTip);
+  s.w.pr({ state: "OPEN", isDraft: false, headRefOid: firstTip });
+  await expect(s.publish(false)).rejects.toMatchObject({
+    code: "not_allowed",
+    message: expect.stringMatching(/different run branch tip/),
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  expect(listDecisions(s.w.ctx, s.run.id).filter(d => d.kind === "published" && d.reason.includes(`tip=${bTip}`))).toEqual([]);
+});
+
+test("a publication is recorded with the confirmed tip, never unknown", async () => {
+  const s = await shipped("approval");
+  s.moreWork("later.txt");
+  const tip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  // A legacy approval without a tip, answered by pushing the branch by hand.
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: "approves: publish",
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  await s.publish(false);
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).toBeNull();
+  const last = listDecisions(s.w.ctx, s.run.id).filter(d => d.kind === "published").at(-1)!;
+  expect(last.reason).toContain(`tip=${tip}`);
+  expect(last.reason).not.toContain("tip=unknown");
+});
+
+test("a closed pull request is recovered by a new open one that carries the approved tip", async () => {
+  const s = await shipped("approval");
+  s.moreWork("later.txt");
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  const tip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${tip}`,
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  s.w.pr({ state: "CLOSED", isDraft: false, headRefOid: tip });
+  writeFileSync(s.w.prList, JSON.stringify([
+    { url: "https://github.com/acme/widget/pull/12", state: "OPEN", isDraft: false, headRefOid: tip },
+  ]));
+  await s.publish(false);
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).toBeNull();
+  expect(getRun(s.w.ctx, s.run.id)!.prUrl).toBe("https://github.com/acme/widget/pull/12");
+});
+
+test("a retried choose step's replacement, once it publishes, lets the root finish", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  // First chosen child is approved for publishing then fails with the debt.
+  const a = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "a" }, undefined, w.deps);
+  await w.execute(w.step(a.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(a.id, "impl").taskId!);
+  const pubA = await publishing(w, a.id, "gate", "ship");
+  await pubA.approve();
+  await pubA.report({ published: false });
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  await failRun(w.ctx, a.id, "publishing loop exhausted", undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  // Retrying the root's choose step offers a fresh child.
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("waiting");
+  // The replacement child approves, publishes and ends done; the root may finish.
+  const b = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  await w.execute(w.step(b.id, "impl").taskId!, { file: "b.txt" });
+  await w.accept(w.step(b.id, "impl").taskId!);
+  const pubB = await publishing(w, b.id, "gate", "ship");
+  await pubB.approve();
+  await pubB.publish();
+  await pubB.report({ published: true });
+  // The superseded child's unpaid approval is discharged: only the current child
+  // owns the choose step.
+  expect(getRun(w.ctx, root.id)!.status).toBe("done");
+});
+
 test("reopening the publish hold is refused when the run is no longer live", async () => {
   const s = await atGate();
   await s.approve();

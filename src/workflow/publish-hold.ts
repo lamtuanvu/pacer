@@ -17,6 +17,7 @@ import {
   type QuestionRow,
   type RunRow,
 } from "./store";
+import { chooseStepChildRunId } from "./wakeups";
 
 /** Marks the step rows the backstop opened, for the attention item (mirrored in Rust). */
 export const PUBLISH_HOLD_TRIGGER = "publish-hold:";
@@ -44,17 +45,36 @@ export function unpublishedApproval(ctx: Ctx, runId: string): DecisionRow | null
   return published ? null : approval;
 }
 
-/** Direct choose_workflow children, oldest first (generated children are excluded). */
+/** Direct choose_workflow children that currently own their step, oldest first.
+ *  Generated children are excluded. A retry of a choose step supersedes the
+ *  earlier attempt's child, so only the child stamped on the current (highest
+ *  attempt) step row counts as owing: a replacement child's publication
+ *  discharges the superseded attempt's owed approval. */
 function chooseChildren(ctx: Ctx, parentId: string): RunRow[] {
   const parent = getRun(ctx, parentId);
   if (!parent) return [];
   const def = getDefinition(ctx, `${parent.workflow}@${parent.version}`) ?? getDefinition(ctx, parent.workflow);
+  if (!def) return [];
+  const owned = new Set<string>();
+  for (const stepId of Object.keys(def.steps)) {
+    if (def.steps[stepId]?.type !== "choose_workflow") continue;
+    // The current child is the one stamped by the latest attempt that chose one.
+    let bestAttempt = -1;
+    let current: string | undefined;
+    for (const s of stepsOfRun(ctx, parentId)) {
+      if (s.stepId !== stepId || s.attempt <= bestAttempt) continue;
+      const id = chooseStepChildRunId(s.result);
+      if (id) { bestAttempt = s.attempt; current = id; }
+    }
+    if (current) owned.add(current);
+  }
   return workflowDatabase(ctx).query<{ id: string }, [string]>(
     "SELECT id FROM workflow_runs WHERE parent_run_id = ? ORDER BY created_at, id",
   ).all(parentId)
     .map(({ id }) => getRun(ctx, id))
     .filter((child): child is RunRow => !!child && !!child.parentStep
-      && def?.steps[child.parentStep]?.type === "choose_workflow");
+      && def.steps[child.parentStep]?.type === "choose_workflow"
+      && owned.has(child.id));
 }
 
 /** An owed publish approval on this run or a non-generated chosen descendant.

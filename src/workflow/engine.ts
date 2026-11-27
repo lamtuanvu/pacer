@@ -426,6 +426,10 @@ async function finishRun(ctx: Ctx, runId: string, def: WorkflowDef, o: EngineOpt
 /** Runs whose failRun cascade is in progress — settleParentChooseStep skips wakes. */
 const failingRuns = new Set<string>();
 
+/** Runs whose stopRun cascade is in progress — settleParentChooseStep keeps the
+ *  parent's choose/generate step stopped instead of failing-and-waking it. */
+const stoppingRuns = new Set<string>();
+
 /** Stops a step row's task, unless it finished and only waits for a verdict:
  *  that task stays as it is, still reviewable. A resumed one is stopped. */
 function stopStepTask(ctx: Ctx, row: StepRow, deps: EngineDeps): void {
@@ -1600,6 +1604,20 @@ export async function settleParentChooseStep(
     // The step's result is the child's: edges read `result.status`.
     status: child.status,
   };
+  if (child.status === "stopped" && stoppingRuns.has(parent.id)) {
+    // Stopping a whole run stops its children first, so their settlement lands
+    // while the parent is mid-stop: keep the choose/generate step stopped and
+    // wake nothing on the stopped tree. A child stopped on its own (parent still
+    // live) falls through and fails the step so Needs you / skip / stop stay
+    // reachable.
+    updateStep(ctx, keyOf(row), {
+      status: "stopped",
+      error: child.reason ?? "stopped",
+      endedAt: ctx.now,
+      result,
+    });
+    return;
+  }
   if (child.status !== "done") {
     // Stopped chosen children used to leave the choose step stopped with no wake,
     // stranding the parent. Treat stop like any other non-done outcome: fail the
@@ -2770,21 +2788,26 @@ export async function stopRun(ctx: Ctx, runId: string, expectRev: number, deps: 
   if (!run) throw new CoreError("not_found", `unknown run ${runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${runId} is ${run.status}`);
   if (run.rev !== expectRev) throw new CoreError("conflict", `conflict: run ${runId} changed since rev ${expectRev}`);
-  // Stop choose/generate children first so their settlement does not race the parent.
-  const children = workflowDatabase(ctx).query<{ id: string; rev: number }, [string]>(
-    "SELECT id, rev FROM workflow_runs WHERE parent_run_id = ? AND status IN ('running', 'waiting')",
-  ).all(runId);
-  for (const child of children) {
-    try { await stopRun(ctx, child.id, child.rev, deps); } catch { /* */ }
+  stoppingRuns.add(runId);
+  try {
+    // Stop choose/generate children first so their settlement does not race the parent.
+    const children = workflowDatabase(ctx).query<{ id: string; rev: number }, [string]>(
+      "SELECT id, rev FROM workflow_runs WHERE parent_run_id = ? AND status IN ('running', 'waiting')",
+    ).all(runId);
+    for (const child of children) {
+      try { await stopRun(ctx, child.id, child.rev, deps); } catch { /* */ }
+    }
+    for (const row of stepsOfRun(ctx, runId)) {
+      if (row.status !== "running" && row.status !== "waiting") continue;
+      stopStepTask(ctx, row, deps);
+      try { updateStep(ctx, keyOf(row), { status: "stopped", endedAt: ctx.now }); } catch { /* the row may have settled meanwhile */ }
+    }
+    pruneAbandonedConflicts(ctx, runId);
+    const stopped = await patchRun(ctx, runId, { status: "stopped" }, { deps, spawn: undefined });
+    settleRootWorkNode(ctx, stopped, "stopped");
+    const report = await branchReportFor(ctx, stopped);
+    return report.ahead === undefined ? { ...stopped, ...report } : { ...stopped, ahead: report.ahead };
+  } finally {
+    stoppingRuns.delete(runId);
   }
-  for (const row of stepsOfRun(ctx, runId)) {
-    if (row.status !== "running" && row.status !== "waiting") continue;
-    stopStepTask(ctx, row, deps);
-    try { updateStep(ctx, keyOf(row), { status: "stopped", endedAt: ctx.now }); } catch { /* the row may have settled meanwhile */ }
-  }
-  pruneAbandonedConflicts(ctx, runId);
-  const stopped = await patchRun(ctx, runId, { status: "stopped" }, { deps, spawn: undefined });
-  settleRootWorkNode(ctx, stopped, "stopped");
-  const report = await branchReportFor(ctx, stopped);
-  return report.ahead === undefined ? { ...stopped, ...report } : { ...stopped, ahead: report.ahead };
 }
