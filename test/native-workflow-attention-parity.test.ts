@@ -9,7 +9,7 @@ import { fakeCtx, tmpDir } from "./helpers";
 import { spawnPinned } from "./port-isolation";
 import { startRun, type EngineDeps } from "../src/workflow/engine";
 import { deriveWorkflowAttention } from "../src/workflow/attention";
-import { addDefinition, getRun, updateRun } from "../src/workflow/store";
+import { addDefinition, getRun, updateRun, workflowDatabase } from "../src/workflow/store";
 import type { WorkflowDef } from "../src/workflow/schema";
 import { REVIEW_GATE_STAYS } from "../src/view-model/run-gate";
 import type { Ctx } from "../src/types";
@@ -35,6 +35,9 @@ async function fixture(): Promise<{ ctx: Ctx; ids: string[]; runs: string[] }> {
   for (let i = 0; i < 3; i++) runs.push((await startRun(ctx, { workflow: def.id, repo: ctx.home, brief: "b" }, undefined, deps)).id);
   updateRun(ctx, runs[1]!, getRun(ctx, runs[1]!)!.rev, { orchestratorState: "blocked", reason: "three failures" });
   updateRun(ctx, runs[2]!, getRun(ctx, runs[2]!)!.rev, { spent: JSON.stringify({ orchestrator_turns: 9999, message_turns: 0 }) });
+  // The first run's question is one the publishing backstop opened: both sides add Stop run.
+  workflowDatabase(ctx).query(`UPDATE workflow_steps SET "trigger" = ? WHERE run_id = ?`)
+    .run(`publish-hold:${runs[0]}/sign#1`, runs[0]!);
   const derived = deriveWorkflowAttention(ctx).map(item => item.id);
   const pick = (prefix: string) => {
     const id = derived.find(candidate => candidate.startsWith(prefix));
@@ -175,6 +178,9 @@ for (const [transport, run] of [["stdio", stdio], ["HTTP", http]] as const) {
     const forwarded = await run(forwardHome, ALL, requests);
     expect(forwarded.native).toEqual([]);
     expect(native.replies).toEqual(forwarded.replies);
+    const stops = (native.replies[0] as { items: { id: string; actions: { label: string }[] }[] }).items
+      .filter(item => item.id.startsWith("question:") && item.actions.some(action => action.label === "Stop run"));
+    expect(stops).toHaveLength(1);
     // The items are listed, then hidden by the snooze, and stay hidden.
     const snapshots = native.replies.filter(reply => reply.method === "snapshot.get") as { items: { id: string }[] }[];
     expect(snapshots.map(s => s.items.map(item => item.id))).toEqual([[...ids].sort(), [], []]);

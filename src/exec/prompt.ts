@@ -28,7 +28,7 @@ Orchestrator contract (from pacer): you are the orchestrator for a pacer workflo
 
 /** Where a workflow step saves attachments: it must name a place `step.artifact` accepts. */
 const evidenceRule = (brief: Pick<Brief, "evidenceDir">): string => brief.evidenceDir
-  ? `\n- Save any file you will attach with \`pacer step artifact\` in \`${brief.evidenceDir}\` (this run's evidence directory: you may write there although it is in pacer's data home). It accepts files only from there or from the task worktree, so one saved elsewhere, such as a temp directory, is refused.`
+  ? `\n- Save any file you will attach with \`pacer step artifact\` in \`${brief.evidenceDir}\` (this step's own run evidence directory: you may write there although it is in pacer's data home). It accepts files only from the run evidence directory or the task worktree, so one saved elsewhere, such as a temp directory, is refused.`
   : "";
 
 /** The contract's git and evidence lines for this brief, for hosts that rewrite them (remote runs, which cannot attach artifacts). */

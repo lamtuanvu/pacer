@@ -11,6 +11,7 @@ import {
   adoptGeneratedBranches, integrationWorktreeUnderLock, withMergeLock,
 } from "./branch";
 import { pruneAbandonedConflicts } from "./review";
+import { approvedTipFromReason, unpublishedApproval } from "./publish-hold";
 
 /** Extra names beyond ghEnv that publish children may need. */
 const PUBLISH_EXTRA = new Set([
@@ -109,12 +110,6 @@ async function branchTipCommitTime(ctx: Ctx, repo: string, branch: string): Prom
   return n;
 }
 
-/** Parse `tip=<sha>` from a publish_approved reason. */
-export function approvedTipFromReason(reason: string): string | null {
-  const m = /\btip=([0-9a-f]{40,64})\b/i.exec(reason);
-  return m?.[1]?.toLowerCase() ?? null;
-}
-
 /** What allows a publish: the person's approval of this tip, or only their draft
  *  opt-in, which must never reach anything but a draft pull request. */
 export type PublishAuthority = "approval" | "draft_opt_in";
@@ -197,6 +192,19 @@ async function alreadyPushed(ctx: Ctx, run: RunRow): Promise<boolean> {
     throw new CoreError("unavailable", `cannot confirm that ${run.prUrl} has the run branch's latest work: ${firstLine(remote.stderr) || `git ls-remote exit ${remote.code}`}`);
   }
   return remote.stdout.trim().split(/\s+/)[0]?.toLowerCase() === local;
+}
+
+/** A pull request that already has the work answers a publish without a push. When
+ *  that is how an approval was met (the person pushed by hand), record it. */
+async function alreadyPublished(ctx: Ctx, run: RunRow): Promise<PublishResult> {
+  if (run.branch && unpublishedApproval(ctx, run.id)) {
+    const last = listDecisions(ctx, run.id).filter(d => d.kind === "published").at(-1);
+    recordDecision(ctx, {
+      runId: run.id, stepId: "publish", attempt: 1, actor: "engine", kind: "published", choice: run.prUrl!,
+      reason: `tip=${await branchTipSha(ctx, run.repo, run.branch)} draft=${/\bdraft=true\b/.test(last?.reason ?? "")}`,
+    });
+  }
+  return { pr_url: run.prUrl!, run };
 }
 
 /** The publish gate; on a run with a pull request, says that it lacks later work. */
@@ -336,7 +344,7 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
   // A generated child publishes its owner's branch, under the owner's gate.
   const run = branchOwner(ctx, asked);
   const rev = run.rev;
-  if (run.prUrl && await alreadyPushed(ctx, run)) return { pr_url: run.prUrl, run };
+  if (run.prUrl && await alreadyPushed(ctx, run)) return alreadyPublished(ctx, run);
 
   await gateFor(ctx, run, input.draft);
 
@@ -345,7 +353,7 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
     if (live.rev !== rev) {
       throw new CoreError("conflict", `conflict: run ${runId} changed since rev ${input.expectRev}`);
     }
-    if (live.prUrl && await alreadyPushed(ctx, live)) return { pr_url: live.prUrl, run: live };
+    if (live.prUrl && await alreadyPushed(ctx, live)) return alreadyPublished(ctx, live);
     const via = await gateFor(ctx, live, input.draft);
     if (!live.branch || !live.baseRef) {
       throw new CoreError("invalid_input", `run ${runId} has no branch to publish`);

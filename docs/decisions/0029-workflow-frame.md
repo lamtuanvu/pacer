@@ -24,6 +24,10 @@ pacer runs and tracks single tasks, and the work dispatcher ([ADR 0006](0006-int
 10. **Executors gain one workflow operation.** Besides `step.result`, an executor whose task belongs to a run may call `step.artifact` for its own step. No other executor grant changes.
 11. **Workflow plugins extend consent.** A plugin's consent records the workflows it contributes, and a version that adds a workflow asks again. This extends the [plugin system design](../specs/2026-10-19-plugin-system-design.md)'s rule, which asks again only for new capabilities.
 
+## Note on decision 8: a publish that did not happen (decided by the maintainer on 2026-11-27)
+
+A run that the person approved for publishing (a recorded `publish_approved` decision) cannot become done until the engine has recorded the matching publication, whatever the graph or an agent reports. Until then the engine asks the recorded approval step again and the run waits for the person, who can approve to retry or stop the run. The engine names no step: it reads the decision and the step it records. Workflows may also route a failed publish themselves; the bundled ones return to the publish approval, at most three times. See "A publish that did not happen" in the [spec](../specs/2026-11-19-workflow-frame-design.md).
+
 ## Rule amendment API-5b (approved by the maintainer on 2026-11-20)
 
 API-5 lets an executor delegate only through a service-issued task/attempt grant, and API-5a adds the assistant grant as a separate credential. The orchestrator's run grant is a third credential:

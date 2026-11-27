@@ -9,7 +9,7 @@ import {
   readdirSync, readSync, realpathSync, renameSync, unlinkSync, writeSync,
 } from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { readTask } from "../tasks/store";
@@ -79,6 +79,16 @@ export function runEvidenceDir(ctx: Ctx, runId: string): string {
 /** Creates the run evidence directory (0700), so the path a step prompt names exists. */
 export function ensureRunEvidenceDir(ctx: Ctx, runId: string): string {
   const dir = runEvidenceDir(ctx, runId);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+/** One step instance's own directory under the run evidence directory, so steps and
+ *  fan-out branches do not overwrite each other's files. Named by a hash of the
+ *  step's request id: no step id reaches the filesystem (I9). */
+export function ensureStepEvidenceDir(ctx: Ctx, runId: string, requestId: string): string {
+  const name = createHash("sha256").update(requestId).digest("hex").slice(0, 16);
+  const dir = join(ensureRunEvidenceDir(ctx, runId), name);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }

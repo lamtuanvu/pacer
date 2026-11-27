@@ -22,6 +22,7 @@ import {
   type QuestionRow,
   type RunRow,
 } from "./store";
+import { isPublishHoldStep } from "./publish-hold";
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
@@ -314,7 +315,11 @@ function attentionRunRef(run: RunRow, letters?: Map<string, string>) {
 function runQuestionItem(ctx: Ctx, q: QuestionRow, run: RunRow, letters?: Map<string, string>): AttentionItem {
   const unblocks = unblocksFor(q.blocks);
   const at = q.createdAt || ctx.now;
-  const actions = runQuestionActions(q);
+  const answers = runQuestionActions(q);
+  // A run held for a publication that did not happen can also be stopped from here.
+  const held = q.askerKind === "human_step" && q.stepId !== undefined && q.attempt !== undefined
+    && isPublishHoldStep(ctx, run.id, q.stepId, q.attempt);
+  const actions = held ? [...answers, stopRunAction(run)] : answers;
   const waitingOn = runExternalCaller(run);
   return {
     id: `question:${q.id}`,
@@ -322,7 +327,7 @@ function runQuestionItem(ctx: Ctx, q: QuestionRow, run: RunRow, letters?: Map<st
     severity: unblocks === "nothing" ? "decide" : "blocked",
     repo: null,
     title: runQuestionTitle(q),
-    detail: runQuestionDetail(q, actions, run),
+    detail: runQuestionDetail(q, answers, run),
     raisedAt: at,
     since: at,
     notify: notifyLevelForRun("question", run, ctx.now, { since: at, unblocks }),

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fakeCtx, tmpDir } from "./helpers";
 import type { Ctx } from "../src/types";
 import { CoreError } from "../src/core/errors";
@@ -10,6 +10,7 @@ import type { DelegateInput } from "../src/tasks/api";
 import type { TaskRecord } from "../src/tasks/types";
 import { workflowDatabase, type RunRow } from "../src/workflow/store";
 import { getArtifact, listArtifacts, storeArtifact } from "../src/workflow/artifacts";
+import { storedBlockers } from "../src/update/desktop/blockers";
 import { artifactRoute } from "../src/serve/artifact-routes";
 import { buildPrompt, gitContractRule } from "../src/exec/prompt";
 
@@ -201,7 +202,7 @@ test("a file saved where the step prompt says is accepted as an artifact", async
     for (const mayDelegate of [false, true]) {
       const prompt = buildPrompt(brief, taskId, mayDelegate);
       const dir = namedDir(prompt);
-      expect(dir).toBe(join(ctx.pacerHome, "runs", run.id, "evidence"));
+      expect(dirname(dir!)).toBe(join(ctx.pacerHome, "runs", run.id, "evidence"));
       // Remote runs swap the whole local rule out, evidence directory included.
       if (!mayDelegate) expect(prompt).toContain(gitContractRule(brief));
     }
@@ -227,8 +228,39 @@ test("fan-out branch prompts name the run evidence directory; ordinary briefs do
     .filter(s => s.branch && s.taskId);
   expect(steps).toHaveLength(2);
   for (const step of steps) {
-    expect(namedDir(buildPrompt(readTask(ctx, step.taskId!)!.brief, step.taskId!)))
-      .toBe(join(ctx.pacerHome, "runs", run.id, "evidence"));
+    expect(namedDir(buildPrompt(readTask(ctx, step.taskId!)!.brief, step.taskId!))
+      ?.startsWith(join(ctx.pacerHome, "runs", run.id, "evidence") + "/")).toBe(true);
   }
   expect(buildPrompt({ goal: "g", repo: "/r" }, "t-1")).not.toContain("pacer step artifact");
+});
+
+test("each step instance gets its own evidence directory, so same-named files do not collide", async () => {
+  const ctx = fakeCtx();
+  workflowDatabase(ctx);
+  await callOp(ctx, "workflow.add", { source: FAN });
+  const run = await callOp(ctx, "run.start", { workflow: "t/art-fan", repo: tmpDir(), brief: "b" }, stubDeps()) as RunRow;
+  const tasks = (await callOp(ctx, "run.get", { id: run.id }) as { steps: { taskId?: string; branch?: string }[] }).steps
+    .filter(s => s.branch && s.taskId).map(s => s.taskId!);
+  const dirs = tasks.map(id => readTask(ctx, id)!.brief.evidenceDir!);
+  expect(new Set(dirs).size).toBe(2);
+  for (const dir of dirs) expect(dirname(dir)).toBe(join(ctx.pacerHome, "runs", run.id, "evidence"));
+  dirs.forEach((dir, i) => writeFileSync(join(dir, "report.md"), `branch ${i}`));
+  const stored = tasks.map((id, i) => storeArtifact(ctx, id, { path: join(dirs[i]!, "report.md"), label: "report" }));
+  for (const [i, art] of stored.entries()) expect(await Bun.file(art.absPath).text()).toBe(`branch ${i}`);
+});
+
+test("files an agent saves as evidence never become desktop update blockers", () => {
+  const ctx = fakeCtx();
+  const run = join(ctx.pacerHome, "runs", "run_abcdefghij");
+  for (const dir of [join(run, "evidence"), join(run, "artifacts")]) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "session.json"), "{}");
+    writeFileSync(join(dir, "pid"), "1");
+  }
+  expect(storedBlockers(ctx)).toEqual([]);
+  // A task attempt without a completion receipt still blocks.
+  const attempt = join(ctx.pacerHome, "runs", "t-20260101-000000-abcd", "1");
+  mkdirSync(attempt, { recursive: true });
+  writeFileSync(join(attempt, "pid"), "1");
+  expect(storedBlockers(ctx).map(b => b.id)).toEqual(["t-20260101-000000-abcd/1"]);
 });

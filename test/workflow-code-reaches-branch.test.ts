@@ -44,6 +44,7 @@ import {
 import { submitGraph, validateGenerated } from "../src/workflow/generate";
 import { parseWorkflow } from "../src/workflow/parse";
 import { publishRun } from "../src/workflow/publish";
+import { unpublishedApproval } from "../src/workflow/publish-hold";
 import type { WorkflowDef } from "../src/workflow/schema";
 import { addDefinition, clearRunBranch, getRun, listDecisions, recordDecision, setCursor, setPublishOptIn, setRunConflict, setRunBranch, stepsOfRun, workflowDatabase, type StepRow } from "../src/workflow/store";
 import { taskChangesSince } from "../src/tasks/changes";
@@ -576,10 +577,10 @@ test("bundled bug workflow: the pushed branch carries the fix", async () => {
   expect(w.git(w.remote, "diff", "--name-only", `main..${branch}`).split("\n").sort()).toEqual(["fix.test.txt", "fix.txt"]);
 });
 
-test("bundled feature@2: the generated child's code reaches the parent's branch and PR", async () => {
+test("bundled feature@4: the generated child's code reaches the parent's branch and PR", async () => {
   const w = world();
   w.bundled("feature-v2.yaml");
-  const run = await startRun(w.ctx, { workflow: "pacer-dev/feature@2", repo: w.repo, brief: "add it" }, undefined, w.deps);
+  const run = await startRun(w.ctx, { workflow: "pacer-dev/feature@4", repo: w.repo, brief: "add it" }, undefined, w.deps);
   const orch = w.step(run.id, "brainstorm").taskId!;
   updateTask(w.ctx, orch, t => { t.state = "running"; });
   recordStepResult(w.ctx, orch, { spec: "s" });
@@ -1844,4 +1845,138 @@ test("remote host cleanup keeps a held task's worktree and issues no grant for i
   expect(calls.filter(argv => argv[0] === "ssh")).toEqual([]);
   await w.reject(y);
   await expect(issueConfiguredHostClean(ctx, "box", y, false)).resolves.toBeDefined();
+});
+
+// Publish backstop: a run the person approved for publishing is not done until that
+// publication happened, whatever the graph or the agent reports.
+
+/** A publishing graph with an unconditional edge to the end, as earlier bundled versions had. */
+const unchecked: WorkflowDef = {
+  id: "t/unchecked", version: 1, entry: "impl",
+  steps: {
+    impl: { type: "agent", kind: "feature", prompt: "I" },
+    gate: { type: "human", decision: "must", approves: "publish", question: { text: "Ship it?", kind: "approve_revise" } },
+    ship: { type: "agent", role: "orchestrator", prompt: "Publish" },
+    done: { type: "end" },
+  },
+  edges: [
+    { from: "impl", to: "gate" }, { from: "gate", to: "ship", when: "result.answer == 'approve'" },
+    { from: "ship", to: "done" },
+  ],
+};
+
+async function publishing(w: ReturnType<typeof world>, runId: string, gate: string, ship: string) {
+  const approve = () => answerHumanStep(w.ctx, runId, gate, "approve", getRun(w.ctx, runId)!.rev, w.deps);
+  const publish = () => publishRun(w.ctx, runId, { draft: false, title: "t", body: "b", expectRev: getRun(w.ctx, runId)!.rev });
+  /** One turn of the publishing step: report, settle, tick. */
+  const report = async (result: unknown) => {
+    const taskId = w.step(runId, ship).taskId!;
+    updateTask(w.ctx, taskId, t => { t.state = "running"; });
+    recordStepResult(w.ctx, taskId, result);
+    updateTask(w.ctx, taskId, t => { t.state = "done"; });
+    await w.tick();
+  };
+  return { approve, publish, report };
+}
+
+async function atGate() {
+  const w = world();
+  w.install(unchecked);
+  const run = await startRun(w.ctx, { workflow: unchecked.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await w.execute(w.step(run.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(run.id, "impl").taskId!);
+  return { w, run, ...await publishing(w, run.id, "gate", "ship") };
+}
+
+const expectHeld = (w: ReturnType<typeof world>, runId: string, gate: string, attempt: number) => {
+  expect(getRun(w.ctx, runId)!.status).toBe("waiting");
+  expect(w.step(runId, gate)).toMatchObject({ status: "waiting", attempt });
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.id.startsWith("question:") && i.run!.id === runId);
+  expect(items).toHaveLength(1);
+  expect(items[0]!.title).toMatch(/^Publishing did not happen/);
+  expect(items[0]!.actions.map(a => a.label)).toEqual(["Approve", "Stop run"]);
+  // Revising takes a note, so it stays a typed answer.
+  expect(items[0]!.detail).toContain("Answer with: pacer answer");
+  expect(items[0]!.actions[1]).toMatchObject({ op: "run.stop", params: { id: runId, expect_rev: getRun(w.ctx, runId)!.rev } });
+};
+
+for (const published of [false, true]) {
+  test(`an approved publish that did not happen keeps the run from done (agent reports published ${published})`, async () => {
+    const s = await atGate();
+    await s.approve();
+    await s.report({ published });
+    expectHeld(s.w, s.run.id, "gate", 2);
+    await s.w.tick();
+    await s.w.tick();
+    expectHeld(s.w, s.run.id, "gate", 2);
+    // Approving again retries; a real publication then ends the run.
+    await s.approve();
+    expect(s.w.step(s.run.id, "ship").attempt).toBe(2);
+    await s.publish();
+    await s.report({ published: true });
+    expect(getRun(s.w.ctx, s.run.id)!.status).toBe("done");
+  });
+}
+test("skipping the failed publishing step does not end the run as done", async () => {
+  const s = await atGate();
+  await s.approve();
+  const taskId = s.w.step(s.run.id, "ship").taskId!;
+  updateTask(s.w.ctx, taskId, t => { t.state = "failed"; });
+  await s.w.tick();
+  expect(s.w.step(s.run.id, "ship").status).toBe("failed");
+  await skipFailedStep(s.w.ctx, { runId: s.run.id, stepId: "ship" }, undefined, s.w.deps);
+  expectHeld(s.w, s.run.id, "gate", 2);
+  await stopRun(s.w.ctx, s.run.id, getRun(s.w.ctx, s.run.id)!.rev, s.w.deps);
+  expect(getRun(s.w.ctx, s.run.id)!.status).toBe("stopped");
+});
+
+test("a later approval needs its own publication; one pushed by hand and confirmed counts", async () => {
+  const s = await shipped("approval");
+  s.moreWork("later.txt");
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${s.w.git(s.w.repo, "rev-parse", s.branch)}`,
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  await s.publish(false);
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).toBeNull();
+});
+
+/** Drives the shipped bug workflow to its first publish approval. */
+async function bundledBug() {
+  const w = world();
+  const def = w.bundled("bug.yaml");
+  const run = await startRun(w.ctx, { workflow: `${def.id}@${def.version}`, repo: w.repo, brief: "fix it" }, undefined, w.deps);
+  await w.execute(w.step(run.id, "investigate").taskId!);
+  const fix = w.step(run.id, "reproduce_or_fix").taskId!;
+  await w.execute(fix, { file: "fix.txt" });
+  await w.accept(fix);
+  const testTask = w.step(run.id, "test").taskId!;
+  await w.execute(testTask, { result: evidence });
+  await w.accept(testTask);
+  return { w, def, run, ...await publishing(w, run.id, "approve_publish", "open_pr") };
+}
+
+test("bundled bug@2: a failed publish returns to the approval and a retry can finish the run", async () => {
+  const s = await bundledBug();
+  expect(s.def.version).toBe(2);
+  await s.approve();
+  expect(() => recordStepResult(s.w.ctx, s.w.step(s.run.id, "open_pr").taskId!, { error: "x" })).toThrow("published");
+  await s.report({ published: false, error: "gh: not logged in" });
+  expect(s.w.step(s.run.id, "approve_publish")).toMatchObject({ status: "waiting", attempt: 2 });
+  expect(getRun(s.w.ctx, s.run.id)!.status).toBe("waiting");
+  await s.approve();
+  await s.publish();
+  await s.report({ published: true });
+  expect(getRun(s.w.ctx, s.run.id)!.status).toBe("done");
+});
+
+test("bundled bug@2: the fourth failed publish fails the run, never done", async () => {
+  const s = await bundledBug();
+  for (let i = 0; i < 4; i++) {
+    await s.approve();
+    await s.report({ published: false });
+  }
+  expect(getRun(s.w.ctx, s.run.id)).toMatchObject({ status: "failed", reason: "loop limit open_pr->approve_publish" });
 });

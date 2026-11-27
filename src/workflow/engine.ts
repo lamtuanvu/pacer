@@ -27,7 +27,8 @@ import { appendActivity } from "../activity/log";
 import { backEdgeIndexes } from "./validate";
 import { evalCondition, parseCondition } from "./condition";
 import { renderPrompt } from "./template";
-import { ensureRunEvidenceDir } from "./artifacts";
+import { ensureStepEvidenceDir } from "./artifacts";
+import { PUBLISH_HOLD_PREFACE, reopenApproval, unpublishedApproval } from "./publish-hold";
 import {
   attachStepTask, branchOwner, bumpEntryStartAttempts, claimEntryLease,
   claimStepAnswer, claimStepReview, claimStepSettlement, fanoutAttempt, insertBranchRetry, clearEntryLease,
@@ -338,6 +339,10 @@ function liveRun(ctx: Ctx, runId: string): RunRow {
  *  stopped run). */
 async function patchRun(ctx: Ctx, runId: string, patch: RunPatch, o?: EngineOptions): Promise<RunRow> {
   const run = liveRun(ctx, runId);
+  // Fail closed: no path ends a run as done while an approved publication is owed.
+  if (patch.status === "done" && unpublishedApproval(ctx, runId)) {
+    throw new CoreError("not_allowed", `run ${runId} was approved for publishing and has not been published`);
+  }
   // Terminal status + question withdrawal share one transaction (M-j): a crash
   // between updateRun and withdraw must not leave open questions on a terminal run.
   let withdrawn: ReturnType<typeof withdrawOpenQuestionsForRun> = [];
@@ -382,6 +387,31 @@ async function patchRun(ctx: Ctx, runId: string, patch: RunPatch, o?: EngineOpti
     await settleParentChooseStep(ctx, updated, o?.deps ?? defaultEngineDeps, o?.spawn);
   }
   return updated;
+}
+
+/** Ends a run that reached its end. While a publication the person approved has not
+ *  happened, the run instead waits on that approval step again: approving retries
+ *  along the graph, and the person can stop the run. */
+async function finishRun(ctx: Ctx, runId: string, def: WorkflowDef, o: EngineOptions): Promise<void> {
+  const approval = unpublishedApproval(ctx, runId);
+  if (!approval) {
+    await patchRun(ctx, runId, { status: "done" }, o);
+    return;
+  }
+  const stepDef = def.steps[approval.stepId];
+  if (stepDef?.type !== "human") {
+    await failRun(ctx, runId, "publishing was approved but did not happen", undefined, o.deps);
+    return;
+  }
+  const attempt = reopenApproval(ctx, runId, approval.stepId);
+  const run = getRun(ctx, runId)!;
+  if (attempt !== null) {
+    startHumanWaiting(ctx, run, approval.stepId, attempt, {
+      ...stepDef,
+      question: { ...stepDef.question, text: `${PUBLISH_HOLD_PREFACE} ${stepDef.question.text}` },
+    });
+  }
+  if (run.status !== "waiting") await patchRun(ctx, runId, { status: "waiting" });
 }
 
 /** Runs whose failRun cascade is in progress — settleParentChooseStep skips wakes. */
@@ -781,8 +811,8 @@ type StepBrief = {
  * run branch tip (created on first use) and is told to commit. Every other step of
  * a run that has a branch also starts from that tip, so it sees the accepted work.
  */
-async function stepBrief(ctx: Ctx, run: RunRow, stepDef: AgentStep, prompt: string): Promise<StepBrief> {
-  const brief: StepBrief["brief"] = { goal: prompt, repo: run.repo, evidenceDir: ensureRunEvidenceDir(ctx, run.id) };
+async function stepBrief(ctx: Ctx, run: RunRow, stepDef: AgentStep, prompt: string, requestId: string): Promise<StepBrief> {
+  const brief: StepBrief["brief"] = { goal: prompt, repo: run.repo, evidenceDir: ensureStepEvidenceDir(ctx, run.id, requestId) };
   if (!isCodeStep(stepDef)) {
     const branch = branchOwner(ctx, run).branch;
     if (!branch) return { brief, placement: {} };
@@ -836,7 +866,7 @@ async function delegateAgentRow(ctx: Ctx, run: RunRow, row: StepRow, stepDef: Ag
   const priority = taskPriorityFor(runPriorityOf(live));
   const workNode = isWorkNodeRun(live);
   const dispatch = stepDispatchOptions(priority, workNode);
-  const { brief, placement } = await stepBrief(ctx, live, stepDef, prompt);
+  const { brief, placement } = await stepBrief(ctx, live, stepDef, prompt, requestId);
   const task = await admitted(() => workNode
     ? startStepTask(ctx, live, {
       brief,
@@ -913,7 +943,7 @@ async function delegateFanoutBranch(ctx: Ctx, run: RunRow, row: StepRow, stepDef
   const priority = taskPriorityFor(runPriorityOf(live));
   const workNode = isWorkNodeRun(live);
   const dispatch = stepDispatchOptions(priority, workNode);
-  const { brief, placement } = await stepBrief(ctx, live, stepDef.each, prompt);
+  const { brief, placement } = await stepBrief(ctx, live, stepDef.each, prompt, requestId);
   const task = await admitted(() => workNode
     ? startStepTask(ctx, live, {
       brief,
@@ -1193,7 +1223,7 @@ async function seedFinishedAndResume(
 
   if (startedAny || isTerminal(getRun(ctx, run.id))) return;
   if (endReachable) {
-    await patchRun(ctx, run.id, { status: "done" });
+    await finishRun(ctx, run.id, def, e);
     return;
   }
   await failRun(ctx, run.id, "replan seed has no unfinished frontier and no reachable end", undefined, e.deps);
@@ -2142,7 +2172,7 @@ async function advanceFrom(ctx: Ctx, runId: string, def: WorkflowDef, settled: S
       });
     });
     if (busy) return;
-    await patchRun(ctx, runId, { status: "done" });
+    await finishRun(ctx, runId, def, e);
   }
   markAdvanced();
 }

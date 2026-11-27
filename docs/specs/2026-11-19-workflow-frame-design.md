@@ -148,7 +148,7 @@ steps:
       require_last: { kind: tests }
     approval: auto            # the graph is approved before it runs
   approve_publish: { type: human, decision: must, approves: publish, question: { kind: approve_revise } }
-  open_pr: { type: agent, role: orchestrator, prompt: prompts/open-pr.md }
+  open_pr: { type: agent, role: orchestrator, prompt: prompts/open-pr.md, result: { required: [published] } }
   done: { type: end }
 edges:
   - [brainstorm, approve_spec]
@@ -158,7 +158,8 @@ edges:
   - [review, brainstorm, "result.verdict == 'revise'", { max_loops: 2 }]
   - [plan, approve_publish, "result.status == 'done'"]   # other outcomes go to the re-plan policy
   - [approve_publish, open_pr, "result.answer == 'approve'"]
-  - [open_pr, done]
+  - [open_pr, done, "result.published == true"]
+  - [open_pr, approve_publish, "not (result.published == true)", { max_loops: 3 }]
 ```
 
 Field names are illustrative; the builder fixes the exact schema (see "Left to the builder").
@@ -385,6 +386,11 @@ Publishing is outward-facing, so `run.publish` checks a gate itself; holding the
 
 A workflow cannot loosen this. The PR step therefore comes *after* its approval step. The maintainer chose this gate (D5).
 
+**A publish that did not happen.** A run must not read done when its approved publish did not happen. Two rules apply (D13).
+
+- **The workflow routes the failure.** The PR step's result requires `published`. In the bundled workflows `result.published == true` leads to the end and anything else returns to the publish approval, at most 3 times (`max_loops`); beyond that the run fails. The change ships as new definition versions, because a stored version is never rewritten.
+- **The engine is the backstop, whatever the graph or an agent reports.** A run with a `publish_approved` decision cannot become done until a `published` decision, which `run.publish` records after the push and with a pull request, either follows the latest approval or names the tip it approved. A `run.publish` that finds the work already on the pull request (pushed by hand) records it too. When a run reaches an end without that, the engine opens a new attempt of the step that recorded the approval and the run waits. Its question starts "Publishing did not happen", and its attention item offers the answers and **Stop run**. Approving retries along the graph. Skipping a failed step does not pass the backstop, and no step name is built into it. A run whose approval step can no longer be found fails instead. Runs without a publish approval, including draft opt-in runs, are unaffected.
+
 **Merge commits** are made with `git merge --no-ff`. When the repository requires sign-off (as pacer does), a repository setting adds `--signoff`, so merge commits carry the person's sign-off. Squash-merging the PR upstream is the repository's own choice.
 
 ### Persistence
@@ -488,7 +494,7 @@ An agent-driven test is an ordinary `agent` step whose agent drives the real pro
    ```
 
    The engine checks that the three counts match `surfaces`, and refuses the result if they do not. Edge conditions read it like any result, for example `result.failed == 0 and result.unverified == 0`. An `unverified` surface is never counted as passed.
-2. **Artifacts.** `step.artifact { path, label }` copies a file from the asking task's worktree or evidence directory into the run's artifact store under `PACER_HOME`. That store is per run and per step, with 10 MiB per file and 200 MiB per run. The call returns an `art_` id that results and the UI refer to. Board 5 draws captures and reports from these ids.
+2. **Artifacts.** `step.artifact { path, label }` copies a file from the asking task's worktree or the run's evidence directory (each step instance's prompt names its own subdirectory of it, so same-named files do not collide) into the run's artifact store under `PACER_HOME`. That store is per run and per step, with 10 MiB per file and 200 MiB per run. The call returns an `art_` id that results and the UI refer to. Board 5 draws captures and reports from these ids.
 3. **Tool routing.** A step may declare `needs: [browser]`, `[desktop]` or `[tui]`. The dispatcher then picks only executors whose configuration advertises that tool. Executors advertise tools in a `tools` list in their runner configuration, which the dispatcher matches (D9).
 
 For pacer's own `pacer-dev` workflow, the test step's prompt has the agent:
@@ -526,6 +532,7 @@ The maintainer decided these on 2026-11-20. The table keeps the options consider
 | D10 | Run questions on v2 and the existing attention surfaces | `/v3`-only items carrying the run's identity | Runs page only; also on v2 as plain questions | 4 |
 | D11 | Where the generated Rust run types live | A new area crate, `crates/workflow-protocol`, from Phase 2 | stay in `crates/client-protocol` | 2 |
 | D12 | Consent for workflows from installed plugins | At install, and again when a later version adds a workflow | at install only; for every new workflow version | 7 |
+| D13 | A run whose approved publish did not happen (decided 2026-11-27) | Both: the bundled workflows return to the publish approval (at most 3 times), and the engine never ends an approved run as done without the publication, asking the approval again | workflow edges only; a declared `must_publish` step contract; engine backstop only | 5 |
 
 The maintainer also approved, on 2026-11-20, the API-5b rule amendment (the per-turn `prg_` run grant) and both ADR 0011 amendments (the wider route for run participants, and interactive orchestrator turns). They take effect when [ADR 0029](../decisions/0029-workflow-frame.md) merges.
 

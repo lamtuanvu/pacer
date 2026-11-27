@@ -467,3 +467,51 @@ fn r2_i3_mixed_run_branch_ordinary_sort_is_total_order() {
     attention::sort(&mut again);
     assert_eq!(again, items);
 }
+
+/// Mirrors TS: only the attempt the publishing backstop opened offers Stop run.
+#[test]
+fn a_publish_hold_question_also_offers_stop_run() {
+    let (_dir, ctx) = ctx();
+    let now = ctx.now;
+    seed_question(
+        &ctx,
+        "run_heldxxxxx",
+        "q_heldxxxxxx",
+        "step",
+        now - 10.0,
+        "Ship?",
+    );
+    seed_question(
+        &ctx,
+        "run_plainxxxx",
+        "q_plainxxxxx",
+        "step",
+        now - 5.0,
+        "Ship?",
+    );
+    let db = rusqlite::Connection::open(ctx.pacer_home.join("state/tasks.db")).expect("open db");
+    db.execute_batch(
+        "UPDATE workflow_questions SET asker_kind = 'human_step', answer_type = 'approve_revise', options = NULL;
+         CREATE TABLE workflow_steps(run_id TEXT, step_id TEXT, attempt INTEGER, \"trigger\" TEXT);
+         INSERT INTO workflow_steps VALUES ('run_heldxxxxx', 'ask', 1, 'publish-hold:run_heldxxxxx/ask#1');
+         INSERT INTO workflow_steps VALUES ('run_plainxxxx', 'ask', 1, NULL);",
+    )
+    .expect("steps");
+    let items = attention::run_question_items(&ctx);
+    let actions = |q: &str| {
+        items
+            .iter()
+            .find(|i| i["question"]["id"] == json!(q))
+            .expect("item")["actions"]
+            .as_array()
+            .expect("actions")
+            .clone()
+    };
+    assert_eq!(actions("q_plainxxxxx").len(), 1);
+    let held = actions("q_heldxxxxxx");
+    assert_eq!(held.len(), 2);
+    assert_eq!(
+        serde_json::to_string(&held[1]).expect("json"),
+        r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_heldxxxxx","expect_rev":1},"style":"danger","confirm":"Stop this run?"}"#
+    );
+}

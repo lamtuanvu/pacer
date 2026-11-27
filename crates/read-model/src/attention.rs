@@ -513,6 +513,17 @@ fn run_question_detail(
     parts.join(" ")
 }
 
+/// Mirror of TS `isPublishHoldStep`: the publishing backstop opened this attempt.
+fn is_publish_hold_step(db: &Connection, run_id: &str, step_id: &str, attempt: i64) -> bool {
+    db.query_row(
+        "SELECT 1 FROM workflow_steps WHERE run_id = ?1 AND step_id = ?2 AND attempt = ?3
+           AND \"trigger\" LIKE 'publish-hold:%'",
+        rusqlite::params![run_id, step_id, attempt],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
 pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
     let path = ctx.pacer_home.join("state/tasks.db");
     let db = match Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
@@ -550,7 +561,7 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
         "SELECT q.id, q.run_id, q.step_id, q.attempt, q.branch, q.asker_task_id, q.asker_kind,
                 q.text, q.answer_type, q.options, q.recommended, q.blocks, q.artifact,
                 q.suggested, q.rev, q.created_at, r.title, r.workflow, r.status,
-                {priority_expr}, {letter_expr}, {origin_expr}
+                {priority_expr}, {letter_expr}, {origin_expr}, r.rev
          FROM workflow_questions q
          JOIN workflow_runs r ON r.id = q.run_id
          WHERE q.status = 'open' AND q.answerer = 'person'
@@ -585,6 +596,7 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
             row.get::<_, Option<String>>(19)?,
             row.get::<_, Option<String>>(20)?,
             row.get::<_, Option<String>>(21)?,
+            row.get::<_, i64>(22)?,
         ))
     }) {
         Ok(rows) => rows,
@@ -622,8 +634,8 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
         let (
             id,
             run_id,
-            _step_id,
-            _attempt,
+            step_id,
+            attempt,
             branch,
             asker_task_id,
             asker_kind,
@@ -642,6 +654,7 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
             priority,
             letter,
             origin,
+            run_rev,
         ) = row;
         let unblocks = match blocks.as_str() {
             "branch" => "branch",
@@ -742,6 +755,20 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
         obj.insert("notify".into(), json!(notify));
         if let Some(caller) = waiting_on {
             obj.insert("waitingOn".into(), json!(caller));
+        }
+        // A run held for a publication that did not happen can also be stopped.
+        let mut actions = actions;
+        if asker_kind == "human_step"
+            && is_publish_hold_step(&db, &run_id, &step_id, attempt)
+            && let Some(list) = actions.as_array_mut()
+        {
+            list.push(json!({
+                "label": "Stop run",
+                "op": "run.stop",
+                "params": { "id": run_id, "expect_rev": run_rev },
+                "style": "danger",
+                "confirm": "Stop this run?",
+            }));
         }
         obj.insert("actions".into(), actions);
         obj.insert("unblocks".into(), json!(unblocks));
