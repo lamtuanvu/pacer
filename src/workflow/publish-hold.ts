@@ -45,11 +45,13 @@ export function unpublishedApproval(ctx: Ctx, runId: string): DecisionRow | null
   return published ? null : approval;
 }
 
-/** Direct choose_workflow children that currently own their step, oldest first.
+/** Direct choose_workflow children that currently owe scrutiny, oldest first.
  *  Generated children are excluded. A retry of a choose step supersedes the
- *  earlier attempt's child, so only the child stamped on the current (highest
- *  attempt) step row counts as owing: a replacement child's publication
- *  discharges the superseded attempt's owed approval. */
+ *  earlier attempt's child, so the child stamped on the current (highest
+ *  attempt) step row owns the step. A superseded child's owed publication is
+ *  discharged only when a later child of the same step has recorded a
+ *  publication (and owes nothing itself); until then the superseded debt is
+ *  still owed, so the root never reads done with an approval unmet. */
 function chooseChildren(ctx: Ctx, parentId: string): RunRow[] {
   const parent = getRun(ctx, parentId);
   if (!parent) return [];
@@ -58,15 +60,26 @@ function chooseChildren(ctx: Ctx, parentId: string): RunRow[] {
   const owned = new Set<string>();
   for (const stepId of Object.keys(def.steps)) {
     if (def.steps[stepId]?.type !== "choose_workflow") continue;
-    // The current child is the one stamped by the latest attempt that chose one.
-    let bestAttempt = -1;
-    let current: string | undefined;
+    // Every child the step chose across attempts, oldest first.
+    const chosen: Array<{ attempt: number; id: string }> = [];
     for (const s of stepsOfRun(ctx, parentId)) {
-      if (s.stepId !== stepId || s.attempt <= bestAttempt) continue;
+      if (s.stepId !== stepId) continue;
       const id = chooseStepChildRunId(s.result);
-      if (id) { bestAttempt = s.attempt; current = id; }
+      if (id) chosen.push({ attempt: s.attempt, id });
     }
-    if (current) owned.add(current);
+    chosen.sort((a, b) => a.attempt - b.attempt);
+    const current = chosen.at(-1);
+    if (!current) continue;
+    // The current owner always owes. A superseded child is discharged only when
+    // a later child of the same step has recorded a publication and owes
+    // nothing itself; otherwise its debt is kept so a replacement that
+    // publishes nothing, fails, is skipped or is stopped cannot clear it.
+    for (let i = 0; i < chosen.length; i++) {
+      const c = chosen[i]!;
+      if (i === chosen.length - 1) { owned.add(c.id); continue; }
+      const discharged = chosen.slice(i + 1).some(l => publishedAndUnencumbered(ctx, l.id));
+      if (!discharged) owned.add(c.id);
+    }
   }
   return workflowDatabase(ctx).query<{ id: string }, [string]>(
     "SELECT id FROM workflow_runs WHERE parent_run_id = ? ORDER BY created_at, id",
@@ -75,6 +88,13 @@ function chooseChildren(ctx: Ctx, parentId: string): RunRow[] {
     .filter((child): child is RunRow => !!child && !!child.parentStep
       && def.steps[child.parentStep]?.type === "choose_workflow"
       && owned.has(child.id));
+}
+
+/** Whether this run has recorded a publication (the `published` decision
+ *  `run.publish` writes after the push) and owes no publish approval itself. */
+function publishedAndUnencumbered(ctx: Ctx, runId: string): boolean {
+  return listDecisions(ctx, runId).some(d => d.kind === "published")
+    && unpublishedApproval(ctx, runId) === null;
 }
 
 /** An owed publish approval on this run or a non-generated chosen descendant.

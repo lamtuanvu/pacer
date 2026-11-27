@@ -5,7 +5,7 @@ import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { ghEnv } from "../core/issue-import";
 import {
-  branchOwner, getRun, listDecisions, recordDecision, setRunPrUrl, touchMeaningful, workflowDatabase, type RunRow,
+  branchOwner, getRun, listDecisions, recordDecision, setRunPrUrl, type RunRow,
 } from "./store";
 import {
   adoptGeneratedBranches, integrationWorktreeUnderLock, withMergeLock,
@@ -195,8 +195,10 @@ async function requiredPublishTip(ctx: Ctx, run: RunRow): Promise<string | null>
  *  or the remote branch when that is missing) must match the tip that must be on
  *  it: the approved tip when one is owed, else the local run branch tip when the
  *  branch still exists, else the last published tip. Nothing is ever recorded
- *  without such a confirmed tip. A closed pull request never counts, but a new
- *  open one that carries the tip takes its place. */
+ *  without such a confirmed tip. A closed pull request never counts, and a
+ *  replacement pull request is never adopted: closing one and opening a new one
+ *  for the run is a known limitation (the stored URL is not replaced). Later
+ *  accepted local work must be on the pull request or it is pushed or refused. */
 async function confirmStoredPublication(ctx: Ctx, run: RunRow): Promise<string | null> {
   if (!run.prUrl) return null;
   const ghBin = ctx.which("gh");
@@ -211,23 +213,23 @@ async function confirmStoredPublication(ctx: Ctx, run: RunRow): Promise<string |
   const pr = asPullRequest(seen, run.prUrl);
   if (!pr) throw new CoreError("unavailable", `cannot confirm the state of ${run.prUrl}, so nothing was published`);
   const required = await requiredPublishTip(ctx, run);
+  const localTip = await localRunTip(ctx, run);
   if (pr.state === "CLOSED") {
-    // A closed pull request never counts. A new open one opened by hand that
-    // carries the tip takes its place and is adopted. The stored URL is replaced
-    // (setRunPrUrl refuses to change an existing one), as a meaningful write.
-    const replacement = await openReplacementWithTip(ctx, run, ghBin, required);
-    if (replacement) {
-      workflowDatabase(ctx).query("UPDATE workflow_runs SET pr_url = ? WHERE id = ?").run(replacement, run.id);
-      touchMeaningful(ctx, run.id);
-      return required;
-    }
+    // A closed pull request never counts, even when a new open one of the branch
+    // already carries the tip: the stored URL is not replaced.
     throw new CoreError(
       "not_allowed",
       `${run.prUrl} is closed: it does not count as published. ${byHand(run)} and open a new pull request`,
     );
   }
+  // Later accepted local work ahead of the pull request must be pushed (or, for
+  // a merged pull request that can take no more, refused). Without this check a
+  // stored pull request at an approved but older tip would be recorded as
+  // published while the run branch silently keeps newer work. A deleted local
+  // branch (merged and cleaned up) still counts when the head is the required tip.
+  const localCurrent = localTip === null || localTip === required;
   if (pr.state === "MERGED") {
-    if (required && pr.headRefOid === required) return required;
+    if (required && pr.headRefOid === required && localCurrent) return required;
     throw new CoreError(
       "not_allowed",
       `${run.prUrl} is merged: the later work was not pushed. ${byHand(run)} and open a new pull request`,
@@ -235,7 +237,9 @@ async function confirmStoredPublication(ctx: Ctx, run: RunRow): Promise<string |
   }
   if (pr.state === "OPEN") {
     if (!required) return null;
-    // The pull request's head must carry the tip (headRefOid), not an earlier one.
+    // Leave later work to be pushed (or refused by the gate when an approval is
+    // for a different tip) rather than record the stored, older publication.
+    if (localTip !== null && localTip !== required) return null;
     if (pr.headRefOid === required) return required;
     return (await remoteHasTip(ctx, run, required)) ? required : null;
   }
@@ -255,23 +259,11 @@ async function remoteHasTip(ctx: Ctx, run: RunRow, tip: string): Promise<boolean
   return remote.stdout.trim().split(/\s+/)[0]?.toLowerCase() === tip;
 }
 
-/** An open pull request of the run branch whose head is `tip`, opened by hand to
- *  replace a closed one. Null when gh cannot confirm one. */
-async function openReplacementWithTip(ctx: Ctx, run: RunRow, ghBin: string, tip: string | null): Promise<string | null> {
-  if (!run.branch || !tip) return null;
-  const listed = await ctx.run(
-    [ghBin, "pr", "list", "--head", run.branch, "--state", "open", "--json", "url,state,isDraft,headRefOid", "--limit", "30"],
-    30_000, { env: publishChildEnv(ctx), stdin: "", cwd: run.repo },
-  );
-  if (listed.code !== 0) return null;
-  let entries: unknown;
-  try { entries = JSON.parse(listed.stdout); } catch { return null; }
-  if (!Array.isArray(entries)) return null;
-  for (const entry of entries) {
-    const pr = asPullRequest(entry);
-    if (pr?.state === "OPEN" && pr.headRefOid === tip) return pr.url;
-  }
-  return null;
+/** The local run branch tip, or null when the branch is gone. */
+async function localRunTip(ctx: Ctx, run: RunRow): Promise<string | null> {
+  if (!run.branch) return null;
+  try { return (await branchTipSha(ctx, run.repo, run.branch)).toLowerCase(); }
+  catch { return null; }
 }
 
 /** A pull request that already has the work answers a publish without a push. When

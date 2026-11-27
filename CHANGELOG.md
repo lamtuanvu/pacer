@@ -49,10 +49,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - A task that a workflow review is waiting on cannot be dismissed, archived or cleaned (also on a remote host) and keeps its worktree, and "Send back to resolve" reports success only when the task actually resumed; a task already dismissed or without its worktree says so and keeps the conflict.
 - A generated run whose code cannot be added to the run branch is shown in Needs you with the reason.
 - Stopping a whole run keeps the parent's choose or generate step `stopped` too, with no `step_failed` wake-up left on the stopped tree; stopping one chosen or generated child alone fails that parent step and wakes the orchestrator, so it can choose again or stop.
-- A merged pull request counts as published only when its head equals the approved tip and, when the local run branch still exists, the current local branch tip; later accepted work that was not pushed is refused as before, with and without the draft opt-in.
-- A retried choose step: only the child that currently owns the step can owe a publication, so once the replacement records its own publication the root can finish instead of failing on a superseded attempt's owed approval.
+- A merged pull request counts as published only when its head equals the approved tip and, when the local run branch still exists, the current local branch tip; an open pull request at an approved but older tip is likewise not silently recorded — later accepted work that was not pushed is pushed or refused with the reason and the by-hand command, with and without the draft opt-in.
+- A retried choose step: the superseded child's owed publication is discharged only once a later child of the same choose step has recorded its own publication; a replacement that publishes nothing, fails, is skipped or is stopped leaves the superseded child's debt, so the root never reads done without a publication.
 - A publication is recorded only with a tip confirmed from GitHub or the remote (an open pull request's head, or the remote branch), never `unknown`; an approved tip is recorded only once the pull request really has it.
-- A closed pull request is recovered by a new open pull request of the same branch that carries the approved tip, which then counts as the run's published pull request.
+- A closed pull request never counts as published and is not replaced by a new pull request opened for the same branch: closing one and opening a fresh one is a known limitation (the run keeps the closed pull request's URL and must be published again).
 
 ## [0.18.8] - 2026-11-26
 
