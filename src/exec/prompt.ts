@@ -26,8 +26,13 @@ Orchestrator contract (from pacer): you are the orchestrator for a pacer workflo
 - A step task waiting for review may be continued (same task, same worktree): \`pacer review <taskId> --send-back --note <what to fix>\`.
 - Finish with a short report of what you decided.`;
 
-/** The contract's git line for this brief, for hosts that rewrite it (remote runs). */
-export const gitContractRule = (brief: Pick<Brief, "commitWork">): string => brief.commitWork ? COMMIT_RULE : NO_COMMIT_RULE;
+/** Where a workflow step saves attachments: it must name a place `step.artifact` accepts. */
+const evidenceRule = (brief: Pick<Brief, "evidenceDir">): string => brief.evidenceDir
+  ? `\n- Save any file you will attach with \`pacer step artifact\` in \`${brief.evidenceDir}\` (this run's evidence directory: you may write there although it is in pacer's data home). It accepts files only from there or from the task worktree, so one saved elsewhere, such as a temp directory, is refused.`
+  : "";
+
+/** The contract's git and evidence lines for this brief, for hosts that rewrite them (remote runs, which cannot attach artifacts). */
+export const gitContractRule = (brief: Pick<Brief, "commitWork" | "evidenceDir">): string => (brief.commitWork ? COMMIT_RULE : NO_COMMIT_RULE) + evidenceRule(brief);
 
 export type BuildPromptOpts = { kind?: string | null };
 
@@ -66,7 +71,8 @@ Work planner contract (from pacer): you may delegate bounded child work using yo
 - Inspect progress with pacer dispatch tree --id ${taskId} and wait with pacer dispatch wait --id <child-id>.
 - Review each child result with pacer dispatch review --id <child-id> --accept or --reject before completing your own work.
 - Do not print, copy or pass the grant. Pacer checks repository, depth, concurrency and subtree access.
-${brief.commitWork ? COMMIT_RULE : "- Do not commit, push or change branches unless the human explicitly authorized it."}`
-    : brief.commitWork ? EXECUTOR_CONTRACT.replace(NO_COMMIT_RULE, COMMIT_RULE) : EXECUTOR_CONTRACT);
+${brief.commitWork ? COMMIT_RULE : "- Do not commit, push or change branches unless the human explicitly authorized it."}${evidenceRule(brief)}`
+    // A replacer function: a path may contain `$`, which a replacement string would expand.
+    : EXECUTOR_CONTRACT.replace(NO_COMMIT_RULE, () => gitContractRule(brief)));
   return parts.join("\n\n");
 }

@@ -40,6 +40,8 @@ export interface Brief {
   worktreeBase?: "default" | "head";
   /** Set only by the workflow engine for a code step: the executor must commit. */
   commitWork?: boolean;
+  /** Set only by the workflow engine: the run's evidence directory, which `step.artifact` accepts files from. */
+  evidenceDir?: string;
   /** Run the acceptance command with `set -o pipefail`. Off by default: the command runs exactly as written. */
   pipefail?: boolean;
 }

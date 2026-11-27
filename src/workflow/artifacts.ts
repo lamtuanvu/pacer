@@ -76,6 +76,13 @@ export function runEvidenceDir(ctx: Ctx, runId: string): string {
   return join(ctx.pacerHome, "runs", runId, "evidence");
 }
 
+/** Creates the run evidence directory (0700), so the path a step prompt names exists. */
+export function ensureRunEvidenceDir(ctx: Ctx, runId: string): string {
+  const dir = runEvidenceDir(ctx, runId);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
 /** Flat blob path: step id lives in the DB only (I9 — no step id in the filesystem). */
 function artifactBlobPath(ctx: Ctx, runId: string, artId: string): string {
   return join(runArtifactsDir(ctx, runId), artId);
@@ -127,9 +134,7 @@ function allowedRoots(ctx: Ctx, taskId: string, runId: string): string[] {
     const wt = realDir(task.worktree);
     if (wt) roots.push(wt);
   }
-  const evidence = runEvidenceDir(ctx, runId);
-  mkdirSync(evidence, { recursive: true, mode: 0o700 });
-  const ev = realDir(evidence);
+  const ev = realDir(ensureRunEvidenceDir(ctx, runId));
   if (ev) roots.push(ev);
   return roots;
 }

@@ -11,6 +11,7 @@ import type { TaskRecord } from "../src/tasks/types";
 import { workflowDatabase, type RunRow } from "../src/workflow/store";
 import { getArtifact, listArtifacts, storeArtifact } from "../src/workflow/artifacts";
 import { artifactRoute } from "../src/serve/artifact-routes";
+import { buildPrompt, gitContractRule } from "../src/exec/prompt";
 
 function stubDeps(): OpDeps {
   const byRequest = new Map<string, TaskRecord>();
@@ -169,4 +170,65 @@ test("run.get lists artifacts", async () => {
   const art = storeArtifact(ctx, taskId, { path: file, label: "x" });
   const got = await callOp(ctx, "run.get", { id: run.id }) as { artifacts: { id: string }[] };
   expect(got.artifacts.map(a => a.id)).toContain(art.id);
+});
+
+const FAN = `
+id: t/art-fan
+version: 1
+steps:
+  capture:
+    type: fanout
+    branches: [a, b]
+    each: { type: agent, kind: research, prompt: "Capture" }
+    join: all
+  done: { type: end }
+edges:
+  - [capture, done]
+`;
+
+/** The directory the executor's prompt tells the agent to save attachments in. */
+const namedDir = (prompt: string) => /attach with `pacer step artifact` in `([^`]+)`/.exec(prompt)?.[1];
+
+test("a file saved where the step prompt says is accepted as an artifact", async () => {
+  // A `$` in the data home must reach the prompt literally.
+  const home = join(tmpDir(), "home-$&-x");
+  mkdirSync(home, { recursive: true });
+  const ctx = fakeCtx({ pacerHome: home });
+  workflowDatabase(ctx);
+  const { run, taskId } = await startedCapture(ctx);
+  const task = readTask(ctx, taskId)!;
+  for (const brief of [task.brief, { ...task.brief, commitWork: true }]) {
+    for (const mayDelegate of [false, true]) {
+      const prompt = buildPrompt(brief, taskId, mayDelegate);
+      const dir = namedDir(prompt);
+      expect(dir).toBe(join(ctx.pacerHome, "runs", run.id, "evidence"));
+      // Remote runs swap the whole local rule out, evidence directory included.
+      if (!mayDelegate) expect(prompt).toContain(gitContractRule(brief));
+    }
+  }
+  expect(namedDir(gitContractRule(task.brief))).toBeDefined();
+  const dir = namedDir(buildPrompt(task.brief, taskId))!;
+  const file = join(dir, "report.md");
+  writeFileSync(file, "report"); // the directory exists already: no mkdir by the agent
+  expect(storeArtifact(ctx, taskId, { path: file, label: "report" }).size).toBe(6);
+  // Containment is unchanged: a temp directory is still refused.
+  const elsewhere = join(tmpDir(), "report.md");
+  writeFileSync(elsewhere, "report");
+  expect(() => storeArtifact(ctx, taskId, { path: elsewhere, label: "x" }))
+    .toThrow("outside the task worktree and evidence directory");
+});
+
+test("fan-out branch prompts name the run evidence directory; ordinary briefs do not", async () => {
+  const ctx = fakeCtx();
+  workflowDatabase(ctx);
+  await callOp(ctx, "workflow.add", { source: FAN });
+  const run = await callOp(ctx, "run.start", { workflow: "t/art-fan", repo: tmpDir(), brief: "b" }, stubDeps()) as RunRow;
+  const steps = (await callOp(ctx, "run.get", { id: run.id }) as { steps: { taskId?: string; branch?: string }[] }).steps
+    .filter(s => s.branch && s.taskId);
+  expect(steps).toHaveLength(2);
+  for (const step of steps) {
+    expect(namedDir(buildPrompt(readTask(ctx, step.taskId!)!.brief, step.taskId!)))
+      .toBe(join(ctx.pacerHome, "runs", run.id, "evidence"));
+  }
+  expect(buildPrompt({ goal: "g", repo: "/r" }, "t-1")).not.toContain("pacer step artifact");
 });

@@ -27,6 +27,7 @@ import { appendActivity } from "../activity/log";
 import { backEdgeIndexes } from "./validate";
 import { evalCondition, parseCondition } from "./condition";
 import { renderPrompt } from "./template";
+import { ensureRunEvidenceDir } from "./artifacts";
 import {
   attachStepTask, branchOwner, bumpEntryStartAttempts, claimEntryLease,
   claimStepAnswer, claimStepReview, claimStepSettlement, fanoutAttempt, insertBranchRetry, clearEntryLease,
@@ -771,7 +772,7 @@ export async function chooseWorkflow(
  *  first and delegates after the transaction, so a crash before the delegation is
  *  an ordinary orphan the reconciliation recovers. */
 type StepBrief = {
-  brief: { goal: string; repo: string; base?: string; commitWork?: boolean };
+  brief: { goal: string; repo: string; base?: string; commitWork?: boolean; evidenceDir?: string };
   placement: { worktree?: "new"; worktree_reason?: string };
 };
 
@@ -781,7 +782,7 @@ type StepBrief = {
  * a run that has a branch also starts from that tip, so it sees the accepted work.
  */
 async function stepBrief(ctx: Ctx, run: RunRow, stepDef: AgentStep, prompt: string): Promise<StepBrief> {
-  const brief: StepBrief["brief"] = { goal: prompt, repo: run.repo };
+  const brief: StepBrief["brief"] = { goal: prompt, repo: run.repo, evidenceDir: ensureRunEvidenceDir(ctx, run.id) };
   if (!isCodeStep(stepDef)) {
     const branch = branchOwner(ctx, run).branch;
     if (!branch) return { brief, placement: {} };
