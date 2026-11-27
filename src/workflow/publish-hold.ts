@@ -3,7 +3,20 @@
 // decision (recorded after the push, with a pull request) counts. While it is missing
 // the engine asks the recorded approval step again, so the person can retry or stop.
 import type { Ctx } from "../types";
-import { listDecisions, stepsOfRun, workflowDatabase, type DecisionRow } from "./store";
+import { canAutoDecide } from "./auto";
+import type { HumanStep } from "./schema";
+import {
+  getDefinition,
+  getRun,
+  insertQuestion,
+  listDecisions,
+  rootRunId,
+  stepsOfRun,
+  workflowDatabase,
+  type DecisionRow,
+  type QuestionRow,
+  type RunRow,
+} from "./store";
 
 /** Marks the step rows the backstop opened, for the attention item (mirrored in Rust). */
 export const PUBLISH_HOLD_TRIGGER = "publish-hold:";
@@ -31,16 +44,72 @@ export function unpublishedApproval(ctx: Ctx, runId: string): DecisionRow | null
   return published ? null : approval;
 }
 
-/** A new waiting attempt of the approval step; null when one is already waiting. */
-export function reopenApproval(ctx: Ctx, runId: string, stepId: string): number | null {
+/** Direct choose_workflow children, oldest first (generated children are excluded). */
+function chooseChildren(ctx: Ctx, parentId: string): RunRow[] {
+  const parent = getRun(ctx, parentId);
+  if (!parent) return [];
+  const def = getDefinition(ctx, `${parent.workflow}@${parent.version}`) ?? getDefinition(ctx, parent.workflow);
+  return workflowDatabase(ctx).query<{ id: string }, [string]>(
+    "SELECT id FROM workflow_runs WHERE parent_run_id = ? ORDER BY created_at, id",
+  ).all(parentId)
+    .map(({ id }) => getRun(ctx, id))
+    .filter((child): child is RunRow => !!child && !!child.parentStep
+      && def?.steps[child.parentStep]?.type === "choose_workflow");
+}
+
+/** An owed publish approval on this run or a non-generated chosen descendant.
+ *  Used by the done/skip backstop so skipping a choose cannot leave a child owed. */
+export function unpublishedApprovalInTree(ctx: Ctx, runId: string): DecisionRow | null {
+  const own = unpublishedApproval(ctx, runId);
+  if (own) return own;
+  for (const child of chooseChildren(ctx, runId)) {
+    const found = unpublishedApprovalInTree(ctx, child.id);
+    if (found) return found;
+  }
+  return null;
+}
+
+export type ReopenApprovalHold = { attempt: number; question: QuestionRow };
+
+/** Insert the waiting hold step and its question in one immediate transaction, after
+ *  re-checking that the run is still live and the approval is still owed. Null when
+ *  a waiting attempt already exists, nothing is owed, or the run is terminal. */
+export function reopenApprovalHold(
+  ctx: Ctx,
+  runId: string,
+  stepId: string,
+  stepDef: HumanStep,
+): ReopenApprovalHold | null {
   const db = workflowDatabase(ctx);
-  return db.transaction((): number | null => {
+  return db.transaction((): ReopenApprovalHold | null => {
+    const runRow = db.query<{ status: string }, [string]>(
+      "SELECT status FROM workflow_runs WHERE id = ?",
+    ).get(runId);
+    if (!runRow || (runRow.status !== "running" && runRow.status !== "waiting")) return null;
+    if (!unpublishedApproval(ctx, runId)) return null;
     const rows = stepsOfRun(ctx, runId).filter(s => s.stepId === stepId);
     if (rows.some(s => s.status === "waiting")) return null;
     const attempt = Math.max(0, ...rows.map(s => s.attempt)) + 1;
     db.query(`INSERT INTO workflow_steps(run_id, step_id, attempt, branch, task_id, status, result, error, started_at, ended_at, "trigger") VALUES (?, ?, ?, '', NULL, 'waiting', NULL, NULL, ?, NULL, ?)`)
       .run(runId, stepId, attempt, ctx.now, `${PUBLISH_HOLD_TRIGGER}${runId}/${stepId}#${attempt}`);
-    return attempt;
+    const run = getRun(ctx, runId);
+    if (!run) return null;
+    const root = getRun(ctx, rootRunId(ctx, run.id)) ?? run;
+    const answerer = canAutoDecide(root, stepId, stepDef) ? "orchestrator" : "person";
+    const answerType = stepDef.question.kind;
+    const options = stepDef.question.options?.map(value => ({ value }));
+    const question = insertQuestion(ctx, {
+      runId: run.id,
+      stepId,
+      attempt,
+      askerKind: "human_step",
+      text: `${PUBLISH_HOLD_PREFACE} ${stepDef.question.text}`,
+      answerType,
+      ...(options && options.length > 0 ? { options } : {}),
+      blocks: "step",
+      answerer,
+    });
+    return { attempt, question };
   }).immediate();
 }
 

@@ -49,7 +49,18 @@ let stdin = "";
 for await (const chunk of Bun.stdin.stream()) stdin += Buffer.from(chunk).toString("utf8");
 fs.appendFileSync(log, JSON.stringify({ argv, stdin }) + "\\n");
 const joined = argv.join(" ");
-if (joined.includes("pr list") || joined.includes("pr view")) {
+if (joined.includes("pr view")) {
+  const prior = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+  if (prior.includes("pr create") || prior.includes('"create"')) {
+    process.stdout.write(JSON.stringify({
+      url: "https://example.test/pr/1", state: "OPEN", isDraft: false,
+    }) + "\\n");
+    process.exit(0);
+  }
+  process.stderr.write("no pr\\n");
+  process.exit(1);
+}
+if (joined.includes("pr list")) {
   const prior = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
   if (prior.includes("pr create") || prior.includes('"create"')) {
     process.stdout.write("https://example.test/pr/1\\n");

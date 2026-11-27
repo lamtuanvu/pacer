@@ -524,6 +524,36 @@ fn is_publish_hold_step(db: &Connection, run_id: &str, step_id: &str, attempt: i
     .is_ok()
 }
 
+/// Walk `parent_run_id` to the root and return its id/rev for Stop run (TS `rootRunId`).
+fn root_run_stop_target(
+    db: &Connection,
+    run_cols: &HashSet<String>,
+    run_id: &str,
+    run_rev: i64,
+) -> (String, i64) {
+    if !run_cols.contains("parent_run_id") {
+        return (run_id.to_string(), run_rev);
+    }
+    let mut id = run_id.to_string();
+    let mut rev = run_rev;
+    for _ in 0..64 {
+        let row: Result<(Option<String>, i64), rusqlite::Error> = db.query_row(
+            "SELECT parent_run_id, rev FROM workflow_runs WHERE id = ?1",
+            rusqlite::params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        );
+        let Ok((parent, this_rev)) = row else {
+            break;
+        };
+        rev = this_rev;
+        match parent.filter(|s| !s.is_empty()) {
+            Some(parent_id) => id = parent_id,
+            None => break,
+        }
+    }
+    (id, rev)
+}
+
 pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
     let path = ctx.pacer_home.join("state/tasks.db");
     let db = match Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
@@ -757,15 +787,18 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
             obj.insert("waitingOn".into(), json!(caller));
         }
         // A run held for a publication that did not happen can also be stopped.
+        // Stop the root of the choose chain (mirrors TS): stopping only the held
+        // child would leave the parent waiting with no attention item.
         let mut actions = actions;
         if asker_kind == "human_step"
             && is_publish_hold_step(&db, &run_id, &step_id, attempt)
             && let Some(list) = actions.as_array_mut()
         {
+            let (stop_id, stop_rev) = root_run_stop_target(&db, &run_cols, &run_id, run_rev);
             list.push(json!({
                 "label": "Stop run",
                 "op": "run.stop",
-                "params": { "id": run_id, "expect_rev": run_rev },
+                "params": { "id": stop_id, "expect_rev": stop_rev },
                 "style": "danger",
                 "confirm": "Stop this run?",
             }));

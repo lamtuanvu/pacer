@@ -515,3 +515,42 @@ fn a_publish_hold_question_also_offers_stop_run() {
         r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_heldxxxxx","expect_rev":1},"style":"danger","confirm":"Stop this run?"}"#
     );
 }
+
+/// Stop run on a held choose child targets the root (mirrors TS).
+#[test]
+fn a_publish_hold_on_a_chosen_child_stops_the_root() {
+    let (_dir, ctx) = ctx();
+    let now = ctx.now;
+    seed_question(
+        &ctx,
+        "run_childxxxxx",
+        "q_childxxxxx",
+        "step",
+        now - 10.0,
+        "Publishing did not happen, so this run cannot finish. Ship?",
+    );
+    let db = rusqlite::Connection::open(ctx.pacer_home.join("state/tasks.db")).expect("open db");
+    db.execute_batch(
+        "ALTER TABLE workflow_runs ADD COLUMN parent_run_id TEXT;
+         UPDATE workflow_runs SET parent_run_id = 'run_rootxxxxxx' WHERE id = 'run_childxxxxx';
+         INSERT OR IGNORE INTO workflow_runs(id, workflow, version, repo, brief, title, status, reason, loops, rev, created_at, updated_at)
+         VALUES ('run_rootxxxxxx', 't/router', 1, '/tmp', 'B', 'Route', 'waiting', NULL, '{}', 3, 1, 1);
+         UPDATE workflow_questions SET asker_kind = 'human_step', answer_type = 'approve_revise', options = NULL;
+         CREATE TABLE IF NOT EXISTS workflow_steps(run_id TEXT, step_id TEXT, attempt INTEGER, \"trigger\" TEXT);
+         INSERT INTO workflow_steps VALUES ('run_childxxxxx', 'ask', 1, 'publish-hold:run_childxxxxx/ask#1');",
+    )
+    .expect("child hold");
+    let items = attention::run_question_items(&ctx);
+    let held = items
+        .iter()
+        .find(|i| i["question"]["id"] == json!("q_childxxxxx"))
+        .expect("item")["actions"]
+        .as_array()
+        .expect("actions")
+        .clone();
+    assert_eq!(held.len(), 2);
+    assert_eq!(
+        serde_json::to_string(&held[1]).expect("json"),
+        r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_rootxxxxxx","expect_rev":3},"style":"danger","confirm":"Stop this run?"}"#
+    );
+}

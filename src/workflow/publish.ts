@@ -194,14 +194,69 @@ async function alreadyPushed(ctx: Ctx, run: RunRow): Promise<boolean> {
   return remote.stdout.trim().split(/\s+/)[0]?.toLowerCase() === local;
 }
 
+/** Tip the stored pull request must show: the unpaid approval, else last published tip, else the branch. */
+async function expectedPublishTip(ctx: Ctx, run: RunRow): Promise<string | null> {
+  const approval = unpublishedApproval(ctx, run.id);
+  if (approval) {
+    const tip = approvedTipFromReason(approval.reason);
+    if (tip) return tip;
+  }
+  const published = listDecisions(ctx, run.id).filter(d => d.kind === "published").at(-1);
+  if (published) {
+    const tip = approvedTipFromReason(published.reason);
+    if (tip) return tip;
+  }
+  if (!run.branch) return null;
+  try {
+    return (await branchTipSha(ctx, run.repo, run.branch)).toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/** Confirm a stored pull request already carries the work: open with the tip pushed,
+ *  or merged at the approved tip (the remote branch may already be deleted). Closed
+ *  never counts. */
+async function confirmStoredPublication(ctx: Ctx, run: RunRow): Promise<boolean> {
+  if (!run.prUrl) return false;
+  const ghBin = ctx.which("gh");
+  if (!ghBin) throw new CoreError("unavailable", "gh is not installed");
+  const seen = await ghJson(
+    ctx,
+    [ghBin, "pr", "view", run.prUrl, "--json", "url,state,isDraft,headRefOid"],
+    run.repo,
+    publishChildEnv(ctx),
+    `the state of ${run.prUrl}`,
+  );
+  const pr = asPullRequest(seen, run.prUrl);
+  if (!pr) throw new CoreError("unavailable", `cannot confirm the state of ${run.prUrl}, so nothing was published`);
+  if (pr.state === "CLOSED") {
+    throw new CoreError(
+      "not_allowed",
+      `${run.prUrl} is closed: it does not count as published. ${byHand(run)} and open a new pull request`,
+    );
+  }
+  if (pr.state === "MERGED") {
+    const tip = await expectedPublishTip(ctx, run);
+    if (tip && pr.headRefOid === tip) return true;
+    throw new CoreError(
+      "not_allowed",
+      `${run.prUrl} is merged: the later work was not pushed. ${byHand(run)} and open a new pull request`,
+    );
+  }
+  if (pr.state === "OPEN") return alreadyPushed(ctx, run);
+  throw new CoreError("unavailable", `cannot confirm the state of ${run.prUrl}, so nothing was published`);
+}
+
 /** A pull request that already has the work answers a publish without a push. When
  *  that is how an approval was met (the person pushed by hand), record it. */
 async function alreadyPublished(ctx: Ctx, run: RunRow): Promise<PublishResult> {
-  if (run.branch && unpublishedApproval(ctx, run.id)) {
+  if (unpublishedApproval(ctx, run.id)) {
+    const tip = await expectedPublishTip(ctx, run);
     const last = listDecisions(ctx, run.id).filter(d => d.kind === "published").at(-1);
     recordDecision(ctx, {
       runId: run.id, stepId: "publish", attempt: 1, actor: "engine", kind: "published", choice: run.prUrl!,
-      reason: `tip=${await branchTipSha(ctx, run.repo, run.branch)} draft=${/\bdraft=true\b/.test(last?.reason ?? "")}`,
+      reason: `tip=${tip ?? "unknown"} draft=${/\bdraft=true\b/.test(last?.reason ?? "")}`,
     });
   }
   return { pr_url: run.prUrl!, run };
@@ -221,15 +276,21 @@ async function gateFor(ctx: Ctx, run: RunRow, draft: boolean): Promise<PublishAu
 
 /** The way out when pacer may not push: the person's own git. A finished approval
  *  step cannot be answered again, so such a refusal is final inside pacer. */
-const byHand = (run: RunRow) => `To publish it yourself, run: git push origin ${run.branch}`;
+const byHand = (run: RunRow) => run.branch
+  ? `To publish it yourself, run: git push origin ${run.branch}`
+  : "To publish it yourself, push the approved tip and open a new pull request";
 
-type PullRequest = { url: string; state: string; isDraft: boolean };
+type PullRequest = { url: string; state: string; isDraft: boolean; headRefOid?: string };
 
 const asPullRequest = (value: unknown, url?: string): PullRequest | null => {
-  const pr = value as { url?: unknown; state?: unknown; isDraft?: unknown } | null;
+  const pr = value as { url?: unknown; state?: unknown; isDraft?: unknown; headRefOid?: unknown } | null;
   const at = typeof pr?.url === "string" ? pr.url : url;
-  return pr && at && typeof pr.state === "string" && typeof pr.isDraft === "boolean"
-    ? { url: at, state: pr.state.toUpperCase(), isDraft: pr.isDraft } : null;
+  if (!(pr && at && typeof pr.state === "string" && typeof pr.isDraft === "boolean")) return null;
+  const out: PullRequest = { url: at, state: pr.state.toUpperCase(), isDraft: pr.isDraft };
+  if (typeof pr.headRefOid === "string" && /^[0-9a-f]{40,64}$/i.test(pr.headRefOid)) {
+    out.headRefOid = pr.headRefOid.toLowerCase();
+  }
+  return out;
 };
 
 /** What gh says now. Anything it cannot confirm refuses: nothing is pushed. */
@@ -261,7 +322,7 @@ async function assertPushablePr(
     `the draft opt-in only publishes to a draft pull request, and ${url} is not one (or cannot be confirmed as one): nothing was pushed. ${byHand(run)}`,
   );
   if (run.prUrl) {
-    const seen = await ghJson(ctx, [ghBin, "pr", "view", run.prUrl, "--json", "url,state,isDraft"], wt, env, `the state of ${run.prUrl}`);
+    const seen = await ghJson(ctx, [ghBin, "pr", "view", run.prUrl, "--json", "url,state,isDraft,headRefOid"], wt, env, `the state of ${run.prUrl}`);
     const pr = asPullRequest(seen, run.prUrl);
     if (!pr) throw new CoreError("unavailable", `cannot confirm the state of ${run.prUrl}, so nothing was pushed`);
     if (pr.state !== "OPEN") {
@@ -344,7 +405,7 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
   // A generated child publishes its owner's branch, under the owner's gate.
   const run = branchOwner(ctx, asked);
   const rev = run.rev;
-  if (run.prUrl && await alreadyPushed(ctx, run)) return alreadyPublished(ctx, run);
+  if (run.prUrl && await confirmStoredPublication(ctx, run)) return alreadyPublished(ctx, run);
 
   await gateFor(ctx, run, input.draft);
 
@@ -353,7 +414,7 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
     if (live.rev !== rev) {
       throw new CoreError("conflict", `conflict: run ${runId} changed since rev ${input.expectRev}`);
     }
-    if (live.prUrl && await alreadyPushed(ctx, live)) return alreadyPublished(ctx, live);
+    if (live.prUrl && await confirmStoredPublication(ctx, live)) return alreadyPublished(ctx, live);
     const via = await gateFor(ctx, live, input.draft);
     if (!live.branch || !live.baseRef) {
       throw new CoreError("invalid_input", `run ${runId} has no branch to publish`);

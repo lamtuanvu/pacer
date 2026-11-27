@@ -44,9 +44,9 @@ import {
 import { submitGraph, validateGenerated } from "../src/workflow/generate";
 import { parseWorkflow } from "../src/workflow/parse";
 import { publishRun } from "../src/workflow/publish";
-import { unpublishedApproval } from "../src/workflow/publish-hold";
+import { reopenApprovalHold, unpublishedApproval } from "../src/workflow/publish-hold";
 import type { WorkflowDef } from "../src/workflow/schema";
-import { addDefinition, clearRunBranch, getRun, listDecisions, recordDecision, setCursor, setPublishOptIn, setRunConflict, setRunBranch, stepsOfRun, workflowDatabase, type StepRow } from "../src/workflow/store";
+import { addDefinition, clearRunBranch, getRun, listDecisions, recordDecision, rootRunId, setCursor, setPublishOptIn, setRunConflict, setRunBranch, stepsOfRun, workflowDatabase, type StepRow } from "../src/workflow/store";
 import { taskChangesSince } from "../src/tasks/changes";
 import { settleTurn } from "../src/workflow/orchestrator";
 import { issueRunGrant } from "../src/workflow/run-grant";
@@ -65,8 +65,13 @@ function world() {
   const gh = join(bin, "gh");
   const prView = join(bin, "pr-view.json"), prList = join(bin, "pr-list.json");
   /** What GitHub says about the pull request now; null: gh cannot tell. */
-  const pr = (state: { state: string; isDraft: boolean } | null) =>
-    state ? writeFileSync(prView, JSON.stringify(state)) : rmSync(prView, { force: true });
+  const pr = (state: { state: string; isDraft: boolean; headRefOid?: string; url?: string } | null) =>
+    state ? writeFileSync(prView, JSON.stringify({
+      url: state.url ?? "https://github.com/acme/widget/pull/7",
+      state: state.state,
+      isDraft: state.isDraft,
+      ...(state.headRefOid ? { headRefOid: state.headRefOid } : {}),
+    })) : rmSync(prView, { force: true });
   writeFileSync(gh, `#!/bin/sh
 echo "$@" >> "${ghLog}"
 case "$1 $2" in
@@ -74,7 +79,7 @@ case "$1 $2" in
   "pr view") cat "${prView}" 2>/dev/null || exit 1 ;;
   *) cat >/dev/null
      case "$*" in *--draft*) d=true ;; *) d=false ;; esac
-     echo "{\\"state\\":\\"OPEN\\",\\"isDraft\\":$d}" > "${prView}"
+     echo "{\\"url\\":\\"https://github.com/acme/widget/pull/7\\",\\"state\\":\\"OPEN\\",\\"isDraft\\":$d}" > "${prView}"
      echo "https://github.com/acme/widget/pull/7" ;;
 esac
 `);
@@ -1521,7 +1526,12 @@ test("publishing reports success once the later work was pushed by hand, and pus
   s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
   const calls = readFileSync(s.w.ghLog, "utf8");
   expect((await s.publish(false)).pr_url).toBe("https://github.com/acme/widget/pull/7");
-  expect(readFileSync(s.w.ghLog, "utf8")).toBe(calls);
+  // Confirming the open pull request is the only gh work; no push or create.
+  const after = readFileSync(s.w.ghLog, "utf8");
+  expect(after.startsWith(calls)).toBe(true);
+  expect(after.slice(calls.length).trim().split("\n")).toEqual([
+    `pr view https://github.com/acme/widget/pull/7 --json url,state,isDraft,headRefOid`,
+  ]);
   // Origin must have this tip, not an earlier one.
   const pushed = s.w.git(s.w.remote, "rev-parse", s.branch);
   s.moreWork("again.txt");
@@ -1897,7 +1907,9 @@ const expectHeld = (w: ReturnType<typeof world>, runId: string, gate: string, at
   expect(items[0]!.actions.map(a => a.label)).toEqual(["Approve", "Stop run"]);
   // Revising takes a note, so it stays a typed answer.
   expect(items[0]!.detail).toContain("Answer with: pacer answer");
-  expect(items[0]!.actions[1]).toMatchObject({ op: "run.stop", params: { id: runId, expect_rev: getRun(w.ctx, runId)!.rev } });
+  // Stop targets the root of the choose chain so a held child cannot strand its parent.
+  const root = getRun(w.ctx, rootRunId(w.ctx, runId))!;
+  expect(items[0]!.actions[1]).toMatchObject({ op: "run.stop", params: { id: root.id, expect_rev: root.rev } });
 };
 
 for (const published of [false, true]) {
@@ -1979,4 +1991,111 @@ test("bundled bug@2: the fourth failed publish fails the run, never done", async
     await s.report({ published: false });
   }
   expect(getRun(s.w.ctx, s.run.id)).toMatchObject({ status: "failed", reason: "loop limit open_pr->approve_publish" });
+});
+
+/** Router that picks a child workflow, then ends. */
+const routerPick: WorkflowDef = {
+  id: "t/router-pick", version: 1, entry: "pick",
+  steps: { pick: { type: "choose_workflow" }, done: { type: "end" } },
+  edges: [{ from: "pick", to: "done" }],
+};
+
+test("skipping a failed choose whose child owes a publication does not end the root as done", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const child = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "fix" }, undefined, w.deps);
+  await w.execute(w.step(child.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(child.id, "impl").taskId!);
+  const pub = await publishing(w, child.id, "gate", "ship");
+  await pub.approve();
+  await pub.report({ published: false });
+  expectHeld(w, child.id, "gate", 2);
+  expect(unpublishedApproval(w.ctx, child.id)).not.toBeNull();
+  await failRun(w.ctx, child.id, "publishing loop exhausted", undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  await expect(skipFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps))
+    .rejects.toMatchObject({ code: "not_allowed" });
+  expect(getRun(w.ctx, root.id)!.status).not.toBe("done");
+});
+
+test("Stop run on a held chosen child targets and stops the root", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const child = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "fix" }, undefined, w.deps);
+  await w.execute(w.step(child.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(child.id, "impl").taskId!);
+  const pub = await publishing(w, child.id, "gate", "ship");
+  await pub.approve();
+  await pub.report({ published: false });
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.id.startsWith("question:") && i.run!.id === child.id);
+  expect(items).toHaveLength(1);
+  const stop = items[0]!.actions.find(a => a.label === "Stop run")!;
+  expect(stop).toMatchObject({
+    op: "run.stop",
+    params: { id: root.id, expect_rev: getRun(w.ctx, root.id)!.rev },
+  });
+  await callOp(w.ctx, stop.op, stop.params, { spawnRunner: () => 4242 });
+  expect(getRun(w.ctx, root.id)!.status).toBe("stopped");
+  expect(getRun(w.ctx, child.id)!.status).toBe("stopped");
+});
+
+test("a closed pull request with matching tip does not count as published", async () => {
+  const s = await shipped("approval");
+  s.moreWork("later.txt");
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  const tip = s.w.git(s.w.repo, "rev-parse", s.branch);
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${tip}`,
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  s.w.pr({ state: "CLOSED", isDraft: false, headRefOid: tip });
+  await expect(s.publish(false)).rejects.toMatchObject({
+    code: "not_allowed",
+    message: expect.stringMatching(/closed/i),
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+});
+
+test("a merged pull request whose head is the approved tip counts as published even if the branch is gone", async () => {
+  const s = await shipped("approval");
+  const tip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${tip}`,
+  });
+  // Same tip was already published once; a fresh unpaid tip needs later work first.
+  s.moreWork("merged.txt");
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  const mergedTip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 3, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${mergedTip}`,
+  });
+  s.w.pr({ state: "MERGED", isDraft: false, headRefOid: mergedTip });
+  // Remote branch deleted after merge; drop the run's branch so ls-remote cannot confirm.
+  s.w.git(s.w.repo, "push", "origin", "--delete", s.branch);
+  clearRunBranch(s.w.ctx, s.run.id);
+  await s.publish(false);
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).toBeNull();
+});
+
+test("reopening the publish hold is refused when the run is no longer live", async () => {
+  const s = await atGate();
+  await s.approve();
+  await s.report({ published: false });
+  expectHeld(s.w, s.run.id, "gate", 2);
+  await stopRun(s.w.ctx, s.run.id, getRun(s.w.ctx, s.run.id)!.rev, s.w.deps);
+  // Clear any waiting row left before stop so a non-live reopen would otherwise insert.
+  const before = stepsOfRun(s.w.ctx, s.run.id).filter(r => r.stepId === "gate").length;
+  expect(reopenApprovalHold(s.w.ctx, s.run.id, "gate", {
+    type: "human", decision: "must", approves: "publish",
+    question: { text: "Ship it?", kind: "approve_revise" },
+  })).toBeNull();
+  expect(stepsOfRun(s.w.ctx, s.run.id).filter(r => r.stepId === "gate")).toHaveLength(before);
+  expect(deriveWorkflowAttention(s.w.ctx).filter(i => i.run?.id === s.run.id)).toHaveLength(0);
 });

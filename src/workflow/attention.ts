@@ -317,9 +317,14 @@ function runQuestionItem(ctx: Ctx, q: QuestionRow, run: RunRow, letters?: Map<st
   const at = q.createdAt || ctx.now;
   const answers = runQuestionActions(q);
   // A run held for a publication that did not happen can also be stopped from here.
+  // Stop the root of the choose chain: stopping only the held child would leave the
+  // parent waiting forever with a stopped choose step and no attention item.
   const held = q.askerKind === "human_step" && q.stepId !== undefined && q.attempt !== undefined
     && isPublishHoldStep(ctx, run.id, q.stepId, q.attempt);
-  const actions = held ? [...answers, stopRunAction(run)] : answers;
+  const stopTarget = held && run.parentRunId
+    ? (getRun(ctx, rootRunId(ctx, run.id)) ?? run)
+    : run;
+  const actions = held ? [...answers, stopRunAction(stopTarget)] : answers;
   const waitingOn = runExternalCaller(run);
   return {
     id: `question:${q.id}`,

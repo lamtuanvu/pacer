@@ -28,7 +28,9 @@ import { backEdgeIndexes } from "./validate";
 import { evalCondition, parseCondition } from "./condition";
 import { renderPrompt } from "./template";
 import { ensureStepEvidenceDir } from "./artifacts";
-import { PUBLISH_HOLD_PREFACE, reopenApproval, unpublishedApproval } from "./publish-hold";
+import {
+  reopenApprovalHold, unpublishedApprovalInTree,
+} from "./publish-hold";
 import {
   attachStepTask, branchOwner, bumpEntryStartAttempts, claimEntryLease,
   claimStepAnswer, claimStepReview, claimStepSettlement, fanoutAttempt, insertBranchRetry, clearEntryLease,
@@ -339,8 +341,9 @@ function liveRun(ctx: Ctx, runId: string): RunRow {
  *  stopped run). */
 async function patchRun(ctx: Ctx, runId: string, patch: RunPatch, o?: EngineOptions): Promise<RunRow> {
   const run = liveRun(ctx, runId);
-  // Fail closed: no path ends a run as done while an approved publication is owed.
-  if (patch.status === "done" && unpublishedApproval(ctx, runId)) {
+  // Fail closed: no path ends a run as done while an approved publication is owed
+  // on this run or a non-generated chosen descendant.
+  if (patch.status === "done" && unpublishedApprovalInTree(ctx, runId)) {
     throw new CoreError("not_allowed", `run ${runId} was approved for publishing and has not been published`);
   }
   // Terminal status + question withdrawal share one transaction (M-j): a crash
@@ -393,9 +396,14 @@ async function patchRun(ctx: Ctx, runId: string, patch: RunPatch, o?: EngineOpti
  *  happened, the run instead waits on that approval step again: approving retries
  *  along the graph, and the person can stop the run. */
 async function finishRun(ctx: Ctx, runId: string, def: WorkflowDef, o: EngineOptions): Promise<void> {
-  const approval = unpublishedApproval(ctx, runId);
+  const approval = unpublishedApprovalInTree(ctx, runId);
   if (!approval) {
     await patchRun(ctx, runId, { status: "done" }, o);
+    return;
+  }
+  // The approval lives on a chosen child: this run's definition has no step to reopen.
+  if (approval.runId !== runId) {
+    await failRun(ctx, runId, "publishing was approved but did not happen", undefined, o.deps);
     return;
   }
   const stepDef = def.steps[approval.stepId];
@@ -403,13 +411,14 @@ async function finishRun(ctx: Ctx, runId: string, def: WorkflowDef, o: EngineOpt
     await failRun(ctx, runId, "publishing was approved but did not happen", undefined, o.deps);
     return;
   }
-  const attempt = reopenApproval(ctx, runId, approval.stepId);
+  const held = reopenApprovalHold(ctx, runId, approval.stepId, stepDef);
   const run = getRun(ctx, runId)!;
-  if (attempt !== null) {
-    startHumanWaiting(ctx, run, approval.stepId, attempt, {
-      ...stepDef,
-      question: { ...stepDef.question, text: `${PUBLISH_HOLD_PREFACE} ${stepDef.question.text}` },
-    });
+  if (held) {
+    void publish(ctx, [{
+      type: "entity",
+      data: { kind: "question", id: held.question.id, value: questionEntityValue(held.question) },
+    }]).catch(() => {});
+    wakeAutoHumanStep(ctx, run, approval.stepId, held.attempt, stepDef);
   }
   if (run.status !== "waiting") await patchRun(ctx, runId, { status: "waiting" });
 }
@@ -1591,19 +1600,11 @@ export async function settleParentChooseStep(
     // The step's result is the child's: edges read `result.status`.
     status: child.status,
   };
-  if (child.status === "stopped") {
-    updateStep(ctx, keyOf(row), {
-      status: "stopped",
-      error: child.reason ?? "stopped",
-      endedAt: ctx.now,
-      result,
-    });
-    return;
-  }
   if (child.status !== "done") {
-    // Mark the choose/generate step failed and wake the root orchestrator —
-    // unless the parent is mid-failRun cascade (children fail before the parent
-    // patches), when a step_failed wake would only noise a dying run (M4).
+    // Stopped chosen children used to leave the choose step stopped with no wake,
+    // stranding the parent. Treat stop like any other non-done outcome: fail the
+    // step and wake so Needs you / skip / stop stay reachable (publish backstop
+    // still refuses skip while a publication is owed).
     const failed = updateStep(ctx, keyOf(row), {
       status: "failed",
       error: child.reason ?? child.status,
@@ -2236,6 +2237,17 @@ export async function skipFailedStep(
   // A rejected branch its join no longer needed owes nothing.
   if (stepDef?.type === "fanout" && joined && isHeldBranch(row)) {
     throw new CoreError("conflict", `conflict: step ${input.stepId} already joined`);
+  }
+  // Skipping a choose whose child still owes a publication would let the root
+  // read done without the backstop; refuse instead.
+  if (stepDef?.type === "choose_workflow") {
+    const childId = chooseStepChildRunId(row.result);
+    if (childId && unpublishedApprovalInTree(ctx, childId)) {
+      throw new CoreError(
+        "not_allowed",
+        `step ${input.stepId} cannot be skipped: a chosen workflow was approved for publishing and has not been published`,
+      );
+    }
   }
   const result = { skipped: true };
   const done = updateStep(ctx, keyOf(row), { status: "done", result, endedAt: ctx.now });
