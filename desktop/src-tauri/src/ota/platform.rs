@@ -62,6 +62,10 @@ pub(crate) struct JobDefinition {
     pub keep_alive: bool,
     pub run_at_load: bool,
 }
+/// True when `program` names a path inside some `*.app/Contents/...` bundle.
+pub(crate) fn program_inside_app_bundle(program: &str) -> bool {
+    program.contains(".app/Contents/")
+}
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LoadedJob {
     pub pid: Option<u32>,
@@ -697,11 +701,27 @@ pub(crate) async fn settle_absent<T>(
 }
 impl JobDefinition {
     pub(crate) fn to_plist(&self) -> Result<Vec<u8>, OtaError> {
-        let values = [
+        let mut values = vec![
             (
                 "Label".to_string(),
                 plist::Value::String(self.label.clone()),
             ),
+        ];
+        // Login Items attribute the job to the app only when ProgramArguments[0]
+        // is the bundled CLI inside the .app; standalone paths omit the key.
+        if self
+            .arguments
+            .first()
+            .is_some_and(|program| program_inside_app_bundle(program))
+        {
+            values.push((
+                "AssociatedBundleIdentifiers".to_string(),
+                plist::Value::Array(vec![plist::Value::String(
+                    super::trust::APP_ID.to_owned(),
+                )]),
+            ));
+        }
+        values.extend([
             (
                 "ProgramArguments".to_string(),
                 plist::Value::Array(
@@ -737,7 +757,7 @@ impl JobDefinition {
                 "ProcessType".to_string(),
                 plist::Value::String("Background".into()),
             ),
-        ];
+        ]);
         let mut bytes = Vec::new();
         plist::Value::Dictionary(values.into_iter().collect())
             .to_writer_xml(&mut bytes)
@@ -766,9 +786,18 @@ impl JobDefinition {
                     | "ProcessType"
                     | "StandardOutPath"
                     | "StandardErrorPath"
+                    | "AssociatedBundleIdentifiers"
             )
         }) {
             return Err(OtaError::Invalid);
+        }
+        if let Some(associated) = dict.get("AssociatedBundleIdentifiers") {
+            let ok = associated.as_array().is_some_and(|items| {
+                items.len() == 1 && items[0].as_string() == Some(super::trust::APP_ID)
+            });
+            if !ok {
+                return Err(OtaError::Invalid);
+            }
         }
         let result = Self::description(dict)?;
         if result.label.is_empty()
@@ -1793,6 +1822,55 @@ mod tests {
         assert!(child_exit_recorded(&directory, &launch, "boot-2").is_err());
         let reopened = super::super::platform_fs::PrivateDir::open(&directory.path).unwrap();
         assert!(child_exit_recorded(&reopened, &launch, "boot-1").unwrap());
+    }
+
+    #[test]
+    fn desktop_bundled_job_writes_associated_bundle_identifiers() {
+        let mut environment = BTreeMap::new();
+        environment.insert("HOME".into(), "/tmp/home".into());
+        environment.insert("PACER_HOME".into(), "/tmp/home".into());
+        let bundled = JobDefinition {
+            label: "com.pacer.test.service".into(),
+            arguments: vec![
+                "/tmp/private/current.app/Contents/Resources/pacer".into(),
+                "serve".into(),
+            ],
+            environment: environment.clone(),
+            keep_alive: true,
+            run_at_load: true,
+        };
+        let bytes = bundled.to_plist().unwrap();
+        let value = plist::Value::from_reader(std::io::Cursor::new(&bytes)).unwrap();
+        let associated = value
+            .as_dictionary()
+            .unwrap()
+            .get("AssociatedBundleIdentifiers")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            associated,
+            &vec![plist::Value::String(super::super::trust::APP_ID.into())]
+        );
+        assert_eq!(JobDefinition::from_plist(&bytes).unwrap(), bundled);
+        let standalone = JobDefinition {
+            label: "com.pacer.test.service".into(),
+            arguments: vec!["/opt/pacer".into(), "serve".into()],
+            environment,
+            keep_alive: true,
+            run_at_load: true,
+        };
+        let standalone_bytes = standalone.to_plist().unwrap();
+        assert!(plist::Value::from_reader(std::io::Cursor::new(&standalone_bytes))
+            .unwrap()
+            .as_dictionary()
+            .unwrap()
+            .get("AssociatedBundleIdentifiers")
+            .is_none());
+        let wrong = String::from_utf8(bytes)
+            .unwrap()
+            .replace(super::super::trust::APP_ID, "other.app");
+        assert!(JobDefinition::from_plist(wrong.as_bytes()).is_err());
     }
 
     fn definition() -> (Vec<u8>, plist::Value) {

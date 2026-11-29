@@ -1,4 +1,5 @@
 import { compiledNativeFixture, verifyNativeFixture } from "../update/desktop/native-fixture";
+import { DESKTOP_IDENTIFIERS } from "../update/desktop/bundle-identity";
 import { closeSync, mkdirSync, openSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Ctx } from "../types";
@@ -9,6 +10,10 @@ import { isDevArgv, pacerArgv } from "../install/self";
 import { runInstall } from "../install/txn";
 import { DEFAULT_PORT } from "../serve/constants";
 import { CoreError } from "../core/errors";
+/** Match Rust `program_inside_app_bundle`: the registered argv string, not a realpath. */
+function programInsideAppBundle(program: string): boolean {
+  return program.includes(".app/Contents/");
+}
 
 export const LABEL = "com.pacer.serve";
 export const MARKER = "Managed by pacer service";
@@ -100,12 +105,18 @@ const quote = (s: string, exec = false) => '"' + s.replaceAll("%", "%%").replace
 export function plist(ctx: Ctx, argv: string[], label: string = desktopServiceLabel(ctx)): string {
   const str = (s: string) => `<string>${xml(s)}</string>`;
   const log = join(ctx.pacerHome, "logs/serve.log");
+  // Login Items attribute the job to the app only when ProgramArguments[0] is the
+  // bundled CLI inside the .app; standalone CLI installs (including own-link
+  // paths that only realpath into the bundle) must not set the key.
+  const associated = argv[0] && programInsideAppBundle(argv[0])
+    ? `<key>AssociatedBundleIdentifiers</key><array>${str(DESKTOP_IDENTIFIERS.desktop)}</array>\n`
+    : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- ${MARKER} -->
 <plist version="1.0"><dict>
 <key>Label</key>${str(label)}
-<key>ProgramArguments</key><array>${[...argv, "serve"].map(str).join("")}</array>
+${associated}<key>ProgramArguments</key><array>${[...argv, "serve"].map(str).join("")}</array>
 <key>EnvironmentVariables</key><dict><key>HOME</key>${str(ctx.home)}<key>PATH</key>${str(servicePATH(ctx))}<key>PACER_HOME</key>${str(ctx.pacerHome)}${ctx.env.PACER_PORT ? `<key>PACER_PORT</key>${str(ctx.env.PACER_PORT)}` : ""}</dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
 <key>ThrottleInterval</key><integer>10</integer><key>ProcessType</key>${str("Standard")}
@@ -436,8 +447,12 @@ export type DesktopServiceRegistration = { label: string; argv: string[]; home: 
 /** Static provenance only: loaded launchd state and running process identity need native verification. */
 export function parseDesktopServiceRegistration(text: string, expectedLabel: string = LABEL): DesktopServiceRegistration {
   const data = parsePlistDictionary(text);
-  const allowed = new Set(["Label", "ProgramArguments", "EnvironmentVariables", "RunAtLoad", "KeepAlive", "ThrottleInterval", "ProcessType", "StandardOutPath", "StandardErrorPath"]);
+  const allowed = new Set(["Label", "ProgramArguments", "EnvironmentVariables", "RunAtLoad", "KeepAlive", "ThrottleInterval", "ProcessType", "StandardOutPath", "StandardErrorPath", "AssociatedBundleIdentifiers"]);
   if (Object.keys(data).some(key => !allowed.has(key))) throw new Error("unsupported service launch configuration");
+  const associated = data.AssociatedBundleIdentifiers;
+  if (associated !== undefined && !(Array.isArray(associated) && associated.length === 1 && associated[0] === DESKTOP_IDENTIFIERS.desktop)) {
+    throw new Error("unsupported service launch configuration");
+  }
   const argv = data.ProgramArguments, env = data.EnvironmentVariables;
   if (data.Label !== expectedLabel || !Array.isArray(argv) || !argv.every(arg => typeof arg === "string") ||
       !env || typeof env !== "object" || Array.isArray(env)) throw new Error("unrecognized service registration");
