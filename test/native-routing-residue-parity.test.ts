@@ -269,9 +269,16 @@ const OPS = "mode.hold,routing.route,task.retry_options";
 type Step = { op: string; params: unknown; native: boolean };
 
 /** Twin homes differ in their paths and in the moment each one reads its status. */
+// Q3(a): replies spell numbers as serde_json does while stored files keep JSON.stringify's
+// spelling, so normalise `until` through a JS number on both sides before comparing bytes.
 const normalize = (text: string, dir: string) => text.replaceAll(dir, "<home>")
   .replace(/"(evaluatedAt|validUntil|checkedAt|at|updatedAt|fetchedAt)":[\d.e+-]+/g, '"$1":<t>')
-  .replace(/"until":\s*(\d+(\.\d+)?)/g, (_, n) => `"until":${Math.abs(Number(n) - (Date.now() / 1000 + 7 * 86400)) < 600 ? "<week>" : n}`);
+  .replace(/"until":\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g, (_, n) => {
+    const value = Number(n);
+    return Math.abs(value - (Date.now() / 1000 + 7 * 86400)) < 600
+      ? '"until":<week>'
+      : `"until":${JSON.stringify(value)}`;
+  });
 
 async function stdio(dir: string, steps: Step[], forward: boolean) {
   const child = Bun.spawn([front!, "api", "--stdio"], {
@@ -371,7 +378,9 @@ for (const transport of ["stdio", "http"] as const) {
     expect(replies[4]).toContain('"until":<week>');
   }, 180_000);
 
-  test.skipIf(!front)(`${transport}: integral holds are written as JSON.stringify writes them`, async () => {
+  // Q3(a): replies keep serde's number spelling (normalised above); the state file keeps
+  // JSON.stringify's spelling and is compared byte-for-byte by `compare`.
+  test.skipIf(!front)(`${transport}: integral holds keep JS spelling on disk`, async () => {
     const replies = await compare(transport, { strategy: LOCAL }, () => [
       { op: "mode.hold", params: { mode: "relaxed", until: 1e16 }, native: true },
       { op: "mode.hold", params: { mode: "relaxed", until: 18446744073709549568 }, native: true },

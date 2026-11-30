@@ -133,7 +133,7 @@ pub fn repo_registry_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> boo
     project_strategy_ops::project_strategy_stays_forwarded(ctx, op, params)
 }
 
-/// `job.*`, `strategy.preview` and `executor.setup.models` inputs that only TypeScript reproduces.
+/// `job.*`, `executor.setup.models` and `setup.*` inputs that only TypeScript reproduces.
 pub fn job_strategy_setup_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
         "executor.setup.models" => {

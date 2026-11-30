@@ -137,19 +137,19 @@ fn forwards_only_runtime_text() {
     assert!(fifo.success());
     assert!(forwarded(get, json!({"repo": "github.com/a/b"})));
     fs::remove_file(dir.path().join(FILE)).unwrap();
-    // Every strategy shape is native since B8-5: YAML syntax errors, tab indentation and
-    // absolute active names are read with Rust's own text and Node's path.join.
+    // A missing or schema-invalid strategy is native; YAML syntax errors keep Bun's text.
     fs::write(dir.path().join("strategy.yaml"), "planner: nobody\n").unwrap();
     assert!(!forwarded("project.strategy.list", json!({})));
     fs::remove_file(dir.path().join("strategy.yaml")).unwrap();
     assert!(!forwarded("project.strategy.list", json!({})));
     fs::write(dir.path().join("strategy.yaml"), "planner: [\n").unwrap();
-    assert!(!forwarded("project.strategy.list", json!({})));
+    assert!(forwarded("project.strategy.list", json!({})));
+    // Bun reads tab indentation differently; `path.join` keeps an absolute active name inside home.
     fs::write(dir.path().join("strategy.yaml"), "\tplanner: nobody\n").unwrap();
-    assert!(!forwarded("project.strategy.list", json!({})));
+    assert!(forwarded("project.strategy.list", json!({})));
     fs::write(dir.path().join("strategy.yaml"), "planner: nobody\n").unwrap();
     fs::write(dir.path().join("active"), "/nonexistent/work").unwrap();
-    assert!(!forwarded("project.strategy.list", json!({})));
+    assert!(forwarded("project.strategy.list", json!({})));
 }
 
 #[test]

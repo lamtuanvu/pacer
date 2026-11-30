@@ -224,8 +224,8 @@ test.skipIf(!front)("strategy.preview without a loadable current strategy matche
   const assertS0 = (native: string[], forwarded: string[], fragment: string) => {
     native.forEach((line, i) => {
       const got = JSON.parse(line).error, want = JSON.parse(forwarded[i]!).error;
-      expect(`${i}: code ${line}`).toBe(`${i}: code ${want.code}`);
-      expect(`${i}: hint ${line}`).toBe(`${i}: hint ${JSON.stringify(want.hint)}`);
+      expect(`${i}: code ${got.data?.code}`).toBe(`${i}: code ${want.data?.code}`);
+      expect(`${i}: hint ${JSON.stringify(got.data?.hint)}`).toBe(`${i}: hint ${JSON.stringify(want.data?.hint)}`);
       expect(`${i}: message ${got.message}`).toContain(fragment);
     });
   };
@@ -246,7 +246,8 @@ test.skipIf(!front)("strategy.preview answers the YAML and active-name forward c
     const [native, forwarded] = await Promise.all([exchange(dir, cases, false), exchange(dir, cases, true)]);
     const got = JSON.parse(native[0]!).error, want = JSON.parse(forwarded[0]!).error;
     expect(got.code).toBe(want.code);
-    expect(got.hint).toBe(want.hint);
+    expect(got.data?.code).toBe(want.data?.code);
+    expect(got.data?.hint).toBe(want.data?.hint);
     expect(got.message).toContain(fragment);
   };
   for (const [text, fragment] of [

@@ -167,7 +167,8 @@ pub async fn mode_hold(
     let until = match until {
         Some(until) => until,
         None => {
-            let strategy = load_strategy(&ctx.pacer_home)
+            let strategy = crate::strategy_load::native_load(&ctx.pacer_home)
+                .ok_or_else(|| CoreError::new(Code::Internal, "strategy could not be loaded"))?
                 .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
             let parts = parts
                 .ok_or_else(|| {
@@ -387,6 +388,22 @@ mod tests {
         let error = hold(None).await.unwrap_err();
         assert_eq!(error.code, Code::Internal);
         assert!(error.message.contains("invalid strategy "));
+        // An absolute active name is joined under the home the way Node's path.join does.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let absolute = elsewhere.path().join("work");
+        std::fs::write(ctx.pacer_home.join("active"), absolute.to_str().unwrap()).unwrap();
+        let node_path = ctx
+            .pacer_home
+            .join("strategies")
+            .join(format!(
+                "{}.yaml",
+                absolute.to_str().unwrap().trim_start_matches('/')
+            ));
+        let error = hold(None).await.unwrap_err();
+        assert_eq!(
+            error.message,
+            format!("no strategy found at {}", node_path.display())
+        );
     }
 
     #[tokio::test]

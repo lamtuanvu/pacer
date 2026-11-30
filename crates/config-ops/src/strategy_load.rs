@@ -77,6 +77,52 @@ pub fn native_load(home: &Path) -> Option<Result<Value, StrategyError>> {
     Some(parse_strategy(&text, &path, &name))
 }
 
+/// The forward class the pre-B8-5 loader handed to TypeScript: runtime-only error text,
+/// YAML shapes Bun may read differently, and `active` names `path.join` resolves elsewhere.
+/// Kept for `project.strategy.*`, whose port belongs to another slice.
+pub fn strategy_forward_class(home: &Path) -> bool {
+    let (rust_path, name) = match strategy_path(home) {
+        Ok(found) => found,
+        Err(_) => return true,
+    };
+    let relative = if name == "default" {
+        "strategy.yaml".to_owned()
+    } else {
+        format!("strategies/{name}.yaml")
+    };
+    if node_path_join(home, &relative) != rust_path {
+        return true;
+    }
+    let text = match fs::read_to_string(&rust_path) {
+        Ok(text) => text,
+        Err(error) => return error.kind() != io::ErrorKind::NotFound,
+    };
+    matches!(
+        parse_strategy(&text, &rust_path, &name),
+        Err(StrategyError::Invalid { problems, .. })
+            if problems.iter().any(|problem| problem.starts_with("YAML syntax error: "))
+    ) || yaml_may_differ(&text)
+}
+
+/// Shapes Bun's YAML reader and the Rust reader read differently, or may.
+fn yaml_may_differ(text: &str) -> bool {
+    let markers = text
+        .split(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+        .enumerate()
+        .any(|(i, line)| {
+            ["---", "..."].iter().any(|marker| {
+                line.strip_prefix(marker)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+                    && (i > 0 || *marker == "...")
+            })
+        });
+    markers
+        || text.contains(['\t', '&'])
+        || text.contains("<<")
+        || text.contains("__proto__")
+        || (text.contains(['[', '{']) && text.contains(['|', '>', '!']))
+}
+
 /// Whether an operation that needs the active strategy loaded still defers to TypeScript:
 /// only when Rust cannot load it at all. Readable strategies are always native now.
 pub fn active_strategy_needs_core(home: &Path) -> bool {

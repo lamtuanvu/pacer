@@ -1,10 +1,14 @@
 //! Native repository executor overrides (`src/core/project-strategies.ts`,
 //! `src/config/project-strategies.ts`). Absolute checkout paths resolve and register through
-//! `pacer-repos` git identity. An unusual registry and a policy file that is neither a regular
-//! file nor a directory keep TypeScript's reading and error text. Those inputs stay forwarded;
-//! strategies are always loaded natively since B8-5.
+//! `pacer-repos` git identity. An unusual registry, a strategy that `strategy_load` leaves to
+//! TypeScript (YAML syntax or I/O error, a YAML shape Bun reads differently, or an active name
+//! `path.join` resolves elsewhere), and a policy file that is neither a regular file nor a
+//! directory keep TypeScript's reading and error text. Those inputs stay forwarded.
 #![allow(clippy::result_large_err)]
-use crate::repo_registry_ops::{params_object, received};
+use crate::{
+    repo_registry_ops::{params_object, received},
+    strategy_load,
+};
 use pacer_config::{project_messaging::project_key, strategy::load_strategy};
 use pacer_foundation::{
     Ctx,
@@ -31,6 +35,7 @@ pub fn project_strategy_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> 
         .as_str()
         .is_some_and(|repo| Path::new(repo).is_absolute());
     repo_registry::registry_needs_core(&ctx.pacer_home, registers)
+        || strategy_load::strategy_forward_class(&ctx.pacer_home)
         || policy_file_needs_core(&ctx.pacer_home)
 }
 

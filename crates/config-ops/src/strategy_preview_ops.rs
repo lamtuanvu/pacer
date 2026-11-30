@@ -2,9 +2,8 @@
 //! serializes and validates the draft, then ranks each strategy over the usage-broker
 //! rows TypeScript computed for it: the bridge runs `preview`'s two read-only
 //! `computeStatus` calls, which share one readings map, and returns `{current, draft}`
-//! parts. A base strategy `strategy_load` leaves to TypeScript forwards, as does a
-//! draft source whose YAML Bun may read differently or that Rust cannot read. A
-//! missing or schema-invalid base strategy fails natively.
+//! parts. Since B8-5 the base strategy is loaded natively with Node's `path.join`; a
+//! missing, schema-invalid or unreadable base strategy fails natively with Rust's text.
 #![allow(clippy::result_large_err)]
 use crate::config_writes::STRATEGY_HINT;
 use pacer_config::strategy_write::{DraftPreview, preview_draft};
