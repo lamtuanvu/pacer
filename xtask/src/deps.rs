@@ -94,9 +94,7 @@ pub fn check(policy: &Policy, edges: &[Edge]) -> Vec<String> {
             // crates allowed to depend on a composition crate (CRATE-4, amendment 0.28.0).
             let composition = matches!(
                 (edge.from.as_str(), edge.to.as_str()),
-                ("pacer", "pacer-cli")
-                    | ("pacer-cli", "pacer-server")
-                    | ("pacer-cli", "pacer-tui")
+                ("pacer", "pacer-cli") | ("pacer-cli", "pacer-server") | ("pacer-cli", "pacer-tui")
             );
             if matches!(
                 edge.to.as_str(),

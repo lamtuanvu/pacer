@@ -18,6 +18,7 @@ use std::{
 };
 
 const GOLDEN: &str = include_str!("../../../cli/tests/golden/cli/foundation.json");
+const DASHBOARD_GOLDEN: &str = include_str!("../../../cli/tests/golden/cli/dashboard.json");
 const HOMES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../cli/tests/golden/homes");
 
 #[derive(Debug, serde::Deserialize)]
@@ -50,6 +51,8 @@ struct Reply {
     result: Option<Value>,
     error: Option<Value>,
     status: Option<u16>,
+    #[serde(default)]
+    path: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -147,12 +150,32 @@ fn serve(replies: Vec<Reply>) -> Server {
     let thread_stop = Arc::clone(&stop);
     let thread_calls = Arc::clone(&calls);
     let handle = thread::spawn(move || {
+        let fixed: Vec<(String, String)> = replies
+            .iter()
+            .filter_map(|reply| {
+                reply.path.as_ref().map(|path| {
+                    (
+                        path.clone(),
+                        reply.result.clone().unwrap_or_default().to_string(),
+                    )
+                })
+            })
+            .collect();
         let ops: Vec<Value> = replies
             .iter()
+            .filter(|reply| reply.path.is_none())
             .map(|reply| json!(reply.op))
             .chain(["api.list", "api.describe", "version.get"].map(Value::from))
             .collect();
-        let hello = json!({"protocol":"3.0.0","pacer":"test","ops":ops,"events":[]}).to_string();
+        // Dashboard cases carry a fixed `/v3/snapshot` route; their TS fake
+        // answers hello with the full op catalog, so leave `ops` absent to
+        // keep every capability enabled (the controller treats absent ops as
+        // "all supported"). Other areas keep the recorded op list.
+        let hello = if fixed.is_empty() {
+            json!({"protocol":"3.0.0","pacer":"test","ops":ops,"events":[]}).to_string()
+        } else {
+            json!({"protocol":"3.0.0","pacer":"test","events":[]}).to_string()
+        };
         let mut next = 0usize;
         let deadline = Instant::now() + Duration::from_secs(20);
         while !thread_stop.load(Ordering::SeqCst) && Instant::now() < deadline {
@@ -169,6 +192,12 @@ fn serve(replies: Vec<Reply>) -> Server {
                     let mut parts = line.split_whitespace();
                     let method = parts.next().unwrap_or_default().to_owned();
                     let path = parts.next().unwrap_or_default().to_owned();
+                    if method == "GET"
+                        && let Some((_, body)) = fixed.iter().find(|(route, _)| route == &path)
+                    {
+                        respond(&mut stream, 200, "", body);
+                        continue;
+                    }
                     match (method.as_str(), path.as_str()) {
                         ("GET", "/health") => {
                             respond(&mut stream, 200, "x-pacer: 1\r\n", r#"{"ok":true}"#)
@@ -299,17 +328,28 @@ fn run_case(case: &Case) {
     assert_eq!(err, case.expect.stderr, "{}: stderr", case.name);
     if let Some(server) = &server {
         let calls = server.calls.lock().unwrap().clone();
-        let expected: Vec<(String, Value)> = case
-            .replies
-            .iter()
-            .map(|reply| (reply.op.clone(), reply.params.clone()))
-            .collect();
+        // The recorder falls back to the declared replies when the command
+        // makes no calls (a fixed snapshot route means declared, not received).
+        let declared = case.replies.iter().any(|reply| reply.path.is_some());
+        let expected: Vec<(String, Value)> = if declared {
+            Vec::new()
+        } else {
+            case.replies
+                .iter()
+                .map(|reply| (reply.op.clone(), reply.params.clone()))
+                .collect()
+        };
         assert_eq!(calls, expected, "{}: operation sequence", case.name);
     }
 }
 
 pub fn run_area(area: &str) {
-    let golden: Golden = serde_json::from_str(GOLDEN).unwrap();
+    let source = if area == "dashboard" {
+        DASHBOARD_GOLDEN
+    } else {
+        GOLDEN
+    };
+    let golden: Golden = serde_json::from_str(source).unwrap();
     assert_eq!(golden.schema, 1);
     let cases: Vec<&Case> = golden
         .cases

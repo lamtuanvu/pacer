@@ -171,6 +171,7 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
         }
         "pause" => return Some(emit(&commands::delegation::pause(&args[1..], env))),
         "resume" => return Some(emit(&commands::delegation::resume(&args[1..], env))),
+        "dashboard" => return Some(crate::dashboard::run(&args[1..], env)),
         "api" => {
             let rest = &args[1..];
             if rest.first().map(String::as_str) == Some("--stdio") {

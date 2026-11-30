@@ -21,6 +21,7 @@ url = "2"
 tokio.workspace = true
 jiff = "0.2.38"
 pacer-server = { path = "../server" }
+pacer-tui = { path = "../tui" }
 pacer-cli-render = { path = "../cli-render" }
 
 [dev-dependencies]

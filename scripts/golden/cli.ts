@@ -17,10 +17,12 @@ import {
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { readFileSync as readFile } from "node:fs";
 import { callOp } from "../../src/api/ops";
 import { helloBody } from "../../src/api/protocol";
 import { makeCtx } from "../../src/ctx";
 import { cases as foundation } from "./cli/cases/foundation";
+import { cases as dashboard } from "./cli/cases/dashboard";
 
 export type GoldenError = { code: string; message: string; hint?: string };
 export type GoldenReply = {
@@ -29,6 +31,8 @@ export type GoldenReply = {
   result?: unknown;
   error?: GoldenError;
   status?: number;
+  /** A fixed GET route (e.g. `/v3/snapshot`) answered from `result`. */
+  path?: string;
 };
 export type CliCase = {
   name: string;
@@ -47,9 +51,13 @@ type Recorded = CliCase & { replies: GoldenReply[]; expect: Expect };
 const root = resolve(import.meta.dir, "..", "..");
 const cli = join(root, "src", "cli.ts");
 const homeDir = join(root, "crates", "cli", "tests", "golden", "homes");
-const outPath = join(root, "crates", "cli", "tests", "golden", "cli", "foundation.json");
+const outPath = (area: string) =>
+  join(root, "crates", "cli", "tests", "golden", "cli", `${area}.json`);
 const check = process.argv.includes("--check");
-const allCases: CliCase[] = [...foundation];
+const areas: [string, CliCase[]][] = [
+  ["foundation", foundation],
+  ["dashboard", dashboard],
+];
 
 const envFor = (home: string, user: string, extra: Record<string, string>) => {
   const env: Record<string, string> = { ...process.env } as Record<string, string>;
@@ -140,8 +148,15 @@ async function record(item: CliCase): Promise<Recorded> {
     const received: GoldenReply[] = [];
     if (item.service === "fake") {
       let next = 0;
+      const fixed = (item.replies ?? []).filter(reply => reply.path);
       server = createServer(async (request, response) => {
         const url = request.url ?? "";
+        const exact = fixed.find(reply => reply.path === url);
+        if (request.method === "GET" && exact) {
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify(exact.result ?? {}));
+          return;
+        }
         if (request.method === "GET" && url === "/health") {
           response.writeHead(200, { "x-pacer": "1", "content-type": "application/json" });
           response.end('{"ok":true}');
@@ -227,21 +242,24 @@ async function record(item: CliCase): Promise<Recorded> {
 }
 
 async function main() {
-  const built: Recorded[] = [];
-  for (const item of allCases) built.push(await record(item));
-  const text = `${JSON.stringify({ schema: 1, cases: built }, null, 2)}\n`;
-  if (check) {
-    const committed = readFileSync(outPath, "utf8");
-    if (committed !== text) {
-      console.error(`stale golden: ${outPath}`);
-      process.exit(1);
+  for (const [area, cases] of areas) {
+    const built: Recorded[] = [];
+    for (const item of cases) built.push(await record(item));
+    const text = `${JSON.stringify({ schema: 1, cases: built }, null, 2)}\n`;
+    const path = outPath(area);
+    if (check) {
+      const committed = readFileSync(path, "utf8");
+      if (committed !== text) {
+        console.error(`stale golden: ${path}`);
+        process.exit(1);
+      }
+      console.log(`CLI ${area} goldens are current (${built.length} cases).`);
+      continue;
     }
-    console.log(`CLI goldens are current (${built.length} cases).`);
-    return;
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+    console.log(`Recorded ${built.length} CLI ${area} goldens to ${path}`);
   }
-  mkdirSync(join(outPath, ".."), { recursive: true });
-  writeFileSync(outPath, text);
-  console.log(`Recorded ${built.length} CLI goldens to ${outPath}`);
 }
 
 await main();

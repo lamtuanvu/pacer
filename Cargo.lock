@@ -1544,6 +1544,7 @@ dependencies = [
  "pacer-cli-render",
  "pacer-foundation",
  "pacer-server",
+ "pacer-tui",
  "serde_json",
  "sha2",
  "tempfile",

@@ -6,3 +6,8 @@ mod golden;
 fn foundation_goldens() {
     golden::run_area("foundation");
 }
+
+#[test]
+fn dashboard_goldens() {
+    golden::run_area("dashboard");
+}

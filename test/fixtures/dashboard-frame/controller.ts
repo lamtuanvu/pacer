@@ -98,7 +98,7 @@ const reducerCases: ReducerCase[] = [
         "a": { label: "attach", effect: { type: "attach", id: "t-1", target: "tmux" } },
         "o": { label: "handoff", effect: { type: "handoff", argv: ["pacer", "account", "add"], label: "Add account" } },
         "v": { label: "flow", effect: { type: "flow", name: "machine-step", params: { key: "execution.local_max_tasks" } } },
-        "l": { label: "local", effect: { type: "local", run: () => {} } },
+        "l": { label: "local", effect: { type: "local", label: "Local effect", run: () => {} } },
       })],
     }),
     keys: ["H", "a", "o", "v", "l"],

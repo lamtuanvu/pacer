@@ -269,6 +269,20 @@ impl Client {
         }
     }
 
+    /// The complete v3 snapshot the dashboard renders
+    /// (`src/dashboard/client.ts:37`, `snapshot.get` on the local transport).
+    pub fn snapshot(&self) -> Result<Value, ApiError> {
+        match &self.transport {
+            Transport::Http { .. } => {
+                let (status, _, text) = self.api_get("/v3/snapshot")?;
+                service_reply(status, &text)
+            }
+            Transport::Local(local) => local
+                .call("snapshot.get", serde_json::json!({}))
+                .map_err(Into::into),
+        }
+    }
+
     pub fn call(&self, op: &str, params: Value) -> Result<Value, ApiError> {
         match &self.transport {
             Transport::Http { .. } => {
