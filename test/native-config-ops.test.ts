@@ -90,7 +90,7 @@ test("native registry matches every TS config operation result, bytes and public
   for (const [op,params,setup] of cases) await compare(op,params,setup);
 }, 60_000);
 
-test("planner and backend config.set run natively when no integration install or Orca probe is needed", async () => {
+test("planner and backend config.set run natively, including the Orca readiness warning", async () => {
   const executor = {PACER_ROLE: "executor"};
   const cases: [unknown, Record<string, string>?][] = [
     [{key:"planner",value:"codex",integrations:"skip"}],
@@ -113,16 +113,18 @@ test("planner and backend config.set run natively when no integration install or
     [{key:"execution.backend",value:"orca"}, {PACER_BACKEND:"direct"}],
     [{key:"execution.backend",value:"orca"}, {PACER_BACKEND:"orca"}],
     [{key:"execution.backend",value:"elsewhere"}, {PACER_BACKEND:"orca"}],
+    [{key:"execution.backend",value:"orca"}, {PATH:"/nonexistent-orca-bin"}],
+    [{key:"execution.backend",value:"orca"}, {PACER_BACKEND:"", PATH:"/nonexistent-orca-bin"}],
   ];
   for (const [params, env] of cases) await compare("config.set", params, undefined, undefined, env);
 }, 60_000);
 
-test("changed planner installs and Orca backend without PACER_BACKEND stay forwarded", () => {
+// Named exception: only a changed planner install still reaches TypeScript.
+// Orca readiness is answered natively and is covered by the compare cases above.
+test("changed planner installs take the named forwarding exception", () => {
   for (const [params, env] of [
     [{key:"planner",value:"codex",integrations:"install"}, {}],
     [{key:"planner",value:"cursor",integrations:"install"}, {}],
-    [{key:"execution.backend",value:"orca"}, {}],
-    [{key:"execution.backend",value:"orca"}, {PACER_BACKEND:""}],
   ] as const) {
     const rs = home(), before = readFileSync(join(rs, "strategy.yaml"));
     const input = JSON.stringify({op:"config.set",params,home:rs,now:1_700_000_000,agent:"fixture",env}) + "\n";

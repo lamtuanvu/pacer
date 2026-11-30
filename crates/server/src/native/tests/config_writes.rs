@@ -390,14 +390,15 @@ fn config_events(ctx: &Ctx) -> usize {
 }
 
 #[test]
-fn only_changed_planner_installs_and_orca_without_env_stay_forwarded() {
-    let forwarded = crate::native::config_set_stays_forwarded;
+fn only_changed_planner_installs_take_the_named_exception() {
+    let excepted = crate::native::planner_install_exception;
     let (_dir, plain) = goldens_ctx(&[]);
-    assert!(forwarded(
+    assert!(excepted(
         &plain,
         &json!({"key":"planner","value":"codex","integrations":"install"})
     ));
-    assert!(forwarded(
+    // Orca readiness now answers natively on both doors.
+    assert!(!excepted(
         &plain,
         &json!({"key":"execution.backend","value":"orca"})
     ));
@@ -411,15 +412,15 @@ fn only_changed_planner_installs_and_orca_without_env_stay_forwarded() {
         json!({"key":"execution.backend","value":"elsewhere"}),
         json!({"key":"update_check","value":false}),
     ] {
-        assert!(!forwarded(&plain, &native), "{native}");
+        assert!(!excepted(&plain, &native), "{native}");
     }
     let (_dir, env) = goldens_ctx(&[("PACER_BACKEND", "direct")]);
-    assert!(!forwarded(
+    assert!(!excepted(
         &env,
         &json!({"key":"execution.backend","value":"orca"})
     ));
     let (_dir, executor) = goldens_ctx(&[("PACER_ROLE", "executor")]);
-    assert!(!forwarded(
+    assert!(!excepted(
         &executor,
         &json!({"key":"planner","value":"codex","integrations":"install"})
     ));
@@ -528,6 +529,22 @@ async fn backend_direct_and_env_override_run_natively_with_hint() {
     );
     assert!(orca.get("notes").is_none());
     assert_eq!(config_events(&env), 1);
+}
+
+#[tokio::test]
+async fn backend_orca_without_env_answers_natively_with_the_not_running_warning() {
+    let empty_bin = tempfile::tempdir().unwrap();
+    let (_dir, ctx) = goldens_ctx(&[("PATH", empty_bin.path().to_string_lossy().as_ref())]);
+    let orca = config_set(&ctx, json!({"key":"execution.backend","value":"orca"}))
+        .await
+        .unwrap();
+    assert_eq!(orca["value"], "orca");
+    assert_eq!(
+        orca["warning"],
+        "Orca isn't running; tasks run directly until it is."
+    );
+    assert!(orca.get("notes").is_none());
+    assert_eq!(config_events(&ctx), 1);
 }
 
 #[cfg(unix)]
