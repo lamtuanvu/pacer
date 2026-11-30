@@ -708,7 +708,7 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
   // publish_hold on every live run with an open failed step (publish-hold.ts), so
   // such a run is never left waiting with nothing in Needs you. A tree with work
   // under way shows nothing: no healthy run is offered Stop run for a debt.
-  for (const { run, failed } of publishHolds(ctx, live)) {
+  for (const { run, failed, retryable } of publishHolds(ctx, live)) {
     const subject = runDetailSubject(run);
     // Stable since from the open failed steps (not run.updatedAt): a dismiss
     // must survive unrelated run updates that would otherwise re-notify.
@@ -721,7 +721,7 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
       severity: "blocked",
       repo: null,
       title: gateTitle("A workflow was approved for publishing and has not been published", run, letters),
-      detail: `${subject}. Publishing did not happen, so this run cannot finish. Retry the failed step, or stop the run.`,
+      detail: `${subject}. Publishing did not happen, so this run cannot finish. ${retryable ? "Retry the failed step, or stop the run." : "No retries are left: stop the run."}`,
       raisedAt: at,
       since: at,
       notify: notifyLevelForRun("question", run, ctx.now, { since: at, unblocks: "run" }),

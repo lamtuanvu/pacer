@@ -16,6 +16,7 @@ import type { Ctx } from "../src/types";
 import type { DelegateInput } from "../src/tasks/api";
 import type { TaskState } from "../src/tasks/types";
 import { deriveWorkflowAttention } from "../src/workflow/attention";
+import { submitGraph } from "../src/workflow/generate";
 import {
   answerHumanStep, chooseWorkflow, failRun, recordStepResult, retryFailedStep, skipFailedStep, startRun,
   type EngineDeps,
@@ -58,6 +59,20 @@ const pair: WorkflowDef = {
   steps: { go: work("Go"), a: { type: "choose_workflow" }, b: { type: "choose_workflow" }, done: { type: "end" } },
   edges: [{ from: "go", to: "a" }, { from: "go", to: "b" }, { from: "a", to: "done" }, { from: "b", to: "done" }],
 };
+/** Plans its work as a generated graph, with no replan policy. */
+const planned: WorkflowDef = {
+  id: "inv/planned", version: 1, entry: "plan",
+  steps: {
+    plan: { type: "generate", prompt: "Plan", limits: { step_types: ["agent"], max_steps: 3 } },
+    done: { type: "end" },
+  },
+  edges: [{ from: "plan", to: "done" }],
+};
+const plan: WorkflowDef = {
+  id: "inv/plan", version: 1, entry: "build",
+  steps: { build: { type: "agent", kind: "feature", prompt: "Build" }, done: { type: "end" } },
+  edges: [{ from: "build", to: "done" }],
+};
 /** Consults a chosen child, then publishes itself. */
 const consult: WorkflowDef = {
   id: "inv/consult", version: 1, entry: "ask",
@@ -73,7 +88,7 @@ function world() {
   writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders:\n  codex: {}\n");
   const repo = gitRepo();
   const sha = Bun.spawnSync(["git", "-C", repo, "rev-parse", "main"]).stdout.toString().trim();
-  for (const def of [leaf, helper, router, pair, consult]) addDefinition(ctx, def, JSON.stringify(def), { prompts: {} });
+  for (const def of [leaf, helper, router, pair, consult, planned]) addDefinition(ctx, def, JSON.stringify(def), { prompts: {} });
   const deps: EngineDeps = {
     delegate: async (c: Ctx, input: DelegateInput) => createTask(c, {
       brief: input.brief, kind: input.kind ?? null, requestedExecutor: null, timeoutS: 600,
@@ -180,7 +195,7 @@ function world() {
   const holds = (id: string) => deriveWorkflowAttention(ctx).filter(i => i.id === `publish_hold:${id}`);
   return {
     ctx, tick, check, healthy, latest, start, choose, approve, publish, settle, fail, retry, skip,
-    owingThenFailed, status, holds,
+    owingThenFailed, status, holds, deps,
   };
 }
 
@@ -329,6 +344,23 @@ const cases: Array<[string, (w: W) => Promise<void>]> = [
     // The end takes the first edge that reaches it; skip the failed step otherwise.
     if (w.status(root.id) !== "done") await w.skip(root.id, "b");
     expect(w.status(root.id)).toBe("done");
+  }],
+  ["a generated child with work under way is never held; once it is stuck the debt shows (B5)", async w => {
+    const root = await w.start(router);
+    await w.owingThenFailed(root.id, "pick");
+    await w.retry(root.id, "pick");
+    const r = await w.choose(root.id, "pick", planned);
+    expect((await submitGraph(w.ctx, { runId: r.id, stepId: "plan", source: plan }, w.deps)).ok).toBe(true);
+    await w.tick();
+    const generated = workflowDatabase(w.ctx).query<{ id: string }, [string]>(
+      "SELECT id FROM workflow_runs WHERE parent_run_id = ?").get(r.id)!.id;
+    expect(w.latest(generated, "build").status).toBe("running");
+    expect(w.holds(root.id)).toEqual([]);
+    expect(w.holds(r.id)).toEqual([]);
+    for (let i = 0; i < 2; i++) await w.settle(generated, "build", "failed");
+    expect(w.status(root.id)).toBe("waiting");
+    const items = deriveWorkflowAttention(w.ctx).filter(item => item.id.startsWith("publish_hold:"));
+    expect(items.length).toBeGreaterThan(0);
   }],
   ["retries exhausted on owing children: the root fails with the publish reason", async w => {
     const root = await w.start(router);

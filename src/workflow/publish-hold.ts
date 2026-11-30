@@ -46,7 +46,7 @@ export function approvedTipFromReason(reason: string): string | null {
 // - Done. A run never reads done while its tree owes (patchRun guard, finishRun).
 // - Stuck. A tree owes and is idle: no live run in the whole root tree has work
 //   under way (a running task, a waiting question, a choose step still to be
-//   chosen). Then every live run in it with an open failed step shows
+//   chosen; a generate step counts only while its generated child does). Then every live run in it with an open failed step shows
 //   `publish_hold` (Stop run, or retry). While anything in the tree is busy,
 //   nothing is shown and nothing is failed for a publish debt.
 // - Dead end. In an idle tree, a choose step whose retries are used up, and one of
@@ -239,15 +239,20 @@ function treeRuns(ctx: Ctx, rootId: string): RunRow[] {
 }
 
 /** A live run has work under way: a running or waiting step, other than a choose
- *  step whose chosen child is still live (that child is judged itself). A live run
- *  with no such step and no failed step is between steps, which also counts. */
+ *  step whose chosen child is still live (that child is judged itself) and a
+ *  generate step whose live generated child has nothing under way (that child is
+ *  not in the tree, so it is judged here). A live run with no such step and no
+ *  failed step is between steps, which also counts. */
 function busy(ctx: Ctx, run: RunRow): boolean {
   const def = definitionOf(ctx, run);
   const open = stepsOfRun(ctx, run.id).filter(s => s.status === "running" || s.status === "waiting");
   const work = open.filter(s => {
-    if (def?.steps[s.stepId]?.type !== "choose_workflow") return true;
+    const type = def?.steps[s.stepId]?.type;
+    if (type !== "choose_workflow" && type !== "generate") return true;
     const childId = chooseStepChildRunId(s.result);
-    return !childId || !isLive(getRun(ctx, childId));
+    const child = childId ? getRun(ctx, childId) : null;
+    if (!child || !isLive(child)) return true;
+    return type === "generate" && busy(ctx, child);
   });
   if (work.length > 0) return true;
   return open.length === 0 && openFailedRows(ctx, run.id).length === 0;
@@ -260,7 +265,7 @@ function stuckTree(ctx: Ctx, rootId: string): RunRow[] | null {
   return unpublishedApprovalInTree(ctx, rootId) ? live : null;
 }
 
-export type PublishHold = { run: RunRow; failed: StepRow[] };
+export type PublishHold = { run: RunRow; failed: StepRow[]; retryable: boolean };
 
 /** The `publish_hold` items: in each stuck root tree, every live run with an open
  *  failed step. Empty while anything in that tree is under way. */
@@ -270,7 +275,9 @@ export function publishHolds(ctx: Ctx, live: RunRow[]): PublishHold[] {
   for (const rootId of roots) {
     for (const run of stuckTree(ctx, rootId) ?? []) {
       const failed = openFailedRows(ctx, run.id);
-      if (failed.length > 0) out.push({ run, failed });
+      if (failed.length === 0) continue;
+      const retryable = failed.some(s => failedAttemptCount(ctx, run.id, s.stepId, s.branch) <= MAX_STEP_RETRIES);
+      out.push({ run, failed, retryable });
     }
   }
   return out;
