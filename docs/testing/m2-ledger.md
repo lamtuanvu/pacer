@@ -832,3 +832,28 @@ Total forwarded: **0**.
 When a prefix cutover lands, move those ops into the detailed table as Native
 or keep an explicit Forwarded row with the residual reason. Do not delete a
 prefix row until every op under it is accounted for.
+
+## Service loops (M3 B1.1)
+
+| Loop | Cadence | Owner today | Notes |
+| --- | --- | --- | --- |
+| supervision + task-JSON reconcile | 10 s + 0–2 s jitter; reconcile ≤ 1/60 s | **Rust `pacer-service`** (B1.1) | The TypeScript supervision Worker, its in-process 5 s fallback and `src/tasks/supervision-worker.ts` are deleted. Native branches settle pre-launch stops, dead runs, relaunch throttles, handover gaps and never-started runners under `task-<id>`; provider stops and Core-held checks go through `/_internal/loop-effects`. Health at `state/service-loops.json`; `doctor` reads both it and `state/background-worker.json` until B1.4. Runner spawn is owned by `RunSpawnOwner::NativeSupervisor`. Parity: `test/native-supervise-parity.test.ts`, `crates/lifecycle/tests/run_spawn_parity.rs`. |
+| pump + queue drain, auto-clean, task history, job recovery, broker, certification, usage, observations, background worker | see B1 plan | TypeScript (unchanged) | B1.2–B1.4 move these one loop family at a time and delete each TypeScript path in the same PR. |
+
+### Private loop effects (`/_internal/loop-effects`)
+
+Bearer-only serve route added in B1.1; one Rust client
+(`crates/core-bridge/src/loop_effects_sync.rs`). Every kind names the slice
+that deletes it (B0c, B3, B5); the route and client go with the last kind.
+
+| Kind | Added in | Runs in Core | Deleting slice |
+| --- | --- | --- | --- |
+| `supervise.stop-reconcile` `{id}` | B1.1 | executor-provider stop branches of `superviseTaskRecord` | B0c (Rust-held one-use grants) |
+| `supervise.live-workers` `{}` | B1.1 | `reapLiveWorkers` | B3 |
+| `supervise.agent-session-checks` `{}` | B1.1 | `superviseAgentSessionChecks` | B5 |
+
+**Gate delta (B1.1):** service loops in TS −1 (supervision worker and its
+in-process fallback); `_internal` HTTP routes +1 (`/_internal/loop-effects`);
+core-bridge files +1 (`loop_effects_sync.rs`). CT-11: real delegation, kill the
+`_run` runner and confirm relaunch within ~12 s, then stop and confirm
+settlement; real SSH remains UNVERIFIED (SEC-6).

@@ -36,7 +36,7 @@ function fixture() {
   const revoked = issueAssistantGrant(base, { turnId: REVOKED, conversationId: "c-1", expiresAt: start + 3600 });
   revokeAssistantGrants(base, REVOKED);
   const close = openTurn(base, TURN);
-  const server = startServer(() => ({ ...base, now: start }), { port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false });
+  const server = startServer(() => ({ ...base, now: start }), { port: 0, listener: false, pumpMs: 0, backgroundWorker: false, });
   const port = server.port;
   const call = async (path: string, bearer: string, init: RequestInit = {}) => {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
@@ -112,7 +112,7 @@ test("behind the front door, the task header forwards pag_ only to assistant.too
   const revoked = issueAssistantGrant(base, { turnId: "turn-http000012", conversationId: "c-1", expiresAt: start + 3600 });
   revokeAssistantGrants(base, "turn-http000012");
   const close = openTurn(base, turn);
-  const server = startServer(() => ({ ...base, now: start }), { port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false, internal: { token: "i".repeat(64) } });
+  const server = startServer(() => ({ ...base, now: start }), { port: 0, listener: false, pumpMs: 0, backgroundWorker: false, internal: { token: "i".repeat(64) } });
   const port = server.port;
   const forwarded = (path: string, grant: string, method = "POST", turnId = turn) => fetch(`http://127.0.0.1:${port}${path}`, {
     method,

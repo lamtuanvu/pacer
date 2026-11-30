@@ -24,6 +24,7 @@ pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-store = { path = "../store" }
+pacer-service = { path = "../service" }
 pacer-read-model = { path = "../read-model" }
 pacer-task-ops = { path = "../task-ops" }
 pacer-config-ops = { path = "../config-ops" }

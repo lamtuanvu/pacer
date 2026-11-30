@@ -53,7 +53,9 @@ test("supervise.stop-reconcile returns the same summary as the direct TS call", 
     t.state = "running";
     t.executor = "pacer-exec-direct";
   });
-  const expected = summarizeTask(await superviseTask(c, task.id));
+  const supervised = await superviseTask(c, task.id);
+  expect(supervised).not.toBeNull();
+  const expected = summarizeTask(supervised!);
   await withServer(c, async post => {
     const reply = await post(JSON.stringify({ request: { kind: "supervise.stop-reconcile", id: task.id } }));
     expect(reply.status).toBe(200);
