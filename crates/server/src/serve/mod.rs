@@ -10,6 +10,9 @@ mod events_sse;
 #[cfg(test)]
 #[path = "tests/events_sse.rs"]
 mod events_sse_tests;
+#[cfg(test)]
+#[path = "tests/fallthrough.rs"]
+mod fallthrough_tests;
 pub mod heartbeat;
 mod js_trim;
 #[cfg(test)]
@@ -854,17 +857,85 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
     if let Some(response) = app_assets::route(&req) {
         return response;
     }
-    let Some(target) = state.core.target().await else {
-        return proxy::unavailable(path.starts_with("/app/"));
-    };
+    // The front door answers every remaining path natively. Only the /v2
+    // compatibility family, Core-owned task/scoped grants, the documented
+    // PACER_FORWARD_OPS escape hatches, the assistant stream until B4 and
+    // session WebSockets until B5 still reach Core. The escape-hatch decisions
+    // stay with the native handlers above; this is only their final hop.
+    if path.starts_with("/v2/")
+        || is_assistant_stream(path)
+        || auth == auth::AuthKind::Task
+        || state.scoped_work
+        || forward_escape(&state, &req, path)
+    {
+        let Some(target) = state.core.target().await else {
+            return proxy::unavailable(path.starts_with("/app/"));
+        };
+        return proxy::forward(req, target, auth).await;
+    }
     if (path.starts_with("/v2/tasks/") || path.starts_with("/v3/tasks/"))
         && path.ends_with("/session")
         && header_value(req.headers(), "upgrade")
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
     {
+        let Some(target) = state.core.target().await else {
+            return proxy::unavailable(false);
+        };
         return ws::bridge(req, target, auth).await;
     }
-    proxy::forward(req, target, auth).await
+    if path.starts_with("/v3/") {
+        // src/api/http.ts final branch: errorResponse({ code: "unknown_op",
+        // message: "not found" }); src/serve/http.ts sets X-Pacer on every
+        // versioned reply, including its errors.
+        let mut response = native_json(
+            StatusCode::NOT_FOUND,
+            serde_json::json!({"error":{"code":"unknown_op","message":"not found"}}),
+        );
+        response
+            .headers_mut()
+            .insert("x-pacer", axum::http::HeaderValue::from_static("1"));
+        return response;
+    }
+    // src/serve/http.ts final fallback for paths outside the versioned families.
+    if path == "/state" || path.starts_with("/console/") {
+        return (StatusCode::NOT_FOUND, "not found\n").into_response();
+    }
+    if req.method() != axum::http::Method::GET {
+        return (StatusCode::METHOD_NOT_ALLOWED, "method not allowed\n").into_response();
+    }
+    (StatusCode::NOT_FOUND, "not found\n").into_response()
+}
+/// `/v2/assistant/turns/<id>/stream` (and its /v3 spelling) reaches Core until
+/// B4 ports the in-memory turn stream. This mirrors the TS regex after its
+/// `/v3/` → `/v2/` rewrite: `[A-Za-z0-9_-]{1,128}` for the turn id.
+fn is_assistant_stream(path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/v3/assistant/turns/")
+        .or_else(|| path.strip_prefix("/v2/assistant/turns/"));
+    rest.is_some_and(|rest| {
+        let Some((id, suffix)) = rest.split_once("/stream") else {
+            return false;
+        };
+        suffix.is_empty()
+            && (1..=128).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+/// The `PACER_FORWARD_OPS=http.events` and `http.task_log_follow` escapes skip
+/// their native handlers above; keep their final hop to Core intact.
+fn forward_escape(state: &Listener, req: &Request<Body>, path: &str) -> bool {
+    if state.forward_events && (path == "/v3/events" || path == "/v2/events") {
+        return true;
+    }
+    state.forward_log_follow
+        && (path.starts_with("/v3/tasks/") || path.starts_with("/v2/tasks/"))
+        && path.ends_with("/log")
+        && req.uri().query().is_some_and(|query| {
+            form_urlencoded::parse(query.as_bytes())
+                .any(|(key, value)| key == "follow" && value == "1")
+        })
 }
 fn native_error(error: CoreError) -> Response {
     let status =
