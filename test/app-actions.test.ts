@@ -33,23 +33,40 @@ test("ui.open navigates without calling the service", async () => {
   expect(uiHref({ view: "settings" })).toBe("#/settings");
 });
 
-test("success waits for the resulting event", async () => {
+test("success returns done at once, and the item settles until the resulting event arrives", async () => {
   let release!: (v: boolean) => void;
-  const { d, calls } = deps({ waitFor: () => new Promise<boolean>(r => { release = r; }) });
+  const { d, calls, refetches } = deps({ waitFor: () => new Promise<boolean>(r => { release = r; }) });
   const runner = createActionRunner(d);
-  const done = runner.run("k", retry, () => true);
-  await Promise.resolve(); await Promise.resolve();
+  // Not waiting for the event: the call succeeded, so the outcome is known.
+  expect(await runner.run("item:retry", retry, () => false)).toEqual({ status: "done" });
   expect(calls).toEqual([["task.retry", { id: "t1", executor: "codex" }]]);
-  expect(runner.state("k")).toEqual({ status: "pending" });
+  expect(runner.settling("item")).toBe(true);
+  expect(runner.state("item:retry")).toEqual({ status: "done" });
   release(true);
-  expect(await done).toEqual({ status: "done" });
-  expect(runner.state("k")).toEqual({ status: "done" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(runner.settling("item")).toBe(false);
+  expect(runner.state("item:retry")).toEqual({ status: "idle" });
+  // An ordinary task's rows move by themselves: no global refetch.
+  expect(refetches()).toBe(0);
 });
 
-test("no event within the timeout leaves confirmation pending without a global refetch", async () => {
+test("a workflow action refetches at once and again until its row leaves; one that never leaves can be pressed again", async () => {
+  const waits: number[] = [];
+  const { d, refetches } = deps({ waitFor: async (_match, ms) => { waits.push(ms); return false; } });
+  const runner = createActionRunner(d);
+  await runner.run("item:go", { label: "Yes", op: "question.answer", params: { id: "q", answer: "Yes", expect_rev: 1 } }, () => false);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(refetches()).toBe(waits.length);
+  expect(waits[0]).toBeLessThanOrEqual(500);
+  expect(waits.reduce((sum, ms) => sum + ms, 0)).toBe(10_000);
+  expect(runner.settling("item")).toBe(false);
+  expect(runner.state("item:go")).toEqual({ status: "unconfirmed", message: expect.stringContaining("Nothing has changed yet") });
+});
+
+test("no event within the timeout still leaves the action accepted without a global refetch for non-workflow ops", async () => {
   const { d, refetches } = deps({ waitFor: async () => false });
   const runner = createActionRunner(d);
-  expect(await runner.run("k", retry, () => false)).toEqual({ status: "idle" });
+  expect(await runner.run("k", retry, () => false)).toEqual({ status: "done" });
   expect(refetches()).toBe(0);
 });
 
@@ -57,6 +74,36 @@ test("a conflict means another client acted first and is not a failure", async (
   const { d } = deps({ call: async () => { throw new ApiError("conflict", "task changed", undefined, 409); } });
   const runner = createActionRunner(d);
   expect(await runner.run("k", retry)).toEqual({ status: "handled", message: "Already handled elsewhere" });
+});
+
+test("a step.retry conflict refetches so the next press sees a fresh expect_rev", async () => {
+  const { d, refetches } = deps({ call: async () => { throw new ApiError("conflict", "run changed", undefined, 409); } });
+  const runner = createActionRunner(d);
+  const action = { label: "Retry step", op: "step.retry", params: { id: "run_1", step: "code", expect_rev: 1 } };
+  expect(await runner.run("k", action)).toEqual({ status: "handled", message: "Already handled elsewhere" });
+  expect(refetches()).toBe(1);
+});
+
+test("a refused run action with a row refetches until the row leaves, holding its choices meanwhile", async () => {
+  let release!: (v: boolean) => void;
+  const { d, refetches } = deps({ call: async () => { throw new ApiError("conflict", "run changed", undefined, 409); }, waitFor: () => new Promise<boolean>(r => { release = r; }) });
+  const runner = createActionRunner(d);
+  const action = { label: "Skip step", op: "step.skip", params: { id: "run_1", step: "code", expect_rev: 1 } };
+  expect(await runner.run("item:skip", action, () => false)).toEqual({ status: "handled", message: "Already handled elsewhere" });
+  expect([refetches(), runner.settling("item")]).toEqual([1, true]);
+  release(true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect([runner.settling("item"), runner.state("item:skip").status]).toEqual([false, "handled"]);
+});
+
+test("a refused run action whose row still waits says it was not applied and can be tried again", async () => {
+  const { d } = deps({ call: async () => { throw new ApiError("conflict", "run changed", undefined, 409); }, waitFor: async () => false });
+  const runner = createActionRunner(d);
+  const action = { label: "Retry step", op: "step.retry", params: { id: "run_1", step: "code", expect_rev: 1 } };
+  expect(await runner.run("item:retry", action, () => false)).toEqual({ status: "handled", message: "Already handled elsewhere" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(runner.settling("item")).toBe(false);
+  expect(runner.state("item:retry")).toEqual({ status: "unconfirmed", message: expect.stringContaining("wasn't applied") });
 });
 
 test("other errors keep the service's message and hint", async () => {
@@ -70,8 +117,11 @@ test("an op that returns a job binds the control to it", async () => {
 });
 
 test("pending is per button", async () => {
-  let release!: (v: boolean) => void;
-  const { d } = deps({ waitFor: () => new Promise<boolean>(r => { release = r; }) });
+  let releaseCall!: () => void;
+  const { d } = deps({
+    call: async <T>() => new Promise<T>(r => { releaseCall = () => r({} as T); }),
+    waitFor: async () => true,
+  });
   const runner = createActionRunner(d);
   const seen: string[] = [];
   runner.subscribe(() => seen.push(`${runner.state("a").status}/${runner.state("b").status}`));
@@ -79,7 +129,7 @@ test("pending is per button", async () => {
   await Promise.resolve();
   expect(runner.state("a").status).toBe("pending");
   expect(runner.state("b").status).toBe("idle");
-  release(true);
+  releaseCall();
   await a;
   expect(seen.at(-1)).toBe("done/idle");
 });

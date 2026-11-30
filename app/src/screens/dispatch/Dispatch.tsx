@@ -63,7 +63,7 @@ function itemActions(item: AttentionItem, runner: ActionRunner, strong: boolean,
   return item.actions.slice(0, count).map((action, i) => {
     // A workflow gate's actions are what can be done now: never replaced. A run can
     // hold many gates, so none is the screen's primary (UI-14).
-    if (item.gate) return <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} action={action} confirmDone={gone(item)} />;
+    if (item.gate) return <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} item={item} action={action} confirmDone={gone(item)} />;
     if ((action.op === "task.answer" || action.op === "dispatch.answer")) {
       return <TextAction key={i} href={withQuery(`#/workspace?task=${encodeURIComponent(item.taskId!)}`, query)}>{action.label}</TextAction>;
     }
@@ -71,7 +71,7 @@ function itemActions(item: AttentionItem, runner: ActionRunner, strong: boolean,
       return <TextAction key={i} href={withQuery(`#/workspace?task=${encodeURIComponent(item.taskId)}`, query)}>{item.kind === "review" ? "Review result" : "Inspect failures"}</TextAction>;
     }
     if (action.op === "dispatch.retry" && !ops.has(action.op)) return item.taskId ? <TextAction key={i} href={taskLink(query)(item.taskId)}>Open task</TextAction> : null;
-    return <ActionButton key={i} runner={runner} id={`${item.id}:${i}`} strong={strong && i === 0} action={action} confirmDone={gone(item)} />;
+    return <ActionButton key={i} runner={runner} id={`${item.id}:${i}`} item={item} strong={strong && i === 0} action={action} confirmDone={gone(item)} />;
   });
 }
 

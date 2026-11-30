@@ -106,6 +106,56 @@ fn engine_owned(kind: &str) -> bool {
     kind == "orchestrate" || kind == "workflow-root"
 }
 
+/// Fields the waits_on actionable-failure rule reads (TS `failedBranchActions`).
+#[derive(Clone)]
+struct StepFact {
+    step_id: String,
+    attempt: i64,
+    branch: String,
+    task_id: Option<String>,
+    status: String,
+    advanced_at: Option<f64>,
+    trigger: Option<String>,
+}
+
+fn fanout_attempt(row: &StepFact) -> i64 {
+    if let Some(trigger) = row.trigger.as_deref()
+        && let Some(rest) = trigger.strip_prefix("retry:")
+        && let Some((n, _)) = rest.split_once(':')
+        && let Ok(v) = n.parse::<i64>()
+    {
+        return v;
+    }
+    row.attempt
+}
+
+fn fanout_joined(rows: &[StepFact], row: &StepFact) -> bool {
+    let attempt = fanout_attempt(row);
+    rows.iter()
+        .any(|j| j.branch.is_empty() && j.step_id == row.step_id && fanout_attempt(j) == attempt)
+}
+
+/// True when retry or skip is still open (TS `isActionableFailedStep`).
+fn is_actionable_failed(rows: &[StepFact], row: &StepFact) -> bool {
+    if row.status != "failed" {
+        return false;
+    }
+    if rows
+        .iter()
+        .any(|s| s.step_id == row.step_id && s.branch == row.branch && s.attempt > row.attempt)
+    {
+        return false;
+    }
+    // Fan-out only: advanced_at without a successor means dismissed or join-closed.
+    if !row.branch.is_empty() && row.advanced_at.is_some() {
+        return false;
+    }
+    if !row.branch.is_empty() && fanout_joined(rows, row) {
+        return false;
+    }
+    true
+}
+
 /// Compose live run summaries. Missing workflow tables → [].
 #[allow(clippy::collapsible_if, clippy::type_complexity)]
 pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
@@ -198,16 +248,38 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
         .collect();
     let letters = resolve_run_letters(&letter_inputs);
 
-    // One query: all steps for live runs.
-    let mut steps_by_run: HashMap<String, Vec<(String, i64, String, Option<String>, String)>> =
-        HashMap::new();
+    // One query: all steps for live runs (advanced_at/trigger optional on older schemas).
+    let step_cols: HashSet<String> = if has_table(&db, "workflow_steps") {
+        db.prepare("PRAGMA table_info(workflow_steps)")
+            .ok()
+            .and_then(|mut s| {
+                s.query_map([], |row| row.get::<_, String>(1))
+                    .ok()
+                    .map(|rows| rows.flatten().collect())
+            })
+            .unwrap_or_default()
+    } else {
+        HashSet::new()
+    };
+    let advanced_expr = if step_cols.contains("advanced_at") {
+        "s.advanced_at"
+    } else {
+        "NULL"
+    };
+    let trigger_expr = if step_cols.contains("trigger") {
+        "s.\"trigger\""
+    } else {
+        "NULL"
+    };
+    let mut steps_by_run: HashMap<String, Vec<StepFact>> = HashMap::new();
     if has_table(&db, "workflow_steps") {
-        let mut step_stmt = match db.prepare(
-            "SELECT s.run_id, s.step_id, s.attempt, s.branch, s.task_id, s.status
+        let sql = format!(
+            "SELECT s.run_id, s.step_id, s.attempt, s.branch, s.task_id, s.status, {advanced_expr}, {trigger_expr}
              FROM workflow_steps s
              JOIN workflow_runs r ON r.id = s.run_id
-             WHERE r.status IN ('running', 'waiting')",
-        ) {
+             WHERE r.status IN ('running', 'waiting')"
+        );
+        let mut step_stmt = match db.prepare(&sql) {
             Ok(s) => s,
             Err(_) => return Vec::new(),
         };
@@ -219,17 +291,21 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
                 row.get::<_, Option<String>>(3)?,
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, String>(5)?,
+                row.get::<_, Option<f64>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         }) {
             for row in rows.flatten() {
-                let (run_id, step_id, attempt, branch, task_id, status) = row;
-                steps_by_run.entry(run_id).or_default().push((
+                let (run_id, step_id, attempt, branch, task_id, status, advanced_at, trigger) = row;
+                steps_by_run.entry(run_id).or_default().push(StepFact {
                     step_id,
                     attempt,
-                    branch.unwrap_or_default(),
+                    branch: branch.unwrap_or_default(),
                     task_id,
                     status,
-                ));
+                    advanced_at,
+                    trigger,
+                });
             }
         }
     }
@@ -239,8 +315,8 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
     if has_table(&db, "tasks") {
         let mut ids = HashSet::new();
         for steps in steps_by_run.values() {
-            for (_, _, _, task_id, _) in steps {
-                if let Some(id) = task_id {
+            for step in steps {
+                if let Some(id) = &step.task_id {
                     ids.insert(id.clone());
                 }
             }
@@ -322,23 +398,23 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
 
         let steps = steps_by_run.get(id).cloned().unwrap_or_default();
         // Latest attempt per (step_id, branch).
-        let mut latest: HashMap<(String, String), (i64, Option<String>, String)> = HashMap::new();
-        for (step_id, attempt, branch, task_id, st) in &steps {
-            let key = (step_id.clone(), branch.clone());
+        let mut latest: HashMap<(String, String), StepFact> = HashMap::new();
+        for step in &steps {
+            let key = (step.step_id.clone(), step.branch.clone());
             let replace = match latest.get(&key) {
                 None => true,
-                Some((prev, _, _)) => *attempt >= *prev,
+                Some(prev) => step.attempt >= prev.attempt,
             };
             if replace {
-                latest.insert(key, (*attempt, task_id.clone(), st.clone()));
+                latest.insert(key, step.clone());
             }
         }
 
         let mut counts = json!({"running":0,"waiting":0,"done":0,"failed":0});
         let mut waiting_no_task = false;
         let mut executor_work = false;
-        for ((_, _), (_, task_id, st)) in &latest {
-            if let Some(tid) = task_id {
+        for step in latest.values() {
+            if let Some(tid) = &step.task_id {
                 if task_kinds
                     .get(tid)
                     .map(|k| engine_owned(k))
@@ -347,16 +423,16 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
                     continue;
                 }
             }
-            match st.as_str() {
+            match step.status.as_str() {
                 "running" => {
                     counts["running"] = json!(counts["running"].as_i64().unwrap_or(0) + 1);
-                    if task_id.is_some() {
+                    if step.task_id.is_some() {
                         executor_work = true;
                     }
                 }
                 "waiting" => {
                     counts["waiting"] = json!(counts["waiting"].as_i64().unwrap_or(0) + 1);
-                    if task_id.is_none() {
+                    if step.task_id.is_none() {
                         waiting_no_task = true;
                     } else {
                         executor_work = true;
@@ -370,6 +446,10 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
 
         let open_person = person_blocks.contains_key(id);
         let orch = orch_state.as_deref().unwrap_or("");
+        let failed_for_you = !matches!(status.as_str(), "done" | "failed" | "stopped")
+            && latest
+                .values()
+                .any(|step| is_actionable_failed(&steps, step));
         let waits_on = if open_person {
             "you"
         } else if orch_asks.contains(id)
@@ -379,6 +459,9 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
             || waiting_no_task
         {
             "planner"
+        } else if failed_for_you {
+            // A failed step the planner left for the person (retry/skip) waits on you (R4).
+            "you"
         } else if executor_work {
             "executors"
         } else {

@@ -13,9 +13,16 @@ import { readTask, updateTask } from "../tasks/store";
 import { canContinue, TERMINAL_STATES, type TaskRecord } from "../tasks/types";
 import { isCodeStep, type WorkflowDef } from "./schema";
 import {
-  attachStepTask, branchOwner, fanoutAttempt, getDefinition, getRun, liveRuns, removeRunConflicts, replaceRunConflicts,
+  attachStepTask, branchOwner, getDefinition, getRun, liveRuns, removeRunConflicts, replaceRunConflicts,
   runsSharingBranch, stepByTaskIfPresent, stepsOfRun, updateStep, workflowDatabase, workflowSchemaPresent, type RunConflict, type RunRow, type StepRow,
 } from "./store";
+import {
+  failedBranchActions as failedBranchActionsView,
+  fanoutJoined as fanoutJoinedView,
+  isActionableFailedStep as isActionableFailedStepView,
+  isSkippableFailedStep as isSkippableFailedStepView,
+  type FailedBranchRow,
+} from "../view-model/failed-branch";
 
 /** Whether the row's step is an agent or fan-out branch step that changes code. */
 export function isCodeRow(def: WorkflowDef, row: StepRow): boolean {
@@ -127,9 +134,27 @@ export function isHeldBranch(row: StepRow): boolean {
 }
 
 /** Whether the fan-out attempt `row` belongs to already has its join row. */
-export function fanoutJoined(rows: StepRow[], row: StepRow): boolean {
-  const attempt = fanoutAttempt(row);
-  return rows.some(j => j.branch === undefined && j.stepId === row.stepId && j.attempt === attempt);
+export function fanoutJoined(rows: readonly FailedBranchRow[], row: FailedBranchRow): boolean {
+  return fanoutJoinedView(rows, row);
+}
+
+/** What the person or planner may do with a failed step row: retry and/or skip.
+ *  Owned by `view-model/failed-branch`; re-exported for the engine and wakes. */
+export function failedBranchActions(
+  rows: readonly FailedBranchRow[],
+  row: FailedBranchRow,
+): { retry: boolean; skip: boolean } {
+  return failedBranchActionsView(rows, row);
+}
+
+/** True when retry or skip is still open for this failed row. */
+export function isActionableFailedStep(rows: readonly FailedBranchRow[], row: FailedBranchRow): boolean {
+  return isActionableFailedStepView(rows, row);
+}
+
+/** True when skip is allowed for this failed row (see failedBranchActions). */
+export function isSkippableFailedStep(rows: readonly FailedBranchRow[], row: FailedBranchRow): boolean {
+  return isSkippableFailedStepView(rows, row);
 }
 
 /**

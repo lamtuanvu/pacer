@@ -10,10 +10,10 @@ import {
   RUNS_EMPTY,
   RUNS_UNAVAILABLE,
   waitsOnLabel,
-  awaitsVerdict,
 } from "../../view-model/runs";
+import { runWaitsOn } from "../../view-model/run-gate";
 import { cols, flex, span, statusSpans } from "../frame";
-import type { Item } from "../state";
+import type { Act, Item } from "../state";
 import { blank, empty, MARK } from "./common";
 import { questionAnswerAct } from "./question-form";
 import { runViewScreen } from "./run";
@@ -24,14 +24,6 @@ const ANSWER_TYPES = new Set(["single", "multi", "text", "yes_no", "approve_revi
 /** Open run questions for the person, ranked like the attention queue (do not invent ranking). */
 export function runAttentionQueue(s: { attention?: AttentionItem[] }): AttentionItem[] {
   return (s.attention ?? []).filter(a => a.run && a.kind === "question" && a.question);
-}
-
-function waitsOnFor(run: RunSummary, attention: AttentionItem[]): string {
-  const hit = attention.find(a => a.run?.id === run.id && a.kind === "question");
-  if (hit) return "you";
-  if (awaitsVerdict(run.id, attention)) return "review";
-  if (run.status === "waiting") return "orchestrator";
-  return "—";
 }
 
 function optionShape(raw: unknown): { value: string; note?: string } | undefined {
@@ -64,12 +56,20 @@ export function questionFromAttention(item: AttentionItem): RunQuestion | undefi
     status: "open",
     answerer: "person",
     rev: q.rev,
+    ...(typeof q.askerKind === "string" ? { askerKind: q.askerKind } : {}),
     ...(typeof q.stepId === "string" ? { stepId: q.stepId } : {}),
     ...(typeof q.attempt === "number" && Number.isFinite(q.attempt) ? { attempt: q.attempt } : {}),
     ...(typeof q.branch === "string" && q.branch ? { branch: q.branch } : {}),
     ...(options ? { options } : {}),
     ...(typeof q.recommended === "string" ? { recommended: q.recommended } : {}),
   };
+}
+
+/** The answer form of a run question's attention item. Home and Review open it on
+ *  Enter, so no answer is ever picked for the person. */
+export function runQuestionAnswer(item: AttentionItem, supports: (op: string) => boolean): Act | undefined {
+  const question = item.run ? questionFromAttention(item) : undefined;
+  return question ? questionAnswerAct({ question, supports }) : undefined;
 }
 
 function runListItem(ctx: ScreenCtx, run: RunSummary): Item {
@@ -161,7 +161,8 @@ export function runsScreen(ctx: ScreenCtx): ScreenView {
       || typeof extra.paused_reason === "string"
       || typeof extra.pausedReason === "string";
     const status = runStatus(paused ? "paused" : run.status);
-    const waits = waitsOnLabel(waitsOnFor(run, attention));
+    // The whole attention list, not the questions queue: a failed step and a review wait on someone too.
+    const waits = waitsOnLabel(runWaitsOn({ id: run.id, status: run.status, waitsOn: (run as RunSummary & { waits_on?: string }).waits_on }, ctx.s.attention));
     const letter = letters.get(run.id) ?? displayRunLetter(run);
     const age = runAge(run.createdAt, ctx.now);
     const title = run.title || run.workflow;

@@ -287,3 +287,12 @@ describe("workflow run ownership notify rules", () => {
   expect(notifyLevelForRun("budget_spent", { origin: "external:codex" }, now, { since: now + 10 })).toBe("all");
  });
 });
+
+test("a stalled or asking workflow planner is opened, never offered a message it cannot receive", () => {
+  const planner = { ...task("done"), kind: "orchestrate", liveness: { stalled: true, reason: "no_progress", since: ctx.now - 60 }, messages: { unreadForHuman: 1, question: { id: "m_q", text: "Which?", at: ctx.now - 30 } } };
+  const items = deriveItems({ ...input(), tasks: [planner] });
+  expect(items.map(item => [item.kind, item.actions.map(action => [action.label, action.params])]).sort()).toEqual([
+    ["message", [["Open task", { view: "task", id: planner.id }]]],
+    ["stalled", [["Open task", { view: "task", id: planner.id }]]],
+  ]);
+});

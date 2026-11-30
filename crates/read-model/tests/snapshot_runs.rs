@@ -122,6 +122,13 @@ fn letters_beyond_z_and_waits_on_cases() {
         [],
     )
     .unwrap();
+    // Actionable failed step → you (R4).
+    db.execute(
+        "INSERT INTO workflow_steps(run_id, step_id, attempt, branch, task_id, status, result, error, started_at, ended_at)
+         VALUES ('run_08', 'code', 1, '', NULL, 'failed', NULL, 'boom', 1, 1)",
+        [],
+    )
+    .unwrap();
 
     let runs = snapshot_runs(&ctx);
     assert_eq!(runs.len(), 27);
@@ -140,6 +147,7 @@ fn letters_beyond_z_and_waits_on_cases() {
     );
     assert_eq!(by_id["run_06"]["paused_reason"], json!("pacing: strict"));
     assert_eq!(by_id["run_07"]["waits_on"], json!("nothing"));
+    assert_eq!(by_id["run_08"]["waits_on"], json!("you"));
 
     let letters: Vec<_> = runs
         .iter()
@@ -239,4 +247,46 @@ fn snapshot_runs_exposes_origin_from_the_migrated_column() {
         "external:codex:sess"
     );
     assert!(by_id("run_legacyxx").get("origin").is_none());
+}
+
+#[test]
+fn dismissed_fanout_failure_does_not_wait_on_you() {
+    let (_dir, ctx) = ctx();
+    let db = open(&ctx);
+    db.execute_batch(
+        "CREATE TABLE workflow_runs(
+           id TEXT PRIMARY KEY, workflow TEXT, version INTEGER, repo TEXT, brief TEXT, title TEXT,
+           status TEXT, reason TEXT, loops TEXT, rev INTEGER, created_at REAL, updated_at REAL,
+           priority TEXT, letter TEXT
+         );
+         CREATE TABLE workflow_steps(
+           run_id TEXT, step_id TEXT, attempt INTEGER, branch TEXT, task_id TEXT,
+           status TEXT, result TEXT, error TEXT, started_at REAL, ended_at REAL,
+           advanced_at REAL, \"trigger\" TEXT,
+           PRIMARY KEY(run_id, step_id, attempt, branch)
+         );
+         CREATE TABLE tasks(id TEXT PRIMARY KEY, record TEXT);",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, reason, loops, rev, created_at, updated_at, priority, letter)
+         VALUES ('run_d', 't', 1, '/tmp', 'b', 'Dismiss', 'running', NULL, '{}', 1, 1.0, 1.0, 'normal', 'A')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO tasks(id, record) VALUES ('t-code', '{\"kind\":\"code\"}')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO workflow_steps(run_id, step_id, attempt, branch, task_id, status, result, error, started_at, ended_at, advanced_at, \"trigger\")
+         VALUES ('run_d', 'review', 1, 'a', NULL, 'failed', NULL, 'boom', 1, 1, 1, NULL),
+                ('run_d', 'review', 1, 'b', 't-code', 'running', NULL, NULL, 1, NULL, NULL, NULL)",
+        [],
+    )
+    .unwrap();
+    let runs = snapshot_runs(&ctx);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["waits_on"], json!("executors"));
 }

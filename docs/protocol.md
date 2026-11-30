@@ -8931,7 +8931,7 @@ Params JSON Schema:
 
 ### `step.retry`
 
-Retry a failed step under a live run grant: start a new attempt of the same step.
+Retry a failed step, or a failed fan-out branch while its join waits, with a new attempt (branch-only for fan-out). Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may retry a step of its own run. Result is the run plus additive `action` `{ mode: retry, step, branch?, attempt }` naming the row acted on.
 
 Params JSON Schema:
 
@@ -8948,6 +8948,16 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 128
+    },
+    "branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "expect_rev": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
     }
   },
   "required": [
@@ -8960,7 +8970,7 @@ Params JSON Schema:
 
 ### `step.skip`
 
-Skip a failed step under a live run grant: mark it done as skipped and advance the run.
+Skip a failed step. A held (review-rejected) fan-out branch is marked done as skipped and goes through its join; an ordinary failed fan-out branch is only dismissed (wake clears, branch stays failed, join unchanged); a non-fan-out failure is marked done as skipped and advances. Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may skip a step of its own run. Result is the run plus additive `action` `{ mode: dismiss|skip, step, branch?, attempt }` naming the row acted on.
 
 Params JSON Schema:
 
@@ -8977,6 +8987,16 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 128
+    },
+    "branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "expect_rev": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
     }
   },
   "required": [

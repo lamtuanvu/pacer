@@ -77,7 +77,9 @@ test("web Needs you lists every gate item with its own words, commands and actio
   expect(counts(snapshot)?.attention).toBe(2);
   const html = draw(snapshot, <NeedsYouPage query={{ repo: null, scope: null }} />);
   for (const words of ["Merge conflict in step", "Merge conflict", "Send back to resolve", ">Accept<", ">Reject<", "git merge pacer/run-abc",
-    "Code from a sub-workflow cannot reach the run branch", "Run blocked", "Open run", "Stop run", "Technical details"]) expect(html).toContain(words);
+    "Code from a sub-workflow cannot reach the run branch", "Run blocked", "Stop run", "Technical details"]) expect(html).toContain(words);
+  // Gate rows open via the title link (ui.open is not a second button — one place for that action).
+  expect(html).toContain(`#/runs/run_abc`);
   expect(html).toContain(`#/tasks/${TASK}/review`);
 });
 

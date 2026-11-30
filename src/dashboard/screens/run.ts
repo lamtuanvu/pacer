@@ -12,8 +12,7 @@ import { elapsed } from "../../view-model/time";
 import { cols, flex, glyph, heading, span, statusSpans, wrap } from "../frame";
 import { stepReviewStatus } from "../../view-model/words";
 import type { Act, Item } from "../state";
-import { blank, empty, MARK, opAct } from "./common";
-import { MSG_BODY_MAX } from "./answer-encoding";
+import { blank, empty, MARK, opAct, serviceAct } from "./common";
 import { questionAnswerAct } from "./question-form";
 import type { Row, RunDetail, RunQuestion, RunStepRow, ScreenCtx, ScreenView } from "./types";
 
@@ -73,7 +72,13 @@ function stepDetailRows(ctx: ScreenCtx, detail: RunDetail, line: TreeLine | unde
     rows.push({ line: heading(ctx.theme, "Result") });
     for (const w of summary) rows.push({ line: [span(w, { fg: "secondary" })] });
   }
-  const decisions = (Array.isArray(detail.decisions) ? detail.decisions : []).filter(d => d.stepId === line.stepId && d.attempt === line.attempt);
+  // Fan-out dismiss/skip/retry records encode the branch in choice as "step/branch".
+  const decisions = (Array.isArray(detail.decisions) ? detail.decisions : []).filter(d =>
+    d.stepId === line.stepId
+    && d.attempt === line.attempt
+    && (line.branch === undefined
+      || d.choice === `${line.stepId}/${line.branch}`
+      || !d.choice.startsWith(`${line.stepId}/`)));
   if (decisions.length) {
     rows.push(blank());
     rows.push({ line: heading(ctx.theme, "Decisions") });
@@ -123,6 +128,25 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
   });
   if (answer) { keys.a = answer; actions.push(answer); }
 
+  // A failed step the person can recover: same Retry/Skip as Needs you and the web run view.
+  if (selectedStep?.status === "failed") {
+    const failedId = `step_failed:${run.id}:${selectedStep.stepId}#${selectedStep.attempt}${
+      selectedStep.branch ? `/${selectedStep.branch}` : ""}`;
+    const failed = (ctx.s.attention ?? []).find(item =>
+      item.kind === "orchestrator_failed"
+      && item.id === failedId
+      && item.actions.some(action => action.op === "step.retry" || action.op === "step.skip"));
+    if (failed) {
+      for (const action of failed.actions.filter(a => a.op === "step.retry" || a.op === "step.skip")) {
+        const act = serviceAct(ctx, action, undefined, failed);
+        if (!act) continue;
+        if (action.op === "step.retry") keys.r = act;
+        if (action.op === "step.skip") keys.x = act;
+        actions.push(act);
+      }
+    }
+  }
+
   const paused = run.status === "paused"
     || (typeof (run as { paused_reason?: unknown }).paused_reason === "string")
     || (typeof (run as { pausedReason?: unknown }).pausedReason === "string");
@@ -151,26 +175,6 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
     const next = !(run.auto ?? true);
     const act = opAct(ctx, next ? "Auto on" : "Auto off", "run.set_auto", { id: run.id, auto: next, expect_rev: rev });
     if (act) { keys.A = act; actions.push(act); }
-  }
-  if (ctx.supports("msg.send") && run.orchestratorTaskId) {
-    const to = `task:${run.orchestratorTaskId}`;
-    keys.m = {
-      label: "Message orchestrator",
-      effect: {
-        type: "prompt",
-        prompt: {
-          title: "Message the orchestrator",
-          label: "Message",
-          required: "Write a message first.",
-          maxLength: MSG_BODY_MAX,
-          submit: body => ({
-            type: "action",
-            action: { label: "Message sent", op: "msg.send", params: { to, body } },
-          }),
-        },
-      },
-    };
-    actions.push(keys.m);
   }
   hints.push("Esc back");
   return { actions, keys, hints };

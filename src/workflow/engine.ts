@@ -27,6 +27,7 @@ import { appendActivity } from "../activity/log";
 import { backEdgeIndexes } from "./validate";
 import { evalCondition, parseCondition } from "./condition";
 import { renderPrompt } from "./template";
+import { shellCommand } from "../install/fsx";
 import {
   attachStepTask, branchOwner, bumpEntryStartAttempts, claimEntryLease,
   claimStepAnswer, claimStepReview, claimStepSettlement, fanoutAttempt, insertBranchRetry, clearEntryLease,
@@ -39,7 +40,7 @@ import {
   runEntityValue, setGraphStatus, setPublishOptIn,
   startRunDelayMs, stepByTask, stepsOfRun,
   taskByRequestId, updateRun, updateStep,
-  withdrawOpenQuestionsForRun, workflowDatabase, type RunPatch,
+  withdrawOpenQuestionsForRun, withdrawOpenQuestionsForStep, workflowDatabase, type RunPatch,
   type RunRow, type StepKey, type StepRow,
   getDefinitionRow, isDefinitionDisabled, isDefinitionInvalid,
   resolveWorkflowPrompt, setPluginDefinitionsDisabled,
@@ -51,7 +52,7 @@ import { runPriorityOf, stepDispatchOptions, taskPriorityFor, type RunPriority }
 import { isPersonPaused, isRunStepPaused, readPacingMode, syncRunPacingPause } from "./pacing";
 import { chooseStepChildRunId, completeWakeupRef, enqueueWakeup, liveTurnForTask, stepWakeRef } from "./wakeups";
 import { budgetForDefinition, serializeBudget, serializeSpent } from "./budget";
-import { canAutoApproveGenerate, canAutoDecide } from "./auto";
+import { canAutoDecide, orchestratorMayApprove } from "./auto";
 import { sanitizeAnswerNote } from "./question-schema";
 import { questionEntityValue, raiseHumanStepQuestion, resolveHumanStepQuestion } from "./questions";
 import { settleOrchestratorTaskForEndedRun, settleTurn, stopLiveTurnsForRun } from "./orchestrator";
@@ -59,14 +60,15 @@ import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
 import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, taskWorkMerged } from "./branch";
 import {
-  adoptRetriedStep, awaitsReview, fanoutJoined, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
+  adoptRetriedStep, awaitsReview, failedBranchActions, fanoutJoined, isActionableFailedStep, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
   REVIEW_REJECTED,
 } from "./review";
 import { branchReportFor, settleRunGitOnTerminal } from "./cleanup";
 import { isCodeStep, isPlainObject, type AgentStep, type ChooseWorkflowStep, type FanoutStep, type GenerateStep, type HumanStep, type JsonSchemaLite, type StepResultSchema, type WorkflowDef } from "./schema";
 import { loadStrategy, StrategyError, workflowRouterId } from "../config/strategy";
 import { missingNeedsPrompt, validateEvidenceResult, type EvidenceNeed } from "./evidence";
-import { liveTurn } from "./wakeups";
+import { assertNoOpenBlockingAsk, heldByQuestion, liveTurn } from "./wakeups";
+import { MAX_STEP_RETRIES, stepRetriesSpent } from "./retries";
 
 /** Wake the root orchestrator for an auto-effective waiting human step. */
 function wakeAutoHumanStep(ctx: Ctx, run: RunRow, stepId: string, attempt: number, stepDef: HumanStep): void {
@@ -122,7 +124,7 @@ export async function settleRunGitAfterTerminal(
         appendActivity(ctx, {
           kind: "task_settled",
           level: "warn",
-          text: `run ${run.id} terminal settle failed: ${text}. The integration worktree and merged task branches are still on disk; run \`pacer run cleanup ${run.id}\` to remove them.`,
+          text: `run ${run.id} terminal settle failed: ${text}. The integration worktree and merged task branches are still on disk; run \`${shellCommand(["pacer", "run", "cleanup", run.id])}\` to remove them.`,
           repo: run.repo,
         });
       } catch { /* activity must not block settle reporting */ }
@@ -332,6 +334,12 @@ function liveRun(ctx: Ctx, runId: string): RunRow {
   return run;
 }
 
+/** Publishes a withdrawn question without waiting for it. */
+function publishQuestionWithdrawn(ctx: Ctx, q: ReturnType<typeof withdrawOpenQuestionsForRun>[number]): void {
+  void publish(ctx, [{ type: "entity", data: { kind: "question", id: q.id, value: questionEntityValue(q) } }])
+    .catch(() => {});
+}
+
 /** Applies a run patch against the current rev and publishes the change. Terminal
  *  runs stay terminal: patching one is a conflict (an end edge never overwrites a
  *  stopped run). */
@@ -365,12 +373,7 @@ async function patchRun(ctx: Ctx, runId: string, patch: RunPatch, o?: EngineOpti
     }
   }
   if (patch.status && RUN_TERMINAL.includes(patch.status)) {
-    for (const q of withdrawn) {
-      void publish(ctx, [{
-        type: "entity",
-        data: { kind: "question", id: q.id, value: questionEntityValue(q) },
-      }]).catch(() => {});
-    }
+    for (const q of withdrawn) publishQuestionWithdrawn(ctx, q);
     settleRootWorkNode(ctx, updated, patch.status === "failed" ? "failed" : patch.status === "stopped" ? "stopped" : "done");
     // Terminal status is already committed. Git settle takes the merge lock (up to
     // ~150 s) and must not block stop/fail/done; run it in the background with
@@ -712,6 +715,7 @@ export async function chooseWorkflow(
     const waiting = stepsOfRun(ctx, run.id).filter(s => s.stepId === input.stepId && s.status === "waiting");
     const latest = waiting[waiting.length - 1];
     if (!latest) throw new CoreError("conflict", `conflict: step ${input.stepId} is not waiting for a choice`);
+    assertNoOpenBlockingAsk(ctx, latest);
     const priorChild = chooseStepChildRunId(latest.result);
     if (priorChild) {
       throw new CoreError("conflict", `conflict: step ${input.stepId} already chose child ${priorChild}`);
@@ -1625,6 +1629,7 @@ function advertisedEvidenceTools(ctx: Ctx): ReadonlySet<EvidenceNeed> {
 export function recordStepResult(ctx: Ctx, taskId: string, result: unknown): StepRow {
   const step = stepByTask(ctx, taskId);
   if (!step) throw new CoreError("not_found", `task ${taskId} is not a workflow step`);
+  assertNoOpenBlockingAsk(ctx, step);
   // A task resumed after its step parked for review replaces the earlier report.
   if (!resumedForFollowUp(ctx, step)) {
     if (step.status !== "running") throw new CoreError("conflict", `conflict: step ${step.stepId} is not running`);
@@ -1672,6 +1677,14 @@ export async function onTaskSettled(ctx: Ctx, taskId: string, spawn?: SpawnRunne
   // settlement exclusive and the run advanced exactly once (Review Focus 6).
   await Promise.resolve();
   const done = task.state === "done" && step.result !== undefined;
+  // A turn that ends on a blocking question holds the step until the answer arrives.
+  if (!done && task.state === "done" && isOrchestratorStep(def, step) && heldByQuestion(ctx, step)) {
+    if (claimStepSettlement(ctx, keyOf(step), { status: "waiting" })) {
+      await markRunWaiting(ctx, run.id);
+      await publishRunChange(ctx, getRun(ctx, run.id) ?? run);
+    }
+    return;
+  }
   // choose_workflow may start a child whose first step is role:orchestrator and attaches
   // the shared orch task mid-turn. The choosing turn then settles done without a result for
   // that new step. If an unclaimed orchestrator_step wakeup still exists for it, requeue
@@ -1731,6 +1744,11 @@ export async function onTaskSettled(ctx: Ctx, taskId: string, spawn?: SpawnRunne
   await advanceFrom(ctx, run.id, def, row, row.result, { deps, spawn, settleLiveOrchTurn: true });
 }
 
+function isOrchestratorStep(def: WorkflowDef, row: StepRow): boolean {
+  const step = def.steps[row.stepId];
+  return step?.type === "agent" && step.role === "orchestrator";
+}
+
 /** A failed agent step is a decision point: replan a generated child, else wake the
  *  orchestrator. */
 async function handleStepFailure(ctx: Ctx, run: RunRow, step: StepRow, deps: EngineDeps): Promise<void> {
@@ -1754,6 +1772,11 @@ async function handleStepFailure(ctx: Ctx, run: RunRow, step: StepRow, deps: Eng
   // Decision point: wake the orchestrator instead of ending the run (Phase 2).
   // Mechanical failures (no edge, loop limit, start failure) still use failRun.
   // Child runs share the root orchestrator: wake-ups are always keyed by root.
+  // A fan-out branch whose join already resolved owes no step_failed wake.
+  if (!isActionableFailedStep(stepsOfRun(ctx, run.id), step)) {
+    await markRunWaiting(ctx, run.id);
+    return;
+  }
   const cause = step.error === "no step result" ? "step_invalid" as const : "step_failed" as const;
   enqueueWakeup(ctx, {
     runId: run.id,
@@ -1953,6 +1976,8 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
   pruneAbandonedConflicts(ctx, run.id);
   // A rejected branch the join no longer needs owes no decision.
   for (const held of running.filter(isHeldBranch)) closeHeldBranch(ctx, held);
+  // Ordinary failed branches the join already counted owe no step_failed wake either.
+  for (const row of failed) closeHeldBranch(ctx, row);
   await publishRunChange(ctx, getRun(ctx, run.id) ?? run); // the join publishes the run
   if (outcome === "failed") {
     await failRun(ctx, run.id, `step ${settled.stepId} ${failed[0]?.error ?? "failed"}`, undefined, e.deps);
@@ -2175,9 +2200,96 @@ function openFailedSteps(ctx: Ctx, runId: string, stepId: string): StepRow[] {
       : (a.branch ?? "").localeCompare(b.branch ?? ""));
 }
 
-/** The earliest open failure — one branch at a time (G5). */
-function latestFailedStep(ctx: Ctx, runId: string, stepId: string): StepRow | null {
-  return openFailedSteps(ctx, runId, stepId)[0] ?? null;
+/** Branch / step labels in CLI errors: keep one line and show controls / invisibles as escapes. */
+function escapeStepName(name: string): string {
+  return name
+    .replace(/\\/g, "\\\\")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\t/g, "\\t")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u061C]/g, ch => {
+      const hex = ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0");
+      return `\\u${hex}`;
+    });
+}
+
+function failedStepName(row: StepRow): string {
+  return row.branch !== undefined
+    ? `${row.stepId}/${escapeStepName(row.branch)}`
+    : row.stepId;
+}
+
+/** Refuse when failedBranchActions does not allow the chosen action. */
+function refuseUnlessAction(
+  rows: StepRow[],
+  row: StepRow,
+  action: "retry" | "skip",
+): void {
+  const allowed = failedBranchActions(rows, row);
+  if (action === "retry" ? allowed.retry : allowed.skip) return;
+  if (row.branch !== undefined && fanoutJoined(rows, row)) {
+    throw new CoreError("conflict", `conflict: step ${row.stepId} already joined`);
+  }
+  if (action === "retry" && allowed.skip) {
+    throw new CoreError(
+      "not_allowed",
+      `step ${failedStepName(row)} has reached the retry limit (${MAX_STEP_RETRIES})`,
+    );
+  }
+  throw new CoreError("conflict", `conflict: step ${failedStepName(row)} is not actionable`);
+}
+
+/** Pick the open failure for skip/retry: the named branch, or the only eligible one.
+ *  Several open actionable branches without a name refuse with how to choose. */
+function failedStepForAction(
+  ctx: Ctx,
+  runId: string,
+  stepId: string,
+  branch: string | undefined,
+  action: "retry" | "skip",
+): StepRow {
+  const rows = stepsOfRun(ctx, runId);
+  const open = openFailedSteps(ctx, runId, stepId);
+  if (open.length === 0) {
+    throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not failed`);
+  }
+  const actionsOf = (row: StepRow) => failedBranchActions(rows, row);
+  const eligible = (row: StepRow) => {
+    const a = actionsOf(row);
+    return action === "skip" ? a.skip : a.retry;
+  };
+  // Ambiguous when more than one open branch of the step is actionable at all
+  // (retry or skip), never silently pick one — including a held branch.
+  const openActionable = open.filter(row => {
+    const a = actionsOf(row);
+    return a.retry || a.skip;
+  });
+  if (branch !== undefined) {
+    const row = open.find(s => s.branch === branch);
+    if (!row) {
+      throw new CoreError(
+        "conflict",
+        `conflict: step ${stepId}/${escapeStepName(branch)} of ${runId} is not failed`,
+      );
+    }
+    refuseUnlessAction(rows, row, action);
+    return row;
+  }
+  if (openActionable.length > 1) {
+    const names = openActionable.map(s => escapeStepName(s.branch ?? "(main)")).join(", ");
+    throw new CoreError(
+      "invalid_input",
+      `step ${stepId} has several open failures (${names}); pass --branch to choose one`,
+    );
+  }
+  const actionable = open.filter(eligible);
+  if (actionable.length === 0) {
+    // Name a still-actionable row (e.g. skip-only at the retry cap), not an
+    // earlier dismissed sibling that openFailedSteps still lists.
+    refuseUnlessAction(rows, openActionable[0] ?? open[0]!, action);
+    throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not actionable`);
+  }
+  return actionable[0]!;
 }
 
 function clearStepFailureWakeups(ctx: Ctx, row: StepRow): void {
@@ -2186,100 +2298,135 @@ function clearStepFailureWakeups(ctx: Ctx, row: StepRow): void {
   completeWakeupRef(ctx, row.runId, "step_invalid", ref);
 }
 
-/** Grant op: skip a failed step (treat as done with `{ skipped: true }`) and advance. */
+/**
+ * One retry or skip takes a failed row: the person's compare-and-set on the run rev
+ * (P2), the check that the row is still open, `take`, and the run's return to running
+ * land in one transaction. The caller then starts its new row (or `take` ends this one)
+ * before its first await, so no second retry, skip or attention item finds the failed
+ * row still open.
+ */
+function claimFailedStep<T>(ctx: Ctx, row: StepRow, expectRev: number | undefined, take: () => T): T {
+  let withdrawn: ReturnType<typeof withdrawOpenQuestionsForStep> = [];
+  const claimed = workflowDatabase(ctx).transaction(() => {
+    const run = liveRun(ctx, row.runId);
+    if (expectRev !== undefined) updateRun(ctx, run.id, expectRev, {});
+    if (!openFailedSteps(ctx, row.runId, row.stepId)
+      .some(open => open.attempt === row.attempt && open.branch === row.branch)) {
+      throw new CoreError("conflict", `conflict: step ${row.stepId} of ${row.runId} is not failed`);
+    }
+    const taken = take();
+    clearStepFailureWakeups(ctx, row);
+    withdrawn = withdrawOpenQuestionsForStep(ctx, keyOf(row));
+    const current = getRun(ctx, run.id)!;
+    if (current.status === "waiting") updateRun(ctx, current.id, current.rev, { status: "running" });
+    return taken;
+  }).immediate();
+  for (const question of withdrawn) publishQuestionWithdrawn(ctx, question);
+  return claimed;
+}
+
+/** What skip/retry did: the live run, the row acted on, and dismiss vs skip vs retry. */
+export type FailedStepActionResult = {
+  run: RunRow;
+  mode: "dismiss" | "skip" | "retry";
+  row: StepRow;
+};
+
+/** Skip a failed step. A held fan-out branch (review rejected) is marked done as
+ *  `{ skipped: true }` and goes through its join. An ordinary failed fan-out branch
+ *  is only dismissed: marked handled so its wake and item clear, the branch stays
+ *  failed, join evaluation is unchanged (it never counts as success), no successor
+ *  starts, and no other branch row changes. A non-fan-out failure is marked done as
+ *  skipped and advances. The person passes the run's rev; a run grant does not.
+ *  Name `branch` when several are open. */
 export async function skipFailedStep(
   ctx: Ctx,
-  input: { runId: string; stepId: string },
+  input: { runId: string; stepId: string; branch?: string; expectRev?: number },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
-): Promise<RunRow> {
+): Promise<FailedStepActionResult> {
   const run = getRun(ctx, input.runId);
   if (!run) throw new CoreError("not_found", `unknown run ${input.runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${input.runId} is ${run.status}`);
-  const row = latestFailedStep(ctx, input.runId, input.stepId);
-  if (!row) throw new CoreError("conflict", `conflict: step ${input.stepId} of ${input.runId} is not failed`);
+  const row = failedStepForAction(ctx, input.runId, input.stepId, input.branch, "skip");
   const def = loadDefinition(ctx, run);
   if (!def) throw new CoreError("not_found", `missing definition for run ${input.runId}`);
   const stepDef = def.steps[input.stepId];
-  const joined = fanoutJoined(stepsOfRun(ctx, run.id), row);
-  // A rejected branch its join no longer needed owes nothing.
-  if (stepDef?.type === "fanout" && joined && isHeldBranch(row)) {
-    throw new CoreError("conflict", `conflict: step ${input.stepId} already joined`);
+  // Ordinary failed fan-out branch: dismiss only (stay failed, clear wake/item).
+  if (stepDef?.type === "fanout" && row.branch !== undefined && !isHeldBranch(row)) {
+    const dismissed = claimFailedStep(ctx, row, input.expectRev, () => {
+      return updateStep(ctx, keyOf(row), { advancedAt: ctx.now });
+    });
+    pruneAbandonedConflicts(ctx, run.id);
+    await publishRunChange(ctx, getRun(ctx, run.id));
+    return { run: getRun(ctx, run.id)!, mode: "dismiss", row: dismissed };
   }
   const result = { skipped: true };
-  const done = updateStep(ctx, keyOf(row), { status: "done", result, endedAt: ctx.now });
-  clearStepFailureWakeups(ctx, row);
+  const done = claimFailedStep(ctx, row, input.expectRev,
+    () => updateStep(ctx, keyOf(row), { status: "done", result, endedAt: ctx.now }));
   pruneAbandonedConflicts(ctx, run.id);
-  try {
-    if (!isTerminal(getRun(ctx, run.id)) && getRun(ctx, run.id)?.status === "waiting") {
-      await patchRun(ctx, run.id, { status: "running" });
-    }
-  } catch (err) {
-    if (!(err instanceof CoreError) || err.code !== "conflict") throw err;
-  }
-  // Skipping a branch the review rejected lets its waiting join finish.
-  if (stepDef?.type === "fanout" && !joined && isHeldBranch(row)) {
+  await publishRunChange(ctx, getRun(ctx, run.id));
+  // A held fan-out branch goes through its join; never advanceFrom one branch row.
+  if (stepDef?.type === "fanout" && row.branch !== undefined) {
     await joinFanout(ctx, getRun(ctx, run.id)!, def, done, stepDef, withDefaults({ deps, spawn }));
   } else {
     await advanceFrom(ctx, run.id, def, done, result, { deps, spawn });
   }
-  return getRun(ctx, run.id)!;
+  return { run: getRun(ctx, run.id)!, mode: "skip", row: done };
 }
 
-/** Grant op: retry a failed step by starting a new attempt. */
+/** Retry a failed step by starting a new attempt. The person passes the run's rev;
+ *  a run grant does not. Name `branch` when several are open. */
 export async function retryFailedStep(
   ctx: Ctx,
-  input: { runId: string; stepId: string },
+  input: { runId: string; stepId: string; branch?: string; expectRev?: number },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
-): Promise<RunRow> {
+): Promise<FailedStepActionResult> {
   const run = getRun(ctx, input.runId);
   if (!run) throw new CoreError("not_found", `unknown run ${input.runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${input.runId} is ${run.status}`);
-  const open = openFailedSteps(ctx, input.runId, input.stepId);
-  if (open.length === 0) throw new CoreError("conflict", `conflict: step ${input.stepId} of ${input.runId} is not failed`);
+  const row = failedStepForAction(ctx, input.runId, input.stepId, input.branch, "retry");
   // Cap retries per step and branch — count prior retried failures (advancedAt),
   // not loop attempt numbers (S N5). A branch at its cap does not block the others.
-  const MAX_STEP_RETRIES = 3;
-  const row = open.find(failed => stepsOfRun(ctx, input.runId).filter(s =>
-    s.stepId === input.stepId
-    && s.branch === failed.branch
-    && s.status === "failed"
-    && s.advancedAt !== undefined,
-  ).length < MAX_STEP_RETRIES);
-  if (!row) {
-    throw new CoreError("not_allowed", `step ${input.stepId} has reached the retry limit (${MAX_STEP_RETRIES})`);
+  const rows = stepsOfRun(ctx, input.runId);
+  if (stepRetriesSpent(rows, row)) {
+    throw new CoreError(
+      "not_allowed",
+      `step ${failedStepName(row)} has reached the retry limit (${MAX_STEP_RETRIES})`,
+    );
   }
   const def = loadDefinition(ctx, run);
   const stepDef = def?.steps[input.stepId];
   if (!def || !stepDef) throw new CoreError("not_found", `unknown step ${input.stepId}`);
-  const joined = row.branch !== undefined && fanoutJoined(stepsOfRun(ctx, input.runId), row);
-  if (joined && isHeldBranch(row)) {
-    throw new CoreError("conflict", `conflict: step ${input.stepId} already joined`);
-  }
-  const branchOnly = stepDef.type === "fanout" && !joined && isHeldBranch(row);
+  // A paused run starts nothing: refuse before the failed attempt is touched.
+  if (isRunStepPaused(run)) throw new CoreError("not_allowed", `run ${run.id} is paused (${run.pausedReason})`);
+  // A held fan-out branch retries only itself; never startFanout for the whole step.
+  const branchOnly = stepDef.type === "fanout" && row.branch !== undefined;
   // Mark the failed attempt advanced so the tick does not keep recreating its wake-up.
-  try { updateStep(ctx, keyOf(row), { advancedAt: ctx.now }); } catch { /* */ }
-  clearStepFailureWakeups(ctx, row);
-  try {
-    if (!isTerminal(getRun(ctx, run.id)) && getRun(ctx, run.id)?.status === "waiting") {
-      await patchRun(ctx, run.id, { status: "running" });
-    }
-  } catch (err) {
-    if (!(err instanceof CoreError) || err.code !== "conflict") throw err;
-  }
-  if (branchOnly) {
+  const retried = claimFailedStep(ctx, row, input.expectRev, () => {
+    updateStep(ctx, keyOf(row), { advancedAt: ctx.now });
     // Only this branch starts again; the rest of the fan-out stays as it is.
-    const live = getRun(ctx, run.id)!;
-    if (isRunStepPaused(live)) throw new CoreError("not_allowed", `run ${live.id} is paused (${live.pausedReason})`);
-    const retried = insertBranchRetry(ctx, { ...row, branch: row.branch! }, nextAttempt(ctx, run.id, input.stepId));
-    await delegateFanoutBranch(ctx, live, retried, stepDef as FanoutStep, withDefaults({ deps, spawn }));
-  } else {
-    await startStep(ctx, getRun(ctx, run.id)!, def, input.stepId, row.branch, { deps, spawn });
-  }
+    return branchOnly
+      ? insertBranchRetry(ctx, { ...row, branch: row.branch! }, nextAttempt(ctx, run.id, input.stepId))
+      : undefined;
+  });
+  // The new attempt's row exists before the first await (both starters insert it
+  // synchronously), and a delegation that throws leaves it for the tick to repeat.
+  const starting = retried
+    ? delegateFanoutBranch(ctx, getRun(ctx, run.id)!, retried, stepDef as FanoutStep, withDefaults({ deps, spawn }))
+    : startStep(ctx, getRun(ctx, run.id)!, def, input.stepId, row.branch, { deps, spawn });
+  const publishing = publishRunChange(ctx, getRun(ctx, run.id));
+  try { await starting; }
+  finally { await publishing; }
   // The failed attempt's conflicts went with it.
   pruneAbandonedConflicts(ctx, run.id);
-  return getRun(ctx, run.id)!;
+  return { run: getRun(ctx, run.id)!, mode: "retry", row };
+}
+
+function yesNoSpelling(answer: string): string {
+  const word = answer.trim().toLowerCase();
+  return word === "yes" || word === "no" ? word : answer;
 }
 
 /** Answers a waiting human step: the answer becomes the step's result
@@ -2288,13 +2435,13 @@ export async function answerHumanStep(
   ctx: Ctx,
   runId: string,
   stepId: string,
-  answer: string,
+  given: string,
   expectRev: number,
   deps: EngineDeps = defaultEngineDeps,
   spawn?: SpawnRunner,
   note?: string,
 ): Promise<RunRow> {
-  if (typeof answer !== "string" || answer.length < 1) throw new CoreError("invalid_input", "answer must be a non-empty string");
+  if (typeof given !== "string" || given.length < 1) throw new CoreError("invalid_input", "answer must be a non-empty string");
   const run = getRun(ctx, runId);
   if (!run) throw new CoreError("not_found", `unknown run ${runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${runId} is ${run.status}`);
@@ -2303,7 +2450,11 @@ export async function answerHumanStep(
   const row = waiting[waiting.length - 1];
   if (!row) throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not waiting for an answer`);
   const def = loadDefinition(ctx, run);
-  if (def?.steps[stepId]?.type !== "human") throw new CoreError("conflict", `conflict: step ${stepId} is not a human step`);
+  const answered = def?.steps[stepId];
+  if (!def || answered?.type !== "human") throw new CoreError("conflict", `conflict: step ${stepId} is not a human step`);
+  // Edge conditions and the publish gate compare the engine's spelling; buttons and
+  // people may send "Yes".
+  const answer = answered.question.kind === "yes_no" ? yesNoSpelling(given) : given;
   // Defence: a run-grant caller may only answer auto-effective steps (run.decide path).
   // must / strict / auto-off steps stay person-only via run.answer.
   // Escalated (or sync-flipped) human_step questions stay person-owned even when canAutoDecide (I-2).
@@ -2417,7 +2568,7 @@ export async function answerHumanStep(
 /** Start a child run from an approved (or auto-approved) graph version. */
 export async function startGeneratedChild(
   ctx: Ctx,
-  input: { runId: string; stepId: string; version: number },
+  input: { runId: string; stepId: string; version: number; onClaim?: () => void },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
 ): Promise<RunRow> {
@@ -2462,6 +2613,7 @@ export async function startGeneratedChild(
     setGraphStatus(ctx, {
       runId: run.id, stepId: input.stepId, attempt: row.attempt, version: input.version,
     }, "approved");
+    input.onClaim?.();
     return { latest: row, prior: prev };
   }).immediate();
 
@@ -2626,10 +2778,19 @@ export async function answerGenerateApproval(
   }
   const root = getRun(ctx, rootRunId(ctx, input.runId)) ?? run;
   if (ctx.env.PACER_RUN_GRANT) {
-    if (!canAutoApproveGenerate(root, input.stepId, stepDef)) {
+    // An escalated approval stays the person's, like an escalated human step.
+    const escalated = listQuestions(ctx, input.runId, "open").some(q => q.askerKind === "human_step"
+      && q.stepId === input.stepId && q.attempt === row.attempt
+      && q.answerer === "person" && q.chain.includes("orchestrator"));
+    if (escalated) throw new CoreError("not_allowed", "Only the person can answer this question");
+    if (!orchestratorMayApprove(root, input.stepId, stepDef, prior)) {
       throw new CoreError("not_allowed", "Orchestrator cannot answer this step (must, strict, or auto off)");
     }
   }
+  const answeredBy = ctx.env.PACER_RUN_GRANT ? "orchestrator" : "person";
+  const resolveApproval = (answer: string, note?: string) => {
+    resolveHumanStepQuestion(ctx, run.id, input.stepId, row.attempt, answer, answeredBy, undefined, note);
+  };
   const answer = input.answer.trim().toLowerCase();
   const isApprove = answer === "approve";
   // Exact "revise", or "revise:" / "revise " with a note — not prefixes like "reviser".
@@ -2642,6 +2803,8 @@ export async function answerGenerateApproval(
       runId: input.runId,
       stepId: input.stepId,
       version: prior.graphVersion as number,
+      // Resolved with the claim: a failed start restores the approval, and the tick asks again.
+      onClaim: () => resolveApproval("approve"),
     }, spawn, deps);
     return getRun(ctx, input.runId)!;
   }
@@ -2656,6 +2819,7 @@ export async function answerGenerateApproval(
   setGraphStatus(ctx, {
     runId: run.id, stepId: input.stepId, attempt: row.attempt, version: prior.graphVersion as number,
   }, "rejected", note);
+  resolveApproval("revise", note);
   if (reviseCount > retries) {
     updateStep(ctx, keyOf(row), {
       status: "failed",
@@ -2685,6 +2849,7 @@ export async function answerGenerateApproval(
     cause: "orchestrator_step",
     ref: stepWakeRef(run.id, input.stepId, row.attempt),
     createdAt: ctx.now,
+    byPerson: answeredBy === "person",
   });
   completeWakeupRef(ctx, run.id, "question", stepWakeRef(run.id, input.stepId, row.attempt));
   try {

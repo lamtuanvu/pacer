@@ -5,7 +5,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import styles from "./live-board.css" with { type: "text" };
-import { orchestratorBlock, pausedReasonLabel, runAge, runPriorityLabel, runStatus, waitsOnLabel, awaitsVerdict, RUN_QUESTIONS_ERROR, RUN_SEEN_ERROR } from "../../../../src/view-model/runs";
+import { orchestratorBlock, pausedReasonLabel, runAge, runPriorityLabel, runStatus, waitsOnLabel, RUN_QUESTIONS_ERROR, RUN_SEEN_ERROR } from "../../../../src/view-model/runs";
 import { sentenceCase, orchestratorNeedsAttention } from "../../../../src/view-model/run-board";
 import type { RunQuestionView } from "../../data/runs";
 import { useActions } from "../../data/action-context";
@@ -24,7 +24,7 @@ import { BoardCanvas, deskWords, plannerNoteFor, zoneSummary } from "./BoardCanv
 import { BoardViewport } from "./BoardViewport";
 import { FIGURE, layoutLiveBoard } from "./live-board-layout";
 import { executorName, executorOf, layoutInputFromDetail, nodeLabel } from "./live-board-model";
-import { conflictedTasks, runGateNote } from "../../../../src/view-model/run-gate";
+import { conflictedTasks, runPersonNote, runWaitsOn } from "../../../../src/view-model/run-gate";
 import { CHANNEL_HINTS, CHANNEL_LABELS, messageTargets, sendToTargets, summarizeSend, type MessageChannel } from "./live-board-messages";
 import { liveHref, runViewHref, sessionHref } from "./live-links";
 import { runIdentity, useRetryFocus, useRunDetail, useRunSeen } from "./run-data";
@@ -106,28 +106,28 @@ export function LiveBoard({ runId, query, outputPollMs }: { runId: string; query
   const orchTaskId = typeof run?.orchestratorTaskId === "string" ? run.orchestratorTaskId : "";
   const orch = isObj(run?.orchestrator) ? run!.orchestrator as { state?: string; planner?: string; reason?: string; next_wake_at?: number } : undefined;
   const plannerName = orch?.planner ? `planner:${orch.planner}` : "planner";
+  // The planner may be performing a step, yet it takes no messages (`takesMessages`): it is nobody's recipient.
+  const recipients = agents.filter(a => a.taskId !== orchTaskId);
   // A chosen lane stays on screen even when nobody is left, so the page can say why it cannot send.
-  const canMessage = ops.has("msg.send") && (!!orchTaskId || agents.length > 0 || channel !== null);
+  const canMessage = ops.has("msg.send") && (recipients.length > 0 || channel !== null);
   const canAnswer = ops.has("question.answer");
   const canOpen = ops.has("task.log");
-  const disabledLane: Record<MessageChannel, boolean> = { party: !orchTaskId && agents.length === 0, whisper: agents.length === 0, planner: !orchTaskId };
-  const defaultLane = (["planner", "party", "whisper"] as const).find(c => !disabledLane[c]) ?? null;
-  const lane: MessageChannel = channel ?? defaultLane ?? "planner";
+  const lane: MessageChannel = channel ?? "party";
   // The default is pinned once shown, so a later refresh cannot move a half-written message to another lane.
-  useEffect(() => { if (channel === null && canMessage && defaultLane) setChannel(defaultLane); }, [channel, canMessage, defaultLane]);
+  useEffect(() => { if (channel === null && canMessage) setChannel("party"); }, [channel, canMessage]);
   // New words or a new lane make a new message: it gets new request ids.
   const chooseLane = (next: MessageChannel) => {
     requests.current.clear();
     setChannel(next); setSendError(""); setSent("");
-    if (next === "whisper" && !whisper) setWhisper(selectedAgent?.taskId ?? agents[0]?.taskId ?? "");
+    if (next === "whisper" && !whisper) setWhisper(recipients.find(a => a.taskId === selectedAgent?.taskId)?.taskId ?? recipients[0]?.taskId ?? "");
   };
-  useEffect(() => { if (lane === "whisper" && !whisper && agents[0]) setWhisper(selected ?? agents[0].taskId); }, [lane, whisper, agents, selected]);
-  const targetContext = { orchestratorTaskId: orchTaskId || undefined, agentTaskIds: agents.map(a => a.taskId), whisperTaskId: whisper || undefined };
+  useEffect(() => { if (lane === "whisper" && !whisper && recipients[0]) setWhisper(recipients.find(a => a.taskId === selected)?.taskId ?? recipients[0].taskId); }, [lane, whisper, agents, selected]);
+  const targetContext = { orchestratorTaskId: orchTaskId || undefined, agentTaskIds: recipients.map(a => a.taskId), whisperTaskId: whisper || undefined };
   const laneTargets = messageTargets(lane, targetContext);
 
   const openAgent = (taskId: string) => {
     setSelected(taskId);
-    setWhisper(taskId);
+    if (taskId !== orchTaskId) setWhisper(taskId);
     const a = agents.find(x => x.taskId === taskId);
     setAnnounce(a ? `Showing live output of ${a.name} on ${a.label}` : "");
   };
@@ -179,8 +179,7 @@ export function LiveBoard({ runId, query, outputPollMs }: { runId: string; query
   const { letter, runName, title } = runIdentity(runId, run, store.list, state.snapshot?.runs);
   const pausedReason = typeof run?.pausedReason === "string" ? run.pausedReason : typeof snapRun?.paused_reason === "string" ? snapRun.paused_reason : undefined;
   const status = runStatus(pausedReason ? "paused" : String(run?.status ?? "running"));
-  const waits = !questions.length && awaitsVerdict(runId, state.snapshot?.attention) ? "review"
-    : snapRun?.waits_on ?? (questions.length ? "you" : status.label === "Waiting" ? "orchestrator" : "-");
+  const waits = runWaitsOn({ id: runId, status: status.label === "Waiting" ? "waiting" : undefined, waitsOn: snapRun?.waits_on }, state.snapshot?.attention, questions.length > 0);
   const createdAt = typeof run?.createdAt === "number" ? run.createdAt : 0;
   const orchLine = sentenceCase(orchestratorBlock(orch, now));
   const unavailable = !ops.has("run.get");
@@ -189,7 +188,7 @@ export function LiveBoard({ runId, query, outputPollMs }: { runId: string; query
   // The You station says nothing waits only when the questions were read and none is open.
   const personNote = detail?.error === RUN_QUESTIONS_ERROR ? "Questions not loaded"
     : questions.length ? "A question waits for you"
-      : detail?.error ? "May be out of date" : runGateNote(runId, state.snapshot?.attention) ?? "Nothing waits on you";
+      : detail?.error ? "May be out of date" : runPersonNote(runId, state.snapshot?.attention, waits);
   const agentByNode = new Map(agents.map(a => [a.nodeId, a]));
 
   return <>
@@ -276,18 +275,18 @@ export function LiveBoard({ runId, query, outputPollMs }: { runId: string; query
             <SectionHeading id={`${markerId}-send`}>Message</SectionHeading>
             <form className="lb-send" onSubmit={e => { e.preventDefault(); void send(); }}>
               <RadioChoices label="Send to" name={`${markerId}-lane`} value={lane} onChange={v => chooseLane(v as MessageChannel)}
-                options={(["party", "whisper", "planner"] as const).map(c => ({ value: c, label: CHANNEL_LABELS[c], disabled: disabledLane[c] }))} />
+                options={(["party", "whisper"] as const).map(c => ({ value: c, label: CHANNEL_LABELS[c], disabled: recipients.length === 0 }))} />
               <p className="lb-cap">{CHANNEL_HINTS[lane]}</p>
-              {lane === "whisper" && agents.length > 0 ? (
+              {lane === "whisper" && recipients.length > 0 ? (
                 <RadioChoices label="Agent" name={`${markerId}-agent`} value={whisper} onChange={v => { requests.current.clear(); setWhisper(v); setSendError(""); }}
-                  options={agents.map(a => ({ value: a.taskId, label: `${a.name} · ${a.label}` }))} />
+                  options={recipients.map(a => ({ value: a.taskId, label: `${a.name} · ${a.label}` }))} />
               ) : null}
               <Field label="Your message">
                 <TextArea ref={messageRef} value={body} rows={3} maxLength={4000} onInput={e => { requests.current.clear(); setBody((e.currentTarget as HTMLTextAreaElement).value); }} />
               </Field>
               <div className="lb-row">
                 <Button type="submit" size="sm" variant="secondary" disabled={sending || !body.trim() || !laneTargets.ok}>
-                  {sending ? "Sending…" : lane === "planner" ? "Send to planner" : lane === "whisper" ? "Send to agent" : "Send to everyone"}
+                  {sending ? "Sending…" : lane === "whisper" ? "Send to agent" : "Send to everyone"}
                 </Button>
                 {/* Always present, so the reason is announced when it appears. */}
                 <span className={laneTargets.ok ? "sr-only" : "lb-cap"} role="status">{laneTargets.ok ? "" : laneTargets.reason}</span>
