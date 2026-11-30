@@ -19,7 +19,10 @@ const DAY: f64 = 86_400.0;
 
 fn open(ctx: &Ctx) -> Result<Connection, LoopError> {
     let path = ctx.pacer_home.join("state/tasks.db");
-    let db = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let db = Connection::open_with_flags(
+        &path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+    )
         .map_err(|e| LoopError::other(e.to_string()))?;
     db.busy_timeout(Duration::from_millis(5000))
         .map_err(|e| LoopError::other(e.to_string()))?;
