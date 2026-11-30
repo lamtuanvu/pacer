@@ -166,10 +166,27 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
                 "usage: pacer --pacer-component-descriptor",
             )));
         }
-        "--pacer-identity" | "--pacer-native-transport-test" | "--pacer-fixture-startup-cleanup" => {
-            let flag = cmd;
+        "--pacer-identity" => {
             if args.len() > 1 {
-                return Some(emit(&CmdResult::fail(2, format!("usage: pacer {flag}"))));
+                return Some(emit(&CmdResult::fail(2, "usage: pacer --pacer-identity")));
+            }
+            return Some(emit(&CmdResult::ok(String::new())));
+        }
+        "--pacer-native-transport-test" => {
+            if args.len() > 1 {
+                return Some(emit(&CmdResult::fail(
+                    2,
+                    "Native transport smoke accepts no arguments",
+                )));
+            }
+            return Some(emit(&CmdResult::ok(String::new())));
+        }
+        "--pacer-fixture-startup-cleanup" => {
+            if args.len() > 1 {
+                return Some(emit(&CmdResult::fail(
+                    2,
+                    "Fixture cleanup accepts no arguments",
+                )));
             }
             return Some(emit(&CmdResult::ok(String::new())));
         }
@@ -228,8 +245,13 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
                 return Some(emit(&c));
             }
         }
-        "setup" | "init" => {
-            if let Some(c) = commands::setup::setup(&args[1..], env) {
+        "setup" => {
+            if let Some(c) = commands::setup::setup_cmd(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "init" => {
+            if let Some(c) = commands::setup::init_cmd(&args[1..], env) {
                 return Some(emit(&c));
             }
         }

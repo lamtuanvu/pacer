@@ -35,6 +35,14 @@ fn admin_reads_goldens() {
 }
 
 #[test]
+fn admin_goldens() {
+    golden::run_area(
+        "admin",
+        include_str!("../../cli/tests/golden/cli/admin.json"),
+    );
+}
+
+#[test]
 fn dispatch_goldens() {
     golden::run_area(
         "dispatch",

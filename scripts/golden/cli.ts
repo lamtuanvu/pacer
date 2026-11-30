@@ -24,6 +24,7 @@ import { cases as foundation } from "./cli/cases/foundation";
 import { cases as tasks } from "./cli/cases/tasks";
 import { cases as route } from "./cli/cases/route";
 import { cases as adminReads } from "./cli/cases/admin-reads";
+import { cases as admin } from "./cli/cases/admin";
 import { cases as dispatch } from "./cli/cases/dispatch";
 import { cases as clients } from "./cli/cases/clients";
 import { outPath as sessionIoPath, record as recordSessionIo } from "./cli/session-io";
@@ -76,6 +77,7 @@ const areas: { name: string; cases: CliCase[] }[] = [
   { name: "tasks", cases: tasks },
   { name: "route", cases: route },
   { name: "admin_reads", cases: adminReads },
+  { name: "admin", cases: admin },
   { name: "dispatch", cases: dispatch },
   { name: "clients", cases: clients },
 ];
