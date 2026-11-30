@@ -1,7 +1,7 @@
 //! `balanceByLoad` from `src/engine/balance.ts`: with `pacing.balance: least-loaded`, each
 //! run of adjacent, equally budget-acceptable ranked candidates is reordered by load.
 use crate::{number, string, yielded};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// `utilization`: tasks running on an executor over its own slot limit.
 pub fn utilization(used: usize, limit: usize) -> f64 {
@@ -100,6 +100,25 @@ pub fn balance_by_load(
         start = end;
     }
     out
+}
+
+/// Merge live agent-session slot holders into the task `SlotUse` that
+/// `balance_by_load` reads. A session that has not ended holds its executor's slot
+/// like a running task, as `slotUse(…, ctx)` does for the TypeScript balance.
+pub fn with_agent_sessions(use_: &Value, sessions: &Value) -> Value {
+    let mut merged = use_.clone();
+    for (executor, used) in sessions["byExecutor"].as_object().into_iter().flatten() {
+        let count =
+            merged["byExecutor"][executor].as_u64().unwrap_or(0) + used.as_u64().unwrap_or(0);
+        merged["byExecutor"][executor] = json!(count);
+    }
+    for (host, used) in sessions["byHost"].as_object().into_iter().flatten() {
+        let count = merged["byHost"][host].as_u64().unwrap_or(0) + used.as_u64().unwrap_or(0);
+        merged["byHost"][host] = json!(count);
+    }
+    let local = merged["local"].as_u64().unwrap_or(0) + sessions["local"].as_u64().unwrap_or(0);
+    merged["local"] = json!(local);
+    merged
 }
 
 #[cfg(test)]

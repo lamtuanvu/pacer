@@ -52,6 +52,38 @@ pub fn agent_sessions_may_hold_slots(ctx: &Ctx) -> bool {
         .map_or(true, |open| open.first().is_none_or(|open| *open > 0))
 }
 
+/// Live agent sessions as slot holders, matching `addAgentSessionSlots`
+/// (`src/session/agents-state.ts:185`) which `slotUse(tasks, ctx)` folds into the task
+/// usage. Every active session increments its executor and `local`. Native routing now
+/// counts them itself instead of forwarding the balance to Core. Reads through the
+/// read-only view, so a preview writes nothing.
+pub fn agent_session_slot_use(ctx: &Ctx) -> Value {
+    let mut use_ = json!({"byExecutor": {}, "byHost": {}, "local": 0});
+    let Ok(store) = ReadOnlyStore::open(&ctx.pacer_home, true) else {
+        return use_;
+    };
+    if !store.has("agent_sessions") {
+        return use_;
+    }
+    let sql =
+        "SELECT record FROM agent_sessions WHERE json_extract(record, '$.state') IS NOT 'ended'";
+    let records = store
+        .query(sql, [], |row| row.get::<_, String>(0))
+        .unwrap_or_default();
+    for record in records {
+        let Ok(session) = serde_json::from_str::<Value>(&record) else {
+            continue;
+        };
+        if let Some(executor) = session["executor"].as_str() {
+            let used = use_["byExecutor"][executor].as_u64().unwrap_or(0) + 1;
+            use_["byExecutor"][executor] = json!(used);
+        }
+        let local = use_["local"].as_u64().unwrap_or(0) + 1;
+        use_["local"] = json!(local);
+    }
+    use_
+}
+
 /// A relative `repo` that names no registered repository (Core's working directory), or
 /// a policy or registry only TypeScript reads. `writes`: the absolute path registers.
 pub fn repo_needs_core(ctx: &Ctx, repo: &str, writes: bool) -> bool {

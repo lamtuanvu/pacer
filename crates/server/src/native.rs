@@ -199,10 +199,10 @@ pub(crate) fn usage_broker_params(op: &str, params: &Value) -> Value {
     }
 }
 
-/// `routing.route` and `task.retry_options` inputs only TypeScript answers.
-pub fn status_residue_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+/// `task.retry_options` inputs only TypeScript answers. `routing.route` is fully native
+/// since B8-7: `status_residue` keeps only B3's retry arm.
+pub fn status_residue_stays_forwarded(ctx: &Ctx, op: &str, _params: &Value) -> bool {
     match op {
-        "routing.route" => status_ops::routing_route_stays_forwarded(ctx, params),
         "task.retry_options" => status_ops::task_retry_options_stays_forwarded(ctx),
         _ => false,
     }

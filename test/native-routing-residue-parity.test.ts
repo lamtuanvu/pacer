@@ -74,7 +74,13 @@ const running = (executor: string, n: number) => (ctx: Ctx) => {
   for (let i = 0; i < n; i++) task(ctx, null, row => { row.state = "running"; row.executor = executor; });
 };
 
-type Parts = { accounts: any[]; providers: ProviderStatus[] };
+type Parts = {
+  accounts: any[]; providers: ProviderStatus[];
+  /** Effects a native door receives through the broker: classifier answer and exclusions. */
+  classifierKind?: string; excluded?: Record<string, string>;
+  /** Strategy snapshot a bridge carries so Rust reads the same strategy TypeScript loaded. */
+  strategy?: { path: string; name: string; text: string };
+};
 async function parts(ctx: Ctx, mutate: (p: Parts) => void = () => {}): Promise<Parts> {
   const status = await computeStatus(ctx, loadStrategy(ctx));
   const out = structuredClone({ accounts: status.accounts, providers: status.providers }) as Parts;
@@ -137,8 +143,8 @@ async function scenarios(): Promise<Case[]> {
   await add("route by repository alias", strict, "routing.route", { repo: KEY, kind: "tests" });
   await add("route by absolute checkout", strict, "routing.route", { repo: APP });
   await add("unregistered path without identity under a strict policy", strict, "routing.route", { repo: PLAIN });
-  await add("unknown repository key", strict, "routing.route", { repo: "github.com/acme/none/x" }, undefined, true);
-  await add("relative path forwards", strict, "routing.route", { repo: "app" }, undefined, true);
+  await add("unknown repository key", strict, "routing.route", { repo: "github.com/acme/none/x" });
+  await add("relative repo is refused like TypeScript", strict, "routing.route", { repo: "app" });
   await add("route params", strict, "routing.route", { kind: "nope", goal: 1, repo: "" });
   await add("null kind", strict, "routing.route", { kind: null, other: true });
   await add("excluded policy executor", strict, "routing.route", { repo: KEY }, await parts(strict, p => {
@@ -156,11 +162,39 @@ async function scenarios(): Promise<Case[]> {
   await add("least-loaded leaves uncertain fallbacks apart", least, "routing.route", {});
   const leastPolicy = seed({ strategy: LEAST, policy: STRICT, registered: true, setup: running("codex", 1) });
   await add("least-loaded within a project policy", leastPolicy, "routing.route", { repo: KEY }, await parts(leastPolicy, eligibleCodex));
-  await add("host runner forwards (F1)", seed({ strategy: REMOTE }), "routing.route", {}, undefined, true);
+  // B8-7: a host runner is excluded natively with TypeScript's reason.
+  const remote = seed({ strategy: REMOTE });
+  await add("host runner excluded natively (F1)", remote, "routing.route", {}, await parts(remote, p => {
+    p.excluded = { "codex@devbox": "devbox paused" };
+  }));
+
+  // B8-7: `goal` classifies only when `kind` is null, with the classifier's answer injected.
+  const goal = seed({ strategy: LOCAL });
+  await add("goal classifies when kind is null", goal, "routing.route", { goal: "write tests" }, await parts(goal, p => {
+    p.classifierKind = "tests";
+  }));
+  await add("goal does not override an explicit kind", goal, "routing.route", { kind: "docs", goal: "x" }, await parts(goal, p => {
+    p.classifierKind = "docs";
+  }));
+
+  // B8-7: a runner on a fake host is excluded with TypeScript's reachability reason.
+  const HOST_LOCAL = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex@fakehost: {}\nhosts:\n  fakehost: {ssh: fakehost, repos: {}}\n";
+  const fakeHost = seed({ strategy: HOST_LOCAL });
+  await add("fake host reachable", fakeHost, "routing.route", {}, await parts(fakeHost, p => { p.excluded = {}; }));
+  await add("fake host unreachable", fakeHost, "routing.route", {}, await parts(fakeHost, p => {
+    p.excluded = { "codex@fakehost": "host fakehost unreachable" };
+  }));
+
   for (const [label, name] of [["absolute active name", ABSOLUTE], ["active name only Node opens", DOTTED]] as const) {
     const ctx = seed({ strategy: LOCAL, setup: activeName(name) });
-    await add(`${label}: route forwards`, ctx, "routing.route", {}, undefined, true);
-    await add(`${label}: kind route forwards`, ctx, "routing.route", { kind: "tests" }, undefined, true);
+    // A bridge snapshot carries the strategy text the active name resolves to, so Rust and
+    // TypeScript rank the same strategy while `task.retry_options` still forwards.
+    const p = await parts(ctx, parts => {
+      parts.excluded = { "codex@devbox": "devbox paused" };
+      parts.strategy = { path: join(ctx.pacerHome, "strategies", `${name}.yaml`), name: "default", text: REMOTE };
+    });
+    await add(`${label}: route`, ctx, "routing.route", {}, p);
+    await add(`${label}: kind route`, ctx, "routing.route", { kind: "tests" }, p);
     await add(`${label}: retry options forward`, ctx, "task.retry_options", { id: task(ctx, "tests") }, undefined, true);
   }
 
@@ -192,6 +226,16 @@ const statusPath = ${JSON.stringify(join(root, "src/engine/status.ts"))};
 const actual = {...await import(statusPath)};
 let injected;
 mock.module(statusPath, () => ({...actual, computeStatus: async (...args) => ({...await actual.computeStatus(...args), ...injected})}));
+// The classifier adapter and host probe are plugin effects. The parity driver injects their
+// answers so both runtimes make the same routing decision from the same readings.
+const decidePath = ${JSON.stringify(join(root, "src/classify/decide.ts"))};
+const actualDecide = {...await import(decidePath)};
+mock.module(decidePath, () => ({...actualDecide, decide: async () => ({
+  answer: {value: injected.classifierKind ?? "default", confidence: 0.7, latencyMs: 0, costUsd: 0}, adapter: "rules", fallback: false,
+})}));
+const eligibilityPath = ${JSON.stringify(join(root, "src/remote/eligibility.ts"))};
+const actualEligibility = {...await import(eligibilityPath)};
+mock.module(eligibilityPath, () => ({...actualEligibility, remoteExclusion: async (_ctx, _s, id) => injected.excluded?.[id] ?? null}));
 const {callOp} = await import(${JSON.stringify(join(root, "src/api/ops.ts"))});
 const {toApiError} = await import(${JSON.stringify(join(root, "src/api/errors.ts"))});
 const {defaultRun} = await import(${JSON.stringify(join(root, "src/ctx.ts"))});
@@ -326,25 +370,22 @@ async function compare(transport: "stdio" | "http", s: Seed, steps: (ctx: Ctx) =
 }
 
 for (const transport of ["stdio", "http"] as const) {
-  test.skipIf(!front)(`${transport}: a host runner keeps routing.route forwarded (F1)`, async () => {
+  test.skipIf(!front)(`${transport}: a paused host runner excludes its route natively (F1)`, async () => {
     const replies = await compare(transport, { strategy: REMOTE }, () => [
-      { op: "routing.route", params: {}, native: false },
-      { op: "routing.route", params: { kind: "tests" }, native: false },
+      { op: "routing.route", params: {}, native: true },
+      { op: "routing.route", params: { kind: "tests" }, native: true },
     ]);
     expect(replies[0]).toContain("devbox paused");
   }, 180_000);
 
-  test.skipIf(!front)(`${transport}: an active strategy Rust resolves elsewhere keeps routes and retry options forwarded`, async () => {
+  test.skipIf(!front)(`${transport}: an active strategy Rust resolves elsewhere keeps retry options forwarded`, async () => {
     for (const name of [ABSOLUTE, DOTTED]) {
       const replies = await compare(transport, { strategy: LOCAL, setup: activeName(name) }, ctx => [
         { op: "strategy.use", params: { name }, native: false },
-        { op: "routing.route", params: {}, native: false },
-        { op: "routing.route", params: { kind: "tests" }, native: false },
         { op: "task.retry_options", params: { id: task(ctx, "tests") }, native: false },
       ]);
       expect(replies[0]).toContain(`unknown strategy \\"${name}\\"`);
       expect(replies[1]).toContain("devbox paused");
-      expect(replies[2]).toContain("devbox paused");
     }
   }, 180_000);
 
