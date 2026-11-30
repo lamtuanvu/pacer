@@ -1165,6 +1165,18 @@ pub fn session_end_code(error: &str) -> &str {
 pub fn session_reuse_failed(detail: impl AsRef<str>) -> String {
     session_end("reuseFailed", detail)
 }
+/// After heartbeat strikes are exhausted, map the raw op error to a reuse-eligible
+/// `stopped` end. `sessionExpired` stays unchanged so full sign-in still runs.
+pub fn heartbeat_terminal_error(message: String) -> String {
+    if session_end_code(&message) == "sessionExpired" {
+        message
+    } else {
+        session_end(
+            "stopped",
+            format!("heartbeat failed after {SESSION_OP_STRIKES} attempts: {message}"),
+        )
+    }
+}
 /// Outcome of a cheap reuse probe (`/v3/hello` with the existing cookie session).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionReuseProbe {
@@ -2841,6 +2853,34 @@ mod tests {
             // Once it has ended, staying down keeps reporting true (the caller stops polling).
             assert!(strikes.observe(&Err(error.clone())), "{error}");
         }
+    }
+
+    #[test]
+    fn heartbeat_terminal_failure_is_reuse_eligible_stopped() {
+        // After SESSION_OP_STRIKES misses, heartbeat must end with stopped+detail so the
+        // Connect arm can TrySessionReuse (raw "Operation failed" would Recover / full sign-in).
+        for raw in ["Operation failed", "Invalid service response", "stopped"] {
+            let ended = heartbeat_terminal_error(raw.to_owned());
+            assert_eq!(session_end_code(&ended), "stopped", "{raw}");
+            assert!(session_reuse_eligible(&ended), "{ended}");
+            assert!(
+                ended.contains("heartbeat failed after"),
+                "{ended} must carry the strike detail"
+            );
+            assert!(ended.contains(raw), "{ended}");
+            assert_eq!(
+                classify_connect_error(&ended, true),
+                ConnectErrorKind::TrySessionReuse
+            );
+        }
+        assert_eq!(
+            heartbeat_terminal_error("sessionExpired".into()),
+            "sessionExpired"
+        );
+        assert_eq!(
+            heartbeat_terminal_error(session_end("sessionExpired", "rejected by service")),
+            session_end("sessionExpired", "rejected by service")
+        );
     }
     #[test]
     fn session_expired_ends_the_session_at_once() {

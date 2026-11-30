@@ -2400,10 +2400,16 @@ async fn heartbeat(app: &AppHandle, session: &Session, client_id: &str) -> Resul
             .await;
         let outcome = result.as_ref().map(|_| ()).map_err(Clone::clone);
         if strikes.observe(&outcome) {
-            if let Err(message) = &outcome {
-                desktop_log!("pacer lifecycle: heartbeat ending the session after repeated failures: {message}");
-            }
-            return outcome;
+            return match outcome {
+                Ok(()) => Ok(()),
+                Err(message) => {
+                    let ended = logic::heartbeat_terminal_error(message);
+                    desktop_log!(
+                        "pacer lifecycle: heartbeat ending the session after repeated failures: {ended}"
+                    );
+                    Err(ended)
+                }
+            };
         }
     }
 }
