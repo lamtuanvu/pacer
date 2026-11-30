@@ -26,12 +26,8 @@ export function reasonCopy(raw: string | null | undefined): string {
   if (busy) return `${executorLabel(busy[1])} is busy`;
   return 'Routing details available';
 }
-/** Shell login command for an ask-mode CLI (shown when the check fails on authentication). */
-export function askModeAuthLogin(cli: AssistantCli): string {
-  if (cli === "claude-code") return "claude auth login";
-  if (cli === "codex") return "codex login";
-  return "opencode auth login";
-}
+/** Known agent-CLI sign-in failures (Claude, Codex, OpenCode), matched as whole phrases only. */
+const ASK_MODE_AUTH = /\b(failed to authenticate|not logged in|login reached its time limit|please run \/login|invalid api key|authentication_error|oauth token (?:has )?expired|unauthorized|401)\b/i;
 
 /** Ask-mode check / admission reasons for the executor backend; raw strings stay in technical details. */
 export function askModeCheckCopy(raw: string | null | undefined, cli?: AssistantCli | null): string {
@@ -39,12 +35,11 @@ export function askModeCheckCopy(raw: string | null | undefined, cli?: Assistant
   if (/has not passed the ask-mode check yet/i.test(raw)) return 'Not checked yet.';
   if (/not installed|did not report its version/i.test(raw)) return "The agent CLI isn't installed, or didn't report its version.";
   if (/\S+ changed since .+ passed the ask-mode check/i.test(raw)) return 'The CLI version changed.';
-  // Auth before the generic failure line — raw reasons often nest under "failed the ask-mode check: …".
-  if (/authenticate|log ?in|sign ?in|auth login/i.test(raw)) {
-    const named = cli ?? "opencode";
-    return `${assistantCliName(named)} isn't signed in for pacer. Run \`${askModeAuthLogin(named)}\`, then check again.`;
-  }
-  if (/failed the ask-mode check|a tool other than|planted file|file outside|attempted none|did not attempt/i.test(raw)) return 'The ask-mode check failed.';
+  // Containment failures win: an account or tool name must never turn them into a sign-in hint.
+  if (/a tool other than|planted file|file outside|attempted none|did not attempt/i.test(raw)) return 'The ask-mode check failed.';
+  // No shell command: named accounts sign in under their own config directory, not the default one.
+  if (ASK_MODE_AUTH.test(raw)) return `${cli ? assistantCliName(cli) : 'The agent CLI'} isn't signed in for this account. Sign in again, then check again.`;
+  if (/failed the ask-mode check/i.test(raw)) return 'The ask-mode check failed.';
   return 'The ask-mode check is incomplete.';
 }
 
@@ -91,7 +86,7 @@ export function executorSetupToolsCopy(liveTools: boolean | undefined, _cli: Ass
 /** True when a status/admission reason is an ask-mode check string (plain copy + technical details). */
 export function isAskModeCheckReason(raw: string | null | undefined): boolean {
   if (!raw) return false;
-  return /ask-mode check|\S+ changed since|not installed|did not report its version|a tool other than|planted file|file outside|attempted none|did not attempt|no session to resume|authenticate|log ?in|sign ?in|auth login/i.test(raw);
+  return /ask-mode check|\S+ changed since|not installed|did not report its version|a tool other than|planted file|file outside|attempted none|did not attempt|no session to resume/i.test(raw) || ASK_MODE_AUTH.test(raw);
 }
 export function costCopy(cost: {account: string; deltaPct: number | null; window: string | null; reason?: string} | null): string {
   if (!cost) return 'Cost not recorded';

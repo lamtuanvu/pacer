@@ -65,7 +65,7 @@ export function AssistantSettingsSection() {
           value: choiceOf(a.account, a.backend), agent: a.backend === "executor" ? (a.cli ?? a.runners[0]?.id ?? a.account) : (a.runners[0]?.id ?? a.account),
           label: assistantBackendChoiceLabel(a.account, a.backend, a.cli, a.isPlanner),
           description: a.backend === "executor" ? executorAssistantDescription(a.available, a.liveTools) : "Answers directly with this account's key. Fastest.",
-        }))]} onValueChange={value => { const next = parseChoice(value); setAccount(next.account); setBackend(next.backend); setRunner(""); }} />
+        }))]} onValueChange={value => { const next = parseChoice(value); setAccount(next.account); setBackend(next.backend); setRunner(""); setCheckError(null); setCheckDetail(null); }} />
       </Field>
       {chosen?.isPlanner && <Alert tone="warning" title="This is your planner’s account">The assistant follows the planner’s pacing: it answers in relaxed and normal mode and pauses in strict and emergency mode.</Alert>}
       {chosen && <Field label="Model"><ChoicePicker value={runner} options={runnerOptions} onValueChange={setRunner} /></Field>}
@@ -76,7 +76,7 @@ export function AssistantSettingsSection() {
         {chosen.reason && <Disclosure summary="Technical details"><code className="pc-code-wrap">{chosen.reason}</code></Disclosure>}
         <div><Button busy={busy} onClick={() => void check()}>Run ask-mode check</Button></div>
       </Alert>}
-      {checkError && <Alert tone="error" title="Could not run the ask-mode check">{checkError}{checkDetail && <Disclosure summary="Technical details"><code className="pc-code-wrap">{checkDetail}</code></Disclosure>}</Alert>}
+      {checkError && <Alert tone="error" title="The ask-mode check did not pass">{checkError}{checkDetail && <Disclosure summary="Technical details"><code className="pc-code-wrap">{checkDetail}</code></Disclosure>}</Alert>}
       <div><Button variant="primary" busy={busy} disabled={chosen?.backend === "executor" && !chosen.available} onClick={() => void save()}>Save</Button></div>
       {saved && <p role="status">{saved}</p>}
       <ErrorMessage error={error} />

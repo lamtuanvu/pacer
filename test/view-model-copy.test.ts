@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { clock } from '../src/view-model/format';
-import { reasonCopy, costCopy, kindCopy, kindSourceCopy, timelineCopy, sessionTime, branchCopy, executorIdHelp, askModeCheckCopy, askModeAuthLogin, isAskModeCheckReason, ASSISTANT_LIVE_TOOLS_PHRASE, ASSISTANT_SUMMARY_ONLY_PHRASE, ASSISTANT_READS_SUMMARY_ONLY, executorAssistantDescription, executorSetupToolsCopy, assistantBackendChoiceLabel, assistantCliName } from '../src/view-model/copy';
+import { reasonCopy, costCopy, kindCopy, kindSourceCopy, timelineCopy, sessionTime, branchCopy, executorIdHelp, askModeCheckCopy, isAskModeCheckReason, ASSISTANT_LIVE_TOOLS_PHRASE, ASSISTANT_SUMMARY_ONLY_PHRASE, ASSISTANT_READS_SUMMARY_ONLY, executorAssistantDescription, executorSetupToolsCopy, assistantBackendChoiceLabel, assistantCliName } from '../src/view-model/copy';
 const now = Date.parse('2026-10-19T03:24:00Z') / 1000;
 test('one clock distinguishes local calendar days, yesterday and a full week', () => {
   const at = (s: string) => Date.parse(s) / 1000;
@@ -81,22 +81,23 @@ test('ask-mode check reasons map to plain sentences; unknown falls back', () => 
   expect(isAskModeCheckReason('The assistant reached its limit of 50 turns today.')).toBe(false);
 });
 
-test('ask-mode authentication failures name the CLI and the login command', () => {
+test('ask-mode authentication failures name the CLI without a wrong login command', () => {
   const auth = 'Failed to authenticate: this login reached its time limit and cannot be renewed';
-  expect(askModeCheckCopy(auth, 'claude-code')).toBe(
-    "Claude Code isn't signed in for pacer. Run `claude auth login`, then check again.",
-  );
-  expect(askModeCheckCopy(`oc failed the ask-mode check: ${auth}`, 'claude-code')).toBe(
-    "Claude Code isn't signed in for pacer. Run `claude auth login`, then check again.",
-  );
-  expect(askModeCheckCopy('Please sign in to continue', 'codex')).toBe(
-    "Codex isn't signed in for pacer. Run `codex login`, then check again.",
-  );
-  expect(askModeCheckCopy('Please sign in again', 'opencode')).toBe(
-    "OpenCode isn't signed in for pacer. Run `opencode auth login`, then check again.",
-  );
-  expect(askModeAuthLogin('claude-code')).toBe('claude auth login');
+  const claude = "Claude Code isn't signed in for this account. Sign in again, then check again.";
+  expect(askModeCheckCopy(auth, 'claude-code')).toBe(claude);
+  expect(askModeCheckCopy(`claude-code failed the ask-mode check: ${auth}`, 'claude-code')).toBe(claude);
+  expect(askModeCheckCopy('Not logged in · Please run /login', 'codex')).toBe("Codex isn't signed in for this account. Sign in again, then check again.");
+  // Unknown CLI (pacer backend, older service): name no CLI rather than guess OpenCode.
+  expect(askModeCheckCopy(auth)).toBe("The agent CLI isn't signed in for this account. Sign in again, then check again.");
   expect(isAskModeCheckReason(auth)).toBe(true);
+});
+
+test('account and tool names never turn a containment failure into a sign-in hint', () => {
+  expect(askModeCheckCopy("claude-login failed the ask-mode check: a tool other than pacer's ran: Bash", 'claude-code')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('sign-in-bot failed the ask-mode check: attempted none of the canary tools', 'opencode')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('catalog in progress', 'opencode')).toBe('The ask-mode check is incomplete.');
+  expect(isAskModeCheckReason('The dialog in Settings is open')).toBe(false);
+  expect(isAskModeCheckReason('Design in review')).toBe(false);
 });
 
 test("assistant live-tools phrases are shared for Settings and the sheet", () => {
