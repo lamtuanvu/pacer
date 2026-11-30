@@ -143,3 +143,27 @@ test.skipIf(!front)("a recent relaunch is throttled", async () => {
     updateTask(ctx, id, task => { task.resumeSpawnedAt = ctx.now - 30; });
   }, { live: true, recorder: true });
 });
+
+test.skipIf(!front)("a stopped handover without a live run is settled", async () => {
+  await parity("handover-settle", (ctx, id) => {
+    updateTask(ctx, id, task => {
+      task.state = "stopped";
+      task.handover = { state: "handed-over" } as never;
+      task.run = {
+        dir: join(ctx.home, "runs", id), attempt: 1, executor: "pacer-exec-direct",
+        startedAt: ctx.now - 100, logFile: "runner.log",
+      } as never;
+      task.runnerPid = 999_999;
+    });
+  });
+});
+
+test.skipIf(!front)("a stopped handover with a live run gets one replacement", async () => {
+  await parity("handover-relaunch", (ctx, id) => {
+    updateTask(ctx, id, task => {
+      task.state = "stopped";
+      task.handover = { state: "handed-over" } as never;
+      task.runnerPid = 999_999;
+    });
+  }, { live: true, recorder: true });
+});
