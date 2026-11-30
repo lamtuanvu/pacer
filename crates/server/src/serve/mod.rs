@@ -962,6 +962,11 @@ pub async fn run_serve(
     };
     // Native operations and the core must observe the same configuration environment.
     ctx.env = env.clone();
+    // Settle jobs whose serving process died in an earlier restart before Core
+    // can observe them. Core keeps the `update.apply` restart handover case.
+    if let Err(error) = pacer_service::recover_jobs(&ctx) {
+        eprintln!("pacer: job recovery failed: {error}");
+    }
     // Runtime environment cannot turn a generic front door into a native owner.
     env.remove("PACER_INTERNAL_NATIVE_BOOTSTRAP");
     // The owner's credential reaches the Core child alone, on its stdin.

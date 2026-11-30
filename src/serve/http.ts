@@ -105,7 +105,7 @@ export function startServer(
       .catch(() => { /* workflow sync is best-effort */ });
   }, 0);
   recoverJobs(initialCtx, undefined, async () => recoverFixtureHandover(initialCtx.pacerHome, compiledNativeFixture(),
-    async () => (await triggerHandover({ ...getCtx(), now: Date.now() / 1000 })).summary));
+    async () => (await triggerHandover({ ...getCtx(), now: Date.now() / 1000 })).summary), { only: "update.apply-restart" });
   // Serving diagnostics must not wait on account configuration writes. New local
   // launches serialize with this job through the shared installation lock.
   void Promise.resolve().then(() => refreshConnectedIntegrations(initialCtx)).then(results => {

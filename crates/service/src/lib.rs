@@ -9,11 +9,13 @@
 //! itself, and a stop flag is checked between records of a long tick.
 
 pub mod health;
+pub mod jobs_recovery;
 pub mod runner_spawn;
 pub mod scheduler;
 pub mod supervise;
 
 pub use health::{Health, LoopHealth};
+pub use jobs_recovery::recover_jobs;
 pub use scheduler::{ServiceLoops, tick_once};
 pub use supervise::Supervise;
 
