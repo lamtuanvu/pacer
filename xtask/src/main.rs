@@ -32,11 +32,15 @@ fn run() -> Result<(), Box<dyn Error>> {
         };
     }
     let policy = deps::Policy::from_toml(&fs::read_to_string(root.join("xtask/crates.toml"))?)?;
-    let check = match args.as_slice() {
-        [command] if command == "loc" || command == "deps" => false,
-        [command, flag] if command == "loc" && flag == "--check" => true,
-        _ => return Err("usage: cargo xtask gen [--check] | loc [--check] | deps | golden <area> [--check]".into()),
-    };
+    let check =
+        match args.as_slice() {
+            [command] if command == "loc" || command == "deps" => false,
+            [command, flag] if command == "loc" && flag == "--check" => true,
+            _ => return Err(
+                "usage: cargo xtask gen [--check] | loc [--check] | deps | golden <area> [--check]"
+                    .into(),
+            ),
+        };
     let metadata = deps::metadata(root)?;
     if args[0] == "deps" {
         let errors = deps::check_metadata(&policy, &metadata);

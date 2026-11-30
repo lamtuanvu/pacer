@@ -1,10 +1,7 @@
 //! `pacer pause <for>` / `pacer resume` (`src/cli.ts:576-583`).
 
 use super::{Env, connect, explain};
-use crate::{
-    client::ConnectOpts,
-    output::CmdResult,
-};
+use crate::{client::ConnectOpts, output::CmdResult};
 use pacer_cli_render::api::compact;
 use serde_json::json;
 

@@ -287,7 +287,8 @@ fn canonical_executable_sibling_and_pacer_bin_are_used() {
     fs::set_permissions(real.join("pacer-core"), fs::Permissions::from_mode(0o755)).unwrap();
     symlink(real.join("pacer"), links.join("pacer")).unwrap();
     let expected_bin = fs::canonicalize(real.join("pacer")).unwrap();
-    for args in [vec![], vec!["help"], vec!["version", "extra"]] {
+    // `help` and `version <extra>` are native now; use commands still forwarded.
+    for args in [vec![], vec!["route"], vec!["takeover", "x"]] {
         let o = Command::new(links.join("pacer"))
             .env_remove("PACER_CORE_ARGV")
             .env_remove("PACER_BIN")

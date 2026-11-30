@@ -43,17 +43,15 @@ test.skipIf(!front)("native foundation commands match the TypeScript CLI on the 
         cpSync(fixture, home, { recursive: true });
         const user = join(sandbox, `${index}-${runtime}-user`);
         mkdirSync(user, { recursive: true });
-        const env = {
-          ...process.env,
+        const env: Record<string, string> = {
+          ...(process.env as Record<string, string>),
           HOME: user,
           PACER_HOME: home,
           PACER_API: "inprocess",
           TZ: "Asia/Ho_Chi_Minh",
           PACER_NO_SELF_REPAIR: "1",
           PACER_CORE_ARGV: JSON.stringify([process.execPath, cli]),
-          PACER_WORK_GRANT: runtime === "grant" ? "pwg_x" : "",
         };
-        delete env.PACER_WORK_GRANT;
         if (argv[0] === "route") env.PACER_WORK_GRANT = "pwg_x";
         const command = runtime === "ts" ? [process.execPath, cli] : [front!];
         const child = spawnSync(command[0]!, [...command.slice(1), ...argv], {

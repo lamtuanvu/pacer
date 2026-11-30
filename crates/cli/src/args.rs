@@ -91,11 +91,7 @@ pub fn parse_flags(args: &[String], booleans: &[&str]) -> Parsed {
 
 /// `commandArgs` (`src/commands/accounts.ts:55-67`): duplicates are errors and
 /// a value may not start with `--`.
-pub fn command_args(
-    args: &[String],
-    values: &[&str],
-    booleans: &[&str],
-) -> Result<Parsed, String> {
+pub fn command_args(args: &[String], values: &[&str], booleans: &[&str]) -> Result<Parsed, String> {
     let mut opts = Opts::default();
     let mut pos = Vec::new();
     let mut i = 0;

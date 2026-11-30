@@ -16,10 +16,14 @@ pub fn script(area: &str) -> Option<&'static str> {
 /// Run one recorder. `--check` writes to a temporary directory and diffs, so
 /// it only works for recorders that implement it (the CLI recorder).
 pub fn run(root: &Path, area: &str, check: bool) -> Result<(), Box<dyn Error>> {
-    let script = script(area)
-        .ok_or_else(|| "usage: cargo xtask golden <cli|status-line|dashboard-frame> [--check]".to_string())?;
+    let script = script(area).ok_or_else(|| {
+        "usage: cargo xtask golden <cli|status-line|dashboard-frame> [--check]".to_string()
+    })?;
     let mut command = Command::new("bun");
-    command.current_dir(root).arg(script).env("TZ", "Asia/Ho_Chi_Minh");
+    command
+        .current_dir(root)
+        .arg(script)
+        .env("TZ", "Asia/Ho_Chi_Minh");
     if check && area == "cli" {
         command.arg("--check");
     }

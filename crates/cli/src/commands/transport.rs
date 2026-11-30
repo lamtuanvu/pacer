@@ -4,7 +4,11 @@
 //! forms that the core used to answer (`src/cli.ts:867-910`).
 
 use super::Env;
-use crate::{args::parse_flags, core_exec::child_env, output::{CmdResult, emit}};
+use crate::{
+    args::parse_flags,
+    core_exec::child_env,
+    output::{CmdResult, emit},
+};
 use pacer_cli_render::usage::SERVE_HELP;
 use std::path::Path;
 
@@ -21,7 +25,13 @@ pub fn serve_internal_refusal() -> i32 {
 /// `--help` and `--internal` are answered here; a parseable port runs the
 /// service exactly like the exact form in `dispatch.rs`. `None` means the
 /// caller should fall through to the core (unsupported flag shapes).
-pub fn serve(args: &[String], env: &Env, core: &[String], exe: &Path, version: &str) -> Option<i32> {
+pub fn serve(
+    args: &[String],
+    env: &Env,
+    core: &[String],
+    exe: &Path,
+    version: &str,
+) -> Option<i32> {
     let rest = &args[1..];
     if rest.iter().any(|arg| arg == "--help" || arg == "-h") {
         return Some(serve_help());
@@ -55,10 +65,7 @@ pub fn serve(args: &[String], env: &Env, core: &[String], exe: &Path, version: &
 /// `pacer api --stdio <extra>` is a usage error; bare `--stdio` stays native.
 pub fn api_stdio(args: &[String]) -> Option<i32> {
     if args.len() != 1 {
-        return Some(emit(&CmdResult::fail(
-            2,
-            "usage: pacer api --stdio",
-        )));
+        return Some(emit(&CmdResult::fail(2, "usage: pacer api --stdio")));
     }
     None
 }

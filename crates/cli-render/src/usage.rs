@@ -96,4 +96,5 @@ pub fn unknown(cmd: &str) -> String {
     format!("pacer: unknown command \"{cmd}\"\n{}", help())
 }
 
-pub const SERVE_HELP: &str = "usage: pacer serve [--port <n>]\n\nLocal HTTP service (default port 4317).";
+pub const SERVE_HELP: &str =
+    "usage: pacer serve [--port <n>]\n\nLocal HTTP service (default port 4317).";

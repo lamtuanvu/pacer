@@ -46,9 +46,9 @@ fn secrets(value: &Value, found: &mut Vec<String>) {
 }
 
 fn redact(text: &str, sensitive: &[String]) -> String {
-    sensitive
-        .iter()
-        .fold(text.to_owned(), |value, secret| value.replace(secret, "[redacted]"))
+    sensitive.iter().fold(text.to_owned(), |value, secret| {
+        value.replace(secret, "[redacted]")
+    })
 }
 
 fn read_params(path: &str) -> Result<String, ApiError> {
@@ -102,10 +102,7 @@ pub fn api(args: &[String], env: &Env) -> CmdResult {
     let run = || -> Result<CmdResult, (ApiError, Vec<String>)> {
         let Some(action) = args.first() else {
             return Err((
-                invalid(
-                    format!("usage: pacer {API_USAGE}"),
-                    None,
-                ),
+                invalid(format!("usage: pacer {API_USAGE}"), None),
                 Vec::new(),
             ));
         };
@@ -167,7 +164,10 @@ pub fn api(args: &[String], env: &Env) -> CmdResult {
             })
         {
             return Err((
-                invalid("An operation name is required", Some("Use pacer api list --json")),
+                invalid(
+                    "An operation name is required",
+                    Some("Use pacer api list --json"),
+                ),
                 Vec::new(),
             ));
         }
@@ -181,8 +181,7 @@ pub fn api(args: &[String], env: &Env) -> CmdResult {
                 params = serde_json::from_str(text)
                     .map_err(|_| (invalid("Parameters must be valid JSON", None), Vec::new()))?;
             } else if let Some(path) = flag("--params-file") {
-                let text = read_params(path)
-                    .map_err(|error| (error, Vec::new()))?;
+                let text = read_params(path).map_err(|error| (error, Vec::new()))?;
                 params = serde_json::from_str(&text)
                     .map_err(|_| (invalid("Parameters must be valid JSON", None), Vec::new()))?;
             }
@@ -193,16 +192,22 @@ pub fn api(args: &[String], env: &Env) -> CmdResult {
                 ));
             }
             secrets(&params, &mut sensitive);
-            if flag("--params").map(|text| text.len()) .is_some_and(|len| len > MAX_PARAMS_BYTES) {
-                return Err((ApiError::new("too_large", "Parameters exceed 256 KiB"), sensitive));
+            if flag("--params")
+                .map(|text| text.len())
+                .is_some_and(|len| len > MAX_PARAMS_BYTES)
+            {
+                return Err((
+                    ApiError::new("too_large", "Parameters exceed 256 KiB"),
+                    sensitive,
+                ));
             }
         }
         let op = match action.as_str() {
             "call" => name.clone().unwrap_or_default(),
             other => format!("api.{other}"),
         };
-        let long = action == "call"
-            && matches!(op.as_str(), "assistant.selftest" | "assistant.ask");
+        let long =
+            action == "call" && matches!(op.as_str(), "assistant.selftest" | "assistant.ask");
         let client = connect(
             env,
             ConnectOpts {
@@ -211,9 +216,7 @@ pub fn api(args: &[String], env: &Env) -> CmdResult {
             },
         )
         .map_err(|error| (error, sensitive.clone()))?;
-        let hello = client
-            .hello()
-            .map_err(|error| (error, sensitive.clone()))?;
+        let hello = client.hello().map_err(|error| (error, sensitive.clone()))?;
         let supported = hello
             .get("ops")
             .and_then(Value::as_array)

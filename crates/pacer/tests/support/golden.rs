@@ -74,11 +74,13 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 fn normalized(text: &str, rules: &[(String, String)]) -> String {
-    rules.iter().fold(text.to_owned(), |value, (pattern, replace)| {
-        regex::Regex::new(pattern)
-            .map(|re| re.replace_all(&value, replace.as_str()).into_owned())
-            .unwrap_or(value)
-    })
+    rules
+        .iter()
+        .fold(text.to_owned(), |value, (pattern, replace)| {
+            regex::Regex::new(pattern)
+                .map(|re| re.replace_all(&value, replace.as_str()).into_owned())
+                .unwrap_or(value)
+        })
 }
 
 fn read_request(stream: &mut std::net::TcpStream) -> Option<(String, String, String)> {
@@ -168,7 +170,9 @@ fn serve(replies: Vec<Reply>) -> Server {
                     let method = parts.next().unwrap_or_default().to_owned();
                     let path = parts.next().unwrap_or_default().to_owned();
                     match (method.as_str(), path.as_str()) {
-                        ("GET", "/health") => respond(&mut stream, 200, "x-pacer: 1\r\n", r#"{"ok":true}"#),
+                        ("GET", "/health") => {
+                            respond(&mut stream, 200, "x-pacer: 1\r\n", r#"{"ok":true}"#)
+                        }
                         ("GET", "/v3/hello") => respond(&mut stream, 200, "", &hello),
                         ("POST", "/v3/session/exchange") => respond(&mut stream, 404, "", "{}"),
                         ("POST", path) if path.starts_with("/v3/ops/") => {
@@ -191,7 +195,8 @@ fn serve(replies: Vec<Reply>) -> Server {
                                         &mut stream,
                                         200,
                                         "",
-                                        &json!({"result": reply.result.unwrap_or_default()}).to_string(),
+                                        &json!({"result": reply.result.unwrap_or_default()})
+                                            .to_string(),
                                     );
                                 }
                             } else {
@@ -262,7 +267,9 @@ fn run_case(case: &Case) {
     // `service: none` is the TypeScript in-process client path.
     if let Some(server) = &server {
         command.env("PACER_PORT", server.port.to_string());
-    } else {
+    } else if case.service == "none" || server.is_none() {
+        // No replies means no fake service was needed; force the local client
+        // so a case never reaches the maintainer's real service.
         command.env("PACER_API", "inprocess");
     }
     for (name, value) in &case.env {
@@ -284,8 +291,7 @@ fn run_case(case: &Case) {
     let out = normalized(&String::from_utf8_lossy(&output.stdout), &case.normalize);
     let err = normalized(&String::from_utf8_lossy(&output.stderr), &case.normalize);
     assert_eq!(
-        code,
-        case.expect.code,
+        code, case.expect.code,
         "{}: exit code; stdout={out:?}; stderr={err:?}",
         case.name
     );

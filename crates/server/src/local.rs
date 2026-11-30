@@ -1,10 +1,11 @@
 //! In-process v3 client. It speaks the same JSON-RPC frames as `pacer api
 //! --stdio` over a `duplex` pair, so native operations are shared exactly.
 //! No TypeScript core is started; forwarded operations have no reply.
+#![allow(clippy::result_large_err)] // CoreError is part of the public API by value.
 
 use pacer_foundation::{
-    api::{Code, CoreError},
     Ctx,
+    api::{Code, CoreError},
 };
 use serde_json::{Value, json};
 use std::{
@@ -184,7 +185,11 @@ impl LocalClient {
         line.push(b'\n');
         let (tx, rx) = std_mpsc::channel();
         self.requests
-            .send(Request { id, line, reply: tx })
+            .send(Request {
+                id,
+                line,
+                reply: tx,
+            })
             .map_err(|_| CoreError::new(Code::Unavailable, "local transport is closed"))?;
         match rx.recv_timeout(Duration::from_secs(15)) {
             Ok(reply) => reply,
@@ -223,6 +228,10 @@ pub fn ctx_for(env: &HashMap<String, String>) -> Ctx {
         .get("PACER_HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| home.join(".pacer"));
-    Ctx::with(home, pacer_home, env.clone(), pacer_foundation::ctx::unix_now())
+    Ctx::with(
+        home,
+        pacer_home,
+        env.clone(),
+        pacer_foundation::ctx::unix_now(),
+    )
 }
-

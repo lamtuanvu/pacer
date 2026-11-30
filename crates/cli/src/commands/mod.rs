@@ -20,7 +20,12 @@ pub fn ctx(env: &Env) -> Ctx {
         .get("PACER_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".pacer"));
-    Ctx::with(home, pacer_home, env.clone(), pacer_foundation::ctx::unix_now())
+    Ctx::with(
+        home,
+        pacer_home,
+        env.clone(),
+        pacer_foundation::ctx::unix_now(),
+    )
 }
 
 pub fn connect(env: &Env, opts: ConnectOpts) -> Result<Client, ApiError> {

@@ -12,7 +12,9 @@ pub fn list_tsv(result: &Value) -> String {
             format!(
                 "{}\t{}",
                 op.get("name").and_then(Value::as_str).unwrap_or_default(),
-                op.get("description").and_then(Value::as_str).unwrap_or_default()
+                op.get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
             )
         })
         .collect::<Vec<_>>()

@@ -6,8 +6,8 @@ pub mod local;
 pub mod native;
 mod stdio_plugins;
 mod stdio_proxy;
-pub(crate) use stdio_proxy::proxy_io;
 pub use pacer_read_model::v2_compat;
+pub(crate) use stdio_proxy::proxy_io;
 pub use stdio_proxy::{run_stdio, run_stdio_blocking};
 pub mod serve;
 

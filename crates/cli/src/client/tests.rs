@@ -1,5 +1,7 @@
+#![allow(clippy::unwrap_used)]
 use super::*;
 use pacer_foundation::Ctx;
+use serde_json::json;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -27,7 +29,9 @@ fn serve(responses: Vec<Response>) -> (u16, Arc<AtomicUsize>, std::thread::JoinH
         for response in responses {
             let (mut stream, _) = listener.accept().unwrap();
             seen.fetch_add(1, Ordering::SeqCst);
-            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
             let mut request = Vec::new();
             while !request.ends_with(b"\r\n\r\n") {
                 let mut byte = [0];
@@ -112,7 +116,13 @@ fn opts() -> ConnectOpts {
 fn a_work_grant_uses_http_without_a_health_probe() {
     let (port, count, thread) = serve(vec![]);
     let home = tempfile::tempdir().unwrap();
-    let ctx = ctx(home.path(), vec![("PACER_WORK_GRANT", "pwg_x"), ("PACER_PORT", &port.to_string())]);
+    let ctx = ctx(
+        home.path(),
+        vec![
+            ("PACER_WORK_GRANT", "pwg_x"),
+            ("PACER_PORT", &port.to_string()),
+        ],
+    );
     let client = Client::connect(&ctx, opts()).unwrap();
     assert_eq!(client.kind(), "http");
     assert_eq!(count.load(Ordering::SeqCst), 0);
@@ -126,7 +136,10 @@ fn an_executor_without_a_grant_is_refused() {
     let ctx = ctx(home.path(), vec![("PACER_ROLE", "executor")]);
     let error = Client::connect(&ctx, opts()).unwrap_err();
     assert_eq!(error.code, "not_allowed");
-    assert_eq!(error.message, "Executor client requires a scoped work grant");
+    assert_eq!(
+        error.message,
+        "Executor client requires a scoped work grant"
+    );
 }
 
 #[test]
@@ -166,7 +179,10 @@ fn inprocess_configuration_does_not_probe() {
     let home = tempfile::tempdir().unwrap();
     let ctx = ctx(
         home.path(),
-        vec![("PACER_API", "inprocess"), ("PACER_PORT", &port.to_string())],
+        vec![
+            ("PACER_API", "inprocess"),
+            ("PACER_PORT", &port.to_string()),
+        ],
     );
     assert_eq!(Client::connect(&ctx, opts()).unwrap().kind(), "inprocess");
     assert_eq!(count.load(Ordering::SeqCst), 0);

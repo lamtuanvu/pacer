@@ -5,12 +5,12 @@
 mod tests;
 
 use pacer_foundation::Ctx;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::HashMap,
     fs,
-    io::{Read, Write},
     io::IsTerminal,
+    io::{Read, Write},
     net::{TcpStream, ToSocketAddrs},
     sync::OnceLock,
     time::Duration,
@@ -98,9 +98,8 @@ impl std::fmt::Debug for Client {
 }
 
 fn fallback_error() -> ApiError {
-    ApiError::new("not_allowed", "The selected service is unavailable").with_hint(
-        "Start pacer serve on the selected PACER_PORT; local fallback is disabled.",
-    )
+    ApiError::new("not_allowed", "The selected service is unavailable")
+        .with_hint("Start pacer serve on the selected PACER_PORT; local fallback is disabled.")
 }
 
 fn core_argv(env: &HashMap<String, String>) -> Vec<String> {
@@ -123,7 +122,10 @@ impl Client {
         if let Some(bearer) = grant {
             return Ok(Self::http(base, bearer.clone(), human, timeout_ms));
         }
-        if env.get("PACER_ROLE").is_some_and(|role| role == "orchestrator") {
+        if env
+            .get("PACER_ROLE")
+            .is_some_and(|role| role == "orchestrator")
+        {
             return Err(ApiError::new(
                 "not_allowed",
                 "PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT",
@@ -189,7 +191,12 @@ impl Client {
     }
 
     fn session(&self) -> Option<String> {
-        let Transport::Http { base, bearer, session } = &self.transport else {
+        let Transport::Http {
+            base,
+            bearer,
+            session,
+        } = &self.transport
+        else {
             return None;
         };
         if !self.local_human {
@@ -222,15 +229,23 @@ impl Client {
 
     fn api_get(&self, path: &str) -> Result<(u16, HashMap<String, String>, String), ApiError> {
         let Transport::Http { base, bearer, .. } = &self.transport else {
-            return Err(ApiError::new("internal", "HTTP request on a local transport"));
+            return Err(ApiError::new(
+                "internal",
+                "HTTP request on a local transport",
+            ));
         };
         let (status, headers, body) = get(base, path, bearer, self.timeout_ms)?;
         Ok((status, headers, body))
     }
 
+    /// The v3 HTTP route takes the parameters as the request body itself
+    /// (`src/dashboard/client.ts:30`), not wrapped in a `params` field.
     fn api_post(&self, path: &str, body: Value) -> Result<Value, ApiError> {
         let Transport::Http { base, bearer, .. } = &self.transport else {
-            return Err(ApiError::new("internal", "HTTP request on a local transport"));
+            return Err(ApiError::new(
+                "internal",
+                "HTTP request on a local transport",
+            ));
         };
         let session = self.session();
         let (status, _, text) = post(
@@ -257,7 +272,7 @@ impl Client {
     pub fn call(&self, op: &str, params: Value) -> Result<Value, ApiError> {
         match &self.transport {
             Transport::Http { .. } => {
-                let body = self.api_post(&format!("/v3/ops/{}", urlencoding(op)), json!({"params": params}))?;
+                let body = self.api_post(&format!("/v3/ops/{}", urlencoding(op)), params)?;
                 Ok(body.get("result").cloned().unwrap_or(Value::Null))
             }
             Transport::Local(local) => local.call(op, params).map_err(Into::into),
@@ -275,12 +290,14 @@ fn service_reply(status: u16, text: &str) -> Result<Value, ApiError> {
                     .get("code")
                     .and_then(Value::as_str)
                     .unwrap_or("internal"),
-                error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or(text),
+                error.get("message").and_then(Value::as_str).unwrap_or(text),
             )
-            .with_hint(error.get("hint").and_then(Value::as_str).unwrap_or_default()));
+            .with_hint(
+                error
+                    .get("hint")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            ));
         }
         let code = if status == 401 || status == 403 {
             "not_allowed"
@@ -351,11 +368,8 @@ fn parse_response(mut bytes: Vec<u8>) -> Result<(u16, HashMap<String, String>, S
         let mut out = Vec::new();
         let mut rest = body.as_slice();
         while let Some(pos) = rest.windows(2).position(|w| w == b"\r\n") {
-            let size = usize::from_str_radix(
-                String::from_utf8_lossy(&rest[..pos]).trim(),
-                16,
-            )
-            .unwrap_or(0);
+            let size = usize::from_str_radix(String::from_utf8_lossy(&rest[..pos]).trim(), 16)
+                .unwrap_or(0);
             rest = &rest[pos + 2..];
             if size == 0 || rest.len() < size {
                 break;
@@ -446,7 +460,9 @@ fn urlencoding(op: &str) -> String {
 
 /// `localHuman` (`src/messaging/participants.ts:33-37`).
 pub fn local_human(env: &HashMap<String, String>, stdin_tty: bool) -> bool {
-    if env.get("PACER_ROLE").is_some_and(|role| role == "orchestrator")
+    if env
+        .get("PACER_ROLE")
+        .is_some_and(|role| role == "orchestrator")
         || env.contains_key("PACER_RUN_GRANT")
     {
         return false;
