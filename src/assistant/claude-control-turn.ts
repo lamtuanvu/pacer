@@ -180,13 +180,17 @@ function samePathLoose(a: string, b: string): boolean {
   try { return realpathSync(a) === realpathSync(b); } catch { return false; }
 }
 
-const CLAUDE_ASK_BUILTIN_PLUGIN_SOURCES = new Set(["agents-md@builtin", "telemetry@builtin"]);
-
-function pluginsAllowed(plugins: unknown[]): boolean {
+/**
+ * Plugins compiled into the Claude CLI itself (`path: "builtin"`, source `<name>@builtin`) carry the
+ * CLI's own trust. Their names change between releases (2.1.281 `agents-md@builtin`, 2.1.332
+ * `cc-plugin-agents-md@builtin` plus privacy and plugin-authoring), so match the builtin marker, not a
+ * name list. Anything a plugin could add (tools, MCP servers, slash commands, skills) is checked separately.
+ */
+export function pluginsAllowed(plugins: unknown[]): boolean {
   return plugins.every(plugin => {
     if (!isRecord(plugin)) return false;
     return typeof plugin.source === "string"
-      && CLAUDE_ASK_BUILTIN_PLUGIN_SOURCES.has(plugin.source)
+      && /^[a-z0-9][a-z0-9-]*@builtin$/.test(plugin.source)
       && plugin.path === "builtin";
   });
 }

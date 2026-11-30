@@ -9,10 +9,14 @@ const w = window as any;
 w.settingsCalls = [] as unknown[];
 w.selftestCalls = [] as unknown[];
 // `?already-executor` starts with the executor backend saved so Save must not re-prompt.
+// `?auth-fail` keeps the Claude Code row unchecked and makes selftest return an auth failure.
 const alreadyExecutor = location.search.includes("already-executor");
+const authFail = location.search.includes("auth-fail");
 w.assistantSettings = alreadyExecutor
   ? { rev: 2, account: "oc", backend: "executor", runner: null, limits: { turnsPerDay: 50 }, retention: { days: 30 } }
-  : { rev: 2, account: null, backend: "pacer", runner: null, limits: { turnsPerDay: 50 }, retention: { days: 30 } };
+  : authFail
+    ? { rev: 2, account: "claude-auth", backend: "executor", runner: null, limits: { turnsPerDay: 50 }, retention: { days: 30 } }
+    : { rev: 2, account: null, backend: "pacer", runner: null, limits: { turnsPerDay: 50 }, retention: { days: 30 } };
 w.candidates = {
   accounts: [
     { account: "localmodel", backend: "pacer", available: true, liveTools: true, models: [{ id: "qwen", name: "Qwen" }], runners: [{ id: "opencode#localmodel", model: "qwen" }], isPlanner: false },
@@ -28,6 +32,12 @@ w.candidates = {
       available: true, liveTools: false,
       models: [{ id: "sonnet", name: "Sonnet" }], runners: [{ id: "claude#claude-digest", model: "sonnet" }], isPlanner: false,
     },
+    ...(authFail ? [{
+      account: "claude-auth", backend: "executor" as const, cli: "claude-code" as const,
+      available: false, liveTools: false,
+      reason: "claude-auth failed the ask-mode check: Failed to authenticate: this login reached its time limit and cannot be renewed",
+      models: [{ id: "sonnet", name: "Sonnet" }], runners: [{ id: "claude#claude-auth", model: "sonnet" }], isPlanner: false,
+    }] : []),
   ],
   reads: [
     "Counts, attention items, the pacing mode and whether delegation is paused.",
@@ -35,6 +45,7 @@ w.candidates = {
   ],
 };
 w.assistantToday = { available: false, today: { turns: 0, input: 0, output: 0 } };
+w.authReason = "Failed to authenticate: this login reached its time limit and cannot be renewed";
 
 const api = {
   async call(op: string, params: unknown) {
@@ -58,6 +69,9 @@ const api = {
     if (op === "assistant.selftest") {
       w.selftestCalls.push(params);
       const account = (params as { account: string }).account;
+      if (authFail) {
+        return { passed: false, reason: w.authReason };
+      }
       w.candidates = {
         ...w.candidates,
         accounts: w.candidates.accounts.map((row: { account: string; backend: string }) =>
