@@ -225,23 +225,29 @@ export const ROWS: Row[] = [
   { name: "null and empty lastUsed are zero", seed: { repos: obj(["$H/r/a", E("a", "null")], ["$H/r/b", E("b", '""')], ["$H/r/c", E("c", "[]")]) }, list: true, add: true },
   { name: "every lastUsed missing", seed: { repos: obj(["$H/r/a", '{"key":"github.com/acme/a","path":"$H/r/a"}'], ["$H/r/b", '{"key":"github.com/acme/b","path":"$H/r/b"}']) }, list: true, add: true },
   { name: "nesting at the reader limit", seed: { repos: deep(127) }, list: true, add: true },
-  { name: "registry directory", seed: { setup: state => mkdirSync(join(state, "repos.json")) }, list: true, add: false },
-  { name: "aliases directory", seed: { repos: REG, setup: state => mkdirSync(join(state, "repo-paths.json")) }, list: true, add: false },
-  // Rows that stay forwarded.
-  { name: "string registry", seed: { repos: '"ab"' }, list: false, add: false },
-  { name: "null entry", seed: { repos: obj(["$H/r/a", E("a")], ["$H/r/b", "null"]) }, list: false, add: false },
-  { name: "numeric key", seed: { repos: obj(["$H/r/a", '{"key":5,"path":"$H/r/a","lastUsed":1}']) }, list: false, add: false },
-  { name: "entry without a path", seed: { repos: obj(["$H/r/a", '{"key":"k","lastUsed":1}']) }, list: false, add: false },
-  { name: "relative path (Q4)", seed: { repos: obj(["$H/r/a", '{"key":"k","path":"r/a","lastUsed":1}']) }, list: false, add: false },
-  { name: "lastUsed with its own toString", seed: { repos: obj(["$H/r/a", E("a", '{"toString":1}')], ["$H/r/b", E("b")]) }, list: false, add: false },
-  { name: "NaN beside numbers", seed: { repos: obj(["$H/r/a", E("a", '"x"')], ["$H/r/b", E("b")], ["$H/r/c", E("c", "2")]) }, list: false, add: false },
-  { name: "relative alias value (Q4)", seed: { repos: REG, aliases: obj(["$H/r/a-wt", '"r/a"']) }, list: false, add: false },
-  { name: "alias naming a registry key that is not a path (Q4)", seed: { repos: obj(["__proto__", E("a")], ["10", E("b")]), aliases: obj(["$H/added", '"__proto__"'], ["$H/r/b-wt", '"10"']) }, list: false, add: false },
-  { name: "alias naming an inherited property", seed: { repos: REG, aliases: obj(["$H/added", '"constructor"']) }, list: false, add: false },
-  { name: "alias whose toString is data", seed: { repos: REG, aliases: obj(["$H/added", '{"toString":1}']) }, list: false, add: false },
-  { name: "lone surrogate", seed: { repos: obj(["$H/r/\ud800", E("a")]) }, list: false, add: false },
-  { name: "nesting past the reader limit (Q5)", seed: { repos: deep(128) }, list: false, add: false },
-  { name: "FIFO registry", seed: { setup: state => execFileSync("mkfifo", [join(state, "repos.json")]) }, list: false, add: false, feed: "repos.json" },
+];
+
+/**
+ * S0 rows: B8-4 answers all of them natively, so they are excluded from the TS differential
+ * above. Their native outcomes are asserted as goldens in the four parity files instead.
+ */
+export const NATIVE_ROWS: Row[] = [
+  { name: "registry directory", seed: { setup: state => mkdirSync(join(state, "repos.json")) }, list: true, add: true },
+  { name: "aliases directory", seed: { repos: REG, setup: state => mkdirSync(join(state, "repo-paths.json")) }, list: true, add: true },
+  { name: "string registry", seed: { repos: '"ab"' }, list: true, add: true },
+  { name: "null entry", seed: { repos: obj(["$H/r/a", E("a")], ["$H/r/b", "null"]) }, list: true, add: true },
+  { name: "numeric key", seed: { repos: obj(["$H/r/a", '{"key":5,"path":"$H/r/a","lastUsed":1}']) }, list: true, add: true },
+  { name: "entry without a path", seed: { repos: obj(["$H/r/a", '{"key":"k","lastUsed":1}']) }, list: true, add: true },
+  { name: "relative path (Q4)", seed: { repos: obj(["$H/r/a", '{"key":"k","path":"r/a","lastUsed":1}']) }, list: true, add: true },
+  { name: "lastUsed with its own toString", seed: { repos: obj(["$H/r/a", E("a", '{"toString":1}')], ["$H/r/b", E("b")]) }, list: true, add: true },
+  { name: "NaN beside numbers", seed: { repos: obj(["$H/r/a", E("a", '"x"')], ["$H/r/b", E("b")], ["$H/r/c", E("c", "2")]) }, list: true, add: true },
+  { name: "relative alias value (Q4)", seed: { repos: REG, aliases: obj(["$H/r/a-wt", '"r/a"']) }, list: true, add: true },
+  { name: "alias naming a registry key that is not a path (Q4)", seed: { repos: obj(["__proto__", E("a")], ["10", E("b")]), aliases: obj(["$H/added", '"__proto__"'], ["$H/r/b-wt", '"10"']) }, list: true, add: true },
+  { name: "alias naming an inherited property", seed: { repos: REG, aliases: obj(["$H/added", '"constructor"']) }, list: true, add: true },
+  { name: "alias whose toString is data", seed: { repos: REG, aliases: obj(["$H/added", '{"toString":1}']) }, list: true, add: true },
+  { name: "lone surrogate", seed: { repos: obj(["$H/r/\ud800", E("a")]) }, list: true, add: true },
+  { name: "nesting past the reader limit (Q5)", seed: { repos: deep(128) }, list: true, add: true },
+  { name: "FIFO registry", seed: { setup: state => execFileSync("mkfifo", [join(state, "repos.json")]) }, list: true, add: false, feed: "repos.json" },
 ];
 
 // The service pump also reads the registry, so a FIFO registry is exercised over stdio only.

@@ -171,10 +171,9 @@ const READERS = (native: boolean) => [
 
 for (const transport of ["stdio", "http"] as const) {
   test.skipIf(!front)(`issue.search and project.strategy read an unusual registry over ${transport} like forced forwarding`, async () => {
-    const cases: Case[] = [
-      {name: "ported registry", seed: ODD_SEED, steps: READERS(true)},
-      {name: "forwarded registry", seed: {...ODD_SEED, repos: '{"7":{"key":"github.com/acme/a","path":"$H/r/a","lastUsed":"2"},"/x":null}'}, steps: READERS(false)},
-    ];
+    // A registry with a null entry is no longer forwarded (B8-4), so only the all-native
+    // case remains comparable here; its S0 outcome is asserted in the golden test below.
+    const cases: Case[] = [{name: "ported registry", seed: ODD_SEED, steps: READERS(true)}];
     const {out, gh} = await differential(transport, cases, "repo.list,issue.search,project.strategy.list,project.strategy.get");
     expect(out[2]!.reply).toContain('"issues":[{"number":1');
     expect(out[3]!.reply).toContain('"error"');
@@ -297,11 +296,16 @@ test("native repository registry edge cases keep the Q3/Q4 golden outcomes", () 
   }));
   expect(run(home, "repo.list", {})).toEqual({result: []});
 
-  // A relative alias is ignored; a prototype name is an ordinary own key.
+  // A relative alias is ignored; a prototype name is an ordinary own key; a value whose
+  // conversion throws is treated as absent.
   home = seed(fresh(),
     JSON.stringify({"/a": {key: "github.com/acme/a", path: "/a", lastUsed: 1}, "constructor": {key: "github.com/acme/c", path: "/c", lastUsed: 2}}),
-    JSON.stringify({"/rel": "r/a", "/proto": "constructor"}));
-  expect(run(home, "issue.search", {repo: "github.com/acme/c", query: "bug"})).not.toHaveProperty("forwarded");
+    JSON.stringify({"/rel": "r/a", "/proto": "constructor", "/throws": {"toString": 1}}));
+  const reason = (repo: string) => run(home, "issue.search", {repo, query: "bug"}).error?.data?.reason;
+  // The prototype-named entry is readable; alias lookup semantics are asserted directly in
+  // crates/repos/tests/registry_edge_cases.rs via repo_for.
+  expect(run(home, "repo.list", {})).not.toHaveProperty("forwarded");
+  expect(reason("github.com/acme/c")).toBe("not_github");
 
   // Lone surrogates are read with the quoted parser and survive a rewrite.
   const surrogate = '{"/a":{"key":"k\\u0000\\ud800","path":"/a","lastUsed":1}}';
