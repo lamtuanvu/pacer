@@ -2128,6 +2128,8 @@ async fn classify_session_reuse_probe(session: &Session) -> Result<logic::Sessio
     }
 }
 /// Reuse the registered client id when the service still knows it; otherwise register again.
+/// Register failures return `reuseFailed` so the Connect arm Recover / full-signs-in instead of
+/// calling resume again in a tight loop with a still-held session.
 async fn ensure_registered_client(session: &Session, client_id: &str) -> Result<String, String> {
     let beat = session
         .op_timeout(
@@ -2148,7 +2150,7 @@ async fn ensure_registered_client(session: &Session, client_id: &str) -> Result<
             desktop_log!(
                 "pacer lifecycle: client {client_id} not accepted on resume ({message}); re-registering"
             );
-            let registration = session
+            let registration = match session
                 .op(
                     "client.register",
                     &registration_params(
@@ -2157,10 +2159,23 @@ async fn ensure_registered_client(session: &Session, client_id: &str) -> Result<
                         crate::approvals::notification_alerts_state(),
                     ),
                 )
-                .await?;
+                .await
+            {
+                Ok(value) => value,
+                Err(error) if logic::session_end_code(&error) == "sessionExpired" => {
+                    return Err(error);
+                }
+                Err(error) => {
+                    return Err(logic::session_reuse_failed(format!(
+                        "client re-register failed: {error}"
+                    )));
+                }
+            };
             registration["client_id"]
                 .as_str()
-                .ok_or_else(|| "Missing client id".to_owned())
+                .ok_or_else(|| {
+                    logic::session_reuse_failed("client re-register failed: Missing client id")
+                })
                 .map(str::to_owned)
         }
     }
@@ -2182,7 +2197,7 @@ async fn resume_signed_in_session(
             return Err(end_reason);
         };
         let Some(prior_client_id) = session.client_id.clone() else {
-            return Err(end_reason);
+            return Err(logic::session_reuse_failed("no registered client id"));
         };
         desktop_log!(
             "pacer lifecycle: connection ended ({end_reason}); probing signed-in session reuse"

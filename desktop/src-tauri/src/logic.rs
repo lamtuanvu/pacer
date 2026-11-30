@@ -2856,6 +2856,26 @@ mod tests {
     }
 
     #[test]
+    fn client_re_register_failure_recovers_instead_of_reusing() {
+        // Resume used to return bare "stopped" from ensure_registered_client, which the
+        // Connect arm reclassified as TrySessionReuse → tight loop with fresh probe strikes.
+        let failed = session_reuse_failed("client re-register failed: Operation failed");
+        assert_eq!(session_end_code(&failed), "reuseFailed");
+        assert!(!session_reuse_eligible(&failed));
+        assert_eq!(
+            classify_connect_error(&failed, true),
+            ConnectErrorKind::Recover
+        );
+        assert_eq!(recovery_page(&failed), recovery_page("stopped"));
+        assert_eq!(startup_error(&failed), startup_error("stopped"));
+        let missing = session_reuse_failed("no registered client id");
+        assert_eq!(
+            classify_connect_error(&missing, true),
+            ConnectErrorKind::Recover
+        );
+    }
+
+    #[test]
     fn heartbeat_terminal_failure_is_reuse_eligible_stopped() {
         // After SESSION_OP_STRIKES misses, heartbeat must end with stopped+detail so the
         // Connect arm can TrySessionReuse (raw "Operation failed" would Recover / full sign-in).
