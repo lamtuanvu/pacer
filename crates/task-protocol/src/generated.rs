@@ -523,6 +523,41 @@ impl ::std::convert::TryFrom<&str> for TaskAttachParamsTarget {
         value.parse()
     }
 }
+///`TaskCleanParams`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "properties": {
+///    "dry_run": {
+///      "type": "boolean"
+///    },
+///    "force": {
+///      "type": "boolean"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCleanParams {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub dry_run: ::std::option::Option<bool>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub force: ::std::option::Option<bool>,
+}
+impl ::std::default::Default for TaskCleanParams {
+    fn default() -> Self {
+        Self {
+            dry_run: Default::default(),
+            force: Default::default(),
+        }
+    }
+}
 ///`TaskDelegateParams`
 ///
 /// <details><summary>JSON schema</summary>
