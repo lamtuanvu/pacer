@@ -19,7 +19,7 @@ export function ActionMenu({ label, items }: { label: string; items: { label: st
   }, [open]);
   return <span className="pc-action-menu" ref={root} onKeyDown={event => {
     if (event.key === "Escape") { event.preventDefault(); close(); }
-    if (event.key === "Tab") { setOpen(false); return; }
+    if (event.key === "Tab") { close(); return; }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     if (!open) { last.current = event.key === "ArrowUp" || event.key === "End"; setOpen(true); return; }

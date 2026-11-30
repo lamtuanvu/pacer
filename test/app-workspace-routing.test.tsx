@@ -123,3 +123,177 @@ test('an ended primary with a live added agent stays in the active task tree',()
  const nodes=workspaceTaskNodes(tasks,[],undefined,100000);
  expect(nodes[0]).toMatchObject({active:true,state:{live:true,label:'Working'}});
 });
+
+test('workspace list organizes by status sections and omits unmeasured tokens and local host chips', async () => {
+  const { renderToString } = await import('preact-render-to-string');
+  const { h } = await import('preact');
+  const { WorkspaceList } = await import('../app/src/screens/workspace/WorkspaceList');
+  const { TaskContext } = await import('../app/src/screens/task-shared');
+  const { initialState } = await import('../app/src/data/store');
+  const { WorkspaceIdentity } = await import('../app/src/workspace/state');
+  const { workspaceTaskNodes } = await import('../app/src/screens/workspace/Workspace');
+  const now = Math.floor(Date.now() / 1000);
+  const tasks = [
+    { id: 'need', goal: 'Needs attention task', title: 'Needs attention task', state: 'needs_input', executor: 'codex', updatedAt: now, host: null, repo: { key: 'r', label: 'acme/api', path: '/tmp' }, question: { id: 'q', text: '?', at: now } },
+    { id: 'run', goal: 'Running task', title: 'Running task', state: 'running', executor: 'claude', updatedAt: now - 60, host: null, repo: { key: 'r', label: 'acme/api', path: '/tmp' } },
+    { id: 'stop', goal: 'Stopped task', title: 'Stopped task', state: 'stopped', executor: 'cursor', updatedAt: now - 120, host: 'buildbox', repo: { key: 'r', label: 'acme/api', path: '/tmp' } },
+    { id: 'done', goal: 'Done task', title: 'Done task', state: 'done', executor: 'codex', updatedAt: now - 180, host: null, repo: { key: 'r', label: 'acme/api', path: '/tmp' }, review: { accepted: true, kind: null, note: null, at: now } },
+  ] as ClientTask[];
+  const attention = [{ id: 'a:need', kind: 'question', taskId: 'need', severity: 'decide', title: 'Answer', detail: '', raisedAt: now, actions: [], repo: null, since: now, notify: 'important' }] as unknown as import('../src/attention/types').AttentionItem[];
+  const nodes = workspaceTaskNodes(tasks, [], attention, now);
+  expect(nodes.map(n => n.bucket).sort()).toEqual(['accepted', 'needs', 'running', 'stopped']);
+  const state = { ...initialState(), connected: true, snapshot: { ...(initialState().snapshot as object), tasks, attention } as never };
+  const api = { call: async () => ({}) };
+  const html = renderToString(h(WorkspaceIdentity.Provider, { value: 'test' }, h(TaskContext.Provider, { value: { state, api: api as never } }, h(WorkspaceList, {
+    query: { repo: null, scope: null },
+    tasks,
+    work: [],
+    attention,
+    details: new Map(),
+    agents: [],
+    shells: [],
+    expanded: {},
+    activePanel: '',
+    membersFor: () => [],
+    shellFor: () => false,
+    onSelect: () => {},
+    onToggle: () => {},
+    onSession: () => {},
+    onShell: () => {},
+    onAgent: () => {},
+    onAttempt: () => {},
+    onReloadHistory: () => {},
+  }))));
+  expect(html).toContain('Group by');
+  expect(html).toContain('Needs you');
+  expect(html).toContain('Stopped or failed');
+  expect(html).toContain('Search title, project, #number');
+  expect(html).toContain('buildbox');
+  expect(html).not.toContain('Not recorded');
+  expect(html).not.toContain('This Mac');
+  expect(html).not.toContain('Local Mac');
+});
+
+test('workspace cards keep one footer row with sessions, agent, tries and status-line tokens', async () => {
+  const { renderToString } = await import('preact-render-to-string');
+  const { h } = await import('preact');
+  const { WorkspaceList } = await import('../app/src/screens/workspace/WorkspaceList');
+  const { TaskContext } = await import('../app/src/screens/task-shared');
+  const { initialState } = await import('../app/src/data/store');
+  const { WorkspaceIdentity } = await import('../app/src/workspace/state');
+  const now = Math.floor(Date.now() / 1000);
+  const tasks = [
+    {
+      id: 'orig',
+      goal: 'Probe reopen',
+      title: 'Probe reopen',
+      state: 'failed',
+      executor: 'cursor',
+      updatedAt: now - 2400,
+      host: null,
+      repo: { key: 'r', label: 'acme/api', path: '/tmp' },
+      retriedBy: 'retry',
+    },
+    {
+      id: 'retry',
+      goal: 'Probe reopen',
+      title: 'Probe reopen',
+      state: 'failed',
+      executor: 'codex',
+      updatedAt: now - 120,
+      host: null,
+      repo: { key: 'r', label: 'acme/api', path: '/tmp' },
+      retryOf: 'orig',
+    },
+    {
+      id: 'run',
+      goal: 'Running with tokens',
+      title: 'Running with tokens',
+      state: 'running',
+      executor: 'claude',
+      updatedAt: now - 60,
+      host: null,
+      repo: { key: 'r', label: 'acme/api', path: '/tmp' },
+    },
+  ] as ClientTask[];
+  const work = [{
+    id: 'run',
+    title: 'Running with tokens',
+    tokens: { total: 12000, measuredAttempts: 1, partialAttempts: 0, lowerBound: false },
+  }] as never[];
+  const state = { ...initialState(), connected: true, snapshot: { ...(initialState().snapshot as object), tasks, attention: [] } as never };
+  const html = renderToString(h(WorkspaceIdentity.Provider, { value: 'card-chrome' }, h(TaskContext.Provider, { value: { state, api: { call: async () => ({}) } as never } }, h(WorkspaceList, {
+    query: { repo: null, scope: null },
+    tasks,
+    work,
+    attention: [],
+    details: new Map(),
+    agents: [],
+    shells: [],
+    expanded: {},
+    activePanel: '',
+    membersFor: () => [],
+    shellFor: () => false,
+    onSelect: () => {},
+    onToggle: () => {},
+    onSession: () => {},
+    onShell: () => {},
+    onAgent: () => {},
+    onAttempt: () => {},
+    onReloadHistory: () => {},
+  }))));
+  expect(html).toContain('pc-workspace-card__footer');
+  expect(html).not.toContain('pc-workspace-card__session-head');
+  expect(html).toContain('pc-workspace-session-toggle');
+  expect(html).toContain('2 tries');
+  expect(html).toMatch(/pc-workspace-card__meta[\s\S]*12k tokens[\s\S]*pc-workspace-card__age/);
+  expect(html).not.toMatch(/pc-workspace-card__meta[\s\S]*pc-workspace-card__meta[\s\S]*12k tokens/);
+  // Session icon buttons keep the agent mark; the footer does not repeat it beside the name.
+  const footers = [...html.matchAll(/class="pc-workspace-card__footer"[^>]*>([\s\S]*?)<\/div>(?:\s*<button[^>]*pc-workspace-try|\s*<\/article>)/g)];
+  expect(footers.length).toBeGreaterThan(0);
+  for (const [, body] of footers) {
+    const withoutIcons = body.replace(/<span class="pc-workspace-session-icons"[\s\S]*?<\/span><\/span>/, "");
+    expect(withoutIcons).toContain("pc-workspace-card__agent");
+    expect(withoutIcons).not.toContain("pc-agent-mark");
+  }
+  expect(html).toContain("pc-workspace-list__filters");
+});
+
+test('workspace select mode exposes per-card checkboxes for bulk dismiss', async () => {
+  const { renderToString } = await import('preact-render-to-string');
+  const { h } = await import('preact');
+  const { WorkspaceList } = await import('../app/src/screens/workspace/WorkspaceList');
+  const { TaskContext } = await import('../app/src/screens/task-shared');
+  const { initialState } = await import('../app/src/data/store');
+  const { WorkspaceIdentity } = await import('../app/src/workspace/state');
+  const now = Math.floor(Date.now() / 1000);
+  const tasks = [
+    { id: 'stop', goal: 'Stopped task', title: 'Stopped task', state: 'failed', executor: 'codex', updatedAt: now - 120, host: null, repo: { key: 'r', label: 'acme/api', path: '/tmp' } },
+  ] as ClientTask[];
+  const state = { ...initialState(), connected: true, snapshot: { ...(initialState().snapshot as object), tasks, attention: [] } as never };
+  const html = renderToString(h(WorkspaceIdentity.Provider, { value: 'test' }, h(TaskContext.Provider, { value: { state, api: { call: async () => ({}) } as never } }, h(WorkspaceList, {
+    query: { repo: null, scope: null },
+    tasks,
+    work: [],
+    attention: [],
+    details: new Map(),
+    agents: [],
+    shells: [],
+    expanded: {},
+    activePanel: '',
+    membersFor: () => [],
+    shellFor: () => false,
+    onSelect: () => {},
+    onToggle: () => {},
+    onSession: () => {},
+    onShell: () => {},
+    onAgent: () => {},
+    onAttempt: () => {},
+    onReloadHistory: () => {},
+  }))));
+  expect(html).toContain('Select');
+  expect(html).toContain('Select task: Stopped task');
+  expect(html).toContain('More actions for Stopped task');
+  expect(html).toContain('pc-workspace-card__more');
+  expect(html).not.toContain('pc-workspace-card__acts');
+});
