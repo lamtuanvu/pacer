@@ -16,7 +16,7 @@ use pacer_tui::{
     controller::{DashClient, Dashboard, DashboardDeps, FallbackClient, Outcome},
     crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read},
     input::Keys,
-    state::{KeyContext, ScreenId},
+    state::{Act, Action, Effect, Item, KeyContext, ScreenId},
     theme::detect_theme,
 };
 use serde_json::Value;
@@ -113,9 +113,165 @@ pub fn trim_frame(frame: &str) -> String {
     out.join("\n")
 }
 
+/// Turn a snapshot action (`{label, op, params, style}`) into a reducer act.
+fn snapshot_act(value: &Value) -> Option<Act> {
+    let label = value["label"].as_str()?.to_string();
+    let op = value["op"].as_str()?.to_string();
+    let params = value["params"].as_object().cloned().unwrap_or_default();
+    let action = Action {
+        label: label.clone(),
+        op,
+        params,
+        style: value
+            .get("style")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        confirm: None,
+    };
+    Some(Act {
+        label,
+        effect: Effect::Action {
+            action,
+            fallback: None,
+        },
+        confirm: None,
+        danger: None,
+        subject: None,
+    })
+}
+
+fn op_act(label: &str, op: &str, params: serde_json::Map<String, Value>) -> Act {
+    Act {
+        label: label.to_string(),
+        effect: Effect::Action {
+            action: Action {
+                label: label.to_string(),
+                op: op.to_string(),
+                params,
+                style: None,
+                confirm: None,
+            },
+            fallback: None,
+        },
+        confirm: None,
+        danger: None,
+        subject: None,
+    }
+}
+
+/// Rebuild the visible rows from the snapshot, mirroring the renderer's
+/// `home.rs` items. Without these the reducer's Enter/down/row keys and the
+/// attach/hand-off effects are unreachable from the native TUI.
+fn visible_items(snapshot: &Value, supports: impl Fn(&str) -> bool) -> Vec<Item> {
+    let mut items = Vec::new();
+    if let Some(attention) = snapshot["attention"].as_array() {
+        for entry in attention {
+            let id = format!("attention:{}", entry["id"].as_str().unwrap_or_default());
+            let acts: Vec<Act> = entry["actions"]
+                .as_array()
+                .map(|actions| {
+                    actions
+                        .iter()
+                        .filter(|a| {
+                            a["op"] == "ui.open" || supports(a["op"].as_str().unwrap_or_default())
+                        })
+                        .filter_map(snapshot_act)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut item = Item {
+                id,
+                primary: acts.first().cloned(),
+                actions: acts.into_iter().skip(1).collect(),
+                keys: std::collections::BTreeMap::new(),
+            };
+            if supports("attention.dismiss")
+                && !entry["id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("run_review:")
+            {
+                let mut params = serde_json::Map::new();
+                params.insert("id".to_string(), entry["id"].clone());
+                item.keys.insert(
+                    "x".to_string(),
+                    op_act("Dismiss", "attention.dismiss", params),
+                );
+            }
+            items.push(item);
+        }
+    }
+    if let Some(tasks) = snapshot["tasks"].as_array() {
+        for task in tasks.iter().filter(|t| {
+            matches!(
+                t["state"].as_str().unwrap_or_default(),
+                "queued" | "running"
+            )
+        }) {
+            let id = format!("task:{}", task["id"].as_str().unwrap_or_default());
+            let mut params = serde_json::Map::new();
+            params.insert("id".to_string(), task["id"].clone());
+            let mut item = Item {
+                id,
+                primary: Some(Act {
+                    label: "Open in Tasks".to_string(),
+                    effect: Effect::Navigate {
+                        screen: "sessions".to_string(),
+                        id: Some(task["id"].as_str().unwrap_or_default().to_string()),
+                        section: None,
+                    },
+                    confirm: None,
+                    danger: None,
+                    subject: None,
+                }),
+                actions: Vec::new(),
+                keys: std::collections::BTreeMap::new(),
+            };
+            let live = !task["session"].is_null()
+                && task["session"]["host"] != "none"
+                && supports("task.attach");
+            if live {
+                let tid = task["id"].as_str().unwrap_or_default().to_string();
+                item.keys.insert(
+                    "t".to_string(),
+                    Act {
+                        label: "Open in a terminal window".to_string(),
+                        effect: Effect::Attach {
+                            id: tid.clone(),
+                            target: "terminal".to_string(),
+                        },
+                        confirm: None,
+                        danger: None,
+                        subject: None,
+                    },
+                );
+                item.keys.insert(
+                    "m".to_string(),
+                    Act {
+                        label: "Open in a tmux pane".to_string(),
+                        effect: Effect::Attach {
+                            id: tid,
+                            target: "tmux".to_string(),
+                        },
+                        confirm: None,
+                        danger: None,
+                        subject: None,
+                    },
+                );
+            }
+            if supports("task.stop") {
+                item.keys
+                    .insert("s".to_string(), op_act("Stop", "task.stop", params));
+            }
+            items.push(item);
+        }
+    }
+    items
+}
+
 /// The keys the reducer needs come from the visible screen (`controller.ts:328`).
 /// The library leaves `key_ctx` empty; the embedding CLI fills it from the
-/// snapshot and the current frame input, so number/tab keys work live.
+/// snapshot and the current frame input, so number/tab/row keys work live.
 fn refresh_key_ctx<C: DashClient>(dash: &mut Dashboard<C>) {
     let input = dash.frame_input();
     let snapshot = &input["snapshot"];
@@ -145,7 +301,11 @@ fn refresh_key_ctx<C: DashClient>(dash: &mut Dashboard<C>) {
     .into_iter()
     .map(str::to_string)
     .collect();
+    let ops = dash.ops.clone().unwrap_or_default();
+    let supports = |op: &str| ops.is_empty() || ops.iter().any(|o| o == op);
+    let items = visible_items(snapshot, supports);
     dash.key_ctx = KeyContext {
+        items,
         tabs,
         sections: Some(sections),
         page: dash.deps.height.saturating_sub(2) as i64,
