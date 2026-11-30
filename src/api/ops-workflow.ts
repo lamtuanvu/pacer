@@ -30,7 +30,7 @@ import {
 import { listArtifacts, storeArtifact } from "../workflow/artifacts";
 import { syncBase } from "../workflow/branch";
 import { publishRun } from "../workflow/publish";
-import { assertStepCommitted } from "../workflow/review";
+import { assertStepCommitted, isHeldBranch } from "../workflow/review";
 import { assertNoOpenBlockingAsk } from "../workflow/wakeups";
 import { cleanupRun } from "../workflow/cleanup";
 import { canAutoDecide, orchestratorMayApprove } from "../workflow/auto";
@@ -115,6 +115,27 @@ async function resolveFailedStep(
     if (p.expect_rev === undefined) throw new CoreError("invalid_input", "expect_rev is required");
   }
   const { deps: engine, spawn } = engineDeps(deps);
+  // Decide dismiss vs skip from the open row before applying, so the decision
+  // record and CLI outcome match what the engine will do.
+  let dismissOrdinary = false;
+  if (kind === "skip") {
+    const runRow = getRun(ctx, p.id);
+    const def = runRow
+      ? (getDefinition(ctx, `${runRow.workflow}@${runRow.version}`) ?? getDefinition(ctx, runRow.workflow))
+      : null;
+    const stepDef = def?.steps[p.step];
+    const open = stepsOfRun(ctx, p.id).filter(s =>
+      s.stepId === p.step && s.status === "failed"
+      && (p.branch === undefined ? true : s.branch === p.branch)
+      && !stepsOfRun(ctx, p.id).some(later =>
+        later.stepId === s.stepId && later.branch === s.branch && later.attempt > s.attempt),
+    );
+    const target = p.branch !== undefined
+      ? open.find(s => s.branch === p.branch)
+      : open.length === 1 ? open[0] : undefined;
+    dismissOrdinary = !!target && stepDef?.type === "fanout" && target.branch !== undefined
+      && !isHeldBranch(target);
+  }
   const apply = kind === "skip" ? skipFailedStep : retryFailedStep;
   const run = await apply(ctx, {
     runId: p.id, stepId: p.step,
@@ -122,9 +143,14 @@ async function resolveFailedStep(
     ...(granted ? {} : { expectRev: p.expect_rev! }),
   }, spawn, engine);
   if (!granted) {
+    const named = p.branch ? `${p.step}/${p.branch}` : p.step;
     recordDecision(ctx, {
-      runId: p.id, stepId: p.step, attempt: 0, actor: "person", kind, choice: p.step,
-      reason: `the person chose to ${kind} the failed step`,
+      runId: p.id, stepId: p.step, attempt: 0, actor: "person",
+      kind: dismissOrdinary ? "dismiss" : kind,
+      choice: named,
+      reason: dismissOrdinary
+        ? `the person dismissed the failed branch ${named}`
+        : `the person chose to ${kind} the failed step`,
     });
   }
   return runEntityValue(run);

@@ -15,7 +15,7 @@ import { safeText } from "../dashboard/frame";
 import { shellCommand } from "../install/fsx";
 import type { Ctx } from "../types";
 import { failedBranchActions } from "../workflow/review";
-import type { StepRow } from "../workflow/store";
+import { stepsOfRun, type StepRow } from "../workflow/store";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
 const STEP_USAGE = "usage: pacer step result --json '<JSON object>' | --file <path> | artifact <path> --label <text> | skip <id> <step> [--branch <name>] | retry <id> <step> [--branch <name>]";
@@ -78,6 +78,7 @@ function nextActions(
     const named = failedStepLabel(s.stepId, s.branch);
     const branchArgs = s.branch !== undefined ? ["--branch", s.branch] : [];
     const allowed = failedBranchActions(asRows, s as StepRow);
+    const dismissOnly = s.branch !== undefined && !String(s.error ?? "").startsWith("review");
     const retryArgs = allowed.retry ? ["pacer", "step", "retry", run.id, s.stepId, ...branchArgs] : null;
     const skipArgs = allowed.skip ? ["pacer", "step", "skip", run.id, s.stepId, ...branchArgs] : null;
     const cmds = [retryArgs, skipArgs].filter((c): c is string[] => c !== null);
@@ -87,10 +88,15 @@ function nextActions(
       );
       continue;
     }
-    const rendered = cmds.map(args => shellCommand(args));
-    lines.push(rendered.length > 1
-      ? `failed step ${named}: ${rendered.join("  or  ")}`
-      : `failed step ${named}: ${rendered[0]}`);
+    const parts: string[] = [];
+    if (retryArgs) parts.push(shellCommand(retryArgs));
+    if (skipArgs) {
+      const skipCmd = shellCommand(skipArgs);
+      parts.push(dismissOnly ? `dismiss failure: ${skipCmd}` : skipCmd);
+    }
+    lines.push(parts.length > 1
+      ? `failed step ${named}: ${parts.join("  or  ")}`
+      : `failed step ${named}: ${parts[0]}`);
   }
   return lines;
 }
@@ -412,6 +418,14 @@ export async function stepCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): Prom
       }, deps) as RunLike;
       if (flags.json) return { code: 0, out: terminalJson(run, 2), err: "" };
       const named = branch ? `${pos[1]}/${branch}` : pos[1];
+      if (sub === "skip") {
+        const latest = stepsOfRun(ctx, run.id)
+          .filter(s => s.stepId === pos[1] && (branch === undefined ? s.branch === undefined : s.branch === branch))
+          .sort((a, b) => b.attempt - a.attempt)[0];
+        if (latest?.status === "failed" && latest.advancedAt !== undefined) {
+          return { code: 0, out: `${run.id}  Failure dismissed ${named}`, err: "" };
+        }
+      }
       return { code: 0, out: `${run.id}  ${sub} ${named}`, err: "" };
     }
     if (sub === "artifact") {

@@ -608,7 +608,15 @@ test("run show lists retry+skip for ordinary and held failures while the join wa
   ].sort());
   const ordinary = items.find(i => i.id.endsWith("/a"))!;
   expect(ordinary.actions.map(a => a.op)).toEqual(["step.retry", "step.skip"]);
-  expect(ordinary.actions.find(a => a.op === "step.skip")!.confirm).toMatch(/Dismiss|stays failed/i);
+  const ordinarySkip = ordinary.actions.find(a => a.op === "step.skip")!;
+  expect(ordinarySkip.label).toBe("Dismiss failure");
+  expect(ordinarySkip.confirm).toMatch(/stays failed/i);
+  expect(ordinarySkip.confirm).toMatch(/no longer be retried|can no longer be retried/i);
+  expect(ordinarySkip.confirm).toMatch(/no other branch succeeds|run fails/i);
+  expect(ordinarySkip.confirm).not.toMatch(/wake clears|join is unchanged/i);
+  expect(ordinary.detail).toMatch(/dismiss/i);
+  expect(ordinary.detail).not.toMatch(/wake clears/i);
+  expect(ordinary.detail).toMatch(/Boom\.|Executor error/i);
   const held = items.find(i => i.id.endsWith("/b"))!;
   expect(held.actions.map(a => a.op)).toEqual(["step.retry", "step.skip"]);
   expect(held.actions.find(a => a.op === "step.skip")!.confirm).toMatch(/continues as if it had finished/);
@@ -616,8 +624,89 @@ test("run show lists retry+skip for ordinary and held failures while the join wa
   expect(shown.code).toBe(0);
   expect(shown.out).toContain(`pacer step retry ${run.id} review --branch a`);
   expect(shown.out).toContain(`pacer step skip ${run.id} review --branch a`);
+  expect(shown.out).toMatch(/dismiss/i);
   expect(shown.out).toContain(`pacer step retry ${run.id} review --branch b`);
   expect(shown.out).toContain(`pacer step skip ${run.id} review --branch b`);
+
+  const skipped = await stepCmd(
+    ["skip", run.id, "review", "--branch", "a"],
+    w.ctx,
+    { spawnRunner: w.spawn, delegate: w.deps.delegate },
+  );
+  expect(skipped.code).toBe(0);
+  expect(skipped.out).toMatch(/Failure dismissed.*review\/a/i);
+  expect(skipped.out).not.toMatch(/\bskip review\/a\b/);
+  const { listDecisions } = await import("../src/workflow/store");
+  const decisions = listDecisions(w.ctx, run.id);
+  const dismiss = decisions.find(d => d.kind === "dismiss");
+  expect(dismiss).toBeTruthy();
+  expect(dismiss!.choice).toMatch(/review\/a/);
+});
+
+test("ordinary dismiss confirm for quorum says the join still needs its successes", async () => {
+  const w = world();
+  const def = w.install({
+    id: "t/quorum-dismiss-copy", version: 1, entry: "review",
+    steps: {
+      review: {
+        type: "fanout", branches: ["a", "b", "c"],
+        each: { type: "agent", kind: "research", prompt: "R" },
+        join: { quorum: 2 },
+      },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: w.ctx.now,
+  });
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const item = deriveWorkflowAttention(w.ctx).find(i => i.id.endsWith("/a"))!;
+  const confirm = item.actions.find(a => a.op === "step.skip")!.confirm!;
+  expect(confirm).toMatch(/still needs|successes/i);
+  expect(confirm).not.toMatch(/wake clears|join is unchanged/i);
+  expect(item.detail).not.toMatch(/Skip or dismiss/i);
+});
+
+test("retries spent on an ordinary fan-out failure offer only dismiss wording", async () => {
+  const w = world();
+  const def = w.install({
+    id: "t/cap-dismiss-copy", version: 1, entry: "review",
+    steps: {
+      review: {
+        type: "fanout", branches: ["a", "b"],
+        each: { type: "agent", kind: "research", prompt: "R" },
+        join: "any",
+      },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  const { MAX_STEP_RETRIES } = await import("../src/workflow/retries");
+  const { retryFailedStep } = await import("../src/workflow/engine");
+  for (let i = 0; i < MAX_STEP_RETRIES; i++) {
+    const cur = stepsOfRun(w.ctx, run.id)
+      .filter(s => s.stepId === "review" && s.branch === "a")
+      .sort((a, b) => b.attempt - a.attempt)[0]!;
+    updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: cur.attempt, branch: "a" }, {
+      status: "failed", error: "boom", endedAt: w.ctx.now,
+    });
+    updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+    await retryFailedStep(w.ctx, { runId: run.id, stepId: "review", branch: "a" }, undefined, w.deps);
+  }
+  const latest = stepsOfRun(w.ctx, run.id)
+    .filter(s => s.stepId === "review" && s.branch === "a")
+    .sort((a, b) => b.attempt - a.attempt)[0]!;
+  updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: latest.attempt, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: w.ctx.now,
+  });
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const item = deriveWorkflowAttention(w.ctx).find(i => i.id.includes("/a"))!;
+  expect(item.actions.map(a => a.op)).toEqual(["step.skip"]);
+  expect(item.detail).toMatch(/Dismiss it/i);
+  expect(item.detail).not.toMatch(/Skip or dismiss/i);
 });
 
 test("run show omits retry/skip commands when sanitising would change a branch argument", async () => {

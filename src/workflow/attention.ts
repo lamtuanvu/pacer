@@ -12,6 +12,7 @@ import { agentInfo } from "../view-model/agents";
 import {
   branchOwner,
   getRun,
+  getDefinition,
   rootRunId,
   listOpenPersonQuestions,
   liveRuns,
@@ -21,12 +22,14 @@ import {
   type QuestionBlocks,
   type QuestionRow,
   type RunRow,
+  type StepRow,
 } from "./store";
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
 import { canSendBack, failedBranchActions, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
 import { claimedWakeups, hasOpenWakeup, liveTurn, stepWakeRef } from "./wakeups";
+import type { WorkflowDef } from "./schema";
 
 /** Person-facing cue so human-step / planner / executor questions differ on Dispatch. */
 function askerCue(kind: QuestionAskerKind): string {
@@ -107,11 +110,38 @@ function runDetailSubject(run: Pick<RunRow, "title" | "workflow">): string {
   return clipCodePoints(raw || run.workflow, RUN_DETAIL_CLIP, true);
 }
 
-/** A failed step's error in plain words; never the bare enum "failed". */
+/** A failed step's error in plain words; never the bare enum "failed".
+ *  Trivial lowercase reasons become a short sentence (UI-12). */
 function failedStepReason(error: string | null | undefined): string {
   const raw = trimSharedWhitespace(collapseNewlines(error ?? ""));
-  if (!raw || /^failed$/i.test(raw)) return "It stopped with no further detail";
-  return clipCodePoints(raw, RUN_DETAIL_CLIP, true);
+  if (!raw || /^failed$/i.test(raw)) return "It stopped with no further detail.";
+  const clipped = clipCodePoints(raw, RUN_DETAIL_CLIP, true);
+  if (/^[a-z]/.test(clipped) && !/[.!?…]$/.test(clipped)) {
+    return `${clipped[0]!.toUpperCase()}${clipped.slice(1)}.`;
+  }
+  return /[.!?…]$/.test(clipped) ? clipped : `${clipped}.`;
+}
+
+/** Definition for a run's workflow, when stored. */
+function definitionOf(ctx: Ctx, run: Pick<RunRow, "workflow" | "version">): WorkflowDef | null {
+  return getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow);
+}
+
+/** What dismissing an ordinary failed fan-out branch means for the join, in plain words. */
+function dismissJoinConsequence(def: WorkflowDef | null, stepId: string): string {
+  const step = def?.steps[stepId];
+  if (!step || step.type !== "fanout") return "";
+  if (step.join === "any") return " If no other branch succeeds, the run fails.";
+  if (typeof step.join === "object" && typeof step.join.quorum === "number") {
+    return " The join still needs its successes.";
+  }
+  if (step.join === "all") return " Every other branch must still succeed.";
+  return "";
+}
+
+/** Ordinary failed fan-out branch: dismiss only (not a held/review-rejected skip). */
+function isOrdinaryFanoutDismiss(row: StepRow): boolean {
+  return row.branch !== undefined && !row.error?.startsWith("review");
 }
 
 /** An option that would not fit a Dispatch button (m2). */
@@ -621,12 +651,13 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
       ...(row.branch !== undefined ? { branch: row.branch } : {}),
     };
     const subject = runDetailSubject(root);
-    const heldFanout = row.branch !== undefined && !!row.error?.startsWith("review");
-    const skipConfirm = heldFanout || row.branch === undefined
-      ? `Skip step "${name}" of ${subject}? The run continues as if it had finished.`
-      : `Dismiss failed step "${name}" of ${subject}? Its wake clears; the branch stays failed and the join is unchanged.`;
+    const dismissOnly = isOrdinaryFanoutDismiss(row);
+    const joinNote = dismissOnly ? dismissJoinConsequence(definitionOf(ctx, root), row.stepId) : "";
+    const skipConfirm = dismissOnly
+      ? `Dismiss failed step "${name}" of ${subject}? The branch stays failed and can no longer be retried.${joinNote}`
+      : `Skip step "${name}" of ${subject}? The run continues as if it had finished.`;
     const skip: Action = {
-      label: heldFanout || row.branch === undefined ? "Skip step" : "Dismiss failure",
+      label: dismissOnly ? "Dismiss failure" : "Skip step",
       op: "step.skip", params,
       confirm: skipConfirm,
     };
@@ -636,13 +667,14 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
       ...(allowed.skip ? [skip] : []),
     ];
     if (actions.length === 0) return [];
+    const reason = failedStepReason(row.error);
     const detail = allowed.retry && allowed.skip
-      ? (heldFanout || row.branch === undefined
-        ? `${subject}. ${failedStepReason(row.error)}. Retry it, or skip it to continue.`
-        : `${subject}. ${failedStepReason(row.error)}. Retry it, or dismiss it so its wake clears (branch stays failed).`)
+      ? (dismissOnly
+        ? `${subject}. ${reason} Retry it, or dismiss it. The branch stays failed and can no longer be retried.`
+        : `${subject}. ${reason} Retry it, or skip it to continue.`)
       : allowed.skip
-        ? `${subject}. ${failedStepReason(row.error)}. Skip or dismiss it; retries are spent.`
-        : `${subject}. ${failedStepReason(row.error)}. Retry it.`;
+        ? `${subject}. ${reason} ${dismissOnly ? "Dismiss it" : "Skip it"}; retries are spent.`
+        : `${subject}. ${reason} Retry it.`;
     return [{
       id: `step_failed:${run.id}:${row.stepId}#${row.attempt}${row.branch ? `/${row.branch}` : ""}`,
       kind: "orchestrator_failed" as const,

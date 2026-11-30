@@ -2233,7 +2233,7 @@ function refuseUnlessAction(
   if (action === "retry" && allowed.skip) {
     throw new CoreError(
       "not_allowed",
-      `step ${row.stepId} has reached the retry limit (${MAX_STEP_RETRIES})`,
+      `step ${failedStepName(row)} has reached the retry limit (${MAX_STEP_RETRIES})`,
     );
   }
   throw new CoreError("conflict", `conflict: step ${failedStepName(row)} is not actionable`);
@@ -2383,7 +2383,10 @@ export async function retryFailedStep(
   // not loop attempt numbers (S N5). A branch at its cap does not block the others.
   const rows = stepsOfRun(ctx, input.runId);
   if (stepRetriesSpent(rows, row)) {
-    throw new CoreError("not_allowed", `step ${input.stepId} has reached the retry limit (${MAX_STEP_RETRIES})`);
+    throw new CoreError(
+      "not_allowed",
+      `step ${failedStepName(row)} has reached the retry limit (${MAX_STEP_RETRIES})`,
+    );
   }
   const def = loadDefinition(ctx, run);
   const stepDef = def?.steps[input.stepId];

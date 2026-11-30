@@ -84,7 +84,8 @@ export function actorLabel(actor: string): string {
 export function decisionKindLabel(kind: string): string {
   const labels: Record<string, string> = {
     choose: "Chose a path", answer: "Answered", approve_graph: "Approved the plan", revise_graph: "Asked for a revision",
-    publish_approved: "Approved publishing", published: "Published", decide: "Decided", skip: "Skipped a step", retry: "Retried a step",
+    publish_approved: "Approved publishing", published: "Published", decide: "Decided",
+    skip: "Skipped a step", dismiss: "Failure dismissed", retry: "Retried a step",
   };
   return labels[kind] ?? (kind.replace(/_/g, " ") || "Decision");
 }

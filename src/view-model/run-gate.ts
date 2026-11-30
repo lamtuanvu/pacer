@@ -45,7 +45,14 @@ export function actionAnnouncement(action: { label?: string; op: string; params:
     return answer ? `Answered ${answer}.` : "Answer submitted.";
   }
   if (action.op === "step.retry") return "Retrying the step.";
-  if (action.op === "step.skip") return "Skipping the step.";
+  if (action.op === "step.skip") {
+    const step = typeof action.params.step === "string" ? action.params.step : "";
+    const branch = typeof action.params.branch === "string" ? action.params.branch : "";
+    const named = step ? (branch ? `${step}/${branch}` : step) : "";
+    const dismiss = /dismiss/i.test(action.label ?? "");
+    if (dismiss) return named ? `Failure dismissed: ${named}.` : "Failure dismissed.";
+    return "Skipping the step.";
+  }
   if (action.op === "run.retry_orchestrator") return "Retrying the planner.";
   return null;
 }

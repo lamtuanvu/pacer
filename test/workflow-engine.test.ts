@@ -1709,6 +1709,52 @@ test("real tick: ordinary failure and a later held branch both raise wakes while
   expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([ordinaryRef, heldRef].sort());
 });
 
+test("retry without --branch names the capped branch and its limit; mixed open stays ambiguous", async () => {
+  const { retryFailedStep, skipFailedStep } = await import("../src/workflow/engine");
+  const { MAX_STEP_RETRIES } = await import("../src/workflow/retries");
+  const { updateRun } = await import("../src/workflow/store");
+  const { stepCmd } = await import("../src/commands/run");
+  const ctx = fakeCtx({ now: 1_700_000_000 });
+  addDefinition(ctx, fanoutDef("any"), "source");
+  const { deps } = fakeDeps();
+  const r = await start(ctx, "t/fanout", deps);
+
+  for (let i = 0; i < MAX_STEP_RETRIES; i++) {
+    const cur = stepsOfRun(ctx, r.id)
+      .filter(s => s.stepId === "check" && s.branch === "a")
+      .sort((x, y) => y.attempt - x.attempt)[0]!;
+    updateStep(ctx, { runId: r.id, stepId: "check", attempt: cur.attempt, branch: "a" }, {
+      status: "failed", error: "boom", endedAt: ctx.now,
+    });
+    updateRun(ctx, r.id, getRun(ctx, r.id)!.rev, { status: "waiting" });
+    await retryFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps);
+  }
+  const latestA = stepsOfRun(ctx, r.id)
+    .filter(s => s.stepId === "check" && s.branch === "a")
+    .sort((x, y) => y.attempt - x.attempt)[0]!;
+  updateStep(ctx, { runId: r.id, stepId: "check", attempt: latestA.attempt, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: ctx.now,
+  });
+  updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "b" }, {
+    status: "failed", error: "boom", endedAt: ctx.now,
+  });
+  updateRun(ctx, r.id, getRun(ctx, r.id)!.rev, { status: "waiting" });
+
+  // One open branch cannot be retried; another can — still ambiguous without --branch.
+  await expect(retryFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
+    .rejects.toThrow(/several open failures|--branch/);
+  const mixed = await stepCmd(["retry", r.id, "check"], ctx, { delegate: deps.delegate });
+  expect(mixed.code).toBe(2);
+  expect(mixed.err).toMatch(/--branch/);
+  expect(mixed.err).toMatch(/a/);
+  expect(mixed.err).toMatch(/b/);
+
+  // Dismiss b so only the capped branch remains open for retry.
+  await skipFailedStep(ctx, { runId: r.id, stepId: "check", branch: "b" }, undefined, deps);
+  await expect(retryFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
+    .rejects.toThrow(new RegExp(`check/a.*retry limit \\(${MAX_STEP_RETRIES}\\)|retry limit \\(${MAX_STEP_RETRIES}\\).*check/a`));
+});
+
 test("CLI refuse for several open failures names --branch and escapes CR / zero-width / bidi", async () => {
   const { skipFailedStep } = await import("../src/workflow/engine");
   const { updateRun } = await import("../src/workflow/store");
