@@ -208,7 +208,7 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
       if (!/^(step|run|question)\./.test(action.op)) { afterVerdict(action); return; }
       // The service publishes a run's rows late: fetch them now, and hold this one meanwhile.
       setSettled(held => new Set(held).add(key));
-      // Announce only: focus prefers the next Needs-you button so a second Enter can act on a row that moved up.
+      // Announce only: when the acted row leaves, focus the popover — never another row's action.
       afterAction(action);
       acted.current = control ?? null;
       if (control) {
@@ -217,9 +217,7 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
         const watch = setInterval(() => {
           if (!control.isConnected) {
             clearInterval(watch);
-            const next = root.current?.querySelector<HTMLElement>(".tray-attention .pc-btn:not([aria-disabled='true'])");
-            if (next) next.focus();
-            else keepFocus(doc);
+            keepFocus(doc);
           } else if (++checks >= 75) clearInterval(watch);
         }, 200);
       }

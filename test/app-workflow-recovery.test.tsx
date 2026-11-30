@@ -322,6 +322,28 @@ test("focus leaves a removed tray row for the popover at once", async () => {
   } finally { await unmount(dom); dom.restore(); }
 });
 
+test("after Retry removes a tray row, focus stays on the popover and never lands on another row's Yes", async () => {
+  const below = failedStep(4);
+  const api = { call: async <T,>(op: string) => (op === "snapshot.get" ? snapshotOf([question, below]) : {}) as T } as unknown as BrowserApi;
+  const dom = appDom();
+  const store = storeOf([question, below]);
+  const tray = () => <Tray snapshot={store.getState().snapshot as never} api={api} ipc={{ resize: async () => {}, desktop: false } as never} ops={new Set(["step.retry", "question.answer"])} />;
+  await mount(dom, tray());
+  try {
+    const main = fakeMain(dom);
+    const yes = () => buttons(dom.container).find(n => n.getAttribute?.("title") === "Yes");
+    await press(buttons(dom.container).find(n => n.getAttribute?.("title") === "Retry step")!);
+    await sleep(40);
+    store.set([question]);
+    await mount(dom, tray());
+    // The interval that watched the acted control may take a few 200 ms ticks.
+    await sleep(450);
+    expect(yes()).toBeDefined();
+    expect(dom.doc.activeElement).not.toBe(yes() as never);
+    expect(main.focused).toBeGreaterThanOrEqual(1);
+  } finally { await unmount(dom); dom.restore(); }
+});
+
 test("the tray says so when its Done row never changes, and keeps focus on the pressed button", async () => {
   const api = { call: async <T,>(op: string) => (op === "snapshot.get" ? snapshotOf([failedStep(4)]) : {}) as T } as unknown as BrowserApi;
   const dom = appDom();
@@ -391,6 +413,22 @@ test("the run view's empty conversation promises no messages to the planner", as
   try {
     expect(domText(dom.container)).toContain("Decisions and questions appear here.");
     expect(domText(dom.container)).not.toContain("your messages");
+  } finally { await unmount(dom); dom.restore(); }
+});
+
+test("an undelivered planner message uses a short Not delivered pill and wrapping reason text", async () => {
+  const { PLANNER_HOLD, notDeliveredWords } = await import("../src/view-model/words");
+  const dom = installDom();
+  await mount(dom, <ConversationRail entries={[{
+    kind: "message", id: "m_1", at: 915, from: "human", to: "task:t_orch", body: "Keep it small.", mine: true, undelivered: true,
+  }]} now={1000} />);
+  try {
+    const pill = all(dom.container).find(n => (n.getAttribute?.("class") ?? "").includes("pc-pill") && text(n).includes(notDeliveredWords));
+    expect(pill).toBeDefined();
+    expect(text(pill!)).toBe(notDeliveredWords);
+    expect(domText(dom.container)).toContain(PLANNER_HOLD);
+    // The long reason is not jammed into the pill.
+    expect(text(pill!)).not.toContain(PLANNER_HOLD);
   } finally { await unmount(dom); dom.restore(); }
 });
 

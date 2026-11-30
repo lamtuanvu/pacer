@@ -82,6 +82,20 @@ export function NeedsYouPage({ query }: { query: RouteQuery }) {
 /** A workflow run's item that belongs to no task. */
 const runItem = (item: AttentionItem) => !item.taskId && !!item.run && ["question", "orchestrator_failed"].includes(item.kind);
 
+/** Meta already names the run: drop a leading "Subject. " from detail (full or clipped with …). */
+export function detailWithoutRunSubject(item: AttentionItem): string {
+  const detail = item.detail ?? "";
+  const title = item.run?.title?.trim();
+  if (!title) return detail;
+  if (detail.startsWith(`${title}. `)) return detail.slice(title.length + 2);
+  const points = Array.from(title);
+  if (points.length > 80) {
+    const clipped = `${points.slice(0, 80).join("")}…`;
+    if (detail.startsWith(`${clipped}. `)) return detail.slice(clipped.length + 2);
+  }
+  return detail;
+}
+
 /** A run item with the actions it offers; the run view answers what a button cannot. */
 function RunRow({ item, query, now }: { item: AttentionItem; query: RouteQuery; now: number }) {
   const runner = useActions();
@@ -93,7 +107,7 @@ function RunRow({ item, query, now }: { item: AttentionItem; query: RouteQuery; 
     <span aria-hidden="true" className={`ny-glyph ny-glyph--${status.tone === "neutral" ? "info" : status.tone}`}>{status.glyph}</span>
     <div className="ny-gate">
       <TextAction href={href}><span className="ny-title-line"><span className="ny-title" title={item.title}>{item.title}</span><Pill tone={status.tone}>{status.label}</Pill></span></TextAction>
-      <span className="ny-reason">{item.detail}</span>
+      <span className="ny-reason">{detailWithoutRunSubject(item)}</span>
       <span className="ny-meta ny-cap">{item.run!.title} · waiting {durationWords(now - item.raisedAt)}</span>
     </div>
     <span className="ny-actions">

@@ -1,5 +1,10 @@
 /** Pure layout budget for the answer overlay: choices must fit or answering is refused. */
 
+/** Inner wrap width for the answer question body: the box is capped at 72 columns. */
+export function answerQuestionWrapWidth(terminalWidth: number): number {
+  return Math.max(8, Math.min(terminalWidth, 72) - 4);
+}
+
 export interface AnswerFitInput {
   phase: "choose" | "note" | "text";
   mode: "yes_no" | "single" | "multi" | "text" | "approve_revise";

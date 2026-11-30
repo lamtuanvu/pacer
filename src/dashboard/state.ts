@@ -8,7 +8,7 @@ import {
   QUESTION_NOTE_MAX,
 } from "./screens/answer-encoding";
 import { wrap } from "./frame";
-import { answerFooterRows, answerOverlayFits } from "./screens/answer-overlay-fit";
+import { answerFooterRows, answerOverlayFits, answerQuestionWrapWidth } from "./screens/answer-overlay-fit";
 
 export type ScreenId = "home" | "review" | "sessions" | "runs" | "settings" | "setup";
 export const SCREEN_LABELS: Record<ScreenId, string> = { home: "Home", review: "Needs you", sessions: "Tasks", runs: "Runs", settings: "Settings", setup: "Setup" };
@@ -275,8 +275,8 @@ function answerOverlayKey(
   if (key === "pagedown" || key === "pageup") {
     const step = key === "pagedown" ? page : -page;
     // Cap at the wrapped question, not a fixed 500: past-end PgUp must move the view again.
-    const wrapWidth = Math.max(8, (ctx.width ?? 80) - 4);
-    const questionRows = wrap(overlay.title, wrapWidth).length;
+    // Same wrap width as the answer box renderer (min(terminal, 72) - 4).
+    const questionRows = wrap(overlay.title, answerQuestionWrapWidth(ctx.width ?? 80)).length;
     const questionRoom = Math.max(1, (ctx.bodyHeight ?? page + 4) - 4
       - (overlay.recommended ? 1 : 0)
       - answerFooterRows({ phase: overlay.phase, mode: overlay.mode, optionsLength: overlay.options.length,

@@ -893,11 +893,31 @@ test("a failed step nobody is working on asks the person to retry or skip it", a
   const [item] = deriveWorkflowAttention(w.ctx);
   expect(item).toMatchObject({ id: `step_failed:${run.id}:work#1`, severity: "blocked" });
   expect(item!.actions.map(a => a.op)).toEqual(["step.retry", "step.skip"]);
+  // Row and Skip confirmation name the run and step so two failed runs are not identical.
+  expect(item!.detail).toMatch(new RegExp(`${run.title || run.workflow}`));
+  expect(item!.detail).toContain("Retry it, or skip it to continue.");
+  const skip = item!.actions.find(a => a.op === "step.skip")!;
+  expect(skip.confirm).toContain("work");
+  expect(skip.confirm).toMatch(new RegExp(`${run.title || run.workflow}`));
   const shown = await runCmd(["show", run.id], w.ctx, {});
   expect(shown.out).toContain(`pacer step retry ${run.id} work`);
   await w.person(item!.actions[0]!.op!, item!.actions[0]!.params as Record<string, unknown>);
   expect(w.row(run.id, "work")).toMatchObject({ attempt: 2, status: "running" });
   expect(deriveWorkflowAttention(w.ctx)).toEqual([]);
+});
+
+test("a failed step's detail and Skip confirmation clip a long run title with an ellipsis", async () => {
+  const w = world();
+  const run = await failedStep(w);
+  const long = "R".repeat(100);
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { title: long });
+  const turn = await w.turn(run.id);
+  w.finish(turn.taskId!);
+  await w.tick();
+  const [item] = deriveWorkflowAttention(w.ctx);
+  const clipped = `${"R".repeat(80)}…`;
+  expect(item!.detail.startsWith(`${clipped}. `)).toBe(true);
+  expect(item!.actions.find(a => a.op === "step.skip")!.confirm).toContain(clipped);
 });
 
 test("opening a run starts a summary turn without taking its failed step away: the first press still works", async () => {

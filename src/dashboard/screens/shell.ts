@@ -7,7 +7,7 @@ import { clock } from "../../view-model/time";
 import { captionReset, usageView } from "../../view-model/usage";
 import { box, clip, clipEnd, fit, glyph, heading, lineWidth, meter, pad, paint, rule, span, statusSpans, toneRole, wrap, type Line, type PaintRow } from "../frame";
 import { QUESTION_ANSWER_MAX, QUESTION_NOTE_MAX } from "./answer-encoding";
-import { answerOverlayFits } from "./answer-overlay-fit";
+import { answerOverlayFits, answerQuestionWrapWidth } from "./answer-overlay-fit";
 import { SCREEN_KEYS, SCREEN_LABELS, selectedItem, type Item, type Overlay, type ScreenId, type UiState } from "../state";
 import type { Style, TerminalTheme } from "../theme";
 import { MARK, type UpdateState } from "./common";
@@ -227,6 +227,7 @@ function listRows(rows: Row[], selectedId: string | undefined, showSelection: bo
 
 function overlayLines(input: FrameInput, overlay: Overlay, view: ScreenView, width: number, height: number): Line[] {
   const { theme } = input, w = Math.min(width, 72);
+  const questionWrap = answerQuestionWrapWidth(width);
   switch (overlay.kind) {
     case "help": return box(theme, "Keyboard shortcuts", scrolled(theme, helpLines(input), overlay.scroll ?? 0, Math.max(3, height - 2)), w);
     case "confirm": return box(theme, overlay.title, [
@@ -253,7 +254,7 @@ function overlayLines(input: FrameInput, overlay: Overlay, view: ScreenView, wid
     case "answer": {
       const header: Line[] = [];
       if (overlay.recommended) header.push([span(`Recommended: ${overlay.recommended}`, { fg: "good" })]);
-      const questionRows = wrap(overlay.title, w - 4).map((wline): Line => [span(wline, { fg: "secondary" })]);
+      const questionRows = wrap(overlay.title, questionWrap).map((wline): Line => [span(wline, { fg: "secondary" })]);
       const footer = answerFooterLines(theme, overlay, w);
       const fitInput = {
         phase: overlay.phase,

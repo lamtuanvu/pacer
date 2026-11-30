@@ -3,7 +3,7 @@ import { useId } from "preact/hooks";
 import { Pill } from "../../ds/Pill";
 import { clock } from "../../../../src/view-model/time";
 import { questionStatusLabel, RUN_MESSAGES_ERROR } from "../../../../src/view-model/runs";
-import { messageDeliveryWords, PLANNER_HOLD } from "../../../../src/view-model/words";
+import { notDeliveredWords, PLANNER_HOLD } from "../../../../src/view-model/words";
 import type { RailEntry } from "../../../../src/view-model/run-board";
 
 const QUESTION_TONE: Record<string, "warn" | "good" | "neutral"> = { open: "warn", answered: "good" };
@@ -46,7 +46,10 @@ export function ConversationRail({ entries, now, messagesError }: {
                 {entry.kind === "message" && <>
                   <span className="rv-rail-kind">{entry.mine ? "To the planner" : "From the planner"}{when(entry.at, now) ? ` · ${when(entry.at, now)}` : ""}</span>
                   <p className="rv-text">{entry.body}</p>
-                  {entry.undelivered ? <Pill tone="warn">{messageDeliveryWords("held", { reason: PLANNER_HOLD })}</Pill> : null}
+                  {entry.undelivered ? <>
+                    <Pill tone="warn">{notDeliveredWords}</Pill>
+                    <p className="rv-text">{PLANNER_HOLD}</p>
+                  </> : null}
                 </>}
               </li>
             ))}

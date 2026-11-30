@@ -308,7 +308,7 @@ fn run_detail_subject(title: &str, workflow: &str) -> String {
     let collapsed = collapse_newlines(title);
     let raw = trim_shared_whitespace(&collapsed);
     let subject = if raw.is_empty() { workflow } else { raw };
-    clip_code_points(subject, RUN_DETAIL_CLIP, false)
+    clip_code_points(subject, RUN_DETAIL_CLIP, true)
 }
 
 fn option_fits_button(value: &str) -> bool {
@@ -1348,6 +1348,24 @@ fn stalled_detail(liveness: &Value, now: f64) -> String {
         return format!("Waiting for {who} to review and decide");
     }
     format!("Conversation stalled: {reason}")
+}
+
+#[cfg(test)]
+mod run_detail_subject_tests {
+    use super::run_detail_subject;
+
+    #[test]
+    fn long_titles_clip_with_an_ellipsis_like_typescript() {
+        let long = "A".repeat(100);
+        let clipped = run_detail_subject(&long, "wf");
+        assert_eq!(clipped, format!("{}…", "A".repeat(80)));
+        assert_eq!(clipped.chars().count(), 81);
+    }
+
+    #[test]
+    fn empty_title_falls_back_to_the_workflow_slug() {
+        assert_eq!(run_detail_subject("", "my-workflow"), "my-workflow");
+    }
 }
 
 #[cfg(test)]

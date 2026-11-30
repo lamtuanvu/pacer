@@ -619,8 +619,10 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
     const at = row.endedAt ?? row.startedAt;
     const waitingOn = runExternalCaller(root);
     const params = { id: run.id, step: row.stepId, expect_rev: run.rev };
+    const subject = runDetailSubject(root);
     const skip: Action = {
-      label: "Skip step", op: "step.skip", params, confirm: "Skip this step? The run continues as if it had finished.",
+      label: "Skip step", op: "step.skip", params,
+      confirm: `Skip step "${name}" of ${subject}? The run continues as if it had finished.`,
     };
     return [{
       id: `step_failed:${run.id}:${row.stepId}#${row.attempt}${row.branch ? `/${row.branch}` : ""}`,
@@ -628,7 +630,7 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
       severity: "blocked" as const,
       repo: null,
       title: clipCodePoints(`Step "${name}" failed`, QUESTION_TITLE_CLIP, true),
-      detail: `${failedStepReason(row.error)}. Retry it, or skip it to continue.`,
+      detail: `${subject}. ${failedStepReason(row.error)}. Retry it, or skip it to continue.`,
       raisedAt: at,
       since: at,
       notify: notifyLevelForRun("question", root, ctx.now, { since: at, unblocks: "run" }),

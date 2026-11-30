@@ -789,16 +789,36 @@ describe("long question body is bounded and scrollable; choices stay drawn", () 
     const numbered = Array.from({ length: 90 }, (_, i) => `row-${String(i).padStart(3, "0")}`).join("\n");
     const form = formSpecForQuestion(q({ answerType: "yes_no", text: numbered }));
     const item: Item = { id: "x", primary: { label: "Answer", effect: { type: "answer-form", form } }, actions: [], keys: {} };
-    for (const [width, height] of [[120, 40], [80, 24]] as const) {
+    // Include wide short sizes (120x24, 140x20): wrap width must match the box, not the full terminal.
+    for (const [width, height] of [[120, 40], [80, 24], [120, 24], [140, 20]] as const) {
       let state = trigger(initialState("runs"), item.primary).state;
       const seen = new Set<string>();
-      for (let press = 0; press < 40; press++) {
+      for (let press = 0; press < 80; press++) {
         const s = snapshot();
         const text = strip(renderDashboard(s, width, height, s.at, { theme: PLAIN_THEME, state, version: "0.0.0-test" }));
         for (const found of text.match(/row-\d{3}/g) ?? []) seen.add(found);
-        state = reduceKey(state, "pagedown", { ...runsCtx([item]), bodyHeight: height - 6, page: height - 8 }).state;
+        state = reduceKey(state, "pagedown", { ...runsCtx([item]), bodyHeight: height - 6, page: height - 8, width }).state;
       }
       expect(seen.size).toBe(90);
+    }
+  });
+
+  test("a long single-paragraph question is fully reachable at 120x24 and 140x20", () => {
+    const END = "UNIQUE_PARAGRAPH_END";
+    const paragraph = `${"word ".repeat(200)}${END}`;
+    const form = formSpecForQuestion(q({ answerType: "yes_no", text: paragraph }));
+    const item: Item = { id: "x", primary: { label: "Answer", effect: { type: "answer-form", form } }, actions: [], keys: {} };
+    for (const [width, height] of [[120, 24], [140, 20]] as const) {
+      let state = trigger(initialState("runs"), item.primary).state;
+      let sawEnd = false;
+      for (let press = 0; press < 40; press++) {
+        const s = snapshot();
+        const text = strip(renderDashboard(s, width, height, s.at, { theme: PLAIN_THEME, state, version: "0.0.0-test" }));
+        if (text.includes(END)) sawEnd = true;
+        expect(text).toMatch(/[›>]\s*y\s+Yes/);
+        state = reduceKey(state, "pagedown", { ...runsCtx([item]), bodyHeight: height - 6, page: height - 8, width }).state;
+      }
+      expect(sawEnd).toBe(true);
     }
   });
 
