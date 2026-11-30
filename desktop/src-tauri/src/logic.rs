@@ -1140,8 +1140,9 @@ impl SessionOpStrikes {
     }
 }
 /// Session-end reason codes that may carry an optional `: detail` suffix in logs while
-/// callers still match on the stable code (`stopped`, `diagnose`, `sessionExpired`).
-const SESSION_END_CODES: &[&str] = &["stopped", "diagnose", "sessionExpired"];
+/// callers still match on the stable code (`stopped`, `diagnose`, `sessionExpired`,
+/// `reuseFailed`).
+const SESSION_END_CODES: &[&str] = &["stopped", "diagnose", "sessionExpired", "reuseFailed"];
 /// Formats a stable session-end code with an optional detail for desktop.log.
 pub fn session_end(code: &str, detail: impl AsRef<str>) -> String {
     let detail = detail.as_ref().trim();
@@ -1157,6 +1158,12 @@ pub fn session_end_code(error: &str) -> &str {
         Some((code, _)) if SESSION_END_CODES.contains(&code) => code,
         _ => error,
     }
+}
+/// Terminal resume failure: identity changed or probe strikes exhausted. Not
+/// reuse-eligible, so `classify_connect_error` maps it to `Recover` / full sign-in
+/// even while `shell.session` is still held. Uses the same recovery copy as `stopped`.
+pub fn session_reuse_failed(detail: impl AsRef<str>) -> String {
+    session_end("reuseFailed", detail)
 }
 /// Outcome of a cheap reuse probe (`/v3/hello` with the existing cookie session).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1284,7 +1291,9 @@ pub fn startup_error(error: &str) -> &str {
     match session_end_code(error) {
         "sessionExpired" => "The desktop sign-in session expired or was rejected",
         "starting" => "The local service is still starting",
-        "stopped" | "diagnose" => "The local service stopped answering",
+        // reuseFailed is a resume-terminal end that falls through to full sign-in;
+        // keep the same user-facing copy as a transient service outage.
+        "stopped" | "diagnose" | "reuseFailed" => "The local service stopped answering",
         _ => error,
     }
 }
@@ -1678,6 +1687,7 @@ pub fn recovery_page(error: &str) -> &'static str {
         "oldApp" => "oldApp",
         "protocol" => "protocol",
         "sessionExpired" => "sessionExpired",
+        // stopped / diagnose / reuseFailed (and anything else) → starting page.
         _ => "starting",
     }
 }
@@ -2927,6 +2937,53 @@ mod tests {
             classify_connect_error("sessionExpired", true),
             ConnectErrorKind::Recover
         );
+    }
+
+    #[test]
+    fn resume_terminal_errors_recover_instead_of_reusing() {
+        // (a) Errors resume returns when it decides full sign-in / exhausts probes.
+        let identity = session_reuse_failed("service identity changed");
+        let probes = session_reuse_failed(format!(
+            "session reuse probe failed after {} attempts",
+            SESSION_OP_STRIKES
+        ));
+        assert_eq!(
+            classify_connect_error(&identity, true),
+            ConnectErrorKind::Recover
+        );
+        assert_eq!(
+            classify_connect_error(&probes, true),
+            ConnectErrorKind::Recover
+        );
+        assert!(!session_reuse_eligible(&identity));
+        assert!(!session_reuse_eligible(&probes));
+
+        // (b) Sequence: same identity still reuses; then identity-changed and
+        // exhausted probes must Recover (not TrySessionReuse) even with a session.
+        assert_eq!(
+            session_reuse_decision("stopped", SessionReuseProbe::SameIdentity),
+            SessionReuseDecision::Reuse
+        );
+        assert_eq!(
+            classify_connect_error("stopped", true),
+            ConnectErrorKind::TrySessionReuse
+        );
+        assert_eq!(
+            classify_connect_error(&identity, true),
+            ConnectErrorKind::Recover
+        );
+        assert_eq!(
+            classify_connect_error(&probes, true),
+            ConnectErrorKind::Recover
+        );
+
+        // (c) recovery_page / startup_error match stopped.
+        assert_eq!(recovery_page(&identity), recovery_page("stopped"));
+        assert_eq!(recovery_page(&probes), recovery_page("stopped"));
+        assert_eq!(startup_error(&identity), startup_error("stopped"));
+        assert_eq!(startup_error(&probes), startup_error("stopped"));
+        assert_eq!(session_end_code(&identity), "reuseFailed");
+        assert_eq!(session_end_code(&probes), "reuseFailed");
     }
 
     #[test]

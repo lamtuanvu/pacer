@@ -1522,6 +1522,13 @@ pub(crate) struct NativeRetention<'a> {
 /// reconnect means the service never sees a native session close and never cancels an
 /// in-flight check or download. Maintenance/adoption hand-offs, an expired session,
 /// an explicit service move, or a dead connection still tear it down.
+///
+/// `reuseFailed` is deliberately *not* retained: it means resume already decided on
+/// full sign-in (identity changed or probe strikes exhausted). The Recover path will
+/// clear the web session and re-authenticate; keeping a native connection bound to the
+/// prior service identity would be stale across that sign-in. Ordinary post-reuse
+/// `stopped` ends (from `keep_session_alive` / `monitor_health`) still retain so a
+/// later successful resume can try reuse once more.
 pub(crate) fn retain_native_on_session_end(input: NativeRetention<'_>) -> bool {
     input
         .end_reason
@@ -2191,10 +2198,12 @@ async fn resume_signed_in_session(
         };
         match logic::session_reuse_decision(&end_reason, probe) {
             logic::SessionReuseDecision::FullSignIn => {
+                // Terminal for this resume attempt: must not be reuse-eligible, or the
+                // Connect arm would call resume again forever while shell.session is Some.
                 return Err(match probe {
                     logic::SessionReuseProbe::SessionExpired => "sessionExpired".into(),
                     logic::SessionReuseProbe::IdentityChanged => {
-                        logic::session_end("stopped", "service identity changed")
+                        logic::session_reuse_failed("service identity changed")
                     }
                     _ => end_reason,
                 });
@@ -2203,13 +2212,10 @@ async fn resume_signed_in_session(
                 let outcome: Result<(), String> =
                     Err(logic::session_end("stopped", "session reuse probe failed"));
                 if probe_strikes.observe(&outcome) {
-                    return Err(logic::session_end(
-                        "stopped",
-                        format!(
-                            "session reuse probe failed after {} attempts",
-                            logic::SESSION_OP_STRIKES
-                        ),
-                    ));
+                    return Err(logic::session_reuse_failed(format!(
+                        "session reuse probe failed after {} attempts",
+                        logic::SESSION_OP_STRIKES
+                    )));
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
@@ -3559,7 +3565,7 @@ pub async fn run(app: AppHandle) {
                                         logic::recovery_page(&error),
                                         !matches!(
                                             logic::session_end_code(&error),
-                                            "stopped" | "diagnose"
+                                            "stopped" | "diagnose" | "reuseFailed"
                                         ),
                                     );
                                     crate::diagnostic_recovery(
@@ -3748,6 +3754,10 @@ mod tests {
             Some("consent-takeover-ready"),
             Some("diagnose"),
             Some("diagnose: health probes exhausted"),
+            // Resume-terminal: full sign-in follows; do not keep a stale native session.
+            Some("reuseFailed"),
+            Some("reuseFailed: service identity changed"),
+            Some("reuseFailed: session reuse probe failed after 3 attempts"),
         ] {
             assert!(!retain_native_on_session_end(ordinary(reason)), "{reason:?} must tear down the native connection");
         }
