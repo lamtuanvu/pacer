@@ -3,6 +3,12 @@ use pacer_foundation::Ctx;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
+
+/// A workflow planner task takes no messages: only answers to its own questions reach it.
+fn takes_messages(t: &Value) -> bool {
+    t["kind"] != "orchestrate"
+}
+
 fn action(label: &str, op: &str, params: Value) -> Value {
     json!({
     "label":label,"op":op,"params":params}
@@ -1069,12 +1075,14 @@ pub fn raised(
                 id,
                 title,
                 &stalled_detail(&t["liveness"], ctx.now),
-                vec![open(
-                    "Open messages",
-                    json!({
-                    "view":"task","id":id,"tab":"messages"}
-                    ),
-                )],
+                vec![if takes_messages(&t) {
+                    open(
+                        "Open messages",
+                        json!({"view":"task","id":id,"tab":"messages"}),
+                    )
+                } else {
+                    open("Open task", json!({"view":"task","id":id}))
+                }],
                 ctx.now,
                 e,
                 Some(&t),
@@ -1083,7 +1091,8 @@ pub fn raised(
         if truth(&t["messages"]["unreadForHuman"]) && !truth(&t["dismissed"]) && !legacy {
             let q = &t["messages"]["question"];
             let n = num(&t["messages"]["unreadForHuman"]);
-            let answerable = truth(q) && !truth(&t["review"]) && t["state"] != "stopped";
+            let answerable =
+                truth(q) && takes_messages(&t) && !truth(&t["review"]) && t["state"] != "stopped";
             let mut a = if answerable {
                 open(
                     "Answer",
@@ -1455,5 +1464,39 @@ mod stalled_detail_tests {
             stalled_detail(&json!({"reason":"cycle","since":now}), now),
             "Conversation stalled: cycle"
         );
+    }
+}
+
+#[cfg(test)]
+mod planner_message_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_stalled_planner_is_opened_not_messaged() -> std::io::Result<()> {
+        let task = json!({"id":"t-1","title":"orchestrate","goal":"orchestrate","kind":"orchestrate","state":"done","updatedAt":10,
+            "liveness":{"stalled":true,"reason":"no_progress","since":40}});
+        let dir = tempfile::tempdir()?;
+        let ctx = Ctx::with(
+            dir.path().into(),
+            dir.path().join("home"),
+            Default::default(),
+            100.0,
+        );
+        let items = raised(
+            &ctx,
+            &[task],
+            &[],
+            &[],
+            &json!({"items":[]}),
+            &Value::Null,
+            false,
+        );
+        let label = items
+            .iter()
+            .find(|item| item["kind"] == "stalled")
+            .map(|item| item["actions"][0]["label"].clone());
+        assert_eq!(label, Some(json!("Open task")));
+        Ok(())
     }
 }

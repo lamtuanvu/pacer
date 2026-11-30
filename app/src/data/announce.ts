@@ -1,10 +1,10 @@
-/** Says an action's outcome politely, and keeps focus on the page after a dwell. */
+/** Says an action's outcome politely, and keeps focus on the page when the acted control leaves it. */
 import type { Action } from "../../../src/attention/types";
 import { actionAnnouncement, verdictAnnouncement } from "../../../src/view-model/run-gate";
 
 const REGION = "pc-announce", WATCH_MS = 200, WATCHES = 50;
-/** How long Yes/No, Retry and Skip stay after the effect before focus moves to the page body (R2). */
-export const ACTION_DWELL_MS = 9_000;
+/** How many looks wait for an acted control to leave: longer than the wait for an action's effect. */
+const LEAVE_WATCHES = 75;
 
 function announce(text: string, doc: Document): void {
   let region = doc.getElementById(REGION);
@@ -33,13 +33,6 @@ export function keepFocus(doc: Document): boolean {
   return true;
 }
 
-function focusPageBody(doc: Document): void {
-  const main = doc.querySelector<HTMLElement>("main") ?? doc.getElementById("main-content");
-  if (!main) return;
-  if (!main.hasAttribute("tabindex")) main.tabIndex = -1;
-  main.focus({ preventScroll: true });
-}
-
 /** After a verdict the service recorded. The item can leave the page a little later. */
 export function afterVerdict(action: Pick<Action, "label" | "op" | "params">): void {
   const text = verdictAnnouncement(action);
@@ -51,24 +44,23 @@ export function afterVerdict(action: Pick<Action, "label" | "op" | "params">): v
 }
 
 /**
- * After a Needs-you / run action takes effect: announce, keep a sensible focus for ACTION_DWELL_MS,
- * then move focus to the page body (R2).
+ * After a Needs-you / run action the service accepted: announce it at once. Focus moves only when the acted
+ * `control` leaves the page and focus is lost with it; focus the person put elsewhere stays there.
  */
 export function afterAction(
   action: Pick<Action, "label" | "op" | "params">,
-  opts?: { message?: string; dwellMs?: number; doc?: Document },
+  opts: { message?: string; control?: { isConnected: boolean } | null; doc?: Document } = {},
 ): void {
-  const text = opts?.message ?? actionAnnouncement(action);
-  const doc = opts?.doc ?? (typeof document !== "undefined" ? document : undefined);
+  const text = opts.message ?? actionAnnouncement(action);
+  const doc = opts.doc ?? (typeof document !== "undefined" ? document : undefined);
   if (!text || !doc) return;
   announce(text, doc);
-  const dwell = opts?.dwellMs ?? ACTION_DWELL_MS;
+  const control = opts.control;
+  if (!control) return;
   let checks = 0;
   const watch = setInterval(() => {
-    keepFocus(doc);
-    if (++checks * WATCH_MS >= dwell) {
-      clearInterval(watch);
-      focusPageBody(doc);
-    }
+    if (!control.isConnected) keepFocus(doc);
+    else if (++checks < LEAVE_WATCHES) return;
+    clearInterval(watch);
   }, WATCH_MS);
 }

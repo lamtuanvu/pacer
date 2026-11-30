@@ -31,6 +31,7 @@ import { listArtifacts, storeArtifact } from "../workflow/artifacts";
 import { syncBase } from "../workflow/branch";
 import { publishRun } from "../workflow/publish";
 import { assertStepCommitted } from "../workflow/review";
+import { assertNoOpenBlockingAsk } from "../workflow/wakeups";
 import { cleanupRun } from "../workflow/cleanup";
 import { canAutoDecide, orchestratorMayApprove } from "../workflow/auto";
 import { applyBudgetRaise, isBudgetBlocked, parseSpent, serializeSpent } from "../workflow/budget";
@@ -707,6 +708,7 @@ export const workflowOps: Record<string, OpDef> = {
       // Auto/strict live on the root run; child choose_workflow rows have auto=0 (I2).
       const root = getRun(ctx, rootRunId(ctx, p.id)) ?? run;
       const { deps: engine, spawn } = engineDeps(deps);
+      if (row) assertNoOpenBlockingAsk(ctx, row);
       if (stepDef?.type === "generate") {
         if (!orchestratorMayApprove(root, step, stepDef as GenerateStep, row?.result)) {
           recordDecision(ctx, {

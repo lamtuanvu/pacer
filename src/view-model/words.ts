@@ -255,7 +255,13 @@ export const messageDeliveryWords = (delivery: string | undefined, hold?: { reas
   // A planner hold is never delivered: do not read as "Sent." (R3).
   delivery === "held" && hold?.reason === PLANNER_HOLD ? `Not delivered: ${PLANNER_HOLD}`
     : delivery && Object.hasOwn(messageDeliveries, delivery) ? messageDeliveries[delivery]! : "Sent.";
-/** A workflow planner task never takes free-form messages; only answers to its questions reach it. */
-export const plannerAcceptsFreeformMessages = false;
+/** The one rule for where a message can never be delivered: a workflow planner task takes none; only the
+ *  person's answers to its own questions reach it. No surface offers a message control for such a task. */
+export const takesMessages = (task?: { kind?: string | null } | null): boolean => task?.kind !== "orchestrate";
+/** A message to such a task that has not arrived never will. */
+export const neverDelivered = (message: { status?: string }): boolean =>
+  message.status === undefined || message.status === "pending" || message.status === "held";
+export const notDeliveredWords = "Not delivered";
+export const noMessagesWords = "This workflow planner takes no messages. Only your answers to its own questions reach it.";
 export const stalledWords = "Stalled — needs a decision";
 export const handBackWords = "Waiting for you to hand back the terminal";

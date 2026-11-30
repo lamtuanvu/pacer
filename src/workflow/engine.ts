@@ -66,7 +66,7 @@ import { branchReportFor, settleRunGitOnTerminal } from "./cleanup";
 import { isCodeStep, isPlainObject, type AgentStep, type ChooseWorkflowStep, type FanoutStep, type GenerateStep, type HumanStep, type JsonSchemaLite, type StepResultSchema, type WorkflowDef } from "./schema";
 import { loadStrategy, StrategyError, workflowRouterId } from "../config/strategy";
 import { missingNeedsPrompt, validateEvidenceResult, type EvidenceNeed } from "./evidence";
-import { heldByQuestion, liveTurn } from "./wakeups";
+import { assertNoOpenBlockingAsk, heldByQuestion, liveTurn } from "./wakeups";
 import { MAX_STEP_RETRIES, stepRetriesSpent } from "./retries";
 
 /** Wake the root orchestrator for an auto-effective waiting human step. */
@@ -714,6 +714,7 @@ export async function chooseWorkflow(
     const waiting = stepsOfRun(ctx, run.id).filter(s => s.stepId === input.stepId && s.status === "waiting");
     const latest = waiting[waiting.length - 1];
     if (!latest) throw new CoreError("conflict", `conflict: step ${input.stepId} is not waiting for a choice`);
+    assertNoOpenBlockingAsk(ctx, latest);
     const priorChild = chooseStepChildRunId(latest.result);
     if (priorChild) {
       throw new CoreError("conflict", `conflict: step ${input.stepId} already chose child ${priorChild}`);
@@ -1627,6 +1628,7 @@ function advertisedEvidenceTools(ctx: Ctx): ReadonlySet<EvidenceNeed> {
 export function recordStepResult(ctx: Ctx, taskId: string, result: unknown): StepRow {
   const step = stepByTask(ctx, taskId);
   if (!step) throw new CoreError("not_found", `task ${taskId} is not a workflow step`);
+  assertNoOpenBlockingAsk(ctx, step);
   // A task resumed after its step parked for review replaces the earlier report.
   if (!resumedForFollowUp(ctx, step)) {
     if (step.status !== "running") throw new CoreError("conflict", `conflict: step ${step.stepId} is not running`);

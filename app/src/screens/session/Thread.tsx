@@ -12,6 +12,7 @@ import { Prose } from "../../ds/Prose";
 import { autoReadIds, participantLabel, sendOutcome, threadView, type ThreadMessage, type ThreadViewModel } from "../../model/thread";
 import { useQuery, useTaskContext } from "../task-shared";
 import { answerDelivered } from "../../model/task-answer";
+import { noMessagesWords, notDeliveredWords } from "../../../../src/view-model/words";
 
 export interface ComposerProps {
   value: string; onInput: (value: string) => void; onSend: () => void; onAnswer: () => void; busy: boolean;
@@ -21,9 +22,11 @@ export interface ComposerProps {
 
 /** A task's messages, oldest first, and the composer. Presentation only: the container below owns the data. */
 export function ThreadView({ id, view, loading, error, notice, composer, announcement, pending }: {
-  id: string; view?: ThreadViewModel; loading?: boolean; error?: string; notice?: string | null; composer: ComposerProps; announcement: string; pending?: ComponentChildren;
+  id: string; view?: ThreadViewModel; loading?: boolean; error?: string; notice?: string | null;
+  /** Absent where a message can never be delivered: the thread is read-only and says so. */
+  composer?: ComposerProps; announcement: string; pending?: ComponentChildren;
 }) {
-  const base = useId(), question = view?.openQuestion, disabled = !!composer.disabledReason || composer.busy;
+  const base = useId(), question = view?.openQuestion, disabled = !composer || !!composer.disabledReason || composer.busy;
   return <div className="pc-thread">
     {notice && <Alert tone="warning" title={notice} announce={false} />}
     {error && <p role="alert">{error}</p>}
@@ -32,12 +35,12 @@ export function ThreadView({ id, view, loading, error, notice, composer, announc
       : <ol data-scroll-id={`thread:${id}`} className="pc-thread__list" aria-label="Messages">{(view?.groups ?? []).map(group => <li key={group.key} className="pc-thread__group">
         <p className="pc-thread__sender">{group.sender}</p>
         {group.entries.map(entry => <article key={entry.id} className={entry.unread ? "pc-thread__message pc-thread__message--unread" : "pc-thread__message"} aria-label={`${group.sender}, ${entry.time}`}>
-          <div className="pc-thread__meta"><time dateTime={entry.datetime}>{entry.time}</time>{entry.chip && <Pill>{entry.chip}</Pill>}{entry.unread && <Pill tone="info">New</Pill>}</div>
+          <div className="pc-thread__meta"><time dateTime={entry.datetime}>{entry.time}</time>{entry.chip && <Pill>{entry.chip}</Pill>}{entry.unread && <Pill tone="info">New</Pill>}{entry.undelivered && <Pill tone="warn">{notDeliveredWords}</Pill>}</div>
           <div className="pc-thread__body"><Prose text={entry.body} /></div>
         </article>)}
       </li>)}{pending && <li className="pc-thread__group"><p className="pc-thread__sender">You</p>{pending}</li>}</ol>}
     <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
-    <form className="pc-thread__composer" onSubmit={event => { event.preventDefault(); if (!disabled) (question ? composer.onAnswer : composer.onSend)(); }}>
+    {!composer ? <p className="muted">{noMessagesWords}</p> : <form className="pc-thread__composer" onSubmit={event => { event.preventDefault(); if (!disabled) (question ? composer.onAnswer : composer.onSend)(); }}>
       <Field label={question ? "Your answer" : "Message"} error={composer.error}>
         <TextArea ref={composer.inputRef} id={`${base}-body`} rows={3} value={composer.value} aria-describedby={composer.disabledReason ? `${base}-reason` : undefined} data-focus-id={`thread-composer:${id}`} disabled={composer.inputDisabled || composer.disabledReason === CLOSED} onInput={event => composer.onInput(event.currentTarget.value)}
           onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} />
@@ -49,14 +52,14 @@ export function ThreadView({ id, view, loading, error, notice, composer, announc
         {composer.disabledReason ? <span id={`${base}-reason`} className="muted">{composer.disabledReason}</span>
           : composer.status && <span className="muted">{composer.status}</span>}
       </div>
-    </form>
+    </form>}
   </div>;
 }
 
 const CLOSED = "This task is closed for messages.";
 
 /** Loads the thread, marks messages to you read once shown, and sends from the composer. */
-export function Thread({ id, closed, notice }: { id: string; closed: boolean; notice?: string | null }) {
+export function Thread({ id, closed, notice, noMessages = false }: { id: string; closed: boolean; notice?: string | null; noMessages?: boolean }) {
   const { api, state } = useTaskContext();
   const active = useViewActive();
   const log = useQuery<{ messages: ThreadMessage[] }>("msg.log", { task: id });
@@ -72,7 +75,7 @@ export function Thread({ id, closed, notice }: { id: string; closed: boolean; no
     input.current?.focus();
     setStatus(result.delivery === "pending" ? "Message recorded; delivery is not confirmed yet." : sendOutcome(result.delivery, result.hold)); log.reload();
   });
-  const view = useMemo(() => log.data && threadView(pendingThread(log.data.messages, pending.item), { now: Date.now() / 1000, titleOf }), [log.data, tasks, pending.item]);
+  const view = useMemo(() => log.data && threadView(pendingThread(log.data.messages, pending.item), { now: Date.now() / 1000, titleOf, ...(noMessages ? { noMessagesTask: id } : {}) }), [log.data, tasks, pending.item, noMessages]);
   useEffect(() => {
     const ids = view ? autoReadIds(view).filter(m => !read.current.has(m)) : [];
     if (!active || !state.connected || !ids.length) return;
@@ -102,5 +105,5 @@ export function Thread({ id, closed, notice }: { id: string; closed: boolean; no
     onInput: next => { setValue(next); setError(""); }, onSend: () => send(false), onAnswer: () => send(true) };
   const feedback = pending.item && <PendingSendFeedback item={pending.item} offline={!state.connected || closed} onRetry={() => { if (state.connected && !closed) void pending.retry(); }} onCheck={() => void pending.check()}
     onDiscard={() => { const text = pending.discard(); if (text !== undefined) { setValue(current => current ? `${current}\n${text}` : text); input.current?.focus(); } }}/>;
-  return <ThreadView id={id} view={view} loading={log.loading} error={log.error && !log.data ? "Could not load messages." : undefined} notice={notice} composer={composer} announcement={announcement} pending={feedback} />;
+  return <ThreadView id={id} view={view} loading={log.loading} error={log.error && !log.data ? "Could not load messages." : undefined} notice={notice} composer={noMessages ? undefined : composer} announcement={announcement} pending={feedback} />;
 }

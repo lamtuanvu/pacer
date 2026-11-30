@@ -6,6 +6,7 @@ import { emptySnapshot } from "../link/envelope";
 import type { ClientSnapshot, ClientTask } from "../view-model/snapshot";
 import { displayTitle } from "../view-model/titles";
 import { outcomeProblem } from "../view-model/run-gate";
+import { freshRunAction } from "../view-model/run-action";
 import { jobKindCopy } from "../view-model/copy";
 import { messageDeliveryWords } from "../view-model/words";
 import type { StatusTone } from "../view-model/words";
@@ -370,7 +371,7 @@ export class Dashboard {
         this.draw();
         return;
       case "local": this.report(effect.label); await effect.run(); return;
-      case "action": await this.call(effect.action, effect.fallback); return;
+      case "action": await this.call(effect.action, effect.fallback, effect.offer); return;
       case "attach": await this.attach(effect.id, effect.target); return;
       case "answer-form": return; // reducer opens the answer overlay
       case "handoff": {
@@ -388,7 +389,7 @@ export class Dashboard {
     }
   }
 
-  private async call(action: Action, fallback?: ManagedStep[]) {
+  private async call(action: Action, fallback?: ManagedStep[], offer?: string) {
     try {
       // A conversation's progress can advance its revision while its end/resume
       // confirmation is open. Fetch the current revision just before the write.
@@ -398,6 +399,7 @@ export class Dashboard {
         params = { ...params, expect_rev: current.rev };
       }
       const call = (op: string, p: Record<string, unknown>) => this.deps.client.call<Record<string, unknown> | null>(op, p);
+      if (offer) params = (await freshRunAction(offer, { ...action, params }, call)).params;
       const result = (fallback ? await withManagedFallback(call, { op: action.op, params }, fallback) : await call(action.op, params)) as Record<string, unknown> | null;
       // Answer overlays stay open until success so invalid_input can keep typed text.
       if ((action.op === "question.answer" || action.op === "run.answer") && this.state.overlay) {

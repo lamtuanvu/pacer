@@ -29,7 +29,7 @@ import {
   type WorkflowError,
 } from "./schema";
 import { backEdgeIndexes, estimateWorkUnits, validateWorkflow } from "./validate";
-import { enqueueWakeup, stepWakeRef } from "./wakeups";
+import { assertNoOpenBlockingAsk, enqueueWakeup, stepWakeRef } from "./wakeups";
 import { raiseGenerateApprovalQuestion } from "./questions";
 import type { SpawnRunner } from "../tasks/api";
 
@@ -421,6 +421,7 @@ export async function submitGraph(
   }
   const row = latestWaitingGenerate(ctx, input.runId, input.stepId);
   if (!row) throw new CoreError("conflict", `conflict: step ${input.stepId} is not waiting for a graph`);
+  assertNoOpenBlockingAsk(ctx, row);
   const prior = stepResultObj(row);
   if (typeof prior.childRunId === "string") {
     throw new CoreError("conflict", `conflict: step ${input.stepId} already has a child run`);

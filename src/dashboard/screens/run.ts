@@ -151,8 +151,6 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
     const act = opAct(ctx, next ? "Auto on" : "Auto off", "run.set_auto", { id: run.id, auto: next, expect_rev: rev });
     if (act) { keys.A = act; actions.push(act); }
   }
-  // A workflow planner never takes free-form messages; only answers to its questions reach it (R3).
-  // Do not offer Message orchestrator on the run view.
   hints.push("Esc back");
   return { actions, keys, hints };
 }

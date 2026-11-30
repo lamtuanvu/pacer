@@ -3,6 +3,7 @@
 // scan when a wake-up is lost (spec "Wake-ups and turns are durable").
 import type { Database } from "bun:sqlite";
 import type { Ctx } from "../types";
+import { CoreError } from "../core/errors";
 import { canAutoDecide, orchestratorMayApprove } from "./auto";
 import { reviewDueTask, waitsOnPerson } from "./review";
 import {
@@ -212,6 +213,18 @@ export function openBlockingAsk(ctx: Ctx, row: HeldRow): boolean {
   return !!workflowDatabase(ctx).query(
     `SELECT 1 FROM workflow_questions q WHERE ${BLOCKING_ASK} AND q.status = 'open' LIMIT 1`,
   ).get(...askBindings(row));
+}
+
+/** The planner may not move a step past its own unanswered blocking question: a result, chosen workflow,
+ *  graph or decision for that step instance is refused. An executor's question needs no such check: it holds
+ *  its task in `needs_input`, and a step settles only from a done task. */
+export function assertNoOpenBlockingAsk(ctx: Ctx, row: HeldRow): void {
+  if (!openBlockingAsk(ctx, row)) return;
+  throw new CoreError(
+    "conflict",
+    `conflict: step ${row.stepId} has an open blocking question`,
+    "End the turn without a result: the step waits, and continues once the question is answered.",
+  );
 }
 
 /** A blocking question was answered and no turn has claimed the answer yet. */

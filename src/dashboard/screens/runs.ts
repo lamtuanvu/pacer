@@ -10,8 +10,8 @@ import {
   RUNS_EMPTY,
   RUNS_UNAVAILABLE,
   waitsOnLabel,
-  awaitsVerdict,
 } from "../../view-model/runs";
+import { runWaitsOn } from "../../view-model/run-gate";
 import { cols, flex, span, statusSpans } from "../frame";
 import type { Act, Item } from "../state";
 import { blank, empty, MARK } from "./common";
@@ -24,16 +24,6 @@ const ANSWER_TYPES = new Set(["single", "multi", "text", "yes_no", "approve_revi
 /** Open run questions for the person, ranked like the attention queue (do not invent ranking). */
 export function runAttentionQueue(s: { attention?: AttentionItem[] }): AttentionItem[] {
   return (s.attention ?? []).filter(a => a.run && a.kind === "question" && a.question);
-}
-
-function waitsOnFor(run: RunSummary, attention: AttentionItem[]): string {
-  if (attention.some(a => a.run?.id === run.id && (a.kind === "question" || a.kind === "orchestrator_failed"))) return "you";
-  if (awaitsVerdict(run.id, attention)) return "review";
-  const snap = run as RunSummary & { waits_on?: string };
-  if (snap.waits_on && snap.waits_on !== "nothing") return snap.waits_on;
-  if (run.status === "waiting") return "orchestrator";
-  if (snap.waits_on) return snap.waits_on;
-  return "—";
 }
 
 function optionShape(raw: unknown): { value: string; note?: string } | undefined {
@@ -171,7 +161,8 @@ export function runsScreen(ctx: ScreenCtx): ScreenView {
       || typeof extra.paused_reason === "string"
       || typeof extra.pausedReason === "string";
     const status = runStatus(paused ? "paused" : run.status);
-    const waits = waitsOnLabel(waitsOnFor(run, attention));
+    // The whole attention list, not the questions queue: a failed step and a review wait on someone too.
+    const waits = waitsOnLabel(runWaitsOn({ id: run.id, status: run.status, waitsOn: (run as RunSummary & { waits_on?: string }).waits_on }, ctx.s.attention));
     const letter = letters.get(run.id) ?? displayRunLetter(run);
     const age = runAge(run.createdAt, ctx.now);
     const title = run.title || run.workflow;

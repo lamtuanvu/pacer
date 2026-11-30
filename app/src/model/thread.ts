@@ -1,10 +1,10 @@
 import type { Message } from "../../../src/messaging/types";
 import { clock } from "../../../src/view-model/time";
-import { handBackWords, messageDeliveryWords, messageKindWords, messageRefusalWords, stalledWords } from "../../../src/view-model/words";
+import { handBackWords, messageDeliveryWords, messageKindWords, messageRefusalWords, neverDelivered, stalledWords } from "../../../src/view-model/words";
 
 /** A task thread's view model: plain sender labels, kind chips, grouping and readable times. No DOM. */
 export type ThreadMessage = Message;
-export interface ThreadEntry { id: string; time: string; datetime: string; chip: string | null; body: string; unread: boolean }
+export interface ThreadEntry { id: string; time: string; datetime: string; chip: string | null; body: string; unread: boolean; undelivered?: boolean }
 export interface ThreadGroup { key: string; from: string; sender: string; entries: ThreadEntry[] }
 export interface ThreadViewModel { groups: ThreadGroup[]; unreadIds: string[]; openQuestion: ThreadEntry | null; latest: string | null; empty: boolean }
 
@@ -26,11 +26,14 @@ export const kindChip = (kind: string): string | null => messageKindWords(kind);
 const order = (a: ThreadMessage, b: ThreadMessage) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const unreadForHuman = (m: ThreadMessage) => m.to === "human" && m.status !== "read" && m.readAt === null && m.status !== "held";
 
-export function threadView(messages: readonly ThreadMessage[], o: { now: number; titleOf?: (task: string) => string | undefined; timeZone?: string }): ThreadViewModel {
+export function threadView(messages: readonly ThreadMessage[], o: { now: number; titleOf?: (task: string) => string | undefined; timeZone?: string;
+  /** The thread's task takes no messages (`takesMessages`): what has not reached it never will, and it asks for no message answer. */
+  noMessagesTask?: string }): ThreadViewModel {
   const sorted = [...messages].sort(order), groups: ThreadGroup[] = [];
   let last: ThreadMessage | undefined;
   for (const m of sorted) {
-    const entry: ThreadEntry = { id: m.id, time: clock(m.createdAt, o.now, o.timeZone), datetime: new Date(m.createdAt * 1000).toISOString(), chip: kindChip(m.kind), body: m.body, unread: unreadForHuman(m) };
+    const entry: ThreadEntry = { id: m.id, time: clock(m.createdAt, o.now, o.timeZone), datetime: new Date(m.createdAt * 1000).toISOString(), chip: kindChip(m.kind), body: m.body, unread: unreadForHuman(m),
+      ...(o.noMessagesTask && m.to === `task:${o.noMessagesTask}` && neverDelivered(m) ? { undelivered: true } : {}) };
     const group = groups.at(-1);
     if (group && last && last.from === m.from && m.createdAt - last.createdAt <= GROUP_S) group.entries.push(entry);
     else groups.push({ key: m.id, from: m.from, sender: participantLabel(m.from, o.titleOf), entries: [entry] });
@@ -41,7 +44,7 @@ export function threadView(messages: readonly ThreadMessage[], o: { now: number;
   const entries = groups.flatMap(g => g.entries);
   return {
     groups, unreadIds: sorted.filter(unreadForHuman).map(m => m.id),
-    openQuestion: question && !answered.has(question.id) ? entries.find(e => e.id === question.id)! : null,
+    openQuestion: !o.noMessagesTask && question && !answered.has(question.id) ? entries.find(e => e.id === question.id)! : null,
     latest: sorted.at(-1)?.id ?? null, empty: !sorted.length,
   };
 }

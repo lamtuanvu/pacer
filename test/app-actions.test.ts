@@ -33,21 +33,36 @@ test("ui.open navigates without calling the service", async () => {
   expect(uiHref({ view: "settings" })).toBe("#/settings");
 });
 
-test("success shows done at once while still waiting for the resulting event", async () => {
+test("success returns done at once, and the item settles until the resulting event arrives", async () => {
   let release!: (v: boolean) => void;
-  const { d, calls } = deps({ waitFor: () => new Promise<boolean>(r => { release = r; }) });
+  const { d, calls, refetches } = deps({ waitFor: () => new Promise<boolean>(r => { release = r; }) });
   const runner = createActionRunner(d);
-  const done = runner.run("k", retry, () => true);
-  await Promise.resolve(); await Promise.resolve();
+  // Not waiting for the event: the call succeeded, so the outcome is known.
+  expect(await runner.run("item:retry", retry, () => false)).toEqual({ status: "done" });
   expect(calls).toEqual([["task.retry", { id: "t1", executor: "codex" }]]);
-  // Pending/done at once: the call succeeded, so the button is already done while confirmDone waits (R2).
-  expect(runner.state("k")).toEqual({ status: "done" });
+  expect(runner.settling("item")).toBe(true);
+  expect(runner.state("item:retry")).toEqual({ status: "done" });
   release(true);
-  expect(await done).toEqual({ status: "done" });
-  expect(runner.state("k")).toEqual({ status: "done" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(runner.settling("item")).toBe(false);
+  expect(runner.state("item:retry")).toEqual({ status: "idle" });
+  // An ordinary task's rows move by themselves: no global refetch.
+  expect(refetches()).toBe(0);
 });
 
-test("no event within the timeout still leaves the action done without a global refetch for non-workflow ops", async () => {
+test("a workflow action refetches at once and again until its row leaves; one that never leaves can be pressed again", async () => {
+  const waits: number[] = [];
+  const { d, refetches } = deps({ waitFor: async (_match, ms) => { waits.push(ms); return false; } });
+  const runner = createActionRunner(d);
+  await runner.run("item:go", { label: "Yes", op: "question.answer", params: { id: "q", answer: "Yes", expect_rev: 1 } }, () => false);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(refetches()).toBe(waits.length);
+  expect(waits[0]).toBeLessThanOrEqual(500);
+  expect(waits.reduce((sum, ms) => sum + ms, 0)).toBe(10_000);
+  expect(runner.settling("item")).toBe(false);
+});
+
+test("no event within the timeout still leaves the action accepted without a global refetch for non-workflow ops", async () => {
   const { d, refetches } = deps({ waitFor: async () => false });
   const runner = createActionRunner(d);
   expect(await runner.run("k", retry, () => false)).toEqual({ status: "done" });
@@ -66,6 +81,18 @@ test("a step.retry conflict refetches so the next press sees a fresh expect_rev"
   const action = { label: "Retry step", op: "step.retry", params: { id: "run_1", step: "code", expect_rev: 1 } };
   expect(await runner.run("k", action)).toEqual({ status: "handled", message: "Already handled elsewhere" });
   expect(refetches()).toBe(1);
+});
+
+test("a refused run action with a row refetches until the row leaves, holding its choices meanwhile", async () => {
+  let release!: (v: boolean) => void;
+  const { d, refetches } = deps({ call: async () => { throw new ApiError("conflict", "run changed", undefined, 409); }, waitFor: () => new Promise<boolean>(r => { release = r; }) });
+  const runner = createActionRunner(d);
+  const action = { label: "Skip step", op: "step.skip", params: { id: "run_1", step: "code", expect_rev: 1 } };
+  expect(await runner.run("item:skip", action, () => false)).toEqual({ status: "handled", message: "Already handled elsewhere" });
+  expect([refetches(), runner.settling("item")]).toEqual([1, true]);
+  release(true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect([runner.settling("item"), runner.state("item:skip").status]).toEqual([false, "handled"]);
 });
 
 test("other errors keep the service's message and hint", async () => {

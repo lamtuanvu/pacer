@@ -98,7 +98,7 @@ function RunRow({ item, query, now }: { item: AttentionItem; query: RouteQuery; 
     </div>
     <span className="ny-actions">
       <ButtonLink typography="board" size="sm" href={href}>{item.question ? "Answer in run" : "Open run"}</ButtonLink>
-      {actions.map(action => <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} action={action} confirmDone={gone} />)}
+      {actions.map(action => <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} item={item.id} action={action} confirmDone={gone} />)}
     </span>
   </div>;
 }
@@ -120,7 +120,7 @@ function GateRow({ item, query, now }: { item: AttentionItem; query: RouteQuery;
     </div>
     <span className="ny-actions">
       {review && <ButtonLink typography="board" size="sm" href={withQuery(`${task}/review`, query)}>Review</ButtonLink>}
-      {actions.map(action => <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} action={action} confirmDone={gone} />)}
+      {actions.map(action => <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} item={item.id} action={action} confirmDone={gone} />)}
     </span>
   </div>;
 }

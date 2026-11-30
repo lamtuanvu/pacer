@@ -14,10 +14,10 @@ import {
   RUNS_REFRESH_ERROR,
   RUNS_UNAVAILABLE,
   waitsOnLabel,
-  awaitsVerdict,
 } from "../../../src/view-model/runs";
 import type { BrowserApi } from "./api";
 
+import { runWaitsOn } from "../../../src/view-model/run-gate";
 import { runAttentionQueue } from "./runs-badge";
 
 export { RUNS_EMPTY, RUNS_UNAVAILABLE };
@@ -256,15 +256,6 @@ export function mergeSnapshotRuns(
   return [...byId.values()];
 }
 
-function waitsOnFor(run: RunSummaryRow, attention: AttentionItem[], all: AttentionItem[] | undefined): string {
-  if (awaitsVerdict(run.id, all) && !attention.some(a => a.run?.id === run.id && a.kind === "question")) return "review";
-  if (attention.some(a => a.run?.id === run.id && (a.kind === "question" || a.kind === "orchestrator_failed"))) return "you";
-  if (run.waits_on && run.waits_on !== "nothing") return run.waits_on;
-  if (run.status === "waiting") return "orchestrator";
-  if (run.waits_on) return run.waits_on;
-  return "—";
-}
-
 export function buildRunsListState(input: {
   ops: ReadonlySet<string> | undefined;
   attention: AttentionItem[] | undefined;
@@ -306,7 +297,7 @@ export function buildRunsListState(input: {
       workflow: run.workflow,
       status,
       priority: runPriorityOf(run.priority),
-      waitsOn: waitsOnLabel(waitsOnFor(run, queueItems, input.attention)),
+      waitsOn: waitsOnLabel(runWaitsOn({ id: run.id, status: run.status, waitsOn: run.waits_on }, input.attention)),
       age: runAge(run.createdAt, input.now),
       createdAt: run.createdAt,
       pausedReason: run.paused_reason ?? run.pausedReason,

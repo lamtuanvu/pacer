@@ -363,7 +363,7 @@ const SCREEN_HELP: Partial<Record<ScreenId, HelpRow[]>> = {
   runs: [
     ["⏎", "Open run / task"], ["a", "Answer", "question.answer"], ["p", "Pause or resume", "run.pause"],
     ["s", "Stop", "run.stop"], ["P", "Cycle priority", "run.set_priority"], ["A", "Toggle auto", "run.set_auto"],
-    ["m", "Message orchestrator", "msg.send"], ["Esc", "Back to run list"],
+    ["Esc", "Back to run list"],
   ],
   settings: [["⏎ / →", "Open a section"], ["← →", "Adjust a value"], ["Esc", "Back to sections"]],
   setup: [["⏎", "Run the selected step"], ["x", "Skip first delegation", "onboarding.skip"]],

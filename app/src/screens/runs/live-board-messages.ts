@@ -1,18 +1,16 @@
 /**
  * The Live board's message bar sends through the same lanes agents use: `msg.send` to `task:<id>`.
- * party = running agents (the planner never takes free-form messages), whisper = one agent.
- * The planner lane is offered only when a non-workflow recipient exists; workflow planners refuse it (R3).
+ * party = running agents, whisper = one agent. The run's planner is never a recipient (`takesMessages`).
  */
-import { messageDeliveryWords, plannerAcceptsFreeformMessages } from "../../../../src/view-model/words";
+import { messageDeliveryWords, noMessagesWords } from "../../../../src/view-model/words";
 import { sendRefusal } from "../../model/thread";
 
-export type MessageChannel = "party" | "whisper" | "planner";
+export type MessageChannel = "party" | "whisper";
 
-export const CHANNEL_LABELS: Record<MessageChannel, string> = { party: "Everyone", whisper: "One agent", planner: "Planner" };
+export const CHANNEL_LABELS: Record<MessageChannel, string> = { party: "Everyone", whisper: "One agent" };
 export const CHANNEL_HINTS: Record<MessageChannel, string> = {
   party: "Every agent working now.",
   whisper: "Only the agent you pick.",
-  planner: "Only the planner, which decides for the run.",
 };
 
 export interface MessageContext {
@@ -20,29 +18,21 @@ export interface MessageContext {
   /** Agents with a place on the board (running steps with a task). */
   agentTaskIds: string[];
   whisperTaskId?: string;
-  /** When false (workflow planners), free-form messages to the orchestrator are never delivered. */
-  plannerAcceptsMessages?: boolean;
 }
 
 export type TargetResult = { ok: true; to: string[] } | { ok: false; reason: string };
 
 const participant = (taskId: string) => `task:${taskId}`;
-const plannerOk = (ctx: MessageContext) => ctx.plannerAcceptsMessages ?? plannerAcceptsFreeformMessages;
 
 export function messageTargets(channel: MessageChannel, ctx: MessageContext): TargetResult {
-  if (channel === "planner") {
-    if (!ctx.orchestratorTaskId) return { ok: false, reason: "This run has no planner to message." };
-    if (!plannerOk(ctx)) return { ok: false, reason: "The planner takes no free-form messages; answer its questions instead." };
-    return { ok: true, to: [participant(ctx.orchestratorTaskId)] };
-  }
+  const agents = [...new Set(ctx.agentTaskIds)].filter(id => id !== ctx.orchestratorTaskId);
   if (channel === "whisper") {
     if (!ctx.whisperTaskId) return { ok: false, reason: "Pick the agent to whisper to." };
-    if (!ctx.agentTaskIds.includes(ctx.whisperTaskId)) return { ok: false, reason: "That agent is no longer working." };
+    if (ctx.whisperTaskId === ctx.orchestratorTaskId) return { ok: false, reason: noMessagesWords };
+    if (!agents.includes(ctx.whisperTaskId)) return { ok: false, reason: "That agent is no longer working." };
     return { ok: true, to: [participant(ctx.whisperTaskId)] };
   }
-  const withPlanner = plannerOk(ctx) && ctx.orchestratorTaskId ? [ctx.orchestratorTaskId] : [];
-  const ids = [...new Set([...withPlanner, ...ctx.agentTaskIds])];
-  return ids.length ? { ok: true, to: ids.map(participant) } : { ok: false, reason: "Nobody is working on this run right now." };
+  return agents.length ? { ok: true, to: agents.map(participant) } : { ok: false, reason: "Nobody is working on this run right now." };
 }
 
 /** One recipient's result: the service's `delivery`, or the plain refusal when the send was refused or failed. */

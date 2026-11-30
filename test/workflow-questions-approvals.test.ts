@@ -269,6 +269,67 @@ test("an executor that asked keeps its step running while its task needs input",
   expect(w.row(run.id, "work").status).toBe("running");
 });
 
+test("a step result is refused while the step's own blocking question is open", async () => {
+  for (const blocks of ["step", "branch"] as const) {
+    const w = world();
+    const { run, first, q } = await asked(w, blocks);
+    await expect(w.agent(w.grantCtx(run.id), "step.result", { result: { ok: true } }))
+      .rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("blocking question") });
+    expect(w.row(run.id, "brainstorm").result).toBeUndefined();
+    // Ending the turn then holds the step; the answer resumes it and the result is accepted.
+    w.finish(first.taskId!);
+    await w.tick();
+    expect(w.row(run.id, "brainstorm").status).toBe("waiting");
+    await w.person("question.answer", { id: q.id, answer: "sqlite", expect_rev: q.rev });
+    const second = await w.turn(run.id);
+    await w.agent(w.grantCtx(run.id), "step.result", { result: { ok: true } });
+    w.finish(second.taskId!);
+    await w.tick();
+    expect(getRun(w.ctx, run.id)!.status).toBe("done");
+  }
+});
+
+test("a question that blocks nothing does not refuse the step result", async () => {
+  const w = world();
+  const { run } = await asked(w, "nothing");
+  await w.agent(w.grantCtx(run.id), "step.result", { result: { ok: true } });
+  expect(w.row(run.id, "brainstorm").result).toEqual({ ok: true });
+});
+
+test("an executor's open blocking question cannot be passed by a result: its task waits for input", async () => {
+  const w = world();
+  const def = w.install({
+    id: "t/ask-exec-result", version: 1, entry: "work",
+    steps: { work: { type: "agent", kind: "research", prompt: "W" }, done: { type: "end" } },
+    edges: [{ from: "work", to: "done" }],
+  });
+  const run = await w.start(def);
+  const taskId = w.row(run.id, "work").taskId!;
+  updateTask(w.ctx, taskId, t => { t.state = "running"; });
+  await askQuestion({ ...w.ctx, env: { ...w.ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: taskId } }, question);
+  recordStepResult(w.ctx, taskId, { ok: true });
+  updateTask(w.ctx, taskId, t => { t.state = "needs_input"; });
+  await w.tick();
+  expect(w.row(run.id, "work").status).toBe("running");
+  expect(getRun(w.ctx, run.id)!.status).not.toBe("done");
+});
+
+test("choosing a workflow is refused while the planner's blocking question on that step is open", async () => {
+  const w = world();
+  w.install(brainstorm);
+  const router = w.install({
+    id: "t/router-ask", version: 1, entry: "pick",
+    steps: { pick: { type: "choose_workflow", from: ["t/ask-orch"] }, done: { type: "end" } },
+    edges: [{ from: "pick", to: "done" }],
+  });
+  const run = await w.start(router);
+  await w.turn(run.id);
+  await askQuestion(w.grantCtx(run.id), { ...question, stepId: "pick" });
+  await expect(w.agent(w.grantCtx(run.id), "run.choose", { id: run.id, step: "pick", workflow: "t/ask-orch", reason: "r" }))
+    .rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("blocking question") });
+  expect(w.row(run.id, "pick").result).toBeUndefined();
+});
+
 const plain: WorkflowDef = {
   id: "t/plain", version: 1, entry: "work",
   steps: { work: { type: "agent", kind: "research", prompt: "W" }, done: { type: "end" } },

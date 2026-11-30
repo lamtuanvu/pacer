@@ -291,7 +291,7 @@ Agents ask through a pacer tool, available as CLI and MCP, built on the existing
 
 A question carries: text; answer type (`single`, `multi`, `text`, `yes_no`, `approve_revise`); options, each with an optional trade-off note; a recommended option; what it blocks (`step`, `branch`, `nothing`); and an optional artifact reference. When it blocks nothing, the agent keeps working.
 
-Storage: questions get their own table, `workflow_questions`, holding the asker, the current answerer, the escalation chain and the answer, so one thread stays one record. Only a question that blocks `step` or `branch` puts the asking task in `needs_input`. A question that blocks `nothing` leaves the task's state alone and shows in the attention queue as informational.
+Storage: questions get their own table, `workflow_questions`, holding the asker, the current answerer, the escalation chain and the answer, so one thread stays one record. Only a question that blocks `step` or `branch` puts the asking task in `needs_input`. While the planner has such a question open about a step instance, `step.result`, `run.choose`, `run.submit_graph` and `run.decide` for that instance are refused with `conflict`. A question that blocks `nothing` leaves the task's state alone and shows in the attention queue as informational.
 
 Routing: an executor's question goes first to its run's orchestrator. The orchestrator answers it, or escalates it to the person with its own suggested answer attached; the person's answer goes back to the asking agent unchanged. A new `escalate` operation keeps the original question linked so the thread stays one record.
 

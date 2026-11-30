@@ -736,8 +736,7 @@ test("a whisper picked by default is pinned too, and with no agent left the lane
 test("the message form starts on an enabled lane: everyone when the run has no planner task", async () => {
   const { dom, calls } = await live({ "msg.send": () => ({ delivery: "queued" }) }, () => ({ ...liveFixture.get, run: run({ orchestratorTaskId: undefined }) }));
   try {
-    expect(radio(dom.container, "planner")).toBeDefined();
-    expect(attr(radio(dom.container, "planner"), "disabled")).not.toBeNull();
+    expect(all(dom.container as Node).some(n => attr(n, "value") === "planner")).toBe(false);
     expect(text(sendButton(dom.container))).toBe("Send to everyone");
     await typeMessage(dom.container, "hello");
     expect(attr(sendButton(dom.container), "disabled")).toBeNull();
@@ -1036,7 +1035,7 @@ test("editing the text or changing the lane drops the old request ids", async ()
     await submitMessage(dom.container); await settle();
     expect(ids(3).filter(id => ids(0).slice(0, 3).includes(id))).toEqual([]);
     // another lane and back
-    await act(async () => { fire(radio(dom.container, "planner"), "change"); });
+    await act(async () => { fire(radio(dom.container, "whisper"), "change"); });
     await act(async () => { fire(radio(dom.container, "party"), "change"); });
     refuse = false;
     await submitMessage(dom.container); await settle();

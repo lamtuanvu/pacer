@@ -1,5 +1,6 @@
 import { useDialogs } from "../ds/useDialogs";
-import { afterVerdict } from "../data/announce";
+import { afterAction, afterVerdict } from "../data/announce";
+import { freshRunAction } from "../../../src/view-model/run-action";
 import { OutcomeError, outcomeProblem, shortActionLabel } from "../../../src/view-model/run-gate";
 import { DensityProvider } from "../ds/Density";
 import { ListRow, ListRowLink, Skeleton } from "../ds/Patterns";
@@ -29,7 +30,9 @@ import { appHref, type TrayIpc } from "./ipc";
 import { actionError, actionRoute, actionSupported, visibleFailure, executorUsage, executorValue, offExecutorLabel, primaryAction, shortTitle, trayModel } from "./model";
 import { windowWords, resetWords } from "../../../src/view-model/usage";
 
-export interface TrayProps { snapshot: ClientSnapshot | null; api: BrowserApi; ipc: TrayIpc; connected?: boolean; sessionEnded?: boolean; activity?: ActivityEntry[]; ops?: ReadonlySet<string> }
+export interface TrayProps { snapshot: ClientSnapshot | null; api: BrowserApi; ipc: TrayIpc; connected?: boolean; sessionEnded?: boolean; activity?: ActivityEntry[]; ops?: ReadonlySet<string>;
+  /** Fetches the snapshot until the row an action was taken on has left it. */
+  onRefresh?: (item: { id: string; since: number }) => void }
 /** One short verb per row, as on the board; the full label stays in the tooltip. */
 export function rowLabel(label: string): string {
   const short = shortActionLabel(label);
@@ -47,12 +50,16 @@ function TrayStatusGlyph({ status }: { status: Status }) {
   return icon ? <span className={`pc-status--${status.tone}`} aria-hidden="true"><Icon name={icon} /></span> : <StatusGlyph status={status} />;
 }
 
-export async function performAction(action: Action, api: BrowserApi, ipc: TrayIpc, ops: ReadonlySet<string> = new Set()) {
+/** How long a row stays done while its snapshot catches up. */
+const SETTLE_MS = 10_000;
+/** `item` is the attention item offering the action: a run action reads the run's revision again first. */
+export async function performAction(action: Action, api: BrowserApi, ipc: TrayIpc, ops: ReadonlySet<string> = new Set(), item?: string) {
   if (!actionSupported(action, ops)) throw new Error("This service does not support this action");
   if ((action.op === "task.answer" || action.op === "dispatch.answer") && typeof action.params.text !== "string") await ipc.open(`/needs-you?answer=${encodeURIComponent(String(action.params.id))}`);
   else if (action.op === "ui.open") await ipc.open(actionRoute(action));
   else {
-    const problem = outcomeProblem(action.op, await api.call(action.op, action.params));
+    const offered = item ? await freshRunAction(item, action, (op, params) => api.call(op, params)) : action;
+    const problem = outcomeProblem(action.op, await api.call(offered.op, offered.params));
     if (problem) throw new OutcomeError(problem);
   }
 }
@@ -74,7 +81,7 @@ export async function dismissTray(closeMenus: () => void, hide: () => Promise<un
   try { await hide(); }
   catch (error) { report(error instanceof Error ? error.message : "Could not hide tray"); }
 }
-export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = false, activity = [], ops = new Set() }: TrayProps) {
+export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = false, activity = [], ops = new Set(), onRefresh }: TrayProps) {
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -88,6 +95,8 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
   const [failure, setFailure] = useState<{ message: string; item?: string } | null>(null);
   const setError = (message: string) => setFailure(message ? { message } : null);
   const dialogs = useDialogs();
+  // Rows whose action the service accepted: done, and gone with the next snapshot.
+  const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false), [busyItem, setBusyItem] = useState<string>(), inFlight = useRef(false), mounted = useRef(true);
   useLayoutEffect(() => () => { mounted.current = false; }, []);
   const act = (work: () => Promise<unknown>, item?: string) => {
@@ -177,8 +186,17 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
   }, [stripData]);
   const navigate = (route: string) => (event: JSX.TargetedMouseEvent<HTMLAnchorElement>) => { event.preventDefault(); act(() => ipc.open(route)); };
   // An action that asks first runs only after the person confirms it; the dialog starts on Cancel.
-  const perform = (action: Action, item: string) => {
-    const run = () => act(async () => { await performAction(action, api, ipc, ops); afterVerdict(action); }, item);
+  const perform = (action: Action, row: { id: string; since: number }) => {
+    const item = row.id, key = `${row.id}:${row.since}`;
+    const run = () => act(async () => {
+      await performAction(action, api, ipc, ops, item);
+      if (!/^(step|run|question)\./.test(action.op)) { afterVerdict(action); return; }
+      // The service publishes a run's rows late: fetch them now, and hold this one meanwhile (ten seconds at most).
+      setSettled(rows => new Set(rows).add(key));
+      afterAction(action);
+      onRefresh?.(row);
+      setTimeout(() => { if (mounted.current) setSettled(rows => new Set([...rows].filter(done => done !== key))); }, SETTLE_MS);
+    }, item);
     if (!action.confirm) { run(); return; }
     if (inFlight.current) return;
     void dialogs.confirm(action.confirm, action.label, shortActionLabel(action.label) ?? action.label).then(yes => { if (yes && mounted.current) run(); });
@@ -248,7 +266,7 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
           return <ListRow className={`tray-attention tray-attention--${item.kind}`} key={item.id}
             leading={<span className={`tray-attention-glyph tray-attention-glyph--${item.gate ? status.tone : item.kind === "failed" ? "bad" : item.kind === "review" ? "info" : "warn"}`} title={status.label} aria-hidden="true">{item.gate ? status.glyph : item.kind === "failed" ? "✕" : item.kind === "review" ? "●" : "◐"}</span>}
             content={<>{item.taskId?<TextAction className="tray-task-title" href={appHref(`/tasks/${encodeURIComponent(item.taskId)}`)} onClick={navigate(`/tasks/${encodeURIComponent(item.taskId)}`)}>{taskTitle}</TextAction>:taskTitle}<span className="tray-reason tray-ellipsis" title={detail}>{[item.repo?.label ?? task?.repo?.label, status.label, detail?.toLowerCase() === status.label.toLowerCase() ? undefined : detail].filter(Boolean).join(" · ")}</span></>}
-            actions={action && <Button variant={item.id === model.recommendedId ? "primary" : "secondary"} size="sm" aria-busy={busy && busyItem === item.id} aria-disabled={busy || sessionEnded} disabled={sessionEnded} title={action.label} onClick={() => perform(action, item.id)}><span className="tray-action__label">{busy && busyItem === item.id ? "Working…" : rowLabel(action.label)}</span></Button>}
+            actions={action && <Button variant={item.id === model.recommendedId ? "primary" : "secondary"} size="sm" aria-busy={busy && busyItem === item.id} aria-disabled={busy || sessionEnded || settled.has(`${item.id}:${item.since}`)} disabled={sessionEnded || settled.has(`${item.id}:${item.since}`)} title={action.label} onClick={() => perform(action, item)}><span className="tray-action__label">{busy && busyItem === item.id ? "Working…" : settled.has(`${item.id}:${item.since}`) ? "Done" : rowLabel(action.label)}</span></Button>}
           />;
         })}
       </section> : <section className="tray-clear" aria-label="Needs you"><span className="tray-check"><Icon name="check-circle" /></span><span><strong>Nothing needs you</strong>{model.lastReview !== null && <span className="tray-reason">Last review cleared {timeOnly(model.lastReview)}</span>}</span></section>}

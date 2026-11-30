@@ -17,7 +17,8 @@ export const SCREEN_KEYS: Record<string, ScreenId> = { "1": "home", "2": "review
 export type Effect =
   | { type: "history-more" }
   /** `fallback`: managed dispatch.* steps run when the service refuses the action for managed work (view-model/managed-root). */
-  | { type: "action"; action: Action; fallback?: ManagedStep[] }
+  /** `offer` is the attention item that offered the action. */
+  | { type: "action"; action: Action; fallback?: ManagedStep[]; offer?: string }
   | { type: "navigate"; screen: ScreenId; id?: string; section?: string }
   | { type: "attach"; id: string; target: "here" | "terminal" | "tmux" }
   | { type: "prompt"; prompt: PromptSpec }

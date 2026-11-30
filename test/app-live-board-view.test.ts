@@ -55,21 +55,19 @@ test("keyboard map: arrows pan toward what they name, Shift pans further, + - zo
 
 const ctx = { orchestratorTaskId: "t_orch", agentTaskIds: ["t_a", "t_b"], whisperTaskId: "t_b" };
 
-test("message channels: party is working agents only; a workflow planner never receives free-form messages", () => {
+test("message channels: party is working agents only; the run's planner is never a recipient", () => {
   expect(messageTargets("party", ctx)).toEqual({ ok: true, to: ["task:t_a", "task:t_b"] });
   expect(messageTargets("whisper", ctx)).toEqual({ ok: true, to: ["task:t_b"] });
-  expect(messageTargets("planner", ctx)).toMatchObject({ ok: false, reason: expect.stringContaining("no free-form messages") });
-  expect(messageTargets("planner", { ...ctx, plannerAcceptsMessages: true })).toEqual({ ok: true, to: ["task:t_orch"] });
-  expect(messageTargets("party", { ...ctx, plannerAcceptsMessages: true })).toEqual({ ok: true, to: ["task:t_orch", "task:t_a", "task:t_b"] });
+  expect(messageTargets("whisper", { ...ctx, agentTaskIds: ["t_orch"], whisperTaskId: "t_orch" }))
+    .toMatchObject({ ok: false, reason: expect.stringContaining("takes no messages") });
 });
 
 test("message channels refuse an impossible target instead of sending somewhere else", () => {
-  expect(messageTargets("planner", { agentTaskIds: ["t_a"] })).toMatchObject({ ok: false });
   expect(messageTargets("whisper", { ...ctx, whisperTaskId: undefined })).toMatchObject({ ok: false, reason: "Pick the agent to whisper to." });
   expect(messageTargets("whisper", { ...ctx, whisperTaskId: "t_gone" })).toMatchObject({ ok: false, reason: "That agent is no longer working." });
   expect(messageTargets("party", { agentTaskIds: [] })).toMatchObject({ ok: false });
-  // agents only; a workflow planner id that is also an agent still appears once as an agent
-  expect(messageTargets("party", { orchestratorTaskId: "t_x", agentTaskIds: ["t_x", "t_y"] })).toEqual({ ok: true, to: ["task:t_x", "task:t_y"] });
+  // A planner performing a step is on the board, yet nothing is sent to it.
+  expect(messageTargets("party", { orchestratorTaskId: "t_x", agentTaskIds: ["t_x", "t_y"] })).toEqual({ ok: true, to: ["task:t_y"] });
 });
 
 test("sendToTargets sends to each in order, keeps each result's delivery and turns a failure into the shared refusal words without stopping", async () => {

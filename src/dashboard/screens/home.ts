@@ -31,7 +31,7 @@ export function homeScreen(ctx: ScreenCtx): ScreenView {
     const task = s.tasks.find(t => t.id === a.taskId);
     // As the app: the task's complete title, else the attention item's own. Titles get the larger share of the row.
     const title = task?.fullTitle?.trim() || (a as { fullTitle?: string }).fullTitle?.trim() || a.title;
-    const acts = defined(a.actions.map(action => serviceAct(ctx, action, title)));
+    const acts = defined(a.actions.map(action => serviceAct(ctx, action, title, a.id)));
     const dismiss = !canDismiss(s.attention, a) ? undefined : opAct(ctx, "Dismiss", "attention.dismiss", { id: a.id });
     const review: Act | undefined = a.kind === "review" && a.taskId ? { label: "Review changes", effect: { type: "navigate", screen: "review", id: a.taskId } } : undefined;
     // A run question opens its form: Enter must not pick an answer for the person.

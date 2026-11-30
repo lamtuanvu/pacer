@@ -3,6 +3,7 @@
  * future TUI share one reading. Nothing here invents structure: strips, reviewer lanes, waves and
  * evidence all come from step rows, the stored definition, graph versions and artifact metadata.
  */
+import { neverDelivered } from "./words";
 import type { RunDecision, RunDetail, RunQuestion, RunStepRow } from "../dashboard/screens/types";
 import { buildRunTree, stepAwaitsReview, stepTypeOf, type TreeLine } from "./run-tree";
 import { stepMarkerFor, type StepMarker } from "./runs";
@@ -157,8 +158,8 @@ export function conversationRail(input: Pick<BoardInput, "decisions" | "question
   }
   for (const m of input.messages ?? []) {
     const toPlanner = !!orchestratorTaskId && m.to === `task:${orchestratorTaskId}`;
-    // Held or still-pending free-form messages to a planner never arrive (R3).
-    const undelivered = toPlanner && (m.status === "pending" || m.status === "held" || m.status === undefined);
+    // Held or still-pending messages to a planner never arrive.
+    const undelivered = toPlanner && neverDelivered(m);
     entries.push({ kind: "message", id: m.id, at: m.at, from: m.from, to: m.to, body: m.body, mine: toPlanner, ...(undelivered ? { undelivered: true } : {}) });
   }
   return entries.map((e, i) => ({ e, i })).sort((a, b) => (a.e.at - b.e.at) || (a.i - b.i)).map(x => x.e);
