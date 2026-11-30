@@ -3,7 +3,7 @@ import { CONNECTING_ERROR_CODE } from '../data/api';
 import type { ConnectionStatus } from './types';
 
 /** Tauri invoke error while the shell has no session yet or is mid-reconnect. */
-function connectingInvokeError(error: unknown): boolean {
+export function connectingInvokeError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? '');
   try {
     const parsed = JSON.parse(message) as { code?: unknown };
@@ -18,6 +18,10 @@ function connectingReply(): Response {
     status: 503,
     headers: { 'content-type': 'application/json' },
   });
+}
+/** Plain Error for stream/EventSource paths that cannot return an HTTP connecting reply. */
+function connectingStreamError(): Error {
+  return Object.assign(new Error('Service is connecting'), { code: CONNECTING_ERROR_CODE });
 }
 
 export interface IpcChannel { onmessage: (message: IpcMessage) => void }
@@ -121,7 +125,12 @@ export function createIpcTransport(core: IpcCore | undefined) {
           if (message.size) void call('stream_ack',{streamId,size:message.size}).catch(()=>{});
         };
         signal?.addEventListener('abort', () => { stop(); controller.error(new DOMException('Aborted','AbortError')); }, {once:true});
-        pending = call(command,{...args,channel:pipe,streamId}).catch(error => { if (!finished) { finished = true; controller.error(error); } });
+        pending = call(command,{...args,channel:pipe,streamId}).catch(error => {
+          if (!finished) {
+            finished = true;
+            controller.error(connectingInvokeError(error) ? connectingStreamError() : error);
+          }
+        });
       }, cancel: stop,
     }, {highWaterMark:1024*1024,size:chunk=>chunk?.byteLength ?? 0});
     return new Response(body,{headers:{'content-type':'text/event-stream'}});
