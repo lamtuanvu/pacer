@@ -346,8 +346,6 @@ async fn forward_input<
             if !(op.name == "config.set"
                 && crate::native::config_set_stays_forwarded(&ctx.at_now(), &params))
                 && !crate::native::status_residue_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !(op.name == "repo.remove"
-                    && crate::native::repo_remove_stays_forwarded(&ctx.at_now(), &params))
                 && !crate::native::project_messaging_stays_forwarded(
                     &ctx.at_now(),
                     op.name,

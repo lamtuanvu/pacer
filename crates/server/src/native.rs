@@ -121,18 +121,16 @@ use pacer_config_ops::{project_strategy_ops, repo_registry_ops, strategy_preview
 pub use pacer_discovery_ops::network::set_probe_outputs_for_tests;
 pub use planning_ops::planning_stays_forwarded;
 pub(crate) use project_messaging_ops::project_messaging_stays_forwarded;
-pub(crate) use repo_ops::repo_remove_stays_forwarded;
 
 /// `terminal.*` inputs whose registry files only TypeScript reads faithfully.
 pub fn terminal_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     terminal_ops::stays_forwarded(ctx, op, params)
 }
 
-/// `repo.list`, `repo.add`, `issue.*` and `project.strategy.*` inputs that only the TypeScript repository reader handles.
+/// `project.strategy.*` inputs that only the TypeScript reader handles. The `repo.*` and
+/// `issue.*` registry shapes are all answered natively since B8-4.
 pub fn repo_registry_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    repo_registry_ops::repo_list_stays_forwarded(ctx, op)
-        || pacer_issues::issue_stays_forwarded(ctx, op)
-        || project_strategy_ops::project_strategy_stays_forwarded(ctx, op, params)
+    project_strategy_ops::project_strategy_stays_forwarded(ctx, op, params)
 }
 
 /// `job.*`, `strategy.preview` and `executor.setup.models` inputs that only TypeScript reproduces.

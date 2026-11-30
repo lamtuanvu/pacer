@@ -121,6 +121,16 @@ const CASES: Case[] = [
   { seed: { aliases: ALIASES, setup: state => execFileSync("mkfifo", [join(state, "repos.json")]) }, params: key("github.com/acme/app"), native: false, feed: "repos.json" },
 ];
 
+let driverBinary: string;
+function driver() {
+  if (!driverBinary) {
+    execFileSync("cargo", ["build", "-q", "-p", "pacer-server", "--example", "config_ops_diff", "--locked"]);
+    const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1", "--locked"]).toString());
+    driverBinary = join(metadata.target_directory, "debug/examples/config_ops_diff");
+  }
+  return driverBinary;
+}
+
 type Reply = { reply: string; files: (string | null)[] };
 
 /** Stdio in lockstep: one request, its reply, then the next case's seed. */
@@ -278,6 +288,41 @@ test.skipIf(!front)("the pump publishes the same repo removal event after native
   expect({ ...native, markers: [] }).toEqual({ ...forwarded, markers: [] });
   expect(JSON.parse(native.events[2]!)).toEqual({ type: "entity", data: { kind: "repo", id: "github.com/acme/app", removed: true } });
 }, 120000);
+
+/** Native-only golden cases: registries that used to forward are removed by Rust (B8-4). */
+test("native repo.remove golden outcomes for registries that used to forward", () => {
+  const run = (seed: (state: string) => void, target = "one") => {
+    const dir = home();
+    seed(join(dir, ".pacer", "state"));
+    const input = JSON.stringify({op: "repo.remove", params: key(target), home: join(dir, ".pacer"), now: 1_700_000_000}) + "\n";
+    const out = JSON.parse(execFileSync(driver(), [], {input}).toString());
+    return {dir, out};
+  };
+  const file = (dir: string, name: string) => readFileSync(join(dir, ".pacer", "state", name), "utf8");
+
+  // A null entry is skipped and kept; a string alias file becomes an object.
+  let result = run(state => {
+    put(join(state, "repos.json"), '{"a":{"key":"one"},"/b":null}');
+    put(join(state, "repo-paths.json"), '"a"');
+  });
+  expect(result.out).toEqual({result: {removed: true}});
+  expect(file(result.dir, "repos.json")).toBe('{"/b":null}');
+  expect(file(result.dir, "repo-paths.json")).toBe("{}");
+
+  // Lone surrogates keep their UTF-16 units on rewrite.
+  result = run(state => put(join(state, "repos.json"), '{"/a\\ud800":{"key":"one","path":"/a","lastUsed":1}}'), "absent");
+  expect(file(result.dir, "repos.json")).toBe('{"/a\\ud800":{"key":"one","path":"/a","lastUsed":1}}');
+
+  // Nesting past 128 reads as {} and is rewritten as an object.
+  result = run(state => put(join(state, "repos.json"), `{"/a":{"key":"one","d":${"[".repeat(129)}${"]".repeat(129)}}}`), "absent");
+  expect(file(result.dir, "repos.json")).toBe("{}");
+
+  // A directory at either registry path is an internal write error.
+  for (const name of FILES) {
+    result = run(state => mkdirSync(join(state, name)), "zzz");
+    expect(result.out.error).toEqual({code: "internal", message: "repository registry is not a file"});
+  }
+}, 120_000);
 
 test.skipIf(!front)("native repo.remove and forwarded repo.add serialize on the shared repos lock", async () => {
   for (let round = 0; round < 6; round++) {

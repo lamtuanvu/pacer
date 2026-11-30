@@ -8,11 +8,6 @@ use serde_json::Value;
 
 use crate::host_read_ops::{invalid, object, type_name};
 
-/// Valid requests whose registry files only the TypeScript reader handles.
-pub fn repo_remove_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    parse_key(params).is_ok_and(|key| pacer_repos::remove_needs_core(&ctx.pacer_home, key))
-}
-
 /// `z.object({key: z.string().min(1)})` over `params ?? {}`; unknown keys are stripped.
 fn parse_key(params: &Value) -> Result<&str, CoreError> {
     let value = match params {

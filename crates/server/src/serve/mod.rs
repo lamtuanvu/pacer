@@ -189,8 +189,6 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         // Changed-planner installs and Orca backend readiness remain on the TypeScript path.
         if (op.name == "config.set" && crate::native::config_set_stays_forwarded(&ctx, &params))
             || crate::native::status_residue_stays_forwarded(&ctx, op.name, &params)
-            || (op.name == "repo.remove"
-                && crate::native::repo_remove_stays_forwarded(&ctx, &params))
             || crate::native::project_messaging_stays_forwarded(&ctx, op.name, &params)
             || crate::native::msg_stays_forwarded(op.name, &ctx)
             || crate::native::workflow_hold_stays_forwarded(&ctx, op.name, &params)
