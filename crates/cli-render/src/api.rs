@@ -30,3 +30,49 @@ pub fn pretty(value: &Value) -> String {
 pub fn compact(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| value.to_string())
 }
+
+/// JS `JSON.stringify(value, null, indent)` for the CLI's indent-1/2 output.
+pub fn pretty_indent(value: &Value, indent: usize) -> String {
+    fn write(value: &Value, depth: usize, indent: usize, out: &mut String) {
+        match value {
+            Value::Array(items) => {
+                if items.is_empty() {
+                    out.push_str("[]");
+                    return;
+                }
+                out.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 { out.push(','); }
+                    out.push('\n');
+                    out.push_str(&" ".repeat((depth + 1) * indent));
+                    write(item, depth + 1, indent, out);
+                }
+                out.push('\n');
+                out.push_str(&" ".repeat(depth * indent));
+                out.push(']');
+            }
+            Value::Object(map) => {
+                if map.is_empty() {
+                    out.push_str("{}");
+                    return;
+                }
+                out.push('{');
+                for (index, (key, item)) in map.iter().enumerate() {
+                    if index > 0 { out.push(','); }
+                    out.push('\n');
+                    out.push_str(&" ".repeat((depth + 1) * indent));
+                    out.push_str(&compact(&Value::String(key.clone())));
+                    out.push_str(": ");
+                    write(item, depth + 1, indent, out);
+                }
+                out.push('\n');
+                out.push_str(&" ".repeat(depth * indent));
+                out.push('}');
+            }
+            other => out.push_str(&compact(other)),
+        }
+    }
+    let mut out = String::new();
+    write(value, 0, indent, &mut out);
+    out
+}

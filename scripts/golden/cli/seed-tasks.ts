@@ -31,7 +31,7 @@ try {
   const ids = {} as Record<Role, string>;
   const make = (role: Role) => {
     const task = createTask(ctx, {
-      brief: { goal: `${role} goal`, repo: "/repo", scope: "cli" },
+      brief: { goal: `${role} goal`, repo: ".", scope: "cli" },
       kind: "feature",
       requestedExecutor: "codex",
       timeoutS: 1800,
@@ -50,6 +50,7 @@ try {
     t.executor = "codex";
     t.pendingAttempt = { routing: { chosen: "codex", reason: "seeded", skipped: [], kind: null, kindSource: "brief", rule: "seed", why: "seed" }, usageAtStart: { account: "codex", usedPct: 12, window: "5h", at: NOW }, tier: "standard" } as never;
     t.attemptStartedAt = NOW - 60;
+    t.live = { backend: "local", worker: "worker", terminal: "terminal", executor: "codex", agent: "codex", since: NOW - 60 };
   });
 
   const done = make("done");

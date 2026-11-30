@@ -106,7 +106,7 @@
       "name": "review-two-verdicts",
       "argv": [
         "review",
-        "t-20270115-150000-88b9",
+        "t-20270115-150000-4e9a",
         "--accept",
         "--reject"
       ],
@@ -123,7 +123,7 @@
       "name": "review-retry-on-requires-executor",
       "argv": [
         "review",
-        "t-20270115-150000-88b9",
+        "t-20270115-150000-4e9a",
         "--retry-on"
       ],
       "home": "tasks",
@@ -139,12 +139,12 @@
       "name": "review-executor-send-back",
       "argv": [
         "review",
-        "t-20270115-150000-88b9",
+        "t-20270115-150000-4e9a",
         "--send-back"
       ],
       "env": {
         "PACER_ROLE": "executor",
-        "PACER_TASK_ID": "t-20270115-150000-88b9"
+        "PACER_TASK_ID": "t-20270115-150000-4e9a"
       },
       "home": "tasks",
       "service": "none",
@@ -251,7 +251,7 @@
       "name": "watch-timeout-zero",
       "argv": [
         "watch",
-        "t-20270115-150000-88b9",
+        "t-20270115-150000-4e9a",
         "--timeout",
         "0"
       ],
@@ -262,6 +262,1046 @@
         "code": 2,
         "stdout": "",
         "stderr": "usage: pacer watch <task-id> [--timeout <seconds>] [--json]   stream output until settled (default 600, max 3000); timeout must be 1–3000 seconds\n"
+      }
+    },
+    {
+      "name": "tasks-one",
+      "argv": [
+        "tasks",
+        "t-20270115-150000-4e9a"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.get",
+          "params": {
+            "id": "t-20270115-150000-4e9a"
+          },
+          "result": {
+            "rev": 2,
+            "id": "t-20270115-150000-4e9a",
+            "createdAt": 1800000000,
+            "brief": {
+              "goal": "done goal",
+              "repo": ".",
+              "scope": "cli"
+            },
+            "kind": "feature",
+            "requestedExecutor": "codex",
+            "timeoutS": 1800,
+            "title": "done title",
+            "state": "done",
+            "attempts": [],
+            "executor": "codex",
+            "settledAt": 1800000000,
+            "result": {
+              "executor": "codex",
+              "model": "gpt-5",
+              "exitCode": 0,
+              "files": "src/a.ts\nsrc/b.ts",
+              "report": "done report",
+              "acceptance": {
+                "cmd": "bun test",
+                "passed": true,
+                "exitCode": 0,
+                "shell": "bun"
+              }
+            }
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "<done>  done  executor: codex · gpt-5\ngoal: done goal\nrepo: .\nfiles:\nsrc/a.ts\nsrc/b.ts\nacceptance: bun test -> pass (exit 0, bun)\nreport:\ndone report\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "tasks-one-json",
+      "argv": [
+        "tasks",
+        "t-20270115-150000-4e9a",
+        "--json"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.get",
+          "params": {
+            "id": "t-20270115-150000-4e9a"
+          },
+          "result": {
+            "rev": 2,
+            "id": "t-20270115-150000-4e9a",
+            "createdAt": 1800000000,
+            "brief": {
+              "goal": "done goal",
+              "repo": ".",
+              "scope": "cli"
+            },
+            "kind": "feature",
+            "requestedExecutor": "codex",
+            "timeoutS": 1800,
+            "title": "done title",
+            "state": "done",
+            "attempts": [],
+            "executor": "codex",
+            "settledAt": 1800000000,
+            "result": {
+              "executor": "codex",
+              "model": "gpt-5",
+              "exitCode": 0,
+              "files": "src/a.ts\nsrc/b.ts",
+              "report": "done report",
+              "acceptance": {
+                "cmd": "bun test",
+                "passed": true,
+                "exitCode": 0,
+                "shell": "bun"
+              }
+            }
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n \"task_id\": \"<done>\",\n \"title\": \"done title\",\n \"goal\": \"done goal\",\n \"state\": \"done\",\n \"kind\": \"feature\",\n \"requested_executor\": \"codex\",\n \"placement\": null,\n \"queue\": null,\n \"attempts\": [],\n \"result\": {\n  \"executor\": \"codex\",\n  \"model\": \"gpt-5\",\n  \"exitCode\": 0,\n  \"files\": \"src/a.ts\\nsrc/b.ts\",\n  \"report\": \"done report\",\n  \"acceptance\": {\n   \"cmd\": \"bun test\",\n   \"passed\": true,\n   \"exitCode\": 0,\n   \"shell\": \"bun\"\n  }\n },\n \"review\": null,\n \"resolved\": null\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "tasks-list",
+      "argv": [
+        "tasks"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.list",
+          "params": {
+            "all": false
+          },
+          "result": [
+            {
+              "rev": 2,
+              "id": "t-20270115-150000-ebac",
+              "createdAt": 1800000000,
+              "brief": {
+                "goal": "running goal",
+                "repo": ".",
+                "scope": "cli"
+              },
+              "kind": "feature",
+              "requestedExecutor": "codex",
+              "timeoutS": 1800,
+              "title": "running title",
+              "state": "failed",
+              "attempts": [],
+              "executor": "codex",
+              "pendingAttempt": {
+                "routing": {
+                  "chosen": "codex",
+                  "reason": "seeded",
+                  "skipped": [],
+                  "kind": null,
+                  "kindSource": "brief",
+                  "rule": "seed",
+                  "why": "seed"
+                },
+                "usageAtStart": {
+                  "account": "codex",
+                  "usedPct": 12,
+                  "window": "5h",
+                  "at": 1800000000
+                },
+                "tier": "standard"
+              },
+              "attemptStartedAt": 1799999940,
+              "live": {
+                "backend": "local",
+                "worker": "worker",
+                "terminal": "terminal",
+                "executor": "codex",
+                "agent": "codex",
+                "since": 1799999940
+              }
+            },
+            {
+              "rev": 2,
+              "id": "t-20270115-150000-a919",
+              "createdAt": 1800000000,
+              "brief": {
+                "goal": "reviewed goal",
+                "repo": ".",
+                "scope": "cli"
+              },
+              "kind": "feature",
+              "requestedExecutor": "codex",
+              "timeoutS": 1800,
+              "title": "reviewed title",
+              "state": "done",
+              "attempts": [],
+              "executor": "codex",
+              "settledAt": 1800000000,
+              "review": {
+                "accepted": true,
+                "kind": "feature",
+                "note": "ok",
+                "at": 1799999830
+              },
+              "resolved": "reviewed",
+              "result": {
+                "executor": "codex",
+                "model": "gpt-5",
+                "exitCode": 0,
+                "files": "",
+                "report": "reviewed report",
+                "acceptance": {
+                  "cmd": "true",
+                  "passed": true
+                }
+              }
+            },
+            {
+              "rev": 2,
+              "id": "t-20270115-150000-a436",
+              "createdAt": 1800000000,
+              "brief": {
+                "goal": "failed goal",
+                "repo": ".",
+                "scope": "cli"
+              },
+              "kind": "feature",
+              "requestedExecutor": "codex",
+              "timeoutS": 1800,
+              "title": "failed title",
+              "state": "failed",
+              "attempts": [],
+              "executor": "codex",
+              "settledAt": 1800000000,
+              "result": {
+                "executor": "codex",
+                "model": "gpt-5",
+                "exitCode": 1,
+                "files": "",
+                "report": "failed report"
+              }
+            },
+            {
+              "rev": 2,
+              "id": "t-20270115-150000-4e9a",
+              "createdAt": 1800000000,
+              "brief": {
+                "goal": "done goal",
+                "repo": ".",
+                "scope": "cli"
+              },
+              "kind": "feature",
+              "requestedExecutor": "codex",
+              "timeoutS": 1800,
+              "title": "done title",
+              "state": "done",
+              "attempts": [],
+              "executor": "codex",
+              "settledAt": 1800000000,
+              "result": {
+                "executor": "codex",
+                "model": "gpt-5",
+                "exitCode": 0,
+                "files": "src/a.ts\nsrc/b.ts",
+                "report": "done report",
+                "acceptance": {
+                  "cmd": "bun test",
+                  "passed": true,
+                  "exitCode": 0,
+                  "shell": "bun"
+                }
+              }
+            },
+            {
+              "rev": 1,
+              "id": "t-20270115-150000-3cda",
+              "createdAt": 1800000000,
+              "brief": {
+                "goal": "queued goal",
+                "repo": ".",
+                "scope": "cli"
+              },
+              "kind": "feature",
+              "requestedExecutor": "codex",
+              "timeoutS": 1800,
+              "title": "queued title",
+              "state": "queued",
+              "attempts": []
+            },
+            {
+              "rev": 2,
+              "id": "t-20270115-150000-0287",
+              "createdAt": 1800000000,
+              "brief": {
+                "goal": "needs_input goal",
+                "repo": ".",
+                "scope": "cli"
+              },
+              "kind": "feature",
+              "requestedExecutor": "codex",
+              "timeoutS": 1800,
+              "title": "needs_input title",
+              "state": "needs_input",
+              "attempts": [],
+              "executor": "codex",
+              "question": {
+                "text": "Which path?",
+                "at": 1799999700
+              },
+              "settledAt": 1800000000
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "<running>  failed    codex         codex  running goal\n<reviewed>  done      codex         gpt-5  reviewed goal\n<failed>  failed    codex         gpt-5  failed goal\n<done>  done      codex         gpt-5  done goal\n<queued>  queued    -             queued goal\n<needs_input>  needs_input  -             needs_input goal\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "wait-done",
+      "argv": [
+        "wait",
+        "t-20270115-150000-4e9a"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.wait",
+          "params": {
+            "id": "t-20270115-150000-4e9a",
+            "timeout_s": 600
+          },
+          "result": {
+            "rev": 2,
+            "id": "t-20270115-150000-4e9a",
+            "createdAt": 1800000000,
+            "brief": {
+              "goal": "done goal",
+              "repo": ".",
+              "scope": "cli"
+            },
+            "kind": "feature",
+            "requestedExecutor": "codex",
+            "timeoutS": 1800,
+            "title": "done title",
+            "state": "done",
+            "attempts": [],
+            "executor": "codex",
+            "settledAt": 1800000000,
+            "result": {
+              "executor": "codex",
+              "model": "gpt-5",
+              "exitCode": 0,
+              "files": "src/a.ts\nsrc/b.ts",
+              "report": "done report",
+              "acceptance": {
+                "cmd": "bun test",
+                "passed": true,
+                "exitCode": 0,
+                "shell": "bun"
+              }
+            }
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "<done>  done  executor: codex · gpt-5\ngoal: done goal\nrepo: .\nfiles:\nsrc/a.ts\nsrc/b.ts\nacceptance: bun test -> pass (exit 0, bun)\nreport:\ndone report\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "tasks-prune-dry-run",
+      "argv": [
+        "tasks",
+        "prune",
+        "--dry-run"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.prune",
+          "params": {
+            "dry_run": true
+          },
+          "result": {
+            "tasks": [],
+            "dryRun": true,
+            "bytesSaved": 0,
+            "workingSetBytes": 0
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "would archive 0 tasks; 0 bytes saved; 0 bytes removed from working set\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "tasks-restore",
+      "argv": [
+        "tasks",
+        "restore",
+        "t-20270115-150000-097f"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.restore",
+          "params": {
+            "id": "t-20270115-150000-097f"
+          },
+          "result": {
+            "task_id": "t-20270115-150000-097f",
+            "state": "done"
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "restored <archived>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "review-accept",
+      "argv": [
+        "review",
+        "t-20270115-150000-4e9a",
+        "--accept"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.review",
+          "params": {
+            "id": "t-20270115-150000-4e9a",
+            "verdict": "accept"
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "<done> reviewed\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "send",
+      "argv": [
+        "send",
+        "t-20270115-150000-ebac",
+        "hi"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.send",
+          "params": {
+            "id": "t-20270115-150000-ebac",
+            "text": "hi",
+            "force": false
+          },
+          "error": {
+            "code": "unavailable",
+            "message": "the local backend cannot deliver live input"
+          },
+          "status": 503
+        }
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: the local backend cannot deliver live input\n"
+      }
+    },
+    {
+      "name": "clean-dry-run",
+      "argv": [
+        "clean",
+        "--dry-run"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "task.clean",
+          "params": {
+            "dry_run": true,
+            "force": false
+          },
+          "result": {
+            "removed": [],
+            "kept": []
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "nothing to clean\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "report-limit",
+      "argv": [
+        "report-limit",
+        "claude-code",
+        "--until",
+        "1800000000"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "limits.report",
+          "params": {
+            "provider": "claude-code",
+            "until": 1800000000
+          },
+          "result": {
+            "provider": "claude-code",
+            "account": "claude-code",
+            "exhaustedUntil": 1800000000
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "claude-code exhausted until 1800000000\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "use",
+      "argv": [
+        "use",
+        "default"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "/.*/ts-home/strategy\\.yaml",
+          "/HOME/strategy.yaml"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "strategy.use",
+          "params": {
+            "name": "default"
+          },
+          "result": {
+            "name": "default",
+            "path": "/HOME/strategy.yaml"
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "active strategy: default (/HOME/strategy.yaml)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dismiss-mixed",
+      "argv": [
+        "dismiss",
+        "t-20270115-150000-4e9a",
+        "t-unknown"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.dismiss",
+          "params": {
+            "ids": [
+              "t-20270115-150000-4e9a",
+              "t-unknown"
+            ]
+          },
+          "result": {
+            "dismissed": [
+              {
+                "id": "t-20270115-150000-4e9a"
+              }
+            ],
+            "unknown": [
+              "t-unknown"
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "<done> dismissed\n",
+        "stderr": "pacer: unknown task t-unknown\n"
+      }
+    },
+    {
+      "name": "task-request-review",
+      "argv": [
+        "task",
+        "request-review",
+        "t-20270115-150000-4e9a",
+        "--note",
+        "n"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.request_review",
+          "params": {
+            "id": "t-20270115-150000-4e9a",
+            "note": "n"
+          },
+          "result": {
+            "task": {
+              "id": "t-20270115-150000-4e9a"
+            }
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "<done> review requested\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "retry",
+      "argv": [
+        "retry",
+        "t-20270115-150000-a436"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.retry",
+          "params": {
+            "id": "t-20270115-150000-a436"
+          },
+          "error": {
+            "code": "invalid_input",
+            "message": "repo must be an absolute path or a registered repo key"
+          },
+          "status": 400
+        }
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: repo must be an absolute path or a registered repo key\n"
+      }
+    },
+    {
+      "name": "stop",
+      "argv": [
+        "stop",
+        "t-20270115-150000-ebac"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "t-20270115-150000-3cda",
+          "<queued>"
+        ],
+        [
+          "t-20270115-150000-ebac",
+          "<running>"
+        ],
+        [
+          "t-20270115-150000-4e9a",
+          "<done>"
+        ],
+        [
+          "t-20270115-150000-a919",
+          "<reviewed>"
+        ],
+        [
+          "t-20270115-150000-a436",
+          "<failed>"
+        ],
+        [
+          "t-20270115-150000-0287",
+          "<needs_input>"
+        ],
+        [
+          "t-20270115-150000-097f",
+          "<archived>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "task.stop",
+          "params": {
+            "id": "t-20270115-150000-ebac"
+          },
+          "result": {
+            "id": "t-20270115-150000-ebac",
+            "state": "stopped"
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "<running> stopped\n",
+        "stderr": ""
       }
     }
   ]
