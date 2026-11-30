@@ -1679,12 +1679,15 @@ dependencies = [
  "pacer-config-ops",
  "pacer-foundation",
  "pacer-lifecycle",
+ "pacer-plugin-ops",
  "pacer-repos",
  "pacer-store",
+ "regex",
  "ryu-js",
  "serde_json",
  "tempfile",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

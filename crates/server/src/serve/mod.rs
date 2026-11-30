@@ -528,6 +528,25 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         } else {
             None
         };
+        // B8-2: host.check and host.repo.setup run natively in this door. The
+        // whole-operation host effects bridge stays for host.clean and
+        // host.terminal, and work-grant callers still forward unchanged.
+        if crate::native::needs_native(op.name)
+            && !crate::native::host_stays_forwarded(&ctx, op.name, &params)
+        {
+            let result = match crate::native::plugins::http_link(&state.core).await {
+                Some(link) => {
+                    let plugins: Box<dyn pacer_plugin_ops::extension::ExtensionCalls> =
+                        Box::new(crate::native::extension_calls::DoorCalls::new(link));
+                    crate::native::call_host_native(&ctx, op.name, params, plugins, false).await
+                }
+                None => Err(CoreError::new(Code::Unavailable, "pacer core is restarting")),
+            };
+            return match result {
+                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
+                Err(error) => native_error(error),
+            };
+        }
         let result = if op.name.starts_with("plugin.") {
             if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
                 eprintln!("native {}", op.name);

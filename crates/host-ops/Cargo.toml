@@ -14,11 +14,14 @@ pacer-lifecycle = { path = "../lifecycle" }
 pacer-store = { path = "../store" }
 pacer-repos = { path = "../repos" }
 pacer-config-ops = { path = "../config-ops" }
+pacer-plugin-ops = { path = "../plugin-ops" }
 ryu-js = "1"
+regex = "1"
+uuid = { version = "1", features = ["v4"] }
+tokio.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
-tokio.workspace = true
 
 [lints]
 workspace = true

@@ -5,6 +5,11 @@ import { toApiError } from "../api/errors";
 import { CoreError } from "../core/errors";
 import { publishConfigChange } from "../core/events";
 import { pluginRegistry } from "../plugins";
+import { loadStrategy } from "../config/strategy";
+import { hostFingerprint } from "../plugins/host-drift";
+import { issueConfiguredHostClone } from "../plugins/host-clone-issuer";
+import { issueConfiguredHostIdentity } from "../plugins/host-identity-issuer";
+import { probeCodexUsage } from "../remote/usage";
 import { appendPluginLog } from "../plugins/host";
 import { POLICY_EVENT_TYPES } from "../plugins/policy-protocol";
 import type { Ctx } from "../types";
@@ -64,7 +69,54 @@ const callResources = z.object({
  * call here (G2). A method outside the table is refused as an unknown private
  * request; none are registered in this slice.
  */
-const EXTENSION_CALLS: Record<string, (ctx: Ctx, id: string, params: unknown) => Promise<unknown>> = {};
+const fields = (params: unknown): Record<string, unknown> =>
+  params && typeof params === "object" ? params as Record<string, unknown> : {};
+const text = (value: unknown): string => typeof value === "string" ? value : "";
+
+/**
+ * B8-2: the host.check / host.repo.setup legs. Rust composes the reply and the
+ * job; only the registered host-runner and remote-caller methods run here,
+ * where their one-use grants are issued (SEC-6, ARCH-7).
+ */
+const EXTENSION_CALLS: Record<string, (ctx: Ctx, id: string, params: unknown) => Promise<unknown>> = {
+  "host.checkConfigured": (ctx, _id, params) => {
+    const p = fields(params), registry = pluginRegistry(ctx);
+    return registry.checkConfiguredHost(ctx, text(p.alias),
+      p.repo === undefined ? undefined : text(p.repo));
+  },
+  "host.checkAccountHome": (ctx, _id, params) => {
+    const p = fields(params);
+    return pluginRegistry(ctx).checkConfiguredAccountHome(ctx, text(p.alias), text(p.account));
+  },
+  "host.clone": async (ctx, _id, params) => {
+    const p = fields(params), alias = text(p.alias), repo = text(p.repo), path = text(p.path);
+    const host = loadStrategy(ctx).hosts[alias];
+    if (!host) throw new CoreError("invalid_input", `unknown host ${alias}`);
+    const grant = await issueConfiguredHostClone(ctx, alias, repo, true, {
+      alias, key: text(p.key), path, origin: text(p.origin),
+      hostFingerprint: hostFingerprint(host, [path], true),
+    });
+    return pluginRegistry(ctx).cloneConfiguredHost(ctx, grant);
+  },
+  "remoteCaller.identity": async (ctx, _id, params) => {
+    const p = fields(params), alias = text(p.alias), repo = text(p.repo);
+    const grant = await issueConfiguredHostIdentity(ctx, alias, repo);
+    const registry = pluginRegistry(ctx), caller = registry.find(ctx, "remoteCaller", () => true);
+    if (caller !== "pacer-remote-caller") {
+      throw new CoreError("plugin_unavailable", "bundled remote caller plugin is unavailable");
+    }
+    return registry.callWithIssuedHostIdentity<{
+      code: number; stdout: string; stderr: string; timedOut: boolean;
+    }>(ctx, caller, "remoteCaller.identity", {
+      alias, path: text(p.path), name: text(p.name), email: text(p.email),
+    }, grant);
+  },
+  "host.probeCodexUsage": async (ctx, _id, params) => {
+    const p = fields(params), strategy = loadStrategy(ctx);
+    const host = strategy.hosts[text(p.alias)], account = strategy.accounts[text(p.account)];
+    return host && account ? await probeCodexUsage(ctx, host, account) : null;
+  },
+};
 
 const request = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("prepare"), op: operation, params: z.unknown() }).strict(),

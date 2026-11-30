@@ -107,7 +107,26 @@ pub use dependency_writes::dependencies_waive_stays_forwarded;
 pub use desktop_reconcile_ops::desktop_reconcile_stays_forwarded;
 pub use discovery_ops::discovery_stays_forwarded;
 pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
-pub(crate) use host_check_clean_setup_ops::{host_stays_forwarded, needs_host_effects};
+pub(crate) use host_check_clean_setup_ops::{
+    host_stays_forwarded, needs_host_effects, needs_native,
+};
+
+/// Native `host.check` / `host.repo.setup` entry for both doors. The job runtime
+/// is slice-local until the shared B1/B3 runtime lands; the SSH legs go through
+/// the S2 plugin door, which issues the one-use grants in TypeScript (SEC-6).
+pub async fn call_host_native(
+    ctx: &Ctx,
+    op: &str,
+    params: serde_json::Value,
+    plugins: Box<dyn pacer_plugin_ops::extension::ExtensionCalls>,
+    wait: bool,
+) -> Result<serde_json::Value, CoreError> {
+    if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
+        eprintln!("native {op}");
+    }
+    let jobs = pacer_host_ops::jobs::FileJobs;
+    host_check_clean_setup_ops::call_native(ctx, op, params, &jobs, plugins, wait).await
+}
 pub(crate) use host_read_ops::{needs_host_read_bridge, needs_host_read_injection};
 pub use insights_ops::insights_stays_forwarded;
 #[doc(hidden)]

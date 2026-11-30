@@ -117,6 +117,39 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
     }
 }
 
+/// The two operations ported in B8-2, which run natively in both doors. `host.clean`
+/// and `host.terminal` keep the whole-operation bridge until their own slices.
+pub fn needs_native(op: &str) -> bool {
+    matches!(op, "host.check" | "host.repo.setup")
+}
+
+/// Native dispatch for B8-2. Refusals still come from [`admit`] before any plugin
+/// call; admitted requests start a job natively and run the SSH legs through the
+/// S2 plugin door. `jobs` is the slice-local file runtime (to be replaced by the
+/// shared B1/B3 runtime) and `plugins` is the server's `ExtensionCalls` door.
+pub async fn call_native(
+    ctx: &Ctx,
+    op: &str,
+    params: Value,
+    jobs: &dyn crate::jobs::Jobs,
+    plugins: Box<dyn pacer_plugin_ops::extension::ExtensionCalls>,
+    wait: bool,
+) -> Result<Value, CoreError> {
+    match admit(ctx, op, &params)? {
+        Admission::Native(reply) => Ok(reply),
+        Admission::Core => match op {
+            "host.check" => crate::check::start(ctx, params, jobs, plugins, wait).await,
+            "host.repo.setup" => {
+                crate::repo_setup::start(ctx, params, jobs, plugins, wait).await
+            }
+            _ => Err(CoreError::new(
+                Code::Unavailable,
+                "host effect bridge unavailable",
+            )),
+        },
+    }
+}
+
 /// Dispatch an admitted request; `core` runs the reference operation through the bridge.
 pub async fn call(
     ctx: &Ctx,

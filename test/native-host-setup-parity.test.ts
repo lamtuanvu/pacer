@@ -403,8 +403,11 @@ describe("HTTP front door", () => {
     expect(native.trace).toMatch(TRACED);
     expect(forwarded.trace).not.toMatch(TRACED);
     const bridge = "/_internal/host-effects";
-    // The admitted setups, the app setup and two deduplicated setups; then the work grant, forwarded.
-    expect(native.calls).toEqual([...Array(ADMITTED + 3).fill(bridge), "/v3/ops/host.repo.setup"]);
+    // B8-2: host.repo.setup never reaches Core now; only the work grant forwards.
+    expect(native.calls).toEqual(["/v3/ops/host.repo.setup"]);
+    expect(native.trace.match(/native host\.repo\.setup/g) ?? []).toHaveLength(
+      REFUSALS.length + 2 + ADMITTED + 3,
+    );
     expect(forwarded.calls).toEqual(Array(REFUSALS.length + 2 + ADMITTED + 3 + 1).fill("/v3/ops/host.repo.setup"));
 
     const r = native.out as Record<string, any>;
@@ -461,8 +464,10 @@ describe("stdio front door", () => {
     expect(enforced).not.toMatch(TRACED);
     expect(granted).not.toMatch(TRACED);
     for (const trace of forwarded.sessions) expect(trace).not.toMatch(TRACED);
-    // Admitted requests are forwarded unchanged; then the enforcement and work-grant sessions forward both of theirs.
-    expect(native.calls).toEqual(Array(ADMITTED + 4).fill("host.repo.setup"));
+    // B8-2: host.repo.setup is native on stdio; only the two scoped sessions
+    // (enforcement identity and work grant) forward their two requests each.
+    expect(native.calls).toEqual(Array(4).fill("host.repo.setup"));
+    expect(operator.match(/native host\.repo\.setup/g) ?? []).toHaveLength(REFUSALS.length + ADMITTED);
     expect(forwarded.calls).toEqual(Array(REFUSALS.length + ADMITTED + 4).fill("host.repo.setup"));
 
     const r = native.out as Record<string, any>;
