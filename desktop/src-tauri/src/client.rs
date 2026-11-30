@@ -2086,7 +2086,7 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
     crate::activate(app, &session.origin, web_auth)?;
     crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
     let capture_token = registration["capture_worker"].as_str().map(str::to_owned);
-    keep_session_alive(app, cli, &session, &client_id, supervision, capture_token).await
+    keep_session_alive(app, cli, &session, &client_id, supervision, capture_token, None).await
 }
 /// Fingerprint compared on reuse probes. Includes owner and hello fields that exist on today's
 /// service (`pacer` / `coreBuild` / optional instance keys), not only the cursor hello_identity.
@@ -2189,6 +2189,8 @@ async fn resume_signed_in_session(
 ) -> Result<(), String> {
     let mut end_reason = first_error.to_owned();
     let mut probe_strikes = logic::SessionOpStrikes::default();
+    // Consecutive reuse cycles that never open the event stream; reset when connected.
+    let mut cycles_without_stream = 0u8;
     loop {
         if !logic::session_reuse_eligible(&end_reason) {
             return Err(end_reason);
@@ -2272,13 +2274,34 @@ async fn resume_signed_in_session(
         } else {
             None
         };
+        let reached_connected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let result = tokio::select! {
-            result = keep_session_alive(app, cli, &session, &client_id, supervision, None) => result,
+            result = keep_session_alive(
+                app,
+                cli,
+                &session,
+                &client_id,
+                supervision,
+                None,
+                Some(reached_connected.clone()),
+            ) => result,
             result = monitor_health(app, probe_client) => result,
         };
+        let connected = reached_connected.load(std::sync::atomic::Ordering::SeqCst);
         match result {
             Ok(()) => return Ok(()),
             Err(error) => {
+                if logic::observe_reuse_cycle_without_stream(&mut cycles_without_stream, connected)
+                {
+                    return Err(logic::session_reuse_failed(format!(
+                        "reused session did not stay connected after {} attempts",
+                        logic::SESSION_OP_STRIKES
+                    )));
+                }
+                // Back off between failed reuse cycles so a half-up service is not hammered.
+                if !connected {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
                 end_reason = error;
             }
         }
@@ -2292,10 +2315,11 @@ async fn keep_session_alive(
     client_id: &str,
     supervision: Option<NativeSupervision>,
     capture_token: Option<String>,
+    reached_connected: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<(), String> {
     let shell = app.state::<Shell>();
     let result = tokio::select! {
-        result = listen(app, session, client_id, &cli.pacer_home) => result,
+        result = listen(app, session, client_id, &cli.pacer_home, reached_connected) => result,
         result = heartbeat(app, session, client_id) => result,
         result = watch_deferred_service_moves(app, cli, session) => result,
         _ = async {
@@ -2496,6 +2520,7 @@ async fn listen(
     session: &Session,
     client_id: &str,
     home: &std::path::Path,
+    reached_connected: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<(), String> {
     // Exactly one owner of the native stream. Reconnect sequentially, never from window callbacks.
     // Hello, snapshot, stream-open and non-SSE replies can each miss once under load; only a
@@ -2631,6 +2656,9 @@ async fn listen(
             }
         };
         session_strikes.observe(&Ok(()));
+        if let Some(flag) = &reached_connected {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         app.state::<crate::ipc_transport::Bridge>().status(serde_json::json!({"type":"status","status":"connected"}));
         let mut stream = response.bytes_stream();
         let mut parser = logic::Sse::default();

@@ -1177,6 +1177,18 @@ pub fn heartbeat_terminal_error(message: String) -> String {
         )
     }
 }
+/// Count consecutive resume cycles that never opened a connected event stream.
+/// A cycle that reached `connected` resets the count; after `SESSION_OP_STRIKES`
+/// failures without a stream, resume must return `reuseFailed` (full sign-in).
+pub fn observe_reuse_cycle_without_stream(cycles: &mut u8, reached_connected: bool) -> bool {
+    if reached_connected {
+        *cycles = 0;
+        false
+    } else {
+        *cycles = cycles.saturating_add(1);
+        *cycles >= SESSION_OP_STRIKES
+    }
+}
 /// Outcome of a cheap reuse probe (`/v3/hello` with the existing cookie session).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionReuseProbe {
@@ -2853,6 +2865,30 @@ mod tests {
             // Once it has ended, staying down keeps reporting true (the caller stops polling).
             assert!(strikes.observe(&Err(error.clone())), "{error}");
         }
+    }
+
+    #[test]
+    fn reuse_cycles_without_a_connected_stream_are_bounded() {
+        let mut cycles = 0u8;
+        for _ in 1..SESSION_OP_STRIKES {
+            assert!(!observe_reuse_cycle_without_stream(&mut cycles, false));
+        }
+        assert!(observe_reuse_cycle_without_stream(&mut cycles, false));
+        // A cycle that opened the stream resets; unbounded reconnects after a live
+        // session are still allowed once (then the bound applies again).
+        assert!(!observe_reuse_cycle_without_stream(&mut cycles, true));
+        assert_eq!(cycles, 0);
+        for _ in 1..SESSION_OP_STRIKES {
+            assert!(!observe_reuse_cycle_without_stream(&mut cycles, false));
+        }
+        assert!(observe_reuse_cycle_without_stream(&mut cycles, false));
+        let failed = session_reuse_failed(format!(
+            "reused session did not stay connected after {SESSION_OP_STRIKES} attempts"
+        ));
+        assert_eq!(
+            classify_connect_error(&failed, true),
+            ConnectErrorKind::Recover
+        );
     }
 
     #[test]
