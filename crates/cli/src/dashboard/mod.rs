@@ -130,8 +130,17 @@ fn refresh_key_ctx<C: DashClient>(dash: &mut Dashboard<C>) {
         tabs.push("setup".to_string());
     }
     let sections = [
-        "planner", "accounts", "executors", "machine", "hosts", "routing", "projects",
-        "strategies", "updates", "notifications", "appearance",
+        "planner",
+        "accounts",
+        "executors",
+        "machine",
+        "hosts",
+        "routing",
+        "projects",
+        "strategies",
+        "updates",
+        "notifications",
+        "appearance",
     ]
     .into_iter()
     .map(str::to_string)
@@ -141,7 +150,8 @@ fn refresh_key_ctx<C: DashClient>(dash: &mut Dashboard<C>) {
         sections: Some(sections),
         page: dash.deps.height.saturating_sub(2) as i64,
         wide: dash.deps.width >= 110,
-        has_detail: !input["details"].is_null() && input["details"].as_object().is_some_and(|m| !m.is_empty()),
+        has_detail: !input["details"].is_null()
+            && input["details"].as_object().is_some_and(|m| !m.is_empty()),
         repos: snapshot["repos"]
             .as_array()
             .map(|rows| {
@@ -150,10 +160,7 @@ fn refresh_key_ctx<C: DashClient>(dash: &mut Dashboard<C>) {
                     .collect()
             })
             .unwrap_or_default(),
-        ops: dash
-            .ops
-            .clone()
-            .unwrap_or_default(),
+        ops: dash.ops.clone().unwrap_or_default(),
         ..KeyContext::default()
     };
 }
@@ -292,7 +299,8 @@ pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
         Err(message) => return emit(1, Some(&format!("pacer: {message}\n"))),
     };
     let (width, height) = size(&options, stdout_tty);
-    let deps = deps(&options, &ctx, stdout_tty, width, height);
+    // `--once` is a pipe even when invoked from a terminal (UI-4/TS parity).
+    let deps = deps(&options, &ctx, !options.once && stdout_tty, width, height);
     let mut dash = Dashboard::new(client::SharedClient::new(client), deps);
     dash.state.screen = options.screen.clone();
 
@@ -415,6 +423,19 @@ fn key_text(event: KeyEvent) -> String {
     }
 }
 
+/// Restores cooked mode and the primary screen even on panic, so a rendering
+/// or transport panic never strands the operator in the alternate screen.
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = pacer_tui::crossterm::terminal::disable_raw_mode();
+        let mut out = std::io::stdout();
+        let _ = out.write_all(LEAVE_SCREEN.as_bytes());
+        let _ = out.flush();
+    }
+}
+
 fn interactive(ctx: &Ctx, dash: &mut Dashboard<client::SharedClient<ClientT>>) -> i32 {
     let mut out = std::io::stdout();
     let motion = dash.theme.motion;
@@ -422,21 +443,13 @@ fn interactive(ctx: &Ctx, dash: &mut Dashboard<client::SharedClient<ClientT>>) -
     if pacer_tui::crossterm::terminal::enable_raw_mode().is_err() {
         return emit(2, Some(NO_TTY));
     }
+    let _guard = TerminalGuard;
     let _ = out.write_all(ENTER_SCREEN.as_bytes());
     let _ = out.flush();
 
     let events: Arc<Mutex<VecDeque<Value>>> = Arc::new(Mutex::new(VecDeque::new()));
-    let seq = dash
-        .snapshot
-        .get("seq")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
     let queue = Arc::clone(&events);
-    let subscription = client::subscribe(&ctx.env, &ctx.pacer_home, seq, move |event| {
-        if let Ok(mut events) = queue.lock() {
-            events.push_back(event);
-        }
-    });
+    let subscription: Option<client::Subscription>;
 
     let signals = spawn_signals();
     let mut keys = Keys::new();
@@ -453,6 +466,30 @@ fn interactive(ctx: &Ctx, dash: &mut Dashboard<client::SharedClient<ClientT>>) -
         dash.report_error(&error);
     }
     refresh_key_ctx(dash);
+    // Subscribe from the snapshot cursor only after the first refresh, where
+    // the controller has the real `seq` (the TS dashboard does the same).
+    let seq = dash
+        .snapshot
+        .get("seq")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    subscription = Some(client::subscribe(
+        &ctx.env,
+        &ctx.pacer_home,
+        seq,
+        move |event| {
+            if let Ok(mut events) = queue.lock() {
+                events.push_back(event);
+            }
+        },
+    ));
+    if dash.supports("update.check") {
+        if let Err(error) = dash.client.call("update.check", serde_json::json!({})) {
+            dash.report_error(&error);
+        } else {
+            dash.deps.update = Some("unchecked".to_string());
+        }
+    }
     paint(dash, &mut out);
 
     while exit.is_none() {
@@ -477,13 +514,13 @@ fn interactive(ctx: &Ctx, dash: &mut Dashboard<client::SharedClient<ClientT>>) -
                 }
                 match dash.key(&key) {
                     Some(Outcome::Quit) => exit = Some(0),
-                    Some(Outcome::Attach { id, target }) => {
+                    Some(Outcome::Attach { id, .. }) => {
                         suspend(&mut out);
-                        let _ = child(&pacer_argv(&ctx.env), std::slice::from_ref(&id), &ctx.env);
-                        let _ = dash.client.call(
-                            "task.hand_back",
-                            serde_json::json!({ "id": id, "target": target }),
-                        );
+                        // The attach command owns hand-back (it calls
+                        // `task.hand_back` on its own h key), so the dashboard
+                        // must not pre-empt it with its own call.
+                        let argv = ["attach".to_string(), id];
+                        let _ = child(&pacer_argv(&ctx.env), &argv, &ctx.env);
                         resume(&mut out, dash);
                     }
                     Some(Outcome::Handoff { argv, .. }) => {
@@ -547,12 +584,13 @@ fn interactive(ctx: &Ctx, dash: &mut Dashboard<client::SharedClient<ClientT>>) -
         }
     }
 
+    // Restore the terminal before joining the notifier thread; `stop` wakes
+    // the heartbeat so this never waits a full 30-second lease.
+    drop(_guard);
     if let Some(notifier) = notifier {
         notifier.stop();
+        drop(notifier);
     }
     drop(subscription);
-    let _ = pacer_tui::crossterm::terminal::disable_raw_mode();
-    let _ = out.write_all(LEAVE_SCREEN.as_bytes());
-    let _ = out.flush();
     exit.unwrap_or(1)
 }

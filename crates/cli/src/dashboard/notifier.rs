@@ -8,10 +8,10 @@ use std::{
     collections::HashMap,
     io::Write,
     sync::{
-        Arc,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    thread::{self, JoinHandle},
+    thread,
     time::Duration,
 };
 
@@ -34,21 +34,26 @@ fn client_id_of(result: &Value) -> Option<String> {
 pub struct RegisteredNotifier {
     pub client_id: String,
     stop: Arc<AtomicBool>,
-    handle: Option<JoinHandle<()>>,
+    wake: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl RegisteredNotifier {
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        let (lock, cvar) = &*self.wake;
+        if let Ok(mut stopped) = lock.lock() {
+            *stopped = true;
+        }
+        cvar.notify_all();
     }
 }
 
 impl Drop for RegisteredNotifier {
     fn drop(&mut self) {
         self.stop();
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
+        // The heartbeat thread is detached: it wakes on `stop` and exits on
+        // its own, so a quit never waits on an in-flight service call. The
+        // service lease lapses by itself (exit never unregisters, as in TS).
     }
 }
 
@@ -68,12 +73,23 @@ where
     let client_id = client_id_of(&result)
         .ok_or_else(|| DashError::new("internal", "client.register did not return a client_id"))?;
     let stop = Arc::new(AtomicBool::new(false));
+    let wake = Arc::new((Mutex::new(false), Condvar::new()));
     let beat_stop = Arc::clone(&stop);
+    let beat_wake = Arc::clone(&wake);
     let beat_client = Arc::clone(&client);
     let beat_id = client_id.clone();
     let handle = thread::spawn(move || {
-        while !beat_stop.load(Ordering::SeqCst) {
-            thread::sleep(Duration::from_millis(HEARTBEAT_MS));
+        let (lock, cvar) = &*beat_wake;
+        loop {
+            let Ok(stopped) = lock.lock() else {
+                break;
+            };
+            if *stopped {
+                break;
+            }
+            let _ = cvar
+                .wait_timeout(stopped, Duration::from_millis(HEARTBEAT_MS))
+                .unwrap_or_else(|e| e.into_inner());
             if beat_stop.load(Ordering::SeqCst) {
                 break;
             }
@@ -84,10 +100,11 @@ where
             );
         }
     });
+    let _ = handle; // detached; the stop flag and condvar end the loop
     Ok(RegisteredNotifier {
         client_id,
         stop,
-        handle: Some(handle),
+        wake,
     })
 }
 

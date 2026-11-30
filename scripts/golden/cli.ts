@@ -17,7 +17,6 @@ import {
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { readFileSync as readFile } from "node:fs";
 import { callOp } from "../../src/api/ops";
 import { helloBody } from "../../src/api/protocol";
 import { makeCtx } from "../../src/ctx";
@@ -180,7 +179,9 @@ async function record(item: CliCase): Promise<Recorded> {
           const params = Object.prototype.hasOwnProperty.call(body, "params")
             ? (body.params ?? {})
             : body;
-          let reply = declared[next++];
+          // Fixed GET routes are answered above and never consume an op reply.
+          const opReplies = declared.filter(declaredReply => !declaredReply.path);
+          let reply = opReplies[next++];
           if (!reply) {
             try {
               reply = { op, params, result: await callOp(ctx, op, params) };
@@ -198,7 +199,8 @@ async function record(item: CliCase): Promise<Recorded> {
               };
             }
           }
-          received.push({ ...reply, op, params });
+          const { path: _fixedPath, ...opReply } = reply;
+          received.push({ ...opReply, op, params });
           if (reply.error) {
             response.writeHead(reply.status ?? 500, { "content-type": "application/json" });
             response.end(JSON.stringify({ error: reply.error }));
@@ -234,7 +236,13 @@ async function record(item: CliCase): Promise<Recorded> {
       stdout: normalize(child.stdout),
       stderr: normalize(child.stderr),
     };
-    const replies = received.length ? received : declared;
+    // Fixed GET routes must survive even when the command also made op calls.
+    const fixedReplies = (item.replies ?? []).filter(reply => reply.path);
+    const replies = fixedReplies.length
+      ? [...fixedReplies, ...received]
+      : received.length
+        ? received
+        : declared;
     return { ...item, replies, expect };
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
