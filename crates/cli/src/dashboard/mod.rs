@@ -162,8 +162,60 @@ fn op_act(label: &str, op: &str, params: serde_json::Map<String, Value>) -> Act 
 /// Rebuild the visible rows from the snapshot, mirroring the renderer's
 /// `home.rs` items. Without these the reducer's Enter/down/row keys and the
 /// attach/hand-off effects are unreachable from the native TUI.
-fn visible_items(snapshot: &Value, supports: impl Fn(&str) -> bool) -> Vec<Item> {
+fn visible_items(snapshot: &Value, screen: &str, supports: impl Fn(&str) -> bool) -> Vec<Item> {
     let mut items = Vec::new();
+    if screen == "review" {
+        if let Some(attention) = snapshot["attention"].as_array() {
+            for entry in attention.iter().filter(|a| a["kind"] == "review") {
+                let task_id = entry["taskId"].as_str().unwrap_or_default().to_string();
+                let mut params = serde_json::Map::new();
+                params.insert("id".to_string(), Value::String(task_id.clone()));
+                let review_act = |verdict: &str, label: &str| {
+                    let mut p = params.clone();
+                    p.insert("verdict".to_string(), Value::String(verdict.to_string()));
+                    Act {
+                        label: label.to_string(),
+                        effect: Effect::Action {
+                            action: Action {
+                                label: label.to_string(),
+                                op: "task.review".to_string(),
+                                params: p,
+                                style: None,
+                                confirm: None,
+                            },
+                            fallback: None,
+                        },
+                        confirm: None,
+                        danger: None,
+                        subject: None,
+                    }
+                };
+                let mut item = Item {
+                    id: format!("review:{task_id}"),
+                    primary: Some(review_act("accept", "Mark accepted")),
+                    actions: Vec::new(),
+                    keys: std::collections::BTreeMap::new(),
+                };
+                item.keys
+                    .insert("a".to_string(), review_act("accept", "Mark accepted"));
+                item.keys
+                    .insert("r".to_string(), review_act("reject", "Reject"));
+                item.keys.insert(
+                    "s".to_string(),
+                    op_act("Send back", "task.review", {
+                        let mut p = params.clone();
+                        p.insert(
+                            "verdict".to_string(),
+                            Value::String("send-back".to_string()),
+                        );
+                        p
+                    }),
+                );
+                items.push(item);
+            }
+        }
+        return items;
+    }
     if let Some(attention) = snapshot["attention"].as_array() {
         for entry in attention {
             let id = format!("attention:{}", entry["id"].as_str().unwrap_or_default());
@@ -303,7 +355,7 @@ fn refresh_key_ctx<C: DashClient>(dash: &mut Dashboard<C>) {
     .collect();
     let ops = dash.ops.clone().unwrap_or_default();
     let supports = |op: &str| ops.is_empty() || ops.iter().any(|o| o == op);
-    let items = visible_items(snapshot, supports);
+    let items = visible_items(snapshot, &dash.state.screen, supports);
     dash.key_ctx = KeyContext {
         items,
         tabs,
