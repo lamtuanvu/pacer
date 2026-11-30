@@ -21,6 +21,9 @@ tokio.workspace = true
 jiff = "0.2.38"
 pacer-server = { path = "../server" }
 
+[dev-dependencies]
+tempfile = "3"
+
 [build-dependencies]
 serde_json.workspace = true
 
