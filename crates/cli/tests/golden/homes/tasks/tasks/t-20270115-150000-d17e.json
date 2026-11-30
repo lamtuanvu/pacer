@@ -1,0 +1,1 @@
+{"rev":2,"id":"t-20270115-150000-d17e","createdAt":1800000000,"brief":{"goal":"needs_input goal","repo":"/repo","scope":"cli"},"kind":"feature","requestedExecutor":"codex","timeoutS":1800,"title":"needs_input title","state":"needs_input","attempts":[],"executor":"codex","question":{"text":"Which path?","at":1799999700},"settledAt":1800000000}

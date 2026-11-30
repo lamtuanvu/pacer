@@ -17,7 +17,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const GOLDEN: &str = include_str!("../../../cli/tests/golden/cli/foundation.json");
 const HOMES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../cli/tests/golden/homes");
 
 #[derive(Debug, serde::Deserialize)]
@@ -308,16 +307,11 @@ fn run_case(case: &Case) {
     }
 }
 
-pub fn run_area(area: &str) {
-    let golden: Golden = serde_json::from_str(GOLDEN).unwrap();
+pub fn run_area(area: &str, golden_text: &str) {
+    let golden: Golden = serde_json::from_str(golden_text).unwrap();
     assert_eq!(golden.schema, 1);
-    let cases: Vec<&Case> = golden
-        .cases
-        .iter()
-        .filter(|case| area == "foundation" || area == "all" || case.name.starts_with(area))
-        .collect();
-    assert!(!cases.is_empty(), "no goldens for area {area}");
-    for case in cases {
+    assert!(!golden.cases.is_empty(), "no goldens for area {area}");
+    for case in &golden.cases {
         run_case(case);
     }
 }

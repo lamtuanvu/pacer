@@ -91,6 +91,17 @@ Identical pacer skill copies may appear; update refresh keeps them identical.
   watch <task-id> [--timeout <seconds>] [--json]   stream output until settled (default 600, max 3000)"####.to_owned()
 }
 
+/// The bare `USAGE` constant (`src/cli.ts:89-144`), used by command-level refusals.
+/// `help()` is `USAGE` plus the `EXTRA_COMMANDS` lines; refusals use only this base.
+pub fn usage() -> String {
+    let full = help();
+    let base_end = full
+        .find("\n  dispatch preview|")
+        .map(|at| at + 1)
+        .unwrap_or(full.len());
+    full[..base_end].trim_end_matches('\n').to_owned()
+}
+
 /// The core's unknown-command frame (`src/cli.ts:1000`).
 pub fn unknown(cmd: &str) -> String {
     format!("pacer: unknown command \"{cmd}\"\n{}", help())

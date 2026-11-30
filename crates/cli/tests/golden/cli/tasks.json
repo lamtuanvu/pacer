@@ -1,0 +1,268 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "tasks-restore-usage",
+      "argv": [
+        "tasks",
+        "restore"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer tasks restore <task-id>\n"
+      }
+    },
+    {
+      "name": "tasks-prune-extra",
+      "argv": [
+        "tasks",
+        "prune",
+        "extra"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer tasks prune [--dry-run]\n"
+      }
+    },
+    {
+      "name": "wait-usage",
+      "argv": [
+        "wait"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n"
+      }
+    },
+    {
+      "name": "review-usage",
+      "argv": [
+        "review"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n"
+      }
+    },
+    {
+      "name": "dismiss-usage",
+      "argv": [
+        "dismiss"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n"
+      }
+    },
+    {
+      "name": "retry-usage",
+      "argv": [
+        "retry"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n"
+      }
+    },
+    {
+      "name": "stop-usage",
+      "argv": [
+        "stop"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n"
+      }
+    },
+    {
+      "name": "review-two-verdicts",
+      "argv": [
+        "review",
+        "t-20270115-150000-88b9",
+        "--accept",
+        "--reject"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: give exactly one of --accept, --reject, --send-back or --retry-on <executor>\n"
+      }
+    },
+    {
+      "name": "review-retry-on-requires-executor",
+      "argv": [
+        "review",
+        "t-20270115-150000-88b9",
+        "--retry-on"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: --retry-on requires an executor\n"
+      }
+    },
+    {
+      "name": "review-executor-send-back",
+      "argv": [
+        "review",
+        "t-20270115-150000-88b9",
+        "--send-back"
+      ],
+      "env": {
+        "PACER_ROLE": "executor",
+        "PACER_TASK_ID": "t-20270115-150000-88b9"
+      },
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: PACER_ROLE=executor: pacer executors cannot delegate onward; complete the assigned task directly.\n"
+      }
+    },
+    {
+      "name": "answer-arity",
+      "argv": [
+        "answer",
+        "a",
+        "b",
+        "c"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer answer <task|question> \"<text>\" [--note] [--expect-rev] [--json] [--]\n"
+      }
+    },
+    {
+      "name": "answer-bad-option",
+      "argv": [
+        "answer",
+        "--bogus",
+        "a",
+        "b"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: unknown option: --bogus\n"
+      }
+    },
+    {
+      "name": "send-arity",
+      "argv": [
+        "send",
+        "a"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer send <task> \"<message>\" [--force] [--json]\n"
+      }
+    },
+    {
+      "name": "use-usage",
+      "argv": [
+        "use"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n"
+      }
+    },
+    {
+      "name": "task-nope",
+      "argv": [
+        "task",
+        "nope"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n"
+      }
+    },
+    {
+      "name": "watch-usage",
+      "argv": [
+        "watch"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer watch <task-id> [--timeout <seconds>] [--json]   stream output until settled (default 600, max 3000); timeout must be 1–3000 seconds\n"
+      }
+    },
+    {
+      "name": "watch-timeout-zero",
+      "argv": [
+        "watch",
+        "t-20270115-150000-88b9",
+        "--timeout",
+        "0"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer watch <task-id> [--timeout <seconds>] [--json]   stream output until settled (default 600, max 3000); timeout must be 1–3000 seconds\n"
+      }
+    }
+  ]
+}

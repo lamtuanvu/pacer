@@ -5,8 +5,16 @@ use pacer_foundation::Ctx;
 use std::{collections::HashMap, path::PathBuf};
 
 pub mod api;
+pub mod ask;
+pub mod delegate;
 pub mod delegation;
+pub mod executor;
+pub mod hosts;
+pub mod limits;
+pub mod route;
+pub mod tasks;
 pub mod transport;
+pub mod watch;
 
 pub type Env = HashMap<String, String>;
 

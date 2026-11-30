@@ -171,6 +171,36 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
         }
         "pause" => return Some(emit(&commands::delegation::pause(&args[1..], env))),
         "resume" => return Some(emit(&commands::delegation::resume(&args[1..], env))),
+        "tasks" => return Some(emit(&commands::tasks::tasks(&args[1..], env))),
+        "task" => return Some(emit(&commands::tasks::request_review(&args[1..], env))),
+        "wait" | "review" | "dismiss" | "retry" | "stop" => {
+            return Some(emit(&commands::tasks::verdicts(
+                cmd,
+                &args[1..],
+                env,
+            )))
+        }
+        "answer" => return Some(emit(&commands::tasks::answer(&args[1..], env))),
+        "send" => return Some(emit(&commands::tasks::send(&args[1..], env))),
+        "clean" => return Some(emit(&commands::tasks::clean(&args[1..], env))),
+        "report-limit" => return Some(emit(&commands::tasks::report_limit(&args[1..], env))),
+        "use" => return Some(emit(&commands::tasks::use_strategy(&args[1..], env))),
+        "delegate" => return Some(emit(&commands::delegate::delegate(&args[1..], env))),
+        "route" => return Some(emit(&commands::route::route(&args[1..], env))),
+        "limits" => return Some(emit(&commands::limits::limits(&args[1..], env))),
+        "host" => return Some(emit(&commands::hosts::host(&args[1..], env))),
+        "executor" => return Some(emit(&commands::executor::executor(&args[1..], env))),
+        "ask" => return Some(emit(&commands::ask::ask(&args[1..], env))),
+        "watch" => {
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            return Some(emit(&commands::watch::watch(
+                &args[1..],
+                env,
+                &mut std::io::stdout().lock(),
+                std::time::Duration::from_millis(500),
+                &stop,
+            )));
+        }
         "api" => {
             let rest = &args[1..];
             if rest.first().map(String::as_str) == Some("--stdio") {

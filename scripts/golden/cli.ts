@@ -21,6 +21,9 @@ import { callOp } from "../../src/api/ops";
 import { helloBody } from "../../src/api/protocol";
 import { makeCtx } from "../../src/ctx";
 import { cases as foundation } from "./cli/cases/foundation";
+import { cases as tasks } from "./cli/cases/tasks";
+import { cases as route } from "./cli/cases/route";
+import { cases as adminReads } from "./cli/cases/admin-reads";
 
 export type GoldenError = { code: string; message: string; hint?: string };
 export type GoldenReply = {
@@ -47,9 +50,15 @@ type Recorded = CliCase & { replies: GoldenReply[]; expect: Expect };
 const root = resolve(import.meta.dir, "..", "..");
 const cli = join(root, "src", "cli.ts");
 const homeDir = join(root, "crates", "cli", "tests", "golden", "homes");
-const outPath = join(root, "crates", "cli", "tests", "golden", "cli", "foundation.json");
+const outDir = join(root, "crates", "cli", "tests", "golden", "cli");
 const check = process.argv.includes("--check");
-const allCases: CliCase[] = [...foundation];
+/** One committed file per replay area, so a slice can be replayed independently. */
+const areas: { name: string; cases: CliCase[] }[] = [
+  { name: "foundation", cases: foundation },
+  { name: "tasks", cases: tasks },
+  { name: "route", cases: route },
+  { name: "admin_reads", cases: adminReads },
+];
 
 const envFor = (home: string, user: string, extra: Record<string, string>) => {
   const env: Record<string, string> = { ...process.env } as Record<string, string>;
@@ -227,21 +236,26 @@ async function record(item: CliCase): Promise<Recorded> {
 }
 
 async function main() {
-  const built: Recorded[] = [];
-  for (const item of allCases) built.push(await record(item));
-  const text = `${JSON.stringify({ schema: 1, cases: built }, null, 2)}\n`;
-  if (check) {
-    const committed = readFileSync(outPath, "utf8");
-    if (committed !== text) {
-      console.error(`stale golden: ${outPath}`);
-      process.exit(1);
+  let total = 0;
+  for (const area of areas) {
+    const built: Recorded[] = [];
+    for (const item of area.cases) built.push(await record(item));
+    const text = `${JSON.stringify({ schema: 1, cases: built }, null, 2)}\n`;
+    const outPath = join(outDir, `${area.name}.json`);
+    if (check) {
+      const committed = readFileSync(outPath, "utf8");
+      if (committed !== text) {
+        console.error(`stale golden: ${outPath}`);
+        process.exit(1);
+      }
+    } else {
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(outPath, text);
+      console.log(`Recorded ${built.length} CLI goldens to ${outPath}`);
     }
-    console.log(`CLI goldens are current (${built.length} cases).`);
-    return;
+    total += built.length;
   }
-  mkdirSync(join(outPath, ".."), { recursive: true });
-  writeFileSync(outPath, text);
-  console.log(`Recorded ${built.length} CLI goldens to ${outPath}`);
+  if (check) console.log(`CLI goldens are current (${total} cases).`);
 }
 
 await main();
