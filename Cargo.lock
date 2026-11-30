@@ -1531,6 +1531,7 @@ dependencies = [
  "pacer-lifecycle",
  "pacer-models",
  "pacer-repos",
+ "pacer-status",
  "pacer-store",
  "rand 0.9.5",
  "regex",

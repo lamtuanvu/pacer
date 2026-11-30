@@ -148,15 +148,14 @@ pub fn job_strategy_setup_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -
 }
 
 /// `service.status`, `service.install`, `update.check`, `update.apply`, `agent.detect`,
-/// `agent.preview`, `agent.connect`, `agent.undo`, `agent.disconnect` and `limits.refresh`
-/// inputs only TypeScript answers.
+/// `agent.preview`, `agent.connect`, `agent.undo` and `agent.disconnect` inputs only
+/// TypeScript answers. `limits.refresh` is fully native since B8-8.
 pub fn service_agent_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
         "agent.detect" => pacer_install::agent_detect_stays_forwarded(ctx, params),
         "agent.preview" | "agent.connect" | "agent.undo" | "agent.disconnect" => {
             agent_apply_sync::stays_forwarded(ctx, op)
         }
-        "limits.refresh" => limits_refresh_ops::limits_refresh_stays_forwarded(ctx, params),
         "service.install" | "update.apply" => install_apply_sync::stays_forwarded(ctx, op),
         "service.handover" | "service.work" => handover_sync::stays_forwarded(ctx),
         _ => pacer_update::service_update_stays_forwarded(ctx, op),

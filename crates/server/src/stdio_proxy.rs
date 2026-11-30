@@ -1408,6 +1408,10 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
     let (ownership, host_socket) = Ownership::start(&env, &ctx.pacer_home, scoped_work).await?;
     crate::core_process::record_stdio(&env, &host_socket);
     let (link, frames) = PluginLink::new(&sync_id, &sync_key);
+    // B8-8: native `limits.refresh` reads usage through this process-wide broker.
+    pacer_config_ops::limits_refresh_ops::install_usage(pacer_status::usage::NativeUsage::new(
+        std::sync::Arc::new(crate::native::extension_calls::DoorPlugins::stdio(link.clone())),
+    ));
     if let Some((reports, requests)) = ownership.crash_reports().zip(ownership.door_requests()) {
         let ipc: std::sync::Arc<dyn pacer_plugin_ops::ipc::CoreIpc> = link.clone();
         let core = move || {

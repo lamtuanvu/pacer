@@ -1,8 +1,8 @@
 import {afterAll, expect, test} from "bun:test";
 import {execFileSync} from "node:child_process";
-import {chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync} from "node:fs";
+import {chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {dirname, join} from "node:path";
 import {callOp} from "../src/api/ops";
 import {toApiError} from "../src/api/errors";
 import {defaultRun} from "../src/ctx";
@@ -27,8 +27,8 @@ const fresh = (prefix: string) => { const home = realpathSync(mkdtempSync(join(t
 
 type Step = {op: string; params: unknown; env?: Record<string, string>};
 
-function native(steps: Step[], home: string, path = "/usr/bin:/bin") {
-  const input = steps.map(step => JSON.stringify({op: step.op, params: step.params, home, now: NOW, env: {PATH: path, ...step.env}})).join("\n") + "\n";
+function native(steps: Step[], home: string, path = "/usr/bin:/bin", usageReplies?: Record<string, unknown>) {
+  const input = steps.map(step => JSON.stringify({op: step.op, params: step.params, home, now: NOW, env: {PATH: path, ...step.env}, usageReplies})).join("\n") + "\n";
   return execFileSync(driver(), [], {input, env: {...process.env, PATH: path}}).toString().trim().split("\n").map(line => JSON.parse(line));
 }
 
@@ -77,6 +77,10 @@ test("native agent.detect validates params like TypeScript", async () => {
 
 const refresh = (params: unknown = {}, env?: Record<string, string>): Step => ({op: "limits.refresh", params, env});
 const UNSUPPORTED = "planner: cursor\naccounts:\n  cursor: {kind: cursor}\n  \"7\": {kind: endpoint, url: https://example.test/v1, usage: reactive}\n  free: {kind: endpoint, url: https://example.test, usage: unmetered}\nrunners:\n  cursor: {}\n";
+// A Codex quota account (fake `codex` reader), an Ark CLI account, a passive
+// Claude log account and an unrefreshable cursor account, in strategy order.
+const REFRESHABLE = "planner: claude-code\naccounts:\n  codex: {kind: codex, usage: quota, usage_source: native}\n  plan: {kind: endpoint, name: plan, usage: quota, quota_source: arkcli}\n  claude: {kind: claude, usage: quota, usage_source: native}\n  cursor: {kind: cursor, usage: reactive}\nrouting:\n  - default: [claude-code]\n";
+const GOLDEN = join(import.meta.dir, "fixtures", "m3", "agent", "limits-refresh.json");
 
 test("native limits.refresh matches TypeScript for accounts without a refresh source", async () => {
   const ts = fresh("native-limits-ts-"), rs = fresh("native-limits-rs-");
@@ -89,13 +93,45 @@ test("native limits.refresh matches TypeScript for accounts without a refresh so
   expect(native(steps, rs)).toEqual(await reference(steps, ts));
 }, 600_000);
 
-test("accounts a provider must read keep limits.refresh forwarded", () => {
-  const home = fresh("native-limits-");
-  writeFileSync(join(home, "strategy.yaml"), "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  cursor: {kind: cursor}\nrunners:\n  claude-code: {}\n");
-  expect(native([refresh(), refresh({account: "claude"}), refresh({account: "constructor"}), refresh({account: "cursor"})], home))
-    .toEqual([{forwarded: true}, {forwarded: true}, {forwarded: true}, {result: {accounts: [{account: "cursor", capability: "unavailable", outcome: "unsupported", capturedAt: null, source: null, error: null}]}}]);
-  writeFileSync(join(home, "strategy.yaml"), "planner: [\n");
-  expect(native([refresh()], home)).toEqual([{forwarded: true}]);
+test("native limits.refresh composes refreshable rows like TypeScript", async () => {
+  const ts = fresh("native-limits-ts-"), rs = fresh("native-limits-rs-");
+  writeFileSync(join(ts, "strategy.yaml"), REFRESHABLE);
+  cpSync(ts, rs, {recursive: true});
+  const steps = [
+    refresh(), refresh({account: "codex"}), refresh({account: "plan"}), refresh({account: "claude"}),
+    refresh({account: "cursor"}), refresh({account: "constructor"}),
+  ];
+  const expected = await reference(steps, ts);
+  const rows = (expected[0] as {result: {accounts: Record<string, unknown>[]}}).result.accounts;
+  const usageReplies = Object.fromEntries(rows.map(row => [row.account, row]));
+  const golden = {strategy: REFRESHABLE, steps, usageReplies, expected};
+  if (process.env.UPDATE_M3_GOLDENS === "1") {
+    mkdirSync(dirname(GOLDEN), {recursive: true});
+    writeFileSync(GOLDEN, JSON.stringify(golden, null, 2) + "\n");
+  } else {
+    expect(expected).toEqual(JSON.parse(readFileSync(GOLDEN, "utf8")).expected);
+  }
+  // B12 owns `refresh_account_usage` parity; these rows are what it returns for
+  // each account. The driver feeds them back so this test checks the op's
+  // composition: Object.keys order, one row per account and the exact row shape.
+  expect(native(steps, rs, "/usr/bin:/bin", usageReplies)).toEqual(expected);
+  expect(Object.keys(rows[0])).toEqual(["account", "capability", "outcome", "capturedAt", "source", "error"]);
+  expect(rows.map(row => row.account)).toEqual(["codex", "plan", "claude", "cursor"]);
+  expect(rows.map(row => row.capability)).toEqual(["provider-command", "provider-command", "passive-log", "unavailable"]);
+}, 600_000);
+
+test("native limits.refresh answers prototype names and unloadable strategies natively", async () => {
+  const ts = fresh("native-limits-ts-"), rs = fresh("native-limits-rs-");
+  writeFileSync(join(ts, "strategy.yaml"), "planner: [\n");
+  cpSync(ts, rs, {recursive: true});
+  const steps = [refresh(), refresh({account: "constructor"})];
+  type ErrorReply = {error?: {code?: string; message?: string}};
+  const expected = await reference(steps, ts) as ErrorReply[];
+  const actual = native(steps, rs) as ErrorReply[];
+  // S0/Q1: Rust keeps its own message for a parser failure, but the code matches.
+  expect(actual.map(reply => reply.error?.code)).toEqual(["internal", "internal"]);
+  expect(actual[0].error!.message).toContain("load strategy");
+  expect(expected.map(reply => reply.error?.code)).toEqual(["internal", "internal"]);
 }, 600_000);
 
 // Native limits.check rows quote the account row's legacy fields, so they must match

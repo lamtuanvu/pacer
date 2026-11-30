@@ -1045,6 +1045,10 @@ pub async fn run_serve(
     });
     #[cfg(not(target_os = "macos"))]
     let core = Arc::new(core_child::CoreChild::spawn(core, env, owner_key));
+    // B8-8: native `limits.refresh` reads usage through this process-wide broker.
+    pacer_config_ops::limits_refresh_ops::install_usage(pacer_status::usage::NativeUsage::new(
+        Arc::new(crate::native::extension_calls::DoorPlugins::http(core.clone())),
+    ));
     if let Some(host) = &native_host {
         let core = core.clone();
         let link = move || {

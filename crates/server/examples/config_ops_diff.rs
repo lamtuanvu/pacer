@@ -2,9 +2,44 @@
 //! bridge integration is exercised separately by the fixed live fixture.
 use pacer_foundation::{Ctx, api::OpFuture};
 use pacer_install::install_ops::ServiceEffects;
+use pacer_status::usage::{ReadMode, UsageFuture, UsageReads};
 use pacer_update::apply::UpdateEffects;
 use serde_json::{Value, json};
 use std::io::{self, BufRead, Write};
+use std::sync::Arc;
+
+/// Answers B8-8's `limits.refresh` from rows the parity test recorded from the
+/// TypeScript reference. B12's own `refresh_account_usage` parity is covered by
+/// `crates/status/tests/usage.rs`; this driver only checks the op composition.
+struct FakeUsage {
+    rows: std::collections::HashMap<String, Value>,
+}
+
+impl UsageReads for FakeUsage {
+    fn read_account_usage<'a>(
+        &'a self,
+        _ctx: &'a Ctx,
+        _account: &'a Value,
+        _runners: &'a [Value],
+        _hosts: &'a Value,
+        _mode: ReadMode,
+    ) -> UsageFuture<'a> {
+        Box::pin(async { Ok(json!({"windows": [], "capturedAt": null, "stale": true})) })
+    }
+
+    fn refresh_account_usage<'a>(
+        &'a self,
+        _ctx: &'a Ctx,
+        name: &'a str,
+        _automatic: bool,
+    ) -> UsageFuture<'a> {
+        let row = self.rows.get(name).cloned().unwrap_or_else(|| {
+            json!({"account": name, "capability": "unavailable", "outcome": "unsupported",
+                "capturedAt": null, "source": null, "error": null})
+        });
+        Box::pin(async move { Ok(row) })
+    }
+}
 
 /// Records the Core effects a native op requests and answers each with `effectResult`.
 struct Effects {
@@ -432,6 +467,12 @@ async fn main() -> io::Result<()> {
         let snapshot_parts = input.get("snapshotParts").cloned();
         let snapshot_sync = snapshot_parts
             .map(|parts| Box::pin(async move { Ok(parts) }) as pacer_foundation::api::OpFuture<'_>);
+        pacer_config_ops::limits_refresh_ops::install_usage(Arc::new(FakeUsage {
+            rows: input["usageReplies"]
+                .as_object()
+                .map(|replies| replies.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default(),
+        }));
         let result = pacer_server::native::call_native(
             &ctx,
             op,
