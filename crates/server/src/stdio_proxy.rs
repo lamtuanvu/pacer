@@ -342,9 +342,10 @@ async fn forward_input<
             && let Some(request) = request.as_ref()
         {
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-            // Changed-planner installs and Orca backend readiness remain on the TypeScript path.
+            // Named exception: only a changed planner install still uses the
+            // TypeScript planner-install subsystem; Orca readiness is native.
             if !(op.name == "config.set"
-                && crate::native::config_set_stays_forwarded(&ctx.at_now(), &params))
+                && crate::native::planner_install_exception(&ctx.at_now(), &params))
                 && !crate::native::status_residue_stays_forwarded(&ctx.at_now(), op.name, &params)
                 && !crate::native::project_messaging_stays_forwarded(
                     &ctx.at_now(),

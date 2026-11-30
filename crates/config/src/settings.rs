@@ -464,15 +464,16 @@ pub struct SetOptions<'a> {
     pub backend_env: Option<&'a str>,
 }
 
-/// The refusal for a planner change that would install integrations; the
-/// native front door forwards those requests before reaching this helper.
+/// Marker for a changed planner with `integrations: "install"`. The front door
+/// routes that one named exception (the TypeScript planner-install subsystem)
+/// before reaching this helper; every other `config.set` input is native.
 pub const PLANNER_INSTALL_FORWARDED: &str = "planner requires the forwarded config.set operation";
 const BACKEND_OVERRIDE_HINT: &str = "PACER_BACKEND overrides the saved task backend setting.";
 
 /// Pure settings file effect, without event publication or host integrations.
 /// The caller must serialize shared writers and publish once after success.
-/// A changed planner with `integrations: "install"` and Orca readiness are not
-/// performed here.
+/// A changed planner with `integrations: "install"` is the one named exception
+/// (the TypeScript install subsystem); Orca readiness is probed by the caller.
 pub fn set_setting(
     path: &Path,
     name: &str,

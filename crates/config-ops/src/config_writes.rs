@@ -14,7 +14,7 @@ use pacer_foundation::{
 use pacer_models::Validation;
 use serde_json::{Value, json};
 
-pub use super::config_set_ops::config_set_stays_forwarded;
+pub use super::config_set_ops::planner_install_exception;
 
 pub(crate) const STRATEGY_HINT: &str =
     "Use strategy.list to choose a strategy and strategy.preview to validate a draft.";
@@ -348,7 +348,7 @@ fn run<'a>(ctx: &'a Ctx, op: &'static str, params: Value) -> OpFuture<'a> {
                     CoreError::new(code, e.to_string())
                 });
             }
-            "config.set" => return super::config_set_ops::config_set(ctx, &p),
+            "config.set" => return super::config_set_ops::config_set(ctx, &p).await,
             _ => return Err(CoreError::new(Code::UnknownOp, op)),
         };
         result.map_err(|e| error(op, e))

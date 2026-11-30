@@ -186,8 +186,9 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             }
             Err(_) => return native_error(CoreError::new(Code::InvalidInput, "body is not JSON")),
         };
-        // Changed-planner installs and Orca backend readiness remain on the TypeScript path.
-        if (op.name == "config.set" && crate::native::config_set_stays_forwarded(&ctx, &params))
+        // Named exception only: a changed planner with `integrations: "install"`
+        // needs the TypeScript planner-install subsystem. Orca readiness is native.
+        if (op.name == "config.set" && crate::native::planner_install_exception(&ctx, &params))
             || crate::native::status_residue_stays_forwarded(&ctx, op.name, &params)
             || crate::native::project_messaging_stays_forwarded(&ctx, op.name, &params)
             || crate::native::msg_stays_forwarded(op.name, &ctx)
