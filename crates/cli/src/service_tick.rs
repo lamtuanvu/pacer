@@ -9,7 +9,8 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use pacer_service::{
-    CoreEffects, LoopError, LoopName, Supervise,
+    Broker, Certification, CoreEffects, CoreUsageRefresher, LoopError, LoopName, Observations,
+    Supervise, Usage,
     clean::sweep_once,
     recover_jobs,
     supervise::NoCoreEffects,
@@ -116,6 +117,30 @@ pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
                     tokio::task::spawn_blocking(move || pacer_service::maintain_history(&ctx))
                         .await
                         .map_err(|error| LoopError::other(error.to_string()))?
+                }
+                Some(LoopName::Broker) => {
+                    let broker = Broker {
+                        effects: effects(env),
+                    };
+                    tick_once(&broker, &ctx).await
+                }
+                Some(LoopName::Certification) => {
+                    let certification = Certification {
+                        effects: effects(env),
+                    };
+                    tick_once(&certification, &ctx).await
+                }
+                Some(LoopName::Usage) => {
+                    let usage = Usage::new(Arc::new(CoreUsageRefresher {
+                        effects: effects(env),
+                    }));
+                    tick_once(&usage, &ctx).await
+                }
+                Some(LoopName::Observations) => {
+                    let observations = Observations {
+                        effects: effects(env),
+                    };
+                    tick_once(&observations, &ctx).await
                 }
                 Some(other) => Err(LoopError::other(format!("service loop {other} is not implemented"))),
                 None => unreachable!("validated above"),

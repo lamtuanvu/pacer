@@ -62,7 +62,7 @@ test(`core main thread stays idle-cheap with ${SETTLED} settled tasks`, async ()
   } as typeof JSON.parse;
   const t0 = Date.now();
   // Match the production CLI: both periodic work and supervision run off the request thread.
-  const server = startServer(() => ({ ...ctx, now: Date.now() / 1000 }), { port: 0, listener: false, backgroundWorker: true });
+  const server = startServer(() => ({ ...ctx, now: Date.now() / 1000 }), { port: 0, listener: false, });
   const lags: number[] = [], hello: number[] = [];
   try {
     const probe = async () => {

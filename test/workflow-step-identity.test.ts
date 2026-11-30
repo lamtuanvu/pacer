@@ -375,7 +375,7 @@ test("neither bearer reaches a step operation over HTTP, even if the service car
   const { ctx, runId, own, file } = await setup();
   const creds = credentials(ctx, own, "both");
   const served = { ...ctx, env: { ...ctx.env, PACER_TASK_ID: own } };
-  const server = startServer(() => served, { port: 0, listener: false, pumpMs: 0, backgroundWorker: false, });
+  const server = startServer(() => served, { port: 0, listener: false, pumpMs: 0, });
   try {
     for (const bearer of Object.values(creds)) {
       for (const op of STEP_OPS) {

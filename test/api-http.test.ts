@@ -346,7 +346,7 @@ test("public server preserves the event-specific default fallback", async () => 
   const { outboxPath } = await import("../src/link/paths");
   const ctx = fakeCtx();
   appendOutbox(ctx, [{ seq: 1, envelope: { type: "alert", data: { key: "initial", level: "info", title: "Initial", body: "", at: ctx.now } } }]);
-  const server = startServer(() => ctx, { port: 0, pumpMs: 0, backgroundWorker: false, });
+  const server = startServer(() => ctx, { port: 0, pumpMs: 0, });
   stop = server.stop;
   const response = await fetch(`http://127.0.0.1:${server.port}/v3/events?since=3000000000001`, { headers: { authorization: `Bearer ${server.token}` } });
   const reader = response.body!.getReader();

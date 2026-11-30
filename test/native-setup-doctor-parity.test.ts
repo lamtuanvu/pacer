@@ -186,12 +186,12 @@ async function serve(dir: string, forward: boolean) {
   const stderr = new Response(child.stderr).text();
   const base = `http://127.0.0.1:${port}`;
   let token = "", ready = false;
-  // Doctor reports the background worker's state, which stays "starting" (or absent) after serve first answers.
+  // Doctor reports the Rust service loops' state, which becomes "running" on the first tick.
   for (const end = Date.now() + 60_000; !ready && Date.now() < end && child.exitCode === null; ) {
     try {
       token = readFileSync(join(dir, ".pacer/token"), "utf8").trim();
       ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok
-        && JSON.parse(readFileSync(join(dir, ".pacer/state/background-worker.json"), "utf8")).state === "running";
+        && JSON.parse(readFileSync(join(dir, ".pacer/state/service-loops.json"), "utf8")).state === "running";
     } catch {}
     if (!ready) await Bun.sleep(20);
   }

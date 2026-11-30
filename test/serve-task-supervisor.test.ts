@@ -1,4 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import * as tasks from "../src/tasks/api";
 import { startServer } from "../src/serve/http";
 import { fakeCtx } from "./helpers";
@@ -31,8 +33,7 @@ test("startServer no longer schedules a TypeScript supervision timer or worker",
   }
 });
 
-test("the worker-location module no longer exports a supervision worker", async () => {
-  const location = await import("../src/serve/worker-location");
-  expect("supervisionWorkerEntryURL" in location).toBe(false);
-  expect(typeof location.backgroundWorkerEntryURL).toBe("function");
+test("the retired worker entrypoints are gone", () => {
+  expect(existsSync(join(import.meta.dir, "../src/serve/worker-location.ts"))).toBe(false);
+  expect(existsSync(join(import.meta.dir, "../src/serve/background-worker.ts"))).toBe(false);
 });
