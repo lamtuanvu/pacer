@@ -582,7 +582,7 @@ test("pacer run show shell-quotes hostile branch names in suggested retry and sk
   }
 });
 
-test("run show lists only actionable fan-out failures and never suggests a non-held branch", async () => {
+test("run show lists retry for ordinary failures and retry+skip for held ones while the join waits", async () => {
   const w = world();
   const def = w.install({
     id: "t/mixed-fail", version: 1, entry: "review",
@@ -602,13 +602,22 @@ test("run show lists only actionable fan-out failures and never suggests a non-h
   // c stays running
   updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
   const items = deriveWorkflowAttention(w.ctx).filter(i => i.id.startsWith("step_failed:"));
-  expect(items.map(i => i.id)).toEqual([`step_failed:${run.id}:review#1/b`]);
+  expect(items.map(i => i.id).sort()).toEqual([
+    `step_failed:${run.id}:review#1/a`,
+    `step_failed:${run.id}:review#1/b`,
+  ].sort());
+  const ordinary = items.find(i => i.id.endsWith("/a"))!;
+  expect(ordinary.actions.map(a => a.op)).toEqual(["step.retry"]);
+  const held = items.find(i => i.id.endsWith("/b"))!;
+  expect(held.actions.map(a => a.op)).toEqual(["step.retry", "step.skip"]);
   const shown = await runCmd(["show", run.id], w.ctx, {});
   expect(shown.code).toBe(0);
+  expect(shown.out).toContain(`pacer step retry ${run.id} review --branch a`);
+  const aLine = shown.out.split("\n").find(l => l.includes("failed step review/a:"));
+  expect(aLine).toBeDefined();
+  expect(aLine!).not.toContain("skip");
   expect(shown.out).toContain(`pacer step retry ${run.id} review --branch b`);
   expect(shown.out).toContain(`pacer step skip ${run.id} review --branch b`);
-  expect(shown.out).not.toContain("--branch a");
-  expect(shown.out).not.toMatch(/failed step review\/a:/);
 });
 
 test("run show omits retry/skip commands when sanitising would change a branch argument", async () => {

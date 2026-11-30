@@ -14,7 +14,7 @@ import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 import { safeText } from "../dashboard/frame";
 import { shellCommand } from "../install/fsx";
 import type { Ctx } from "../types";
-import { isActionableFailedStep } from "../workflow/review";
+import { isActionableFailedStep, isSkippableFailedStep } from "../workflow/review";
 import type { StepRow } from "../workflow/store";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
@@ -32,10 +32,14 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
 
 interface OpenQuestion { id: string; stepId: string; text: string; answerer: string; answerType: string }
 
-/** Label for a failed step: collapse newlines so a hostile branch cannot forge a line. */
+/** Label for a failed step: escape controls so a hostile branch cannot forge a line or collapse. */
 function failedStepLabel(stepId: string, branch?: string): string {
-  const raw = branch !== undefined ? `${stepId}/${branch}` : stepId;
-  return raw.replace(/[\r\n\t]+/g, " ");
+  const escape = (s: string) => s
+    .replace(/\\/g, "\\\\")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\t/g, "\\t");
+  return branch !== undefined ? `${stepId}/${escape(branch)}` : stepId;
 }
 
 /** True when every argv element survives terminal sanitising unchanged. */
@@ -66,16 +70,20 @@ function nextActions(
     && isActionableFailedStep(asRows, s as StepRow));
   for (const s of failed) {
     const named = failedStepLabel(s.stepId, s.branch);
-    const branchArgs = s.branch !== undefined ? ["--branch", s.branch] as const : [];
+    const branchArgs = s.branch !== undefined ? ["--branch", s.branch] : [];
     const retryArgs = ["pacer", "step", "retry", run.id, s.stepId, ...branchArgs];
-    const skipArgs = ["pacer", "step", "skip", run.id, s.stepId, ...branchArgs];
-    if (!argsSurviveSanitising(retryArgs) || !argsSurviveSanitising(skipArgs)) {
+    const canSkip = isSkippableFailedStep(asRows, s as StepRow);
+    const skipArgs = canSkip ? ["pacer", "step", "skip", run.id, s.stepId, ...branchArgs] : null;
+    const cmds = skipArgs ? [retryArgs, skipArgs] : [retryArgs];
+    if (!cmds.every(argsSurviveSanitising)) {
       lines.push(
         `failed step ${named}: retry/skip command omitted — branch name contains characters that terminal sanitising would change`,
       );
       continue;
     }
-    lines.push(`failed step ${named}: ${shellCommand(retryArgs)}  or  ${shellCommand(skipArgs)}`);
+    lines.push(skipArgs
+      ? `failed step ${named}: ${shellCommand(retryArgs)}  or  ${shellCommand(skipArgs)}`
+      : `failed step ${named}: ${shellCommand(retryArgs)}`);
   }
   return lines;
 }
@@ -161,7 +169,6 @@ export async function runCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): Promi
       };
       if (json) return { code: 0, out: terminalJson(got, 2), err: "" };
       const questions = await call(ctx, "question.list", { run: pos[0], status: "open" }, deps) as OpenQuestion[];
-      // terminalText (not terminalLine): keep newlines inside shell-quoted branch/step values.
       return { code: 0, out: [renderRun(got.run, got.steps), ...nextActions(got.run, got.steps, questions, got.pendingApproval).map(terminalText)].join("\n"), err: "" };
     }
     if (sub === "answer" || sub === "stop") {

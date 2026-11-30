@@ -25,7 +25,7 @@ import {
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
-import { canSendBack, isActionableFailedStep, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
+import { canSendBack, isActionableFailedStep, isSkippableFailedStep, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
 import { stepRetriesSpent } from "./retries";
 import { claimedWakeups, hasOpenWakeup, liveTurn, stepWakeRef } from "./wakeups";
 
@@ -623,24 +623,30 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
       ...(row.branch !== undefined ? { branch: row.branch } : {}),
     };
     const subject = runDetailSubject(root);
+    const canSkip = isSkippableFailedStep(rows, row);
     const skip: Action = {
       label: "Skip step", op: "step.skip", params,
       confirm: `Skip step "${name}" of ${subject}? The run continues as if it had finished.`,
     };
+    const retry: Action = { label: "Retry step", op: "step.retry", params, style: "primary" as const };
+    const actions = stepRetriesSpent(rows, row)
+      ? (canSkip ? [skip] : [])
+      : (canSkip ? [retry, skip] : [retry]);
+    if (actions.length === 0) return [];
     return [{
       id: `step_failed:${run.id}:${row.stepId}#${row.attempt}${row.branch ? `/${row.branch}` : ""}`,
       kind: "orchestrator_failed" as const,
       severity: "blocked" as const,
       repo: null,
       title: clipCodePoints(`Step "${name}" failed`, QUESTION_TITLE_CLIP, true),
-      detail: `${subject}. ${failedStepReason(row.error)}. Retry it, or skip it to continue.`,
+      detail: canSkip
+        ? `${subject}. ${failedStepReason(row.error)}. Retry it, or skip it to continue.`
+        : `${subject}. ${failedStepReason(row.error)}. Retry it.`,
       raisedAt: at,
       since: at,
       notify: notifyLevelForRun("question", root, ctx.now, { since: at, unblocks: "run" }),
       ...(waitingOn ? { waitingOn } : {}),
-      actions: stepRetriesSpent(rows, row)
-        ? [skip]
-        : [{ label: "Retry step", op: "step.retry", params, style: "primary" as const }, skip],
+      actions,
       unblocks: "run" as const,
       run: attentionRunRef(root, letters),
     }];

@@ -1438,7 +1438,7 @@ test("skip/retry with two failed fan-out branches act on the named branch, not t
   await expect(skipFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
     .rejects.toMatchObject({ code: "invalid_input" });
   await expect(skipFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
-    .rejects.toThrow(/branch/);
+    .rejects.toThrow(/--branch/);
 
   // Press the second failed branch: skip b, leave a failed.
   await skipFailedStep(ctx, { runId: r.id, stepId: "check", branch: "b" }, undefined, deps);
@@ -1487,14 +1487,13 @@ test("skip/retry with two failed fan-out branches act on the named branch, not t
   )).toBe(false);
 });
 
-test("retry/skip of a non-held or already-joined fan-out branch refuse and leave other branches alone", async () => {
+test("ordinary fan-out failure retries branch-only while join waits; skip refuses; held b stays untouched", async () => {
   const { skipFailedStep, retryFailedStep } = await import("../src/workflow/engine");
   const { insertStep, updateRun } = await import("../src/workflow/store");
   const ctx = fakeCtx({ now: 1_700_000_000 });
   addDefinition(ctx, fanoutDef("any"), "source");
   const { deps, inputs } = fakeDeps();
   const r = await start(ctx, "t/fanout", deps);
-  const before = inputs.length;
   updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "a" }, {
     status: "failed", error: "executor error: boom", endedAt: ctx.now,
   });
@@ -1504,30 +1503,44 @@ test("retry/skip of a non-held or already-joined fan-out branch refuse and leave
   // c stays running
   updateRun(ctx, r.id, getRun(ctx, r.id)!.rev, { status: "waiting" });
 
-  await expect(retryFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps))
-    .rejects.toThrow(/not actionable|already joined/);
+  // Skip of an ordinary failure does not go through the join — refuse, keep retry.
   await expect(skipFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps))
-    .rejects.toThrow(/not actionable|already joined/);
+    .rejects.toThrow(/retry is available/);
   expect(branchRow(ctx, r.id, "a").status).toBe("failed");
-  expect(branchRow(ctx, r.id, "a").advancedAt).toBeUndefined();
+  expect(branchRow(ctx, r.id, "b")).toMatchObject({ status: "failed", error: "review rejected" });
+  expect(branchRow(ctx, r.id, "c").status).toBe("running");
+
+  // Retrying ordinary a restarts only a; held b and running c stay put.
+  const before = inputs.length;
+  await retryFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps);
+  expect(stepsOfRun(ctx, r.id).some(s =>
+    s.stepId === "check" && s.branch === "a" && s.attempt === 2
+      && (s.status === "running" || s.status === "waiting"),
+  )).toBe(true);
   expect(branchRow(ctx, r.id, "b")).toMatchObject({ status: "failed", error: "review rejected" });
   expect(branchRow(ctx, r.id, "b").advancedAt).toBeUndefined();
   expect(branchRow(ctx, r.id, "c").status).toBe("running");
-  expect(inputs.length).toBe(before);
-  expect(getRun(ctx, r.id)!.status).toBe("waiting");
+  expect(inputs.length).toBeGreaterThan(before);
 
   // Retrying the held branch restarts only b.
-  await retryFailedStep(ctx, { runId: r.id, stepId: "check", branch: "b" }, undefined, deps);
-  expect(stepsOfRun(ctx, r.id).some(s =>
+  const rHeld = await start(ctx, "t/fanout", deps);
+  updateStep(ctx, { runId: rHeld.id, stepId: "check", attempt: 1, branch: "a" }, {
+    status: "failed", error: "executor error: boom", endedAt: ctx.now,
+  });
+  updateStep(ctx, { runId: rHeld.id, stepId: "check", attempt: 1, branch: "b" }, {
+    status: "failed", error: "review rejected", endedAt: ctx.now,
+  });
+  updateRun(ctx, rHeld.id, getRun(ctx, rHeld.id)!.rev, { status: "waiting" });
+  await retryFailedStep(ctx, { runId: rHeld.id, stepId: "check", branch: "b" }, undefined, deps);
+  expect(stepsOfRun(ctx, rHeld.id).some(s =>
     s.stepId === "check" && s.branch === "b" && s.attempt === 2
       && (s.status === "running" || s.status === "waiting"),
   )).toBe(true);
-  expect(stepsOfRun(ctx, r.id).some(s =>
+  expect(stepsOfRun(ctx, rHeld.id).some(s =>
     s.stepId === "check" && s.branch === "a" && s.attempt > 1,
   )).toBe(false);
-  expect(branchRow(ctx, r.id, "c").status).toBe("running");
 
-  // After the join resolves, a leftover non-held failure is not actionable.
+  // After the join resolves, a leftover ordinary failure is not actionable.
   const r2 = await start(ctx, "t/fanout", deps);
   updateStep(ctx, { runId: r2.id, stepId: "check", attempt: 1, branch: "a" }, {
     status: "failed", error: "executor error: left", endedAt: ctx.now,
@@ -1548,4 +1561,178 @@ test("retry/skip of a non-held or already-joined fan-out branch refuse and leave
   await expect(skipFailedStep(ctx, { runId: r2.id, stepId: "check", branch: "a" }, undefined, deps))
     .rejects.toThrow(/not actionable|already joined/);
   expect(stepsOfRun(ctx, r2.id).find(s => s.stepId === "check" && s.branch === "a")!.status).toBe("failed");
+});
+
+async function stepFailedWakeRefs(ctx: Ctx, runId: string): Promise<string[]> {
+  const { needsOrchestrator, openWakeups } = await import("../src/workflow/wakeups");
+  const open = openWakeups(ctx, runId).filter(w => w.cause === "step_failed" || w.cause === "step_invalid");
+  const needed = needsOrchestrator(ctx).filter(n =>
+    n.runId === runId && (n.cause === "step_failed" || n.cause === "step_invalid"),
+  );
+  return [...new Set([...open.map(w => w.ref), ...needed.map(n => n.ref)])].sort();
+}
+
+test("real tick: join any wakes on ordinary failure before the join, clears after, next step runs", async () => {
+  const { stepWakeRef } = await import("../src/workflow/wakeups");
+  const { retryFailedStep } = await import("../src/workflow/engine");
+  const ctx = fakeCtx({ now: 1_700_000_000 });
+  addDefinition(ctx, fanoutDef("any"), "source");
+  const { deps } = fakeDeps();
+  const r = await start(ctx, "t/fanout", deps);
+  const aRef = stepWakeRef(r.id, "check", 1, "a");
+  const latestA = () => stepsOfRun(ctx, r.id)
+    .filter(s => s.stepId === "check" && s.branch === "a")
+    .sort((x, y) => y.attempt - x.attempt)[0]!;
+
+  await driveBranch(ctx, r.id, "a", deps, "failed");
+  expect(getRun(ctx, r.id)!.status).toBe("running");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([aRef]);
+
+  // Retry before the join is branch-only and clears that wake.
+  await retryFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps);
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([]);
+  expect(branchRow(ctx, r.id, "b").status).toBe("running");
+  expect(branchRow(ctx, r.id, "c").status).toBe("running");
+
+  // Fail the retried attempt so a wake is open when the join passes via b.
+  const retried = latestA();
+  expect(retried.attempt).toBe(2);
+  settle(ctx, retried.taskId!, "failed");
+  await onTaskSettled(ctx, retried.taskId!, undefined, deps);
+  expect(await stepFailedWakeRefs(ctx, r.id)).toContain(stepWakeRef(r.id, "check", 2, "a"));
+
+  await driveBranch(ctx, r.id, "b", deps, "done", { v: "vb" });
+  expect(getRun(ctx, r.id)!.status).toBe("done");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([]);
+  expect(latestA().advancedAt).toBeDefined();
+});
+
+test("real tick: join quorum wakes before join, clears when quorum passes, after step runs", async () => {
+  const { stepWakeRef } = await import("../src/workflow/wakeups");
+  const ctx = fakeCtx({ now: 1_700_000_000 });
+  addDefinition(ctx, {
+    id: "t/fanout-after",
+    version: 1,
+    steps: {
+      check: {
+        type: "fanout", branches: ["a", "b", "c"],
+        each: { type: "agent", kind: "review", prompt: "Check {{branch}}" },
+        join: { quorum: 2 },
+      },
+      after: { type: "agent", kind: "research", prompt: "After join" },
+      done: { type: "end" },
+    },
+    edges: [{ from: "check", to: "after" }, { from: "after", to: "done" }],
+    entry: "check",
+  }, "source");
+  const { deps } = fakeDeps();
+  const r = await start(ctx, "t/fanout-after", deps);
+  const aRef = stepWakeRef(r.id, "check", 1, "a");
+
+  await driveBranch(ctx, r.id, "a", deps, "failed");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([aRef]);
+
+  await driveBranch(ctx, r.id, "b", deps, "done", { v: "vb" });
+  expect(getRun(ctx, r.id)!.status).toBe("running");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([aRef]);
+
+  await driveBranch(ctx, r.id, "c", deps, "done", { v: "vc" });
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([]);
+  expect(branchRow(ctx, r.id, "a").advancedAt).toBeDefined();
+  const after = stepsOfRun(ctx, r.id).find(s => s.stepId === "after");
+  expect(after).toMatchObject({ status: "running" });
+});
+
+test("real tick: join all ordinary failure ends the run without a stuck step_failed wake", async () => {
+  const ctx = fakeCtx({ now: 1_700_000_000 });
+  addDefinition(ctx, fanoutDef("all"), "source");
+  const { deps } = fakeDeps();
+  const r = await start(ctx, "t/fanout", deps);
+
+  await driveBranch(ctx, r.id, "a", deps, "failed");
+  expect(getRun(ctx, r.id)!.status).toBe("failed");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([]);
+});
+
+test("real tick: all join-any branches failing ends the run without a stuck step_failed wake", async () => {
+  const { stepWakeRef } = await import("../src/workflow/wakeups");
+  const ctx = fakeCtx({ now: 1_700_000_000 });
+  addDefinition(ctx, fanoutDef("any"), "source");
+  const { deps } = fakeDeps();
+  const r = await start(ctx, "t/fanout", deps);
+
+  await driveBranch(ctx, r.id, "a", deps, "failed");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([stepWakeRef(r.id, "check", 1, "a")]);
+  await driveBranch(ctx, r.id, "b", deps, "failed");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([
+    stepWakeRef(r.id, "check", 1, "a"),
+    stepWakeRef(r.id, "check", 1, "b"),
+  ].sort());
+  await driveBranch(ctx, r.id, "c", deps, "failed");
+  expect(getRun(ctx, r.id)!.status).toBe("failed");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([]);
+});
+
+test("real tick: ordinary failure and a later held branch both raise wakes while the join waits", async () => {
+  const { stepWakeRef } = await import("../src/workflow/wakeups");
+  const ctx = fakeCtx({ now: 1_700_000_000 });
+  addDefinition(ctx, fanoutDef("any"), "source");
+  const { deps } = fakeDeps();
+  const r = await start(ctx, "t/fanout", deps);
+
+  await driveBranch(ctx, r.id, "a", deps, "failed");
+  const ordinaryRef = stepWakeRef(r.id, "check", 1, "a");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([ordinaryRef]);
+
+  updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "b" }, {
+    status: "failed", error: "review rejected", endedAt: ctx.now,
+  });
+  const heldRef = stepWakeRef(r.id, "check", 1, "b");
+  expect(await stepFailedWakeRefs(ctx, r.id)).toEqual([ordinaryRef, heldRef].sort());
+});
+
+test("CLI refuse for several open failures names --branch and escapes CR in branch names", async () => {
+  const { skipFailedStep } = await import("../src/workflow/engine");
+  const { updateRun } = await import("../src/workflow/store");
+  const { stepCmd } = await import("../src/commands/run");
+  const spoof = "a\rb";
+  const ctx = fakeCtx({ now: 1_700_000_000 });
+  addDefinition(ctx, {
+    id: "t/fanout-escape",
+    version: 1,
+    steps: {
+      check: {
+        type: "fanout",
+        branches: [spoof, "c"],
+        each: { type: "agent", kind: "review", prompt: "Check {{branch}}" },
+        join: "all",
+      },
+      done: { type: "end" },
+    },
+    edges: [{ from: "check", to: "done" }],
+    entry: "check",
+  }, "source");
+  const { deps } = fakeDeps();
+  const r = await start(ctx, "t/fanout-escape", deps);
+  updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: spoof }, {
+    status: "failed", error: "review rejected", endedAt: ctx.now,
+  });
+  updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "c" }, {
+    status: "failed", error: "review rejected", endedAt: ctx.now,
+  });
+  updateRun(ctx, r.id, getRun(ctx, r.id)!.rev, { status: "waiting" });
+
+  await expect(skipFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
+    .rejects.toThrow(/--branch/);
+  await expect(skipFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
+    .rejects.toThrow(/a\\rb/);
+  await expect(skipFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
+    .rejects.not.toThrow(/several open failures \(ab[,)]/);
+
+  const cli = await stepCmd(["skip", r.id, "check"], ctx, { delegate: deps.delegate });
+  expect(cli.code).toBe(2);
+  expect(cli.err).toContain("--branch");
+  expect(cli.err).toContain("a\\rb");
+  expect(cli.err).not.toMatch(/several open failures \(ab[,)]/);
+  expect(cli.err.split("\n").filter(l => l.includes("several open") || l.includes("a\\rb")).every(l => !l.includes("\r"))).toBe(true);
 });

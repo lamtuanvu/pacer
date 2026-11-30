@@ -5,7 +5,7 @@ import type { Database } from "bun:sqlite";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { canAutoDecide, orchestratorMayApprove } from "./auto";
-import { reviewDueTask, waitsOnPerson } from "./review";
+import { isActionableFailedStep, reviewDueTask, waitsOnPerson } from "./review";
 import {
   getDefinition, getRun, liveRuns, rootRunId, stepsOfRun, updateStep, workflowDatabase,
   type StepRow,
@@ -284,6 +284,8 @@ export function wakeCauseStillOpen(ctx: Ctx, runId: string, cause: WakeCause, re
     if (heldByQuestion(ctx, step)) return false;
     if (cause === "step_failed" || cause === "step_invalid") {
       if (step.status !== "failed" || step.advancedAt) return false;
+      // Fan-out branch failures stay open only while the join has not resolved.
+      if (!isActionableFailedStep(steps, step)) return false;
       const later = steps.some(s =>
         s.stepId === stepId
         && (branch === undefined ? s.branch === undefined : s.branch === branch)
@@ -642,6 +644,14 @@ export function needsOrchestrator(ctx: Ctx): NeedsOrchestrator[] {
     if (openBlockingAsk(ctx, {
       runId: row.run_id, stepId: row.step_id, attempt: row.attempt, branch: row.branch || undefined,
     })) continue;
+    const steps = stepsOfRun(ctx, row.run_id);
+    const stepRow = steps.find(s =>
+      s.stepId === row.step_id
+      && s.attempt === row.attempt
+      && (row.branch == null ? s.branch === undefined : s.branch === row.branch),
+    );
+    // Match retry: a fan-out branch whose join already resolved owes no decision.
+    if (stepRow && !isActionableFailedStep(steps, stepRow)) continue;
     const ref = stepWakeRef(row.run_id, row.step_id, row.attempt, row.branch ?? undefined);
     const cause: WakeCause = row.error === "no step result" ? "step_invalid" : "step_failed";
     if (hasOpenWakeup(ctx, root, cause, ref)) continue;
