@@ -3763,6 +3763,72 @@ mod tests {
         assert_eq!(super::resume_capture_token(None, None), None);
     }
 
+    #[tokio::test]
+    async fn ensure_registered_client_returns_reuse_failed_when_re_register_fails() {
+        // Call-site proof for C1: heartbeat rejected → re-register 500 must be reuseFailed.
+        // A plain "stopped" here would let the Connect arm call resume again forever.
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for expected in [
+                "post /v3/ops/client.heartbeat ",
+                "post /v3/ops/client.register ",
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = Vec::new();
+                loop {
+                    let mut buffer = [0; 1024];
+                    let length = match stream.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(_) => break,
+                    };
+                    request.extend_from_slice(&buffer[..length]);
+                    if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let request = String::from_utf8_lossy(&request).to_lowercase();
+                assert!(
+                    request.starts_with(expected),
+                    "expected {expected:?}, got {}",
+                    request.lines().next().unwrap_or("")
+                );
+                write!(
+                    stream,
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+        });
+        let session = super::Session::for_capture_test(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            origin,
+        );
+        let result = super::ensure_registered_client(&session, "prior-client").await;
+        server.join().unwrap();
+        let Err(err) = result else {
+            panic!("re-register 500 must end resume with reuseFailed");
+        };
+        assert_eq!(crate::logic::session_end_code(&err), "reuseFailed");
+        assert!(
+            err.contains("client re-register failed"),
+            "detail must name the register step: {err}"
+        );
+        assert!(
+            !crate::logic::session_reuse_eligible(&err),
+            "{err} must not re-enter TrySessionReuse"
+        );
+        assert_eq!(
+            crate::logic::classify_connect_error(&err, true),
+            crate::logic::ConnectErrorKind::Recover
+        );
+    }
+
     #[test]
     fn session_reuse_decision_matches_probe_outcomes() {
         use crate::logic::{
