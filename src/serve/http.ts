@@ -1,6 +1,4 @@
-import { autoCleanSweep } from "../core/tasks";
 import { pluginNativeRoute } from "./plugin-native";
-import { startTaskHistory } from "../tasks/history";
 import { refreshConnectedIntegrations } from "../core/integrations";
 import { authorizeWorkGrant, authorizeAssistantGrant } from "../dispatch/work";
 import { RUN_GRANT_OPS, verifyRunGrant } from "../workflow/run-grant";
@@ -105,7 +103,7 @@ export function startServer(
       .catch(() => { /* workflow sync is best-effort */ });
   }, 0);
   recoverJobs(initialCtx, undefined, async () => recoverFixtureHandover(initialCtx.pacerHome, compiledNativeFixture(),
-    async () => (await triggerHandover({ ...getCtx(), now: Date.now() / 1000 })).summary));
+    async () => (await triggerHandover({ ...getCtx(), now: Date.now() / 1000 })).summary), { only: "update.apply-restart" });
   // Serving diagnostics must not wait on account configuration writes. New local
   // launches serialize with this job through the shared installation lock.
   void Promise.resolve().then(() => refreshConnectedIntegrations(initialCtx)).then(results => {
@@ -127,9 +125,6 @@ export function startServer(
   let statusPending: Promise<void> | null = null;
   let stopped = false;
   let listener: ReturnType<typeof startHealthListener> | undefined;
-  // Periodic loops owned by the background worker; left undefined when it runs them.
-  let cleanStart: ReturnType<typeof setTimeout> | undefined;
-  let cleanTimer: ReturnType<typeof setInterval> | undefined;
   let certificationTimer: ReturnType<typeof setInterval> | undefined;
   let brokerTimer: ReturnType<typeof setInterval> | undefined;
   let usageStart: ReturnType<typeof setTimeout> | undefined;
@@ -468,23 +463,6 @@ export function startServer(
                 typeof beforeState === "string" ? beforeState : null,
               ),
             });
-          } catch (error) {
-            const { toApiError, httpStatus } = await import("../api/errors");
-            const body = toApiError(error);
-            return Response.json({ error: body }, { status: httpStatus(body.code) });
-          }
-        }
-        if (pathname === "/_internal/task-auto-clean" && req.method === "POST") {
-          if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
-          try {
-            const body = await req.json().catch(() => null);
-            const ids = body && typeof body === "object" && !Array.isArray(body) ? (body as { ids?: unknown }).ids : undefined;
-            if (!Array.isArray(ids) || ids.some(id => typeof id !== "string")) {
-              const { CoreError } = await import("../core/errors");
-              throw new CoreError("invalid_input", "ids required");
-            }
-            const { taskAutoCleanBridge } = await import("../api/task-clean-bridge");
-            return Response.json({ result: await taskAutoCleanBridge(getCtx(), ids) });
           } catch (error) {
             const { toApiError, httpStatus } = await import("../api/errors");
             const body = toApiError(error);
@@ -847,7 +825,6 @@ export function startServer(
     throw error;
   }
   void desktopUpdates.start().catch(() => { console.error("pacer: desktop update startup requires recovery"); });
-  const history = startTaskHistory(initialCtx);
   const unregisterJobs = registerJobDaemon(initialCtx);
   refreshSnapshot();
   let busy = false;
@@ -869,20 +846,9 @@ export function startServer(
       });
     }).catch(() => []).finally(() => { busy = false; refreshSnapshot(); });
   };
-  let cleaning = false;
-  const sweep = () => {
-    if (stopped || cleaning) return;
-    cleaning = true;
-    void Promise.resolve().then(async () => {
-      const ctx = getCtx();
-      await autoCleanSweep(ctx);
-    }).catch(error => console.warn(`pacer: automatic cleanup failed: ${String(error)}`))
-      .finally(() => { cleaning = false; });
-  };
-  if (!bg) {
-    cleanStart = setTimeout(sweep, 0);
-    cleanTimer = setInterval(sweep, 60 * 60_000);
-  }
+  // The auto-clean sweep is owned by the Rust service loop (M3 B1.3). It starts
+  // after the Core child and stops before Core shutdown; this process only
+  // answers the private loop effects the loop still needs from Core.
   // Supervision is owned by the Rust service loop (M3 B1.1). It starts after
   // the Core child and stops before Core shutdown; this process only answers
   // the private loop effects the loop still needs from Core.
@@ -1055,8 +1021,6 @@ export function startServer(
     readCache.stop();
     unregisterJobs();
     stopped = true;
-    clearTimeout(cleanStart);
-    clearInterval(cleanTimer);
     clearInterval(certificationTimer);
     clearInterval(brokerTimer);
     clearTimeout(usageStart);
@@ -1089,7 +1053,7 @@ export function startServer(
     writeBgDiag();
     for (const watcher of watchers) watcher.close();
     server.stop(true);
-    stopPromise = Promise.all([bgStopped, history.stop(), shutdownPlugins(initialCtx)]).then(() => {
+    stopPromise = Promise.all([bgStopped, shutdownPlugins(initialCtx)]).then(() => {
       bgDiag.state = "stopped";
       writeBgDiag();
     });

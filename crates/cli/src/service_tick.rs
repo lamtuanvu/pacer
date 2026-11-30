@@ -10,6 +10,8 @@ use pacer_foundation::{
 };
 use pacer_service::{
     CoreEffects, LoopError, LoopName, Supervise,
+    clean::sweep_once,
+    recover_jobs,
     supervise::NoCoreEffects,
     tick_once,
 };
@@ -68,9 +70,19 @@ pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
         eprintln!("pacer: _service-tick is a test command");
         return 2;
     }
-    let Some(name) = args.get(1).and_then(|value| LoopName::parse(value)) else {
-        eprintln!("pacer: _service-tick expects a known loop name");
-        return 2;
+    // Job recovery is a once-at-start step, not a scheduled service loop: it has
+    // no `LoopName`, and parity tests drive it through the same hidden command.
+    let jobs = args.get(1).is_some_and(|value| value == "jobs");
+    let name = if jobs {
+        None
+    } else {
+        match args.get(1).and_then(|value| LoopName::parse(value)) {
+            Some(name) => Some(name),
+            None => {
+                eprintln!("pacer: _service-tick expects a known loop name");
+                return 2;
+            }
+        }
     };
     let home = env
         .get("HOME")
@@ -90,18 +102,30 @@ pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
         .build()
         .expect("pacer-service tick runtime");
     let result = runtime.block_on(async {
-        match name {
-            LoopName::Supervise => {
-                let supervise = Supervise::new(effects(env), self_command(env));
-                tick_once(&supervise, &ctx).await
+        if jobs {
+            recover_jobs(&ctx).map(|_| ())
+        } else {
+            match name {
+                Some(LoopName::Supervise) => {
+                    let supervise = Supervise::new(effects(env), self_command(env));
+                    tick_once(&supervise, &ctx).await
+                }
+                Some(LoopName::Sweep) => sweep_once(&ctx, effects(env).as_ref()).await,
+                Some(LoopName::History) => {
+                    let ctx = ctx.clone();
+                    tokio::task::spawn_blocking(move || pacer_service::maintain_history(&ctx))
+                        .await
+                        .map_err(|error| LoopError::other(error.to_string()))?
+                }
+                Some(other) => Err(LoopError::other(format!("service loop {other} is not implemented"))),
+                None => unreachable!("validated above"),
             }
-            other => Err(LoopError::other(format!("service loop {other} is not implemented"))),
         }
     });
     match result {
         Ok(()) => 0,
         Err(error) => {
-            eprintln!("pacer: _service-tick {name} failed: {error}");
+            eprintln!("pacer: _service-tick {} failed: {error}", args[1]);
             1
         }
     }

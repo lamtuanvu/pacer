@@ -18,5 +18,9 @@ export async function msgEffectsBridge(ctx: Ctx, request: unknown, spawn?: Spawn
     await publishTaskMessages(ctx, r.taskIds as (string | null)[]);
     return { ok: true };
   }
+  if (r.kind === "clean.remote") {
+    const { loopEffectsBridge } = await import("./loop-effects-bridge");
+    return loopEffectsBridge(ctx, r, spawn ? { spawnRunner: spawn } : {});
+  }
   throw new CoreError("invalid_input", "message effect required");
 }

@@ -1,5 +1,6 @@
 import { CoreError } from "../core/errors";
 import { reapLiveWorkers } from "../exec/live";
+import { cleanTask } from "../tasks/cleanup";
 import { superviseAgentSessionChecks } from "../session/agents-checks";
 import { spawnRunner, summarizeTask, superviseTask, type SpawnRunner } from "../tasks/api";
 import type { Ctx } from "../types";
@@ -21,6 +22,19 @@ export async function loopEffectsBridge(ctx: Ctx, request: unknown, deps: LoopEf
   const kind = (request as { kind?: unknown }).kind;
   if (typeof kind !== "string") throw new CoreError("invalid_input", "kind required");
   switch (kind) {
+    // B1.3: remote worktree legs of `cleanTask` still need Core's SSH grants.
+    // Deleted by B0c, which lets Rust issue configured-host calls itself.
+    case "clean.remote": {
+      const ids = (request as { ids?: unknown }).ids;
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== "string")) {
+        throw new CoreError("invalid_input", "ids required");
+      }
+      const results = await Promise.all((ids as string[]).map(id => cleanTask(ctx, id)));
+      return {
+        removed: results.flatMap(result => result.removed),
+        kept: results.flatMap(result => result.kept),
+      };
+    }
     case "supervise.live-workers": {
       const released = ctx.readOnly ? [] : await reapLiveWorkers(ctx);
       return { released };
