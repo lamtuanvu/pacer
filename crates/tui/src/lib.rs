@@ -1,5 +1,7 @@
 //! Dashboard frame renderer and the state, input, theme and controller library
-//! ports of `src/dashboard/`. Nothing registers native operations (B11-2 links it).
+//! ports of `src/dashboard/`. The CLI composes this crate for `pacer dashboard`
+//! (CRATE-4 amendment 0.28.0).
+pub use crossterm;
 mod home;
 mod layout;
 mod model;

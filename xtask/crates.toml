@@ -160,7 +160,7 @@ layer = 8
 
 [crates.pacer-tui]
 layer = 8
-heavy = ["ratatui"]
+heavy = ["ratatui", "crossterm"]
 
 [crates.pacer-plugin-ops]
 layer = 5
