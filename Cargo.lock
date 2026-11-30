@@ -1503,6 +1503,7 @@ dependencies = [
  "flate2",
  "http",
  "jiff",
+ "libc",
  "pacer-cli-render",
  "pacer-foundation",
  "pacer-server",

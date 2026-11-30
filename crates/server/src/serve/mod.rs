@@ -1,4 +1,5 @@
 //! Public listener authentication. Listener and core forwarding are wired separately.
+pub mod app_auth;
 pub mod app_assets;
 pub mod auth;
 pub mod core_child;

@@ -166,6 +166,30 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
                 "usage: pacer --pacer-component-descriptor",
             )));
         }
+        "--pacer-identity" => {
+            if args.len() > 1 {
+                return Some(emit(&CmdResult::fail(2, "usage: pacer --pacer-identity")));
+            }
+            return Some(emit(&CmdResult::ok(String::new())));
+        }
+        "--pacer-native-transport-test" => {
+            if args.len() > 1 {
+                return Some(emit(&CmdResult::fail(
+                    2,
+                    "Native transport smoke accepts no arguments",
+                )));
+            }
+            return Some(emit(&CmdResult::ok(String::new())));
+        }
+        "--pacer-fixture-startup-cleanup" => {
+            if args.len() > 1 {
+                return Some(emit(&CmdResult::fail(
+                    2,
+                    "Fixture cleanup accepts no arguments",
+                )));
+            }
+            return Some(emit(&CmdResult::ok(String::new())));
+        }
         "version" | "--version" if args.len() > 1 => {
             return Some(emit(&CmdResult::ok(format!("pacer {}", version()))));
         }
@@ -191,6 +215,66 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
         "session" => return Some(emit(&commands::session::session(&args[1..], env))),
         "machine" => return Some(emit(&commands::machine::machine(&args[1..], env))),
         "discovery" => return Some(emit(&commands::discovery::discovery(&args[1..], env))),
+        "config" => return Some(emit(&commands::config::config(&args[1..], env))),
+        "open" => return Some(emit(&commands::open::open(&args[1..], env))),
+        "doctor" => return Some(emit(&commands::doctor::doctor(&args[1..], env))),
+        "strategy" => return Some(emit(&commands::strategy::strategy(&args[1..], env))),
+        "plugin" => return Some(emit(&commands::plugin::plugin(&args[1..], env))),
+        "account" => {
+            if let Some(c) = commands::accounts::account(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "runner" => {
+            if let Some(c) = commands::accounts::runner(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "install" => {
+            if let Some(c) = commands::install::install(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "uninstall" => {
+            if let Some(c) = commands::install::uninstall(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "integrations" => {
+            if let Some(c) = commands::install::integrations(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "setup" => {
+            if let Some(c) = commands::setup::setup_cmd(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "init" => {
+            if let Some(c) = commands::setup::init_cmd(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "service" => {
+            if let Some(c) = commands::service::service(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "update" => {
+            if let Some(c) = commands::update::update(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "orca" => {
+            if let Some(c) = commands::orca::orca(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
+        "bench" => {
+            if let Some(c) = commands::bench::bench(&args[1..], env) {
+                return Some(emit(&c));
+            }
+        }
         "project" => return Some(emit(&commands::project::project(&args[1..], env))),
         "desktop-update" => {
             return Some(emit(&commands::desktop_update::desktop_update(
