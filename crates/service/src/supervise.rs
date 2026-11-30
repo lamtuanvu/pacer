@@ -238,9 +238,9 @@ fn settle_prelaunch(ctx: &Ctx, store: &mut TaskStore, selected: &Value, state: &
             return;
         }
         let had_run = task.get("run").is_some();
-        remove_fields(task, &["stopPending", "pendingAttempt", "childPid"]);
+        remove_fields(task, &["stopPending", "runClaim"]);
         if had_run {
-            remove_fields(task, &["runClaim", "run", "runnerPid"]);
+            remove_fields(task, &["run", "runnerPid"]);
         }
         task["state"] = json!(state);
         task["result"] = json!({
@@ -303,18 +303,8 @@ fn record_stopped_handover(ctx: &Ctx, store: &mut TaskStore, selected: &Value, e
 /// selected revision still wins the CAS.
 async fn relaunch(ctx: &Ctx, self_command: &[String], store: &mut TaskStore, selected: &Value) -> Result<(), LoopError> {
     let id = match text(selected, "id") { Some(id) => id, None => return Ok(()) };
-    let written = match store.update(id, revision(selected), ctx.now, |task| {
-        task["resumeSpawnedAt"] = json!(ctx.now);
-        if task.pointer("/handover/state").and_then(Value::as_str) == Some("handed-over")
-            && task.pointer("/handover/replacementAt").is_none()
-        {
-            task["handover"]["replacementAt"] = json!(ctx.now);
-        }
-    }) {
-        Ok(written) => written,
-        Err(pacer_store::StoreError::Conflict) => return Ok(()),
-        Err(error) => return Err(LoopError::store(error)),
-    };
+    // Allocate the lease first, as TypeScript does: a refused lease must not
+    // leave a replacement marker that would throttle the next tick for 60 s.
     let lease = match begin_blocker(
         &ctx.pacer_home,
         Blocker {
@@ -329,10 +319,21 @@ async fn relaunch(ctx: &Ctx, self_command: &[String], store: &mut TaskStore, sel
             return Ok(());
         }
     };
+    match store.update(id, revision(selected), ctx.now, |task| {
+        task["resumeSpawnedAt"] = json!(ctx.now);
+        if task.pointer("/handover/state").and_then(Value::as_str) == Some("handed-over")
+            && task.pointer("/handover/replacementAt").is_none()
+        {
+            task["handover"]["replacementAt"] = json!(ctx.now);
+        }
+    }) {
+        Ok(_) => {}
+        Err(pacer_store::StoreError::Conflict) => return Ok(()),
+        Err(error) => return Err(LoopError::store(error)),
+    };
     if let Err(error) = runner_spawn::launch(ctx, self_command, id, lease.id()).await {
         eprintln!("pacer: service task {id} runner relaunch failed: {error}");
     }
-    let _ = written;
     Ok(())
 }
 
@@ -407,8 +408,14 @@ async fn supervise_record(
         return Ok(());
     }
 
-    // (b)/(c) An executor-provider stop needs Core's one-use grant.
-    if state == "running" && executor_provider.is_some() && stop_pending.is_some() && run.is_some() {
+    // (b)/(c) An executor-provider stop needs Core's one-use grant. A recorded
+    // stop (attempt already on the record) must also go to Core, even with no
+    // run dir: its held-root settlement and conversation end reason live there.
+    if state == "running"
+        && executor_provider.is_some()
+        && stop_pending.is_some()
+        && (run.is_some() || recorded_stop_pending(task))
+    {
         let result = supervise.effects.call(json!({"kind":"supervise.stop-reconcile","id":id})).await?;
         let _ = result;
         return Ok(());
