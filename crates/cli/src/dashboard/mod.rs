@@ -16,6 +16,7 @@ use pacer_tui::{
     controller::{DashClient, Dashboard, DashboardDeps, FallbackClient, Outcome},
     crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, poll, read},
     input::Keys,
+    state::{KeyContext, ScreenId},
     theme::detect_theme,
 };
 use serde_json::Value;
@@ -110,6 +111,51 @@ pub fn trim_frame(frame: &str) -> String {
             .map(|line| line.trim_end().to_string()),
     );
     out.join("\n")
+}
+
+/// The keys the reducer needs come from the visible screen (`controller.ts:328`).
+/// The library leaves `key_ctx` empty; the embedding CLI fills it from the
+/// snapshot and the current frame input, so number/tab keys work live.
+fn refresh_key_ctx<C: DashClient>(dash: &mut Dashboard<C>) {
+    let input = dash.frame_input();
+    let snapshot = &input["snapshot"];
+    let setup_open = snapshot["setup"].is_object()
+        && snapshot["setup"]["onboarded"] != true
+        && snapshot["setup"]["complete"] != true;
+    let mut tabs: Vec<ScreenId> = vec!["home", "review", "sessions", "runs", "settings"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    if setup_open {
+        tabs.push("setup".to_string());
+    }
+    let sections = [
+        "planner", "accounts", "executors", "machine", "hosts", "routing", "projects",
+        "strategies", "updates", "notifications", "appearance",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    dash.key_ctx = KeyContext {
+        tabs,
+        sections: Some(sections),
+        page: dash.deps.height.saturating_sub(2) as i64,
+        wide: dash.deps.width >= 110,
+        has_detail: !input["details"].is_null() && input["details"].as_object().is_some_and(|m| !m.is_empty()),
+        repos: snapshot["repos"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .filter_map(|row| row["key"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        ops: dash
+            .ops
+            .clone()
+            .unwrap_or_default(),
+        ..KeyContext::default()
+    };
 }
 
 fn ctx_from(env: &HashMap<String, String>) -> Ctx {
@@ -406,6 +452,7 @@ fn interactive(ctx: &Ctx, dash: &mut Dashboard<client::SharedClient<ClientT>>) -
     if let Err(error) = dash.refresh() {
         dash.report_error(&error);
     }
+    refresh_key_ctx(dash);
     paint(dash, &mut out);
 
     while exit.is_none() {
@@ -489,6 +536,7 @@ fn interactive(ctx: &Ctx, dash: &mut Dashboard<client::SharedClient<ClientT>>) -
                 fallback_shown = true;
             }
             let _ = dash.refresh();
+            refresh_key_ctx(dash);
             paint(dash, &mut out);
             next_refresh = Instant::now() + Duration::from_millis(REFRESH_EVERY_MS);
         }
