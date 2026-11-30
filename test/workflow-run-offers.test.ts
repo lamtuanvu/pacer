@@ -107,3 +107,21 @@ test("an unchanged offer is accepted on the first press although the revision mo
     await w.press(held);
   }
 });
+
+test("a budget warning press is accepted when only its live count text moved", async () => {
+  const w = await world("budget");
+  // Drop from spent to warn so the detail carries a live used/of count.
+  const spent = parseSpent(w.run().spent);
+  const budget = parseBudget(w.run().budget);
+  spent.orchestratorTurns = Math.floor(budget.orchestratorTurns * 0.85);
+  updateRun(w.ctx, w.id, w.run().rev, { spent: serializeSpent(spent) });
+  const item = (await w.call("snapshot.get", {}) as { snapshot: { attention: AttentionItem[] } }).snapshot.attention
+    .find(i => i.id === `budget_warn:${w.id}`)!;
+  const action = item.actions.find(a => a.label === "Add 20 planning steps")!;
+  const held = { item, action };
+  // Another turn advances the count in the detail without changing the offer's params.
+  spent.orchestratorTurns = Math.min(budget.orchestratorTurns - 1, spent.orchestratorTurns + 1);
+  updateRun(w.ctx, w.id, w.run().rev, { spent: serializeSpent(spent) });
+  await w.call("run.seen", { id: w.id });
+  await w.press(held);
+});

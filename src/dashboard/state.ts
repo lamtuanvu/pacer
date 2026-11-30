@@ -7,6 +7,7 @@ import {
   QUESTION_ANSWER_MAX,
   QUESTION_NOTE_MAX,
 } from "./screens/answer-encoding";
+import { wrap } from "./frame";
 import { answerFooterRows, answerOverlayFits } from "./screens/answer-overlay-fit";
 
 export type ScreenId = "home" | "review" | "sessions" | "runs" | "settings" | "setup";
@@ -121,6 +122,8 @@ export interface KeyContext {
   page: number;
   /** Body rows available for overlays (terminal height minus frame chrome). */
   bodyHeight?: number;
+  /** Terminal width; used to cap answer-overlay scroll at the wrapped question. */
+  width?: number;
   /** Narrow layouts drill into a detail view. */
   wide: boolean;
   /** Screens with a detail pane. */
@@ -271,10 +274,18 @@ function answerOverlayKey(
       hasRecommended: !!overlay.recommended, hasError: !!overlay.error }));
   if (key === "pagedown" || key === "pageup") {
     const step = key === "pagedown" ? page : -page;
+    // Cap at the wrapped question, not a fixed 500: past-end PgUp must move the view again.
+    const wrapWidth = Math.max(8, (ctx.width ?? 80) - 4);
+    const questionRows = wrap(overlay.title, wrapWidth).length;
+    const questionRoom = Math.max(1, (ctx.bodyHeight ?? page + 4) - 4
+      - (overlay.recommended ? 1 : 0)
+      - answerFooterRows({ phase: overlay.phase, mode: overlay.mode, optionsLength: overlay.options.length,
+        hasRecommended: !!overlay.recommended, hasError: !!overlay.error }));
+    const maxScroll = Math.max(0, questionRows - Math.max(1, questionRoom - 1));
     return {
       state: {
         ...state,
-        overlay: { ...overlay, scroll: Math.max(0, Math.min(500, (overlay.scroll ?? 0) + step)) },
+        overlay: { ...overlay, scroll: Math.max(0, Math.min(maxScroll, (overlay.scroll ?? 0) + step)) },
       },
     };
   }

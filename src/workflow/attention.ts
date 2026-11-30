@@ -105,7 +105,14 @@ function runDetailSubject(run: Pick<RunRow, "title" | "workflow">): string {
   const raw = typeof run.title === "string"
     ? trimSharedWhitespace(collapseNewlines(run.title))
     : "";
-  return clipCodePoints(raw || run.workflow, RUN_DETAIL_CLIP);
+  return clipCodePoints(raw || run.workflow, RUN_DETAIL_CLIP, true);
+}
+
+/** A failed step's error in plain words; never the bare enum "failed". */
+function failedStepReason(error: string | null | undefined): string {
+  const raw = trimSharedWhitespace(collapseNewlines(error ?? ""));
+  if (!raw || /^failed$/i.test(raw)) return "It stopped with no further detail";
+  return clipCodePoints(raw, RUN_DETAIL_CLIP, true);
 }
 
 /** An option that would not fit a Dispatch button (m2). */
@@ -514,7 +521,12 @@ function branchConflictItems(ctx: Ctx, run: RunRow, letters: Map<string, string>
   return (run.conflict ?? []).filter(entry => /^(base|child):/.test(entry.taskId)).map(entry => {
     const record = entry.resolutionTaskId;
     const base = entry.taskId.startsWith("base:") ? entry.taskId.slice("base:".length) : null;
-    const rev = readTask(ctx, record)?.rev;
+    const recordTask = readTask(ctx, record);
+    const rev = recordTask?.rev;
+    // Prefer the record's own time so opening the run (which bumps run.updatedAt) does not move the offer.
+    const at = typeof recordTask?.createdAt === "number" && recordTask.createdAt > 0
+      ? recordTask.createdAt
+      : attentionClock(ctx, run, `branch_conflict:${record}`);
     const accept: Action[] = rev === undefined ? [] : [{
       label: "Accept the resolution", op: "task.review", params: { id: record, verdict: "accept", expect_rev: rev },
       confirm: `Accept the merge you committed on pacer/${record}? This merges it into the run branch.`,
@@ -526,10 +538,10 @@ function branchConflictItems(ctx: Ctx, run: RunRow, letters: Map<string, string>
       repo: null,
       taskId: record,
       title: gateTitle(base ? `Merge conflict: update from ${base}` : "Merge conflict: sub-workflow changes", run, letters),
-      detail: `${runDetailSubject(run)}. ${base ? `Updating the run branch from ${base} conflicts` : "A sub-workflow's changes conflict with the run branch"}, and publishing waits. ${base ? "Try the update again after the branches change, or resolve" : "Resolve"} it by hand with the commands, run in the repository, then accept.`,
-      raisedAt: run.updatedAt,
-      since: run.updatedAt,
-      notify: notifyLevelForRun("question", run, ctx.now, { since: run.updatedAt, unblocks: "run" }),
+      detail: `${base ? `Updating the run branch from ${base} conflicts` : "A sub-workflow's changes conflict with the run branch"}, and publishing waits. ${base ? "Try the update again after the branches change, or resolve" : "Resolve"} it by hand with the commands, run in the repository, then accept.`,
+      raisedAt: at,
+      since: at,
+      notify: notifyLevelForRun("question", run, ctx.now, { since: at, unblocks: "run" }),
       gate: {
         kind: "branch_conflict" as const,
         recordId: record,
@@ -616,7 +628,7 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
       severity: "blocked" as const,
       repo: null,
       title: clipCodePoints(`Step "${name}" failed`, QUESTION_TITLE_CLIP, true),
-      detail: `${runDetailSubject(root)}. ${clipCodePoints(collapseNewlines(row.error ?? "failed"), RUN_DETAIL_CLIP, true)}. Retry it, or skip it to continue.`,
+      detail: `${failedStepReason(row.error)}. Retry it, or skip it to continue.`,
       raisedAt: at,
       since: at,
       notify: notifyLevelForRun("question", root, ctx.now, { since: at, unblocks: "run" }),

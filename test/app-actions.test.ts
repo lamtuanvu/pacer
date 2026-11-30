@@ -96,6 +96,16 @@ test("a refused run action with a row refetches until the row leaves, holding it
   expect([runner.settling("item"), runner.state("item:skip").status]).toEqual([false, "handled"]);
 });
 
+test("a refused run action whose row still waits says it was not applied and can be tried again", async () => {
+  const { d } = deps({ call: async () => { throw new ApiError("conflict", "run changed", undefined, 409); }, waitFor: async () => false });
+  const runner = createActionRunner(d);
+  const action = { label: "Retry step", op: "step.retry", params: { id: "run_1", step: "code", expect_rev: 1 } };
+  expect(await runner.run("item:retry", action, () => false)).toEqual({ status: "handled", message: "Already handled elsewhere" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(runner.settling("item")).toBe(false);
+  expect(runner.state("item:retry")).toEqual({ status: "unconfirmed", message: expect.stringContaining("wasn't applied") });
+});
+
 test("other errors keep the service's message and hint", async () => {
   const { d } = deps({ call: async () => { throw new ApiError("invalid_input", "Executor is busy", "Pick another", 400); } });
   expect(await createActionRunner(d).run("k", retry)).toEqual({ status: "error", message: "Executor is busy", hint: "Pick another" });

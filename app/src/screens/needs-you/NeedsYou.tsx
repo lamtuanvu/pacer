@@ -15,7 +15,7 @@ import { ActionButton } from "../ActionButton";
 import { useTaskContext } from "../task-shared";
 import { AnswerPanel } from "./AnswerPanel";
 import { GateSteps } from "../review/RunGatePanel";
-import { attentionStatus, runBlocked } from "../../../../src/view-model/words";
+import { attentionStatus } from "../../../../src/view-model/words";
 import type { ClientSnapshot } from "../../../../src/view-model/snapshot";
 import { PageHead } from "../../shell/slots";
 
@@ -85,7 +85,7 @@ const runItem = (item: AttentionItem) => !item.taskId && !!item.run && ["questio
 /** A run item with the actions it offers; the run view answers what a button cannot. */
 function RunRow({ item, query, now }: { item: AttentionItem; query: RouteQuery; now: number }) {
   const runner = useActions();
-  const status = item.kind === "question" ? attentionStatus(item) : runBlocked;
+  const status = attentionStatus(item);
   const href = withQuery(attentionDestination(item), query);
   const actions = item.actions.filter(action => action.op !== "ui.open");
   const gone = attentionGone(item);

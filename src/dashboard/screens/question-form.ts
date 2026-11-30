@@ -33,8 +33,8 @@ function answerEffect(q: RunQuestion, answer: string, note?: string): Effect {
 
 export function formSpecForQuestion(q: RunQuestion): AnswerFormSpec {
   const spec = answerSpec(q);
-  // Approvals and human steps take an explicit choice before Enter answers them.
-  return spec.mode !== "text" && (spec.mode === "approve_revise" || q.askerKind === "human_step")
+  // Approvals, human steps and planner questions take an explicit choice before Enter answers them.
+  return spec.mode !== "text" && (spec.mode === "approve_revise" || q.askerKind === "human_step" || q.askerKind === "orchestrator")
     ? { ...spec, explicit: true }
     : spec;
 }

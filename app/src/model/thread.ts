@@ -62,9 +62,10 @@ export function sendRefusal(error: unknown): { text: string; blocking: boolean }
 export const sendOutcome = (delivery: string | undefined, hold?: { reason?: unknown }): string => messageDeliveryWords(delivery, hold);
 
 /** The fields the liveness broker and the live driver add to a task; both may be absent on older services. */
-export interface LivenessInput { liveness?: { stalled?: boolean; reason?: string } | null; liveBlocked?: string | null }
+export interface LivenessInput { kind?: string | null; liveness?: { stalled?: boolean; reason?: string } | null; liveBlocked?: string | null }
 export function livenessNotice(task: LivenessInput | null | undefined): string | null {
-  if (task?.liveness?.stalled) return stalledWords;
+  // A workflow planner takes no messages: "needs a decision" on its thread is the wrong place.
+  if (task?.liveness?.stalled) return task.kind === "orchestrate" ? null : stalledWords;
   if (task?.liveBlocked === "viewer" || task?.liveness?.reason === "viewer") return handBackWords;
   return null;
 }

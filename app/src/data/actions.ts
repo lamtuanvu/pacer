@@ -1,5 +1,5 @@
 import type { Action } from "../../../src/api/read-model/types";
-import { isReviewGate, OutcomeError, outcomeProblem, UNCHANGED_WORDS } from "../../../src/view-model/run-gate";
+import { isReviewGate, NOT_APPLIED_WORDS, OutcomeError, outcomeProblem, UNCHANGED_WORDS } from "../../../src/view-model/run-gate";
 import type { AttentionItem } from "../../../src/attention/types";
 import { freshRunAction } from "../../../src/view-model/run-action";
 import { ApiError, type BrowserApi } from "./api";
@@ -109,7 +109,10 @@ export function createActionRunner(deps: ActionDeps) {
           // A workflow conflict means the page is behind: read it again, until the refused row leaves if there is one.
           if (isWorkflowOp(action.op) && confirmDone) {
             const handled = set(key, { status: "handled", message: "Already handled elsewhere" });
-            void confirmEffect(confirmDone, deps, true).then(() => { end(handled); });
+            // The conflict only means the offered revision moved: if the row is still here, nothing handled it.
+            void confirmEffect(confirmDone, deps, true).then(gone => {
+              end(gone ? handled : { status: "unconfirmed", message: NOT_APPLIED_WORDS });
+            });
             return handled;
           }
           if (isWorkflowOp(action.op)) void deps.refetch();

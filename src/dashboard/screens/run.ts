@@ -12,7 +12,7 @@ import { elapsed } from "../../view-model/time";
 import { cols, flex, glyph, heading, span, statusSpans, wrap } from "../frame";
 import { stepReviewStatus } from "../../view-model/words";
 import type { Act, Item } from "../state";
-import { blank, empty, MARK, opAct } from "./common";
+import { blank, empty, MARK, opAct, serviceAct } from "./common";
 import { questionAnswerAct } from "./question-form";
 import type { Row, RunDetail, RunQuestion, RunStepRow, ScreenCtx, ScreenView } from "./types";
 
@@ -121,6 +121,24 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
     supports: ctx.supports,
   });
   if (answer) { keys.a = answer; actions.push(answer); }
+
+  // A failed step the person can recover: same Retry/Skip as Needs you and the web run view.
+  if (selectedStep?.status === "failed") {
+    const failed = (ctx.s.attention ?? []).find(item =>
+      item.kind === "orchestrator_failed"
+      && item.run?.id === run.id
+      && item.actions.some(action => action.op === "step.retry" || action.op === "step.skip")
+      && item.id.includes(`${selectedStep.stepId}#${selectedStep.attempt}`));
+    if (failed) {
+      for (const action of failed.actions.filter(a => a.op === "step.retry" || a.op === "step.skip")) {
+        const act = serviceAct(ctx, action, undefined, failed);
+        if (!act) continue;
+        if (action.op === "step.retry") keys.r = act;
+        if (action.op === "step.skip") keys.x = act;
+        actions.push(act);
+      }
+    }
+  }
 
   const paused = run.status === "paused"
     || (typeof (run as { paused_reason?: unknown }).paused_reason === "string")

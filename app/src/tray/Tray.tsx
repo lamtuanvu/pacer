@@ -208,15 +208,28 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
       if (!/^(step|run|question)\./.test(action.op)) { afterVerdict(action); return; }
       // The service publishes a run's rows late: fetch them now, and hold this one meanwhile.
       setSettled(held => new Set(held).add(key));
-      afterAction(action, { control });
+      // Announce only: focus prefers the next Needs-you button so a second Enter can act on a row that moved up.
+      afterAction(action);
       acted.current = control ?? null;
+      if (control) {
+        const doc = control.ownerDocument;
+        let checks = 0;
+        const watch = setInterval(() => {
+          if (!control.isConnected) {
+            clearInterval(watch);
+            const next = root.current?.querySelector<HTMLElement>(".tray-attention .pc-btn:not([aria-disabled='true'])");
+            if (next) next.focus();
+            else keepFocus(doc);
+          } else if (++checks >= 75) clearInterval(watch);
+        }, 200);
+      }
       onRefresh?.(row);
       setTimeout(() => {
         if (!mounted.current) return;
         setSettled(held => new Set([...held].filter(done => done !== key)));
         if (!rows.current?.some(other => other.id === row.id && other.since === row.since)) return;
+        // role=alert on the visible line already announces; do not also speak via the live region.
         setFailure({ message: UNCHANGED_WORDS, item });
-        afterAction(action, { message: UNCHANGED_WORDS });
       }, settleMs);
     }, item);
     if (!action.confirm) { run(); return; }
@@ -285,8 +298,14 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
           const status = attentionStatus(item, snapshot.tasks);
           const detail = item.detail?.trim();
           const taskTitle=<strong className="tray-ellipsis" title={shortTitle({ ...item, fullTitle: task?.fullTitle })}>{shortTitle({ ...item, fullTitle: task?.fullTitle })}</strong>;
+          // Run items and gates use the shared status; ordinary task rows keep the board's waiting/failure glyphs.
+          const runOrGate = !!item.gate || item.kind === "orchestrator_failed";
+          const tone = runOrGate ? (status.tone === "neutral" ? "info" : status.tone)
+            : item.kind === "failed" ? "bad" : item.kind === "review" ? "info" : "warn";
+          const glyph = runOrGate ? status.glyph
+            : item.kind === "failed" ? "✕" : item.kind === "review" ? "●" : "◐";
           return <ListRow className={`tray-attention tray-attention--${item.kind}`} key={item.id}
-            leading={<span className={`tray-attention-glyph tray-attention-glyph--${item.gate ? status.tone : item.kind === "failed" ? "bad" : item.kind === "review" ? "info" : "warn"}`} title={status.label} aria-hidden="true">{item.gate ? status.glyph : item.kind === "failed" ? "✕" : item.kind === "review" ? "●" : "◐"}</span>}
+            leading={<span className={`tray-attention-glyph tray-attention-glyph--${tone}`} title={status.label} aria-hidden="true">{glyph}</span>}
             content={<>{item.taskId?<TextAction className="tray-task-title" href={appHref(`/tasks/${encodeURIComponent(item.taskId)}`)} onClick={navigate(`/tasks/${encodeURIComponent(item.taskId)}`)}>{taskTitle}</TextAction>:taskTitle}<span className="tray-reason tray-ellipsis" title={detail}>{[item.repo?.label ?? task?.repo?.label, status.label, detail?.toLowerCase() === status.label.toLowerCase() ? undefined : detail].filter(Boolean).join(" · ")}</span></>}
             actions={action && <Button variant={item.id === model.recommendedId ? "primary" : "secondary"} size="sm" aria-busy={busy && busyItem === item.id} aria-disabled={busy || sessionEnded || settled.has(`${item.id}:${item.since}`)} disabled={sessionEnded} title={action.label} onClick={() => { if (!settled.has(`${item.id}:${item.since}`)) perform(action, item); }}><span className="tray-action__label">{busy && busyItem === item.id ? "Working…" : settled.has(`${item.id}:${item.since}`) ? "Done" : rowLabel(action.label)}</span></Button>}
           />;
@@ -307,9 +326,11 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
         return <TextAction data-executor className={`tray-executor${value === "off" ? " tray-executor--off" : ""}${value === "out" ? " tray-executor--out" : ""}`} key={executor.id} href={appHref("/settings/agents")} onClick={navigate("/settings/agents")} aria-label={label} title={label}><span className="tray-executor-mark"><AgentMark agent={markAgent(executor.id, executor.account)} size={16} labelled={false} /></span><span className={`tray-executor-value tray-executor-value--${value === "off" ? "off" : value === "out" ? "bad" : ({ good: "good", warn: "warn", bad: "bad" } as Record<string, string>)[valueStatus.tone] ?? "muted"}`}>{value}</span></TextAction>;
       })}<TextAction data-overflow hidden className="tray-executor tray-muted" href={appHref("/settings/agents")} onClick={navigate("/settings/agents")} />{offExecutors.length > 0 && <TextAction className="tray-executor tray-executor--off tray-muted" title={`Turned off or unable to take work: ${offExecutors.map(offExecutorLabel).join(" · ")}`} href={appHref("/settings/agents")} onClick={navigate("/settings/agents")}><span className="tray-executor-mark"><AgentMark agent={markAgent(offExecutors[0]!.id, offExecutors[0]!.account)} size={16} labelled={false} /></span>{offExecutors.length} off</TextAction>}<span className="tray-grow" /><span className="tray-reason">executors</span></section>
     </>}
-    {error && <p role="alert" className="tray-error">{error}</p>}
     {dialogs.dialog}
-    </main><div className="tray-actions">
+    </main>
+    {/* Outside the scroll area so a full popover still shows why Done went back to Yes. */}
+    {error && <p role="alert" className="tray-error">{error}</p>}
+    <div className="tray-actions">
       <nav className="tray-footer" aria-label="pacer actions">
         <ButtonLink aria-keyshortcuts="Meta+N" size="sm" variant="primary" href={appHref("/tasks/new")} onClick={navigate("/tasks/new")}>New task <Kbd>⌘N</Kbd></ButtonLink>
         <ButtonLink aria-keyshortcuts="Meta+O" size="sm" href={appHref("/")} onClick={navigate("/")}>Open pacer <Kbd>⌘O</Kbd></ButtonLink>

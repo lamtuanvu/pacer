@@ -44,9 +44,9 @@ export function actionAnnouncement(action: { label?: string; op: string; params:
     const answer = String(action.params.answer ?? "").trim();
     return answer ? `Answered ${answer}.` : "Answer submitted.";
   }
-  if (action.op === "step.retry" || action.op === "step.skip" || action.op === "run.retry_orchestrator") {
-    return `${action.label ?? "Done"}.`;
-  }
+  if (action.op === "step.retry") return "Retrying the step.";
+  if (action.op === "step.skip") return "Skipping the step.";
+  if (action.op === "run.retry_orchestrator") return "Retrying the planner.";
   return null;
 }
 /** The tasks of a run's steps whose merge conflicted. */
@@ -92,6 +92,8 @@ export function runPersonNote(runId: string, attention: RunItems, waitsOn?: stri
 }
 /** Said when an accepted action's row never changes and its choices work again. */
 export const UNCHANGED_WORDS = "Nothing has changed yet. You can try again.";
+/** Said when a refused action's row is still waiting: nothing handled it, so the person can press again. */
+export const NOT_APPLIED_WORDS = "That wasn't applied. You can try again.";
 export const acceptWords = (item: AttentionItem | undefined): string => item?.gate ? MERGE_ON_ACCEPT_WORDS : RECORD_ONLY_WORDS;
 export const isConflictGate = (item: AttentionItem | undefined): boolean =>
   item?.gate?.kind === "step_conflict" || item?.gate?.kind === "branch_conflict";

@@ -664,6 +664,8 @@ describe("approvals and human steps take an explicit choice", () => {
     { ...base, answerType: "approve_revise", askerKind: "executor" },
     { ...base, answerType: "yes_no", askerKind: "human_step" },
     { ...base, answerType: "single", askerKind: "human_step", options: [{ value: "merge" }, { value: "drop" }] },
+    { ...base, answerType: "single", askerKind: "orchestrator", options: [{ value: "merge" }, { value: "drop" }] },
+    { ...base, answerType: "yes_no", askerKind: "orchestrator" },
   ];
   for (const question of cases) {
     test(`Enter alone does not answer ${question.answerType} from ${question.askerKind}`, () => {
@@ -757,14 +759,30 @@ describe("long question body is bounded and scrollable; choices stay drawn", () 
   test("PageUp/PageDown scroll the question body without moving the choice", () => {
     const form = formSpecForQuestion(q({ answerType: "yes_no", text: longQuestion }));
     const item: Item = { id: "x", primary: { label: "Answer", effect: { type: "answer-form", form } }, actions: [], keys: {} };
-    const ctx = { ...runsCtx([item]), bodyHeight: 34, page: 10 };
+    const ctx = { ...runsCtx([item]), bodyHeight: 34, page: 10, width: 80 };
     let state = trigger(initialState("runs"), item.primary).state;
     expect(state.overlay).toMatchObject({ kind: "answer", index: 0, scroll: 0 });
     state = reduceKey(state, "pagedown", ctx).state;
-    // One press moves by the rows shown (34 - box - 4 rows under the question - 2 markers).
-    expect(state.overlay).toMatchObject({ kind: "answer", index: 0, scroll: 26 });
+    // Scroll advances, but never past the wrapped question (not a fixed 500).
+    const afterDown = (state.overlay as { scroll?: number }).scroll ?? 0;
+    expect(afterDown).toBeGreaterThan(0);
+    expect(afterDown).toBeLessThanOrEqual(26);
     state = reduceKey(state, "pageup", ctx).state;
     expect(state.overlay).toMatchObject({ kind: "answer", index: 0, scroll: 0 });
+  });
+
+  test("PageUp responds after paging past the end of a long question", () => {
+    const numbered = Array.from({ length: 40 }, (_, i) => `line-${String(i).padStart(2, "0")}`).join("\n");
+    const form = formSpecForQuestion(q({ answerType: "yes_no", text: numbered }));
+    const item: Item = { id: "x", primary: { label: "Answer", effect: { type: "answer-form", form } }, actions: [], keys: {} };
+    const ctx = { ...runsCtx([item]), bodyHeight: 18, page: 10, width: 80 };
+    let state = trigger(initialState("runs"), item.primary).state;
+    for (let i = 0; i < 20; i++) state = reduceKey(state, "pagedown", ctx).state;
+    const atEnd = (state.overlay as { scroll?: number }).scroll ?? 0;
+    expect(atEnd).toBeGreaterThan(0);
+    expect(atEnd).toBeLessThan(500);
+    state = reduceKey(state, "pageup", ctx).state;
+    expect((state.overlay as { scroll?: number }).scroll ?? 0).toBeLessThan(atEnd);
   });
 
   test("paging down shows every line of the question", () => {

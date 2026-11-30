@@ -159,7 +159,7 @@ export function attentionStatus(item: { kind: string; taskId?: string; gate?: { 
   const task = tasks.find(t => t.id === item.taskId);
   if (item.gate?.kind === "step_conflict" || item.gate?.kind === "branch_conflict") return mergeConflictStatus;
   if (item.gate?.kind === "step_review") return stepReviewStatus;
-  if (item.gate?.kind === "adoption") return runBlocked;
+  if (item.gate?.kind === "adoption" || item.kind === "orchestrator_failed") return runBlocked;
   if (item.kind === "review") return waitingReview;
   if (item.kind === "message") return status("Waiting on you", "warn", "!");
   if (item.kind === "failed" && (task?.state === "done" || task?.acceptanceState === "failed")) return status("Checks failed", "bad", "✕");

@@ -243,7 +243,8 @@ test("Needs you Retry step sends the offer's revision read just before sending, 
 });
 
 test("an offer that moved on keeps its revision, so the service refuses the stale press", async () => {
-  for (const now of [[], [{ ...failedStep(30), since: 21 }], [{ ...failedStep(30), actions: [] }], [{ ...failedStep(30), detail: "Another failure." }]]) {
+  // Gone, or the same id with different actions: keep the offered revision. A moved since or detail alone does not.
+  for (const now of [[], [{ ...failedStep(30), actions: [] }], [{ ...failedStep(30), actions: [{ label: "Skip step", op: "step.skip", params: { id: "run_1", step: "build", expect_rev: 30 } }] }]]) {
     const sent: Record<string, unknown>[] = [];
     const runner = createActionRunner({
       call: async <T,>(op: string, params: unknown) => {
@@ -255,6 +256,22 @@ test("an offer that moved on keeps its revision, so the service refuses the stal
     });
     expect((await runner.run("k", failedStep(22).actions[0]!, () => true, failedStep(22))).status).toBe("handled");
     expect(sent).toEqual([{ id: "run_1", step: "build", expect_rev: 22 }]);
+  }
+});
+
+test("a moved since or detail alone still refreshes the revision", async () => {
+  for (const now of [[{ ...failedStep(30), since: 21 }], [{ ...failedStep(30), detail: "Another failure." }]]) {
+    const sent: Record<string, unknown>[] = [];
+    const runner = createActionRunner({
+      call: async <T,>(op: string, params: unknown) => {
+        if (op === "snapshot.get") return snapshotOf(now) as T;
+        sent.push(params as Record<string, unknown>);
+        return {} as T;
+      },
+      waitFor: async () => true, refetch: () => {}, navigate: () => {},
+    });
+    expect((await runner.run("k", failedStep(22).actions[0]!, () => true, failedStep(22))).status).toBe("done");
+    expect(sent).toEqual([{ id: "run_1", step: "build", expect_rev: 30 }]);
   }
 });
 
