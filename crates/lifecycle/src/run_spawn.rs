@@ -1,18 +1,18 @@
-//! Detached `_run` launcher plan shared by queue drain and delegate admission.
-//! Effectful spawn remains on the TypeScript core until a reviewed native owner
-//! wires the same plan through `AdmissionState::drain` launch hooks (P6e-run).
+//! Detached `_run` launcher plan shared by queue drain, delegate admission and
+//! the Rust supervisor. Since M3 B1.1 the native supervisor owns effectful
+//! spawn; the plan is still the single contract both runtimes agree on.
 
 use crate::AdmissionError;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Who may execute [`RunSpawnPlan`] today. Only [`RunSpawnOwner::TypeScriptCore`]
-/// performs `std::process::Command` spawn; Rust records the contract for drain
-/// launch callbacks and future supervisor cutover.
+/// Who may execute [`RunSpawnPlan`] today. Since M3 B1.1 the native supervisor
+/// spawns `_run` children; the TypeScript core keeps its launcher for the
+/// in-process service fallback until B1.4 removes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RunSpawnOwner {
     TypeScriptCore,
-    /// Reserved for serve-side supervisor spawn (not activated in P6b).
+    /// Serve-side supervisor spawn, active since M3 B1.1.
     NativeSupervisor,
 }
 
@@ -26,7 +26,7 @@ impl RunSpawnOwner {
 }
 
 /// Current effectful owner for production `_run` children.
-pub const RUN_SPAWN_OWNER: RunSpawnOwner = RunSpawnOwner::TypeScriptCore;
+pub const RUN_SPAWN_OWNER: RunSpawnOwner = RunSpawnOwner::NativeSupervisor;
 
 /// Stdio contract for detached `_run` children: stdin ignored, stdout/stderr append
 /// to [`RunSpawnPlan::log_path`] (see `spawnRunnerProcess` in `src/tasks/api.ts`).
@@ -163,8 +163,8 @@ pub fn build_run_spawn_plan_for_launch(
     Ok(plan)
 }
 
-/// Map a guarded plan into ProcessOwner spawn fields. Returns an error while
-/// [`RUN_SPAWN_OWNER`] remains [`RunSpawnOwner::TypeScriptCore`].
+/// Map a guarded plan into the native supervisor's spawn fields. The plan is
+/// guarded by [`RUN_SPAWN_OWNER`], so a stale TypeScript-owned plan is refused.
 pub fn supervisor_run_spawn_spec(
     plan: &RunSpawnPlan,
 ) -> Result<SupervisorRunSpawnSpec, AdmissionError> {
@@ -274,7 +274,7 @@ mod tests {
         assert_eq!(plan.env.get("PACER_ADMISSION_LEASE").unwrap(), "lease-1");
         assert_eq!(plan.log_path, pacer.join("logs").join("runner.log"));
         assert!(plan.detached);
-        assert_eq!(plan.owner, RunSpawnOwner::TypeScriptCore);
+        assert_eq!(plan.owner, RunSpawnOwner::NativeSupervisor);
         validate_run_spawn_plan(&plan, "t-20261106-000000-abcd").unwrap();
         assert!(validate_run_spawn_plan(&plan, "other").is_err());
     }
@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn supervisor_spec_stays_gated() {
+    fn supervisor_spec_matches_the_native_launcher() {
         let plan = build_run_spawn_plan(
             "/bin/pacer",
             None,
@@ -331,6 +331,10 @@ mod tests {
             "t-20261106-000000-abcd",
             "lease-1",
         );
-        assert!(supervisor_run_spawn_spec(&plan).is_err());
+        let spec = supervisor_run_spawn_spec(&plan).unwrap();
+        assert_eq!(spec.argv, vec!["/bin/pacer", "_run", "t-20261106-000000-abcd"]);
+        assert!(spec.detached);
+        assert_eq!(spec.log_path, runner_log_path(Path::new("/home/.pacer")));
+        assert!(!spec.env.contains_key("PACER_HOST_SOCKET"));
     }
 }
