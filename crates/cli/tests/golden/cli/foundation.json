@@ -1,0 +1,1738 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "help",
+      "argv": [
+        "help"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n  dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset    select models and manage scoped work\n  attachment list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]\n  orca status [--json]                           Orca runtime, bound run and live pacer workers\n  integrations refresh [--json]                  refresh previously connected agent integrations\n  install <planner> [--mcp|--no-mcp]             wire pacer into claude-code, codex, cursor or opencode\n  uninstall <planner>                            undo pacer install (restores backups); uninstall --all [--yes] [--binary] removes everything\n  init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]set up strategy, service, agents and Orca live panel\n  doctor [--json]                                check strategy, CLIs, usage and installed integrations\n  guard --planner <p>                            guard planner subagent execution\n  statusline                                     capture Claude rate limits and print budget status\n  session-start --planner <p>                    print planner policy and budget context\n  _activity                                      rebuild the activity profile (internal)\n  bench [--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]\n  version                                        print the pacer version\n  --version                                      same as version\n  update [--check [--json]] [--to <v>] [--base <url>] [--no-restart] [--no-reinstall] [--release-ownership [--force]]update binary, refresh integrations, restart the service; running work keeps going\n  strategy list|show|preview|save|use|rm|build      inspect, draft and build strategies\n  service install [--replace] [--release-ownership [--force]]|uninstall [--stop-work] [--yes]|status [--json]|restart|logs [-n N]\n  open [--print] [--logout] [--browser] [<screen>]  open the pacer app (requires pacer serve)\n  desktop-update status|check|download|restart|cancel|configure|adopt|adopt-cancel --installation <id> [--json] [--revision <n>] [--request-id <id>] [--version <v>] [--auto-download on|off] [--from-service <path> --to-service <path>]\n  plugin list|enable|disable|remove|doctor       manage plugins (install/update/status/uninstall: the Orca panel plugin)\n  session start|end|resume|io        work interactively or stream JSON session I/O\n  machine show|rename|rotate                     show, rename or rotate this machine's identity\n  discovery ls|on|off|pair|later|ignore|network  pacer machines on this LAN and whether this one is advertised\n  msg send|inbox|log|read|confirm|close|policy    message other agents\n  tree <task>    turn state of a task tree\n  workflow validate|add <file> | list    check, install and list workflow files\n  run start|list|show|graph|submit-graph|answer|stop|sync|publish|cleanup|auto|planner|budget|priority|pause|resume|seen|decide|choose    start and follow runs\n  step result --json <object> | --file <path> | artifact <path> --label <text> | skip <id> <step> | retry <id> <step>    report or resolve a workflow step\n  usage: pacer question escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]\n  watch <task-id> [--timeout <seconds>] [--json]   stream output until settled (default 600, max 3000)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "help-long",
+      "argv": [
+        "--help"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n  dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset    select models and manage scoped work\n  attachment list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]\n  orca status [--json]                           Orca runtime, bound run and live pacer workers\n  integrations refresh [--json]                  refresh previously connected agent integrations\n  install <planner> [--mcp|--no-mcp]             wire pacer into claude-code, codex, cursor or opencode\n  uninstall <planner>                            undo pacer install (restores backups); uninstall --all [--yes] [--binary] removes everything\n  init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]set up strategy, service, agents and Orca live panel\n  doctor [--json]                                check strategy, CLIs, usage and installed integrations\n  guard --planner <p>                            guard planner subagent execution\n  statusline                                     capture Claude rate limits and print budget status\n  session-start --planner <p>                    print planner policy and budget context\n  _activity                                      rebuild the activity profile (internal)\n  bench [--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]\n  version                                        print the pacer version\n  --version                                      same as version\n  update [--check [--json]] [--to <v>] [--base <url>] [--no-restart] [--no-reinstall] [--release-ownership [--force]]update binary, refresh integrations, restart the service; running work keeps going\n  strategy list|show|preview|save|use|rm|build      inspect, draft and build strategies\n  service install [--replace] [--release-ownership [--force]]|uninstall [--stop-work] [--yes]|status [--json]|restart|logs [-n N]\n  open [--print] [--logout] [--browser] [<screen>]  open the pacer app (requires pacer serve)\n  desktop-update status|check|download|restart|cancel|configure|adopt|adopt-cancel --installation <id> [--json] [--revision <n>] [--request-id <id>] [--version <v>] [--auto-download on|off] [--from-service <path> --to-service <path>]\n  plugin list|enable|disable|remove|doctor       manage plugins (install/update/status/uninstall: the Orca panel plugin)\n  session start|end|resume|io        work interactively or stream JSON session I/O\n  machine show|rename|rotate                     show, rename or rotate this machine's identity\n  discovery ls|on|off|pair|later|ignore|network  pacer machines on this LAN and whether this one is advertised\n  msg send|inbox|log|read|confirm|close|policy    message other agents\n  tree <task>    turn state of a task tree\n  workflow validate|add <file> | list    check, install and list workflow files\n  run start|list|show|graph|submit-graph|answer|stop|sync|publish|cleanup|auto|planner|budget|priority|pause|resume|seen|decide|choose    start and follow runs\n  step result --json <object> | --file <path> | artifact <path> --label <text> | skip <id> <step> | retry <id> <step>    report or resolve a workflow step\n  usage: pacer question escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]\n  watch <task-id> [--timeout <seconds>] [--json]   stream output until settled (default 600, max 3000)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "help-short",
+      "argv": [
+        "-h"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "usage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n  dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset    select models and manage scoped work\n  attachment list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]\n  orca status [--json]                           Orca runtime, bound run and live pacer workers\n  integrations refresh [--json]                  refresh previously connected agent integrations\n  install <planner> [--mcp|--no-mcp]             wire pacer into claude-code, codex, cursor or opencode\n  uninstall <planner>                            undo pacer install (restores backups); uninstall --all [--yes] [--binary] removes everything\n  init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]set up strategy, service, agents and Orca live panel\n  doctor [--json]                                check strategy, CLIs, usage and installed integrations\n  guard --planner <p>                            guard planner subagent execution\n  statusline                                     capture Claude rate limits and print budget status\n  session-start --planner <p>                    print planner policy and budget context\n  _activity                                      rebuild the activity profile (internal)\n  bench [--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]\n  version                                        print the pacer version\n  --version                                      same as version\n  update [--check [--json]] [--to <v>] [--base <url>] [--no-restart] [--no-reinstall] [--release-ownership [--force]]update binary, refresh integrations, restart the service; running work keeps going\n  strategy list|show|preview|save|use|rm|build      inspect, draft and build strategies\n  service install [--replace] [--release-ownership [--force]]|uninstall [--stop-work] [--yes]|status [--json]|restart|logs [-n N]\n  open [--print] [--logout] [--browser] [<screen>]  open the pacer app (requires pacer serve)\n  desktop-update status|check|download|restart|cancel|configure|adopt|adopt-cancel --installation <id> [--json] [--revision <n>] [--request-id <id>] [--version <v>] [--auto-download on|off] [--from-service <path> --to-service <path>]\n  plugin list|enable|disable|remove|doctor       manage plugins (install/update/status/uninstall: the Orca panel plugin)\n  session start|end|resume|io        work interactively or stream JSON session I/O\n  machine show|rename|rotate                     show, rename or rotate this machine's identity\n  discovery ls|on|off|pair|later|ignore|network  pacer machines on this LAN and whether this one is advertised\n  msg send|inbox|log|read|confirm|close|policy    message other agents\n  tree <task>    turn state of a task tree\n  workflow validate|add <file> | list    check, install and list workflow files\n  run start|list|show|graph|submit-graph|answer|stop|sync|publish|cleanup|auto|planner|budget|priority|pause|resume|seen|decide|choose    start and follow runs\n  step result --json <object> | --file <path> | artifact <path> --label <text> | skip <id> <step> | retry <id> <step>    report or resolve a workflow step\n  usage: pacer question escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]\n  watch <task-id> [--timeout <seconds>] [--json]   stream output until settled (default 600, max 3000)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "unknown",
+      "argv": [
+        "frobnicate"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: unknown command \"frobnicate\"\nusage: pacer <command>\n  dashboard                                      live interactive terminal dashboard\n  status [--line | --json | --hook <planner>]   budget status (default: text report)\n    --line [--width N] [--no-color] [--json]     compact local status; columns default to COLUMNS or 80\n  pause <for> | resume                          pause or resume delegation\n  route [kind] [--repo <path-or-key>] [--difficulty <d>] [--json]       executors pacer would use, in order (default repo: current directory)\n  route --explain [--repo <r>] [--kind <k>] [--goal <text> | --goal-file <path>] [--executor <id>] [--via delegate|dispatch] [--json]\n                                                 read-only: where this request would go, and why\n  project strategy list | show | set | remove   repository executor policy (--repo, --executors, --json)\n  delegate [--title <text>] [--brief-file <path|->] [--goal <text>] [--repo <dir>] [--kind <k>] [--scope <s>] [--acceptance <cmd>]\n           [--acceptance-timeout-min <n>] [--acceptance-pipefail] [--constraints <s>] [--context <s>] [--executor <id>] [--difficulty <simple|standard|complex>] [--model <id>] [--timeout-min <n>] [--wait] [--json] [--force]\n           [--worktree current|new|auto] [--worktree-base default|head] [--worktree-reason <text>]\n           [--interactive] [--group <name>]        interactive: routed/reviewed like any delegated task, with a live terminal;\n                                                     group: lanes nested under one named Orca parent worktree\n  wait <task-id> [--timeout <seconds>] [--json]   wait (default 600, max 3000); exit 2 on timeout\n  review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review\n  task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision\n  dismiss <task-id...>                           hide settled tasks\n  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all\n  tasks prune [--dry-run] [--json]               archive old settled tasks\n  tasks restore <task-id> [--json]               restore archived artifacts\n  executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]\n  executor models <id>                            print available and allowed models\n                    [--default <m>] [--allow <m>:<tier>] [--remove <m>]  save them\n  executor block <id> [--for <duration>] [--reason <text>] | unblock <id> | list\n  report --task <task-id> --outcome done|failed|needs-input|running --summary <text>\n  takeover <task-id> [--no-attach]\n  attach <task-id> [--read-only] [--control] [--force] [--replay] [--attempt <n>] [--open [terminal|tmux|orca]]\n  stop <task-id> [--json]                         stop a running task\n  answer <task-id> \"<text>\"                       answer a question; resumes the session or retries\n  send <task-id> \"<message>\" [--force] [--json]  deliver a message into a running interactive lane's live terminal\n  retry <task-id> [--executor <id>] [--json]       re-delegate a task's stored brief\n  clean [--dry-run] [--force] [--json]           remove worktrees of reviewed or dismissed tasks (branches stay)\n  ask \"<question>\" [--scope ..] [--json]       ask the assistant (executors: record one question and stop the task)\n  report-limit <provider> [--until <unix-seconds>] record an executor limit\n  host list [--json] | check <alias> [--repo <path>] [--json] | setup <alias> [--repo <path>] | clean <alias> [--json]\n  limits check [--json] | refresh [account] [--json]  inspect or refresh account usage\n  mcp [--assistant]                               run the MCP server on stdio; --assistant serves only the assistant's tools for one turn\n  api list|describe <op>|call <op> [--json]       discover and invoke protocol v3 operations\n  api --stdio                                    JSON-RPC (v2 default, v3 negotiation)\n  serve [--port <n>] [--internal]                local HTTP status endpoint (default 4317)\n  use <strategy>                                 switch to ~/.pacer/strategies/<strategy>.yaml (\"default\" = strategy.yaml)\n  account list [--json] | add <kind> <name> [options] | set <name> --allow-paid true|false | rm <name> [--delete-home]\n  runner list [--json] | add <agent#account> [--model <m>] | rm <agent#account>\n  config get [key] [--json] | set <key> <value> | migrate\n  setup [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]                connect detected agent CLIs\n  help                                           this message\nJSON: status: generatedAt, strategy, planner, mode, disabled, calendarPace, providers, executors.\nstatus --line --json: online, planner, agent, usedPct, pacePct, verdict, resetsAt, running, attention, mode.\nroute: kind, ranked, excluded. delegate: TaskRecord (id, createdAt, kind, requestedExecutor, timeoutS, brief, state, attempts, placement; optional runtime fields).\ntasks <id>, wait, stop, retry: task_id, state, kind, requested_executor, placement, attempts, result, review, resolved.\ntasks: array of those task summaries. review: { task, retry? }. Flags override brief-file fields; repo defaults to cwd.\ninstall <planner> [--mcp|--no-mcp]: skill and hooks; MCP is optional.\nupdate refreshes installed skills, policy and hooks; --no-reinstall skips refresh.\nCursor and OpenCode also read ~/.claude/skills; Cursor also reads ~/.codex/skills.\nIdentical pacer skill copies may appear; update refresh keeps them identical.\n  dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset    select models and manage scoped work\n  attachment list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]\n  orca status [--json]                           Orca runtime, bound run and live pacer workers\n  integrations refresh [--json]                  refresh previously connected agent integrations\n  install <planner> [--mcp|--no-mcp]             wire pacer into claude-code, codex, cursor or opencode\n  uninstall <planner>                            undo pacer install (restores backups); uninstall --all [--yes] [--binary] removes everything\n  init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]set up strategy, service, agents and Orca live panel\n  doctor [--json]                                check strategy, CLIs, usage and installed integrations\n  guard --planner <p>                            guard planner subagent execution\n  statusline                                     capture Claude rate limits and print budget status\n  session-start --planner <p>                    print planner policy and budget context\n  _activity                                      rebuild the activity profile (internal)\n  bench [--decision d] [--adapters rules,ollama,jev] [--since 30d] [--limit n] [--json]\n  version                                        print the pacer version\n  --version                                      same as version\n  update [--check [--json]] [--to <v>] [--base <url>] [--no-restart] [--no-reinstall] [--release-ownership [--force]]update binary, refresh integrations, restart the service; running work keeps going\n  strategy list|show|preview|save|use|rm|build      inspect, draft and build strategies\n  service install [--replace] [--release-ownership [--force]]|uninstall [--stop-work] [--yes]|status [--json]|restart|logs [-n N]\n  open [--print] [--logout] [--browser] [<screen>]  open the pacer app (requires pacer serve)\n  desktop-update status|check|download|restart|cancel|configure|adopt|adopt-cancel --installation <id> [--json] [--revision <n>] [--request-id <id>] [--version <v>] [--auto-download on|off] [--from-service <path> --to-service <path>]\n  plugin list|enable|disable|remove|doctor       manage plugins (install/update/status/uninstall: the Orca panel plugin)\n  session start|end|resume|io        work interactively or stream JSON session I/O\n  machine show|rename|rotate                     show, rename or rotate this machine's identity\n  discovery ls|on|off|pair|later|ignore|network  pacer machines on this LAN and whether this one is advertised\n  msg send|inbox|log|read|confirm|close|policy    message other agents\n  tree <task>    turn state of a task tree\n  workflow validate|add <file> | list    check, install and list workflow files\n  run start|list|show|graph|submit-graph|answer|stop|sync|publish|cleanup|auto|planner|budget|priority|pause|resume|seen|decide|choose    start and follow runs\n  step result --json <object> | --file <path> | artifact <path> --label <text> | skip <id> <step> | retry <id> <step>    report or resolve a workflow step\n  usage: pacer question escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]\n  watch <task-id> [--timeout <seconds>] [--json]   stream output until settled (default 600, max 3000)\n"
+      }
+    },
+    {
+      "name": "descriptor-args",
+      "argv": [
+        "--pacer-component-descriptor",
+        "x"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer --pacer-component-descriptor\n"
+      }
+    },
+    {
+      "name": "version-args",
+      "argv": [
+        "version",
+        "extra"
+      ],
+      "home": "basic",
+      "service": "none",
+      "normalize": [
+        [
+          "pacer \\d+\\.\\d+\\.\\d+",
+          "pacer VERSION"
+        ]
+      ],
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "pacer VERSION\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "pause-usage",
+      "argv": [
+        "pause"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer pause <for>\n"
+      }
+    },
+    {
+      "name": "resume-usage",
+      "argv": [
+        "resume",
+        "now"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer resume\n"
+      }
+    },
+    {
+      "name": "pause",
+      "argv": [
+        "pause",
+        "2h"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "ops": [
+        [
+          "delegation.pause",
+          {
+            "for": "2h"
+          }
+        ]
+      ],
+      "normalize": [
+        [
+          "\"until\":[\\d.]+",
+          "\"until\":TIME"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "delegation.pause",
+          "params": {
+            "for": "2h"
+          },
+          "result": {
+            "until": 1800007200,
+            "reason": null,
+            "by": null
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\"until\":TIME,\"reason\":null,\"by\":null}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "resume",
+      "argv": [
+        "resume"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "ops": [
+        [
+          "delegation.resume",
+          {}
+        ]
+      ],
+      "replies": [
+        {
+          "op": "delegation.resume",
+          "params": {},
+          "result": {
+            "resumed": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\"resumed\":true}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "pause-bad",
+      "argv": [
+        "pause",
+        "forever"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "ops": [
+        [
+          "delegation.pause",
+          {
+            "for": "forever"
+          }
+        ]
+      ],
+      "replies": [
+        {
+          "op": "delegation.pause",
+          "params": {
+            "for": "forever"
+          },
+          "error": {
+            "code": "invalid_input",
+            "message": "pause duration must be whole minutes, hours or days, up to 7 days"
+          },
+          "status": 500
+        }
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: pause duration must be whole minutes, hours or days, up to 7 days\n"
+      }
+    },
+    {
+      "name": "api-usage",
+      "argv": [
+        "api",
+        "nope"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer api: usage: pacer api list|describe <op>|call <op> [--json] [--params-file <path|->]\n"
+      }
+    },
+    {
+      "name": "api-list",
+      "argv": [
+        "api",
+        "list"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "api.list",
+          "params": {},
+          "result": {
+            "protocol": "3.0.0",
+            "pacer": "0.19.0",
+            "ops": [
+              {
+                "name": "account.add",
+                "description": "Create a Claude or Codex account home, configure and test a model endpoint, or add an executor for a provider OpenCode is signed in to (source: opencode)."
+              },
+              {
+                "name": "account.adopt",
+                "description": "Adopt an external OpenCode provider's URL and model ids, supplying a new key source."
+              },
+              {
+                "name": "account.edit",
+                "description": "Edit a managed endpoint and regenerate its OpenCode provider."
+              },
+              {
+                "name": "account.list",
+                "description": "Accounts, usage and sign-in commands without account emails. Rows carry the account's usage record (usageState, on the snapshot rows too) and diagnostics.readings with the raw provider readings; usageReading is deprecated and removed in protocol 4.0, and reports no windows for reactive and unmetered accounts."
+              },
+              {
+                "name": "account.models",
+                "description": "Discover endpoint models using a supplied or stored key."
+              },
+              {
+                "name": "account.remove",
+                "description": "Remove an unused account, optionally deleting its protected-path-checked home."
+              },
+              {
+                "name": "account.signin",
+                "description": "Open the account login in an available terminal, or return its command."
+              },
+              {
+                "name": "account.test",
+                "description": "Run an endpoint test task in an isolated temporary git repository."
+              },
+              {
+                "name": "account.usage.check",
+                "description": "Check usage for an account independently of its planner or executor role. Claude requires explicit consent for a quota-consuming small task; poll job.get for progress and observation outcome."
+              },
+              {
+                "name": "activity.list",
+                "description": "Activity log, newest first, with optional repo, kind and task filters."
+              },
+              {
+                "name": "agent.connect",
+                "description": "Connect an agent after explicit consent to write its integration files. Returns installed plus an additive 'undo' flag reporting whether this connect left something undoable (with its revision) or, when it did not, a short reason."
+              },
+              {
+                "name": "agent.detect",
+                "description": "Detect installed agent CLIs and their versions."
+              },
+              {
+                "name": "agent.disconnect",
+                "description": "Remove an agent integration using its recorded undo actions."
+              },
+              {
+                "name": "agent.preview",
+                "description": "Preview agent integration files, the undo command and each file's change (create, update, restore, unchanged or kept) before consenting."
+              },
+              {
+                "name": "agent.undo",
+                "description": "Undo exactly the files changed by the most recent connect, from its recorded snapshot, after explicit consent bound to that connect's preview revision, within 7 days. Reports restored, removed, reverted and kept files."
+              },
+              {
+                "name": "api.describe",
+                "description": "Describe one operation and its JSON parameter schema; semantic validation also runs when called."
+              },
+              {
+                "name": "api.list",
+                "description": "Discover operations by optional name prefix and case-insensitive name/description search; parameter schemas are omitted."
+              },
+              {
+                "name": "apps.add",
+                "description": "Add pacer to a host app. Without approve, returns approval_required with fingerprint and grants; with approve, finishes only for that exact fingerprint. Concurrent adds are arbitrated by Orca's approval fingerprint; pacer keeps no state of its own for them."
+              },
+              {
+                "name": "apps.list",
+                "description": "Host apps pacer can add itself to (today: Orca), with detect/status for each card."
+              },
+              {
+                "name": "apps.open",
+                "description": "Show pacer's panel in a host app (Orca: plugin open --panel pacer)."
+              },
+              {
+                "name": "apps.remove",
+                "description": "Remove pacer's own integration from a host app. Never touches other plugins. Concurrent removes are arbitrated by Orca; pacer keeps no state of its own for them."
+              },
+              {
+                "name": "apps.update",
+                "description": "Update pacer's integration in a host app. May return approval_required like apps.add. Concurrent updates are arbitrated by Orca's approval fingerprint; pacer keeps no state of its own for them."
+              },
+              {
+                "name": "assistant.ask",
+                "description": "Ask the assistant one question. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action."
+              },
+              {
+                "name": "assistant.cancel",
+                "description": "Cancel a turn that is still being answered."
+              },
+              {
+                "name": "assistant.candidates",
+                "description": "Endpoint accounts the assistant could run on, each with the backend it answers on, whether it is available and why not, and what the assistant is allowed to read."
+              },
+              {
+                "name": "assistant.card.record",
+                "description": "Record the user's decision and the outcome on an action card in the conversation. The app runs the proposed op itself."
+              },
+              {
+                "name": "assistant.card.refresh",
+                "description": "Rebuild a card whose task changed, with the task's current revision."
+              },
+              {
+                "name": "assistant.conversation",
+                "description": "The turns of one conversation, with action cards and their outcomes."
+              },
+              {
+                "name": "assistant.conversations",
+                "description": "A page of assistant conversations, newest first."
+              },
+              {
+                "name": "assistant.delete",
+                "description": "Delete one conversation, or every conversation without an id. Usage figures stay, without the text."
+              },
+              {
+                "name": "assistant.selftest",
+                "description": "Run the fail-closed ask-mode check for one account the executor backend drives: canary turns in ask mode must attempt and be denied a shell command, a file read outside the run directory and a URL fetch, on a first and a resumed turn. Records the result for that account and the installed CLI version. Runs the agent CLI and spends the account's tokens."
+              },
+              {
+                "name": "assistant.settings.get",
+                "description": "The assistant's account, backend, limits and retention, with a revision for assistant.settings.set."
+              },
+              {
+                "name": "assistant.settings.set",
+                "description": "Choose the account and backend the assistant answers on, and its limits and retention. Needs the current revision."
+              },
+              {
+                "name": "assistant.status",
+                "description": "Whether the assistant is available, which account answers, why not when it is not, its limits and today's use."
+              },
+              {
+                "name": "assistant.tool",
+                "description": "Run one assistant tool for the turn in progress: the host's read pipeline (permitted op, parameter parsing, scope, projection, redaction and size cap), with propose_action becoming a card and its result as delimited data. The turn's assistant grant is the only caller, only while it is live and only for its own turnId; it shares one tool-round budget with capability.assistant.tool, and a call after the turn has ended is refused."
+              },
+              {
+                "name": "assistant.turn",
+                "description": "One turn, for reading its final state after a stream ends."
+              },
+              {
+                "name": "attention.dismiss",
+                "description": "Dismiss a raised attention item."
+              },
+              {
+                "name": "attention.snooze",
+                "description": "Snooze a raised attention item."
+              },
+              {
+                "name": "client.control.claim",
+                "description": "Page worker polls for an action; renews its 60-second lease. Worker credential must remain private."
+              },
+              {
+                "name": "client.control.complete",
+                "description": "Page worker acknowledges an applied action or a bounded failure code."
+              },
+              {
+                "name": "client.control.enroll",
+                "description": "Enroll a connected app-page control worker; ephemeral credential is used only by that page. Does not grant native update authority."
+              },
+              {
+                "name": "client.control.request",
+                "description": "Request an allowlisted action on an explicit connected client; navigation requires a main target to preserve its form guard. Poll client.control.result; pending is not success. Native quit may disconnect before acknowledgment, leaving an unknown outcome."
+              },
+              {
+                "name": "client.control.result",
+                "description": "Read client action status and acknowledgment; timeout is failed, never successful."
+              },
+              {
+                "name": "client.control.targets",
+                "description": "List connected page targets for appearance, navigation and native window controls. Select an explicit client_id."
+              },
+              {
+                "name": "client.heartbeat",
+                "description": "Renew a client lease, which lapses after 45 seconds without a heartbeat. A boolean `notifier` replaces the client's notifier flag, so a client that can no longer present notifications stops receiving them."
+              },
+              {
+                "name": "client.list",
+                "description": "Registered clients with live leases."
+              },
+              {
+                "name": "client.register",
+                "description": "Register a client with an optional notifier lease; heartbeat every 30 seconds. Desktop clients may opt into capture to receive an ephemeral instance credential."
+              },
+              {
+                "name": "config.get",
+                "description": "Allow-listed settings with their sources and compatible planner candidates."
+              },
+              {
+                "name": "config.set",
+                "description": "Change a setting with validation, rollback and an undo command; planner requires an integration choice."
+              },
+              {
+                "name": "delegation.pause",
+                "description": "Pause new delegation for up to seven days."
+              },
+              {
+                "name": "delegation.resume",
+                "description": "Resume delegation."
+              },
+              {
+                "name": "desktop.capture.claim",
+                "description": "Claim the next capture for the authenticated desktop worker; worker credential comes from client.register capture=true."
+              },
+              {
+                "name": "desktop.capture.complete",
+                "description": "Report a failed capture. Successful PNG bytes use the bounded authenticated image upload route."
+              },
+              {
+                "name": "desktop.capture.register",
+                "description": "Renew a capture worker credential for an existing connected desktop instance after expiry or recovery."
+              },
+              {
+                "name": "desktop.capture.request",
+                "description": "Request a capture of an owned desktop main or tray window; poll desktop.capture.result."
+              },
+              {
+                "name": "desktop.capture.result",
+                "description": "Read capture status/metadata; completed PNG is at /v3/desktop/capture/<request_id>/image with normal authentication."
+              },
+              {
+                "name": "desktop.capture.targets",
+                "description": "List owned windows reported by connected authenticated desktop capture workers."
+              },
+              {
+                "name": "desktop.reconcile.cancel",
+                "description": "Cancel reconciliation; unavailable until reconciliation is implemented."
+              },
+              {
+                "name": "desktop.reconcile.request",
+                "description": "Request reconciliation of an inspected candidate; unavailable until native proof and implementation exist."
+              },
+              {
+                "name": "desktop.reconcile.status",
+                "description": "Read bounded service reconciliation assessment; claims do not constitute native proof."
+              },
+              {
+                "name": "desktop.update.adopt",
+                "description": "Explicitly transfer the inspected attached service registration to this desktop bundled CLI when idle."
+              },
+              {
+                "name": "desktop.update.adoptCancel",
+                "description": "Cancel a waiting service adoption using its adoption revision before reservation."
+              },
+              {
+                "name": "desktop.update.cancel",
+                "description": "Cancel a desktop check, download or waiting restart before reservation."
+              },
+              {
+                "name": "desktop.update.check",
+                "description": "Check the verified desktop release feed, bypassing the cached check; update-check opt-outs still apply."
+              },
+              {
+                "name": "desktop.update.configure",
+                "description": "Set automatic desktop downloads without granting restart permission."
+              },
+              {
+                "name": "desktop.update.download",
+                "description": "Download and verify the offered complete desktop release."
+              },
+              {
+                "name": "desktop.update.restart",
+                "description": "Request restart into the displayed desktop version/revision when idle; permission expires with the verified desktop session."
+              },
+              {
+                "name": "desktop.update.status",
+                "description": "Read a registered desktop installation's public update status."
+              },
+              {
+                "name": "discovery.list",
+                "description": "LAN discovery status on the current network and up to 100 pacer machines seen there, most recent first. Names and versions are unverified. warning is set when the state file could not be read and discovery failed closed. network.name is the machine name this machine advertises."
+              },
+              {
+                "name": "discovery.network.get",
+                "description": "Per-network advertising answers, with networksRev (the revision discovery.network.set expects) and the current network's key."
+              },
+              {
+                "name": "discovery.network.set",
+                "description": "Allow or stop advertising this machine on a network, mute its prompts, or reset its discovery id. expect_rev is networksRev from discovery.list or discovery.network.get; LAN traffic does not change it."
+              },
+              {
+                "name": "discovery.respond",
+                "description": "Answer a found-machine prompt: pair (hands over to a pairing plugin if one is installed; a hand-over closes the prompt), later (silence for 7 days), ignore (permanently) or mute-network (no more prompts on that machine's network)."
+              },
+              {
+                "name": "discovery.set",
+                "description": "Turn LAN discovery (listening and advertising) on or off on this machine. Off closes the open prompts. It is machine-local state, not strategy, so it works before setup. expect_rev is networksRev from discovery.list or discovery.network.get."
+              },
+              {
+                "name": "dispatch.analytics",
+                "description": "Comparable reviewed outcomes, sample sizes and uncertainty; missing usage stays unknown."
+              },
+              {
+                "name": "dispatch.answer",
+                "description": "Answer a managed executor question and resume the same work item."
+              },
+              {
+                "name": "dispatch.child",
+                "description": "Delegate a scoped child work item using the current attempt's grant and an idempotency key."
+              },
+              {
+                "name": "dispatch.config.get",
+                "description": "Read the active planner and effective dispatcher configuration, including built-in defaults."
+              },
+              {
+                "name": "dispatch.dependencies",
+                "description": "Set same-root dependencies with a revision check."
+              },
+              {
+                "name": "dispatch.dependencies.waive",
+                "description": "Waive a dependency with an audit reason and revision check."
+              },
+              {
+                "name": "dispatch.enforcement",
+                "description": "Read native subagent control certification and exclusion reasons for a repository."
+              },
+              {
+                "name": "dispatch.enforcement.consent",
+                "description": "Grant or decline consent for scheduled certification probes on an account. Probes spend the account's own quota to certify its enforcement guard."
+              },
+              {
+                "name": "dispatch.enforcement.denied",
+                "description": "Record a native child denial for the authenticated strict attempt."
+              },
+              {
+                "name": "dispatch.enforcement.probe",
+                "description": "Start a quota-using native subagent control canary for one local executor and repository."
+              },
+              {
+                "name": "dispatch.events",
+                "description": "Scoped work timeline after a monotonic cursor."
+              },
+              {
+                "name": "dispatch.explain",
+                "description": "Explain, read-only, which executor a request would go to: task.delegate ranking (via: delegate, the default) or dispatch.submit/child ladder (via: dispatch), the reasons, the fallbacks and the planner's cost. Starts, reserves and writes nothing."
+              },
+              {
+                "name": "dispatch.learning.reset",
+                "description": "Reset derived learning for a repository without deleting work history, and optionally exclude it."
+              },
+              {
+                "name": "dispatch.list",
+                "description": "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`."
+              },
+              {
+                "name": "dispatch.models",
+                "description": "Declared model inventory and observed suggestions with authorization status."
+              },
+              {
+                "name": "dispatch.preview",
+                "description": "Preview account/model dispatch using cached observations and the replaceable decision engine. Does not reserve capacity or launch work."
+              },
+              {
+                "name": "dispatch.refresh",
+                "description": "Refresh scoped model/capability/usage/health observations with backoff."
+              },
+              {
+                "name": "dispatch.retry",
+                "description": "Retry a settled managed work item in the same lineage and worktree with a new attempt."
+              },
+              {
+                "name": "dispatch.review",
+                "description": "Review a child work item after its required children are accepted."
+              },
+              {
+                "name": "dispatch.stop",
+                "description": "Stop a work subtree at the expected revision."
+              },
+              {
+                "name": "dispatch.submit",
+                "description": "Submit a root work item to the dispatcher."
+              },
+              {
+                "name": "dispatch.tierTargets.get",
+                "description": "Read the active tier targets against the strategy revision; built-in defaults when the setup saves none."
+              },
+              {
+                "name": "dispatch.tierTargets.set",
+                "description": "Save tier targets in the active setup against the expected revision; refuses a decreasing mapping."
+              },
+              {
+                "name": "dispatch.tree",
+                "description": "Scoped nested work tree, selected decisions, dependencies and aggregate execution time."
+              },
+              {
+                "name": "dispatch.wait",
+                "description": "Wait for a work item to settle."
+              },
+              {
+                "name": "doctor.fix.delegate",
+                "description": "Start a pacer task to fix (scope fix) or investigate (scope investigate, changes nothing) one failing diagnostics check. The brief is built from the service's latest doctor result for that check, never from client text, and goes through task.delegate routing, pacing and review. The task records diagnosticCheck; accepting it reruns the check and records diagnosticRecheck. Task reads (task.get, task.list, snapshot tasks) expose both."
+              },
+              {
+                "name": "doctor.run",
+                "description": "Run setup, service, account and integration diagnostics with fixed isolated Claude handler probes. Configuration and tested handlers do not prove host invocation. No repairs are performed. Each warning or failure carries one remedy { kind: auto|review|user|agent|internal, label, op?, params?, consent?, url?, secondary? } naming a registered operation; params never include consent. consent: true marks an op that requires it: show what will change and send consent: true only after the user's click."
+              },
+              {
+                "name": "executor.models.available",
+                "description": "Models an executor can use, from its provider's live listing (OpenCode, an endpoint connection, Codex's saved model list, cursor-agent or agy); models is null when the listing is unknown."
+              },
+              {
+                "name": "executor.setup.candidates",
+                "description": "OpenCode providers, local model servers and catalog providers that can become executors; no secrets."
+              },
+              {
+                "name": "executor.setup.connect",
+                "description": "Connect a catalog provider through OpenCode, which stores the key (never pacer). This release runs nothing and returns the opencode auth login command to run in a terminal; an optional key is accepted for later releases and never used or stored."
+              },
+              {
+                "name": "executor.setup.models",
+                "description": "Usable models for one setup candidate, with a recommended pick and usage type."
+              },
+              {
+                "name": "files.search",
+                "description": "Search file paths, read-only, in registered repositories for the command menu: tracked files only, bounded, with matched ranges and the running tasks that changed each file. Writes nothing."
+              },
+              {
+                "name": "host.account.add",
+                "description": "Map a host account folder and return its login command."
+              },
+              {
+                "name": "host.add",
+                "description": "Add an SSH host alias without connecting to it."
+              },
+              {
+                "name": "host.check",
+                "description": "Check SSH host prerequisites, checkouts and identity."
+              },
+              {
+                "name": "host.clean",
+                "description": "Preview host branch fates or clean worktrees as a job."
+              },
+              {
+                "name": "host.get",
+                "description": "Host facts, checks, capacity and recent work."
+              },
+              {
+                "name": "host.list",
+                "description": "Configured SSH hosts and running task counts."
+              },
+              {
+                "name": "host.remove",
+                "description": "Remove an SSH host unless a runner uses it; local is reserved."
+              },
+              {
+                "name": "host.repo.map",
+                "description": "Map a canonical repo key to a host checkout."
+              },
+              {
+                "name": "host.repo.setup",
+                "description": "Clone and set repo identity with explicit consent, as a job."
+              },
+              {
+                "name": "host.set",
+                "description": "Set host capacity, pause new work, or choose recording-only or full live sessions."
+              },
+              {
+                "name": "host.suggest",
+                "description": "SSH aliases not already configured as hosts."
+              },
+              {
+                "name": "host.terminal",
+                "description": "Open an SSH terminal for a host."
+              },
+              {
+                "name": "insights.summary",
+                "description": "Where the work and tokens went in a period: distinct root tasks and child tasks reached by attempts ended in the period (the union across agent rows, not their sum), token totals with coverage, the spread per agent, a series per bucket, task kinds by agent, ladder rules and skip reasons, plus the previous period for comparison. Acceptance and retry counts retain the first-settle cohort."
+              },
+              {
+                "name": "issue.import",
+                "description": "Read one GitHub issue (title, body, labels, URL, state) of a registered repository through the user's gh login, as capped plain text for a new task. The GitHub repository comes from the checkout's origin remote. Writes nothing."
+              },
+              {
+                "name": "issue.search",
+                "description": "Search a registered repository's GitHub issues for a picker (number, title, labels, URL, state) through the user's gh login. Writes nothing."
+              },
+              {
+                "name": "job.cancel",
+                "description": "Cancel a job that supports cancellation."
+              },
+              {
+                "name": "job.get",
+                "description": "Read a shared job."
+              },
+              {
+                "name": "job.list",
+                "description": "List retained shared jobs, optionally for a target."
+              },
+              {
+                "name": "limits.check",
+                "description": "Provider limits, freshness and usage sources."
+              },
+              {
+                "name": "limits.refresh",
+                "description": "Refresh configured account usage from each provider's available source without starting an agent turn."
+              },
+              {
+                "name": "limits.report",
+                "description": "Mark a provider's account exhausted until unix seconds or its cooldown."
+              },
+              {
+                "name": "machine.get",
+                "description": "This machine's identity: id, name, revision and whether the home looks copied. After a rotation it adds rotatedFrom (the previous id) and rotationSignature (the old key's signed rotation statement, base64)."
+              },
+              {
+                "name": "machine.rotate",
+                "description": "Replace this machine's key and id. Paired machines must be told or pair again. An unavailable error with data.rotationPending true (and data.oldId, data.newId) means the new key is already in place but finishing the rotation failed; it completes the next time pacer loads the machine identity."
+              },
+              {
+                "name": "machine.set",
+                "description": "Rename this machine against the expected revision. Names are display-only."
+              },
+              {
+                "name": "mode.hold",
+                "description": "Hold a mode until a timestamp or the planner window resets."
+              },
+              {
+                "name": "mode.release",
+                "description": "Release the held mode and return to pace-derived mode."
+              },
+              {
+                "name": "msg.close",
+                "description": "Close a task for further messages and release its worktree when it is otherwise cleanable. Records no review verdict."
+              },
+              {
+                "name": "msg.confirm",
+                "description": "Release a message that a guardrail held for human confirmation."
+              },
+              {
+                "name": "msg.inbox",
+                "description": "Messages addressed to the caller."
+              },
+              {
+                "name": "msg.log",
+                "description": "A task's message thread."
+              },
+              {
+                "name": "msg.policy",
+                "description": "The effective messaging guardrail, or which rule decides a hypothetical send."
+              },
+              {
+                "name": "msg.read",
+                "description": "Mark the caller's messages read."
+              },
+              {
+                "name": "msg.send",
+                "description": "Send a message to another participant. A message to a settled task starts a turn that resumes its native session once project policy admits it (delegate, then route); another admitted executor replays the thread when policy excludes the prior one. A veto or no admitted executor returns delivery held with hold { reason, plugin? }, and the message stays pending."
+              },
+              {
+                "name": "msg.wait",
+                "description": "Block until a message for the caller arrives, or a reply to reply_to, or timeout_s passes (max 3000)."
+              },
+              {
+                "name": "notifications.ack",
+                "description": "Acknowledge a notification delivery outcome (desktop clients only)."
+              },
+              {
+                "name": "notifications.get",
+                "description": "Current notification level and sound."
+              },
+              {
+                "name": "notifications.health",
+                "description": "Cheap read of the notification check without running the full doctor."
+              },
+              {
+                "name": "notifications.request",
+                "description": "Request notification permission from the live desktop and wait up to wait_s seconds (default 20, max 25) for the macOS answer."
+              },
+              {
+                "name": "notifications.set",
+                "description": "Set notification level (off, important, all) and/or sound (pacer, default, off or a built-in macOS sound); only present fields are written."
+              },
+              {
+                "name": "notifications.test",
+                "description": "Send a test notification to the OS presenter."
+              },
+              {
+                "name": "onboarding.skip",
+                "description": "Skip the first delegation and record the onboarding choice."
+              },
+              {
+                "name": "onboarding.try",
+                "description": "Start a tiny docs delegation in a scratch git repository; returns task_id, executor and repo."
+              },
+              {
+                "name": "plugin.disable",
+                "description": "Stop a plugin and record it as disabled."
+              },
+              {
+                "name": "plugin.doctor",
+                "description": "Start enabled plugins if idle and ping each with a 5 s deadline; report protocol versions, served extension points, restarts and errors."
+              },
+              {
+                "name": "plugin.enable",
+                "description": "Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow names) until called with grant: true."
+              },
+              {
+                "name": "plugin.install",
+                "description": "Retired: pacer no longer ships an Orca plugin. Always fails with not_allowed; removed in the next protocol major."
+              },
+              {
+                "name": "plugin.list",
+                "description": "Discovered plugins with state, capabilities, grants and pid; starts nothing."
+              },
+              {
+                "name": "plugin.remove",
+                "description": "Disable an installed plugin, delete its folder and forget its grant. Bundled plugins return not_allowed."
+              },
+              {
+                "name": "plugin.settings.get",
+                "description": "A plugin's settings schema (from its manifest), saved values and revision."
+              },
+              {
+                "name": "plugin.settings.set",
+                "description": "Validate and save a plugin's settings against its manifest schema. A stale expect_rev returns conflict; invalid values return invalid_input with field errors in data."
+              },
+              {
+                "name": "plugin.ui.action",
+                "description": "Send a user action on a plugin surface to the plugin. requestId makes a repeat safe."
+              },
+              {
+                "name": "plugin.ui.list",
+                "description": "Every UI surface of every enabled, granted plugin: activity items, panel tabs, settings pages and status items, with visibility. Starts nothing."
+              },
+              {
+                "name": "plugin.ui.render",
+                "description": "Render one plugin surface to a validated view document. Starts the plugin if idle, except for status items, which render only while the plugin is ready."
+              },
+              {
+                "name": "plugin.ui.visibility",
+                "description": "Show or hide one plugin surface. Service state, so every client agrees. A stale expect_rev returns conflict."
+              },
+              {
+                "name": "project.messaging.get",
+                "description": "Read a repository messaging policy and revision."
+              },
+              {
+                "name": "project.messaging.remove",
+                "description": "Remove repository messaging rules with a revision check."
+              },
+              {
+                "name": "project.messaging.set",
+                "description": "Set repository messaging rules with a revision check."
+              },
+              {
+                "name": "project.strategy.get",
+                "description": "Read a repository executor override and revision; null executors inherit global routing."
+              },
+              {
+                "name": "project.strategy.list",
+                "description": "List repository executor overrides, including policies for absent checkouts."
+              },
+              {
+                "name": "project.strategy.remove",
+                "description": "Remove a repository override and restore global routing, preserving its revision."
+              },
+              {
+                "name": "project.strategy.set",
+                "description": "Set an ordered repository executor allowlist. Requires the current revision (0 for a new policy)."
+              },
+              {
+                "name": "question.answer",
+                "description": "Answer a structured run question as the current answerer (person or orchestrator grant)."
+              },
+              {
+                "name": "question.ask",
+                "description": "Ask a structured run question from an executor step or the orchestrator grant."
+              },
+              {
+                "name": "question.convert_prompt",
+                "description": "Convert a step task's prompt-wait mark into a structured question. Never types into the terminal."
+              },
+              {
+                "name": "question.escalate",
+                "description": "Escalate an open orchestrator-answerer question to the person with a suggested answer."
+              },
+              {
+                "name": "question.get",
+                "description": "Read one structured run question by id."
+              },
+              {
+                "name": "question.list",
+                "description": "List structured run questions, optionally for one run."
+              },
+              {
+                "name": "repo.add",
+                "description": "Register a git repository."
+              },
+              {
+                "name": "repo.list",
+                "description": "Registered repos with local branches, current first."
+              },
+              {
+                "name": "repo.remove",
+                "description": "Remove a repository from the registry."
+              },
+              {
+                "name": "routing.get",
+                "description": "Routing rules and available executor ids."
+              },
+              {
+                "name": "routing.route",
+                "description": "Rank confirmed eligible executors before labelled uncertain fallbacks for an optional task kind."
+              },
+              {
+                "name": "routing.set",
+                "description": "Validate and replace routing rules, keeping the default last and preserving comments."
+              },
+              {
+                "name": "routing.status",
+                "description": "Current budget and routing status."
+              },
+              {
+                "name": "run.answer",
+                "description": "Answer a waiting human step or approve/revise a generated graph. Requires the run's current rev."
+              },
+              {
+                "name": "run.choose",
+                "description": "Choose a child workflow for a choose_workflow step under a live run grant."
+              },
+              {
+                "name": "run.cleanup",
+                "description": "Person-only: remove leftover integration worktree and optionally delete the local run branch. Never touches remotes."
+              },
+              {
+                "name": "run.decide",
+                "description": "Answer an auto human step or auto graph approval under a live run grant, or write a since-you-last-looked summary (kind: summary). Never answers a must step."
+              },
+              {
+                "name": "run.get",
+                "description": "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish)."
+              },
+              {
+                "name": "run.list",
+                "description": "Runs, oldest first, optionally filtered by status."
+              },
+              {
+                "name": "run.pause",
+                "description": "Pause a run at the next step boundary. Person only. Running steps finish."
+              },
+              {
+                "name": "run.publish",
+                "description": "Push the run branch and open a PR when the publishing gate allows it. Person or a live run grant for this run; executors refused."
+              },
+              {
+                "name": "run.resume",
+                "description": "Resume a person-paused run. Person only. A pacing pause returns if the mode still requires it."
+              },
+              {
+                "name": "run.retry_orchestrator",
+                "description": "Clear a blocked orchestrator after repeated failures so the next tick can start a turn. Person only. Does not clear a budget block — use run.set_budget."
+              },
+              {
+                "name": "run.seen",
+                "description": "Mark that the person opened a run. Writes a returned wake-up when something changed since last look and no fresher summary exists. Person/client only; not a run-grant op."
+              },
+              {
+                "name": "run.set_auto",
+                "description": "Turn auto mode on or off for a run, or mark auto steps must for this run. Person only; there is no way to loosen a must."
+              },
+              {
+                "name": "run.set_budget",
+                "description": "Raise or change the run's orchestrator and message turn budgets. Person only."
+              },
+              {
+                "name": "run.set_planner",
+                "description": "Queue a planner switch for the next orchestrator turn. Person only. Validated against PLANNERS."
+              },
+              {
+                "name": "run.set_priority",
+                "description": "Set a run's priority (urgent|normal|background). Person only. Re-prioritizes the run's queued step tasks."
+              },
+              {
+                "name": "run.start",
+                "description": "Start a run of an installed workflow for one brief and repository; the entry step becomes an ordinary task. Pass workflow `auto` to start the configured router (strategy workflows.router, default pacer-dev/router)."
+              },
+              {
+                "name": "run.stop",
+                "description": "Stop a run and its running step tasks. Requires the run's current rev."
+              },
+              {
+                "name": "run.submit_graph",
+                "description": "Submit a generated sub-workflow for a waiting generate step under a live run grant."
+              },
+              {
+                "name": "run.sync_base",
+                "description": "Merge the base branch tip into the run branch under the merge lock. Person or a live run grant for this run."
+              },
+              {
+                "name": "runner.add",
+                "description": "Add an agent/account runner to the default routing rule."
+              },
+              {
+                "name": "runner.block",
+                "description": "Block an executor for a duration, with an optional reason."
+              },
+              {
+                "name": "runner.check",
+                "description": "Check executor CLI, sign-in, usage and a scratch test task."
+              },
+              {
+                "name": "runner.list",
+                "description": "Configured executors and their availability."
+              },
+              {
+                "name": "runner.models.get",
+                "description": "Read an executor's default and allowed models with tiers, against the strategy revision."
+              },
+              {
+                "name": "runner.models.set",
+                "description": "Atomically save an executor's default and allowed tiered models against the expected revision; every id is checked against the live listing when one is known."
+              },
+              {
+                "name": "runner.models.set_many",
+                "description": "Validate every executor like runner.models.set, then commit all defaults and tiered models in one revision-checked edit; a failed runner writes nothing."
+              },
+              {
+                "name": "runner.remove",
+                "description": "Remove a runner and its routing and pacing order references."
+              },
+              {
+                "name": "runner.reorder",
+                "description": "Replace executor priority order."
+              },
+              {
+                "name": "runner.set",
+                "description": "Edit an executor's settings and rank."
+              },
+              {
+                "name": "runner.settings.get",
+                "description": "Read editable executor settings and an opaque revision."
+              },
+              {
+                "name": "runner.settings.save",
+                "description": "Atomically save executor order, enabled states and parallel limits against the expected revision."
+              },
+              {
+                "name": "runner.unblock",
+                "description": "Remove an executor's manual block."
+              },
+              {
+                "name": "service.handover",
+                "description": "After an upgrade, ask older runners to hand their live attempts to this service's version. Waits up to wait_s seconds (default and maximum 60) and returns counts. Owner-only; refused for delegated callers."
+              },
+              {
+                "name": "service.install",
+                "description": "Run pacer in the background at login to keep budgets fresh and run delegated tasks, after explicit consent."
+              },
+              {
+                "name": "service.status",
+                "description": "Whether the login service is installed and running, with its process id when known."
+              },
+              {
+                "name": "service.work",
+                "description": "Running tasks and live sessions with their runner and host versions, and the sessions that need Reopen to update. Versions and counts only, never paths."
+              },
+              {
+                "name": "session.agent.create",
+                "description": "Start an idempotent independent interactive agent in an existing task workspace, without creating another task."
+              },
+              {
+                "name": "session.agent.end",
+                "description": "End only the selected agent session, retaining its output and workspace."
+              },
+              {
+                "name": "session.agent.get",
+                "description": "Read one task-owned interactive agent session and its current attempt."
+              },
+              {
+                "name": "session.agent.list",
+                "description": "List independently controlled interactive agents belonging to tasks."
+              },
+              {
+                "name": "session.agent.resume",
+                "description": "Resume the selected native conversation with its original executor and account."
+              },
+              {
+                "name": "session.agent.retry",
+                "description": "Start a fresh native conversation for an ended agent session, retaining earlier attempts."
+              },
+              {
+                "name": "session.attachment.prepare",
+                "description": "Claim a later attachment and prepare explicit delivery without submitting agent input."
+              },
+              {
+                "name": "session.context",
+                "description": "Private attachment draft and metadata for a conversation."
+              },
+              {
+                "name": "session.create",
+                "description": "Start an idempotent persistent conversation in an explicit workspace."
+              },
+              {
+                "name": "session.draft.create",
+                "description": "Create a private attachment draft, expiring after 24 hours if unclaimed."
+              },
+              {
+                "name": "session.end",
+                "description": "End a conversation while retaining its workspace and output."
+              },
+              {
+                "name": "session.file.read",
+                "description": "Read a bounded UTF-8 file inside one local session attempt's workspace."
+              },
+              {
+                "name": "session.prepare",
+                "description": "Interactive executor capabilities and explicit workspace choices."
+              },
+              {
+                "name": "session.resume",
+                "description": "Explicitly resume the native conversation with the same agent and account."
+              },
+              {
+                "name": "setup.check",
+                "description": "Read the setup checklist and outstanding steps."
+              },
+              {
+                "name": "setup.health",
+                "description": "Run the startup Checking setup gate: bounded doctor and setup checks as fixed steps, persist a last-pass fingerprint, and say whether the full-window stage can skip. Removable-volume probes stay out of the gate. trigger update forces the stage after an update."
+              },
+              {
+                "name": "setup.init",
+                "description": "Create a missing strategy and select a planner without connecting agents."
+              },
+              {
+                "name": "setup.skip",
+                "description": "Skip an optional setup step."
+              },
+              {
+                "name": "snapshot.get",
+                "description": "Read the complete current v3 snapshot, counts, attention and activity, with its event sequence."
+              },
+              {
+                "name": "step.artifact",
+                "description": "Attach a file from the calling step task's worktree or evidence directory to the run's artifact store. Own step only; 10 MiB per file, 200 MiB per run."
+              },
+              {
+                "name": "step.result",
+                "description": "Record the calling executor's structured result for its workflow step task, validated at once; once per step, before the task settles."
+              },
+              {
+                "name": "step.retry",
+                "description": "Retry a failed step under a live run grant: start a new attempt of the same step."
+              },
+              {
+                "name": "step.skip",
+                "description": "Skip a failed step under a live run grant: mark it done as skipped and advance the run."
+              },
+              {
+                "name": "strategy.build",
+                "description": "Open a strategy planning session."
+              },
+              {
+                "name": "strategy.list",
+                "description": "Available strategies and the active strategy."
+              },
+              {
+                "name": "strategy.preview",
+                "description": "Validate a strategy draft without writing and compare its ranking and routing."
+              },
+              {
+                "name": "strategy.remove",
+                "description": "Remove a named strategy; default and the active strategy are protected."
+              },
+              {
+                "name": "strategy.save",
+                "description": "Save a validated named strategy with a reason, optionally replacing an inactive strategy."
+              },
+              {
+                "name": "strategy.show",
+                "description": "Show a strategy's YAML, summary and active status."
+              },
+              {
+                "name": "strategy.use",
+                "description": "Activate a named strategy."
+              },
+              {
+                "name": "task.answer",
+                "description": "Answer an executor question. A local task with a resumable session continues in that session after project policy admission; otherwise, or when policy holds it, a retry on the same executor. Conflicts unless awaiting input."
+              },
+              {
+                "name": "task.ask",
+                "description": "Record one question from the current executor, then stop."
+              },
+              {
+                "name": "task.attach",
+                "description": "Open a task viewer, or return a command when unavailable."
+              },
+              {
+                "name": "task.delegate",
+                "description": "Hand a brief to an executor chosen by budget and priority (or `executor`)."
+              },
+              {
+                "name": "task.diff",
+                "description": "Tracked changes against the task's base, plus untracked filenames."
+              },
+              {
+                "name": "task.dismiss",
+                "description": "Hide settled tasks; unknown ids are reported."
+              },
+              {
+                "name": "task.get",
+                "description": "One task's state and result."
+              },
+              {
+                "name": "task.hand_back",
+                "description": "End a takeover session and hand the task back for verification."
+              },
+              {
+                "name": "task.list",
+                "description": "Recent tasks, newest first, always returned as a cursor page."
+              },
+              {
+                "name": "task.log",
+                "description": "Read up to 256 KiB per output stream from byte offsets. Returns an opaque source identity; reset offsets when it changes."
+              },
+              {
+                "name": "task.prune",
+                "description": "Archive old reviewed or dismissed settled tasks; dry_run reports files and bytes without moving them."
+              },
+              {
+                "name": "task.request_review",
+                "description": "Request a human decision on a completed result without accepting it."
+              },
+              {
+                "name": "task.restore",
+                "description": "Restore an archived task and its artifacts; conflicting files are never overwritten."
+              },
+              {
+                "name": "task.retry",
+                "description": "Re-delegate a task's stored brief (one active retry per task)."
+              },
+              {
+                "name": "task.retry_all",
+                "description": "Retry stored briefs, reporting skipped tasks individually."
+              },
+              {
+                "name": "task.retry_options",
+                "description": "Executors available for retry in routing order."
+              },
+              {
+                "name": "task.review",
+                "description": "Record the planner's verdict on a task."
+              },
+              {
+                "name": "task.send",
+                "description": "Deliver one message into an interactive lane's live worker, through any backend that keeps one. Does not create a new attempt. A lane waiting on its question: conflict (answer it instead). Without a live worker whose terminal reports the lane's agent: unavailable; while another client holds the 60-second driving lease: conflict unless force."
+              },
+              {
+                "name": "task.session",
+                "description": "Session host, capabilities and available viewers."
+              },
+              {
+                "name": "task.stop",
+                "description": "Stop a task and its executor."
+              },
+              {
+                "name": "task.takeover",
+                "description": "Stop a local headless run and resume its conversation interactively."
+              },
+              {
+                "name": "task.wait",
+                "description": "Block until the task settles or timeout_s passes."
+              },
+              {
+                "name": "terminal.close",
+                "description": "Stop and close a terminal tab when its revision still matches."
+              },
+              {
+                "name": "terminal.create",
+                "description": "Open an idempotent interactive shell terminal in a local folder."
+              },
+              {
+                "name": "terminal.list",
+                "description": "List the local user's built-in terminal tabs and their live or exited state."
+              },
+              {
+                "name": "terminal.rename",
+                "description": "Rename a terminal tab when its revision still matches."
+              },
+              {
+                "name": "tree.status",
+                "description": "Turn state of every node in a task's tree."
+              },
+              {
+                "name": "update.apply",
+                "description": "Apply pacer update as a shared job; package-manager and source installs are refused."
+              },
+              {
+                "name": "update.check",
+                "description": "Check the release version, optionally bypassing the cached update check. `plugin` is always null since the Orca plugin was removed."
+              },
+              {
+                "name": "version.get",
+                "description": "Pacer and protocol version metadata."
+              },
+              {
+                "name": "workflow.add",
+                "description": "Install a workflow version from its file text. The same id@version with identical text is a no-op; different text is a conflict."
+              },
+              {
+                "name": "workflow.list",
+                "description": "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled."
+              },
+              {
+                "name": "workflow.validate",
+                "description": "Validate a workflow file's text without storing it. Returns every error at once with its path."
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "account.add\tCreate a Claude or Codex account home, configure and test a model endpoint, or add an executor for a provider OpenCode is signed in to (source: opencode).\naccount.adopt\tAdopt an external OpenCode provider's URL and model ids, supplying a new key source.\naccount.edit\tEdit a managed endpoint and regenerate its OpenCode provider.\naccount.list\tAccounts, usage and sign-in commands without account emails. Rows carry the account's usage record (usageState, on the snapshot rows too) and diagnostics.readings with the raw provider readings; usageReading is deprecated and removed in protocol 4.0, and reports no windows for reactive and unmetered accounts.\naccount.models\tDiscover endpoint models using a supplied or stored key.\naccount.remove\tRemove an unused account, optionally deleting its protected-path-checked home.\naccount.signin\tOpen the account login in an available terminal, or return its command.\naccount.test\tRun an endpoint test task in an isolated temporary git repository.\naccount.usage.check\tCheck usage for an account independently of its planner or executor role. Claude requires explicit consent for a quota-consuming small task; poll job.get for progress and observation outcome.\nactivity.list\tActivity log, newest first, with optional repo, kind and task filters.\nagent.connect\tConnect an agent after explicit consent to write its integration files. Returns installed plus an additive 'undo' flag reporting whether this connect left something undoable (with its revision) or, when it did not, a short reason.\nagent.detect\tDetect installed agent CLIs and their versions.\nagent.disconnect\tRemove an agent integration using its recorded undo actions.\nagent.preview\tPreview agent integration files, the undo command and each file's change (create, update, restore, unchanged or kept) before consenting.\nagent.undo\tUndo exactly the files changed by the most recent connect, from its recorded snapshot, after explicit consent bound to that connect's preview revision, within 7 days. Reports restored, removed, reverted and kept files.\napi.describe\tDescribe one operation and its JSON parameter schema; semantic validation also runs when called.\napi.list\tDiscover operations by optional name prefix and case-insensitive name/description search; parameter schemas are omitted.\napps.add\tAdd pacer to a host app. Without approve, returns approval_required with fingerprint and grants; with approve, finishes only for that exact fingerprint. Concurrent adds are arbitrated by Orca's approval fingerprint; pacer keeps no state of its own for them.\napps.list\tHost apps pacer can add itself to (today: Orca), with detect/status for each card.\napps.open\tShow pacer's panel in a host app (Orca: plugin open --panel pacer).\napps.remove\tRemove pacer's own integration from a host app. Never touches other plugins. Concurrent removes are arbitrated by Orca; pacer keeps no state of its own for them.\napps.update\tUpdate pacer's integration in a host app. May return approval_required like apps.add. Concurrent updates are arbitrated by Orca's approval fingerprint; pacer keeps no state of its own for them.\nassistant.ask\tAsk the assistant one question. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.\nassistant.cancel\tCancel a turn that is still being answered.\nassistant.candidates\tEndpoint accounts the assistant could run on, each with the backend it answers on, whether it is available and why not, and what the assistant is allowed to read.\nassistant.card.record\tRecord the user's decision and the outcome on an action card in the conversation. The app runs the proposed op itself.\nassistant.card.refresh\tRebuild a card whose task changed, with the task's current revision.\nassistant.conversation\tThe turns of one conversation, with action cards and their outcomes.\nassistant.conversations\tA page of assistant conversations, newest first.\nassistant.delete\tDelete one conversation, or every conversation without an id. Usage figures stay, without the text.\nassistant.selftest\tRun the fail-closed ask-mode check for one account the executor backend drives: canary turns in ask mode must attempt and be denied a shell command, a file read outside the run directory and a URL fetch, on a first and a resumed turn. Records the result for that account and the installed CLI version. Runs the agent CLI and spends the account's tokens.\nassistant.settings.get\tThe assistant's account, backend, limits and retention, with a revision for assistant.settings.set.\nassistant.settings.set\tChoose the account and backend the assistant answers on, and its limits and retention. Needs the current revision.\nassistant.status\tWhether the assistant is available, which account answers, why not when it is not, its limits and today's use.\nassistant.tool\tRun one assistant tool for the turn in progress: the host's read pipeline (permitted op, parameter parsing, scope, projection, redaction and size cap), with propose_action becoming a card and its result as delimited data. The turn's assistant grant is the only caller, only while it is live and only for its own turnId; it shares one tool-round budget with capability.assistant.tool, and a call after the turn has ended is refused.\nassistant.turn\tOne turn, for reading its final state after a stream ends.\nattention.dismiss\tDismiss a raised attention item.\nattention.snooze\tSnooze a raised attention item.\nclient.control.claim\tPage worker polls for an action; renews its 60-second lease. Worker credential must remain private.\nclient.control.complete\tPage worker acknowledges an applied action or a bounded failure code.\nclient.control.enroll\tEnroll a connected app-page control worker; ephemeral credential is used only by that page. Does not grant native update authority.\nclient.control.request\tRequest an allowlisted action on an explicit connected client; navigation requires a main target to preserve its form guard. Poll client.control.result; pending is not success. Native quit may disconnect before acknowledgment, leaving an unknown outcome.\nclient.control.result\tRead client action status and acknowledgment; timeout is failed, never successful.\nclient.control.targets\tList connected page targets for appearance, navigation and native window controls. Select an explicit client_id.\nclient.heartbeat\tRenew a client lease, which lapses after 45 seconds without a heartbeat. A boolean `notifier` replaces the client's notifier flag, so a client that can no longer present notifications stops receiving them.\nclient.list\tRegistered clients with live leases.\nclient.register\tRegister a client with an optional notifier lease; heartbeat every 30 seconds. Desktop clients may opt into capture to receive an ephemeral instance credential.\nconfig.get\tAllow-listed settings with their sources and compatible planner candidates.\nconfig.set\tChange a setting with validation, rollback and an undo command; planner requires an integration choice.\ndelegation.pause\tPause new delegation for up to seven days.\ndelegation.resume\tResume delegation.\ndesktop.capture.claim\tClaim the next capture for the authenticated desktop worker; worker credential comes from client.register capture=true.\ndesktop.capture.complete\tReport a failed capture. Successful PNG bytes use the bounded authenticated image upload route.\ndesktop.capture.register\tRenew a capture worker credential for an existing connected desktop instance after expiry or recovery.\ndesktop.capture.request\tRequest a capture of an owned desktop main or tray window; poll desktop.capture.result.\ndesktop.capture.result\tRead capture status/metadata; completed PNG is at /v3/desktop/capture/<request_id>/image with normal authentication.\ndesktop.capture.targets\tList owned windows reported by connected authenticated desktop capture workers.\ndesktop.reconcile.cancel\tCancel reconciliation; unavailable until reconciliation is implemented.\ndesktop.reconcile.request\tRequest reconciliation of an inspected candidate; unavailable until native proof and implementation exist.\ndesktop.reconcile.status\tRead bounded service reconciliation assessment; claims do not constitute native proof.\ndesktop.update.adopt\tExplicitly transfer the inspected attached service registration to this desktop bundled CLI when idle.\ndesktop.update.adoptCancel\tCancel a waiting service adoption using its adoption revision before reservation.\ndesktop.update.cancel\tCancel a desktop check, download or waiting restart before reservation.\ndesktop.update.check\tCheck the verified desktop release feed, bypassing the cached check; update-check opt-outs still apply.\ndesktop.update.configure\tSet automatic desktop downloads without granting restart permission.\ndesktop.update.download\tDownload and verify the offered complete desktop release.\ndesktop.update.restart\tRequest restart into the displayed desktop version/revision when idle; permission expires with the verified desktop session.\ndesktop.update.status\tRead a registered desktop installation's public update status.\ndiscovery.list\tLAN discovery status on the current network and up to 100 pacer machines seen there, most recent first. Names and versions are unverified. warning is set when the state file could not be read and discovery failed closed. network.name is the machine name this machine advertises.\ndiscovery.network.get\tPer-network advertising answers, with networksRev (the revision discovery.network.set expects) and the current network's key.\ndiscovery.network.set\tAllow or stop advertising this machine on a network, mute its prompts, or reset its discovery id. expect_rev is networksRev from discovery.list or discovery.network.get; LAN traffic does not change it.\ndiscovery.respond\tAnswer a found-machine prompt: pair (hands over to a pairing plugin if one is installed; a hand-over closes the prompt), later (silence for 7 days), ignore (permanently) or mute-network (no more prompts on that machine's network).\ndiscovery.set\tTurn LAN discovery (listening and advertising) on or off on this machine. Off closes the open prompts. It is machine-local state, not strategy, so it works before setup. expect_rev is networksRev from discovery.list or discovery.network.get.\ndispatch.analytics\tComparable reviewed outcomes, sample sizes and uncertainty; missing usage stays unknown.\ndispatch.answer\tAnswer a managed executor question and resume the same work item.\ndispatch.child\tDelegate a scoped child work item using the current attempt's grant and an idempotency key.\ndispatch.config.get\tRead the active planner and effective dispatcher configuration, including built-in defaults.\ndispatch.dependencies\tSet same-root dependencies with a revision check.\ndispatch.dependencies.waive\tWaive a dependency with an audit reason and revision check.\ndispatch.enforcement\tRead native subagent control certification and exclusion reasons for a repository.\ndispatch.enforcement.consent\tGrant or decline consent for scheduled certification probes on an account. Probes spend the account's own quota to certify its enforcement guard.\ndispatch.enforcement.denied\tRecord a native child denial for the authenticated strict attempt.\ndispatch.enforcement.probe\tStart a quota-using native subagent control canary for one local executor and repository.\ndispatch.events\tScoped work timeline after a monotonic cursor.\ndispatch.explain\tExplain, read-only, which executor a request would go to: task.delegate ranking (via: delegate, the default) or dispatch.submit/child ladder (via: dispatch), the reasons, the fallbacks and the planner's cost. Starts, reserves and writes nothing.\ndispatch.learning.reset\tReset derived learning for a repository without deleting work history, and optionally exclude it.\ndispatch.list\tPage through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`.\ndispatch.models\tDeclared model inventory and observed suggestions with authorization status.\ndispatch.preview\tPreview account/model dispatch using cached observations and the replaceable decision engine. Does not reserve capacity or launch work.\ndispatch.refresh\tRefresh scoped model/capability/usage/health observations with backoff.\ndispatch.retry\tRetry a settled managed work item in the same lineage and worktree with a new attempt.\ndispatch.review\tReview a child work item after its required children are accepted.\ndispatch.stop\tStop a work subtree at the expected revision.\ndispatch.submit\tSubmit a root work item to the dispatcher.\ndispatch.tierTargets.get\tRead the active tier targets against the strategy revision; built-in defaults when the setup saves none.\ndispatch.tierTargets.set\tSave tier targets in the active setup against the expected revision; refuses a decreasing mapping.\ndispatch.tree\tScoped nested work tree, selected decisions, dependencies and aggregate execution time.\ndispatch.wait\tWait for a work item to settle.\ndoctor.fix.delegate\tStart a pacer task to fix (scope fix) or investigate (scope investigate, changes nothing) one failing diagnostics check. The brief is built from the service's latest doctor result for that check, never from client text, and goes through task.delegate routing, pacing and review. The task records diagnosticCheck; accepting it reruns the check and records diagnosticRecheck. Task reads (task.get, task.list, snapshot tasks) expose both.\ndoctor.run\tRun setup, service, account and integration diagnostics with fixed isolated Claude handler probes. Configuration and tested handlers do not prove host invocation. No repairs are performed. Each warning or failure carries one remedy { kind: auto|review|user|agent|internal, label, op?, params?, consent?, url?, secondary? } naming a registered operation; params never include consent. consent: true marks an op that requires it: show what will change and send consent: true only after the user's click.\nexecutor.models.available\tModels an executor can use, from its provider's live listing (OpenCode, an endpoint connection, Codex's saved model list, cursor-agent or agy); models is null when the listing is unknown.\nexecutor.setup.candidates\tOpenCode providers, local model servers and catalog providers that can become executors; no secrets.\nexecutor.setup.connect\tConnect a catalog provider through OpenCode, which stores the key (never pacer). This release runs nothing and returns the opencode auth login command to run in a terminal; an optional key is accepted for later releases and never used or stored.\nexecutor.setup.models\tUsable models for one setup candidate, with a recommended pick and usage type.\nfiles.search\tSearch file paths, read-only, in registered repositories for the command menu: tracked files only, bounded, with matched ranges and the running tasks that changed each file. Writes nothing.\nhost.account.add\tMap a host account folder and return its login command.\nhost.add\tAdd an SSH host alias without connecting to it.\nhost.check\tCheck SSH host prerequisites, checkouts and identity.\nhost.clean\tPreview host branch fates or clean worktrees as a job.\nhost.get\tHost facts, checks, capacity and recent work.\nhost.list\tConfigured SSH hosts and running task counts.\nhost.remove\tRemove an SSH host unless a runner uses it; local is reserved.\nhost.repo.map\tMap a canonical repo key to a host checkout.\nhost.repo.setup\tClone and set repo identity with explicit consent, as a job.\nhost.set\tSet host capacity, pause new work, or choose recording-only or full live sessions.\nhost.suggest\tSSH aliases not already configured as hosts.\nhost.terminal\tOpen an SSH terminal for a host.\ninsights.summary\tWhere the work and tokens went in a period: distinct root tasks and child tasks reached by attempts ended in the period (the union across agent rows, not their sum), token totals with coverage, the spread per agent, a series per bucket, task kinds by agent, ladder rules and skip reasons, plus the previous period for comparison. Acceptance and retry counts retain the first-settle cohort.\nissue.import\tRead one GitHub issue (title, body, labels, URL, state) of a registered repository through the user's gh login, as capped plain text for a new task. The GitHub repository comes from the checkout's origin remote. Writes nothing.\nissue.search\tSearch a registered repository's GitHub issues for a picker (number, title, labels, URL, state) through the user's gh login. Writes nothing.\njob.cancel\tCancel a job that supports cancellation.\njob.get\tRead a shared job.\njob.list\tList retained shared jobs, optionally for a target.\nlimits.check\tProvider limits, freshness and usage sources.\nlimits.refresh\tRefresh configured account usage from each provider's available source without starting an agent turn.\nlimits.report\tMark a provider's account exhausted until unix seconds or its cooldown.\nmachine.get\tThis machine's identity: id, name, revision and whether the home looks copied. After a rotation it adds rotatedFrom (the previous id) and rotationSignature (the old key's signed rotation statement, base64).\nmachine.rotate\tReplace this machine's key and id. Paired machines must be told or pair again. An unavailable error with data.rotationPending true (and data.oldId, data.newId) means the new key is already in place but finishing the rotation failed; it completes the next time pacer loads the machine identity.\nmachine.set\tRename this machine against the expected revision. Names are display-only.\nmode.hold\tHold a mode until a timestamp or the planner window resets.\nmode.release\tRelease the held mode and return to pace-derived mode.\nmsg.close\tClose a task for further messages and release its worktree when it is otherwise cleanable. Records no review verdict.\nmsg.confirm\tRelease a message that a guardrail held for human confirmation.\nmsg.inbox\tMessages addressed to the caller.\nmsg.log\tA task's message thread.\nmsg.policy\tThe effective messaging guardrail, or which rule decides a hypothetical send.\nmsg.read\tMark the caller's messages read.\nmsg.send\tSend a message to another participant. A message to a settled task starts a turn that resumes its native session once project policy admits it (delegate, then route); another admitted executor replays the thread when policy excludes the prior one. A veto or no admitted executor returns delivery held with hold { reason, plugin? }, and the message stays pending.\nmsg.wait\tBlock until a message for the caller arrives, or a reply to reply_to, or timeout_s passes (max 3000).\nnotifications.ack\tAcknowledge a notification delivery outcome (desktop clients only).\nnotifications.get\tCurrent notification level and sound.\nnotifications.health\tCheap read of the notification check without running the full doctor.\nnotifications.request\tRequest notification permission from the live desktop and wait up to wait_s seconds (default 20, max 25) for the macOS answer.\nnotifications.set\tSet notification level (off, important, all) and/or sound (pacer, default, off or a built-in macOS sound); only present fields are written.\nnotifications.test\tSend a test notification to the OS presenter.\nonboarding.skip\tSkip the first delegation and record the onboarding choice.\nonboarding.try\tStart a tiny docs delegation in a scratch git repository; returns task_id, executor and repo.\nplugin.disable\tStop a plugin and record it as disabled.\nplugin.doctor\tStart enabled plugins if idle and ping each with a 5 s deadline; report protocol versions, served extension points, restarts and errors.\nplugin.enable\tEnable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow names) until called with grant: true.\nplugin.install\tRetired: pacer no longer ships an Orca plugin. Always fails with not_allowed; removed in the next protocol major.\nplugin.list\tDiscovered plugins with state, capabilities, grants and pid; starts nothing.\nplugin.remove\tDisable an installed plugin, delete its folder and forget its grant. Bundled plugins return not_allowed.\nplugin.settings.get\tA plugin's settings schema (from its manifest), saved values and revision.\nplugin.settings.set\tValidate and save a plugin's settings against its manifest schema. A stale expect_rev returns conflict; invalid values return invalid_input with field errors in data.\nplugin.ui.action\tSend a user action on a plugin surface to the plugin. requestId makes a repeat safe.\nplugin.ui.list\tEvery UI surface of every enabled, granted plugin: activity items, panel tabs, settings pages and status items, with visibility. Starts nothing.\nplugin.ui.render\tRender one plugin surface to a validated view document. Starts the plugin if idle, except for status items, which render only while the plugin is ready.\nplugin.ui.visibility\tShow or hide one plugin surface. Service state, so every client agrees. A stale expect_rev returns conflict.\nproject.messaging.get\tRead a repository messaging policy and revision.\nproject.messaging.remove\tRemove repository messaging rules with a revision check.\nproject.messaging.set\tSet repository messaging rules with a revision check.\nproject.strategy.get\tRead a repository executor override and revision; null executors inherit global routing.\nproject.strategy.list\tList repository executor overrides, including policies for absent checkouts.\nproject.strategy.remove\tRemove a repository override and restore global routing, preserving its revision.\nproject.strategy.set\tSet an ordered repository executor allowlist. Requires the current revision (0 for a new policy).\nquestion.answer\tAnswer a structured run question as the current answerer (person or orchestrator grant).\nquestion.ask\tAsk a structured run question from an executor step or the orchestrator grant.\nquestion.convert_prompt\tConvert a step task's prompt-wait mark into a structured question. Never types into the terminal.\nquestion.escalate\tEscalate an open orchestrator-answerer question to the person with a suggested answer.\nquestion.get\tRead one structured run question by id.\nquestion.list\tList structured run questions, optionally for one run.\nrepo.add\tRegister a git repository.\nrepo.list\tRegistered repos with local branches, current first.\nrepo.remove\tRemove a repository from the registry.\nrouting.get\tRouting rules and available executor ids.\nrouting.route\tRank confirmed eligible executors before labelled uncertain fallbacks for an optional task kind.\nrouting.set\tValidate and replace routing rules, keeping the default last and preserving comments.\nrouting.status\tCurrent budget and routing status.\nrun.answer\tAnswer a waiting human step or approve/revise a generated graph. Requires the run's current rev.\nrun.choose\tChoose a child workflow for a choose_workflow step under a live run grant.\nrun.cleanup\tPerson-only: remove leftover integration worktree and optionally delete the local run branch. Never touches remotes.\nrun.decide\tAnswer an auto human step or auto graph approval under a live run grant, or write a since-you-last-looked summary (kind: summary). Never answers a must step.\nrun.get\tOne run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).\nrun.list\tRuns, oldest first, optionally filtered by status.\nrun.pause\tPause a run at the next step boundary. Person only. Running steps finish.\nrun.publish\tPush the run branch and open a PR when the publishing gate allows it. Person or a live run grant for this run; executors refused.\nrun.resume\tResume a person-paused run. Person only. A pacing pause returns if the mode still requires it.\nrun.retry_orchestrator\tClear a blocked orchestrator after repeated failures so the next tick can start a turn. Person only. Does not clear a budget block — use run.set_budget.\nrun.seen\tMark that the person opened a run. Writes a returned wake-up when something changed since last look and no fresher summary exists. Person/client only; not a run-grant op.\nrun.set_auto\tTurn auto mode on or off for a run, or mark auto steps must for this run. Person only; there is no way to loosen a must.\nrun.set_budget\tRaise or change the run's orchestrator and message turn budgets. Person only.\nrun.set_planner\tQueue a planner switch for the next orchestrator turn. Person only. Validated against PLANNERS.\nrun.set_priority\tSet a run's priority (urgent|normal|background). Person only. Re-prioritizes the run's queued step tasks.\nrun.start\tStart a run of an installed workflow for one brief and repository; the entry step becomes an ordinary task. Pass workflow `auto` to start the configured router (strategy workflows.router, default pacer-dev/router).\nrun.stop\tStop a run and its running step tasks. Requires the run's current rev.\nrun.submit_graph\tSubmit a generated sub-workflow for a waiting generate step under a live run grant.\nrun.sync_base\tMerge the base branch tip into the run branch under the merge lock. Person or a live run grant for this run.\nrunner.add\tAdd an agent/account runner to the default routing rule.\nrunner.block\tBlock an executor for a duration, with an optional reason.\nrunner.check\tCheck executor CLI, sign-in, usage and a scratch test task.\nrunner.list\tConfigured executors and their availability.\nrunner.models.get\tRead an executor's default and allowed models with tiers, against the strategy revision.\nrunner.models.set\tAtomically save an executor's default and allowed tiered models against the expected revision; every id is checked against the live listing when one is known.\nrunner.models.set_many\tValidate every executor like runner.models.set, then commit all defaults and tiered models in one revision-checked edit; a failed runner writes nothing.\nrunner.remove\tRemove a runner and its routing and pacing order references.\nrunner.reorder\tReplace executor priority order.\nrunner.set\tEdit an executor's settings and rank.\nrunner.settings.get\tRead editable executor settings and an opaque revision.\nrunner.settings.save\tAtomically save executor order, enabled states and parallel limits against the expected revision.\nrunner.unblock\tRemove an executor's manual block.\nservice.handover\tAfter an upgrade, ask older runners to hand their live attempts to this service's version. Waits up to wait_s seconds (default and maximum 60) and returns counts. Owner-only; refused for delegated callers.\nservice.install\tRun pacer in the background at login to keep budgets fresh and run delegated tasks, after explicit consent.\nservice.status\tWhether the login service is installed and running, with its process id when known.\nservice.work\tRunning tasks and live sessions with their runner and host versions, and the sessions that need Reopen to update. Versions and counts only, never paths.\nsession.agent.create\tStart an idempotent independent interactive agent in an existing task workspace, without creating another task.\nsession.agent.end\tEnd only the selected agent session, retaining its output and workspace.\nsession.agent.get\tRead one task-owned interactive agent session and its current attempt.\nsession.agent.list\tList independently controlled interactive agents belonging to tasks.\nsession.agent.resume\tResume the selected native conversation with its original executor and account.\nsession.agent.retry\tStart a fresh native conversation for an ended agent session, retaining earlier attempts.\nsession.attachment.prepare\tClaim a later attachment and prepare explicit delivery without submitting agent input.\nsession.context\tPrivate attachment draft and metadata for a conversation.\nsession.create\tStart an idempotent persistent conversation in an explicit workspace.\nsession.draft.create\tCreate a private attachment draft, expiring after 24 hours if unclaimed.\nsession.end\tEnd a conversation while retaining its workspace and output.\nsession.file.read\tRead a bounded UTF-8 file inside one local session attempt's workspace.\nsession.prepare\tInteractive executor capabilities and explicit workspace choices.\nsession.resume\tExplicitly resume the native conversation with the same agent and account.\nsetup.check\tRead the setup checklist and outstanding steps.\nsetup.health\tRun the startup Checking setup gate: bounded doctor and setup checks as fixed steps, persist a last-pass fingerprint, and say whether the full-window stage can skip. Removable-volume probes stay out of the gate. trigger update forces the stage after an update.\nsetup.init\tCreate a missing strategy and select a planner without connecting agents.\nsetup.skip\tSkip an optional setup step.\nsnapshot.get\tRead the complete current v3 snapshot, counts, attention and activity, with its event sequence.\nstep.artifact\tAttach a file from the calling step task's worktree or evidence directory to the run's artifact store. Own step only; 10 MiB per file, 200 MiB per run.\nstep.result\tRecord the calling executor's structured result for its workflow step task, validated at once; once per step, before the task settles.\nstep.retry\tRetry a failed step under a live run grant: start a new attempt of the same step.\nstep.skip\tSkip a failed step under a live run grant: mark it done as skipped and advance the run.\nstrategy.build\tOpen a strategy planning session.\nstrategy.list\tAvailable strategies and the active strategy.\nstrategy.preview\tValidate a strategy draft without writing and compare its ranking and routing.\nstrategy.remove\tRemove a named strategy; default and the active strategy are protected.\nstrategy.save\tSave a validated named strategy with a reason, optionally replacing an inactive strategy.\nstrategy.show\tShow a strategy's YAML, summary and active status.\nstrategy.use\tActivate a named strategy.\ntask.answer\tAnswer an executor question. A local task with a resumable session continues in that session after project policy admission; otherwise, or when policy holds it, a retry on the same executor. Conflicts unless awaiting input.\ntask.ask\tRecord one question from the current executor, then stop.\ntask.attach\tOpen a task viewer, or return a command when unavailable.\ntask.delegate\tHand a brief to an executor chosen by budget and priority (or `executor`).\ntask.diff\tTracked changes against the task's base, plus untracked filenames.\ntask.dismiss\tHide settled tasks; unknown ids are reported.\ntask.get\tOne task's state and result.\ntask.hand_back\tEnd a takeover session and hand the task back for verification.\ntask.list\tRecent tasks, newest first, always returned as a cursor page.\ntask.log\tRead up to 256 KiB per output stream from byte offsets. Returns an opaque source identity; reset offsets when it changes.\ntask.prune\tArchive old reviewed or dismissed settled tasks; dry_run reports files and bytes without moving them.\ntask.request_review\tRequest a human decision on a completed result without accepting it.\ntask.restore\tRestore an archived task and its artifacts; conflicting files are never overwritten.\ntask.retry\tRe-delegate a task's stored brief (one active retry per task).\ntask.retry_all\tRetry stored briefs, reporting skipped tasks individually.\ntask.retry_options\tExecutors available for retry in routing order.\ntask.review\tRecord the planner's verdict on a task.\ntask.send\tDeliver one message into an interactive lane's live worker, through any backend that keeps one. Does not create a new attempt. A lane waiting on its question: conflict (answer it instead). Without a live worker whose terminal reports the lane's agent: unavailable; while another client holds the 60-second driving lease: conflict unless force.\ntask.session\tSession host, capabilities and available viewers.\ntask.stop\tStop a task and its executor.\ntask.takeover\tStop a local headless run and resume its conversation interactively.\ntask.wait\tBlock until the task settles or timeout_s passes.\nterminal.close\tStop and close a terminal tab when its revision still matches.\nterminal.create\tOpen an idempotent interactive shell terminal in a local folder.\nterminal.list\tList the local user's built-in terminal tabs and their live or exited state.\nterminal.rename\tRename a terminal tab when its revision still matches.\ntree.status\tTurn state of every node in a task's tree.\nupdate.apply\tApply pacer update as a shared job; package-manager and source installs are refused.\nupdate.check\tCheck the release version, optionally bypassing the cached update check. `plugin` is always null since the Orca plugin was removed.\nversion.get\tPacer and protocol version metadata.\nworkflow.add\tInstall a workflow version from its file text. The same id@version with identical text is a no-op; different text is a conflict.\nworkflow.list\tInstalled workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled.\nworkflow.validate\tValidate a workflow file's text without storing it. Returns every error at once with its path.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "api-list-json",
+      "argv": [
+        "api",
+        "list",
+        "--json",
+        "--prefix",
+        "task."
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "api.list",
+          "params": {
+            "prefix": "task."
+          },
+          "result": {
+            "protocol": "3.0.0",
+            "pacer": "0.19.0",
+            "prefix": "task.",
+            "ops": [
+              {
+                "name": "task.answer",
+                "description": "Answer an executor question. A local task with a resumable session continues in that session after project policy admission; otherwise, or when policy holds it, a retry on the same executor. Conflicts unless awaiting input."
+              },
+              {
+                "name": "task.ask",
+                "description": "Record one question from the current executor, then stop."
+              },
+              {
+                "name": "task.attach",
+                "description": "Open a task viewer, or return a command when unavailable."
+              },
+              {
+                "name": "task.delegate",
+                "description": "Hand a brief to an executor chosen by budget and priority (or `executor`)."
+              },
+              {
+                "name": "task.diff",
+                "description": "Tracked changes against the task's base, plus untracked filenames."
+              },
+              {
+                "name": "task.dismiss",
+                "description": "Hide settled tasks; unknown ids are reported."
+              },
+              {
+                "name": "task.get",
+                "description": "One task's state and result."
+              },
+              {
+                "name": "task.hand_back",
+                "description": "End a takeover session and hand the task back for verification."
+              },
+              {
+                "name": "task.list",
+                "description": "Recent tasks, newest first, always returned as a cursor page."
+              },
+              {
+                "name": "task.log",
+                "description": "Read up to 256 KiB per output stream from byte offsets. Returns an opaque source identity; reset offsets when it changes."
+              },
+              {
+                "name": "task.prune",
+                "description": "Archive old reviewed or dismissed settled tasks; dry_run reports files and bytes without moving them."
+              },
+              {
+                "name": "task.request_review",
+                "description": "Request a human decision on a completed result without accepting it."
+              },
+              {
+                "name": "task.restore",
+                "description": "Restore an archived task and its artifacts; conflicting files are never overwritten."
+              },
+              {
+                "name": "task.retry",
+                "description": "Re-delegate a task's stored brief (one active retry per task)."
+              },
+              {
+                "name": "task.retry_all",
+                "description": "Retry stored briefs, reporting skipped tasks individually."
+              },
+              {
+                "name": "task.retry_options",
+                "description": "Executors available for retry in routing order."
+              },
+              {
+                "name": "task.review",
+                "description": "Record the planner's verdict on a task."
+              },
+              {
+                "name": "task.send",
+                "description": "Deliver one message into an interactive lane's live worker, through any backend that keeps one. Does not create a new attempt. A lane waiting on its question: conflict (answer it instead). Without a live worker whose terminal reports the lane's agent: unavailable; while another client holds the 60-second driving lease: conflict unless force."
+              },
+              {
+                "name": "task.session",
+                "description": "Session host, capabilities and available viewers."
+              },
+              {
+                "name": "task.stop",
+                "description": "Stop a task and its executor."
+              },
+              {
+                "name": "task.takeover",
+                "description": "Stop a local headless run and resume its conversation interactively."
+              },
+              {
+                "name": "task.wait",
+                "description": "Block until the task settles or timeout_s passes."
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\"result\":{\"protocol\":\"3.0.0\",\"pacer\":\"0.19.0\",\"prefix\":\"task.\",\"ops\":[{\"name\":\"task.answer\",\"description\":\"Answer an executor question. A local task with a resumable session continues in that session after project policy admission; otherwise, or when policy holds it, a retry on the same executor. Conflicts unless awaiting input.\"},{\"name\":\"task.ask\",\"description\":\"Record one question from the current executor, then stop.\"},{\"name\":\"task.attach\",\"description\":\"Open a task viewer, or return a command when unavailable.\"},{\"name\":\"task.delegate\",\"description\":\"Hand a brief to an executor chosen by budget and priority (or `executor`).\"},{\"name\":\"task.diff\",\"description\":\"Tracked changes against the task's base, plus untracked filenames.\"},{\"name\":\"task.dismiss\",\"description\":\"Hide settled tasks; unknown ids are reported.\"},{\"name\":\"task.get\",\"description\":\"One task's state and result.\"},{\"name\":\"task.hand_back\",\"description\":\"End a takeover session and hand the task back for verification.\"},{\"name\":\"task.list\",\"description\":\"Recent tasks, newest first, always returned as a cursor page.\"},{\"name\":\"task.log\",\"description\":\"Read up to 256 KiB per output stream from byte offsets. Returns an opaque source identity; reset offsets when it changes.\"},{\"name\":\"task.prune\",\"description\":\"Archive old reviewed or dismissed settled tasks; dry_run reports files and bytes without moving them.\"},{\"name\":\"task.request_review\",\"description\":\"Request a human decision on a completed result without accepting it.\"},{\"name\":\"task.restore\",\"description\":\"Restore an archived task and its artifacts; conflicting files are never overwritten.\"},{\"name\":\"task.retry\",\"description\":\"Re-delegate a task's stored brief (one active retry per task).\"},{\"name\":\"task.retry_all\",\"description\":\"Retry stored briefs, reporting skipped tasks individually.\"},{\"name\":\"task.retry_options\",\"description\":\"Executors available for retry in routing order.\"},{\"name\":\"task.review\",\"description\":\"Record the planner's verdict on a task.\"},{\"name\":\"task.send\",\"description\":\"Deliver one message into an interactive lane's live worker, through any backend that keeps one. Does not create a new attempt. A lane waiting on its question: conflict (answer it instead). Without a live worker whose terminal reports the lane's agent: unavailable; while another client holds the 60-second driving lease: conflict unless force.\"},{\"name\":\"task.session\",\"description\":\"Session host, capabilities and available viewers.\"},{\"name\":\"task.stop\",\"description\":\"Stop a task and its executor.\"},{\"name\":\"task.takeover\",\"description\":\"Stop a local headless run and resume its conversation interactively.\"},{\"name\":\"task.wait\",\"description\":\"Block until the task settles or timeout_s passes.\"}]}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "api-describe",
+      "argv": [
+        "api",
+        "describe",
+        "task.get"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "api.describe",
+          "params": {
+            "name": "task.get"
+          },
+          "result": {
+            "protocol": "3.0.0",
+            "pacer": "0.19.0",
+            "name": "task.get",
+            "description": "One task's state and result.",
+            "params": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"protocol\": \"3.0.0\",\n  \"pacer\": \"0.19.0\",\n  \"name\": \"task.get\",\n  \"description\": \"One task's state and result.\",\n  \"params\": {\n    \"$schema\": \"https://json-schema.org/draft/2020-12/schema\",\n    \"type\": \"object\",\n    \"properties\": {\n      \"id\": {\n        \"type\": \"string\",\n        \"minLength\": 1,\n        \"maxLength\": 128\n      }\n    },\n    \"required\": [\n      \"id\"\n    ],\n    \"additionalProperties\": false\n  }\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "api-call",
+      "argv": [
+        "api",
+        "call",
+        "version.get"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "version.get",
+          "params": {},
+          "result": {
+            "pacer": "0.19.0",
+            "protocol": "3.0.0"
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"pacer\": \"0.19.0\",\n  \"protocol\": \"3.0.0\"\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "api-bad-json",
+      "argv": [
+        "api",
+        "call",
+        "task.get",
+        "--params",
+        "{x"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer api: Parameters must be valid JSON\n"
+      }
+    },
+    {
+      "name": "api-both-sources",
+      "argv": [
+        "api",
+        "call",
+        "task.get",
+        "--params",
+        "{}",
+        "--params-file",
+        "-"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer api: Use only one parameter source\n"
+      }
+    },
+    {
+      "name": "api-unknown-op",
+      "argv": [
+        "api",
+        "call",
+        "no.such"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer api: The selected service does not support this operation\nUse pacer api list --json; upgrade the service if discovery is unavailable.\n"
+      }
+    },
+    {
+      "name": "api-redact",
+      "argv": [
+        "api",
+        "call",
+        "task.get",
+        "--params",
+        "{\"api_key\":\"sk-SECRET\"}",
+        "--json"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "task.get",
+          "params": {
+            "api_key": "sk-SECRET"
+          },
+          "error": {
+            "code": "invalid_input",
+            "message": "rejected key sk-SECRET"
+          },
+          "status": 400
+        }
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"rejected key [redacted]\"}}\n"
+      }
+    },
+    {
+      "name": "api-stdio-args",
+      "argv": [
+        "api",
+        "--stdio",
+        "extra"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer api --stdio\n"
+      }
+    },
+    {
+      "name": "serve-help",
+      "argv": [
+        "serve",
+        "--help"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "usage: pacer serve [--port <n>]\n\nLocal HTTP service (default port 4317).\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "serve-internal",
+      "argv": [
+        "serve",
+        "--internal"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer serve --internal requires its credential in the secrets frame on stdin (PACER_CORE_SECRETS=stdin/1); start it through the pacer front door\n"
+      }
+    },
+    {
+      "name": "grant-refused",
+      "argv": [
+        "route"
+      ],
+      "env": {
+        "PACER_WORK_GRANT": "pwg_x"
+      },
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: work grants only allow scoped dispatch commands\n"
+      }
+    },
+    {
+      "name": "assistant-grant-refused",
+      "argv": [
+        "api",
+        "list"
+      ],
+      "env": {
+        "PACER_ASSISTANT_GRANT": "x"
+      },
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: an assistant grant only allows the MCP server\n"
+      }
+    }
+  ]
+}
