@@ -2092,6 +2092,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-service"
+version = "0.0.0"
+dependencies = [
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "pacer-plugin-host",
+ "pacer-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "pacer-session-protocol"
 version = "0.0.0"
 dependencies = [
