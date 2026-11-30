@@ -376,7 +376,6 @@ async fn forward_input<
                 && !crate::native::runner_attention_stays_forwarded(&ctx.at_now(), op.name, &params)
                 && !crate::native::service_agent_stays_forwarded(&ctx.at_now(), op.name, &params)
                 && !crate::native::account_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::host_stays_forwarded(&ctx.at_now(), op.name, &params)
                 && !crate::native::strategy_settings_stays_forwarded(
                     &ctx.at_now(),
                     op.name,
@@ -698,7 +697,10 @@ async fn forward_input<
                     use pacer_config_ops::host_check_clean_setup_ops::{Admission, admit};
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     let result = match admit(&request_ctx, op.name, &params) {
-                        Ok(Admission::Core) => {
+                        // Whole-op forwarding stays until B5 lands the terminal opener and B8-2
+                        // lands the plugin door; the HTTP front door already composes these two
+                        // replies natively.
+                        Ok(Admission::Core | Admission::CleanJob | Admission::Terminal) => {
                             core.write_all(&line).await?;
                             core.flush().await?;
                             continue;

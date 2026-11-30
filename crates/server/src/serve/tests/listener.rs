@@ -186,13 +186,26 @@ async fn host_effects_bridge_to_core_over_http() {
         assert!(response.starts_with("HTTP/1.1 400"), "{response}");
         assert!(!response.contains("\"path\""), "{response}");
     }
+    // host.check still runs the whole operation in Core; host.clean and host.terminal send only
+    // the cleanup / opener effect and compose their reply natively.
+    let response = post("host.check", r#"{"alias":"dev"}"#).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response.contains(r#"{"path":"/_internal/host-effects","body":{"request":{"kind":"host.check","params":{"alias":"dev"}}}}"#),
+        "{response}"
+    );
+    let response = post("host.clean", r#"{"alias":"dev"}"#).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    // The fixture core echoes the effect; Rust settles the job and returns it.
+    assert!(response.contains(r#""kind":"host.clean""#), "{response}");
+    let response = post("host.terminal", r#"{"alias":"dev"}"#).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response.contains(r#"{"path":"/_internal/host-effects","body":{"request":{"kind":"host.terminal.effect","params":{"argv":["ssh","dev.example.invalid"],"title":"SSH dev"}}}}"#),
+        "{response}"
+    );
     for op in ["host.check", "host.clean", "host.terminal"] {
-        let response = post(op, r#"{"alias":"dev"}"#).await;
-        assert!(response.starts_with("HTTP/1.1 200"), "{op}: {response}");
-        let bridged = format!(
-            r#"{{"path":"/_internal/host-effects","body":{{"request":{{"kind":"{op}","params":{{"alias":"dev"}}}}}}}}"#
-        );
-        assert!(response.contains(&bridged), "{op}: {response}");
         let refused = post(op, r#"{"alias":"nosuchhost"}"#).await;
         assert!(
             refused.contains("unknown host nosuchhost"),

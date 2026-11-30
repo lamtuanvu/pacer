@@ -207,7 +207,6 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             || crate::native::runner_attention_stays_forwarded(&ctx, op.name, &params)
             || crate::native::service_agent_stays_forwarded(&ctx, op.name, &params)
             || crate::native::account_stays_forwarded(&ctx, op.name, &params)
-            || crate::native::host_stays_forwarded(&ctx, op.name, &params)
             || crate::native::strategy_settings_stays_forwarded(&ctx, op.name, &params)
             || crate::native::dispatch_preview_stays_forwarded(&ctx, op.name, &params)
             || crate::native::dispatch_enforcement_stays_forwarded(&ctx, op.name, &params)
@@ -672,8 +671,31 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
                         as pacer_foundation::api::OpFuture<'_>
                 })
             } else if crate::native::needs_host_effects(op.name) {
-                let request =
-                    serde_json::json!({"request": {"kind": op.name, "params": params.clone()}});
+                // `host.check` and `host.repo.setup` still run the whole operation in Core.
+                // For `host.clean` and `host.terminal` Rust composes the reply and Core runs only
+                // the cleanup / opener effect, so the bridge carries a narrow effect request.
+                let inner = match op.name {
+                    "host.clean"
+                        if params.get("dry_run") != Some(&serde_json::Value::Bool(true)) =>
+                    {
+                        serde_json::json!({"kind": "host.clean.effect", "params": {"alias": params.get("alias").cloned().unwrap_or_default()}})
+                    }
+                    "host.terminal" => {
+                        // A refusal is produced by `admit` in `call()`, so an unbuildable
+                        // effect request falls back to the whole-op body and never changes
+                        // the published refusal text.
+                        pacer_config_ops::host_terminal::effect_request(
+                            &ctx,
+                            &params,
+                            auth == auth::AuthKind::Cookie,
+                        )
+                        .unwrap_or_else(|_| {
+                            serde_json::json!({"kind": "host.terminal", "params": params.clone()})
+                        })
+                    }
+                    _ => serde_json::json!({"kind": op.name, "params": params.clone()}),
+                };
+                let request = serde_json::json!({"request": inner});
                 Some(Box::pin(crate::native::core_bridge_sync::http(
                     state.core.target().await,
                     "host.effects",
