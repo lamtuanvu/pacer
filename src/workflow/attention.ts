@@ -133,9 +133,9 @@ function dismissJoinConsequence(def: WorkflowDef | null, stepId: string): string
   if (!step || step.type !== "fanout") return "";
   if (step.join === "any") return " If no other branch succeeds, the run fails.";
   if (typeof step.join === "object" && typeof step.join.quorum === "number") {
-    return " The join still needs its successes.";
+    return ` At least ${step.join.quorum} branches must succeed, or the run fails.`;
   }
-  if (step.join === "all") return " Every other branch must still succeed.";
+  if (step.join === "all") return " All branches must succeed, or the run fails.";
   return "";
 }
 
@@ -652,7 +652,7 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
     };
     const subject = runDetailSubject(root);
     const dismissOnly = isOrdinaryFanoutDismiss(row);
-    const joinNote = dismissOnly ? dismissJoinConsequence(definitionOf(ctx, root), row.stepId) : "";
+    const joinNote = dismissOnly ? dismissJoinConsequence(definitionOf(ctx, run), row.stepId) : "";
     const skipConfirm = dismissOnly
       ? `Dismiss failed step "${name}" of ${subject}? The branch stays failed and can no longer be retried.${joinNote}`
       : `Skip step "${name}" of ${subject}? The run continues as if it had finished.`;
@@ -670,7 +670,7 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
     const reason = failedStepReason(row.error);
     const detail = allowed.retry && allowed.skip
       ? (dismissOnly
-        ? `${subject}. ${reason} Retry it, or dismiss it. The branch stays failed and can no longer be retried.`
+        ? `${subject}. ${reason} Retry it, or dismiss it. If dismissed, the branch stays failed and can no longer be retried.`
         : `${subject}. ${reason} Retry it, or skip it to continue.`)
       : allowed.skip
         ? `${subject}. ${reason} ${dismissOnly ? "Dismiss it" : "Skip it"}; retries are spent.`

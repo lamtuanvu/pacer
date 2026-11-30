@@ -2284,7 +2284,9 @@ function failedStepForAction(
   }
   const actionable = open.filter(eligible);
   if (actionable.length === 0) {
-    refuseUnlessAction(rows, open[0]!, action);
+    // Name a still-actionable row (e.g. skip-only at the retry cap), not an
+    // earlier dismissed sibling that openFailedSteps still lists.
+    refuseUnlessAction(rows, openActionable[0] ?? open[0]!, action);
     throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not actionable`);
   }
   return actionable[0]!;
@@ -2323,6 +2325,13 @@ function claimFailedStep<T>(ctx: Ctx, row: StepRow, expectRev: number | undefine
   return claimed;
 }
 
+/** What skip/retry did: the live run, the row acted on, and dismiss vs skip vs retry. */
+export type FailedStepActionResult = {
+  run: RunRow;
+  mode: "dismiss" | "skip" | "retry";
+  row: StepRow;
+};
+
 /** Skip a failed step. A held fan-out branch (review rejected) is marked done as
  *  `{ skipped: true }` and goes through its join. An ordinary failed fan-out branch
  *  is only dismissed: marked handled so its wake and item clear, the branch stays
@@ -2335,7 +2344,7 @@ export async function skipFailedStep(
   input: { runId: string; stepId: string; branch?: string; expectRev?: number },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
-): Promise<RunRow> {
+): Promise<FailedStepActionResult> {
   const run = getRun(ctx, input.runId);
   if (!run) throw new CoreError("not_found", `unknown run ${input.runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${input.runId} is ${run.status}`);
@@ -2345,13 +2354,12 @@ export async function skipFailedStep(
   const stepDef = def.steps[input.stepId];
   // Ordinary failed fan-out branch: dismiss only (stay failed, clear wake/item).
   if (stepDef?.type === "fanout" && row.branch !== undefined && !isHeldBranch(row)) {
-    claimFailedStep(ctx, row, input.expectRev, () => {
-      updateStep(ctx, keyOf(row), { advancedAt: ctx.now });
-      return row;
+    const dismissed = claimFailedStep(ctx, row, input.expectRev, () => {
+      return updateStep(ctx, keyOf(row), { advancedAt: ctx.now });
     });
     pruneAbandonedConflicts(ctx, run.id);
     await publishRunChange(ctx, getRun(ctx, run.id));
-    return getRun(ctx, run.id)!;
+    return { run: getRun(ctx, run.id)!, mode: "dismiss", row: dismissed };
   }
   const result = { skipped: true };
   const done = claimFailedStep(ctx, row, input.expectRev,
@@ -2364,7 +2372,7 @@ export async function skipFailedStep(
   } else {
     await advanceFrom(ctx, run.id, def, done, result, { deps, spawn });
   }
-  return getRun(ctx, run.id)!;
+  return { run: getRun(ctx, run.id)!, mode: "skip", row: done };
 }
 
 /** Retry a failed step by starting a new attempt. The person passes the run's rev;
@@ -2374,7 +2382,7 @@ export async function retryFailedStep(
   input: { runId: string; stepId: string; branch?: string; expectRev?: number },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
-): Promise<RunRow> {
+): Promise<FailedStepActionResult> {
   const run = getRun(ctx, input.runId);
   if (!run) throw new CoreError("not_found", `unknown run ${input.runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${input.runId} is ${run.status}`);
@@ -2413,7 +2421,7 @@ export async function retryFailedStep(
   finally { await publishing; }
   // The failed attempt's conflicts went with it.
   pruneAbandonedConflicts(ctx, run.id);
-  return getRun(ctx, run.id)!;
+  return { run: getRun(ctx, run.id)!, mode: "retry", row };
 }
 
 function yesNoSpelling(answer: string): string {

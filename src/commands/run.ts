@@ -14,8 +14,7 @@ import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 import { safeText } from "../dashboard/frame";
 import { shellCommand } from "../install/fsx";
 import type { Ctx } from "../types";
-import { failedBranchActions } from "../workflow/review";
-import { stepsOfRun, type StepRow } from "../workflow/store";
+import { failedBranchActions, type FailedBranchRow } from "../view-model/failed-branch";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
 const STEP_USAGE = "usage: pacer step result --json '<JSON object>' | --file <path> | artifact <path> --label <text> | skip <id> <step> [--branch <name>] | retry <id> <step> [--branch <name>]";
@@ -68,16 +67,16 @@ function nextActions(
       `  answer: ${answerCmd}`,
       ...(plan?.stepId === q.stepId ? [`  full plan: ${shellCommand(["pacer", "run", "show", run.id, "--json"])}`] : []));
   }
-  const asRows = steps as StepRow[];
+  const asRows = steps as FailedBranchRow[];
   const failed = steps.filter(s => {
     if (s.status !== "failed") return false;
-    const a = failedBranchActions(asRows, s as StepRow);
+    const a = failedBranchActions(asRows, s as FailedBranchRow);
     return a.retry || a.skip;
   });
   for (const s of failed) {
     const named = failedStepLabel(s.stepId, s.branch);
     const branchArgs = s.branch !== undefined ? ["--branch", s.branch] : [];
-    const allowed = failedBranchActions(asRows, s as StepRow);
+    const allowed = failedBranchActions(asRows, s as FailedBranchRow);
     const dismissOnly = s.branch !== undefined && !String(s.error ?? "").startsWith("review");
     const retryArgs = allowed.retry ? ["pacer", "step", "retry", run.id, s.stepId, ...branchArgs] : null;
     const skipArgs = allowed.skip ? ["pacer", "step", "skip", run.id, s.stepId, ...branchArgs] : null;
@@ -118,7 +117,17 @@ interface RunLike {
   priority?: string;
   pausedReason?: string;
 }
-interface StepLike { stepId: string; attempt: number; branch?: string; taskId?: string; status: string; error?: string; result?: unknown }
+interface StepLike {
+  stepId: string;
+  attempt: number;
+  branch?: string;
+  taskId?: string;
+  status: string;
+  error?: string;
+  result?: unknown;
+  advancedAt?: number;
+  trigger?: string;
+}
 
 function runListLine(r: RunLike): string {
   const bits = [r.id, r.status, `${r.workflow}@${r.version}`, r.priority ?? "normal"];
@@ -415,18 +424,18 @@ export async function stepCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): Prom
         id: pos[0], step: pos[1],
         ...(branch !== undefined ? { branch } : {}),
         ...(rev !== undefined ? { expect_rev: rev } : {}),
-      }, deps) as RunLike;
+      }, deps) as RunLike & {
+        action?: { mode: "dismiss" | "skip" | "retry"; step: string; branch?: string; attempt: number };
+      };
       if (flags.json) return { code: 0, out: terminalJson(run, 2), err: "" };
-      const named = branch ? `${pos[1]}/${branch}` : pos[1];
-      if (sub === "skip") {
-        const latest = stepsOfRun(ctx, run.id)
-          .filter(s => s.stepId === pos[1] && (branch === undefined ? s.branch === undefined : s.branch === branch))
-          .sort((a, b) => b.attempt - a.attempt)[0];
-        if (latest?.status === "failed" && latest.advancedAt !== undefined) {
-          return { code: 0, out: `${run.id}  Failure dismissed ${named}`, err: "" };
-        }
+      const acted = run.action;
+      const named = acted
+        ? (acted.branch !== undefined ? `${acted.step}/${acted.branch}` : acted.step)
+        : (branch ? `${pos[1]}/${branch}` : pos[1]);
+      if (acted?.mode === "dismiss") {
+        return { code: 0, out: `${run.id}  Failure dismissed ${named}`, err: "" };
       }
-      return { code: 0, out: `${run.id}  ${sub} ${named}`, err: "" };
+      return { code: 0, out: `${run.id}  ${acted?.mode ?? sub} ${named}`, err: "" };
     }
     if (sub === "artifact") {
       const { pos, flags } = commandArgs(rest, ["label"], ["json"]);

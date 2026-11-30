@@ -9,6 +9,7 @@ import {
   insertRun,
   insertStep,
   updateRun,
+  updateStep,
   workflowDatabase,
   workflowSchemaPresent,
   type RunRow,
@@ -99,6 +100,28 @@ test("letters A–Z then AA; unicode; paused; each waits_on; hidden steps exclud
   const urgentIdx = composed.findIndex(r => r.id === runs[1]!.id);
   const backgroundIdx = composed.findIndex(r => r.id === runs[2]!.id);
   expect(urgentIdx).toBeLessThan(backgroundIdx);
+});
+
+test("dismissed fan-out failure does not make waits_on you while a sibling runs", () => {
+  const ctx = { ...fakeCtx(), now: NOW };
+  workflowDatabase(ctx);
+  const run = insertRun(ctx, {
+    workflow: "demo/flow", version: 1, repo: "/tmp", brief: "b", title: "Dismiss waits",
+  });
+  const task = createTask(ctx, {
+    brief: { goal: "work", repo: "/tmp" }, kind: "code", requestedExecutor: null, timeoutS: 60,
+  });
+  insertStep(ctx, {
+    runId: run.id, stepId: "review", attempt: 1, branch: "a", status: "failed",
+  });
+  updateStep(ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: NOW, advancedAt: NOW,
+  });
+  insertStep(ctx, {
+    runId: run.id, stepId: "review", attempt: 1, branch: "b", status: "running", taskId: task.id,
+  });
+  const snap = composeSnapshotRuns(ctx).find(r => r.id === run.id)!;
+  expect(snap.waits_on).toBe("executors");
 });
 
 test("TS and Rust runs JSON are byte-identical over one fixture", async () => {

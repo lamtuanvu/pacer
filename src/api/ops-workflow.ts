@@ -30,7 +30,7 @@ import {
 import { listArtifacts, storeArtifact } from "../workflow/artifacts";
 import { syncBase } from "../workflow/branch";
 import { publishRun } from "../workflow/publish";
-import { assertStepCommitted, isHeldBranch } from "../workflow/review";
+import { assertStepCommitted } from "../workflow/review";
 import { assertNoOpenBlockingAsk } from "../workflow/wakeups";
 import { cleanupRun } from "../workflow/cleanup";
 import { canAutoDecide, orchestratorMayApprove } from "../workflow/auto";
@@ -115,45 +115,35 @@ async function resolveFailedStep(
     if (p.expect_rev === undefined) throw new CoreError("invalid_input", "expect_rev is required");
   }
   const { deps: engine, spawn } = engineDeps(deps);
-  // Decide dismiss vs skip from the open row before applying, so the decision
-  // record and CLI outcome match what the engine will do.
-  let dismissOrdinary = false;
-  if (kind === "skip") {
-    const runRow = getRun(ctx, p.id);
-    const def = runRow
-      ? (getDefinition(ctx, `${runRow.workflow}@${runRow.version}`) ?? getDefinition(ctx, runRow.workflow))
-      : null;
-    const stepDef = def?.steps[p.step];
-    const open = stepsOfRun(ctx, p.id).filter(s =>
-      s.stepId === p.step && s.status === "failed"
-      && (p.branch === undefined ? true : s.branch === p.branch)
-      && !stepsOfRun(ctx, p.id).some(later =>
-        later.stepId === s.stepId && later.branch === s.branch && later.attempt > s.attempt),
-    );
-    const target = p.branch !== undefined
-      ? open.find(s => s.branch === p.branch)
-      : open.length === 1 ? open[0] : undefined;
-    dismissOrdinary = !!target && stepDef?.type === "fanout" && target.branch !== undefined
-      && !isHeldBranch(target);
-  }
   const apply = kind === "skip" ? skipFailedStep : retryFailedStep;
-  const run = await apply(ctx, {
+  const outcome = await apply(ctx, {
     runId: p.id, stepId: p.step,
     ...(p.branch !== undefined ? { branch: p.branch } : {}),
     ...(granted ? {} : { expectRev: p.expect_rev! }),
   }, spawn, engine);
+  const named = outcome.row.branch !== undefined
+    ? `${outcome.row.stepId}/${outcome.row.branch}`
+    : outcome.row.stepId;
   if (!granted) {
-    const named = p.branch ? `${p.step}/${p.branch}` : p.step;
+    const decisionKind = outcome.mode === "dismiss" ? "dismiss" : kind;
     recordDecision(ctx, {
-      runId: p.id, stepId: p.step, attempt: 0, actor: "person",
-      kind: dismissOrdinary ? "dismiss" : kind,
+      runId: p.id, stepId: outcome.row.stepId, attempt: outcome.row.attempt, actor: "person",
+      kind: decisionKind,
       choice: named,
-      reason: dismissOrdinary
+      reason: outcome.mode === "dismiss"
         ? `the person dismissed the failed branch ${named}`
         : `the person chose to ${kind} the failed step`,
     });
   }
-  return runEntityValue(run);
+  return {
+    ...runEntityValue(outcome.run),
+    action: {
+      mode: outcome.mode,
+      step: outcome.row.stepId,
+      ...(outcome.row.branch !== undefined ? { branch: outcome.row.branch } : {}),
+      attempt: outcome.row.attempt,
+    },
+  };
 }
 
 /** callOp deps → engine deps: tests stub delegation through OpDeps. */
@@ -387,7 +377,7 @@ export const workflowOps: Record<string, OpDef> = {
     },
   }),
   "step.skip": op({
-    description: "Skip a failed step. A held (review-rejected) fan-out branch is marked done as skipped and goes through its join; an ordinary failed fan-out branch is only dismissed (wake clears, branch stays failed, join unchanged); a non-fan-out failure is marked done as skipped and advances. Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may skip a step of its own run.",
+    description: "Skip a failed step. A held (review-rejected) fan-out branch is marked done as skipped and goes through its join; an ordinary failed fan-out branch is only dismissed (wake clears, branch stays failed, join unchanged); a non-fan-out failure is marked done as skipped and advances. Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may skip a step of its own run. Result is the run plus additive `action` `{ mode: dismiss|skip, step, branch?, attempt }` naming the row acted on.",
     params: z.object({
       id: runId,
       step: z.string().min(1).max(128),
@@ -397,7 +387,7 @@ export const workflowOps: Record<string, OpDef> = {
     handler: (ctx, p, deps) => resolveFailedStep(ctx, "skip", p, deps),
   }),
   "step.retry": op({
-    description: "Retry a failed step, or a failed fan-out branch while its join waits, with a new attempt (branch-only for fan-out). Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may retry a step of its own run.",
+    description: "Retry a failed step, or a failed fan-out branch while its join waits, with a new attempt (branch-only for fan-out). Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may retry a step of its own run. Result is the run plus additive `action` `{ mode: retry, step, branch?, attempt }` naming the row acted on.",
     params: z.object({
       id: runId,
       step: z.string().min(1).max(128),

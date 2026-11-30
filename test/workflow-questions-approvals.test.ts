@@ -615,6 +615,7 @@ test("run show lists retry+skip for ordinary and held failures while the join wa
   expect(ordinarySkip.confirm).toMatch(/no other branch succeeds|run fails/i);
   expect(ordinarySkip.confirm).not.toMatch(/wake clears|join is unchanged/i);
   expect(ordinary.detail).toMatch(/dismiss/i);
+  expect(ordinary.detail).toMatch(/If dismissed,/i);
   expect(ordinary.detail).not.toMatch(/wake clears/i);
   expect(ordinary.detail).toMatch(/Boom\.|Executor error/i);
   const held = items.find(i => i.id.endsWith("/b"))!;
@@ -641,9 +642,49 @@ test("run show lists retry+skip for ordinary and held failures while the join wa
   const dismiss = decisions.find(d => d.kind === "dismiss");
   expect(dismiss).toBeTruthy();
   expect(dismiss!.choice).toMatch(/review\/a/);
+
+  // Without --branch, the engine-chosen row still drives CLI text, decision, and op result.
+  const alone = world();
+  const aloneDef = alone.install({
+    id: "t/dismiss-no-branch", version: 1, entry: "review",
+    steps: {
+      review: { type: "fanout", branches: ["a", "b"], each: { type: "agent", kind: "research", prompt: "R" }, join: "all" },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const aloneRun = await alone.start(aloneDef);
+  updateStep(alone.ctx, { runId: aloneRun.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "executor error: boom", endedAt: alone.ctx.now,
+  });
+  updateRun(alone.ctx, aloneRun.id, getRun(alone.ctx, aloneRun.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const viaOp = await alone.person("step.skip", {
+    id: aloneRun.id, step: "review", expect_rev: getRun(alone.ctx, aloneRun.id)!.rev,
+  }) as { id: string; action?: { mode: string; step: string; branch?: string; attempt: number } };
+  expect(viaOp.action).toEqual({ mode: "dismiss", step: "review", branch: "a", attempt: 1 });
+  expect(listDecisions(alone.ctx, aloneRun.id).find(d => d.kind === "dismiss")?.choice).toBe("review/a");
+
+  const aloneCli = world();
+  const aloneCliDef = aloneCli.install(aloneDef);
+  const aloneCliRun = await aloneCli.start(aloneCliDef);
+  updateStep(aloneCli.ctx, { runId: aloneCliRun.id, stepId: "review", attempt: 1, branch: "b" }, {
+    status: "failed", error: "boom", endedAt: aloneCli.ctx.now,
+  });
+  updateRun(aloneCli.ctx, aloneCliRun.id, getRun(aloneCli.ctx, aloneCliRun.id)!.rev, {
+    status: "waiting", orchestratorState: "idle",
+  });
+  const cliOut = await stepCmd(
+    ["skip", aloneCliRun.id, "review"],
+    aloneCli.ctx,
+    { spawnRunner: aloneCli.spawn, delegate: aloneCli.deps.delegate },
+  );
+  expect(cliOut.code).toBe(0);
+  expect(cliOut.out).toMatch(/Failure dismissed.*review\/b/i);
+  expect(cliOut.out).not.toMatch(/\bskip review\b/);
+  expect(listDecisions(aloneCli.ctx, aloneCliRun.id).find(d => d.kind === "dismiss")?.choice).toBe("review/b");
 });
 
-test("ordinary dismiss confirm for quorum says the join still needs its successes", async () => {
+test("ordinary dismiss confirm for quorum names how many branches must succeed", async () => {
   const w = world();
   const def = w.install({
     id: "t/quorum-dismiss-copy", version: 1, entry: "review",
@@ -664,9 +705,117 @@ test("ordinary dismiss confirm for quorum says the join still needs its successe
   updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
   const item = deriveWorkflowAttention(w.ctx).find(i => i.id.endsWith("/a"))!;
   const confirm = item.actions.find(a => a.op === "step.skip")!.confirm!;
-  expect(confirm).toMatch(/still needs|successes/i);
+  expect(confirm).toContain("At least 2 branches must succeed, or the run fails.");
+  expect(confirm).not.toMatch(/still needs its successes/i);
   expect(confirm).not.toMatch(/wake clears|join is unchanged/i);
+  expect(item.detail).toMatch(/If dismissed,/i);
   expect(item.detail).not.toMatch(/Skip or dismiss/i);
+});
+
+test("ordinary dismiss confirm for join all does not say every other branch", async () => {
+  const w = world();
+  const def = w.install({
+    id: "t/all-dismiss-copy", version: 1, entry: "review",
+    steps: {
+      review: {
+        type: "fanout", branches: ["a", "b"],
+        each: { type: "agent", kind: "research", prompt: "R" },
+        join: "all",
+      },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: w.ctx.now,
+  });
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const item = deriveWorkflowAttention(w.ctx).find(i => i.id.endsWith("/a"))!;
+  const confirm = item.actions.find(a => a.op === "step.skip")!.confirm!;
+  expect(confirm).toContain("All branches must succeed, or the run fails.");
+  expect(confirm).not.toMatch(/Every other branch must still succeed/i);
+});
+
+test("child fan-out dismiss confirm uses the child's join, not the root's", async () => {
+  const { startRun } = await import("../src/workflow/engine");
+  const w = world();
+  const rootDef = w.install({
+    id: "t/root-any", version: 1, entry: "pick",
+    steps: {
+      pick: { type: "agent", kind: "research", prompt: "P" },
+      done: { type: "end" },
+    },
+    edges: [{ from: "pick", to: "done" }],
+  });
+  const childDef = w.install({
+    id: "t/child-quorum", version: 1, entry: "review",
+    steps: {
+      review: {
+        type: "fanout", branches: ["a", "b", "c"],
+        each: { type: "agent", kind: "research", prompt: "R" },
+        join: { quorum: 2 },
+      },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const root = await w.start(rootDef);
+  const child = await startRun(w.ctx, {
+    workflow: childDef.id, repo: w.repo, brief: "child",
+  }, w.spawn, w.deps, { parentRunId: root.id, parentStep: "pick" });
+  updateStep(w.ctx, { runId: child.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: w.ctx.now,
+  });
+  updateRun(w.ctx, child.id, getRun(w.ctx, child.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const item = deriveWorkflowAttention(w.ctx).find(i => i.id.includes(child.id) && i.id.endsWith("/a"))!;
+  const confirm = item.actions.find(a => a.op === "step.skip")!.confirm!;
+  expect(confirm).toContain("At least 2 branches must succeed, or the run fails.");
+  expect(confirm).not.toMatch(/no other branch succeeds/i);
+});
+
+test("after dismiss with a sibling still running, waits_on is executors not you", async () => {
+  const { composeSnapshotRuns } = await import("../src/api/read-model/runs");
+  const { attentionStatus, runBlocked } = await import("../src/view-model/words");
+  const { runWaitsOn, runPersonNote } = await import("../src/view-model/run-gate");
+  const { waitsOnLabel } = await import("../src/view-model/runs");
+  const w = world();
+  const def = w.install({
+    id: "t/dismiss-waits", version: 1, entry: "review",
+    steps: {
+      review: {
+        type: "fanout", branches: ["a", "b"],
+        each: { type: "agent", kind: "research", prompt: "R" },
+        join: "any",
+      },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: w.ctx.now,
+  });
+  // Sibling b stays running with its delegated task from start.
+  expect(stepsOfRun(w.ctx, run.id).some(s => s.branch === "b" && s.status === "running" && s.taskId)).toBe(true);
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "running", orchestratorState: "idle" });
+  const before = deriveWorkflowAttention(w.ctx).find(i => i.id.endsWith("/a"));
+  expect(before).toBeTruthy();
+  expect(composeSnapshotRuns(w.ctx).find(r => r.id === run.id)!.waits_on).toBe("you");
+
+  await w.person("step.skip", {
+    id: run.id, step: "review", branch: "a", expect_rev: getRun(w.ctx, run.id)!.rev,
+  });
+
+  const snap = composeSnapshotRuns(w.ctx).find(r => r.id === run.id)!;
+  expect(snap.waits_on).toBe("executors");
+  const attention = deriveWorkflowAttention(w.ctx);
+  expect(attention.some(i => i.id.includes(`${run.id}:review`) && i.id.endsWith("/a"))).toBe(false);
+  expect(attention.some(i => i.id.startsWith(`step_failed:${run.id}:`))).toBe(false);
+  expect(runWaitsOn({ id: run.id, status: "running", waitsOn: snap.waits_on }, attention)).toBe("executors");
+  expect(waitsOnLabel(snap.waits_on)).toBe("Executors");
+  expect(runPersonNote(run.id, attention, snap.waits_on)).toBe("Nothing waits on you");
+  expect(attention.every(i => attentionStatus(i).label !== runBlocked.label || i.run?.id !== run.id)).toBe(true);
 });
 
 test("retries spent on an ordinary fan-out failure offer only dismiss wording", async () => {

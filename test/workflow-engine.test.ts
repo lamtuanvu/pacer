@@ -1753,6 +1753,35 @@ test("retry without --branch names the capped branch and its limit; mixed open s
   await skipFailedStep(ctx, { runId: r.id, stepId: "check", branch: "b" }, undefined, deps);
   await expect(retryFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
     .rejects.toThrow(new RegExp(`check/a.*retry limit \\(${MAX_STEP_RETRIES}\\)|retry limit \\(${MAX_STEP_RETRIES}\\).*check/a`));
+
+  // Reverse order: dismiss a (earlier open row) while b alone is capped — still name b.
+  const ctx2 = fakeCtx({ now: 1_700_000_100 });
+  addDefinition(ctx2, fanoutDef("any"), "source");
+  const { deps: deps2 } = fakeDeps();
+  const r2 = await start(ctx2, "t/fanout", deps2);
+  for (let i = 0; i < MAX_STEP_RETRIES; i++) {
+    const cur = stepsOfRun(ctx2, r2.id)
+      .filter(s => s.stepId === "check" && s.branch === "b")
+      .sort((x, y) => y.attempt - x.attempt)[0]!;
+    updateStep(ctx2, { runId: r2.id, stepId: "check", attempt: cur.attempt, branch: "b" }, {
+      status: "failed", error: "boom", endedAt: ctx2.now,
+    });
+    updateRun(ctx2, r2.id, getRun(ctx2, r2.id)!.rev, { status: "waiting" });
+    await retryFailedStep(ctx2, { runId: r2.id, stepId: "check", branch: "b" }, undefined, deps2);
+  }
+  const latestB = stepsOfRun(ctx2, r2.id)
+    .filter(s => s.stepId === "check" && s.branch === "b")
+    .sort((x, y) => y.attempt - x.attempt)[0]!;
+  updateStep(ctx2, { runId: r2.id, stepId: "check", attempt: latestB.attempt, branch: "b" }, {
+    status: "failed", error: "boom", endedAt: ctx2.now,
+  });
+  updateStep(ctx2, { runId: r2.id, stepId: "check", attempt: 1, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: ctx2.now,
+  });
+  updateRun(ctx2, r2.id, getRun(ctx2, r2.id)!.rev, { status: "waiting" });
+  await skipFailedStep(ctx2, { runId: r2.id, stepId: "check", branch: "a" }, undefined, deps2);
+  await expect(retryFailedStep(ctx2, { runId: r2.id, stepId: "check" }, undefined, deps2))
+    .rejects.toThrow(new RegExp(`check/b.*retry limit \\(${MAX_STEP_RETRIES}\\)|retry limit \\(${MAX_STEP_RETRIES}\\).*check/b`));
 });
 
 test("CLI refuse for several open failures names --branch and escapes CR / zero-width / bidi", async () => {

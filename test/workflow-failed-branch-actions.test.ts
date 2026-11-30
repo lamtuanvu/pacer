@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { failedBranchActions } from "../src/workflow/review";
+import { failedBranchActions } from "../src/view-model/failed-branch";
 import { MAX_STEP_RETRIES, realRetriesSpent, stepRetriesSpent } from "../src/workflow/retries";
 import type { StepRow } from "../src/workflow/store";
 
