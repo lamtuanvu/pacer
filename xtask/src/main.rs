@@ -1,6 +1,6 @@
 //! Workspace maintenance command dispatcher.
 use std::{env, error::Error, fs, path::Path, process::ExitCode};
-use xtask::{deps, loc};
+use xtask::{deps, golden, loc};
 
 fn main() -> ExitCode {
     match run() {
@@ -24,11 +24,18 @@ fn run() -> Result<(), Box<dyn Error>> {
             _ => Err("usage: cargo xtask gen [--check]".into()),
         };
     }
+    if args.first().map(String::as_str) == Some("golden") {
+        return match args.as_slice() {
+            [_, area] => golden::run(root, area, false),
+            [_, area, flag] if flag == "--check" => golden::run(root, area, true),
+            _ => Err("usage: cargo xtask golden <area> [--check]".into()),
+        };
+    }
     let policy = deps::Policy::from_toml(&fs::read_to_string(root.join("xtask/crates.toml"))?)?;
     let check = match args.as_slice() {
         [command] if command == "loc" || command == "deps" => false,
         [command, flag] if command == "loc" && flag == "--check" => true,
-        _ => return Err("usage: cargo xtask gen [--check] | loc [--check] | deps".into()),
+        _ => return Err("usage: cargo xtask gen [--check] | loc [--check] | deps | golden <area> [--check]".into()),
     };
     let metadata = deps::metadata(root)?;
     if args[0] == "deps" {
