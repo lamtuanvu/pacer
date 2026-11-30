@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    fmt::Write as FmtWrite,
     fs,
     io::{Read, Write},
     net::TcpListener,
@@ -38,7 +39,13 @@ struct Case {
     #[serde(default)]
     replies: Vec<Reply>,
     #[serde(default)]
+    routes: Vec<Route>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
     normalize: Vec<(String, String)>,
+    #[serde(default, rename = "normalizeParams")]
+    normalize_params: Vec<(String, String)>,
     expect: Expect,
 }
 
@@ -49,6 +56,17 @@ struct Reply {
     result: Option<Value>,
     error: Option<Value>,
     status: Option<u16>,
+    auth: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct Route {
+    method: String,
+    path: String,
+    status: Option<u16>,
+    headers: Option<HashMap<String, String>>,
+    body: Option<String>,
+    auth: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -82,6 +100,14 @@ fn normalized(text: &str, rules: &[(String, String)]) -> String {
         })
 }
 
+fn normalize_value(value: &Value, rules: &[(String, String)]) -> Value {
+    if rules.is_empty() {
+        return value.clone();
+    }
+    let text = serde_json::to_string(value).unwrap();
+    serde_json::from_str(&normalized(&text, rules)).unwrap()
+}
+
 fn read_request(stream: &mut std::net::TcpStream) -> Option<(String, String, String)> {
     let mut bytes = Vec::new();
     let mut byte = [0];
@@ -109,22 +135,49 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<(String, String, Str
 fn respond(stream: &mut std::net::TcpStream, status: u16, headers: &str, body: &str) {
     let reason = match status {
         200 => "OK",
+        201 => "CREATED",
         400 => "BAD REQUEST",
+        401 => "UNAUTHORIZED",
+        403 => "FORBIDDEN",
         404 => "NOT FOUND",
         500 => "INTERNAL SERVER ERROR",
         _ => "OK",
     };
     let _ = write!(
         stream,
-        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} {reason}\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
+    );
+}
+
+fn respond_route(stream: &mut std::net::TcpStream, route: &Route) {
+    let content_type = route
+        .headers
+        .as_ref()
+        .and_then(|headers| headers.get("content-type"))
+        .map(String::as_str)
+        .unwrap_or("application/json");
+    let mut headers = format!("content-type: {content_type}\r\n");
+    if let Some(extra) = &route.headers {
+        for (name, value) in extra {
+            if !name.eq_ignore_ascii_case("content-type") {
+                let _ = FmtWrite::write_fmt(&mut headers, format_args!("{name}: {value}\r\n"));
+            }
+        }
+    }
+    respond(
+        stream,
+        route.status.unwrap_or(200),
+        &headers,
+        route.body.as_deref().unwrap_or("{}"),
     );
 }
 
 struct Server {
     port: u16,
     stop: Arc<AtomicBool>,
-    calls: Arc<Mutex<Vec<(String, Value)>>>,
+    calls: Arc<Mutex<Vec<(String, Value, Option<String>)>>>,
+    route_calls: Arc<Mutex<Vec<(String, String, Option<String>)>>>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -137,14 +190,16 @@ impl Drop for Server {
     }
 }
 
-fn serve(replies: Vec<Reply>) -> Server {
+fn serve(replies: Vec<Reply>, routes: Vec<Route>) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     listener.set_nonblocking(true).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(Mutex::new(Vec::new()));
+    let route_calls = Arc::new(Mutex::new(Vec::new()));
     let thread_stop = Arc::clone(&stop);
     let thread_calls = Arc::clone(&calls);
+    let thread_routes = Arc::clone(&route_calls);
     let handle = thread::spawn(move || {
         let ops: Vec<Value> = replies
             .iter()
@@ -153,6 +208,7 @@ fn serve(replies: Vec<Reply>) -> Server {
             .collect();
         let hello = json!({"protocol":"3.0.0","pacer":"test","ops":ops,"events":[]}).to_string();
         let mut next = 0usize;
+        let mut route_next = 0usize;
         let deadline = Instant::now() + Duration::from_secs(20);
         while !thread_stop.load(Ordering::SeqCst) && Instant::now() < deadline {
             match listener.accept() {
@@ -162,18 +218,34 @@ fn serve(replies: Vec<Reply>) -> Server {
                     stream
                         .set_read_timeout(Some(Duration::from_secs(2)))
                         .unwrap();
-                    let Some((line, _, body)) = read_request(&mut stream) else {
+                    let Some((line, head, body)) = read_request(&mut stream) else {
                         continue;
                     };
+                    let auth = head
+                        .lines()
+                        .filter_map(|line| line.split_once(':'))
+                        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                        .map(|(_, value)| value.trim().to_owned());
                     let mut parts = line.split_whitespace();
                     let method = parts.next().unwrap_or_default().to_owned();
                     let path = parts.next().unwrap_or_default().to_owned();
+                    let pathname = path.split('?').next().unwrap_or(&path).to_owned();
                     match (method.as_str(), path.as_str()) {
-                        ("GET", "/health") => {
-                            respond(&mut stream, 200, "x-pacer: 1\r\n", r#"{"ok":true}"#)
+                        ("GET", "/health") => respond(
+                            &mut stream,
+                            200,
+                            "x-pacer: 1\r\ncontent-type: application/json\r\n",
+                            r#"{"ok":true}"#,
+                        ),
+                        ("GET", "/v3/hello") => respond(
+                            &mut stream,
+                            200,
+                            "content-type: application/json\r\n",
+                            &hello,
+                        ),
+                        ("POST", "/v3/session/exchange") => {
+                            respond(&mut stream, 404, "content-type: application/json\r\n", "{}")
                         }
-                        ("GET", "/v3/hello") => respond(&mut stream, 200, "", &hello),
-                        ("POST", "/v3/session/exchange") => respond(&mut stream, 404, "", "{}"),
                         ("POST", path) if path.starts_with("/v3/ops/") => {
                             let op = path.trim_start_matches("/v3/ops/").to_owned();
                             let value: Value = serde_json::from_str(&body).unwrap_or_default();
@@ -181,19 +253,22 @@ fn serve(replies: Vec<Reply>) -> Server {
                             let reply = replies.get(next).cloned();
                             next += 1;
                             if let Some(reply) = reply {
-                                thread_calls.lock().unwrap().push((op.clone(), params));
+                                thread_calls
+                                    .lock()
+                                    .unwrap()
+                                    .push((op.clone(), params, auth));
                                 if let Some(error) = reply.error {
                                     respond(
                                         &mut stream,
                                         reply.status.unwrap_or(500),
-                                        "",
+                                        "content-type: application/json\r\n",
                                         &json!({"error": error}).to_string(),
                                     );
                                 } else {
                                     respond(
                                         &mut stream,
                                         200,
-                                        "",
+                                        "content-type: application/json\r\n",
                                         &json!({"result": reply.result.unwrap_or_default()})
                                             .to_string(),
                                     );
@@ -202,12 +277,34 @@ fn serve(replies: Vec<Reply>) -> Server {
                                 respond(
                                     &mut stream,
                                     500,
-                                    "",
+                                    "content-type: application/json\r\n",
                                     r#"{"error":{"code":"internal","message":"extra call"}}"#,
                                 );
                             }
                         }
-                        _ => respond(&mut stream, 404, "", "{}"),
+                        (_, _)
+                            if pathname == "/v3/attachments"
+                                || pathname.starts_with("/v3/attachments/") =>
+                        {
+                            let expected = routes.get(route_next).cloned();
+                            route_next += 1;
+                            if let Some(route) = expected {
+                                thread_routes.lock().unwrap().push((
+                                    method.clone(),
+                                    pathname.clone(),
+                                    auth,
+                                ));
+                                respond_route(&mut stream, &route);
+                            } else {
+                                respond(
+                                    &mut stream,
+                                    404,
+                                    "content-type: application/json\r\n",
+                                    r#"{"error":{"code":"internal","message":"no replay route"}}"#,
+                                );
+                            }
+                        }
+                        _ => respond(&mut stream, 404, "content-type: application/json\r\n", "{}"),
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -221,6 +318,7 @@ fn serve(replies: Vec<Reply>) -> Server {
         port,
         stop,
         calls,
+        route_calls,
         handle: Some(handle),
     }
 }
@@ -231,10 +329,10 @@ fn run_case(case: &Case) {
     let user = temp.path().join("user");
     copy_tree(&Path::new(HOMES).join(&case.home), &home);
     fs::create_dir_all(&user).unwrap();
-    let server = if case.replies.is_empty() {
+    let server = if case.replies.is_empty() && case.routes.is_empty() {
         None
     } else {
-        Some(serve(case.replies.clone()))
+        Some(serve(case.replies.clone(), case.routes.clone()))
     };
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_pacer"));
@@ -274,6 +372,9 @@ fn run_case(case: &Case) {
     for (name, value) in &case.env {
         command.env(name, value);
     }
+    if case.cwd.as_deref() == Some("home") {
+        command.current_dir(&home);
+    }
     let mut child = command
         .args(&case.argv)
         .stdin(std::process::Stdio::piped())
@@ -297,13 +398,64 @@ fn run_case(case: &Case) {
     assert_eq!(out, case.expect.stdout, "{}: stdout", case.name);
     assert_eq!(err, case.expect.stderr, "{}: stderr", case.name);
     if let Some(server) = &server {
-        let calls = server.calls.lock().unwrap().clone();
+        let calls: Vec<(String, Value, Option<String>)> = server
+            .calls
+            .lock()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .map(|(op, params, auth)| (op, normalize_value(&params, &case.normalize_params), auth))
+            .collect();
         let expected: Vec<(String, Value)> = case
             .replies
             .iter()
-            .map(|reply| (reply.op.clone(), reply.params.clone()))
+            .map(|reply| {
+                (
+                    reply.op.clone(),
+                    normalize_value(&reply.params, &case.normalize_params),
+                )
+            })
             .collect();
-        assert_eq!(calls, expected, "{}: operation sequence", case.name);
+        let actual: Vec<(String, Value)> = calls
+            .iter()
+            .map(|(op, params, _)| (op.clone(), params.clone()))
+            .collect();
+        assert_eq!(actual, expected, "{}: operation sequence", case.name);
+        for (call, reply) in calls.iter().zip(case.replies.iter()) {
+            if let Some(auth) = &reply.auth {
+                assert_eq!(
+                    call.2.as_deref(),
+                    Some(auth.as_str()),
+                    "{}: authorization",
+                    case.name
+                );
+            }
+        }
+        let route_calls = server.route_calls.lock().unwrap().clone();
+        let expected_routes: Vec<(String, String)> = case
+            .routes
+            .iter()
+            .map(|route| (route.method.clone(), route.path.clone()))
+            .collect();
+        let actual_routes: Vec<(String, String)> = route_calls
+            .iter()
+            .map(|(method, path, _)| (method.clone(), path.clone()))
+            .collect();
+        assert_eq!(
+            actual_routes, expected_routes,
+            "{}: route sequence",
+            case.name
+        );
+        for (call, route) in route_calls.iter().zip(case.routes.iter()) {
+            if let Some(auth) = &route.auth {
+                assert_eq!(
+                    call.2.as_deref(),
+                    Some(auth.as_str()),
+                    "{}: route authorization",
+                    case.name
+                );
+            }
+        }
     }
 }
 

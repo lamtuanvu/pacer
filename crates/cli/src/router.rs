@@ -174,11 +174,7 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
         "tasks" => return Some(emit(&commands::tasks::tasks(&args[1..], env))),
         "task" => return Some(emit(&commands::tasks::request_review(&args[1..], env))),
         "wait" | "review" | "dismiss" | "retry" | "stop" => {
-            return Some(emit(&commands::tasks::verdicts(
-                cmd,
-                &args[1..],
-                env,
-            )))
+            return Some(emit(&commands::tasks::verdicts(cmd, &args[1..], env)));
         }
         "answer" => return Some(emit(&commands::tasks::answer(&args[1..], env))),
         "send" => return Some(emit(&commands::tasks::send(&args[1..], env))),
@@ -190,6 +186,18 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
         "limits" => return Some(emit(&commands::limits::limits(&args[1..], env))),
         "host" => return Some(emit(&commands::hosts::host(&args[1..], env))),
         "executor" => return Some(emit(&commands::executor::executor(&args[1..], env))),
+        "dispatch" => return Some(emit(&commands::dispatch::dispatch(&args[1..], env))),
+        "attachment" => return Some(emit(&commands::attachment::attachment(&args[1..], env))),
+        "session" => return Some(emit(&commands::session::session(&args[1..], env))),
+        "machine" => return Some(emit(&commands::machine::machine(&args[1..], env))),
+        "discovery" => return Some(emit(&commands::discovery::discovery(&args[1..], env))),
+        "project" => return Some(emit(&commands::project::project(&args[1..], env))),
+        "desktop-update" => {
+            return Some(emit(&commands::desktop_update::desktop_update(
+                &args[1..],
+                env,
+            )));
+        }
         "ask" => return Some(emit(&commands::ask::ask(&args[1..], env))),
         "watch" => {
             let stop = std::sync::atomic::AtomicBool::new(false);

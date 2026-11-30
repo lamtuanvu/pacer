@@ -1430,11 +1430,13 @@ dependencies = [
 name = "pacer"
 version = "0.2.3"
 dependencies = [
+ "http",
  "pacer-cli",
  "regex",
  "serde",
  "serde_json",
  "tempfile",
+ "tungstenite",
 ]
 
 [[package]]
@@ -1499,6 +1501,7 @@ version = "0.2.3"
 dependencies = [
  "clap",
  "flate2",
+ "http",
  "jiff",
  "pacer-cli-render",
  "pacer-foundation",
@@ -1508,6 +1511,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tungstenite",
  "ureq",
  "url",
 ]

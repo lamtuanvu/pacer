@@ -24,6 +24,9 @@ import { cases as foundation } from "./cli/cases/foundation";
 import { cases as tasks } from "./cli/cases/tasks";
 import { cases as route } from "./cli/cases/route";
 import { cases as adminReads } from "./cli/cases/admin-reads";
+import { cases as dispatch } from "./cli/cases/dispatch";
+import { cases as clients } from "./cli/cases/clients";
+import { outPath as sessionIoPath, record as recordSessionIo } from "./cli/session-io";
 
 export type GoldenError = { code: string; message: string; hint?: string };
 export type GoldenReply = {
@@ -32,6 +35,16 @@ export type GoldenReply = {
   result?: unknown;
   error?: GoldenError;
   status?: number;
+  auth?: string;
+};
+/** A raw HTTP response replayed alongside the op replies (e.g. /v3/attachments). */
+export type GoldenRoute = {
+  method: "GET" | "POST" | "DELETE";
+  path: string;
+  status?: number;
+  headers?: Record<string, string>;
+  body?: string;
+  auth?: string;
 };
 export type CliCase = {
   name: string;
@@ -42,6 +55,11 @@ export type CliCase = {
   service: "fake" | "none";
   ops?: [string, unknown][];
   replies?: GoldenReply[];
+  routes?: GoldenRoute[];
+  /** Run from the copied PACER_HOME instead of HOME (for relative file paths). */
+  cwd?: "home" | "user";
+  /** Regex replacements applied to recorded op params, as well as to output. */
+  normalizeParams?: [string, string][];
   normalize?: [string, string][];
 };
 type Expect = { code: number; stdout: string; stderr: string };
@@ -58,6 +76,8 @@ const areas: { name: string; cases: CliCase[] }[] = [
   { name: "tasks", cases: tasks },
   { name: "route", cases: route },
   { name: "admin_reads", cases: adminReads },
+  { name: "dispatch", cases: dispatch },
+  { name: "clients", cases: clients },
 ];
 
 const envFor = (home: string, user: string, extra: Record<string, string>) => {
@@ -147,8 +167,11 @@ async function record(item: CliCase): Promise<Recorded> {
     let server: Server | undefined;
     let port: number | undefined;
     const received: GoldenReply[] = [];
+    const receivedRoutes: GoldenRoute[] = [];
+    const declaredRoutes = item.routes ?? [];
     if (item.service === "fake") {
       let next = 0;
+      let routeNext = 0;
       server = createServer(async (request, response) => {
         const url = request.url ?? "";
         if (request.method === "GET" && url === "/health") {
@@ -192,7 +215,12 @@ async function record(item: CliCase): Promise<Recorded> {
               };
             }
           }
-          received.push({ ...reply, op, params });
+          const recorded: GoldenReply = { ...reply, op, params };
+          // Only grant cases pin the bearer in the golden; that is the security assertion.
+          if (item.env?.PACER_WORK_GRANT) {
+            recorded.auth = request.headers.authorization;
+          }
+          received.push(recorded);
           if (reply.error) {
             response.writeHead(reply.status ?? 500, { "content-type": "application/json" });
             response.end(JSON.stringify({ error: reply.error }));
@@ -200,6 +228,33 @@ async function record(item: CliCase): Promise<Recorded> {
             response.writeHead(200, { "content-type": "application/json" });
             response.end(JSON.stringify({ result: reply.result ?? {} }));
           }
+          return;
+        }
+        const target = new URL(url, "http://localhost");
+        if (
+          ["GET", "POST", "DELETE"].includes(request.method ?? "") &&
+          (target.pathname === "/v3/attachments" || target.pathname.startsWith("/v3/attachments/"))
+        ) {
+          const route = declaredRoutes[routeNext++];
+          const auth = request.headers.authorization;
+          const routeRecord: GoldenRoute = {
+            method: (request.method ?? "GET") as GoldenRoute["method"],
+            path: target.pathname,
+            ...(route?.status !== undefined ? { status: route.status } : {}),
+            ...(route?.headers ? { headers: route.headers } : {}),
+            ...(route?.body !== undefined ? { body: route.body } : {}),
+            ...(auth && item.env?.PACER_WORK_GRANT ? { auth } : {}),
+          };
+          receivedRoutes.push(routeRecord);
+          if (request.method === "POST") await bodyOf(request);
+          if (!route) {
+            response.writeHead(404, { "content-type": "application/json" });
+            response.end('{"error":{"code":"internal","message":"no replay route"}}');
+            return;
+          }
+          const headers = { "content-type": "application/json", ...(route.headers ?? {}) };
+          response.writeHead(route.status ?? 200, headers);
+          response.end(route.body ?? "{}");
           return;
         }
         response.writeHead(404, { "content-type": "application/json" });
@@ -216,20 +271,38 @@ async function record(item: CliCase): Promise<Recorded> {
       userA,
       { ...(item.env ?? {}), ...(port ? { PACER_PORT: String(port) } : {}) },
     );
-    const child = await runCli(item.argv, env, item.stdin ?? "", userA);
+    const cwd = item.cwd === "home" ? homeA : userA;
+    const child = await runCli(item.argv, env, item.stdin ?? "", cwd);
     if (server) await new Promise<void>((done) => server!.close(() => done()));
-    const normalize = (text: string) =>
-      (item.normalize ?? []).reduce(
+    const apply = (text: string, rules: [string, string][]) =>
+      rules.reduce(
         (value, [pattern, replacement]) => value.replace(new RegExp(pattern, "g"), replacement),
         text,
       );
+    const normalize = (text: string) => apply(text, item.normalize ?? []);
     const expect: Expect = {
       code: child.code,
       stdout: normalize(child.stdout),
       stderr: normalize(child.stderr),
     };
-    const replies = received.length ? received : declared;
-    return { ...item, replies, expect };
+    const paramsRules = item.normalizeParams ?? [];
+    const replies = (received.length ? received : declared).map((reply) =>
+      paramsRules.length
+        ? { ...reply, params: JSON.parse(apply(JSON.stringify(reply.params), paramsRules)) }
+        : reply,
+    );
+    const routes = receivedRoutes.map((route) => ({
+      ...route,
+      ...(paramsRules.length && route.body
+        ? { body: apply(route.body, paramsRules) }
+        : {}),
+    }));
+    return {
+      ...item,
+      replies,
+      ...(routes.length ? { routes } : {}),
+      expect,
+    };
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
@@ -254,6 +327,18 @@ async function main() {
       console.log(`Recorded ${built.length} CLI goldens to ${outPath}`);
     }
     total += built.length;
+  }
+  const sessionIo = await recordSessionIo();
+  const sessionText = `${JSON.stringify(sessionIo, null, 2)}\n`;
+  if (check) {
+    const committed = readFileSync(sessionIoPath, "utf8");
+    if (committed !== sessionText) {
+      console.error(`stale golden: ${sessionIoPath}`);
+      process.exit(1);
+    }
+  } else {
+    writeFileSync(sessionIoPath, sessionText);
+    console.log(`Recorded session-io golden to ${sessionIoPath}`);
   }
   if (check) console.log(`CLI goldens are current (${total} cases).`);
 }

@@ -458,6 +458,38 @@ fn urlencoding(op: &str) -> String {
     out
 }
 
+/// `serviceEndpoint` (`src/commands/service-endpoint.ts:9-16`): the base URL
+/// and owner token for raw HTTP/WebSocket commands. No local fallback.
+pub fn service_endpoint(env: &HashMap<String, String>) -> Result<(String, String), ApiError> {
+    let ctx = crate::commands::ctx(env);
+    let client = Client::connect(
+        &ctx,
+        ConnectOpts {
+            allow_fallback: false,
+            timeout_ms: None,
+        },
+    )?;
+    let hello = client.hello()?;
+    let protocol = hello
+        .get("protocol")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if client.kind() != "http" || !protocol.starts_with("3.") {
+        return Err(ApiError::new(
+            "not_allowed",
+            "A running protocol v3 service is required",
+        ));
+    }
+    let token = fs::read_to_string(ctx.pacer_home.join("token"))
+        .map_err(|error| {
+            ApiError::new("internal", format!("could not read service token: {error}"))
+        })?
+        .trim()
+        .to_owned();
+    let port = env.get("PACER_PORT").map_or(DEFAULT_PORT, String::as_str);
+    Ok((format!("http://127.0.0.1:{port}"), token))
+}
+
 /// `localHuman` (`src/messaging/participants.ts:33-37`).
 pub fn local_human(env: &HashMap<String, String>, stdin_tty: bool) -> bool {
     if env
