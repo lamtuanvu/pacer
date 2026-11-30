@@ -546,7 +546,6 @@ test("pacer run show shell-quotes hostile branch names in suggested retry and sk
     "$(echo hi)",
     "`echo hi`",
     "a;rm",
-    "a\nb",
     "-leading",
   ];
   const w = world();
@@ -580,6 +579,91 @@ test("pacer run show shell-quotes hostile branch names in suggested retry and sk
     const roundTrip = Bun.spawnSync(["/bin/sh", "-c", `printf %s ${shq(name)}`]);
     expect(roundTrip.exitCode).toBe(0);
     expect(roundTrip.stdout.toString()).toBe(name);
+  }
+});
+
+test("run show lists only actionable fan-out failures and never suggests a non-held branch", async () => {
+  const w = world();
+  const def = w.install({
+    id: "t/mixed-fail", version: 1, entry: "review",
+    steps: {
+      review: { type: "fanout", branches: ["a", "b", "c"], each: { type: "agent", kind: "research", prompt: "R" }, join: "any" },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "executor error: boom", endedAt: w.ctx.now,
+  });
+  updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "b" }, {
+    status: "failed", error: "review rejected", endedAt: w.ctx.now,
+  });
+  // c stays running
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.id.startsWith("step_failed:"));
+  expect(items.map(i => i.id)).toEqual([`step_failed:${run.id}:review#1/b`]);
+  const shown = await runCmd(["show", run.id], w.ctx, {});
+  expect(shown.code).toBe(0);
+  expect(shown.out).toContain(`pacer step retry ${run.id} review --branch b`);
+  expect(shown.out).toContain(`pacer step skip ${run.id} review --branch b`);
+  expect(shown.out).not.toContain("--branch a");
+  expect(shown.out).not.toMatch(/failed step review\/a:/);
+});
+
+test("run show omits retry/skip commands when sanitising would change a branch argument", async () => {
+  const spoof = "a\rb";
+  const zw = "a\u200Bb";
+  const w = world();
+  const def = w.install({
+    id: "t/sanitize-branch", version: 1, entry: "review",
+    steps: {
+      review: { type: "fanout", branches: [spoof, zw], each: { type: "agent", kind: "research", prompt: "R" }, join: "all" },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  for (const name of [spoof, zw]) {
+    updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: name }, {
+      status: "failed", error: "review rejected", endedAt: w.ctx.now,
+    });
+  }
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const shown = await runCmd(["show", run.id], w.ctx, {});
+  expect(shown.code).toBe(0);
+  // Must not print a command whose --branch would collapse to another name.
+  expect(shown.out).not.toContain(`--branch ab`);
+  expect(shown.out).not.toContain(shellCommand(["pacer", "step", "retry", run.id, "review", "--branch", "ab"]));
+  expect(shown.out).not.toContain(shellCommand(["pacer", "step", "retry", run.id, "review", "--branch", spoof]));
+  expect(shown.out).not.toContain(shellCommand(["pacer", "step", "skip", run.id, "review", "--branch", zw]));
+  expect(shown.out).toMatch(/omitted|cannot print|sanitis/i);
+});
+
+test("run show keeps a branch label with a newline on one line", async () => {
+  const name = "a\nb";
+  const w = world();
+  const def = w.install({
+    id: "t/nl-branch", version: 1, entry: "review",
+    steps: {
+      review: { type: "fanout", branches: [name], each: { type: "agent", kind: "research", prompt: "R" }, join: "all" },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: name }, {
+    status: "failed", error: "review rejected", endedAt: w.ctx.now,
+  });
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const shown = await runCmd(["show", run.id], w.ctx, {});
+  expect(shown.code).toBe(0);
+  // The unquoted label must not forge a separate line that looks like another command.
+  expect(shown.out.split("\n").some(line => /^b:/.test(line) || line === "b")).toBe(false);
+  const failedLines = shown.out.split("\n").filter(line => line.includes("failed step"));
+  expect(failedLines.length).toBeGreaterThanOrEqual(1);
+  for (const line of failedLines) {
+    expect(line).not.toMatch(/\n/);
   }
 });
 

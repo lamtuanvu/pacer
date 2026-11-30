@@ -1425,10 +1425,10 @@ test("skip/retry with two failed fan-out branches act on the named branch, not t
   const { deps } = fakeDeps();
   const r = await start(ctx, "t/fanout", deps);
   updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "a" }, {
-    status: "failed", error: "boom-a", endedAt: ctx.now,
+    status: "failed", error: "review rejected", endedAt: ctx.now,
   });
   updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "b" }, {
-    status: "failed", error: "boom-b", endedAt: ctx.now + 1,
+    status: "failed", error: "review rejected", endedAt: ctx.now + 1,
   });
   updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "c" }, {
     status: "stopped", endedAt: ctx.now,
@@ -1455,10 +1455,10 @@ test("skip/retry with two failed fan-out branches act on the named branch, not t
 
   const r2 = await start(ctx, "t/fanout", deps);
   updateStep(ctx, { runId: r2.id, stepId: "check", attempt: 1, branch: "a" }, {
-    status: "failed", error: "boom-a", endedAt: ctx.now,
+    status: "failed", error: "review rejected", endedAt: ctx.now,
   });
   updateStep(ctx, { runId: r2.id, stepId: "check", attempt: 1, branch: "b" }, {
-    status: "failed", error: "boom-b", endedAt: ctx.now + 1,
+    status: "failed", error: "review rejected", endedAt: ctx.now + 1,
   });
   updateStep(ctx, { runId: r2.id, stepId: "check", attempt: 1, branch: "c" }, {
     status: "stopped", endedAt: ctx.now,
@@ -1481,4 +1481,71 @@ test("skip/retry with two failed fan-out branches act on the named branch, not t
     s.stepId === "check" && s.branch === "b" && s.attempt === 2
       && (s.status === "running" || s.status === "waiting"),
   )).toBe(true);
+  // Naming b never restarts a.
+  expect(stepsOfRun(ctx, r2.id).some(s =>
+    s.stepId === "check" && s.branch === "a" && s.attempt > 1,
+  )).toBe(false);
+});
+
+test("retry/skip of a non-held or already-joined fan-out branch refuse and leave other branches alone", async () => {
+  const { skipFailedStep, retryFailedStep } = await import("../src/workflow/engine");
+  const { insertStep, updateRun } = await import("../src/workflow/store");
+  const ctx = fakeCtx({ now: 1_700_000_000 });
+  addDefinition(ctx, fanoutDef("any"), "source");
+  const { deps, inputs } = fakeDeps();
+  const r = await start(ctx, "t/fanout", deps);
+  const before = inputs.length;
+  updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "a" }, {
+    status: "failed", error: "executor error: boom", endedAt: ctx.now,
+  });
+  updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "b" }, {
+    status: "failed", error: "review rejected", endedAt: ctx.now,
+  });
+  // c stays running
+  updateRun(ctx, r.id, getRun(ctx, r.id)!.rev, { status: "waiting" });
+
+  await expect(retryFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps))
+    .rejects.toThrow(/not actionable|already joined/);
+  await expect(skipFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps))
+    .rejects.toThrow(/not actionable|already joined/);
+  expect(branchRow(ctx, r.id, "a").status).toBe("failed");
+  expect(branchRow(ctx, r.id, "a").advancedAt).toBeUndefined();
+  expect(branchRow(ctx, r.id, "b")).toMatchObject({ status: "failed", error: "review rejected" });
+  expect(branchRow(ctx, r.id, "b").advancedAt).toBeUndefined();
+  expect(branchRow(ctx, r.id, "c").status).toBe("running");
+  expect(inputs.length).toBe(before);
+  expect(getRun(ctx, r.id)!.status).toBe("waiting");
+
+  // Retrying the held branch restarts only b.
+  await retryFailedStep(ctx, { runId: r.id, stepId: "check", branch: "b" }, undefined, deps);
+  expect(stepsOfRun(ctx, r.id).some(s =>
+    s.stepId === "check" && s.branch === "b" && s.attempt === 2
+      && (s.status === "running" || s.status === "waiting"),
+  )).toBe(true);
+  expect(stepsOfRun(ctx, r.id).some(s =>
+    s.stepId === "check" && s.branch === "a" && s.attempt > 1,
+  )).toBe(false);
+  expect(branchRow(ctx, r.id, "c").status).toBe("running");
+
+  // After the join resolves, a leftover non-held failure is not actionable.
+  const r2 = await start(ctx, "t/fanout", deps);
+  updateStep(ctx, { runId: r2.id, stepId: "check", attempt: 1, branch: "a" }, {
+    status: "failed", error: "executor error: left", endedAt: ctx.now,
+  });
+  updateStep(ctx, { runId: r2.id, stepId: "check", attempt: 1, branch: "b" }, {
+    status: "stopped", endedAt: ctx.now,
+  });
+  updateStep(ctx, { runId: r2.id, stepId: "check", attempt: 1, branch: "c" }, {
+    status: "stopped", endedAt: ctx.now,
+  });
+  insertStep(ctx, { runId: r2.id, stepId: "check", attempt: 1, status: "done" });
+  updateStep(ctx, { runId: r2.id, stepId: "check", attempt: 1 }, {
+    result: { joined: true }, endedAt: ctx.now,
+  });
+  updateRun(ctx, r2.id, getRun(ctx, r2.id)!.rev, { status: "waiting" });
+  await expect(retryFailedStep(ctx, { runId: r2.id, stepId: "check", branch: "a" }, undefined, deps))
+    .rejects.toThrow(/not actionable|already joined/);
+  await expect(skipFailedStep(ctx, { runId: r2.id, stepId: "check", branch: "a" }, undefined, deps))
+    .rejects.toThrow(/not actionable|already joined/);
+  expect(stepsOfRun(ctx, r2.id).find(s => s.stepId === "check" && s.branch === "a")!.status).toBe("failed");
 });

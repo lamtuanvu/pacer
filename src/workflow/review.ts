@@ -132,6 +132,16 @@ export function fanoutJoined(rows: StepRow[], row: StepRow): boolean {
   return rows.some(j => j.branch === undefined && j.stepId === row.stepId && j.attempt === attempt);
 }
 
+/** A failed step the person or planner may retry or skip. Non-branch failures are
+ *  always candidates (the caller still drops superseded attempts). A fan-out branch
+ *  is actionable only while the review gate holds its join and the join has not
+ *  resolved — the same rule Needs you and `pacer run show` use. */
+export function isActionableFailedStep(rows: readonly StepRow[], row: StepRow): boolean {
+  if (row.status !== "failed") return false;
+  if (row.branch === undefined) return true;
+  return isHeldBranch(row) && !fanoutJoined(rows as StepRow[], row);
+}
+
 /**
  * A retry of a step's task takes the step over, so it can report and its work is
  * reviewed and merged like the first attempt's. Called inside the retry's commit,

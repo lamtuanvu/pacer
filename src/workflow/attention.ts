@@ -25,7 +25,7 @@ import {
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
-import { canSendBack, fanoutJoined, isHeldBranch, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
+import { canSendBack, isActionableFailedStep, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
 import { stepRetriesSpent } from "./retries";
 import { claimedWakeups, hasOpenWakeup, liveTurn, stepWakeRef } from "./wakeups";
 
@@ -611,7 +611,7 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
     if (row.status !== "failed") return [];
     if (rows.some(s => s.stepId === row.stepId && s.branch === row.branch && s.attempt > row.attempt)) return [];
     // A fan-out branch is actionable only while its join waits for it.
-    if (row.branch !== undefined && (!isHeldBranch(row) || fanoutJoined(rows, row))) return [];
+    if (!isActionableFailedStep(rows, row)) return [];
     const ref = stepWakeRef(row.runId, row.stepId, row.attempt, row.branch);
     if ((["step_failed", "step_invalid"] as const)
       .some(cause => hasOpenWakeup(ctx, root.id, cause, ref))) return [];

@@ -11,8 +11,11 @@ import { stepAwaitsReview, WAITING_FOR_REVIEW } from "../view-model/run-tree";
 import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
 import { terminalJson, terminalLine, terminalText } from "./terminal-text";
+import { safeText } from "../dashboard/frame";
 import { shellCommand } from "../install/fsx";
 import type { Ctx } from "../types";
+import { isActionableFailedStep } from "../workflow/review";
+import type { StepRow } from "../workflow/store";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
 const STEP_USAGE = "usage: pacer step result --json '<JSON object>' | --file <path> | artifact <path> --label <text> | skip <id> <step> [--branch <name>] | retry <id> <step> [--branch <name>]";
@@ -29,8 +32,19 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
 
 interface OpenQuestion { id: string; stepId: string; text: string; answerer: string; answerType: string }
 
+/** Label for a failed step: collapse newlines so a hostile branch cannot forge a line. */
+function failedStepLabel(stepId: string, branch?: string): string {
+  const raw = branch !== undefined ? `${stepId}/${branch}` : stepId;
+  return raw.replace(/[\r\n\t]+/g, " ");
+}
+
+/** True when every argv element survives terminal sanitising unchanged. */
+function argsSurviveSanitising(argv: readonly string[]): boolean {
+  return argv.every(arg => safeText(arg) === arg);
+}
+
 /** What a live run waits on that can be acted on from here: open questions, and
- *  failed steps with no later attempt. */
+ *  actionable failed steps with no later attempt. */
 function nextActions(
   run: RunLike, steps: StepLike[], questions: OpenQuestion[], plan?: { stepId: string },
 ): string[] {
@@ -46,14 +60,22 @@ function nextActions(
       `  answer: ${answerCmd}`,
       ...(plan?.stepId === q.stepId ? [`  full plan: ${shellCommand(["pacer", "run", "show", run.id, "--json"])}`] : []));
   }
+  const asRows = steps as StepRow[];
   const failed = steps.filter(s => s.status === "failed"
-    && !steps.some(later => later.stepId === s.stepId && later.branch === s.branch && later.attempt > s.attempt));
+    && !steps.some(later => later.stepId === s.stepId && later.branch === s.branch && later.attempt > s.attempt)
+    && isActionableFailedStep(asRows, s as StepRow));
   for (const s of failed) {
-    const named = s.branch ? `${s.stepId}/${s.branch}` : s.stepId;
+    const named = failedStepLabel(s.stepId, s.branch);
     const branchArgs = s.branch !== undefined ? ["--branch", s.branch] as const : [];
-    const retry = shellCommand(["pacer", "step", "retry", run.id, s.stepId, ...branchArgs]);
-    const skip = shellCommand(["pacer", "step", "skip", run.id, s.stepId, ...branchArgs]);
-    lines.push(`failed step ${named}: ${retry}  or  ${skip}`);
+    const retryArgs = ["pacer", "step", "retry", run.id, s.stepId, ...branchArgs];
+    const skipArgs = ["pacer", "step", "skip", run.id, s.stepId, ...branchArgs];
+    if (!argsSurviveSanitising(retryArgs) || !argsSurviveSanitising(skipArgs)) {
+      lines.push(
+        `failed step ${named}: retry/skip command omitted — branch name contains characters that terminal sanitising would change`,
+      );
+      continue;
+    }
+    lines.push(`failed step ${named}: ${shellCommand(retryArgs)}  or  ${shellCommand(skipArgs)}`);
   }
   return lines;
 }
