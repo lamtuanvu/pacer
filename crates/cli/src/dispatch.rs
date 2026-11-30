@@ -48,6 +48,9 @@ pub fn main(argv: Vec<String>) -> i32 {
         }
     };
     let env: HashMap<String, String> = std::env::vars().collect();
+    if crate::service_tick::is_service_tick(args) {
+        return crate::service_tick::run(args, &env);
+    }
     if args.first().is_some_and(|arg| arg == "self-repair") {
         let base = match args {
             [_] => env

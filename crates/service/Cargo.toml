@@ -11,6 +11,7 @@ pacer-foundation = { path = "../foundation", features = ["async"] }
 pacer-store = { path = "../store" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-plugin-host = { path = "../plugin-host" }
+nix = { version = "0.31", features = ["signal", "process"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
