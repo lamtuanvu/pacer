@@ -27,6 +27,7 @@ import { appendActivity } from "../activity/log";
 import { backEdgeIndexes } from "./validate";
 import { evalCondition, parseCondition } from "./condition";
 import { renderPrompt } from "./template";
+import { shellCommand } from "../install/fsx";
 import {
   attachStepTask, branchOwner, bumpEntryStartAttempts, claimEntryLease,
   claimStepAnswer, claimStepReview, claimStepSettlement, fanoutAttempt, insertBranchRetry, clearEntryLease,
@@ -123,7 +124,7 @@ export async function settleRunGitAfterTerminal(
         appendActivity(ctx, {
           kind: "task_settled",
           level: "warn",
-          text: `run ${run.id} terminal settle failed: ${text}. The integration worktree and merged task branches are still on disk; run \`pacer run cleanup ${run.id}\` to remove them.`,
+          text: `run ${run.id} terminal settle failed: ${text}. The integration worktree and merged task branches are still on disk; run \`${shellCommand(["pacer", "run", "cleanup", run.id])}\` to remove them.`,
           repo: run.repo,
         });
       } catch { /* activity must not block settle reporting */ }

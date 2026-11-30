@@ -23,10 +23,11 @@ import { askQuestion } from "../src/workflow/questions";
 import { getQuestion } from "../src/workflow/store";
 import { issueRunGrant } from "../src/workflow/run-grant";
 import { claimedWakeups, enqueueWakeup, liveTurn, openWakeups } from "../src/workflow/wakeups";
-import { buildHandoverPrompt } from "../src/workflow/orchestrator";
+import { buildHandoverPrompt, buildTurnPrompt } from "../src/workflow/orchestrator";
 import { deriveWorkflowAttention } from "../src/workflow/attention";
 import { freshRunAction } from "../src/view-model/run-action";
 import type { WorkflowDef } from "../src/workflow/schema";
+import { shellCommand, shq } from "../src/install/fsx";
 
 function world() {
   const ctx = fakeCtx({ now: 1_700_000_000 });
@@ -513,6 +514,73 @@ test("Skip and Retry on the second of two rejected branches name and act on that
     .sort((x, y) => y.attempt - x.attempt)[0]!;
   expect(retriedA.attempt).toBeGreaterThan(1);
   expect(retriedA.status).toBe("running");
+});
+
+test("planner generate prompt shell-quotes the run id and step id in submit-graph", async () => {
+  const w = world();
+  const def = w.install({
+    id: "t/gen-quote", version: 1, entry: "plan",
+    steps: {
+      plan: {
+        type: "generate", prompt: "P",
+        limits: { step_types: ["agent"], max_steps: 4, kinds: ["research"] },
+      },
+      done: { type: "end" },
+    },
+    edges: [{ from: "plan", to: "done" }],
+  });
+  const run = await w.start(def);
+  // Ensure the generate step is the open work the prompt names.
+  const row = w.row(run.id, "plan");
+  expect(row.status).toBe("waiting");
+  const prompt = buildTurnPrompt(w.ctx, getRun(w.ctx, run.id)!, [], def, w.rows(run.id, "plan"));
+  expect(prompt).toContain(
+    `pacer run submit-graph --file <path> --id ${shq(run.id)} --step ${shq("plan")}`,
+  );
+});
+
+test("pacer run show shell-quotes hostile branch names in suggested retry and skip commands", async () => {
+  const hostile = [
+    "sp ace",
+    "it's",
+    "$(echo hi)",
+    "`echo hi`",
+    "a;rm",
+    "a\nb",
+    "-leading",
+  ];
+  const w = world();
+  const def = w.install({
+    id: "t/hostile-branch", version: 1, entry: "review",
+    steps: {
+      review: { type: "fanout", branches: hostile, each: { type: "agent", kind: "research", prompt: "R" }, join: "all" },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  for (const name of hostile) {
+    updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: name }, {
+      status: "failed", error: "review rejected", endedAt: w.ctx.now,
+    });
+  }
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const shown = await runCmd(["show", run.id], w.ctx, {});
+  expect(shown.code).toBe(0);
+  for (const name of hostile) {
+    const retry = shellCommand(["pacer", "step", "retry", run.id, "review", "--branch", name]);
+    const skip = shellCommand(["pacer", "step", "skip", run.id, "review", "--branch", name]);
+    expect(shown.out).toContain(retry);
+    expect(shown.out).toContain(skip);
+    // Unquoted metacharacters must not appear as a bare --branch value.
+    if (shq(name) !== name) {
+      expect(shown.out).not.toContain(`--branch ${name}`);
+    }
+    // Pasting the quoted value into a shell must keep the literal branch name.
+    const roundTrip = Bun.spawnSync(["/bin/sh", "-c", `printf %s ${shq(name)}`]);
+    expect(roundTrip.exitCode).toBe(0);
+    expect(roundTrip.stdout.toString()).toBe(name);
+  }
 });
 
 /** A waiting fan-out run with branch `a` rejected, and a live planner turn. */

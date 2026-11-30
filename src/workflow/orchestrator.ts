@@ -13,6 +13,7 @@ import { isPlannerRunner, resolveRunner } from "../config/runner-id";
 import { loadStrategy } from "../config/strategy";
 import { withoutPlannerSession } from "../exec/process";
 import { dataPreamble, renderPrompt, STEP_RESULT_INSTRUCTION } from "./template";
+import { shq } from "../install/fsx";
 import {
   getDefinition, getQuestion, getRun, listDecisions, listQuestions, liveRuns, resolveWorkflowPrompt, rootRunId, stepsOfRun, updateRun, workflowDatabase,
   type RunRow, type StepRow,
@@ -692,7 +693,7 @@ function openOrchestratorBlocks(
       const from = (stepDef as ChooseWorkflowStep).from ?? [];
       blocks.push([
         `## choose_workflow ${c.key}`,
-        `This block is the step to perform. End with \`pacer run choose ${c.owningRunId} <step> <workflow> --reason <text>\`.`,
+        `This block is the step to perform. End with \`pacer run choose ${shq(c.owningRunId)} <step> <workflow> --reason <text>\`.`,
         capUtf8(
           JSON.stringify({
             step: c.stepId, attempt: c.attempt, from, op: "run.choose", runId: c.owningRunId,
@@ -713,7 +714,7 @@ function openOrchestratorBlocks(
         : {};
       const header = [
         `## generate ${c.key}`,
-        `This block is the step to perform. End with \`pacer run submit-graph --file <path> --id ${c.owningRunId} --step ${c.stepId}\`.`,
+        `This block is the step to perform. End with \`pacer run submit-graph --file <path> --id ${shq(c.owningRunId)} --step ${shq(c.stepId)}\`.`,
       ].join("\n");
       const payload = {
         step: c.stepId,

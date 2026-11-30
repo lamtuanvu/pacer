@@ -11,6 +11,7 @@ import { stepAwaitsReview, WAITING_FOR_REVIEW } from "../view-model/run-tree";
 import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
 import { terminalJson, terminalLine, terminalText } from "./terminal-text";
+import { shellCommand } from "../install/fsx";
 import type { Ctx } from "../types";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
@@ -38,16 +39,21 @@ function nextActions(
   for (const q of questions) {
     const who = q.answerer === "person" ? "waits on you" : "waits on the planner";
     const text = q.text.replace(/\s+/g, " ");
+    const answerCmd = q.answerType === "approve_revise"
+      ? `${shellCommand(["pacer", "answer", q.id])} approve|revise [--note <text>]`
+      : `${shellCommand(["pacer", "answer", q.id])} "<answer>"`;
     lines.push(`question ${q.id}  step ${q.stepId}  ${who}`, `  ${text}`,
-      `  answer: pacer answer ${q.id} ${q.answerType === "approve_revise" ? "approve|revise [--note <text>]" : '"<answer>"'}`,
-      ...(plan?.stepId === q.stepId ? [`  full plan: pacer run show ${run.id} --json`] : []));
+      `  answer: ${answerCmd}`,
+      ...(plan?.stepId === q.stepId ? [`  full plan: ${shellCommand(["pacer", "run", "show", run.id, "--json"])}`] : []));
   }
   const failed = steps.filter(s => s.status === "failed"
     && !steps.some(later => later.stepId === s.stepId && later.branch === s.branch && later.attempt > s.attempt));
   for (const s of failed) {
     const named = s.branch ? `${s.stepId}/${s.branch}` : s.stepId;
-    const branch = s.branch ? ` --branch ${s.branch}` : "";
-    lines.push(`failed step ${named}: pacer step retry ${run.id} ${s.stepId}${branch}  or  pacer step skip ${run.id} ${s.stepId}${branch}`);
+    const branchArgs = s.branch !== undefined ? ["--branch", s.branch] as const : [];
+    const retry = shellCommand(["pacer", "step", "retry", run.id, s.stepId, ...branchArgs]);
+    const skip = shellCommand(["pacer", "step", "skip", run.id, s.stepId, ...branchArgs]);
+    lines.push(`failed step ${named}: ${retry}  or  ${skip}`);
   }
   return lines;
 }
@@ -133,7 +139,8 @@ export async function runCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): Promi
       };
       if (json) return { code: 0, out: terminalJson(got, 2), err: "" };
       const questions = await call(ctx, "question.list", { run: pos[0], status: "open" }, deps) as OpenQuestion[];
-      return { code: 0, out: [renderRun(got.run, got.steps), ...nextActions(got.run, got.steps, questions, got.pendingApproval).map(terminalLine)].join("\n"), err: "" };
+      // terminalText (not terminalLine): keep newlines inside shell-quoted branch/step values.
+      return { code: 0, out: [renderRun(got.run, got.steps), ...nextActions(got.run, got.steps, questions, got.pendingApproval).map(terminalText)].join("\n"), err: "" };
     }
     if (sub === "answer" || sub === "stop") {
       const { pos } = commandArgs(rest, [], ["json"]);
