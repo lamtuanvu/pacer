@@ -136,7 +136,6 @@ pub fn repo_registry_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> boo
 /// `job.*`, `strategy.preview` and `executor.setup.models` inputs that only TypeScript reproduces.
 pub fn job_strategy_setup_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
-        "strategy.preview" => strategy_preview_ops::strategy_preview_stays_forwarded(ctx, params),
         "executor.setup.models" => {
             executor_setup_ops::executor_setup_models_stays_forwarded(ctx, params)
         }
@@ -200,10 +199,9 @@ pub(crate) fn usage_broker_params(op: &str, params: &Value) -> Value {
     }
 }
 
-/// `mode.hold`, `routing.route` and `task.retry_options` inputs only TypeScript answers.
+/// `routing.route` and `task.retry_options` inputs only TypeScript answers.
 pub fn status_residue_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
-        "mode.hold" => engine_ops::mode_hold_stays_forwarded(ctx, params),
         "routing.route" => status_ops::routing_route_stays_forwarded(ctx, params),
         "task.retry_options" => status_ops::task_retry_options_stays_forwarded(ctx),
         _ => false,

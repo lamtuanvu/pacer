@@ -22,49 +22,49 @@ fn parts() -> OpFuture<'static> {
 }
 
 #[tokio::test]
-async fn drafts_stay_native_unless_only_typescript_reads_them() {
+async fn every_former_forward_class_is_answered_natively() {
     let (_dir, ctx) = home();
     let draft = |set: Value| json!({"draft": {"from": "default", "set": set}});
-    assert!(!strategy_preview_stays_forwarded(
-        &ctx,
-        &draft(json!({"pacing.policy": "nope"}))
-    ));
-    // Valid drafts that change provider inputs used to forward.
+    // Valid drafts that change provider inputs are answered here.
     for set in [
         json!({"pacing.order": ["codex", "claude-code"]}),
         json!({"pacing.planner_reserve": 40}),
         json!({"planner": "codex"}),
     ] {
-        let params = draft(set);
+        let params = draft(set.clone());
         assert!(matches!(
             preview_draft(&ctx.pacer_home, &params["draft"]),
             DraftPreview::Valid { .. }
         ));
-        assert!(!strategy_preview_stays_forwarded(&ctx, &params));
+        assert!(
+            strategy_preview(&ctx, params, parts()).await.is_ok(),
+            "{set}"
+        );
     }
-    assert!(!strategy_preview_stays_forwarded(&ctx, &json!({})));
-    fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: [x\n").unwrap();
-    assert!(strategy_preview_stays_forwarded(&ctx, &draft(json!({}))));
-    fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: nobody\n").unwrap();
-    assert!(!strategy_preview_stays_forwarded(&ctx, &draft(json!({}))));
-    fs::remove_file(ctx.pacer_home.join("strategy.yaml")).unwrap();
-    assert!(!strategy_preview_stays_forwarded(&ctx, &draft(json!({}))));
-    // A listed draft source Bun may read differently forwards; an unknown one never is read.
+    // Runtime-only YAML readings no longer forward: the base strategy is loaded natively.
+    for text in [
+        "planner: [x\n",
+        "",
+        "\tplanner: claude-code\n",
+        "<<: {a: 1}\n",
+        "a: &k {b: 1}\nc: *k\n",
+        "a:\n  __proto__: {}\n",
+    ] {
+        fs::write(ctx.pacer_home.join("strategy.yaml"), text).unwrap();
+        let error = strategy_preview(&ctx, draft(json!({})), parts())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, Code::InvalidInput, "{text:?}");
+        assert_eq!(error.hint.as_deref(), Some(STRATEGY_HINT));
+    }
+    // An absolute active name is joined under the home, the way Node resolves it.
     fs::write(ctx.pacer_home.join("strategy.yaml"), BASE).unwrap();
-    fs::create_dir(ctx.pacer_home.join("strategies")).unwrap();
-    fs::write(
-        ctx.pacer_home.join("strategies/tabs.yaml"),
-        format!("{BASE}\t# x\n"),
-    )
-    .unwrap();
-    let from = |name: &str| json!({"draft": {"from": name, "set": {}}});
-    assert!(strategy_preview_stays_forwarded(&ctx, &from("tabs")));
-    assert!(!strategy_preview_stays_forwarded(
-        &ctx,
-        &from("strategies/tabs")
-    ));
     fs::write(ctx.pacer_home.join("active"), "/nonexistent/work").unwrap();
-    assert!(strategy_preview_stays_forwarded(&ctx, &from("default")));
+    let error = strategy_preview(&ctx, draft(json!({})), parts())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, Code::InvalidInput);
+    assert!(error.message.contains("no strategy found at "));
 }
 
 #[tokio::test]
