@@ -22,7 +22,7 @@ import {
   type QuestionRow,
   type RunRow,
 } from "./store";
-import { isPublishHoldStep } from "./publish-hold";
+import { isPublishHoldStep, openChoosePublishFailures } from "./publish-hold";
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
@@ -703,6 +703,32 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
         run: attentionRunRef(run, letters),
       });
     }
+  }
+  // S1: a failed choose whose child still owes a publication, while retries remain,
+  // must show in Needs you (Stop run). Exhausted chooses are failed by the engine
+  // instead. Only the open failed attempt counts — not superseded failures while a
+  // replacement is already waiting or running.
+  for (const run of live) {
+    const hits = openChoosePublishFailures(ctx, run.id).filter(h => h.canRetry);
+    if (hits.length === 0) continue;
+    const subject = runDetailSubject(run);
+    const at = run.updatedAt || ctx.now;
+    const stopTarget = run.parentRunId ? (getRun(ctx, rootRunId(ctx, run.id)) ?? run) : run;
+    items.push({
+      id: `publish_hold:${run.id}`,
+      kind: "question",
+      severity: "blocked",
+      repo: null,
+      title: gateTitle("A chosen workflow was approved for publishing and has not been published", run, letters),
+      detail: `${subject}. Publishing did not happen, so this run cannot finish. Stop the run, or retry the failed step.`,
+      raisedAt: at,
+      since: at,
+      notify: notifyLevelForRun("question", run, ctx.now, { since: at, unblocks: "run" }),
+      ...(runExternalCaller(run) ? { waitingOn: runExternalCaller(run)! } : {}),
+      actions: [stopRunAction(stopTarget)],
+      unblocks: "run",
+      run: attentionRunRef(run, letters),
+    });
   }
   return sortItems(items);
 }

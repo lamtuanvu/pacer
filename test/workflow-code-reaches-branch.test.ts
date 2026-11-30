@@ -2061,10 +2061,16 @@ test("a closed pull request with matching tip does not count as published", asyn
   });
   expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
   s.w.pr({ state: "CLOSED", isDraft: false, headRefOid: tip });
-  await expect(s.publish(false)).rejects.toMatchObject({
-    code: "not_allowed",
-    message: expect.stringMatching(/closed/i),
-  });
+  let closedMsg = "";
+  try {
+    await s.publish(false);
+  } catch (err) {
+    closedMsg = err instanceof Error ? err.message : String(err);
+  }
+  expect(closedMsg).toMatch(/closed/i);
+  // By-hand advice must not suggest opening a new pull request: pacer cannot
+  // record one after the stored URL stays closed.
+  expect(closedMsg).not.toMatch(/open a new pull request|reopen/i);
   expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
 });
 
@@ -2099,12 +2105,22 @@ for (const how of ["approval", "draft_opt_in"] as const) {
     const mergedTip = s.w.git(s.w.remote, "rev-parse", s.branch).toLowerCase();
     s.moreWork("later.txt");
     s.w.pr({ state: "MERGED", isDraft: how === "draft_opt_in", headRefOid: mergedTip });
-    const refused = { code: "not_allowed", message: expect.stringMatching(/merged: the later work was not pushed/) };
+    const check = async (draft: boolean) => {
+      let msg = "";
+      try {
+        await s.publish(draft);
+      } catch (err) {
+        msg = err instanceof Error ? err.message : String(err);
+      }
+      expect(msg).toMatch(/merged: the later work was not pushed/);
+      // Merged pull requests take no more pushes as a new PR: do not advise that.
+      expect(msg).not.toMatch(/open a new pull request|reopen/i);
+    };
     if (how === "approval") {
-      await expect(s.publish(false)).rejects.toMatchObject(refused);
-      await expect(s.publish(true)).rejects.toMatchObject(refused);
+      await check(false);
+      await check(true);
     } else {
-      await expect(s.publish(true)).rejects.toMatchObject(refused);
+      await check(true);
     }
     s.untouched();
   });
@@ -2358,4 +2374,164 @@ test("reopening the publish hold is refused when the run is no longer live", asy
   })).toBeNull();
   expect(stepsOfRun(s.w.ctx, s.run.id).filter(r => r.stepId === "gate")).toHaveLength(before);
   expect(deriveWorkflowAttention(s.w.ctx).filter(i => i.run?.id === s.run.id)).toHaveLength(0);
+});
+
+/** Chosen child that is approved for publishing then failed with the debt still owed. */
+async function chooseThenFailWithPublishDebt(w: ReturnType<typeof world>, rootId: string, reason: string) {
+  const child = await chooseWorkflow(w.ctx, { runId: rootId, stepId: "pick", workflow: unchecked.id, reason }, undefined, w.deps);
+  await w.execute(w.step(child.id, "impl").taskId!, { file: `${reason}.txt` });
+  await w.accept(w.step(child.id, "impl").taskId!);
+  const pub = await publishing(w, child.id, "gate", "ship");
+  await pub.approve();
+  await pub.report({ published: false });
+  expect(unpublishedApproval(w.ctx, child.id)).not.toBeNull();
+  await failRun(w.ctx, child.id, "publishing loop exhausted", undefined, w.deps);
+  expect(w.step(rootId, "pick").status).toBe("failed");
+  return child;
+}
+
+test("S1: after a chosen child fails to publish, Needs you offers Stop run while the choose can still be retried", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, root.id, "a");
+  // Planner does nothing: the person must still see a way forward.
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.id === `publish_hold:${root.id}`);
+  expect(items).toHaveLength(1);
+  expect(items[0]!.actions.map(a => a.label)).toContain("Stop run");
+  expect(items[0]!.title).toMatch(/approved for publishing/);
+  expect(items[0]!.title).toMatch(/ · run [A-Z]/);
+  const { needs } = seen(w);
+  expect(needs.some(i => i.id === `publish_hold:${root.id}`)).toBe(true);
+});
+
+test("S1: when the choose retry limit is reached and skip is refused, the root fails with a clear reason", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, root.id, "a");
+  for (let i = 0; i < 3; i++) {
+    await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+    await chooseThenFailWithPublishDebt(w, root.id, `r${i}`);
+  }
+  // Nobody calls retry: the engine must not leave the root waiting with no Needs you.
+  await w.tick();
+  expect(getRun(w.ctx, root.id)).toMatchObject({
+    status: "failed",
+    reason: "publishing was approved but did not happen",
+  });
+  expect(deriveWorkflowAttention(w.ctx).filter(i => i.id === `publish_hold:${root.id}`)).toHaveLength(0);
+});
+
+test("S1: a healthy run with a running replacement does not raise Stop run for superseded failures", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, root.id, "a");
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("waiting");
+  // Replacement is live: superseded failures must not raise a publish_hold Stop run.
+  expect(deriveWorkflowAttention(w.ctx).filter(i => i.id === `publish_hold:${root.id}`)).toHaveLength(0);
+});
+
+test("S1: a nested router's exhausted choose does not fail the root while the root can still retry", async () => {
+  const nestedRouter: WorkflowDef = {
+    id: "t/nested-router", version: 1, entry: "pick",
+    steps: { pick: { type: "choose_workflow" }, done: { type: "end" } },
+    edges: [{ from: "pick", to: "done" }],
+  };
+  const w = world();
+  w.install(routerPick);
+  w.install(nestedRouter);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const mid = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: nestedRouter.id, reason: "mid" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, mid.id, "a");
+  for (let i = 0; i < 3; i++) {
+    await retryFailedStep(w.ctx, { runId: mid.id, stepId: "pick" }, undefined, w.deps);
+    await chooseThenFailWithPublishDebt(w, mid.id, `r${i}`);
+  }
+  await w.tick();
+  // Nested router settles as failed; the root's choose fails once and can still be retried.
+  expect(getRun(w.ctx, mid.id)!.status).toBe("failed");
+  expect(getRun(w.ctx, root.id)!.status).not.toBe("failed");
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  expect(deriveWorkflowAttention(w.ctx).some(i => i.id === `publish_hold:${root.id}`)).toBe(true);
+});
+
+test("a replacement router whose child publishes lets the root finish", async () => {
+  const nestedRouter: WorkflowDef = {
+    id: "t/nested-router-pub", version: 1, entry: "pick",
+    steps: { pick: { type: "choose_workflow" }, done: { type: "end" } },
+    edges: [{ from: "pick", to: "done" }],
+  };
+  const w = world();
+  w.install(routerPick);
+  w.install(nestedRouter);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const a = await chooseThenFailWithPublishDebt(w, root.id, "a");
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  const mid = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: nestedRouter.id, reason: "mid" }, undefined, w.deps);
+  const b = await chooseWorkflow(w.ctx, { runId: mid.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  await w.execute(w.step(b.id, "impl").taskId!, { file: "b.txt" });
+  await w.accept(w.step(b.id, "impl").taskId!);
+  const pubB = await publishing(w, b.id, "gate", "ship");
+  await pubB.approve();
+  await pubB.publish();
+  await pubB.report({ published: true });
+  // Root finishes; A's decision row may remain, but the tree no longer owes it.
+  expect(getRun(w.ctx, root.id)!.status).toBe("done");
+});
+
+test("after a published-then-failed replacement, retry and skip agree the debt is gone", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, root.id, "a");
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  const b = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  await w.execute(w.step(b.id, "impl").taskId!, { file: "b.txt" });
+  await w.accept(w.step(b.id, "impl").taskId!);
+  const pubB = await publishing(w, b.id, "gate", "ship");
+  await pubB.approve();
+  await pubB.publish();
+  expect(listDecisions(w.ctx, b.id).some(d => d.kind === "published")).toBe(true);
+  expect(unpublishedApproval(w.ctx, b.id)).toBeNull();
+  // Published, then failed before the child could finish: debt is discharged.
+  await failRun(w.ctx, b.id, "later failure", undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  // Skip must agree with retry that the superseded debt is gone (skip is allowed).
+  await skipFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  expect(getRun(w.ctx, root.id)!.status).toBe("done");
+});
+
+test("a replacement's draft opt-in publication does not discharge an older approval", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, {
+    workflow: routerPick.id, repo: w.repo, brief: "b", publish: "draft",
+  }, undefined, w.deps);
+  const a = await chooseThenFailWithPublishDebt(w, root.id, "a");
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  const b = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  expect(getRun(w.ctx, b.id)!.publishOptIn).toBe("draft");
+  await w.execute(w.step(b.id, "impl").taskId!, { file: "b.txt" });
+  await w.accept(w.step(b.id, "impl").taskId!);
+  // Draft opt-in publishes without a person approval on B.
+  await publishRun(w.ctx, b.id, { draft: true, title: "t", body: "b", expectRev: getRun(w.ctx, b.id)!.rev });
+  expect(listDecisions(w.ctx, b.id).some(d => d.kind === "published")).toBe(true);
+  await failRun(w.ctx, b.id, "stop after draft publish", undefined, w.deps);
+  // Skip of the current child may pass (B owes nothing); the root must still
+  // not read done while A's person approval is unpaid.
+  await skipFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  await w.tick();
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  expect(getRun(w.ctx, root.id)!.status).not.toBe("done");
 });

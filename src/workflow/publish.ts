@@ -219,7 +219,7 @@ async function confirmStoredPublication(ctx: Ctx, run: RunRow): Promise<string |
     // already carries the tip: the stored URL is not replaced.
     throw new CoreError(
       "not_allowed",
-      `${run.prUrl} is closed: it does not count as published. ${byHand(run)} and open a new pull request`,
+      `${run.prUrl} is closed: it does not count as published. ${byHand(run)}`,
     );
   }
   // Later accepted local work ahead of the pull request must be pushed (or, for
@@ -232,7 +232,7 @@ async function confirmStoredPublication(ctx: Ctx, run: RunRow): Promise<string |
     if (required && pr.headRefOid === required && localCurrent) return required;
     throw new CoreError(
       "not_allowed",
-      `${run.prUrl} is merged: the later work was not pushed. ${byHand(run)} and open a new pull request`,
+      `${run.prUrl} is merged: the later work was not pushed. ${byHand(run)}`,
     );
   }
   if (pr.state === "OPEN") {
@@ -295,10 +295,26 @@ async function gateFor(ctx: Ctx, run: RunRow, draft: boolean): Promise<PublishAu
 }
 
 /** The way out when pacer may not push: the person's own git. A finished approval
- *  step cannot be answered again, so such a refusal is final inside pacer. */
+ *  step cannot be answered again, so such a refusal is final inside pacer. Only
+ *  suggest actions pacer can then record — never "open a new pull request" for a
+ *  closed or merged URL that the run keeps. */
 const byHand = (run: RunRow) => run.branch
   ? `To publish it yourself, run: git push origin ${run.branch}`
-  : "To publish it yourself, push the approved tip and open a new pull request";
+  : "To publish it yourself, push the approved tip";
+
+/** Prefer git's rejection reason over the leading `To ...` remote line. */
+function pushFailureReason(stderr: string, stdout: string, code: number): string {
+  const text = `${stderr}\n${stdout}`;
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const reason = lines.find(l =>
+    /rejected|non-fast-forward|failed to push|error:/i.test(l) && !/^To\s+\S+/i.test(l),
+  );
+  if (reason) return reason.replace(/^!\s*/, "").replace(/^error:\s*/i, "");
+  const first = firstLine(stderr) || firstLine(stdout);
+  if (first && !/^To\s+\S+/i.test(first)) return first;
+  const fallback = lines.find(l => !/^To\s+\S+/i.test(l));
+  return fallback || first || `git push exit ${code}`;
+}
 
 type PullRequest = { url: string; state: string; isDraft: boolean; headRefOid?: string };
 
@@ -348,7 +364,7 @@ async function assertPushablePr(
     if (pr.state !== "OPEN") {
       throw new CoreError(
         "not_allowed",
-        `${run.prUrl} is ${pr.state.toLowerCase()}: the later work was not pushed. ${byHand(run)} and open a new pull request`,
+        `${run.prUrl} is ${pr.state.toLowerCase()}: the later work was not pushed. ${byHand(run)}`,
       );
     }
     const published = listDecisions(ctx, run.id).filter(d => d.kind === "published").at(-1);
@@ -458,7 +474,7 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
       { env: pathEnv },
     );
     if (pushed.code !== 0) {
-      throw new CoreError("unavailable", cap(firstLine(pushed.stderr) || firstLine(pushed.stdout) || `git push exit ${pushed.code}`, STDERR_CAP));
+      throw new CoreError("unavailable", cap(pushFailureReason(pushed.stderr, pushed.stdout, pushed.code), STDERR_CAP));
     }
 
     // Later work goes to the branch of the pull request already opened.

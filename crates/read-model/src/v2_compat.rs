@@ -148,6 +148,7 @@ pub fn is_workflow_attention_id(value: &Value) -> bool {
             || s.starts_with("unresolved_wake:")
             || s.starts_with("prompt_wait:")
             || s.starts_with("run_review:")
+            || s.starts_with("publish_hold:")
     })
 }
 
@@ -365,6 +366,7 @@ mod workflow_attention_tests {
             "orchestrator_failed:r1",
             "unresolved_wake:r1",
             "run_review:t-1",
+            "publish_hold:r1",
             "question:q_abcdefghij",
         ] {
             assert!(is_workflow_attention_id(&json!(id)));

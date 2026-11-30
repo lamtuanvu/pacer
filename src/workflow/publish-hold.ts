@@ -90,13 +90,27 @@ function chooseChildren(ctx: Ctx, parentId: string): RunRow[] {
       && owned.has(child.id));
 }
 
-/** Whether this run has recorded a publication (the `published` decision
- *  `run.publish` writes after the push) and owes no publish approval itself. */
+/** Whether this run's choose tree has a publication that answered a person
+ *  approval and owes nothing. Draft opt-in alone never discharges a superseded
+ *  child's person approval; a nested router's child that published under approval
+ *  does. */
 function publishedAndUnencumbered(ctx: Ctx, runId: string): boolean {
-  return listDecisions(ctx, runId).some(d => d.kind === "published")
-    && unpublishedApproval(ctx, runId) === null;
+  return personPublicationSatisfied(ctx, runId);
 }
 
+/** A person `publish_approved` answered by a `published` decision on this run or
+ *  a chosen descendant, with no unpaid approval left on that path. */
+function personPublicationSatisfied(ctx: Ctx, runId: string): boolean {
+  const decisions = listDecisions(ctx, runId);
+  const hadPerson = decisions.some(d => d.kind === "publish_approved" && d.actor === "person");
+  const hasPublished = decisions.some(d => d.kind === "published");
+  if (hadPerson && hasPublished && unpublishedApproval(ctx, runId) === null) return true;
+  if (unpublishedApproval(ctx, runId) !== null) return false;
+  for (const child of chooseChildren(ctx, runId)) {
+    if (personPublicationSatisfied(ctx, child.id)) return true;
+  }
+  return false;
+}
 /** An owed publish approval on this run or a non-generated chosen descendant.
  *  Used by the done/skip backstop so skipping a choose cannot leave a child owed. */
 export function unpublishedApprovalInTree(ctx: Ctx, runId: string): DecisionRow | null {
@@ -156,4 +170,35 @@ export function reopenApprovalHold(
 export function isPublishHoldStep(ctx: Ctx, runId: string, stepId: string, attempt: number): boolean {
   return stepsOfRun(ctx, runId).some(s => s.stepId === stepId && s.attempt === attempt
     && (s.trigger?.startsWith(PUBLISH_HOLD_TRIGGER) ?? false));
+}
+
+/** Cap on step.retry for a choose (and other) step — mirrored in engine retry. */
+export const MAX_STEP_RETRIES = 3;
+
+/** How many times this step's failures have already been advanced (retried). */
+export function advancedFailureCount(ctx: Ctx, runId: string, stepId: string): number {
+  return stepsOfRun(ctx, runId).filter(s =>
+    s.stepId === stepId && s.status === "failed" && s.advancedAt !== undefined,
+  ).length;
+}
+
+/** Open failed choose_workflow steps whose current child still owes a publication. */
+export function openChoosePublishFailures(ctx: Ctx, runId: string): Array<{ stepId: string; canRetry: boolean }> {
+  const run = getRun(ctx, runId);
+  if (!run || (run.status !== "running" && run.status !== "waiting")) return [];
+  if (!unpublishedApprovalInTree(ctx, runId)) return [];
+  const def = getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow);
+  if (!def) return [];
+  const out: Array<{ stepId: string; canRetry: boolean }> = [];
+  for (const stepId of Object.keys(def.steps)) {
+    if (def.steps[stepId]?.type !== "choose_workflow") continue;
+    const rows = stepsOfRun(ctx, runId).filter(s => s.stepId === stepId);
+    const latest = rows.reduce<(typeof rows)[number] | null>((best, s) =>
+      !best || s.attempt > best.attempt ? s : best, null);
+    if (!latest || latest.status !== "failed") continue;
+    const childId = chooseStepChildRunId(latest.result);
+    if (!childId || !unpublishedApprovalInTree(ctx, childId)) continue;
+    out.push({ stepId, canRetry: advancedFailureCount(ctx, runId, stepId) < MAX_STEP_RETRIES });
+  }
+  return out;
 }

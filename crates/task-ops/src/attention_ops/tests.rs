@@ -89,6 +89,7 @@ fn forwards_workflow_items_to_typescript() {
         "budget_msg_warn:run_1",
         "orchestrator_failed:run_1",
         "unresolved_wake:run_1",
+        "publish_hold:run_1",
     ] {
         assert!(forwarded("attention.snooze", id), "{id}");
         assert!(forwarded("attention.dismiss", id), "{id}");

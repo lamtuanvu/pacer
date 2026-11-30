@@ -303,3 +303,32 @@ test("originRepoSlug accepts dots in repo names (https and ssh)", async () => {
     expect(await originRepoSlug(ctx, repo)).toBe(want);
   }
 });
+
+test("a rejected push surfaces git's reason, not only the To line", async () => {
+  const { ctx, run } = await seededPublishable();
+  const { bin } = installGhStub(ctx.home);
+  withGhPath(ctx, bin);
+  await approveFresh(ctx, getRun(ctx, run.id)!);
+  const baseRun = ctx.run;
+  ctx.run = async (argv, timeoutMs, o) => {
+    if (argv.includes("push") && argv.includes("origin")) {
+      return {
+        code: 1,
+        stdout: "",
+        stderr: "To https://github.com/acme/widget.git\n ! [rejected]        branch -> branch (non-fast-forward)\nerror: failed to push some refs to 'https://github.com/acme/widget.git'\n",
+      };
+    }
+    return baseRun(argv, timeoutMs, o);
+  };
+  await expect(publishRun(ctx, run.id, {
+    draft: false, title: "t", body: "b", expectRev: getRun(ctx, run.id)!.rev,
+  })).rejects.toMatchObject({
+    code: "unavailable",
+    message: expect.stringMatching(/non-fast-forward|failed to push|rejected/i),
+  });
+  await expect(publishRun(ctx, run.id, {
+    draft: false, title: "t", body: "b", expectRev: getRun(ctx, run.id)!.rev,
+  })).rejects.toMatchObject({
+    message: expect.not.stringMatching(/^To https:\/\//),
+  });
+});

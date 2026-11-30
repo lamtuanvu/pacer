@@ -29,7 +29,7 @@ import { evalCondition, parseCondition } from "./condition";
 import { renderPrompt } from "./template";
 import { ensureStepEvidenceDir } from "./artifacts";
 import {
-  reopenApprovalHold, unpublishedApprovalInTree,
+  MAX_STEP_RETRIES, openChoosePublishFailures, reopenApprovalHold, unpublishedApprovalInTree,
 } from "./publish-hold";
 import {
   attachStepTask, branchOwner, bumpEntryStartAttempts, claimEntryLease,
@@ -38,7 +38,7 @@ import {
   entryLeaseSeconds, fireEdge, getDefinition,
   getRun, insertFanoutBranches, insertJoinStep, isGeneratedRun,
   insertRun, insertStep, leaseNow,
-  listQuestions, liveRunsNeedingEntry, newEntryOwner,
+  listQuestions, liveRuns, liveRunsNeedingEntry, newEntryOwner,
   recordDecision, resetEntryStartAttempts, rootRunId,
   runEntityValue, setGraphStatus, setPublishOptIn,
   startRunDelayMs, stepByTask, stepsOfRun,
@@ -1637,6 +1637,10 @@ export async function settleParentChooseStep(
         createdAt: ctx.now,
       });
     }
+    // S1: when this choose cannot be retried and skip is refused (child still
+    // owes a publication), fail this run now — do not wait for someone to call
+    // retry. Nested exhaustion fails only this run; the parent can still retry.
+    await failChoosePublishDeadEnd(ctx, parent.id, failed.stepId, deps);
     return;
   }
   const claimed = claimStepAnswer(ctx, keyOf(row), result);
@@ -2211,6 +2215,41 @@ export async function readvanceStep(ctx: Ctx, row: StepRow, spawn?: SpawnRunner,
   return true;
 }
 
+/** Fail this run when an open choose_workflow step owes a publication and cannot
+ *  be retried (skip is also refused). Idempotent when the run is already terminal. */
+async function failChoosePublishDeadEnd(
+  ctx: Ctx,
+  runId: string,
+  stepId: string,
+  deps: EngineDeps,
+): Promise<void> {
+  const hit = openChoosePublishFailures(ctx, runId).find(f => f.stepId === stepId && !f.canRetry);
+  if (!hit) return;
+  const live = getRun(ctx, runId);
+  if (!live || RUN_TERMINAL.includes(live.status)) return;
+  await failRun(ctx, runId, "publishing was approved but did not happen", undefined, deps);
+}
+
+/** Tick backstop: any live run whose choose publish retries are exhausted fails
+ *  with a clear reason instead of waiting forever with nothing in Needs you. */
+export async function settleChoosePublishDeadEnds(
+  ctx: Ctx,
+  deps: EngineDeps = defaultEngineDeps,
+): Promise<number> {
+  let n = 0;
+  for (const run of liveRuns(ctx)) {
+    for (const hit of openChoosePublishFailures(ctx, run.id)) {
+      if (hit.canRetry) continue;
+      const before = getRun(ctx, run.id);
+      if (!before || RUN_TERMINAL.includes(before.status)) continue;
+      await failChoosePublishDeadEnd(ctx, run.id, hit.stepId, deps);
+      if (getRun(ctx, run.id)?.status === "failed") n++;
+      break;
+    }
+  }
+  return n;
+}
+
 /** The open failed instances of a step: failures not superseded by a later attempt
  *  of the same step+branch (N5), earliest first (startedAt, then branch name). */
 function openFailedSteps(ctx: Ctx, runId: string, stepId: string): StepRow[] {
@@ -2267,7 +2306,12 @@ export async function skipFailedStep(
       );
     }
   }
-  const result = { skipped: true };
+  // Keep the prior result (including a choose step's childRunId): wiping it would
+  // make a superseded child look current again and revive a discharged publish debt.
+  const prior = row.result != null && typeof row.result === "object" && !Array.isArray(row.result)
+    ? row.result as Record<string, unknown>
+    : {};
+  const result = { ...prior, skipped: true };
   const done = updateStep(ctx, keyOf(row), { status: "done", result, endedAt: ctx.now });
   clearStepFailureWakeups(ctx, row);
   pruneAbandonedConflicts(ctx, run.id);
@@ -2301,7 +2345,6 @@ export async function retryFailedStep(
   if (open.length === 0) throw new CoreError("conflict", `conflict: step ${input.stepId} of ${input.runId} is not failed`);
   // Cap retries per step and branch — count prior retried failures (advancedAt),
   // not loop attempt numbers (S N5). A branch at its cap does not block the others.
-  const MAX_STEP_RETRIES = 3;
   const row = open.find(failed => stepsOfRun(ctx, input.runId).filter(s =>
     s.stepId === input.stepId
     && s.branch === failed.branch
@@ -2309,6 +2352,7 @@ export async function retryFailedStep(
     && s.advancedAt !== undefined,
   ).length < MAX_STEP_RETRIES);
   if (!row) {
+    await failChoosePublishDeadEnd(ctx, input.runId, input.stepId, deps);
     throw new CoreError("not_allowed", `step ${input.stepId} has reached the retry limit (${MAX_STEP_RETRIES})`);
   }
   const def = loadDefinition(ctx, run);
