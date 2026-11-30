@@ -39,11 +39,17 @@ const api = { async call(op: string, params: any) {
   }
   if (op === "assistant.selftest") {
     w.selftestCalls.push(params);
+    if (location.search.includes("auth-fail")) {
+      return { passed: false, reason: "Failed to authenticate: this login reached its time limit and cannot be renewed" };
+    }
     return { passed: false, reason: "opencode is not installed or did not report its version" };
   }
   if (op === "assistant.status") {
     if (location.search.includes("unavailable-ask")) {
       return { available: false, configured: true, account: "oc", reason: "oc failed the ask-mode check: a tool other than pacer's ran: bash", hint: "Run the ask-mode check in Settings › Assistant." };
+    }
+    if (location.search.includes("unavailable-auth")) {
+      return { available: false, configured: true, account: "claude-digest", cli: "claude-code", reason: "claude-digest failed the ask-mode check: Failed to authenticate: this login reached its time limit and cannot be renewed", hint: "Run the ask-mode check in Settings › Assistant." };
     }
     return w.assistantStatus;
   }

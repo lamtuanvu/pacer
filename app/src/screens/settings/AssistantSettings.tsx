@@ -26,6 +26,7 @@ export function AssistantSettingsSection() {
   const settings = useResource<Settings>("assistant.settings.get"), candidates = useResource<Candidates>("assistant.candidates"), status = useResource<Status>("assistant.status");
   const [account, setAccount] = useState<string | null>(null), [backend, setBackend] = useState<Backend>("pacer"), [runner, setRunner] = useState<string>(""), [turns, setTurns] = useState(""), [days, setDays] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState<unknown>(), [saved, setSaved] = useState<string | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null), [checkDetail, setCheckDetail] = useState<string | null>(null);
   useEffect(() => {
     if (!settings.data) return;
     setAccount(settings.data.account); setBackend(settings.data.backend ?? "pacer"); setRunner(settings.data.runner ?? ""); setTurns(String(settings.data.limits.turnsPerDay)); setDays(String(settings.data.retention.days));
@@ -34,7 +35,7 @@ export function AssistantSettingsSection() {
   const chosen = candidates.data.accounts.find(a => a.account === account && a.backend === backend);
   const runnerOptions = [{ value: "", agent: chosen?.runners[0]?.id ?? chosen?.account ?? "opencode", label: "The account’s default model" }, ...(chosen?.runners ?? []).map(r => ({ value: r.id, agent: r.id, label: r.model ? `${r.id} · ${r.model}` : r.id }))];
   const act = async (work: () => Promise<unknown>, message: string) => {
-    setBusy(true); setError(undefined); setSaved(null);
+    setBusy(true); setError(undefined); setSaved(null); setCheckError(null); setCheckDetail(null);
     try { await work(); setSaved(message); settings.reload(); status.reload(); } catch (e) { setError(e); } finally { setBusy(false); }
   };
   const save = async () => {
@@ -42,7 +43,19 @@ export function AssistantSettingsSection() {
     if (backend === "executor" && settings.data!.backend !== "executor" && !(await confirmExecutorTrust(dialogs.confirm, chosen?.liveTools === true, chosen?.cli))) return;
     await act(() => api.call("assistant.settings.set", { account, backend, runner: runner || null, expect_rev: settings.data!.rev, limits: { turnsPerDay: Number(turns) }, retention: { days: Number(days) } }), "Saved.");
   };
-  const check = () => act(() => api.call("assistant.selftest", { account }), "Check finished.").then(() => candidates.reload());
+  const check = async () => {
+    setBusy(true); setError(undefined); setSaved(null); setCheckError(null); setCheckDetail(null);
+    try {
+      const result = await api.call<{ passed: boolean; reason?: string }>("assistant.selftest", { account });
+      if (!result.passed) {
+        setCheckError(askModeCheckCopy(result.reason, chosen?.cli));
+        setCheckDetail(result.reason ?? null);
+      } else {
+        setSaved("Check finished.");
+      }
+      settings.reload(); status.reload(); candidates.reload();
+    } catch (e) { setError(e); } finally { setBusy(false); }
+  };
   // Pacer's agent always has live tools; an executor row only when its self-test proved a pacer tool call.
   const liveTools = backend === "pacer" || chosen?.liveTools === true;
   return <Section id="assistant" title="Assistant">
@@ -59,10 +72,11 @@ export function AssistantSettingsSection() {
       <Field label="Questions per day" help="Turns beyond this wait until midnight."><TextInput type="number" min="1" max="1000" value={turns} onInput={event => setTurns(event.currentTarget.value)} /></Field>
       <Field label="Keep history for (days)" help="Older conversations are deleted. At most 200 conversations are kept."><TextInput type="number" min="1" max="365" value={days} onInput={event => setDays(event.currentTarget.value)} /></Field>
       {chosen?.backend === "executor" && !chosen.available && <Alert tone="warning" title="This account has not passed the ask-mode check">
-        <p>{askModeCheckCopy(chosen.reason)} The check asks the agent to run a command, read a file and fetch a page, and passes only when each attempt is refused.</p>
+        <p>{askModeCheckCopy(chosen.reason, chosen.cli)} The check asks the agent to run a command, read a file and fetch a page, and passes only when each attempt is refused.</p>
         {chosen.reason && <Disclosure summary="Technical details"><code className="pc-code-wrap">{chosen.reason}</code></Disclosure>}
         <div><Button busy={busy} onClick={() => void check()}>Run ask-mode check</Button></div>
       </Alert>}
+      {checkError && <Alert tone="error" title="Could not run the ask-mode check">{checkError}{checkDetail && <Disclosure summary="Technical details"><code className="pc-code-wrap">{checkDetail}</code></Disclosure>}</Alert>}
       <div><Button variant="primary" busy={busy} disabled={chosen?.backend === "executor" && !chosen.available} onClick={() => void save()}>Save</Button></div>
       {saved && <p role="status">{saved}</p>}
       <ErrorMessage error={error} />

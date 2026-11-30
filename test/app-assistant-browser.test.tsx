@@ -657,3 +657,58 @@ browserTest("sheet_unavailable_maps_ask_mode_reason_into_disclosure", async () =
     expect(await page.getByText("a tool other than pacer's ran: bash", { exact: false }).isVisible()).toBe(true);
   } finally { await browser.close(); }
 }, 30_000);
+
+browserTest("sheet_unavailable_maps_auth_failure_to_signed_in_copy", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?unavailable-auth");
+    await page.getByRole("button", { name: "Open assistant" }).waitFor();
+    await page.keyboard.press("Meta+j");
+    await focused(page, "[data-assistant-refusal]");
+    await page.getByText("Claude Code isn't signed in for pacer. Run `claude auth login`, then check again.").waitFor();
+    expect(await page.getByText("Failed to authenticate: this login reached its time limit", { exact: false }).isVisible()).toBe(false);
+    await page.getByText("Technical details").click();
+    expect(await page.getByText("Failed to authenticate: this login reached its time limit", { exact: false }).isVisible()).toBe(true);
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("settings_assistant_shows_auth_failure_from_selftest", async () => {
+  const built = await buildSettings();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await openSettings(page, built, "?auth-fail");
+    const plain = "Claude Code isn't signed in for pacer. Run `claude auth login`, then check again.";
+    await page.getByText(plain).waitFor();
+    await page.getByRole("button", { name: "Run ask-mode check" }).click();
+    const failed = page.getByRole("alert").filter({ hasText: "Could not run the ask-mode check" });
+    await failed.waitFor();
+    expect(await failed.getByText(plain).isVisible()).toBe(true);
+    // Raw reason stays inside the closed disclosure until opened.
+    expect(await failed.locator("code").isVisible()).toBe(false);
+    await failed.getByText("Technical details").click();
+    expect(await failed.getByText("Failed to authenticate: this login reached its time limit", { exact: false }).isVisible()).toBe(true);
+    expect(await page.evaluate(() => (window as any).selftestCalls)).toEqual([{ account: "claude-auth" }]);
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("sheet_setup_shows_auth_failure_from_selftest", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?unconfigured&executors&auth-fail");
+    await page.getByRole("button", { name: "Open assistant" }).waitFor();
+    await page.keyboard.press("Meta+j");
+    await focused(page, "[data-assistant-setup]");
+    await page.getByRole("button", { name: "Check Unchecked" }).click();
+    const failed = page.getByRole("alert").filter({ hasText: "Could not set up the assistant" });
+    await failed.waitFor();
+    expect(await failed.getByText("oc-bad: OpenCode isn't signed in for pacer. Run `opencode auth login`, then check again.").isVisible()).toBe(true);
+    expect(await failed.locator("code").isVisible()).toBe(false);
+    await failed.getByText("Technical details").click();
+    expect(await failed.getByText("Failed to authenticate: this login reached its time limit", { exact: false }).isVisible()).toBe(true);
+  } finally { await browser.close(); }
+}, 30_000);

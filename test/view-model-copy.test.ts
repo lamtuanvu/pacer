@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { clock } from '../src/view-model/format';
-import { reasonCopy, costCopy, kindCopy, kindSourceCopy, timelineCopy, sessionTime, branchCopy, executorIdHelp, askModeCheckCopy, isAskModeCheckReason, ASSISTANT_LIVE_TOOLS_PHRASE, ASSISTANT_SUMMARY_ONLY_PHRASE, ASSISTANT_READS_SUMMARY_ONLY, executorAssistantDescription, executorSetupToolsCopy, assistantBackendChoiceLabel, assistantCliName } from '../src/view-model/copy';
+import { reasonCopy, costCopy, kindCopy, kindSourceCopy, timelineCopy, sessionTime, branchCopy, executorIdHelp, askModeCheckCopy, askModeAuthLogin, isAskModeCheckReason, ASSISTANT_LIVE_TOOLS_PHRASE, ASSISTANT_SUMMARY_ONLY_PHRASE, ASSISTANT_READS_SUMMARY_ONLY, executorAssistantDescription, executorSetupToolsCopy, assistantBackendChoiceLabel, assistantCliName } from '../src/view-model/copy';
 const now = Date.parse('2026-10-19T03:24:00Z') / 1000;
 test('one clock distinguishes local calendar days, yesterday and a full week', () => {
   const at = (s: string) => Date.parse(s) / 1000;
@@ -79,6 +79,24 @@ test('ask-mode check reasons map to plain sentences; unknown falls back', () => 
   for (const [raw, plain] of cases) expect(askModeCheckCopy(raw)).toBe(plain);
   expect(isAskModeCheckReason('oc failed the ask-mode check: a tool other than pacer\'s ran: bash')).toBe(true);
   expect(isAskModeCheckReason('The assistant reached its limit of 50 turns today.')).toBe(false);
+});
+
+test('ask-mode authentication failures name the CLI and the login command', () => {
+  const auth = 'Failed to authenticate: this login reached its time limit and cannot be renewed';
+  expect(askModeCheckCopy(auth, 'claude-code')).toBe(
+    "Claude Code isn't signed in for pacer. Run `claude auth login`, then check again.",
+  );
+  expect(askModeCheckCopy(`oc failed the ask-mode check: ${auth}`, 'claude-code')).toBe(
+    "Claude Code isn't signed in for pacer. Run `claude auth login`, then check again.",
+  );
+  expect(askModeCheckCopy('Please sign in to continue', 'codex')).toBe(
+    "Codex isn't signed in for pacer. Run `codex login`, then check again.",
+  );
+  expect(askModeCheckCopy('Please sign in again', 'opencode')).toBe(
+    "OpenCode isn't signed in for pacer. Run `opencode auth login`, then check again.",
+  );
+  expect(askModeAuthLogin('claude-code')).toBe('claude auth login');
+  expect(isAskModeCheckReason(auth)).toBe(true);
 });
 
 test("assistant live-tools phrases are shared for Settings and the sheet", () => {
