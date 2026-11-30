@@ -515,6 +515,10 @@ pub fn minimal_environment(
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
     ];
+    // Ask-mode CLIs (claude, opencode, codex): pass USER/LOGNAME when set. On macOS the
+    // Keychain account for Claude Code is keyed by the process user; without USER it reads
+    // a different, often expired, login and fails authenticate.
+    let ask_mode_identity = ["USER", "LOGNAME"];
     let network = [
         "HTTP_PROXY",
         "HTTPS_PROXY",
@@ -545,11 +549,14 @@ pub fn minimal_environment(
         ],
         _ => &[],
     };
+    let ask_mode = ["opencode", "claude", "codex"].contains(&executable);
     env.iter()
         .filter(|(k, _)| {
             base.contains(&k.as_str())
                 || extra.contains(&k.as_str())
-                || (["arkcli", "opencode"].contains(&executable) && network.contains(&k.as_str()))
+                || (ask_mode && ask_mode_identity.contains(&k.as_str()))
+                || (["arkcli", "opencode", "claude", "codex"].contains(&executable)
+                    && network.contains(&k.as_str()))
         })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()

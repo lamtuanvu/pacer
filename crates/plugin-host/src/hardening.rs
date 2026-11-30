@@ -18,6 +18,7 @@ use std::{
 };
 
 pub fn planner_environment(env: &HashMap<String, String>) -> HashMap<String, String> {
+    // USER/LOGNAME: macOS Keychain for Claude Code is keyed by the process user (same as ask-mode spawn).
     let allowed = [
         "HOME",
         "PATH",
@@ -27,6 +28,8 @@ pub fn planner_environment(env: &HashMap<String, String>) -> HashMap<String, Str
         "LC_CTYPE",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
+        "USER",
+        "LOGNAME",
         "CLAUDE_CONFIG_DIR",
         "CODEX_HOME",
         "OPENCODE_CONFIG_DIR",

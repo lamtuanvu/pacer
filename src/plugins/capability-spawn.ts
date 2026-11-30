@@ -49,9 +49,13 @@ export const NETWORK_ENV = ["HTTP_PROXY","HTTPS_PROXY","NO_PROXY","http_proxy","
 const ARK_ENV = ["ARK_API_KEY","ARK_BASE_URL","ARK_PROFILE","ARK_PROJECT_NAME","ARK_REGION"] as const;
 export function minimalEnvironment(env: Readonly<Record<string, string | undefined>>, executable:string): Record<string, string> {
   const base=["HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
+  // Ask-mode CLIs (claude, opencode, codex): pass USER/LOGNAME when set. On macOS the Keychain
+  // account for Claude Code is keyed by the process user; without USER it reads a different,
+  // often expired, login and fails with "Failed to authenticate: this login reached its time limit".
+  const askModeIdentity = ["USER", "LOGNAME"] as const;
   const extra=executable==="notify-send"?["DBUS_SESSION_BUS_ADDRESS","DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR"]
     :executable==="arkcli"?[...NETWORK_ENV,...ARK_ENV]
-    :executable==="opencode"||executable==="claude"||executable==="codex"?[...NETWORK_ENV]:[];
+    :executable==="opencode"||executable==="claude"||executable==="codex"?[...askModeIdentity,...NETWORK_ENV]:[];
   return Object.fromEntries([...base,...extra]
     .flatMap(key => typeof env[key] === "string" ? [[key, env[key]]] : []));
 }

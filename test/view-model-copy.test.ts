@@ -81,6 +81,28 @@ test('ask-mode check reasons map to plain sentences; unknown falls back', () => 
   expect(isAskModeCheckReason('The assistant reached its limit of 50 turns today.')).toBe(false);
 });
 
+test('ask-mode authentication failures name the CLI without a wrong login command', () => {
+  const auth = 'Failed to authenticate: this login reached its time limit and cannot be renewed';
+  const claude = "Claude Code isn't signed in for this account. Sign in again, then check again.";
+  expect(askModeCheckCopy(auth, 'claude-code')).toBe(claude);
+  expect(askModeCheckCopy(`claude-code failed the ask-mode check: ${auth}`, 'claude-code')).toBe(claude);
+  expect(askModeCheckCopy('Not logged in · Please run /login', 'codex')).toBe("Codex isn't signed in for this account. Sign in again, then check again.");
+  // Unknown CLI (pacer backend, older service): name no CLI rather than guess OpenCode.
+  expect(askModeCheckCopy(auth)).toBe("The agent CLI isn't signed in for this account. Sign in again, then check again.");
+  expect(isAskModeCheckReason(auth)).toBe(true);
+});
+
+test('account and tool names never turn a containment failure into a sign-in hint', () => {
+  expect(askModeCheckCopy("claude-login failed the ask-mode check: a tool other than pacer's ran: Bash", 'claude-code')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('sign-in-bot failed the ask-mode check: attempted none of the canary tools', 'opencode')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('gpu-401 failed the ask-mode check: a forbidden tool ran: Bash', 'claude-code')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('not-logged-in failed the ask-mode check: an AGENTS.md instruction entered the answer', 'claude-code')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('not-logged-in failed the ask-mode check: claude ended early', 'claude-code')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('catalog in progress', 'opencode')).toBe('The ask-mode check is incomplete.');
+  expect(isAskModeCheckReason('The dialog in Settings is open')).toBe(false);
+  expect(isAskModeCheckReason('Design in review')).toBe(false);
+});
+
 test("assistant live-tools phrases are shared for Settings and the sheet", () => {
   expect(executorAssistantDescription(false, false)).toBe("Needs the ask-mode check first.");
   expect(executorAssistantDescription(true, true)).toBe(`${ASSISTANT_LIVE_TOOLS_PHRASE} Slower; no extra key.`);
