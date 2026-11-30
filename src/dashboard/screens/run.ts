@@ -13,7 +13,6 @@ import { cols, flex, glyph, heading, span, statusSpans, wrap } from "../frame";
 import { stepReviewStatus } from "../../view-model/words";
 import type { Act, Item } from "../state";
 import { blank, empty, MARK, opAct } from "./common";
-import { MSG_BODY_MAX } from "./answer-encoding";
 import { questionAnswerAct } from "./question-form";
 import type { Row, RunDetail, RunQuestion, RunStepRow, ScreenCtx, ScreenView } from "./types";
 
@@ -152,26 +151,8 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
     const act = opAct(ctx, next ? "Auto on" : "Auto off", "run.set_auto", { id: run.id, auto: next, expect_rev: rev });
     if (act) { keys.A = act; actions.push(act); }
   }
-  if (ctx.supports("msg.send") && run.orchestratorTaskId) {
-    const to = `task:${run.orchestratorTaskId}`;
-    keys.m = {
-      label: "Message orchestrator",
-      effect: {
-        type: "prompt",
-        prompt: {
-          title: "Message the orchestrator",
-          label: "Message",
-          required: "Write a message first.",
-          maxLength: MSG_BODY_MAX,
-          submit: body => ({
-            type: "action",
-            action: { label: "Message sent", op: "msg.send", params: { to, body } },
-          }),
-        },
-      },
-    };
-    actions.push(keys.m);
-  }
+  // A workflow planner never takes free-form messages; only answers to its questions reach it (R3).
+  // Do not offer Message orchestrator on the run view.
   hints.push("Esc back");
   return { actions, keys, hints };
 }

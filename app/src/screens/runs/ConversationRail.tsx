@@ -73,6 +73,7 @@ export function ConversationRail({ entries, now, canMessage, onSend, messagesErr
                 {entry.kind === "message" && <>
                   <span className="rv-rail-kind">{entry.mine ? "To the planner" : "From the planner"}{when(entry.at, now) ? ` · ${when(entry.at, now)}` : ""}</span>
                   <p className="rv-text">{entry.body}</p>
+                  {entry.undelivered ? <Pill tone="warn">Not delivered</Pill> : null}
                 </>}
               </li>
             ))}

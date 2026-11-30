@@ -17,7 +17,7 @@ export type BoardQuestion = Pick<RunQuestion, "id" | "text" | "stepId" | "attemp
   status?: string; answerer?: string; answer?: string; note?: string; answerType?: string; createdAt?: number;
 };
 
-export interface BoardMessage { id: string; from: string; to: string; kind: string; body: string; at: number }
+export interface BoardMessage { id: string; from: string; to: string; kind: string; body: string; at: number; status?: string }
 
 export interface ArtifactMeta { id: string; label: string; name: string; mime: string; size: number; stepId: string; attempt?: number }
 
@@ -141,7 +141,7 @@ export function stripSteps(detail: RunDetail, questions: BoardQuestion[]): Strip
 export type RailEntry =
   | { kind: "decision"; id: string; at: number; stepId: string; actor: string; title: string; reason: string }
   | { kind: "question"; id: string; at: number; stepId?: string; text: string; status: string; answer?: string; note?: string }
-  | { kind: "message"; id: string; at: number; from: string; to: string; body: string; mine: boolean };
+  | { kind: "message"; id: string; at: number; from: string; to: string; body: string; mine: boolean; undelivered?: boolean };
 
 /** Decisions with reasons, questions and messages to the planner, oldest first. */
 export function conversationRail(input: Pick<BoardInput, "decisions" | "questions" | "messages">, orchestratorTaskId?: string): RailEntry[] {
@@ -157,7 +157,9 @@ export function conversationRail(input: Pick<BoardInput, "decisions" | "question
   }
   for (const m of input.messages ?? []) {
     const toPlanner = !!orchestratorTaskId && m.to === `task:${orchestratorTaskId}`;
-    entries.push({ kind: "message", id: m.id, at: m.at, from: m.from, to: m.to, body: m.body, mine: toPlanner });
+    // Held or still-pending free-form messages to a planner never arrive (R3).
+    const undelivered = toPlanner && (m.status === "pending" || m.status === "held" || m.status === undefined);
+    entries.push({ kind: "message", id: m.id, at: m.at, from: m.from, to: m.to, body: m.body, mine: toPlanner, ...(undelivered ? { undelivered: true } : {}) });
   }
   return entries.map((e, i) => ({ e, i })).sort((a, b) => (a.e.at - b.e.at) || (a.i - b.i)).map(x => x.e);
 }

@@ -81,7 +81,7 @@ export interface RunChildDetail {
 }
 
 /** One message in the orchestrator's thread (`msg.log`). */
-export interface RunMessageView { id: string; from: string; to: string; kind: string; body: string; at: number }
+export interface RunMessageView { id: string; from: string; to: string; kind: string; body: string; at: number; status?: string }
 
 export interface RunDetailState {
   id: string;
@@ -258,9 +258,10 @@ export function mergeSnapshotRuns(
 
 function waitsOnFor(run: RunSummaryRow, attention: AttentionItem[], all: AttentionItem[] | undefined): string {
   if (awaitsVerdict(run.id, all) && !attention.some(a => a.run?.id === run.id && a.kind === "question")) return "review";
-  if (run.waits_on) return run.waits_on;
-  if (attention.some(a => a.run?.id === run.id && a.kind === "question")) return "you";
+  if (attention.some(a => a.run?.id === run.id && (a.kind === "question" || a.kind === "orchestrator_failed"))) return "you";
+  if (run.waits_on && run.waits_on !== "nothing") return run.waits_on;
   if (run.status === "waiting") return "orchestrator";
+  if (run.waits_on) return run.waits_on;
   return "—";
 }
 
@@ -409,6 +410,7 @@ function messageFrom(raw: unknown): RunMessageView | undefined {
     kind: typeof raw.kind === "string" ? raw.kind : "message",
     body: raw.body,
     at,
+    ...(typeof raw.status === "string" ? { status: raw.status } : {}),
   };
 }
 

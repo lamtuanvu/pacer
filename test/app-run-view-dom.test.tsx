@@ -140,25 +140,15 @@ test("a stale answer shows the conflict, and Reload refetches the run", async ()
   } finally { await done(dom); }
 });
 
-test("messages to the planner go to the orchestrator task; the form is absent without msg.send", async () => {
-  const { dom, calls } = await open(plain, ALL_OPS, { "msg.send": () => ({ delivery: "held", hold: { reason: "this task is a workflow planner, which takes no messages; only the person's answers to its own questions reach it" } }) });
+test("the Message the planner form is not offered for a workflow planner; held messages read Not delivered", async () => {
+  const { dom, calls } = await open(plain, ALL_OPS);
   try {
-    expect(domText(dom.container)).toContain("Message the planner");
-    expect(isDisabled(dom.container, "Send to planner")).toBe(true);
-    const box = control(dom.container, "textarea", () => true)!;
-    box.value = "Please skip the docs."; fire(box, "input");
-    await tick();
-    expect(isDisabled(dom.container, "Send to planner")).toBe(false);
-    formOf(box).submit();
-    await until(() => calls.ops.some(c => c.op === "msg.send"), 2000);
-    expect(calls.ops.find(c => c.op === "msg.send")!.params).toEqual({ to: "task:t_orch", body: "Please skip the docs." });
-    await until(() => domText(dom.container).includes("Sent. Held:"), 2000);
+    // A workflow planner can never receive free-form messages (R3).
+    expect(domText(dom.container)).not.toContain("Message the planner");
+    expect(domText(dom.container)).toContain("Not delivered");
+    expect(domText(dom.container)).toContain("Keep it small.");
+    expect(calls.ops.some(c => c.op === "msg.send")).toBe(false);
   } finally { await done(dom); }
-  const second = await open(plain, ALL_OPS.filter(o => o !== "msg.send"));
-  try {
-    expect(domText(second.dom.container)).not.toContain("Message the planner");
-    expect(second.calls.ops.some(c => c.op === "msg.send")).toBe(false);
-  } finally { await done(second.dom); }
 });
 
 test("without question.answer the form offers no submit (gated on the op catalog)", async () => {
@@ -357,13 +347,12 @@ test("load race: a slow response for an older load never overwrites a newer one"
       if (n === 2) await slowGate;
       return { ...plain.get, run: { ...plain.get.run, title } };
     },
-    "msg.send": () => ({}),
   });
   try {
-    // 1) a message send starts load #2 (held); 2) an invalidation starts load #3 (fast, newest)
-    const box = control(dom.container, "textarea", () => true)!;
-    box.value = "hi"; fire(box, "input"); await tick();
-    formOf(box).submit();
+    // 1) an answered question starts load #2 (held); 2) an invalidation starts load #3 (fast, newest)
+    fire(radio(dom.container, "approve"), "change");
+    await tick();
+    submitForm(dom.container);
     await until(() => n >= 2, 2000);
     await render(1);
     await until(() => domText(dom.container).includes("Fresh new title"), 3000);
@@ -518,34 +507,12 @@ async function withWarnings(body: (warned: () => string) => Promise<void>) {
   try { await body(() => seen.map(a => a.map(v => v instanceof Error ? v.message : String(v)).join(" ")).join("\n")); }
   finally { console.warn = original; }
 }
-async function sendMessage(root: unknown, body: string) {
-  const box = control(root, "textarea", () => true)!;
-  box.value = body; fire(box, "input"); await tick();
-  formOf(box).submit();
-  return box;
-}
-
-test("a failed send shows plain words, logs the raw error and keeps focus in the message box", async () => {
-  await withWarnings(async warned => {
-    const { dom } = await open(plain, ALL_OPS, { "msg.send": () => { throw new ApiError("internal", "boom SQLITE_BUSY"); } });
-    try {
-      const box = await sendMessage(dom.container, "hi");
-      await until(() => domText(dom.container).includes("Couldn't send your message"), 2000);
-      expect(domText(dom.container)).not.toContain("SQLITE_BUSY");
-      expect(warned()).toContain("boom SQLITE_BUSY");
-      expect(focused(dom)).toBe(box);
-    } finally { await done(dom); }
-  });
-});
-
-test("a sent message is announced once and focus stays in the message box", async () => {
-  const { dom } = await open(plain, ALL_OPS, { "msg.send": () => ({ delivery: "held", hold: { reason: "this task is a workflow planner, which takes no messages; only the person's answers to its own questions reach it" } }) });
+test("a pending message to the planner is marked Not delivered and the composer stays absent", async () => {
+  const { dom } = await open(plain, ALL_OPS);
   try {
-    const box = await sendMessage(dom.container, "hi");
-    await until(() => domText(dom.container).includes("Sent. Held:"), 2000);
-    await act(async () => { await tick(); });
-    expect(occurrences(domText(dom.container), "Sent. Held:")).toBe(1);
-    expect(focused(dom)).toBe(box);
+    expect(domText(dom.container)).toContain("Not delivered");
+    expect(domText(dom.container)).toContain("Keep it small.");
+    expect(control(dom.container, "textarea", () => true)).toBeUndefined();
   } finally { await done(dom); }
 });
 
@@ -585,32 +552,34 @@ test("the title is never the raw run id: snapshot title when known, plain words 
   }
 });
 
-test("a slow answer to a send on one run cannot supersede the load of the next run", async () => {
+test("a slow answer on one run cannot supersede the load of the next run", async () => {
   const dom = installDom();
   try {
     const calls: Calls = { ops: [] };
-    let releaseSend: () => void = () => {};
+    let releaseAnswer: () => void = () => {};
     let releaseSecond: () => void = () => {};
-    const sendGate = new Promise<void>(r => { releaseSend = r; });
+    const answerGate = new Promise<void>(r => { releaseAnswer = r; });
     const secondGate = new Promise<void>(r => { releaseSecond = r; });
     const api = apiFor(plain, calls, {
       "run.get": async p => {
         if ((p as { id: string }).id !== "run_2") return plain.get;
         await secondGate;
-        return { ...plain.get, run: { ...plain.get.run, id: "run_2", title: "Second run" } };
+        return { ...plain.get, run: { ...plain.get.run, id: "run_2", title: "Second run" }, questions: [] };
       },
-      "msg.send": async () => { await sendGate; return {}; },
+      "question.answer": async () => { await answerGate; return {}; },
     });
     const state = stateFor(plain, ALL_OPS);
     const render = (id: string) => mount(dom, <TaskContext.Provider value={{ state, api }}><RunsPage query={query} runId={id} /></TaskContext.Provider>);
     await render("run_1");
     await until(() => domText(dom.container).includes("Ship the board"), 3000);
     await act(async () => { await new Promise(r => setTimeout(r, 130)); });
-    await sendMessage(dom.container, "hi");
-    await until(() => calls.ops.some(c => c.op === "msg.send"), 2000);
+    fire(radio(dom.container, "approve"), "change");
+    await tick();
+    submitForm(dom.container);
+    await until(() => calls.ops.some(c => c.op === "question.answer"), 2000);
     await render("run_2");
     await until(() => calls.ops.some(c => c.op === "run.get" && (c.params as { id: string }).id === "run_2"), 2000);
-    releaseSend();
+    releaseAnswer();
     await new Promise(r => setTimeout(r, 80));
     releaseSecond();
     await until(() => domText(dom.container).includes("Second run"), 2000);

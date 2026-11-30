@@ -370,6 +370,8 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
 
         let open_person = person_blocks.contains_key(id);
         let orch = orch_state.as_deref().unwrap_or("");
+        let failed_for_you = !matches!(status.as_str(), "done" | "failed" | "stopped")
+            && latest.values().any(|(_, _, st)| st == "failed");
         let waits_on = if open_person {
             "you"
         } else if orch_asks.contains(id)
@@ -379,6 +381,9 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
             || waiting_no_task
         {
             "planner"
+        } else if failed_for_you {
+            // A failed step the planner left for the person (retry/skip) waits on you (R4).
+            "you"
         } else if executor_work {
             "executors"
         } else {

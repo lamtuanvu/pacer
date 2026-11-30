@@ -16,7 +16,12 @@ import { useTaskContext } from "../task-shared";
 import { AnswerPanel } from "./AnswerPanel";
 import { GateSteps } from "../review/RunGatePanel";
 import { attentionStatus, runBlocked } from "../../../../src/view-model/words";
+import type { ClientSnapshot } from "../../../../src/view-model/snapshot";
 import { PageHead } from "../../shell/slots";
+
+/** True once this attention row has left the snapshot (effect landed). */
+export const attentionGone = (item: AttentionItem) => (s: { snapshot: ClientSnapshot | null }) =>
+  !s.snapshot?.attention?.some(a => a.id === item.id && a.since === item.since);
 
 export const answerHref = (id: string) => `#/needs-you?answer=${encodeURIComponent(id)}`;
 export function attentionDestination(item: AttentionItem): string {
@@ -83,6 +88,7 @@ function RunRow({ item, query, now }: { item: AttentionItem; query: RouteQuery; 
   const status = item.kind === "question" ? attentionStatus(item) : runBlocked;
   const href = withQuery(attentionDestination(item), query);
   const actions = item.actions.filter(action => action.op !== "ui.open");
+  const gone = attentionGone(item);
   return <div className="ny-item" data-attention-id={item.id}>
     <span aria-hidden="true" className={`ny-glyph ny-glyph--${status.tone === "neutral" ? "info" : status.tone}`}>{status.glyph}</span>
     <div className="ny-gate">
@@ -92,7 +98,7 @@ function RunRow({ item, query, now }: { item: AttentionItem; query: RouteQuery; 
     </div>
     <span className="ny-actions">
       <ButtonLink typography="board" size="sm" href={href}>{item.question ? "Answer in run" : "Open run"}</ButtonLink>
-      {actions.map(action => <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} action={action} />)}
+      {actions.map(action => <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} action={action} confirmDone={gone} />)}
     </span>
   </div>;
 }
@@ -102,6 +108,8 @@ function GateRow({ item, query, now }: { item: AttentionItem; query: RouteQuery;
   const runner = useActions(), review = item.gate!.kind === "step_review" || item.gate!.kind === "step_conflict";
   const status = attentionStatus(item);
   const task = item.taskId ? `#/tasks/${encodeURIComponent(item.taskId)}` : item.run ? `#/runs/${encodeURIComponent(item.run.id)}` : "#/runs";
+  const actions = item.actions.filter(action => action.op !== "ui.open");
+  const gone = attentionGone(item);
   return <div className="ny-item" data-attention-id={item.id}>
     <span aria-hidden="true" className={`ny-glyph ny-glyph--${status.tone === "neutral" ? "info" : status.tone}`}>{status.glyph}</span>
     <div className="ny-gate">
@@ -112,7 +120,7 @@ function GateRow({ item, query, now }: { item: AttentionItem; query: RouteQuery;
     </div>
     <span className="ny-actions">
       {review && <ButtonLink typography="board" size="sm" href={withQuery(`${task}/review`, query)}>Review</ButtonLink>}
-      {item.actions.map(action => <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} action={action} />)}
+      {actions.map(action => <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} action={action} confirmDone={gone} />)}
     </span>
   </div>;
 }

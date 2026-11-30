@@ -406,7 +406,13 @@ export class Dashboard {
       const problem = outcomeProblem(action.op, result);
       if (problem) this.report(problem, "bad");
       else {
-        this.report(action.op === "config.set" && typeof result?.warning === "string" ? result.warning : successCopy(action, result), action.op === "config.set" && typeof result?.warning === "string" ? "warn" : "good");
+        const delivery = action.op === "msg.send" && result && typeof result === "object" && typeof (result as { delivery?: unknown }).delivery === "string"
+          ? (result as { delivery: string }).delivery : undefined;
+        // A held message is not success: warn tone (no ✓) so the reason stays readable (R3).
+        const held = action.op === "msg.send" && (delivery === "held" || delivery === "closed" || delivery === "cap" || delivery === "no_session" || delivery === "live_unavailable");
+        const copy = action.op === "config.set" && typeof result?.warning === "string" ? result.warning : successCopy(action, result);
+        const tone = action.op === "config.set" && typeof result?.warning === "string" ? "warn" : held ? "warn" : "good";
+        this.report(copy, tone);
         if (action.op === "task.review") this.afterReview(String(action.params.id));
       }
     } catch (error) {
@@ -601,7 +607,9 @@ function successCopy(action: Action, result: Record<string, unknown> | null): st
     case "msg.send": {
       const delivery = typeof r.delivery === "string" ? r.delivery : undefined;
       const hold = r.hold && typeof r.hold === "object" ? (r.hold as { reason?: unknown }) : undefined;
-      return `${action.label}: ${messageDeliveryWords(delivery, hold)}`;
+      const words = messageDeliveryWords(delivery, hold);
+      // Lead with the delivery words when held so a narrow status line keeps the reason (R3).
+      return delivery === "held" ? words : `${action.label}: ${words}`;
     }
     default: return `${action.label}: done`;
   }

@@ -33,23 +33,24 @@ test("ui.open navigates without calling the service", async () => {
   expect(uiHref({ view: "settings" })).toBe("#/settings");
 });
 
-test("success waits for the resulting event", async () => {
+test("success shows done at once while still waiting for the resulting event", async () => {
   let release!: (v: boolean) => void;
   const { d, calls } = deps({ waitFor: () => new Promise<boolean>(r => { release = r; }) });
   const runner = createActionRunner(d);
   const done = runner.run("k", retry, () => true);
   await Promise.resolve(); await Promise.resolve();
   expect(calls).toEqual([["task.retry", { id: "t1", executor: "codex" }]]);
-  expect(runner.state("k")).toEqual({ status: "pending" });
+  // Pending/done at once: the call succeeded, so the button is already done while confirmDone waits (R2).
+  expect(runner.state("k")).toEqual({ status: "done" });
   release(true);
   expect(await done).toEqual({ status: "done" });
   expect(runner.state("k")).toEqual({ status: "done" });
 });
 
-test("no event within the timeout leaves confirmation pending without a global refetch", async () => {
+test("no event within the timeout still leaves the action done without a global refetch for non-workflow ops", async () => {
   const { d, refetches } = deps({ waitFor: async () => false });
   const runner = createActionRunner(d);
-  expect(await runner.run("k", retry, () => false)).toEqual({ status: "idle" });
+  expect(await runner.run("k", retry, () => false)).toEqual({ status: "done" });
   expect(refetches()).toBe(0);
 });
 
@@ -57,6 +58,14 @@ test("a conflict means another client acted first and is not a failure", async (
   const { d } = deps({ call: async () => { throw new ApiError("conflict", "task changed", undefined, 409); } });
   const runner = createActionRunner(d);
   expect(await runner.run("k", retry)).toEqual({ status: "handled", message: "Already handled elsewhere" });
+});
+
+test("a step.retry conflict refetches so the next press sees a fresh expect_rev", async () => {
+  const { d, refetches } = deps({ call: async () => { throw new ApiError("conflict", "run changed", undefined, 409); } });
+  const runner = createActionRunner(d);
+  const action = { label: "Retry step", op: "step.retry", params: { id: "run_1", step: "code", expect_rev: 1 } };
+  expect(await runner.run("k", action)).toEqual({ status: "handled", message: "Already handled elsewhere" });
+  expect(refetches()).toBe(1);
 });
 
 test("other errors keep the service's message and hint", async () => {
@@ -70,8 +79,11 @@ test("an op that returns a job binds the control to it", async () => {
 });
 
 test("pending is per button", async () => {
-  let release!: (v: boolean) => void;
-  const { d } = deps({ waitFor: () => new Promise<boolean>(r => { release = r; }) });
+  let releaseCall!: () => void;
+  const { d } = deps({
+    call: async <T>() => new Promise<T>(r => { releaseCall = () => r({} as T); }),
+    waitFor: async () => true,
+  });
   const runner = createActionRunner(d);
   const seen: string[] = [];
   runner.subscribe(() => seen.push(`${runner.state("a").status}/${runner.state("b").status}`));
@@ -79,7 +91,7 @@ test("pending is per button", async () => {
   await Promise.resolve();
   expect(runner.state("a").status).toBe("pending");
   expect(runner.state("b").status).toBe("idle");
-  release(true);
+  releaseCall();
   await a;
   expect(seen.at(-1)).toBe("done/idle");
 });

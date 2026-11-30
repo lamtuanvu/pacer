@@ -1,15 +1,16 @@
 /**
  * The Live board's message bar sends through the same lanes agents use: `msg.send` to `task:<id>`.
- * party = the run's orchestrator and its running agents, whisper = one agent, planner = the orchestrator only.
+ * party = running agents (the planner never takes free-form messages), whisper = one agent.
+ * The planner lane is offered only when a non-workflow recipient exists; workflow planners refuse it (R3).
  */
-import { messageDeliveryWords } from "../../../../src/view-model/words";
+import { messageDeliveryWords, plannerAcceptsFreeformMessages } from "../../../../src/view-model/words";
 import { sendRefusal } from "../../model/thread";
 
 export type MessageChannel = "party" | "whisper" | "planner";
 
 export const CHANNEL_LABELS: Record<MessageChannel, string> = { party: "Everyone", whisper: "One agent", planner: "Planner" };
 export const CHANNEL_HINTS: Record<MessageChannel, string> = {
-  party: "The planner and every agent working now.",
+  party: "Every agent working now.",
   whisper: "Only the agent you pick.",
   planner: "Only the planner, which decides for the run.",
 };
@@ -19,22 +20,28 @@ export interface MessageContext {
   /** Agents with a place on the board (running steps with a task). */
   agentTaskIds: string[];
   whisperTaskId?: string;
+  /** When false (workflow planners), free-form messages to the orchestrator are never delivered. */
+  plannerAcceptsMessages?: boolean;
 }
 
 export type TargetResult = { ok: true; to: string[] } | { ok: false; reason: string };
 
 const participant = (taskId: string) => `task:${taskId}`;
+const plannerOk = (ctx: MessageContext) => ctx.plannerAcceptsMessages ?? plannerAcceptsFreeformMessages;
 
 export function messageTargets(channel: MessageChannel, ctx: MessageContext): TargetResult {
   if (channel === "planner") {
-    return ctx.orchestratorTaskId ? { ok: true, to: [participant(ctx.orchestratorTaskId)] } : { ok: false, reason: "This run has no planner to message." };
+    if (!ctx.orchestratorTaskId) return { ok: false, reason: "This run has no planner to message." };
+    if (!plannerOk(ctx)) return { ok: false, reason: "The planner takes no free-form messages; answer its questions instead." };
+    return { ok: true, to: [participant(ctx.orchestratorTaskId)] };
   }
   if (channel === "whisper") {
     if (!ctx.whisperTaskId) return { ok: false, reason: "Pick the agent to whisper to." };
     if (!ctx.agentTaskIds.includes(ctx.whisperTaskId)) return { ok: false, reason: "That agent is no longer working." };
     return { ok: true, to: [participant(ctx.whisperTaskId)] };
   }
-  const ids = [...new Set([...(ctx.orchestratorTaskId ? [ctx.orchestratorTaskId] : []), ...ctx.agentTaskIds])];
+  const withPlanner = plannerOk(ctx) && ctx.orchestratorTaskId ? [ctx.orchestratorTaskId] : [];
+  const ids = [...new Set([...withPlanner, ...ctx.agentTaskIds])];
   return ids.length ? { ok: true, to: ids.map(participant) } : { ok: false, reason: "Nobody is working on this run right now." };
 }
 

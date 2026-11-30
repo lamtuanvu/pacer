@@ -35,6 +35,19 @@ export function verdictAnnouncement(action: { label?: string; op: string; params
   const verdict = action.op === "task.review" ? String(action.params.verdict) : "";
   return Object.hasOwn(VERDICT_SAID, verdict) ? VERDICT_SAID[verdict]! : null;
 }
+/** What to announce for Needs-you / run-view actions after they take effect (R2). */
+export function actionAnnouncement(action: { label?: string; op: string; params: Record<string, unknown> }): string | null {
+  const verdict = verdictAnnouncement(action);
+  if (verdict) return verdict;
+  if (action.op === "question.answer") {
+    const answer = String(action.params.answer ?? "").trim();
+    return answer ? `Answered ${answer}.` : "Answer submitted.";
+  }
+  if (action.op === "step.retry" || action.op === "step.skip" || action.op === "run.retry_orchestrator") {
+    return `${action.label ?? "Done"}.`;
+  }
+  return null;
+}
 /** The tasks of a run's steps whose merge conflicted. */
 export const conflictedTasks = (attention: Items): Set<string> =>
   new Set((attention ?? []).flatMap(item => item.gate?.kind === "step_conflict" && item.taskId ? [item.taskId] : []));

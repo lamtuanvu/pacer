@@ -27,10 +27,12 @@ export function runAttentionQueue(s: { attention?: AttentionItem[] }): Attention
 }
 
 function waitsOnFor(run: RunSummary, attention: AttentionItem[]): string {
-  const hit = attention.find(a => a.run?.id === run.id && a.kind === "question");
-  if (hit) return "you";
+  if (attention.some(a => a.run?.id === run.id && (a.kind === "question" || a.kind === "orchestrator_failed"))) return "you";
   if (awaitsVerdict(run.id, attention)) return "review";
+  const snap = run as RunSummary & { waits_on?: string };
+  if (snap.waits_on && snap.waits_on !== "nothing") return snap.waits_on;
   if (run.status === "waiting") return "orchestrator";
+  if (snap.waits_on) return snap.waits_on;
   return "—";
 }
 

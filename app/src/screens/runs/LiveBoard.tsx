@@ -107,10 +107,11 @@ export function LiveBoard({ runId, query, outputPollMs }: { runId: string; query
   const orch = isObj(run?.orchestrator) ? run!.orchestrator as { state?: string; planner?: string; reason?: string; next_wake_at?: number } : undefined;
   const plannerName = orch?.planner ? `planner:${orch.planner}` : "planner";
   // A chosen lane stays on screen even when nobody is left, so the page can say why it cannot send.
-  const canMessage = ops.has("msg.send") && (!!orchTaskId || agents.length > 0 || channel !== null);
+  const canMessage = ops.has("msg.send") && (agents.length > 0 || channel === "whisper" || channel === "party");
   const canAnswer = ops.has("question.answer");
   const canOpen = ops.has("task.log");
-  const disabledLane: Record<MessageChannel, boolean> = { party: !orchTaskId && agents.length === 0, whisper: agents.length === 0, planner: !orchTaskId };
+  // Workflow planners never take free-form messages (R3).
+  const disabledLane: Record<MessageChannel, boolean> = { party: agents.length === 0, whisper: agents.length === 0, planner: true };
   const defaultLane = (["planner", "party", "whisper"] as const).find(c => !disabledLane[c]) ?? null;
   const lane: MessageChannel = channel ?? defaultLane ?? "planner";
   // The default is pinned once shown, so a later refresh cannot move a half-written message to another lane.
@@ -179,8 +180,12 @@ export function LiveBoard({ runId, query, outputPollMs }: { runId: string; query
   const { letter, runName, title } = runIdentity(runId, run, store.list, state.snapshot?.runs);
   const pausedReason = typeof run?.pausedReason === "string" ? run.pausedReason : typeof snapRun?.paused_reason === "string" ? snapRun.paused_reason : undefined;
   const status = runStatus(pausedReason ? "paused" : String(run?.status ?? "running"));
+  const failedNeedsYou = (state.snapshot?.attention ?? []).some((a: { run?: { id: string }; kind?: string }) => a.run?.id === runId && a.kind === "orchestrator_failed");
   const waits = !questions.length && awaitsVerdict(runId, state.snapshot?.attention) ? "review"
-    : snapRun?.waits_on ?? (questions.length ? "you" : status.label === "Waiting" ? "orchestrator" : "-");
+    : questions.length || failedNeedsYou ? "you"
+    : snapRun?.waits_on && snapRun.waits_on !== "nothing" ? snapRun.waits_on
+    : status.label === "Waiting" ? "orchestrator"
+    : snapRun?.waits_on ?? "-";
   const createdAt = typeof run?.createdAt === "number" ? run.createdAt : 0;
   const orchLine = sentenceCase(orchestratorBlock(orch, now));
   const unavailable = !ops.has("run.get");

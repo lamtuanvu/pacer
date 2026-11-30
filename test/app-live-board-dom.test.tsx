@@ -339,7 +339,7 @@ test("an output read that fails says so and Try again reads again", async () => 
   } finally { await done(dom); }
 });
 
-test("message bar: planner goes to the orchestrator, one agent to that agent, everyone to the planner and each working agent", async () => {
+test("message bar: default lane is everyone (agents); whisper is one agent; the planner lane is not offered", async () => {
   const { dom, calls } = await open(liveFixture, LIVE_OPS, { "msg.send": () => ({ delivery: "turn_started" }) });
   try {
     const sendBtn = () => all(dom.container as Node).find(n => n.tagName === "button" && /^Send to/.test(text(n).trim()))!;
@@ -350,12 +350,13 @@ test("message bar: planner goes to the orchestrator, one agent to that agent, ev
       await act(async () => { fire(messageForm(dom.container), "submit"); });
       await until(() => domText(dom.container).includes("Sent") || domText(dom.container).includes("Delivered to"), 2000);
     };
-    // nothing to send yet
+    // Workflow planners never take free-form messages; default lane is party (R3).
     expect(attr(sendBtn(), "disabled")).not.toBeNull();
-    expect(text(sendBtn())).toBe("Send to planner");
-    await submit("Keep it small.");
-    expect(calls.ops.filter(c => c.op === "msg.send").map(c => c.params)).toEqual([{ to: "task:t_orch", body: "Keep it small.", request_id: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
-    expect(domText(dom.container)).toContain("Sent. The task is picking it up.");
+    expect(text(sendBtn())).toBe("Send to everyone");
+    expect(domText(dom.container)).not.toContain("Send to planner");
+    await submit("Wrap up by five.");
+    expect(calls.ops.filter(c => c.op === "msg.send").map(c => (c.params as { to: string }).to)).toEqual(["task:t_a", "task:t_c"]);
+    expect(domText(dom.container)).toContain("Delivered to 2 of 2 recipients.");
     expect(area.value ?? "").toBe("");
     // whisper: only the chosen agent
     calls.ops.length = 0;
@@ -365,13 +366,6 @@ test("message bar: planner goes to the orchestrator, one agent to that agent, ev
     await submit("Check the auth path.");
     expect(calls.ops.filter(c => c.op === "msg.send").map(c => c.params)).toEqual([{ to: "task:t_c", body: "Check the auth path.", request_id: expect.any(String) }]);
     expect(domText(dom.container)).toContain("Sent. The task is picking it up.");
-    // party: planner plus both agents at work (not the finished one)
-    calls.ops.length = 0;
-    await act(async () => { fire(radio(dom.container, "party"), "change"); });
-    expect(text(sendBtn())).toBe("Send to everyone");
-    await submit("Wrap up by five.");
-    expect(calls.ops.filter(c => c.op === "msg.send").map(c => (c.params as { to: string }).to)).toEqual(["task:t_orch", "task:t_a", "task:t_c"]);
-    expect(domText(dom.container)).toContain("Delivered to 3 of 3 recipients.");
   } finally { await done(dom); }
 });
 
@@ -386,19 +380,21 @@ test("a message that cannot reach one recipient says which, in the shared words,
     area.value = "Hello all";
     await act(async () => { fire(area, "input"); });
     await act(async () => { fire(messageForm(dom.container), "submit"); });
-    await until(() => domText(dom.container).includes("Delivered to 2 of 3"), 2000);
-    expect(domText(dom.container)).toContain("Delivered to 2 of 3 recipients. 1 not sent: This task is closed for messages.");
+    // Party addresses working agents only (not the workflow planner) (R3).
+    await until(() => domText(dom.container).includes("Delivered to 1 of 2"), 2000);
+    expect(domText(dom.container)).toContain("Delivered to 1 of 2 recipients. 1 not sent: This task is closed for messages.");
     expect(domText(dom.container)).not.toContain("outside your tree");
-    expect(calls.ops.filter(c => c.op === "msg.send")).toHaveLength(3);
+    expect(calls.ops.filter(c => c.op === "msg.send")).toHaveLength(2);
     const alert = all(dom.container as Node).find(n => attr(n, "role") === "alert" && text(n).includes("1 not sent"));
     expect(alert).toBeDefined();
   } finally { await done(dom); }
 });
 
-async function sendOne(delivery: Record<string, unknown> | (() => never), channel: "planner" | "party" = "planner") {
+async function sendOne(delivery: Record<string, unknown> | (() => never), channel: "whisper" | "party" = "whisper") {
   const { dom, calls } = await open(liveFixture, LIVE_OPS, { "msg.send": (p: unknown) => typeof delivery === "function" ? delivery() : (delivery.byTo as Record<string, unknown> | undefined)?.[(p as { to: string }).to] ?? delivery });
   const area = must(all(dom.container as Node).find(n => n.tagName === "textarea"), "textarea");
   await act(async () => { fire(radio(dom.container, channel), "change"); });
+  if (channel === "whisper") await act(async () => { fire(radio(dom.container, "t_a"), "change"); });
   area.value = "Please pause.";
   await act(async () => { fire(area, "input"); });
   await act(async () => { fire(messageForm(dom.container), "submit"); });
@@ -441,7 +437,7 @@ test("everyone: a mixed result says how many were delivered, held and refused", 
   const { dom } = await sendOne({ delivery: "queued", byTo: { "task:t_a": { delivery: "held" }, "task:t_c": { delivery: "closed" } } }, "party");
   try {
     const t = alertText(dom.container);
-    expect(t).toContain("Delivered to 1 of 3 recipients.");
+    expect(t).toContain("Delivered to 0 of 2 recipients.");
     expect(t).toContain("2 saved but not delivered:");
     expect(t).toContain("A messaging rule holds it until you confirm.");
     expect(t).toContain("this task is closed for messages");
@@ -546,6 +542,8 @@ test("after a message is sent focus goes back to the message box, not to nowhere
   const { dom } = await open(liveFixture, LIVE_OPS, { "msg.send": () => ({ delivery: "queued" }) });
   try {
     const area = must(all(dom.container as Node).find(n => n.tagName === "textarea"), "textarea");
+    await act(async () => { fire(radio(dom.container, "whisper"), "change"); });
+    await act(async () => { fire(radio(dom.container, "t_a"), "change"); });
     area.value = "Thanks.";
     await act(async () => { fire(area, "input"); });
     await act(async () => { fire(messageForm(dom.container), "submit"); });
@@ -748,17 +746,19 @@ test("the message form starts on an enabled lane: everyone when the run has no p
   } finally { await done(dom); }
 });
 
-test("a chosen lane that stops working is kept, disabled, and says why", async () => {
+test("a chosen whisper lane that stops working is kept, disabled, and says why", async () => {
   let get = liveFixture.get;
   const { dom, calls, refresh } = await live({}, () => get);
   try {
-    await act(async () => { fire(radio(dom.container, "planner"), "change"); });
-    await typeMessage(dom.container, "to the planner");
-    get = { ...liveFixture.get, run: run({ orchestratorTaskId: undefined }) };
+    await act(async () => { fire(radio(dom.container, "whisper"), "change"); });
+    await act(async () => { fire(radio(dom.container, "t_a"), "change"); });
+    await typeMessage(dom.container, "to one agent");
+    // Drop every agent so whisper has nobody left.
+    get = { ...liveFixture.get, steps: liveFixture.get.steps.map(s => s.taskId ? { ...s, status: "done", taskId: undefined } : s) };
     await refresh();
-    expect(text(sendButton(dom.container))).toBe("Send to planner");
+    expect(text(sendButton(dom.container))).toBe("Send to agent");
     expect(attr(sendButton(dom.container), "disabled")).not.toBeNull();
-    expect(domText(dom.container)).toContain("This run has no planner to message.");
+    expect(domText(dom.container)).toMatch(/Pick the agent|no longer working|Nobody is working/);
     expect(sends(calls)).toEqual([]);
   } finally { await done(dom); }
 });
@@ -767,6 +767,8 @@ test("an in-flight send: no second send, button disabled, later typing kept, boa
   let release: (v: unknown) => void = () => {};
   const { dom, calls } = await live({ "msg.send": () => new Promise(r => { release = r; }) });
   try {
+    await act(async () => { fire(radio(dom.container, "whisper"), "change"); });
+    await act(async () => { fire(radio(dom.container, "t_a"), "change"); });
     await typeMessage(dom.container, "first part");
     const gets = calls.ops.filter(c => c.op === "run.get").length;
     const form = messageForm(dom.container);
@@ -794,16 +796,17 @@ test("a partial refusal keeps the text, and sending it again reuses each recipie
     refuse = false;
     await submitMessage(dom.container);
     await settle();
-    const all6 = sends(calls);
-    expect(all6).toHaveLength(6);
-    expect(all6.slice(3).map(s => s.request_id)).toEqual(all6.slice(0, 3).map(s => s.request_id));
-    expect(new Set(all6.slice(0, 3).map(s => s.request_id)).size).toBe(3);
+    // Two agents only (planner excluded); first attempt 2 sends, retry reuses those 2 ids.
+    const all = sends(calls);
+    expect(all).toHaveLength(4);
+    expect(all.slice(2, 4).map(s => s.request_id)).toEqual(all.slice(0, 2).map(s => s.request_id));
+    expect(new Set(all.slice(0, 2).map(s => s.request_id)).size).toBe(2);
     expect(area.value).toBe("");
-    // the same words sent as a new message get new ids
     await typeMessage(dom.container, "all of you");
     await submitMessage(dom.container);
     await settle();
-    expect(sends(calls)[6]!.request_id).not.toBe(all6[0]!.request_id);
+    expect(sends(calls)).toHaveLength(6);
+    expect(sends(calls)[4]!.request_id).not.toBe(all[0]!.request_id);
   } finally { await done(dom); }
 });
 
@@ -1054,14 +1057,15 @@ test("a sent prefix is removed only when what follows is separate words", async 
   } finally { await done(dom); }
 });
 
-test("the default lane is pinned once shown: a planner that disappears does not move the message elsewhere", async () => {
+test("the default lane is pinned once shown: agents leaving disables it without moving the draft elsewhere", async () => {
   let get = liveFixture.get;
   const { dom, calls, refresh } = await live({}, () => get);
   try {
-    await typeMessage(dom.container, "for the planner");
-    get = { ...liveFixture.get, run: run({ orchestratorTaskId: undefined }) };
+    expect(text(sendButton(dom.container))).toBe("Send to everyone");
+    await typeMessage(dom.container, "for everyone");
+    get = { ...liveFixture.get, steps: liveFixture.get.steps.map(s => s.taskId ? { ...s, status: "done", taskId: undefined } : s) };
     await refresh();
-    expect(text(sendButton(dom.container))).toBe("Send to planner");
+    expect(text(sendButton(dom.container))).toBe("Send to everyone");
     expect(attr(sendButton(dom.container), "disabled")).not.toBeNull();
     expect(sends(calls)).toEqual([]);
   } finally { await done(dom); }

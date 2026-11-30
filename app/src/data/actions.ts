@@ -74,7 +74,11 @@ export function createActionRunner(deps: ActionDeps) {
       catch (error) {
         if (key.startsWith('service:')) errors.set(key, error);
         // The service's conflict says the state moved on (another client acted first); it names no client.
-        if (error instanceof ApiError && error.code === "conflict" && action.op !== "mode.hold" && action.op !== "mode.release" && action.op !== "task.takeover" && action.op !== "agent.connect" && action.op !== "runner.settings.save" && !action.op.startsWith("desktop.update.") && !action.op.startsWith("project.strategy.")) return set(key, { status: "handled", message: "Already handled elsewhere" });
+        if (error instanceof ApiError && error.code === "conflict" && action.op !== "mode.hold" && action.op !== "mode.release" && action.op !== "task.takeover" && action.op !== "agent.connect" && action.op !== "runner.settings.save" && !action.op.startsWith("desktop.update.") && !action.op.startsWith("project.strategy.")) {
+          // A stale expect_rev on Retry step looked like "already handled"; refresh so the next press works (R2).
+          if (action.op.startsWith("step.") || action.op.startsWith("run.") || action.op.startsWith("question.")) void deps.refetch();
+          return set(key, { status: "handled", message: "Already handled elsewhere" });
+        }
         const e = error instanceof ApiError ? error : null;
         return set(key, { status: "error", message: e?.message ?? (error instanceof Error ? error.message : String(error)), ...(e?.hint ? { hint: e.hint } : {}) });
       }
@@ -92,15 +96,19 @@ export function createActionRunner(deps: ActionDeps) {
       }
       const job = (result as { job?: { id?: unknown } } | null)?.job;
       if (job && typeof job.id === "string") return set(key, { status: "job", jobId: job.id });
+      const workflowOp = action.op.startsWith("step.") || action.op.startsWith("run.") || action.op.startsWith("question.");
+      // Show done as soon as the call succeeds; still wait for the snapshot so callers know the effect landed (R2).
       if (!confirmDone) {
-        if (action.op.startsWith("step.") || action.op.startsWith("run.") || action.op.startsWith("question.")) void deps.refetch();
+        if (workflowOp) void deps.refetch();
         return set(key, { status: "done" });
       }
+      set(key, { status: "done" });
       if (await deps.waitFor(confirmDone, CONFIRM_TIMEOUT_MS)) {
-        if (action.op.startsWith("step.") || action.op.startsWith("run.") || action.op.startsWith("question.")) void deps.refetch();
-        return set(key, { status: "done" });
+        if (workflowOp) void deps.refetch();
+        return states.get(key) ?? { status: "done" };
       }
-      return set(key, { status: "idle" });
+      if (workflowOp) void deps.refetch();
+      return states.get(key) ?? { status: "done" };
     },
   };
 }

@@ -66,6 +66,9 @@ test("letters A–Z then AA; unicode; paused; each waits_on; hidden steps exclud
   const task = createTask(ctx, { brief: { goal: "work", repo: "/tmp" }, kind: "code", requestedExecutor: null, timeoutS: 60 });
   insertStep(ctx, { runId: runs[5]!.id, stepId: "code", attempt: 1, status: "running", taskId: task.id });
 
+  // A failed step the planner left for the person waits on you, not "nothing" (R4).
+  insertStep(ctx, { runId: runs[8]!.id, stepId: "code", attempt: 1, status: "failed" });
+
   const root = createTask(ctx, { brief: { goal: "root", repo: "/tmp" }, kind: "workflow-root", requestedExecutor: null, timeoutS: 60 });
   updateTask(ctx, root.id, t => { t.kind = "workflow-root"; });
   insertStep(ctx, { runId: runs[5]!.id, stepId: "wfroot", attempt: 1, status: "running", taskId: root.id });
@@ -88,6 +91,7 @@ test("letters A–Z then AA; unicode; paused; each waits_on; hidden steps exclud
   expect(byId.get(runs[5]!.id)!.steps).toEqual({ running: 1, waiting: 0, done: 0, failed: 0 });
   expect(byId.get(runs[6]!.id)!.paused_reason).toBe("pacing: strict");
   expect(byId.get(runs[7]!.id)!.waits_on).toBe("nothing");
+  expect(byId.get(runs[8]!.id)!.waits_on).toBe("you");
 
   const letters = composed.map(r => r.letter).sort((a, b) => a.length - b.length || a.localeCompare(b));
   expect(letters).toEqual([...Array.from({ length: 26 }, (_, i) => letterAt(i)), "AA"]);

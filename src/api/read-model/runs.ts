@@ -89,6 +89,10 @@ export function waitsOn(
   if (openOrch || orch === "turn" || orch === "retrying" || orch === "blocked" || waitingNoTask) {
     return "planner";
   }
+  // A failed step the planner left for the person (retry/skip) waits on you, not "nothing" (R4).
+  if (!["done", "failed", "stopped"].includes(run.status) && latest.some(s => s.status === "failed")) {
+    return "you";
+  }
   if (latest.some(s => (s.status === "running" || s.status === "waiting") && s.taskId && isCountedStep(s, kinds))) {
     return "executors";
   }

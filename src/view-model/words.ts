@@ -252,7 +252,10 @@ const messageKinds: Record<string, string> = { question: "Question", answer: "An
 export const messageKindWords = (kind: string): string | null => Object.hasOwn(messageKinds, kind) ? messageKinds[kind]! : null;
 const messageDeliveries: Record<string, string> = { turn_started: "Sent. The task is picking it up.", queued: "Sent. The task reads it when its current step ends.", live: "Sent to the live session.", pull: "Sent. The task reads it with its next step.", held: "Sent. A messaging rule holds it until you confirm.", cap: "Sent, but this task tree has reached its turn limit.", no_session: "Sent, but this task can't resume its session to read it.", live_unavailable: "Sent, but this live session can't receive it yet.", closed: "Sent, but this task is closed for messages." };
 export const messageDeliveryWords = (delivery: string | undefined, hold?: { reason?: unknown }): string =>
-  delivery === "held" && hold?.reason === PLANNER_HOLD ? `Sent. Held: ${PLANNER_HOLD}`
+  // A planner hold is never delivered: do not read as "Sent." (R3).
+  delivery === "held" && hold?.reason === PLANNER_HOLD ? `Not delivered: ${PLANNER_HOLD}`
     : delivery && Object.hasOwn(messageDeliveries, delivery) ? messageDeliveries[delivery]! : "Sent.";
+/** A workflow planner task never takes free-form messages; only answers to its questions reach it. */
+export const plannerAcceptsFreeformMessages = false;
 export const stalledWords = "Stalled — needs a decision";
 export const handBackWords = "Waiting for you to hand back the terminal";

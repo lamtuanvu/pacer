@@ -55,10 +55,12 @@ test("keyboard map: arrows pan toward what they name, Shift pans further, + - zo
 
 const ctx = { orchestratorTaskId: "t_orch", agentTaskIds: ["t_a", "t_b"], whisperTaskId: "t_b" };
 
-test("message channels: party is the planner and every working agent, whisper is one agent, planner is the planner only", () => {
-  expect(messageTargets("party", ctx)).toEqual({ ok: true, to: ["task:t_orch", "task:t_a", "task:t_b"] });
+test("message channels: party is working agents only; a workflow planner never receives free-form messages", () => {
+  expect(messageTargets("party", ctx)).toEqual({ ok: true, to: ["task:t_a", "task:t_b"] });
   expect(messageTargets("whisper", ctx)).toEqual({ ok: true, to: ["task:t_b"] });
-  expect(messageTargets("planner", ctx)).toEqual({ ok: true, to: ["task:t_orch"] });
+  expect(messageTargets("planner", ctx)).toMatchObject({ ok: false, reason: expect.stringContaining("no free-form messages") });
+  expect(messageTargets("planner", { ...ctx, plannerAcceptsMessages: true })).toEqual({ ok: true, to: ["task:t_orch"] });
+  expect(messageTargets("party", { ...ctx, plannerAcceptsMessages: true })).toEqual({ ok: true, to: ["task:t_orch", "task:t_a", "task:t_b"] });
 });
 
 test("message channels refuse an impossible target instead of sending somewhere else", () => {
@@ -66,7 +68,7 @@ test("message channels refuse an impossible target instead of sending somewhere 
   expect(messageTargets("whisper", { ...ctx, whisperTaskId: undefined })).toMatchObject({ ok: false, reason: "Pick the agent to whisper to." });
   expect(messageTargets("whisper", { ...ctx, whisperTaskId: "t_gone" })).toMatchObject({ ok: false, reason: "That agent is no longer working." });
   expect(messageTargets("party", { agentTaskIds: [] })).toMatchObject({ ok: false });
-  // the planner is never listed twice when it is also an agent task
+  // agents only; a workflow planner id that is also an agent still appears once as an agent
   expect(messageTargets("party", { orchestratorTaskId: "t_x", agentTaskIds: ["t_x", "t_y"] })).toEqual({ ok: true, to: ["task:t_x", "task:t_y"] });
 });
 

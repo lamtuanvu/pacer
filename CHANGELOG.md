@@ -4,6 +4,13 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- Needs you Yes/No, Retry step, Retry now and Skip show their pending and done state as soon as the call returns, announce the outcome, keep focus for at least nine seconds, then move it to the page body. A first Retry step that hit a stale revision no longer reads only "Already handled elsewhere" without refreshing: the snapshot is refetched so the next press works.
+- The web and terminal run views no longer offer "Message the planner" for a workflow planner that can never receive free-form messages. Already-sent held messages are marked Not delivered, and a held send in the terminal status line uses a warning tone (not a success tick) with the reason first so it stays readable.
+- A run that is Waiting with a failed step no longer shows "Waits on: Nothing": shared waits words say You (or the planner/review reason) in the web header, live board and terminal list, matching the read-model snapshot.
+- In the run view each attention action appears once, a step waiting for review keeps its Review link and is not labelled Run blocked, and the planner reason line is not dropped when an orchestrator-failed attention row is already shown.
+
 ## [0.19.0] - 2026-11-27
 
 ### Changed

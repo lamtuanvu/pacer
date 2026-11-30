@@ -219,7 +219,8 @@ test("message events stay v3-only, and the app names a policy hold's reason", as
   expect(answerDeliveryWords("held")).toContain("a messaging rule needs your confirmation first");
   expect(answerDeliveryWords("held", { reason: PLANNER_HOLD })).toBe(`Answer held, not delivered yet: ${PLANNER_HOLD}. The question stays open.`);
   expect(answerDeliveryWords("held", { reason: PLANNER_HOLD })).not.toContain("project policy");
-  expect(messageDeliveryWords("held", { reason: PLANNER_HOLD })).toBe(`Sent. Held: ${PLANNER_HOLD}`);
+  expect(messageDeliveryWords("held", { reason: PLANNER_HOLD })).toBe(`Not delivered: ${PLANNER_HOLD}`);
+  expect(messageDeliveryWords("held", { reason: PLANNER_HOLD })).not.toContain("Sent.");
   expect(messageDeliveryWords("held", { reason: PLANNER_HOLD })).not.toContain("confirm");
   expect(messageDeliveryWords("held")).toContain("messaging rule holds it until you confirm");
 });

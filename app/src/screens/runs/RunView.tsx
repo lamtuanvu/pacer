@@ -92,7 +92,8 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
   const run = isObj(raw) ? raw : null;
   const orchTaskId = typeof run?.orchestratorTaskId === "string" ? run.orchestratorTaskId : "";
   const canAnswer = ops.has("question.answer");
-  const canMessage = !!orchTaskId && ops.has("msg.send");
+  // A workflow planner never takes free-form messages; only answers to its questions reach it (R3).
+  const canMessage = false;
   const requestedArtifact = artifactFromHash();
 
   const avail = view ? boardAvailability(view.input, !!orchTaskId) : { brainstorm: false, review: false, execution: false, tests: false };
@@ -107,12 +108,6 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
     void load();
   };
   const reloadQuestion = () => { setAnnounce("This question changed. Showing the latest version."); void load(); };
-  const send = async (body: string) => {
-    const call = runner ? <T,>(op: string, params?: unknown) => runner.call<T>(op, params) : api.call.bind(api);
-    const result = await call("msg.send", { to: `task:${orchTaskId}`, body });
-    await load();
-    return result;
-  };
 
   // Header facts
   const snapRun = state.snapshot?.runs?.find(r => r.id === runId);
@@ -120,18 +115,24 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
   const pausedReason = typeof run?.pausedReason === "string" ? run.pausedReason : typeof snapRun?.paused_reason === "string" ? snapRun.paused_reason : undefined;
   const status = runStatus(pausedReason ? "paused" : String(run?.status ?? "running"));
   const openQuestions = (view?.questions ?? []).filter(isOpenForPerson);
+  const runAttention = (state.snapshot?.attention ?? []).filter((item: { run?: { id: string } }) => item.run?.id === runId);
+  const failedNeedsYou = runAttention.some((item: { kind?: string }) => item.kind === "orchestrator_failed");
+  // Prefer live attention and shared waits words over a stale snapshot "nothing" (R4).
   const waits = !openQuestions.length && awaitsVerdict(runId, state.snapshot?.attention) ? "review"
-    : snapRun?.waits_on ?? (openQuestions.length ? "you" : status.label === "Waiting" ? "orchestrator" : "-");
+    : openQuestions.length || failedNeedsYou ? "you"
+    : snapRun?.waits_on && snapRun.waits_on !== "nothing" ? snapRun.waits_on
+    : status.label === "Waiting" ? "orchestrator"
+    : snapRun?.waits_on === "nothing" && status.label === "Waiting" ? "you"
+    : snapRun?.waits_on ?? "-";
   const orch = isObj(run?.orchestrator) ? run!.orchestrator as { state?: string; planner?: string; reason?: string; next_wake_at?: number } : undefined;
   const orchLine = sentenceCase(orchestratorBlock(orch, now));
   const orchAttention = orchestratorNeedsAttention(orch);
-  const runAttention = (state.snapshot?.attention ?? []).filter((item: { run?: { id: string } }) => item.run?.id === runId);
   const createdAt = typeof run?.createdAt === "number" ? run.createdAt : 0;
   const unavailable = !ops.has("run.get");
   const backHref = withQuery("#/runs", query);
 
   const rail = view ? (
-    <ConversationRail entries={conversationRail({ ...view.input, questions: (view.input.questions ?? []).filter(q => !openQuestions.some(o => o.id === q.id)) }, orchTaskId || undefined)} now={now} canMessage={canMessage} onSend={send} messagesError={detailState?.messagesError} />
+    <ConversationRail entries={conversationRail({ ...view.input, questions: (view.input.questions ?? []).filter(q => !openQuestions.some(o => o.id === q.id)) }, orchTaskId || undefined)} now={now} canMessage={canMessage} onSend={async () => ({})} messagesError={detailState?.messagesError} />
   ) : null;
   const railNode = frame ? <><FrameSlot name="right">{rail}</FrameSlot>{frame.inline ? rail : null}</> : rail;
 
@@ -185,12 +186,14 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
         {pausedReason ? <Alert tone="warning" title={pausedReasonLabel(pausedReason)}><p>Steps already running finish; nothing new starts until the run resumes.</p></Alert> : null}
         {orchAttention && !runAttention.some((item: any) => item.kind === "orchestrator_failed")
           ? <Alert tone="warning" title={orch?.state === "retrying" ? "The planner is retrying" : "The planner is blocked"}><p data-orchestrator>{orchLine}</p></Alert>
-          : !orchAttention ? <p className="rv-cap" data-orchestrator>{orchLine}</p> : null}
+          : <p className="rv-cap" data-orchestrator>{orchLine}</p>}
         {runAttention.filter((item: any) => item.kind !== "question").length ? (
           <section className="rv-section" aria-label="Needs your attention">
             <h2 className="rv-title">Needs your attention</h2>
             {runAttention.filter((item: any) => item.kind !== "question").map((item: any) => {
               const status = attentionStatus(item, state.snapshot?.tasks ?? []);
+              const gone = (s: { snapshot: typeof state.snapshot }) => !s.snapshot?.attention?.some((a: { id: string; since?: number }) => a.id === item.id && a.since === item.since);
+              const runRev = typeof run?.rev === "number" ? run.rev : undefined;
               return <div key={item.id} className="ny-item" data-attention-id={item.id}>
                 <span aria-hidden="true" className={`ny-glyph ny-glyph--${status.tone === "neutral" ? "info" : status.tone}`}>{status.glyph}</span>
                 <div className="ny-gate">
@@ -198,8 +201,16 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
                   <span className="ny-reason">{item.detail}</span>
                 </div>
                 <span className="ny-actions">
-                  {item.kind === "review" && item.taskId ? <ButtonLink typography="board" size="sm" href={`#/tasks/${encodeURIComponent(item.taskId)}/review`}>Review</ButtonLink> : null}
-                  {item.actions.filter((action: any) => action.op !== "ui.open").map((action: any) => <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} action={action} />)}
+                  {(item.kind === "review" || item.gate?.kind === "step_review") && (item.taskId || item.run?.id)
+                    ? <ButtonLink typography="board" size="sm" href={item.taskId ? `#/tasks/${encodeURIComponent(item.taskId)}/review` : `#/runs/${encodeURIComponent(item.run.id)}`}>Review</ButtonLink>
+                    : null}
+                  {item.actions.filter((action: any) => action.op !== "ui.open").map((action: any) => {
+                    // Bake the live run revision into step/retry params so the first press is not a stale conflict (R2).
+                    const params = runRev !== undefined && (action.op.startsWith("step.") || action.op === "run.retry_orchestrator")
+                      ? { ...action.params, expect_rev: runRev }
+                      : action.params;
+                    return <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} action={{ ...action, params }} confirmDone={gone} />;
+                  })}
                 </span>
               </div>;
             })}
