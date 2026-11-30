@@ -22,7 +22,7 @@ import {
   type QuestionRow,
   type RunRow,
 } from "./store";
-import { isPublishHoldStep, openChoosePublishFailures } from "./publish-hold";
+import { isPublishHoldStep, publishHolds } from "./publish-hold";
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
@@ -704,22 +704,15 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
       });
     }
   }
-  // S1: a failed choose whose child still owes a publication, while retries remain,
-  // must show in Needs you (Stop run). Exhausted chooses are failed by the engine
-  // instead. Only the open failed attempt counts — not superseded failures while a
-  // replacement is already waiting or running.
-  for (const run of live) {
-    const hits = openChoosePublishFailures(ctx, run.id).filter(h => h.canRetry);
-    if (hits.length === 0) continue;
+  // A root tree that owes a publication while nothing in it is under way shows
+  // publish_hold on every live run with an open failed step (publish-hold.ts), so
+  // such a run is never left waiting with nothing in Needs you. A tree with work
+  // under way shows nothing: no healthy run is offered Stop run for a debt.
+  for (const { run, failed } of publishHolds(ctx, live)) {
     const subject = runDetailSubject(run);
-    // Stable since from the open failed choose (not run.updatedAt): a dismiss
+    // Stable since from the open failed steps (not run.updatedAt): a dismiss
     // must survive unrelated run updates that would otherwise re-notify.
-    const failedAt = Math.max(0, ...hits.map(h => {
-      const rows = stepsOfRun(ctx, run.id).filter(s => s.stepId === h.stepId && s.status === "failed");
-      const latest = rows.reduce<(typeof rows)[number] | null>((best, s) =>
-        !best || s.attempt > best.attempt ? s : best, null);
-      return latest?.endedAt ?? latest?.startedAt ?? 0;
-    }));
+    const failedAt = Math.max(0, ...failed.map(s => s.endedAt ?? s.startedAt ?? 0));
     const at = failedAt > 0 ? failedAt : ctx.now;
     const stopTarget = run.parentRunId ? (getRun(ctx, rootRunId(ctx, run.id)) ?? run) : run;
     items.push({
@@ -727,8 +720,8 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
       kind: "question",
       severity: "blocked",
       repo: null,
-      title: gateTitle("A chosen workflow was approved for publishing and has not been published", run, letters),
-      detail: `${subject}. Publishing did not happen, so this run cannot finish. Stop the run, or retry the failed step.`,
+      title: gateTitle("A workflow was approved for publishing and has not been published", run, letters),
+      detail: `${subject}. Publishing did not happen, so this run cannot finish. Retry the failed step, or stop the run.`,
       raisedAt: at,
       since: at,
       notify: notifyLevelForRun("question", run, ctx.now, { since: at, unblocks: "run" }),

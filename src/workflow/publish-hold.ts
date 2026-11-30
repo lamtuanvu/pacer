@@ -16,6 +16,7 @@ import {
   type DecisionRow,
   type QuestionRow,
   type RunRow,
+  type StepRow,
 } from "./store";
 import { chooseStepChildRunId } from "./wakeups";
 
@@ -31,94 +32,113 @@ export function approvedTipFromReason(reason: string): string | null {
   return m?.[1]?.toLowerCase() ?? null;
 }
 
+// The rule, over the run tree of one root (choose_workflow children only;
+// generated children are not part of it):
+//
+// - Debt. A run owes when the person's latest `publish_approved` on it is not
+//   answered by a `published` decision (one recorded after it, or naming its tip).
+// - Ownership. The child the latest attempt of a choose step chose always belongs
+//   to the parent's tree. A child an earlier attempt chose (superseded) still
+//   belongs to it until a later child of the same step is *satisfied*: its own
+//   tree owes nothing and some run in that tree (the replacement itself included)
+//   has a person approval answered by a publication. Draft opt-in alone, or a
+//   replacement that publishes nothing, never discharges a superseded debt.
+// - Done. A run never reads done while its tree owes (patchRun guard, finishRun).
+// - Stuck. A tree owes and is idle: no live run in the whole root tree has work
+//   under way (a running task, a waiting question, a choose step still to be
+//   chosen). Then every live run in it with an open failed step shows
+//   `publish_hold` (Stop run, or retry). While anything in the tree is busy,
+//   nothing is shown and nothing is failed for a publish debt.
+// - Dead end. In an idle tree, a choose step whose retries are used up, and one of
+//   whose own children ended owing, can never be discharged: that run fails with
+//   the publish reason. Its parent's choose step then fails, and may retry.
+
+/** Whether the publish approval at `at` is answered by a publication. */
+function approvalAnswered(decisions: DecisionRow[], at: number): boolean {
+  const tip = approvedTipFromReason(decisions[at]!.reason);
+  return decisions.some((d, i) => d.kind === "published"
+    && (i > at || (tip !== null && approvedTipFromReason(d.reason) === tip)));
+}
+
+const isPersonApproval = (d: DecisionRow) => d.kind === "publish_approved" && d.actor === "person";
+
 /** The person's latest publish approval that no publication answers: none recorded
  *  since it, and none of the tip it approved. Null when nothing is owed. */
 export function unpublishedApproval(ctx: Ctx, runId: string): DecisionRow | null {
   const decisions = listDecisions(ctx, runId);
   let at = decisions.length - 1;
-  while (at >= 0 && !(decisions[at]!.kind === "publish_approved" && decisions[at]!.actor === "person")) at--;
+  while (at >= 0 && !isPersonApproval(decisions[at]!)) at--;
   if (at < 0) return null;
-  const approval = decisions[at]!;
-  const tip = approvedTipFromReason(approval.reason);
-  const published = decisions.some((d, i) => d.kind === "published"
-    && (i > at || (tip !== null && approvedTipFromReason(d.reason) === tip)));
-  return published ? null : approval;
+  return approvalAnswered(decisions, at) ? null : decisions[at]!;
 }
 
-/** Direct choose_workflow children that currently owe scrutiny, oldest first.
- *  Generated children are excluded. A retry of a choose step supersedes the
- *  earlier attempt's child, so the child stamped on the current (highest
- *  attempt) step row owns the step. A superseded child's owed publication is
- *  discharged only when a later child of the same step has recorded a
- *  publication (and owes nothing itself); until then the superseded debt is
- *  still owed, so the root never reads done with an approval unmet. */
-function chooseChildren(ctx: Ctx, parentId: string): RunRow[] {
-  const parent = getRun(ctx, parentId);
-  if (!parent) return [];
-  const def = getDefinition(ctx, `${parent.workflow}@${parent.version}`) ?? getDefinition(ctx, parent.workflow);
-  if (!def) return [];
-  const owned = new Set<string>();
-  for (const stepId of Object.keys(def.steps)) {
-    if (def.steps[stepId]?.type !== "choose_workflow") continue;
-    // Every child the step chose across attempts, oldest first.
-    const chosen: Array<{ attempt: number; id: string }> = [];
-    for (const s of stepsOfRun(ctx, parentId)) {
-      if (s.stepId !== stepId) continue;
-      const id = chooseStepChildRunId(s.result);
-      if (id) chosen.push({ attempt: s.attempt, id });
-    }
-    chosen.sort((a, b) => a.attempt - b.attempt);
-    const current = chosen.at(-1);
-    if (!current) continue;
-    // The current owner always owes. A superseded child is discharged only when
-    // a later child of the same step has recorded a publication and owes
-    // nothing itself; otherwise its debt is kept so a replacement that
-    // publishes nothing, fails, is skipped or is stopped cannot clear it.
-    for (let i = 0; i < chosen.length; i++) {
-      const c = chosen[i]!;
-      if (i === chosen.length - 1) { owned.add(c.id); continue; }
-      const discharged = chosen.slice(i + 1).some(l => publishedAndUnencumbered(ctx, l.id));
-      if (!discharged) owned.add(c.id);
-    }
-  }
-  return workflowDatabase(ctx).query<{ id: string }, [string]>(
-    "SELECT id FROM workflow_runs WHERE parent_run_id = ? ORDER BY created_at, id",
-  ).all(parentId)
-    .map(({ id }) => getRun(ctx, id))
-    .filter((child): child is RunRow => !!child && !!child.parentStep
-      && def.steps[child.parentStep]?.type === "choose_workflow"
-      && owned.has(child.id));
-}
-
-/** Whether this run's choose tree has a publication that answered a person
- *  approval and owes nothing. Draft opt-in alone never discharges a superseded
- *  child's person approval; a nested router's child that published under approval
- *  does. */
-function publishedAndUnencumbered(ctx: Ctx, runId: string): boolean {
-  return personPublicationSatisfied(ctx, runId);
-}
-
-/** A person `publish_approved` answered by a `published` decision on this run or
- *  a chosen descendant, with no unpaid approval left on this run or any owned
- *  chosen child. Every owned child must be unencumbered; one satisfied sibling
- *  does not clear another's debt. */
-function personPublicationSatisfied(ctx: Ctx, runId: string): boolean {
-  if (unpublishedApproval(ctx, runId) !== null) return false;
-  const children = chooseChildren(ctx, runId);
-  if (children.length > 0) {
-    return children.every(child => personPublicationSatisfied(ctx, child.id));
-  }
+/** Whether a person approval on this run was answered by a publication. */
+function hasApprovedPublication(ctx: Ctx, runId: string): boolean {
   const decisions = listDecisions(ctx, runId);
-  const hadPerson = decisions.some(d => d.kind === "publish_approved" && d.actor === "person");
-  const hasPublished = decisions.some(d => d.kind === "published");
-  return hadPerson && hasPublished;
+  return decisions.some((d, i) => isPersonApproval(d) && approvalAnswered(decisions, i));
 }
-/** An owed publish approval on this run or a non-generated chosen descendant.
- *  Used by the done/skip backstop so skipping a choose cannot leave a child owed. */
+
+function definitionOf(ctx: Ctx, run: RunRow) {
+  return getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow);
+}
+
+/** Every child each choose_workflow step of this run chose, oldest attempt first. */
+function chosenByStep(ctx: Ctx, run: RunRow): Map<string, string[]> {
+  const def = definitionOf(ctx, run);
+  const out = new Map<string, string[]>();
+  if (!def) return out;
+  const rows = stepsOfRun(ctx, run.id)
+    .filter(s => def.steps[s.stepId]?.type === "choose_workflow")
+    .sort((a, b) => a.attempt - b.attempt);
+  for (const s of rows) {
+    const id = chooseStepChildRunId(s.result);
+    if (!id) continue;
+    const list = out.get(s.stepId) ?? [];
+    if (!list.includes(id)) list.push(id);
+    out.set(s.stepId, list);
+  }
+  return out;
+}
+
+/** The children of one choose step that belong to the parent's tree: the current
+ *  one, and each superseded one no later child has satisfied. */
+function ownedOfStep(ctx: Ctx, chosen: string[]): string[] {
+  return chosen.filter((id, i) => i === chosen.length - 1
+    || !chosen.slice(i + 1).some(later => satisfied(ctx, later)));
+}
+
+/** Owned choose_workflow children of a run, per step. */
+function ownedChildren(ctx: Ctx, runId: string): Array<{ stepId: string; id: string }> {
+  const run = getRun(ctx, runId);
+  if (!run) return [];
+  const out: Array<{ stepId: string; id: string }> = [];
+  for (const [stepId, chosen] of chosenByStep(ctx, run)) {
+    for (const id of ownedOfStep(ctx, chosen)) {
+      const child = getRun(ctx, id);
+      if (child?.parentRunId === runId) out.push({ stepId, id });
+    }
+  }
+  return out;
+}
+
+/** This run and its owned choose descendants. */
+function ownedTree(ctx: Ctx, runId: string): string[] {
+  return [runId, ...ownedChildren(ctx, runId).flatMap(c => ownedTree(ctx, c.id))];
+}
+
+/** A replacement discharges a superseded child's debt: its tree owes nothing and
+ *  a run in it (itself included) published under a person approval. */
+function satisfied(ctx: Ctx, runId: string): boolean {
+  return unpublishedApprovalInTree(ctx, runId) === null
+    && ownedTree(ctx, runId).some(id => hasApprovedPublication(ctx, id));
+}
+
+/** An owed publish approval on this run or an owned chosen descendant. Used by the
+ *  done/skip backstop so neither can leave a publication owed. */
 export function unpublishedApprovalInTree(ctx: Ctx, runId: string): DecisionRow | null {
   const own = unpublishedApproval(ctx, runId);
   if (own) return own;
-  for (const child of chooseChildren(ctx, runId)) {
+  for (const child of ownedChildren(ctx, runId)) {
     const found = unpublishedApprovalInTree(ctx, child.id);
     if (found) return found;
   }
@@ -177,9 +197,9 @@ export function isPublishHoldStep(ctx: Ctx, runId: string, stepId: string, attem
 /** Cap on step.retry for a choose (and other) step — mirrored in engine retry. */
 export const MAX_STEP_RETRIES = 3;
 
-/** How many times this step has failed (each failed attempt), for the retry cap.
- *  Counting advancedAt rows under-counts when the tick stamps a failure before
- *  retry, which made the documented 3 retries effectively 2. */
+/** How many times this step has failed (each failed attempt, across loop visits),
+ *  for the retry cap: the first failure plus MAX_STEP_RETRIES retries. Counting
+ *  advancedAt rows under-counts when the tick stamps a failure before retry. */
 export function failedAttemptCount(ctx: Ctx, runId: string, stepId: string, branch?: string): number {
   return stepsOfRun(ctx, runId).filter(s =>
     s.stepId === stepId
@@ -188,29 +208,90 @@ export function failedAttemptCount(ctx: Ctx, runId: string, stepId: string, bran
   ).length;
 }
 
-/** Open failed choose_workflow steps while the run's root tree still owes a
- *  publication. The debt may sit on a superseded child; the current child need
- *  not owe. A healthy replacement that is waiting or running is not open. */
-export function openChoosePublishFailures(ctx: Ctx, runId: string): Array<{ stepId: string; canRetry: boolean }> {
-  const run = getRun(ctx, runId);
-  if (!run || (run.status !== "running" && run.status !== "waiting")) return [];
-  // Superseded debt can sit under the root while this run's own tree looks clear.
-  const rootId = rootRunId(ctx, runId);
-  if (!unpublishedApprovalInTree(ctx, rootId)) return [];
-  const def = getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow);
-  if (!def) return [];
-  const out: Array<{ stepId: string; canRetry: boolean }> = [];
-  for (const stepId of Object.keys(def.steps)) {
-    if (def.steps[stepId]?.type !== "choose_workflow") continue;
-    const rows = stepsOfRun(ctx, runId).filter(s => s.stepId === stepId);
-    const latest = rows.reduce<(typeof rows)[number] | null>((best, s) =>
-      !best || s.attempt > best.attempt ? s : best, null);
-    if (!latest || latest.status !== "failed") continue;
-    // Initial failure + MAX_STEP_RETRIES retries ⇒ fail on the next exhaustion.
-    out.push({
-      stepId,
-      canRetry: failedAttemptCount(ctx, runId, stepId) <= MAX_STEP_RETRIES,
-    });
+const isLive = (run: RunRow | null | undefined): run is RunRow =>
+  !!run && (run.status === "running" || run.status === "waiting");
+
+/** Latest attempt of each step (and fan-out branch) whose status is failed. */
+function openFailedRows(ctx: Ctx, runId: string): StepRow[] {
+  const latest = new Map<string, StepRow>();
+  for (const s of stepsOfRun(ctx, runId)) {
+    const key = `${s.stepId}\u0000${s.branch ?? ""}`;
+    const prior = latest.get(key);
+    if (!prior || s.attempt > prior.attempt) latest.set(key, s);
+  }
+  return [...latest.values()].filter(s => s.status === "failed");
+}
+
+/** Every run under this root (choose and generated children), live or not. */
+function treeRuns(ctx: Ctx, rootId: string): RunRow[] {
+  const db = workflowDatabase(ctx);
+  const out: RunRow[] = [];
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const run = getRun(ctx, queue.shift()!);
+    if (!run) continue;
+    out.push(run);
+    for (const { id } of db.query<{ id: string }, [string]>(
+      "SELECT id FROM workflow_runs WHERE parent_run_id = ? ORDER BY created_at, id",
+    ).all(run.id)) queue.push(id);
   }
   return out;
+}
+
+/** A live run has work under way: a running or waiting step, other than a choose
+ *  step whose chosen child is still live (that child is judged itself). A live run
+ *  with no such step and no failed step is between steps, which also counts. */
+function busy(ctx: Ctx, run: RunRow): boolean {
+  const def = definitionOf(ctx, run);
+  const open = stepsOfRun(ctx, run.id).filter(s => s.status === "running" || s.status === "waiting");
+  const work = open.filter(s => {
+    if (def?.steps[s.stepId]?.type !== "choose_workflow") return true;
+    const childId = chooseStepChildRunId(s.result);
+    return !childId || !isLive(getRun(ctx, childId));
+  });
+  if (work.length > 0) return true;
+  return open.length === 0 && openFailedRows(ctx, run.id).length === 0;
+}
+
+/** Whether nothing in the root's tree is under way and the tree owes a publication. */
+function stuckTree(ctx: Ctx, rootId: string): RunRow[] | null {
+  const live = treeRuns(ctx, rootId).filter(isLive);
+  if (live.length === 0 || live.some(run => busy(ctx, run))) return null;
+  return unpublishedApprovalInTree(ctx, rootId) ? live : null;
+}
+
+export type PublishHold = { run: RunRow; failed: StepRow[] };
+
+/** The `publish_hold` items: in each stuck root tree, every live run with an open
+ *  failed step. Empty while anything in that tree is under way. */
+export function publishHolds(ctx: Ctx, live: RunRow[]): PublishHold[] {
+  const roots = new Set(live.map(run => rootRunId(ctx, run.id)));
+  const out: PublishHold[] = [];
+  for (const rootId of roots) {
+    for (const run of stuckTree(ctx, rootId) ?? []) {
+      const failed = openFailedRows(ctx, run.id);
+      if (failed.length > 0) out.push({ run, failed });
+    }
+  }
+  return out;
+}
+
+/** Choose steps of this run that are dead ends: the tree is stuck, the step's
+ *  latest attempt failed with its retries used up, and one of its own children
+ *  ended owing, which only a later attempt of this step could discharge. */
+export function choosePublishDeadEnds(ctx: Ctx, runId: string): string[] {
+  const run = getRun(ctx, runId);
+  if (!isLive(run)) return [];
+  const def = definitionOf(ctx, run);
+  if (!def) return [];
+  const failed = openFailedRows(ctx, runId)
+    .filter(s => def.steps[s.stepId]?.type === "choose_workflow"
+      && failedAttemptCount(ctx, runId, s.stepId) > MAX_STEP_RETRIES);
+  if (failed.length === 0 || !stuckTree(ctx, rootRunId(ctx, runId))) return [];
+  const owned = ownedChildren(ctx, runId);
+  return failed.map(s => s.stepId).filter(stepId => owned.some(c => {
+    if (c.stepId !== stepId) return false;
+    const child = getRun(ctx, c.id);
+    return !isLive(child) && unpublishedApprovalInTree(ctx, c.id) !== null;
+  }));
 }

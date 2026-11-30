@@ -29,7 +29,7 @@ import { evalCondition, parseCondition } from "./condition";
 import { renderPrompt } from "./template";
 import { ensureStepEvidenceDir } from "./artifacts";
 import {
-  MAX_STEP_RETRIES, openChoosePublishFailures, reopenApprovalHold, unpublishedApprovalInTree,
+  MAX_STEP_RETRIES, choosePublishDeadEnds, reopenApprovalHold, unpublishedApprovalInTree,
 } from "./publish-hold";
 import {
   attachStepTask, branchOwner, bumpEntryStartAttempts, claimEntryLease,
@@ -1637,9 +1637,9 @@ export async function settleParentChooseStep(
         createdAt: ctx.now,
       });
     }
-    // S1: when this choose cannot be retried and skip is refused (child still
-    // owes a publication), fail this run now — do not wait for someone to call
-    // retry. Nested exhaustion fails only this run; the parent can still retry.
+    // A publish dead end (retries used up, a child of this step ended owing,
+    // nothing in the tree under way) fails this run now. Nested exhaustion fails
+    // only this run; the parent's choose step can still retry.
     await failChoosePublishDeadEnd(ctx, parent.id, failed.stepId, deps);
     return;
   }
@@ -2215,37 +2215,33 @@ export async function readvanceStep(ctx: Ctx, row: StepRow, spawn?: SpawnRunner,
   return true;
 }
 
-/** Fail this run when an open choose_workflow step owes a publication and cannot
- *  be retried (skip is also refused). Idempotent when the run is already terminal. */
+/** Fail this run when its failed choose step is a publish dead end (see
+ *  publish-hold.ts): retries used up, a child of the step ended owing, and nothing
+ *  in the root tree is under way. Idempotent when the run is already terminal. */
 async function failChoosePublishDeadEnd(
   ctx: Ctx,
   runId: string,
   stepId: string,
   deps: EngineDeps,
 ): Promise<void> {
-  const hit = openChoosePublishFailures(ctx, runId).find(f => f.stepId === stepId && !f.canRetry);
-  if (!hit) return;
+  if (!choosePublishDeadEnds(ctx, runId).includes(stepId)) return;
   const live = getRun(ctx, runId);
   if (!live || RUN_TERMINAL.includes(live.status)) return;
   await failRun(ctx, runId, "publishing was approved but did not happen", undefined, deps);
 }
 
-/** Tick backstop: any live run whose choose publish retries are exhausted fails
- *  with a clear reason instead of waiting forever with nothing in Needs you. */
+/** Tick backstop: a live run with a publish dead end fails with a clear reason
+ *  instead of waiting forever with nothing in Needs you. */
 export async function settleChoosePublishDeadEnds(
   ctx: Ctx,
   deps: EngineDeps = defaultEngineDeps,
 ): Promise<number> {
   let n = 0;
   for (const run of liveRuns(ctx)) {
-    for (const hit of openChoosePublishFailures(ctx, run.id)) {
-      if (hit.canRetry) continue;
-      const before = getRun(ctx, run.id);
-      if (!before || RUN_TERMINAL.includes(before.status)) continue;
-      await failChoosePublishDeadEnd(ctx, run.id, hit.stepId, deps);
-      if (getRun(ctx, run.id)?.status === "failed") n++;
-      break;
-    }
+    const stepId = choosePublishDeadEnds(ctx, run.id)[0];
+    if (stepId === undefined) continue;
+    await failChoosePublishDeadEnd(ctx, run.id, stepId, deps);
+    if (getRun(ctx, run.id)?.status === "failed") n++;
   }
   return n;
 }
