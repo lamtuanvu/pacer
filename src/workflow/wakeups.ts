@@ -5,7 +5,7 @@ import type { Database } from "bun:sqlite";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { canAutoDecide, orchestratorMayApprove } from "./auto";
-import { isActionableFailedStep, reviewDueTask, waitsOnPerson } from "./review";
+import { failedBranchActions, reviewDueTask, waitsOnPerson } from "./review";
 import {
   getDefinition, getRun, liveRuns, rootRunId, stepsOfRun, updateStep, workflowDatabase,
   type StepRow,
@@ -284,14 +284,10 @@ export function wakeCauseStillOpen(ctx: Ctx, runId: string, cause: WakeCause, re
     if (heldByQuestion(ctx, step)) return false;
     if (cause === "step_failed" || cause === "step_invalid") {
       if (step.status !== "failed" || step.advancedAt) return false;
-      // Fan-out branch failures stay open only while the join has not resolved.
-      if (!isActionableFailedStep(steps, step)) return false;
-      const later = steps.some(s =>
-        s.stepId === stepId
-        && (branch === undefined ? s.branch === undefined : s.branch === branch)
-        && s.attempt > attempt,
-      );
-      return !later;
+      // Open only while failedBranchActions still allows retry or skip.
+      const allowed = failedBranchActions(steps, step);
+      if (!allowed.retry && !allowed.skip) return false;
+      return true;
     }
     if (cause === "orchestrator_step") {
       const def = getDefinition(ctx, `${(getRun(ctx, id) ?? getRun(ctx, roots[0]!))!.workflow}@${(getRun(ctx, id) ?? getRun(ctx, roots[0]!))!.version}`)
@@ -650,8 +646,11 @@ export function needsOrchestrator(ctx: Ctx): NeedsOrchestrator[] {
       && s.attempt === row.attempt
       && (row.branch == null ? s.branch === undefined : s.branch === row.branch),
     );
-    // Match retry: a fan-out branch whose join already resolved owes no decision.
-    if (stepRow && !isActionableFailedStep(steps, stepRow)) continue;
+    // Match retry/skip: only while failedBranchActions still allows an action.
+    if (stepRow) {
+      const allowed = failedBranchActions(steps, stepRow);
+      if (!allowed.retry && !allowed.skip) continue;
+    }
     const ref = stepWakeRef(row.run_id, row.step_id, row.attempt, row.branch ?? undefined);
     const cause: WakeCause = row.error === "no step result" ? "step_invalid" : "step_failed";
     if (hasOpenWakeup(ctx, root, cause, ref)) continue;

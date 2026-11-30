@@ -14,7 +14,7 @@ import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 import { safeText } from "../dashboard/frame";
 import { shellCommand } from "../install/fsx";
 import type { Ctx } from "../types";
-import { isActionableFailedStep, isSkippableFailedStep } from "../workflow/review";
+import { failedBranchActions } from "../workflow/review";
 import type { StepRow } from "../workflow/store";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
@@ -32,13 +32,17 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
 
 interface OpenQuestion { id: string; stepId: string; text: string; answerer: string; answerType: string }
 
-/** Label for a failed step: escape controls so a hostile branch cannot forge a line or collapse. */
+/** Label for a failed step: escape controls and invisibles so a hostile branch cannot forge a line or collapse. */
 function failedStepLabel(stepId: string, branch?: string): string {
   const escape = (s: string) => s
     .replace(/\\/g, "\\\\")
     .replace(/\r/g, "\\r")
     .replace(/\n/g, "\\n")
-    .replace(/\t/g, "\\t");
+    .replace(/\t/g, "\\t")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u061C]/g, ch => {
+      const hex = ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0");
+      return `\\u${hex}`;
+    });
   return branch !== undefined ? `${stepId}/${escape(branch)}` : stepId;
 }
 
@@ -65,25 +69,28 @@ function nextActions(
       ...(plan?.stepId === q.stepId ? [`  full plan: ${shellCommand(["pacer", "run", "show", run.id, "--json"])}`] : []));
   }
   const asRows = steps as StepRow[];
-  const failed = steps.filter(s => s.status === "failed"
-    && !steps.some(later => later.stepId === s.stepId && later.branch === s.branch && later.attempt > s.attempt)
-    && isActionableFailedStep(asRows, s as StepRow));
+  const failed = steps.filter(s => {
+    if (s.status !== "failed") return false;
+    const a = failedBranchActions(asRows, s as StepRow);
+    return a.retry || a.skip;
+  });
   for (const s of failed) {
     const named = failedStepLabel(s.stepId, s.branch);
     const branchArgs = s.branch !== undefined ? ["--branch", s.branch] : [];
-    const retryArgs = ["pacer", "step", "retry", run.id, s.stepId, ...branchArgs];
-    const canSkip = isSkippableFailedStep(asRows, s as StepRow);
-    const skipArgs = canSkip ? ["pacer", "step", "skip", run.id, s.stepId, ...branchArgs] : null;
-    const cmds = skipArgs ? [retryArgs, skipArgs] : [retryArgs];
+    const allowed = failedBranchActions(asRows, s as StepRow);
+    const retryArgs = allowed.retry ? ["pacer", "step", "retry", run.id, s.stepId, ...branchArgs] : null;
+    const skipArgs = allowed.skip ? ["pacer", "step", "skip", run.id, s.stepId, ...branchArgs] : null;
+    const cmds = [retryArgs, skipArgs].filter((c): c is string[] => c !== null);
     if (!cmds.every(argsSurviveSanitising)) {
       lines.push(
         `failed step ${named}: retry/skip command omitted — branch name contains characters that terminal sanitising would change`,
       );
       continue;
     }
-    lines.push(skipArgs
-      ? `failed step ${named}: ${shellCommand(retryArgs)}  or  ${shellCommand(skipArgs)}`
-      : `failed step ${named}: ${shellCommand(retryArgs)}`);
+    const rendered = cmds.map(args => shellCommand(args));
+    lines.push(rendered.length > 1
+      ? `failed step ${named}: ${rendered.join("  or  ")}`
+      : `failed step ${named}: ${rendered[0]}`);
   }
   return lines;
 }

@@ -25,8 +25,7 @@ import {
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
-import { canSendBack, isActionableFailedStep, isSkippableFailedStep, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
-import { stepRetriesSpent } from "./retries";
+import { canSendBack, failedBranchActions, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
 import { claimedWakeups, hasOpenWakeup, liveTurn, stepWakeRef } from "./wakeups";
 
 /** Person-facing cue so human-step / planner / executor questions differ on Dispatch. */
@@ -609,9 +608,8 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
   const rows = stepsOfRun(ctx, run.id);
   return rows.flatMap(row => {
     if (row.status !== "failed") return [];
-    if (rows.some(s => s.stepId === row.stepId && s.branch === row.branch && s.attempt > row.attempt)) return [];
-    // A fan-out branch is actionable only while its join waits for it.
-    if (!isActionableFailedStep(rows, row)) return [];
+    const allowed = failedBranchActions(rows, row);
+    if (!allowed.retry && !allowed.skip) return [];
     const ref = stepWakeRef(row.runId, row.stepId, row.attempt, row.branch);
     if ((["step_failed", "step_invalid"] as const)
       .some(cause => hasOpenWakeup(ctx, root.id, cause, ref))) return [];
@@ -623,25 +621,35 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
       ...(row.branch !== undefined ? { branch: row.branch } : {}),
     };
     const subject = runDetailSubject(root);
-    const canSkip = isSkippableFailedStep(rows, row);
+    const heldFanout = row.branch !== undefined && !!row.error?.startsWith("review");
+    const skipConfirm = heldFanout || row.branch === undefined
+      ? `Skip step "${name}" of ${subject}? The run continues as if it had finished.`
+      : `Dismiss failed step "${name}" of ${subject}? Its wake clears; the branch stays failed and the join is unchanged.`;
     const skip: Action = {
-      label: "Skip step", op: "step.skip", params,
-      confirm: `Skip step "${name}" of ${subject}? The run continues as if it had finished.`,
+      label: heldFanout || row.branch === undefined ? "Skip step" : "Dismiss failure",
+      op: "step.skip", params,
+      confirm: skipConfirm,
     };
     const retry: Action = { label: "Retry step", op: "step.retry", params, style: "primary" as const };
-    const actions = stepRetriesSpent(rows, row)
-      ? (canSkip ? [skip] : [])
-      : (canSkip ? [retry, skip] : [retry]);
+    const actions = [
+      ...(allowed.retry ? [retry] : []),
+      ...(allowed.skip ? [skip] : []),
+    ];
     if (actions.length === 0) return [];
+    const detail = allowed.retry && allowed.skip
+      ? (heldFanout || row.branch === undefined
+        ? `${subject}. ${failedStepReason(row.error)}. Retry it, or skip it to continue.`
+        : `${subject}. ${failedStepReason(row.error)}. Retry it, or dismiss it so its wake clears (branch stays failed).`)
+      : allowed.skip
+        ? `${subject}. ${failedStepReason(row.error)}. Skip or dismiss it; retries are spent.`
+        : `${subject}. ${failedStepReason(row.error)}. Retry it.`;
     return [{
       id: `step_failed:${run.id}:${row.stepId}#${row.attempt}${row.branch ? `/${row.branch}` : ""}`,
       kind: "orchestrator_failed" as const,
       severity: "blocked" as const,
       repo: null,
       title: clipCodePoints(`Step "${name}" failed`, QUESTION_TITLE_CLIP, true),
-      detail: canSkip
-        ? `${subject}. ${failedStepReason(row.error)}. Retry it, or skip it to continue.`
-        : `${subject}. ${failedStepReason(row.error)}. Retry it.`,
+      detail,
       raisedAt: at,
       since: at,
       notify: notifyLevelForRun("question", root, ctx.now, { since: at, unblocks: "run" }),

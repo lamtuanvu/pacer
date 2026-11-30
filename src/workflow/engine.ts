@@ -60,7 +60,7 @@ import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
 import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, taskWorkMerged } from "./branch";
 import {
-  adoptRetriedStep, awaitsReview, fanoutJoined, isActionableFailedStep, isHeldBranch, isSkippableFailedStep, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
+  adoptRetriedStep, awaitsReview, failedBranchActions, fanoutJoined, isActionableFailedStep, isHeldBranch, needsReview, pruneAbandonedConflicts, resumedForFollowUp,
   REVIEW_REJECTED,
 } from "./review";
 import { branchReportFor, settleRunGitOnTerminal } from "./cleanup";
@@ -2200,13 +2200,17 @@ function openFailedSteps(ctx: Ctx, runId: string, stepId: string): StepRow[] {
       : (a.branch ?? "").localeCompare(b.branch ?? ""));
 }
 
-/** Branch / step labels in CLI errors: keep one line and show controls as escapes. */
+/** Branch / step labels in CLI errors: keep one line and show controls / invisibles as escapes. */
 function escapeStepName(name: string): string {
   return name
     .replace(/\\/g, "\\\\")
     .replace(/\r/g, "\\r")
     .replace(/\n/g, "\\n")
-    .replace(/\t/g, "\\t");
+    .replace(/\t/g, "\\t")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u061C]/g, ch => {
+      const hex = ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0");
+      return `\\u${hex}`;
+    });
 }
 
 function failedStepName(row: StepRow): string {
@@ -2215,32 +2219,28 @@ function failedStepName(row: StepRow): string {
     : row.stepId;
 }
 
-/** Refuse a fan-out branch that retry would not accept: already joined, or not failed open. */
-function refuseUnlessRetryable(rows: StepRow[], row: StepRow): void {
-  if (isActionableFailedStep(rows, row)) return;
+/** Refuse when failedBranchActions does not allow the chosen action. */
+function refuseUnlessAction(
+  rows: StepRow[],
+  row: StepRow,
+  action: "retry" | "skip",
+): void {
+  const allowed = failedBranchActions(rows, row);
+  if (action === "retry" ? allowed.retry : allowed.skip) return;
   if (row.branch !== undefined && fanoutJoined(rows, row)) {
     throw new CoreError("conflict", `conflict: step ${row.stepId} already joined`);
   }
-  throw new CoreError("conflict", `conflict: step ${failedStepName(row)} is not actionable`);
-}
-
-/** Refuse skip unless it goes through the join (held branch); otherwise point at retry. */
-function refuseUnlessSkippable(rows: StepRow[], row: StepRow): void {
-  if (isSkippableFailedStep(rows, row)) return;
-  if (isActionableFailedStep(rows, row)) {
+  if (action === "retry" && allowed.skip) {
     throw new CoreError(
-      "conflict",
-      `conflict: step ${failedStepName(row)} cannot be skipped; retry is available`,
+      "not_allowed",
+      `step ${row.stepId} has reached the retry limit (${MAX_STEP_RETRIES})`,
     );
-  }
-  if (row.branch !== undefined && fanoutJoined(rows, row)) {
-    throw new CoreError("conflict", `conflict: step ${row.stepId} already joined`);
   }
   throw new CoreError("conflict", `conflict: step ${failedStepName(row)} is not actionable`);
 }
 
 /** Pick the open failure for skip/retry: the named branch, or the only eligible one.
- *  Several eligible branches without a name refuse with how to choose. */
+ *  Several open actionable branches without a name refuse with how to choose. */
 function failedStepForAction(
   ctx: Ctx,
   runId: string,
@@ -2253,9 +2253,17 @@ function failedStepForAction(
   if (open.length === 0) {
     throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not failed`);
   }
-  const eligible = (row: StepRow) =>
-    action === "skip" ? isSkippableFailedStep(rows, row) : isActionableFailedStep(rows, row);
-  const refuse = action === "skip" ? refuseUnlessSkippable : refuseUnlessRetryable;
+  const actionsOf = (row: StepRow) => failedBranchActions(rows, row);
+  const eligible = (row: StepRow) => {
+    const a = actionsOf(row);
+    return action === "skip" ? a.skip : a.retry;
+  };
+  // Ambiguous when more than one open branch of the step is actionable at all
+  // (retry or skip), never silently pick one — including a held branch.
+  const openActionable = open.filter(row => {
+    const a = actionsOf(row);
+    return a.retry || a.skip;
+  });
   if (branch !== undefined) {
     const row = open.find(s => s.branch === branch);
     if (!row) {
@@ -2264,20 +2272,20 @@ function failedStepForAction(
         `conflict: step ${stepId}/${escapeStepName(branch)} of ${runId} is not failed`,
       );
     }
-    refuse(rows, row);
+    refuseUnlessAction(rows, row, action);
     return row;
   }
-  const actionable = open.filter(eligible);
-  if (actionable.length === 0) {
-    refuse(rows, open[0]!);
-    throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not actionable`);
-  }
-  if (actionable.length > 1) {
-    const names = actionable.map(s => escapeStepName(s.branch ?? "(main)")).join(", ");
+  if (openActionable.length > 1) {
+    const names = openActionable.map(s => escapeStepName(s.branch ?? "(main)")).join(", ");
     throw new CoreError(
       "invalid_input",
       `step ${stepId} has several open failures (${names}); pass --branch to choose one`,
     );
+  }
+  const actionable = open.filter(eligible);
+  if (actionable.length === 0) {
+    refuseUnlessAction(rows, open[0]!, action);
+    throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not actionable`);
   }
   return actionable[0]!;
 }
@@ -2315,8 +2323,13 @@ function claimFailedStep<T>(ctx: Ctx, row: StepRow, expectRev: number | undefine
   return claimed;
 }
 
-/** Skip a failed step (treat as done with `{ skipped: true }`) and advance. The person
- *  passes the run's rev; a run grant does not. Name `branch` when several are open. */
+/** Skip a failed step. A held fan-out branch (review rejected) is marked done as
+ *  `{ skipped: true }` and goes through its join. An ordinary failed fan-out branch
+ *  is only dismissed: marked handled so its wake and item clear, the branch stays
+ *  failed, join evaluation is unchanged (it never counts as success), no successor
+ *  starts, and no other branch row changes. A non-fan-out failure is marked done as
+ *  skipped and advances. The person passes the run's rev; a run grant does not.
+ *  Name `branch` when several are open. */
 export async function skipFailedStep(
   ctx: Ctx,
   input: { runId: string; stepId: string; branch?: string; expectRev?: number },
@@ -2330,6 +2343,16 @@ export async function skipFailedStep(
   const def = loadDefinition(ctx, run);
   if (!def) throw new CoreError("not_found", `missing definition for run ${input.runId}`);
   const stepDef = def.steps[input.stepId];
+  // Ordinary failed fan-out branch: dismiss only (stay failed, clear wake/item).
+  if (stepDef?.type === "fanout" && row.branch !== undefined && !isHeldBranch(row)) {
+    claimFailedStep(ctx, row, input.expectRev, () => {
+      updateStep(ctx, keyOf(row), { advancedAt: ctx.now });
+      return row;
+    });
+    pruneAbandonedConflicts(ctx, run.id);
+    await publishRunChange(ctx, getRun(ctx, run.id));
+    return getRun(ctx, run.id)!;
+  }
   const result = { skipped: true };
   const done = claimFailedStep(ctx, row, input.expectRev,
     () => updateStep(ctx, keyOf(row), { status: "done", result, endedAt: ctx.now }));
