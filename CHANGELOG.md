@@ -4,6 +4,16 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-11-30
+
+### Changed
+
+- Release 0.20.0 (#1395).
+
+### Fixed
+
+- Claude ask-mode check passes on current Claude Code (#1420) (assistant).
+
 ## [0.20.0] - 2026-11-27
 
 ### Added
