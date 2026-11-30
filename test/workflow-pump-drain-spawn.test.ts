@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pumpOnce, defaultPumpDeps, type PumpDeps } from "../src/link/pump";
 import { readLatest } from "../src/link/store";
@@ -72,25 +72,18 @@ function pumpDeps(ctx: ReturnType<typeof fakeCtx>): PumpDeps {
 }
 
 describe("pump drain uses service selfCommand for queued fanout branches", () => {
-  test("background-worker.ts forwards pumpOnceOpts(spawn) in pump, broker and workflow loops", () => {
-    const src = readFileSync(join(import.meta.dir, "../src/serve/background-worker.ts"), "utf8");
-    expect(src).toContain("pumpOnce(c, defaultPumpDeps, pumpOnceOpts(spawn))");
-    expect(src).toContain("brokerTick(c, { spawnRunner: spawn");
-    expect(src).toContain("advanceRuns(c, spawn)");
+  test("the retired worker is gone and the workflow tick keeps service spawnRunner", () => {
+    expect(existsSync(join(import.meta.dir, "../src/serve/background-worker.ts"))).toBe(false);
+    const src = readFileSync(join(import.meta.dir, "../src/serve/http.ts"), "utf8");
+    expect(src).toContain("advanceRuns(getCtx(), opts.opDeps?.spawnRunner)");
   });
 
-  test("selfCommand under background-worker argv is not the cli _run entry", () => {
-    const worker = selfCommand(
-      [process.execPath, join(import.meta.dir, "../src/serve/background-worker.ts")],
-      process.execPath,
-    );
+  test("selfCommand under service argv is the cli _run entry", () => {
     const service = selfCommand(
       [process.execPath, join(import.meta.dir, "../src/cli.ts")],
       process.execPath,
     );
-    expect(worker[1]).toContain("background-worker");
     expect(service[1]).toContain("cli.ts");
-    expect(worker[1]).not.toBe(service[1]);
   });
 
   test("pumpOnce drains a queued work-node fanout branch via opts.spawnRunner (real reservation path)", async () => {

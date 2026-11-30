@@ -401,7 +401,7 @@ async function serve(dir: string, forward: boolean, cwd = dir) {
   }
   if (!up) { child.kill("SIGTERM"); await child.exited; throw new Error(`serve did not start: ${await stderr}`); }
   // The service refreshes every account after its first usage loop; previews in between read a cache being replaced.
-  const usageLoop = () => { try { return JSON.parse(readFileSync(join(dir, ".pacer/state/background-worker.json"), "utf8")).loops?.usage; } catch { return undefined; } };
+  const usageLoop = () => { try { return JSON.parse(readFileSync(join(dir, ".pacer/state/service-loops.json"), "utf8")).loops?.usage; } catch { return undefined; } };
   for (let n = 0; n < 1500 && !usageLoop(); n++) await Bun.sleep(20);
   if (!usageLoop()) { child.kill("SIGTERM"); await child.exited; throw new Error(`no usage loop: ${await stderr}`); }
   return {

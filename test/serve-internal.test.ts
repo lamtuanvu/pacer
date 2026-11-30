@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/cli";
 import { startServer } from "../src/serve/http";
+import { runDoctor } from "../src/install/doctor";
 import { fakeCtx } from "./helpers";
 import { executorEnv } from "../src/exec/process";
 import { keychainStubPath } from "./keychain-stub";
@@ -60,6 +61,44 @@ for (const env of [{}, { PACER_INTERNAL_TOKEN: "i".repeat(64) }]) {
     expect(ctx.env).not.toHaveProperty("PACER_INTERNAL_TOKEN");
   });
 }
+
+test("startServer no longer accepts or starts a background worker", async () => {
+  // The option itself is gone: this assignment must be a typecheck error if it ever comes back.
+  // @ts-expect-error backgroundWorker was removed with the TypeScript worker in B1.4
+  const removed: Parameters<typeof startServer>[1] = { backgroundWorker: true };
+  expect(removed).toHaveProperty("backgroundWorker");
+
+  const RealWorker = globalThis.Worker;
+  const started: string[] = [];
+  const workerSpy = spyOn(globalThis, "Worker");
+  (workerSpy as any).mockImplementation((url: string | URL) => {
+    started.push(String(url));
+    return new RealWorker(url);
+  });
+  const ctx = fakeCtx({ which: () => null });
+  const s = startServer(() => ctx, { port: 0, pumpMs: 0, listener: false });
+  try {
+    await Bun.sleep(100);
+    expect(started.length).toBe(0);
+  } finally {
+    await s.stop();
+    workerSpy.mockRestore();
+  }
+});
+
+test("doctor takes loop health from service-loops.json, not background-worker.json", async () => {
+  const ctx = fakeCtx();
+  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true });
+  writeFileSync(join(ctx.pacerHome, "state", "service-loops.json"), JSON.stringify({
+    state: "running", restarts: 1, lastError: null, managed: ["broker", "usage"],
+  }));
+  writeFileSync(join(ctx.pacerHome, "state", "background-worker.json"), JSON.stringify({
+    state: "restarting", restarts: 99, lastError: "stale",
+  }));
+  const checks = await runDoctor(ctx);
+  expect(checks.find(check => check.name === "Service loops")).toMatchObject({ level: "ok" });
+  expect(checks.some(check => check.name === "Background worker")).toBe(false);
+});
 
 test("executors never inherit any of Core's secrets", () => {
   const env = executorEnv({ PACER_INTERNAL_TOKEN: "i".repeat(64), PACER_NATIVE_CONFIG_SYNC_KEY: "k".repeat(64), PATH: "/bin" }, {});

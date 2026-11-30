@@ -153,22 +153,28 @@ test("install integrity uses hash or owned pieces and warns on missing pieces", 
   expect(find(await runDoctor(ctx, { status: async () => status() }), "Install codex").level).toBe("warn");
 });
 
-test("doctor surfaces the background worker state", async () => {
+test("doctor surfaces the service loop health from service-loops.json only", async () => {
   const ctx = fixture();
+  put(join(ctx.pacerHome, "state", "service-loops.json"), JSON.stringify({
+    state: "running", restarts: 2, lastError: null, managed: ["broker"],
+  }));
+  // A stale background-worker.json no longer produces a check.
   put(join(ctx.pacerHome, "state", "background-worker.json"), JSON.stringify({
-    state: "running", restarts: 2, lastError: null, lastHeartbeatAt: Date.now(),
+    state: "running", restarts: 99, lastError: null,
   }));
   let checks = await runDoctor(ctx, { status: async () => status() });
-  let check = find(checks, "Background worker");
+  let check = find(checks, "Service loops");
   expect(check.level).toBe("ok");
   expect(check.detail).toContain("state: running");
   expect(check.detail).toContain("restarts: 2");
+  expect(check.detail).toContain("managed: broker");
+  expect(checks.some(c => c.name === "Background worker")).toBe(false);
 
-  put(join(ctx.pacerHome, "state", "background-worker.json"), JSON.stringify({
-    state: "restarting", restarts: 5, lastError: "went silent", lastHeartbeatAt: 0,
+  put(join(ctx.pacerHome, "state", "service-loops.json"), JSON.stringify({
+    state: "restarting", restarts: 5, lastError: "went silent", managed: [],
   }));
   checks = await runDoctor(ctx, { status: async () => status() });
-  check = find(checks, "Background worker");
+  check = find(checks, "Service loops");
   expect(check.level).toBe("warn");
   expect(check.detail).toContain("went silent");
   expect(check.detail).toContain("restarts: 5");

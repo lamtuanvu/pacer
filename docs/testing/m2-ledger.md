@@ -837,8 +837,16 @@ prefix row until every op under it is accounted for.
 
 | Loop | Cadence | Owner today | Notes |
 | --- | --- | --- | --- |
-| supervision + task-JSON reconcile | 10 s + 0–2 s jitter; reconcile ≤ 1/60 s | **Rust `pacer-service`** (B1.1) | The TypeScript supervision Worker, its in-process 5 s fallback and `src/tasks/supervision-worker.ts` are deleted. Native branches settle pre-launch stops, dead runs, relaunch throttles, handover gaps and never-started runners under `task-<id>`; provider stops and Core-held checks go through `/_internal/loop-effects`. Health at `state/service-loops.json`; `doctor` reads both it and `state/background-worker.json` until B1.4. Runner spawn is owned by `RunSpawnOwner::NativeSupervisor`. Parity: `test/native-supervise-parity.test.ts`, `crates/lifecycle/tests/run_spawn_parity.rs`. |
-| pump + queue drain, auto-clean, task history, job recovery, broker, certification, usage, observations, background worker | see B1 plan | TypeScript (unchanged) | B1.2–B1.4 move these one loop family at a time and delete each TypeScript path in the same PR. |
+| supervision + task-JSON reconcile | 10 s + 0–2 s jitter; reconcile ≤ 1/60 s | **Rust `pacer-service`** (B1.1) | The TypeScript supervision Worker, its in-process 5 s fallback and `src/tasks/supervision-worker.ts` are deleted. Native branches settle pre-launch stops, dead runs, relaunch throttles, handover gaps and never-started runners under `task-<id>`; provider stops and Core-held checks go through `/_internal/loop-effects`. Health at `state/service-loops.json`, now the only health file `doctor` reads. Runner spawn is owned by `RunSpawnOwner::NativeSupervisor`. Parity: `test/native-supervise-parity.test.ts`, `crates/lifecycle/tests/run_spawn_parity.rs`. |
+| auto-clean sweep, task history, job recovery | 60 min; 24 h; once at start | **Rust `pacer-service`** (B1.3) | `Sweep`, `History` and start-up `recover_jobs` run in the Rust service; the TypeScript sweep loop, task-history child and their in-process timers are deleted. |
+| messaging broker | first 1 s, then 15 s | **Rust `pacer-service`** (B1.4) | Scheduling moved out of the TypeScript background worker. The `brokerTick` body still runs in Core through `/_internal/loop-effects` (`broker.tick`) until B2 ports it natively. |
+| certification | first 2 s, then 600 s | **Rust `pacer-service`** (B1.4) | Scheduling moved out of the TypeScript background worker; the `tick` body runs in Core through `certification.tick` until B2 ports it natively. |
+| usage | first 3 s, then 900 s | **Rust `pacer-service`** (B1.4) | `Usage` owns the per-account 15-minute `automaticAt` throttle; `refreshAccountUsage` still runs in Core through `usage.refresh` until B8 ports the full `limits.refresh`. |
+| observations | first 1 s, then 60 s | **Rust `pacer-service`** (B1.4) | Only scheduled when pump polling is on. `refreshObservations` still runs in Core through `observations.refresh` until B2 ports the full `dispatch.refresh`. |
+| pump + queue drain | 500 ms / pump cadence | TypeScript (B1.2 not on this stack) | The pump is unchanged here; it keeps its in-process timer in `src/serve/http.ts`. |
+| workflow advance | 1 s | TypeScript (request thread) | The worker's `workflow` tick moved to a single-flight timer in `src/serve/http.ts`; `recoverOrphanTurns` still runs once at start-up. |
+| snapshot / status / console terminals; desktop updates | 2 s / 60 s / 10 s; runtime tick | TypeScript (B7/B9 pending) | Unconditional request-thread timers in `src/serve/http.ts`; the desktop update runtime stays with B7. |
+| background worker | — | **Retired (B1.4)** | `src/serve/background-worker.ts`, `src/serve/worker-location.ts`, their `startServer` options, the worker health writer and the `doctor` reader branch are deleted. One scheduler per home; health is `state/service-loops.json`. |
 
 ### Private loop effects (`/_internal/loop-effects`)
 
@@ -851,6 +859,10 @@ that deletes it (B0c, B3, B5); the route and client go with the last kind.
 | `supervise.stop-reconcile` `{id}` | B1.1 | executor-provider stop branches of `superviseTaskRecord` | B0c (Rust-held one-use grants) |
 | `supervise.live-workers` `{}` | B1.1 | `reapLiveWorkers` | B3 |
 | `supervise.agent-session-checks` `{}` | B1.1 | `superviseAgentSessionChecks` | B5 |
+| `broker.tick` `{}` | B1.4 | `brokerTick` | B2 (native broker tick) |
+| `certification.tick` `{}` | B1.4 | `tick` from `certification-schedule.ts` | B2 (native certification tick) |
+| `usage.refresh` `{account}` | B1.4 | `refreshAccountUsage` (the 15-minute throttle lives in Rust) | B8 (full `limits.refresh`) |
+| `observations.refresh` `{}` | B1.4 | `refreshObservations` | B2 (full `dispatch.refresh`) |
 
 **Gate delta (B1.1):** service loops in TS −1 (supervision worker and its
 in-process fallback); `_internal` HTTP routes +1 (`/_internal/loop-effects`);
