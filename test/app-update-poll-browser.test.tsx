@@ -17,12 +17,15 @@ beforeAll(async () => {
     const op = path.slice(5);
     if (op === "update.apply") return Response.json({ job: job("running") });
     // While the service restarts, the desktop transport answers this way.
-    if (op === "job.get") return mode === "down" ? Response.json({ message: "Service is connecting" }, { status: 503 }) : Response.json(job(mode));
+    if (op === "job.get") return mode === "down" ? Response.json({ error: { code: "connecting", message: "Service is connecting" } }, { status: 503 }) : Response.json(job(mode));
     return Response.json({});
   } });
   browser = await chromium.launch({ executablePath: browserPath, headless: true });
 }, 15000);
-afterAll(async () => { server?.stop(true); await browser?.close(); });
+afterAll(async () => {
+  server?.stop(true);
+  if (browser) await Promise.race([browser.close(), new Promise((resolve) => setTimeout(resolve, 3000))]);
+});
 async function startUpdate() {
   mode = "running";
   const page = await browser.newPage();
@@ -30,7 +33,11 @@ async function startUpdate() {
   await page.getByRole("button", { name: "Install update" }).click();
   await page.locator(".u3-progress").getByText("Restart").waitFor();
   mode = "down";
-  await page.getByText("Service is connecting").waitFor({ timeout: 5000 });
+  // Reconnecting is not a pane failure: keep progress visible, no red alert.
+  await page.waitForTimeout(2000);
+  expect(await page.getByText("Something went wrong").count()).toBe(0);
+  expect(await page.getByText("Service is connecting").count()).toBe(0);
+  expect(await page.locator(".u3-progress").getByText("Restart").count()).toBe(1);
   return page;
 }
 browserTest("a poll that failed during the update's restart clears once pacer answers", async () => {
@@ -38,14 +45,14 @@ browserTest("a poll that failed during the update's restart clears once pacer an
   try {
     mode = "passed";
     await page.getByText("Updated to v0.15.1.", { exact: false }).waitFor({ timeout: 5000 });
-    await page.getByText("Service is connecting").waitFor({ state: "detached", timeout: 5000 });
+    expect(await page.getByText("Something went wrong").count()).toBe(0);
   } finally { await page.close(); }
 });
 browserTest("a finished job event clears the failed poll's error without another poll", async () => {
   const page = await startUpdate();
   try {
     await page.evaluate(passed => (window as any).fixtureJobEvent(passed), job("passed"));
-    await page.getByText("Service is connecting").waitFor({ state: "detached", timeout: 5000 });
-    expect(await page.getByText("Updated to v0.15.1.", { exact: false }).count()).toBe(1);
+    await page.getByText("Updated to v0.15.1.", { exact: false }).waitFor({ timeout: 5000 });
+    expect(await page.getByText("Something went wrong").count()).toBe(0);
   } finally { await page.close(); }
 });

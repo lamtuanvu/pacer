@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop stays signed in when the local service answers slowly under load: transient hello/snapshot/event-stream timeouts use the same consecutive-miss tolerance as heartbeats, log a distinct `stopped: …` reason when a session does end, and the task pane no longer shows a red alert for `Service is connecting` while reconnecting. A transient disconnect against the same service identity reopens the event stream with the existing cookie session instead of clearing it and running a full desktop sign-in.
+
 ## [0.20.1] - 2026-11-30
 
 ### Changed
