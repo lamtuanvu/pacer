@@ -1077,6 +1077,9 @@ pub struct Session {
     owner_identity: String,
     /// Last `client.register` id; reused across transient reconnects until the service forgets it.
     client_id: Option<String>,
+    /// Capture-worker credential from register / claim rotation; resume must pass it so the
+    /// desktop capture observer restarts after a reused session.
+    capture_token: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     pub cookies: std::sync::Arc<reqwest::cookie::Jar>,
     pub ops: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     #[cfg(feature = "native-socket")]
@@ -1111,9 +1114,16 @@ impl Session {
             reuse_fingerprint: Default::default(),
             owner_identity: String::new(),
             client_id: None,
+            capture_token: Default::default(),
             #[cfg(feature = "native-socket")]
             native: None,
         }
+    }
+    pub(crate) fn set_capture_token(&self, token: Option<String>) {
+        *self.capture_token.lock().unwrap() = token;
+    }
+    pub(crate) fn capture_token(&self) -> Option<String> {
+        self.capture_token.lock().unwrap().clone()
     }
     pub async fn connect(cli: &Cli, auth: &Url) -> Result<Self, String> {
         // Use exactly the home passed to CLI discovery, including PACER_HOME overrides.
@@ -1152,6 +1162,7 @@ impl Session {
             reuse_fingerprint: http_session.reuse_fingerprint,
             owner_identity: http_session.owner_identity,
             client_id: http_session.client_id,
+            capture_token: http_session.capture_token,
             cookies: http_session.cookies,
             ops: http_session.ops,
             native: Some(native),
@@ -1179,6 +1190,7 @@ impl Session {
             reuse_fingerprint: Default::default(),
             owner_identity,
             client_id: None,
+            capture_token: Default::default(),
             cookies,
             ops: Default::default(),
             #[cfg(feature = "native-socket")]
@@ -2082,10 +2094,11 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
     }
     let mut session = session;
     session.client_id = Some(client_id.clone());
+    let capture_token = registration["capture_worker"].as_str().map(str::to_owned);
+    session.set_capture_token(capture_token.clone());
     *app.state::<Shell>().session.lock().unwrap() = Some(session.clone());
     crate::activate(app, &session.origin, web_auth)?;
     crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
-    let capture_token = registration["capture_worker"].as_str().map(str::to_owned);
     keep_session_alive(app, cli, &session, &client_id, supervision, capture_token, None).await
 }
 /// Fingerprint compared on reuse probes. Includes owner and hello fields that exist on today's
@@ -2127,10 +2140,25 @@ async fn classify_session_reuse_probe(session: &Session) -> Result<logic::Sessio
         Err(_) => Ok(logic::SessionReuseProbe::TransientFailure),
     }
 }
+/// Client id plus optional capture credential after a resume heartbeat or re-register.
+struct RegisteredClient {
+    client_id: String,
+    capture_token: Option<String>,
+}
+/// Prefer a fresh `capture_worker` from re-register; otherwise keep the session's token.
+fn resume_capture_token(prior: Option<String>, registration: Option<&Value>) -> Option<String> {
+    registration
+        .and_then(|value| value["capture_worker"].as_str())
+        .map(str::to_owned)
+        .or(prior)
+}
 /// Reuse the registered client id when the service still knows it; otherwise register again.
 /// Register failures return `reuseFailed` so the Connect arm Recover / full-signs-in instead of
 /// calling resume again in a tight loop with a still-held session.
-async fn ensure_registered_client(session: &Session, client_id: &str) -> Result<String, String> {
+async fn ensure_registered_client(
+    session: &Session,
+    client_id: &str,
+) -> Result<RegisteredClient, String> {
     let beat = session
         .op_timeout(
             "client.heartbeat",
@@ -2144,7 +2172,10 @@ async fn ensure_registered_client(session: &Session, client_id: &str) -> Result<
         )
         .await;
     match beat {
-        Ok(_) => Ok(client_id.to_owned()),
+        Ok(_) => Ok(RegisteredClient {
+            client_id: client_id.to_owned(),
+            capture_token: resume_capture_token(session.capture_token(), None),
+        }),
         Err(message) if logic::session_end_code(&message) == "sessionExpired" => Err(message),
         Err(message) => {
             desktop_log!(
@@ -2171,12 +2202,16 @@ async fn ensure_registered_client(session: &Session, client_id: &str) -> Result<
                     )));
                 }
             };
-            registration["client_id"]
-                .as_str()
-                .ok_or_else(|| {
-                    logic::session_reuse_failed("client re-register failed: Missing client id")
-                })
-                .map(str::to_owned)
+            let new_id = registration["client_id"].as_str().ok_or_else(|| {
+                logic::session_reuse_failed("client re-register failed: Missing client id")
+            })?;
+            Ok(RegisteredClient {
+                client_id: new_id.to_owned(),
+                capture_token: resume_capture_token(
+                    session.capture_token(),
+                    Some(&registration),
+                ),
+            })
         }
     }
 }
@@ -2244,9 +2279,12 @@ async fn resume_signed_in_session(
         desktop_log!(
             "pacer lifecycle: reusing signed-in session; reopening event stream (skipping desktop sign-in)"
         );
-        let client_id = ensure_registered_client(&session, &prior_client_id).await?;
+        let registered = ensure_registered_client(&session, &prior_client_id).await?;
+        let client_id = registered.client_id;
+        let capture_token = registered.capture_token;
         let mut session = session;
         session.client_id = Some(client_id.clone());
+        session.set_capture_token(capture_token.clone());
         *app.state::<Shell>().session.lock().unwrap() = Some(session.clone());
         // Keep the webview on the service origin; only the stream/heartbeat restart.
         app.state::<Shell>().diagnosis.lock().unwrap().take();
@@ -2282,7 +2320,7 @@ async fn resume_signed_in_session(
                 &session,
                 &client_id,
                 supervision,
-                None,
+                capture_token,
                 Some(reached_connected.clone()),
             ) => result,
             result = monitor_health(app, probe_client) => result,
@@ -3698,6 +3736,31 @@ mod tests {
                 Err(code) => assert_eq!(result, Err(code.to_owned()), "HTTP {status}"),
             }
         }
+    }
+
+    #[test]
+    fn resume_carries_capture_token_from_session_or_re_register() {
+        // Structural: resume must pass a capture credential into keep_session_alive.
+        // Prefer a fresh capture_worker from re-register; otherwise keep the session's.
+        assert_eq!(
+            super::resume_capture_token(
+                Some("prior-token".into()),
+                Some(&serde_json::json!({"capture_worker":"fresh-token"}))
+            ),
+            Some("fresh-token".into())
+        );
+        assert_eq!(
+            super::resume_capture_token(Some("prior-token".into()), None),
+            Some("prior-token".into())
+        );
+        assert_eq!(
+            super::resume_capture_token(
+                Some("prior-token".into()),
+                Some(&serde_json::json!({}))
+            ),
+            Some("prior-token".into())
+        );
+        assert_eq!(super::resume_capture_token(None, None), None);
     }
 
     #[test]
