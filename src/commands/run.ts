@@ -14,7 +14,7 @@ import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 import type { Ctx } from "../types";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
-const STEP_USAGE = "usage: pacer step result --json '<JSON object>' | --file <path> | artifact <path> --label <text> | skip <id> <step> | retry <id> <step>";
+const STEP_USAGE = "usage: pacer step result --json '<JSON object>' | --file <path> | artifact <path> --label <text> | skip <id> <step> [--branch <name>] | retry <id> <step> [--branch <name>]";
 
 async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps: OpDeps): Promise<unknown> {
   assertCallerCanInvoke(ctx, op, params);
@@ -42,11 +42,12 @@ function nextActions(
       `  answer: pacer answer ${q.id} ${q.answerType === "approve_revise" ? "approve|revise [--note <text>]" : '"<answer>"'}`,
       ...(plan?.stepId === q.stepId ? [`  full plan: pacer run show ${run.id} --json`] : []));
   }
-  const failed = new Set(steps.filter(s => s.status === "failed"
-    && !steps.some(later => later.stepId === s.stepId && later.branch === s.branch && later.attempt > s.attempt))
-    .map(s => s.stepId));
-  for (const step of failed) {
-    lines.push(`failed step ${step}: pacer step retry ${run.id} ${step}  or  pacer step skip ${run.id} ${step}`);
+  const failed = steps.filter(s => s.status === "failed"
+    && !steps.some(later => later.stepId === s.stepId && later.branch === s.branch && later.attempt > s.attempt));
+  for (const s of failed) {
+    const named = s.branch ? `${s.stepId}/${s.branch}` : s.stepId;
+    const branch = s.branch ? ` --branch ${s.branch}` : "";
+    lines.push(`failed step ${named}: pacer step retry ${run.id} ${s.stepId}${branch}  or  pacer step skip ${run.id} ${s.stepId}${branch}`);
   }
   return lines;
 }
@@ -355,16 +356,20 @@ export async function stepCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): Prom
   const [sub, ...rest] = args;
   try {
     if (sub === "skip" || sub === "retry") {
-      const { pos, flags } = commandArgs(rest, [], ["json"]);
+      const { pos, flags } = commandArgs(rest, ["branch"], ["json"]);
       if (pos.length !== 2) throw Error(STEP_USAGE);
       // The person's change carries the run's current rev; a run grant's does not.
       const rev = ctx.env.PACER_RUN_GRANT ? undefined
         : (await call(ctx, "run.get", { id: pos[0] }, deps) as { run: RunLike }).run.rev;
+      const branch = typeof flags.branch === "string" && flags.branch.length > 0 ? flags.branch : undefined;
       const run = await call(ctx, sub === "skip" ? "step.skip" : "step.retry", {
-        id: pos[0], step: pos[1], ...(rev !== undefined ? { expect_rev: rev } : {}),
+        id: pos[0], step: pos[1],
+        ...(branch !== undefined ? { branch } : {}),
+        ...(rev !== undefined ? { expect_rev: rev } : {}),
       }, deps) as RunLike;
       if (flags.json) return { code: 0, out: terminalJson(run, 2), err: "" };
-      return { code: 0, out: `${run.id}  ${sub} ${pos[1]}`, err: "" };
+      const named = branch ? `${pos[1]}/${branch}` : pos[1];
+      return { code: 0, out: `${run.id}  ${sub} ${named}`, err: "" };
     }
     if (sub === "artifact") {
       const { pos, flags } = commandArgs(rest, ["label"], ["json"]);

@@ -1416,17 +1416,14 @@ test("a replayed human edge re-asserts the run's waiting status", async () => {
   expect(getRun(ctx, r.id)!.status).toBe("done");
 });
 
-// G5: several open failed fan-out branches must not make skip/retry return null.
-// One branch at a time (earliest first); documented in Known limits.
-test("skip/retry with two failed fan-out branches act on the earliest then the next", async () => {
+// F1: skip/retry name the branch; without it, several open failures refuse.
+test("skip/retry with two failed fan-out branches act on the named branch, not the earliest", async () => {
   const { skipFailedStep, retryFailedStep } = await import("../src/workflow/engine");
   const { updateRun } = await import("../src/workflow/store");
   const ctx = fakeCtx({ now: 1_700_000_000 });
   addDefinition(ctx, fanoutDef("all"), "source");
   const { deps } = fakeDeps();
   const r = await start(ctx, "t/fanout", deps);
-  // Leave the run live with two open failed branches (a join would terminalize the
-  // run; skip/retry still need a deterministic pick among open failures).
   updateStep(ctx, { runId: r.id, stepId: "check", attempt: 1, branch: "a" }, {
     status: "failed", error: "boom-a", endedAt: ctx.now,
   });
@@ -1438,24 +1435,24 @@ test("skip/retry with two failed fan-out branches act on the earliest then the n
   });
   updateRun(ctx, r.id, getRun(ctx, r.id)!.rev, { status: "waiting" });
 
-  await skipFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps);
-  expect(branchRow(ctx, r.id, "a").status).toBe("done");
-  expect(branchRow(ctx, r.id, "a").result).toEqual({ skipped: true });
-  expect(branchRow(ctx, r.id, "b").status).toBe("failed");
+  await expect(skipFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
+    .rejects.toMatchObject({ code: "invalid_input" });
+  await expect(skipFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps))
+    .rejects.toThrow(/branch/);
 
-  // advanceFrom/join may terminalize; keep the run live so the next open failure
-  // can be skipped (G5 is about picking among open failures, not join rules).
-  const afterSkipA = getRun(ctx, r.id)!;
-  if (afterSkipA.status !== "waiting" && afterSkipA.status !== "running") {
-    updateRun(ctx, r.id, afterSkipA.rev, { status: "waiting" });
-  }
-  await skipFailedStep(ctx, { runId: r.id, stepId: "check" }, undefined, deps);
+  // Press the second failed branch: skip b, leave a failed.
+  await skipFailedStep(ctx, { runId: r.id, stepId: "check", branch: "b" }, undefined, deps);
   expect(branchRow(ctx, r.id, "b").status).toBe("done");
   expect(branchRow(ctx, r.id, "b").result).toEqual({ skipped: true });
+  expect(branchRow(ctx, r.id, "a").status).toBe("failed");
 
-  // Retry with two open failures must not conflict: it picks the earliest branch.
-  // (Fan-out retry restarts the whole step attempt, so a second per-branch retry
-  // is not meaningful here — Known limits: one branch at a time for skip.)
+  const afterSkipB = getRun(ctx, r.id)!;
+  if (afterSkipB.status !== "waiting" && afterSkipB.status !== "running") {
+    updateRun(ctx, r.id, afterSkipB.rev, { status: "waiting" });
+  }
+  await skipFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps);
+  expect(branchRow(ctx, r.id, "a").status).toBe("done");
+
   const r2 = await start(ctx, "t/fanout", deps);
   updateStep(ctx, { runId: r2.id, stepId: "check", attempt: 1, branch: "a" }, {
     status: "failed", error: "boom-a", endedAt: ctx.now,
@@ -1468,12 +1465,20 @@ test("skip/retry with two failed fan-out branches act on the earliest then the n
   });
   updateRun(ctx, r2.id, getRun(ctx, r2.id)!.rev, { status: "waiting" });
 
-  await retryFailedStep(ctx, { runId: r2.id, stepId: "check" }, undefined, deps);
-  const retried = stepsOfRun(ctx, r2.id).find(s =>
+  await expect(retryFailedStep(ctx, { runId: r2.id, stepId: "check" }, undefined, deps))
+    .rejects.toMatchObject({ code: "invalid_input" });
+  await retryFailedStep(ctx, { runId: r2.id, stepId: "check", branch: "b" }, undefined, deps);
+  const failedA = stepsOfRun(ctx, r2.id).find(s =>
     s.stepId === "check" && s.branch === "a" && s.attempt === 1,
   )!;
-  expect(retried.advancedAt).toBeDefined();
+  expect(failedA.status).toBe("failed");
+  expect(failedA.advancedAt).toBeUndefined();
+  const retriedB = stepsOfRun(ctx, r2.id).find(s =>
+    s.stepId === "check" && s.branch === "b" && s.attempt === 1,
+  )!;
+  expect(retriedB.advancedAt).toBeDefined();
   expect(stepsOfRun(ctx, r2.id).some(s =>
-    s.stepId === "check" && s.attempt === 2 && (s.status === "running" || s.status === "waiting"),
+    s.stepId === "check" && s.branch === "b" && s.attempt === 2
+      && (s.status === "running" || s.status === "waiting"),
   )).toBe(true);
 });

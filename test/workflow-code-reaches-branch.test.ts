@@ -1212,15 +1212,17 @@ test("a branch at the retry cap does not block retrying the others", async () =>
   const { run, x, y } = await parkedFan(w, "all");
   await w.reject(x);
   for (let i = 0; i < 3; i++) {
-    await retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps);
+    await retryFailedStep(w.ctx, { runId: run.id, stepId: "build", branch: "x" }, undefined, w.deps);
     const next = w.taskOf(run.id, "build", "x");
     await w.execute(next, { file: `x${i}.txt` });
     await w.reject(next);
   }
-  await expect(retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps))
+  await expect(retryFailedStep(w.ctx, { runId: run.id, stepId: "build", branch: "x" }, undefined, w.deps))
     .rejects.toMatchObject({ code: "not_allowed" });
   await w.reject(y);
-  await retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps);
+  await expect(retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps))
+    .rejects.toMatchObject({ code: "invalid_input" });
+  await retryFailedStep(w.ctx, { runId: run.id, stepId: "build", branch: "y" }, undefined, w.deps);
   expect(w.step(run.id, "build", "y").status).toBe("running");
 });
 

@@ -2192,9 +2192,33 @@ function openFailedSteps(ctx: Ctx, runId: string, stepId: string): StepRow[] {
       : (a.branch ?? "").localeCompare(b.branch ?? ""));
 }
 
-/** The earliest open failure — one branch at a time (G5). */
-function latestFailedStep(ctx: Ctx, runId: string, stepId: string): StepRow | null {
-  return openFailedSteps(ctx, runId, stepId)[0] ?? null;
+/** Pick the open failure for skip/retry: the named branch, or the only open one.
+ *  Several open branches without a name refuse with how to choose. */
+function failedStepForAction(
+  ctx: Ctx,
+  runId: string,
+  stepId: string,
+  branch: string | undefined,
+): StepRow {
+  const open = openFailedSteps(ctx, runId, stepId);
+  if (open.length === 0) {
+    throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not failed`);
+  }
+  if (branch !== undefined) {
+    const row = open.find(s => s.branch === branch);
+    if (!row) {
+      throw new CoreError("conflict", `conflict: step ${stepId}/${branch} of ${runId} is not failed`);
+    }
+    return row;
+  }
+  if (open.length > 1) {
+    const names = open.map(s => s.branch ?? "(main)").join(", ");
+    throw new CoreError(
+      "invalid_input",
+      `step ${stepId} has several open failures (${names}); pass branch to choose one`,
+    );
+  }
+  return open[0]!;
 }
 
 function clearStepFailureWakeups(ctx: Ctx, row: StepRow): void {
@@ -2231,18 +2255,17 @@ function claimFailedStep<T>(ctx: Ctx, row: StepRow, expectRev: number | undefine
 }
 
 /** Skip a failed step (treat as done with `{ skipped: true }`) and advance. The person
- *  passes the run's rev; a run grant does not. */
+ *  passes the run's rev; a run grant does not. Name `branch` when several are open. */
 export async function skipFailedStep(
   ctx: Ctx,
-  input: { runId: string; stepId: string; expectRev?: number },
+  input: { runId: string; stepId: string; branch?: string; expectRev?: number },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
 ): Promise<RunRow> {
   const run = getRun(ctx, input.runId);
   if (!run) throw new CoreError("not_found", `unknown run ${input.runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${input.runId} is ${run.status}`);
-  const row = latestFailedStep(ctx, input.runId, input.stepId);
-  if (!row) throw new CoreError("conflict", `conflict: step ${input.stepId} of ${input.runId} is not failed`);
+  const row = failedStepForAction(ctx, input.runId, input.stepId, input.branch);
   const def = loadDefinition(ctx, run);
   if (!def) throw new CoreError("not_found", `missing definition for run ${input.runId}`);
   const stepDef = def.steps[input.stepId];
@@ -2266,23 +2289,21 @@ export async function skipFailedStep(
 }
 
 /** Retry a failed step by starting a new attempt. The person passes the run's rev;
- *  a run grant does not. */
+ *  a run grant does not. Name `branch` when several are open. */
 export async function retryFailedStep(
   ctx: Ctx,
-  input: { runId: string; stepId: string; expectRev?: number },
+  input: { runId: string; stepId: string; branch?: string; expectRev?: number },
   spawn?: SpawnRunner,
   deps: EngineDeps = defaultEngineDeps,
 ): Promise<RunRow> {
   const run = getRun(ctx, input.runId);
   if (!run) throw new CoreError("not_found", `unknown run ${input.runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${input.runId} is ${run.status}`);
-  const open = openFailedSteps(ctx, input.runId, input.stepId);
-  if (open.length === 0) throw new CoreError("conflict", `conflict: step ${input.stepId} of ${input.runId} is not failed`);
+  const row = failedStepForAction(ctx, input.runId, input.stepId, input.branch);
   // Cap retries per step and branch — count prior retried failures (advancedAt),
   // not loop attempt numbers (S N5). A branch at its cap does not block the others.
   const rows = stepsOfRun(ctx, input.runId);
-  const row = open.find(failed => !stepRetriesSpent(rows, failed));
-  if (!row) {
+  if (stepRetriesSpent(rows, row)) {
     throw new CoreError("not_allowed", `step ${input.stepId} has reached the retry limit (${MAX_STEP_RETRIES})`);
   }
   const def = loadDefinition(ctx, run);

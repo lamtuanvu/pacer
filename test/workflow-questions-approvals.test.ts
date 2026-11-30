@@ -444,6 +444,77 @@ test("a person retries a rejected fan-out branch without restarting the others",
   expect(getRun(w.ctx, run.id)!.rev).toBeGreaterThan(live.rev);
 });
 
+test("Skip and Retry on the second of two rejected branches name and act on that branch", async () => {
+  const w = world();
+  const def = w.install({
+    id: "t/two-fail", version: 1, entry: "review",
+    steps: {
+      review: { type: "fanout", branches: ["a", "b"], each: { type: "agent", kind: "research", prompt: "R" }, join: "all" },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  for (const name of ["a", "b"] as const) {
+    updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: name }, {
+      status: "failed", error: "review rejected", endedAt: w.ctx.now,
+    });
+  }
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.id.startsWith("step_failed:"));
+  expect(items.map(i => i.id).sort()).toEqual([
+    `step_failed:${run.id}:review#1/a`,
+    `step_failed:${run.id}:review#1/b`,
+  ].sort());
+  const second = items.find(i => i.id.endsWith("/b"))!;
+  for (const action of second.actions) {
+    expect(action.params).toMatchObject({ id: run.id, step: "review", branch: "b" });
+  }
+  expect(second.actions.find(a => a.op === "step.skip")!.confirm).toContain("review/b");
+
+  await expect(w.person("step.skip", { id: run.id, step: "review", expect_rev: getRun(w.ctx, run.id)!.rev }))
+    .rejects.toMatchObject({ code: "invalid_input" });
+  await expect(w.person("step.skip", { id: run.id, step: "review", expect_rev: getRun(w.ctx, run.id)!.rev }))
+    .rejects.toThrow(/branch/);
+
+  const skip = second.actions.find(a => a.op === "step.skip")!;
+  await w.person(skip.op, skip.params as Record<string, unknown>);
+  expect(w.rows(run.id, "review").find(s => s.branch === "b" && s.attempt === 1)).toMatchObject({
+    status: "done", result: { skipped: true },
+  });
+  expect(w.rows(run.id, "review").find(s => s.branch === "a" && s.attempt === 1)!.status).toBe("failed");
+
+  // Retry the second branch of a fresh pair.
+  const w2 = world();
+  const def2 = w2.install(def);
+  const run2 = await w2.start(def2);
+  for (const name of ["a", "b"] as const) {
+    updateStep(w2.ctx, { runId: run2.id, stepId: "review", attempt: 1, branch: name }, {
+      status: "failed", error: "review rejected", endedAt: w2.ctx.now,
+    });
+  }
+  updateRun(w2.ctx, run2.id, getRun(w2.ctx, run2.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const retry = deriveWorkflowAttention(w2.ctx).find(i => i.id.endsWith("/b"))!
+    .actions.find(a => a.op === "step.retry")!;
+  await w2.person(retry.op, retry.params as Record<string, unknown>);
+  expect(w2.rows(run2.id, "review").find(s => s.branch === "b" && s.attempt === 2)).toMatchObject({
+    status: "running",
+  });
+  expect(w2.rows(run2.id, "review").find(s => s.branch === "a" && s.attempt === 1)!.status).toBe("failed");
+
+  const shown = await runCmd(["show", run2.id], w2.ctx, {});
+  expect(shown.out).toContain(`pacer step retry ${run2.id} review --branch a`);
+  const cli = await stepCmd(["retry", run2.id, "review", "--branch", "a"], w2.ctx, {
+    spawnRunner: w2.spawn, delegate: w2.deps.delegate,
+  });
+  expect(cli).toMatchObject({ code: 0 });
+  const retriedA = w2.rows(run2.id, "review")
+    .filter(s => s.branch === "a")
+    .sort((x, y) => y.attempt - x.attempt)[0]!;
+  expect(retriedA.attempt).toBeGreaterThan(1);
+  expect(retriedA.status).toBe("running");
+});
+
 /** A waiting fan-out run with branch `a` rejected, and a live planner turn. */
 async function rejectedBranch() {
   const w = world();

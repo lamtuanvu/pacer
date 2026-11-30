@@ -8931,7 +8931,7 @@ Params JSON Schema:
 
 ### `step.retry`
 
-Retry a failed step, or a rejected fan-out branch, with a new attempt. The person passes the run's current rev; a live run grant may retry a step of its own run.
+Retry a failed step, or a rejected fan-out branch, with a new attempt. Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may retry a step of its own run.
 
 Params JSON Schema:
 
@@ -8945,6 +8945,11 @@ Params JSON Schema:
       "pattern": "^run_[a-z2-7]{10}$"
     },
     "step": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "branch": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128
@@ -8965,7 +8970,7 @@ Params JSON Schema:
 
 ### `step.skip`
 
-Skip a failed step: mark it done as skipped and advance the run. The person passes the run's current rev; a live run grant may skip a step of its own run.
+Skip a failed step: mark it done as skipped and advance the run. Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may skip a step of its own run.
 
 Params JSON Schema:
 
@@ -8979,6 +8984,11 @@ Params JSON Schema:
       "pattern": "^run_[a-z2-7]{10}$"
     },
     "step": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "branch": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128

@@ -618,7 +618,10 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
     const name = row.branch ? `${row.stepId}/${row.branch}` : row.stepId;
     const at = row.endedAt ?? row.startedAt;
     const waitingOn = runExternalCaller(root);
-    const params = { id: run.id, step: row.stepId, expect_rev: run.rev };
+    const params = {
+      id: run.id, step: row.stepId, expect_rev: run.rev,
+      ...(row.branch !== undefined ? { branch: row.branch } : {}),
+    };
     const subject = runDetailSubject(root);
     const skip: Action = {
       label: "Skip step", op: "step.skip", params,

@@ -124,11 +124,12 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
 
   // A failed step the person can recover: same Retry/Skip as Needs you and the web run view.
   if (selectedStep?.status === "failed") {
+    const failedId = `step_failed:${run.id}:${selectedStep.stepId}#${selectedStep.attempt}${
+      selectedStep.branch ? `/${selectedStep.branch}` : ""}`;
     const failed = (ctx.s.attention ?? []).find(item =>
       item.kind === "orchestrator_failed"
-      && item.run?.id === run.id
-      && item.actions.some(action => action.op === "step.retry" || action.op === "step.skip")
-      && item.id.includes(`${selectedStep.stepId}#${selectedStep.attempt}`));
+      && item.id === failedId
+      && item.actions.some(action => action.op === "step.retry" || action.op === "step.skip"));
     if (failed) {
       for (const action of failed.actions.filter(a => a.op === "step.retry" || a.op === "step.skip")) {
         const act = serviceAct(ctx, action, undefined, failed);

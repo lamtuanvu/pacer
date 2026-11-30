@@ -93,9 +93,13 @@ function requireStepResultCaller(ctx: Ctx): string {
 }
 
 /** `step.skip` / `step.retry`: a live run grant for the run, or the person with the
- *  run's rev (P2). Executors and every other scoped credential are refused. */
+ *  run's rev (P2). Executors and every other scoped credential are refused.
+ *  Pass `branch` when several fan-out failures are open. */
 async function resolveFailedStep(
-  ctx: Ctx, kind: "skip" | "retry", p: { id: string; step: string; expect_rev?: number }, deps: OpDeps,
+  ctx: Ctx,
+  kind: "skip" | "retry",
+  p: { id: string; step: string; branch?: string; expect_rev?: number },
+  deps: OpDeps,
 ) {
   const granted = !!ctx.env.PACER_RUN_GRANT || isOrchestratorSession(ctx);
   if (granted) {
@@ -113,7 +117,9 @@ async function resolveFailedStep(
   const { deps: engine, spawn } = engineDeps(deps);
   const apply = kind === "skip" ? skipFailedStep : retryFailedStep;
   const run = await apply(ctx, {
-    runId: p.id, stepId: p.step, ...(granted ? {} : { expectRev: p.expect_rev! }),
+    runId: p.id, stepId: p.step,
+    ...(p.branch !== undefined ? { branch: p.branch } : {}),
+    ...(granted ? {} : { expectRev: p.expect_rev! }),
   }, spawn, engine);
   if (!granted) {
     recordDecision(ctx, {
@@ -355,13 +361,23 @@ export const workflowOps: Record<string, OpDef> = {
     },
   }),
   "step.skip": op({
-    description: "Skip a failed step: mark it done as skipped and advance the run. The person passes the run's current rev; a live run grant may skip a step of its own run.",
-    params: z.object({ id: runId, step: z.string().min(1).max(128), expect_rev: z.number().int().positive().optional() }),
+    description: "Skip a failed step: mark it done as skipped and advance the run. Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may skip a step of its own run.",
+    params: z.object({
+      id: runId,
+      step: z.string().min(1).max(128),
+      branch: z.string().min(1).max(128).optional(),
+      expect_rev: z.number().int().positive().optional(),
+    }),
     handler: (ctx, p, deps) => resolveFailedStep(ctx, "skip", p, deps),
   }),
   "step.retry": op({
-    description: "Retry a failed step, or a rejected fan-out branch, with a new attempt. The person passes the run's current rev; a live run grant may retry a step of its own run.",
-    params: z.object({ id: runId, step: z.string().min(1).max(128), expect_rev: z.number().int().positive().optional() }),
+    description: "Retry a failed step, or a rejected fan-out branch, with a new attempt. Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may retry a step of its own run.",
+    params: z.object({
+      id: runId,
+      step: z.string().min(1).max(128),
+      branch: z.string().min(1).max(128).optional(),
+      expect_rev: z.number().int().positive().optional(),
+    }),
     handler: (ctx, p, deps) => resolveFailedStep(ctx, "retry", p, deps),
   }),
   "run.set_auto": op({

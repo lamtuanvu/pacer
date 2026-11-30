@@ -125,3 +125,23 @@ test("a budget warning press is accepted when only its live count text moved", a
   await w.call("run.seen", { id: w.id });
   await w.press(held);
 });
+
+test("Stop run from an earlier blocked episode cannot stop a later blocked episode", async () => {
+  const { clearAttentionAt, stampAttentionAt } = await import("../src/workflow/budget");
+  const w = await world("blocked");
+  const held = await w.offer("orchestrator_failed", "Stop run");
+  // Recover: a snapshot while idle drops the item so the attention store forgets its since.
+  updateRun(w.ctx, w.id, w.run().rev, { orchestratorState: "idle", reason: undefined });
+  clearAttentionAt(w.ctx, w.id, "orchestrator_failed");
+  expect((await w.call("snapshot.get", {}) as { snapshot: { attention: AttentionItem[] } }).snapshot.attention
+    .some(i => i.id === held.item.id)).toBe(false);
+  w.ctx.now += 3_600_000;
+  updateRun(w.ctx, w.id, w.run().rev, { orchestratorState: "blocked", reason: "three failures again" });
+  stampAttentionAt(w.ctx, w.id, "orchestrator_failed");
+  await w.call("run.seen", { id: w.id });
+  const again = (await w.call("snapshot.get", {}) as { snapshot: { attention: AttentionItem[] } }).snapshot.attention
+    .find(i => i.id === held.item.id)!;
+  expect(again.since).not.toBe(held.item.since);
+  await expect(w.press(held)).rejects.toMatchObject(refused);
+  expect(w.run().status).not.toBe("stopped");
+});

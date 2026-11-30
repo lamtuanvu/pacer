@@ -101,3 +101,67 @@ describe("terminal Retry step", () => {
     expect(calls).toEqual([["snapshot.get", {}], ["step.retry", { id: "run_1", step: "build", expect_rev: 26 }]]);
   });
 });
+
+describe("terminal run view r/x match the selected branch", () => {
+  test("r and x bind the second failed branch, never a substring sibling", async () => {
+    const { runViewScreen } = await import("../src/dashboard/screens/run");
+    const rebuild: AttentionItem = {
+      id: "step_failed:run_1:rebuild#1/a", kind: "orchestrator_failed", severity: "blocked", repo: null,
+      title: "Step \"rebuild/a\" failed", detail: "Retry it.", raisedAt: at - 10, since: at - 10, notify: "important",
+      run: { id: "run_1", letter: "A", title: "Ship the frame", priority: "normal" },
+      actions: [{ label: "Retry step", op: "step.retry", params: { id: "run_1", step: "rebuild", branch: "a", expect_rev: 4 }, style: "primary" }],
+    };
+    const buildB: AttentionItem = {
+      id: "step_failed:run_1:build#1/b", kind: "orchestrator_failed", severity: "blocked", repo: null,
+      title: "Step \"build/b\" failed", detail: "Retry it.", raisedAt: at - 9, since: at - 9, notify: "important",
+      run: { id: "run_1", letter: "A", title: "Ship the frame", priority: "normal" },
+      actions: [
+        { label: "Retry step", op: "step.retry", params: { id: "run_1", step: "build", branch: "b", expect_rev: 4 }, style: "primary" },
+        { label: "Skip step", op: "step.skip", params: { id: "run_1", step: "build", branch: "b", expect_rev: 4 }, confirm: "Skip step \"build/b\"?" },
+      ],
+    };
+    const detail = {
+      run: { ...run, status: "waiting", rev: 4 },
+      steps: [
+        { stepId: "rebuild", attempt: 1, branch: "a", status: "failed", startedAt: at - 20, endedAt: at - 10 },
+        { stepId: "build", attempt: 1, branch: "a", status: "failed", startedAt: at - 19, endedAt: at - 9 },
+        { stepId: "build", attempt: 1, branch: "b", status: "failed", startedAt: at - 18, endedAt: at - 8 },
+      ],
+      definition: {
+        entry: "rebuild",
+        edges: [],
+        steps: {
+          rebuild: { type: "fanout", branches: ["a"] },
+          build: { type: "fanout", branches: ["a", "b"] },
+        },
+      },
+      questions: [],
+      decisions: [],
+      graphs: [],
+    };
+    const state = { ...initialState(), screen: "runs" as const, selected: { ...initialState().selected, runs: "step:build:1:b" } };
+    const ctx = ctxOf([rebuild, buildB, failed()], {
+      state,
+      data: {
+        details: new Map(),
+        settings: {},
+        runs: { value: [run as never] },
+        runDetails: new Map([["run_1", { value: detail as never }]]),
+      },
+    });
+    const screen = runViewScreen(ctx, "run_1");
+    const selected = screen.items.find(i => i.id === "step:build:1:b")!;
+    expect(selected.keys.r?.effect).toMatchObject({
+      type: "action", action: { op: "step.retry", params: { step: "build", branch: "b" } },
+    });
+    expect(selected.keys.x?.effect).toMatchObject({
+      type: "action", action: { op: "step.skip", params: { step: "build", branch: "b" } },
+    });
+    // build#1 must not match rebuild#1/a via substring.
+    const rebuildRow = screen.items.find(i => i.id === "step:rebuild:1:a")!;
+    expect(rebuildRow.keys.r?.effect).toMatchObject({
+      action: { params: { step: "rebuild", branch: "a" } },
+    });
+    expect(JSON.stringify(rebuildRow.keys.r?.effect)).not.toContain('"step":"build"');
+  });
+});
