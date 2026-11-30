@@ -710,3 +710,119 @@ describe("confirming a one-click human-step answer", () => {
     expect(reduceKey(state, "enter", runsCtx([])).effect).toBeDefined();
   });
 });
+
+describe("long question body is bounded and scrollable; choices stay drawn", () => {
+  const END = "UNIQUE_QUESTION_END_MARKER";
+  const longQuestion = `${"WORD ".repeat(540)}${END}`; // ~2700 chars + marker
+  const yesNoOverlay = (scroll = 0) => ({
+    kind: "answer" as const,
+    title: longQuestion,
+    mode: "yes_no" as const,
+    options: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }],
+    selected: [] as string[],
+    note: "",
+    index: 0,
+    phase: "choose" as const,
+    scroll,
+    submit: () => ({ type: "navigate" as const, screen: "runs" as const }),
+  });
+  const renderAt = (width: number, height: number, overlay = yesNoOverlay()) => {
+    const s = snapshot();
+    return renderDashboard(s, width, height, s.at, {
+      theme: PLAIN_THEME,
+      state: { screen: "runs", overlay },
+      version: "0.0.0-test",
+    });
+  };
+  const strip = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
+
+  for (const [width, height] of [[120, 40], [80, 24]] as const) {
+    test(`at ${width}x${height} Yes/No and the selection marker stay on screen`, () => {
+      const text = strip(renderAt(width, height));
+      expect(text).toMatch(/[›>]\s*y\s+Yes/);
+      expect(text).toMatch(/n\s+No/);
+      expect(text).toMatch(/[↓↑] \d+ more/);
+    });
+
+    test(`at ${width}x${height} PageDown reveals the end of the question`, () => {
+      const top = strip(renderAt(width, height, yesNoOverlay(0)));
+      expect(top).not.toContain(END);
+      const bottom = strip(renderAt(width, height, yesNoOverlay(500)));
+      expect(bottom).toContain(END);
+      expect(bottom).toMatch(/[›>]\s*y\s+Yes/);
+      expect(bottom).toMatch(/n\s+No/);
+    });
+  }
+
+  test("PageUp/PageDown scroll the question body without moving the choice", () => {
+    const form = formSpecForQuestion(q({ answerType: "yes_no", text: longQuestion }));
+    const item: Item = { id: "x", primary: { label: "Answer", effect: { type: "answer-form", form } }, actions: [], keys: {} };
+    const ctx = { ...runsCtx([item]), bodyHeight: 34, page: 10 };
+    let state = trigger(initialState("runs"), item.primary).state;
+    expect(state.overlay).toMatchObject({ kind: "answer", index: 0, scroll: 0 });
+    state = reduceKey(state, "pagedown", ctx).state;
+    // One press moves by the rows shown (34 - box - 4 rows under the question - 2 markers).
+    expect(state.overlay).toMatchObject({ kind: "answer", index: 0, scroll: 26 });
+    state = reduceKey(state, "pageup", ctx).state;
+    expect(state.overlay).toMatchObject({ kind: "answer", index: 0, scroll: 0 });
+  });
+
+  test("paging down shows every line of the question", () => {
+    const numbered = Array.from({ length: 90 }, (_, i) => `row-${String(i).padStart(3, "0")}`).join("\n");
+    const form = formSpecForQuestion(q({ answerType: "yes_no", text: numbered }));
+    const item: Item = { id: "x", primary: { label: "Answer", effect: { type: "answer-form", form } }, actions: [], keys: {} };
+    for (const [width, height] of [[120, 40], [80, 24]] as const) {
+      let state = trigger(initialState("runs"), item.primary).state;
+      const seen = new Set<string>();
+      for (let press = 0; press < 40; press++) {
+        const s = snapshot();
+        const text = strip(renderDashboard(s, width, height, s.at, { theme: PLAIN_THEME, state, version: "0.0.0-test" }));
+        for (const found of text.match(/row-\d{3}/g) ?? []) seen.add(found);
+        state = reduceKey(state, "pagedown", { ...runsCtx([item]), bodyHeight: height - 6, page: height - 8 }).state;
+      }
+      expect(seen.size).toBe(90);
+    }
+  });
+
+  test("single and multi modes keep every option drawn with a long question", () => {
+    for (const mode of ["single", "multi"] as const) {
+      const s = snapshot();
+      const text = strip(renderDashboard(s, 120, 40, s.at, {
+        theme: PLAIN_THEME,
+        state: {
+          screen: "runs",
+          overlay: {
+            kind: "answer",
+            title: longQuestion,
+            mode,
+            options: [{ value: "a", label: "alpha" }, { value: "b", label: "beta" }],
+            selected: mode === "multi" ? ["a"] : [],
+            note: "",
+            index: 0,
+            phase: "choose",
+            submit: () => ({ type: "navigate", screen: "runs" }),
+          },
+        },
+        version: "0.0.0-test",
+      }));
+      expect(text).toMatch(/[›>]/);
+      expect(text).toContain("alpha");
+      expect(text).toContain("beta");
+      expect(text).toMatch(/[↓↑] \d+ more/);
+    }
+  });
+
+  test("when choices cannot fit the body height, answering is refused", () => {
+    const options = Array.from({ length: 20 }, (_, i) => ({ value: `o${i}`, label: `option ${i}` }));
+    const form = formSpecForQuestion(q({ answerType: "single", options, text: "Short?" }));
+    const item: Item = { id: "x", primary: { label: "Answer", effect: { type: "answer-form", form } }, actions: [], keys: {} };
+    // bodyHeight 6 cannot fit 20 options plus chrome.
+    const ctx = { ...runsCtx([item]), bodyHeight: 6, page: 3 };
+    const opened = trigger(initialState("runs"), item.primary).state;
+    const typed = reduceKey(opened, "1", ctx);
+    expect(typed.effect).toBeUndefined();
+    expect(typed.state.overlay).toMatchObject({ kind: "answer", error: expect.stringMatching(/taller|too small|cannot/i) });
+    const entered = reduceKey(opened, "enter", ctx);
+    expect(entered.effect).toBeUndefined();
+  });
+});

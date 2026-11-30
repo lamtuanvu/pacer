@@ -329,7 +329,7 @@ export class Dashboard {
     // requested screen is kept so finishing setup returns to it.
     const shown = { ...this.state, screen };
     const result = reduceKey(shown, key, {
-      items: view.items, tabs: tabs(this.snapshot), sections: view.sections, page: Math.max(1, ctx.height - 2), wide: ctx.wide,
+      items: view.items, tabs: tabs(this.snapshot), sections: view.sections, page: Math.max(1, ctx.height - 2), bodyHeight: ctx.height, wide: ctx.wide,
       hasDetail: !!view.detail, repos: (this.snapshot.repos ?? []).map(r => r.key), supports: this.supports, ...(view.initial ? { initial: view.initial } : {}),
     });
     this.state = result.state.screen === screen && screen !== this.state.screen ? { ...result.state, screen: this.state.screen } : result.state;

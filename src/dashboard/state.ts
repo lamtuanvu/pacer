@@ -7,6 +7,7 @@ import {
   QUESTION_ANSWER_MAX,
   QUESTION_NOTE_MAX,
 } from "./screens/answer-encoding";
+import { answerFooterRows, answerOverlayFits } from "./screens/answer-overlay-fit";
 
 export type ScreenId = "home" | "review" | "sessions" | "runs" | "settings" | "setup";
 export const SCREEN_LABELS: Record<ScreenId, string> = { home: "Home", review: "Needs you", sessions: "Tasks", runs: "Runs", settings: "Settings", setup: "Setup" };
@@ -85,6 +86,8 @@ export type Overlay =
     index: number;
     /** approve_revise moves to a note line after choosing revise. */
     phase: "choose" | "note" | "text";
+    /** First wrapped question row shown when the body is taller than the reserved area. */
+    scroll?: number;
     error?: string;
     /** True while question.answer / run.answer is in flight — blocks double Enter. */
     submitting?: boolean;
@@ -115,6 +118,8 @@ export interface KeyContext {
   sections?: string[];
   /** Body lines per page, for PgUp/PgDn. */
   page: number;
+  /** Body rows available for overlays (terminal height minus frame chrome). */
+  bodyHeight?: number;
   /** Narrow layouts drill into a detail view. */
   wide: boolean;
   /** Screens with a detail pane. */
@@ -178,6 +183,7 @@ export function trigger(state: UiState, act: Act | undefined, confirmed = false)
           note: "",
           index: form.explicit ? -1 : 0,
           phase,
+          scroll: 0,
           submit: form.submit,
         },
       },
@@ -186,8 +192,9 @@ export function trigger(state: UiState, act: Act | undefined, confirmed = false)
   return { state, effect: act.effect, act };
 }
 
-function overlayKey(state: UiState, overlay: Overlay, key: string, page: number): KeyResult {
+function overlayKey(state: UiState, overlay: Overlay, key: string, ctx: KeyContext): KeyResult {
   const close = { ...state, overlay: null };
+  const page = ctx.page;
   switch (overlay.kind) {
     case "help": {
       const step = key === "down" || key === "j" ? 1 : key === "up" || key === "k" ? -1 : key === "pagedown" ? page : key === "pageup" ? -page : 0;
@@ -243,7 +250,7 @@ function overlayKey(state: UiState, overlay: Overlay, key: string, page: number)
       return { state };
     }
     case "answer":
-      return answerOverlayKey(state, overlay, key, close);
+      return answerOverlayKey(state, overlay, key, close, ctx);
   }
 }
 
@@ -252,11 +259,42 @@ function answerOverlayKey(
   overlay: Extract<Overlay, { kind: "answer" }>,
   key: string,
   close: UiState,
+  ctx: KeyContext,
 ): KeyResult {
   if (key === "escape") return { state: close };
   if (overlay.submitting) return { state };
+  // One press moves by less than the question rows on screen, so no line is skipped:
+  // the body less the box, the rows under the question and the two "more" markers.
+  const page = Math.max(1, ctx.bodyHeight === undefined ? 1 : ctx.bodyHeight - 4 - (overlay.recommended ? 1 : 0)
+    - answerFooterRows({ phase: overlay.phase, mode: overlay.mode, optionsLength: overlay.options.length,
+      hasRecommended: !!overlay.recommended, hasError: !!overlay.error }));
+  if (key === "pagedown" || key === "pageup") {
+    const step = key === "pagedown" ? page : -page;
+    return {
+      state: {
+        ...state,
+        overlay: { ...overlay, scroll: Math.max(0, Math.min(500, (overlay.scroll ?? 0) + step)) },
+      },
+    };
+  }
+  const choicesFit = ctx.bodyHeight === undefined || answerOverlayFits({
+    phase: overlay.phase,
+    mode: overlay.mode,
+    optionsLength: overlay.options.length,
+    hasRecommended: !!overlay.recommended,
+    hasError: !!overlay.error,
+    plain: false,
+    bodyHeight: ctx.bodyHeight,
+  });
+  const refuseTiny = (): KeyResult => ({
+    state: {
+      ...state,
+      overlay: { ...overlay, error: "Make the terminal taller to see the choices and answer." },
+    },
+  });
   /** Submit without closing: invalid_input must keep picks / typed text. */
   const finish = (answer: string, note?: string): KeyResult => {
+    if (!choicesFit) return refuseTiny();
     if (answer.length > QUESTION_ANSWER_MAX) {
       return { state: { ...state, overlay: { ...overlay, error: `Answer must be at most ${QUESTION_ANSWER_MAX} characters (${answer.length}).` } } };
     }
@@ -275,6 +313,7 @@ function answerOverlayKey(
       return { state: { ...state, overlay: { ...overlay, note: Array.from(overlay.note).slice(0, -1).join(""), error: undefined } } };
     }
     if (key === "enter") {
+      if (!choicesFit) return refuseTiny();
       const note = overlay.note.trim();
       if (overlay.phase === "note" && !note) {
         return { state: { ...state, overlay: { ...overlay, error: "Add a note for the revision." } } };
@@ -324,6 +363,7 @@ function answerOverlayKey(
     return { state: { ...state, overlay: { ...overlay, selected, error: undefined } } };
   }
   if (key === "enter") {
+    if (!choicesFit) return refuseTiny();
     const current = overlay.options[overlay.index];
     if (!current) {
       return { state: { ...state, overlay: { ...overlay, error: overlay.options.length
@@ -350,6 +390,7 @@ function answerOverlayKey(
     return finish(current.value);
   }
   if (/^[1-9]$/.test(key) && overlay.mode !== "multi" && overlay.mode !== "yes_no") {
+    if (!choicesFit) return refuseTiny();
     const option = overlay.options[Number(key) - 1];
     if (!option) return { state };
     const rejected = optionValueRejected(option.value);
@@ -367,7 +408,7 @@ function answerOverlayKey(
 /** Global and list keys. Screen keys come from the selected item's `keys`. */
 export function reduceKey(state: UiState, key: string, ctx: KeyContext): KeyResult {
   if (key === "interrupt") return { state, quit: true };
-  if (state.overlay) return overlayKey(state, state.overlay, key, ctx.page);
+  if (state.overlay) return overlayKey(state, state.overlay, key, ctx);
   const item = selectedItem(state, ctx.items, ctx.initial);
   const detail = state.focus === "detail";
 
