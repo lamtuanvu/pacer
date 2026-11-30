@@ -12,8 +12,11 @@ pub fn limits(args: &[String], env: &Env) -> CmdResult {
     let json = parsed.has("json");
     match parsed.pos.first().map(String::as_str) {
         Some("check") if parsed.pos.len() == 1 => {
+            if json {
+                return tasks::call_pretty("limits.check", json!({}), env, 1);
+            }
             let result = tasks::call("limits.check", json!({}), env);
-            if result.code != 0 || !json {
+            if result.code != 0 {
                 return result;
             }
             CmdResult::ok(limits::check_rows(&result.out))

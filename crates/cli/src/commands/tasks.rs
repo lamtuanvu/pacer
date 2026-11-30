@@ -28,6 +28,18 @@ pub fn call(op: &str, params: Value, env: &Env) -> CmdResult {
     call_both(op, params, env, true, |result| compact(result), |result| compact(result))
 }
 
+/// Call one op and pretty-print its result with the given indent.
+pub fn call_pretty(op: &str, params: Value, env: &Env, indent: usize) -> CmdResult {
+    call_both(
+        op,
+        params,
+        env,
+        true,
+        |result| pretty(result, indent),
+        |result| pretty(result, indent),
+    )
+}
+
 /// Call one op with separate JSON and text renderers.
 fn call_both(
     op: &str,

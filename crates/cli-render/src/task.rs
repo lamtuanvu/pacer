@@ -287,3 +287,55 @@ pub fn summarize_task(task: &Value) -> Value {
 fn json_str(value: &str) -> Value {
     Value::String(value.to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn fallback_text_uses_the_seed_wording() {
+        let fallback = json!({
+            "requested": "codex", "executor": "claude-code", "reason": "quota"
+        });
+        assert_eq!(
+            fallback_text(&fallback),
+            "requested codex, ran on claude-code: quota"
+        );
+    }
+
+    #[test]
+    fn render_task_shows_id_state_and_goal() {
+        let task = json!({
+            "id": "t-1",
+            "state": "done",
+            "brief": {"goal": "fix things", "repo": "/repo"},
+            "attempts": [{"executor": "codex", "exitCode": 0}],
+            "result": {"files": "a.ts", "report": "ok", "exitCode": 0}
+        });
+        let rendered = render_task(&task);
+        assert!(rendered.starts_with("t-1  done  executor: codex"));
+        assert!(rendered.contains("goal: fix things"));
+        assert!(rendered.contains("repo: /repo"));
+        assert!(rendered.contains("attempts: codex (exit 0)"));
+        assert!(rendered.contains("report:\nok"));
+    }
+
+    #[test]
+    fn summarize_task_uses_the_protocol_field_names() {
+        let task = json!({
+            "id": "t-1",
+            "title": "one",
+            "brief": {"goal": "g"},
+            "state": "done",
+            "kind": "feature",
+            "requestedExecutor": "codex",
+            "attempts": []
+        });
+        let summary = summarize_task(&task);
+        assert_eq!(summary.get("task_id"), Some(&json!("t-1")));
+        assert_eq!(summary.get("requested_executor"), Some(&json!("codex")));
+        assert_eq!(summary.get("placement"), Some(&Value::Null));
+        assert!(summary.get("attempts").and_then(Value::as_array).is_some_and(Vec::is_empty));
+    }
+}

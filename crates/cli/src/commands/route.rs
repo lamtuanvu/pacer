@@ -21,11 +21,17 @@ pub fn route(args: &[String], env: &Env) -> CmdResult {
         if goal.map_or(true, |text| text.trim().is_empty()) {
             return CmdResult::fail(2, "pacer: --explain needs --goal <text> or --goal-file <path>");
         }
-        return tasks::call("dispatch.explain", json!({"goal": goal.unwrap_or_default()}), env);
+        let params = json!({"goal": goal.unwrap_or_default()});
+        return if parsed.has("json") {
+            tasks::call_pretty("dispatch.explain", params, env, 1)
+        } else {
+            tasks::call("dispatch.explain", params, env)
+        };
     }
     if parsed.opts.get("repo") == Some(&Flag::True) {
         return CmdResult::fail(2, "pacer: --repo requires a path or repository key");
     }
+    let json = parsed.has("json");
     let kind = parsed.pos.first().cloned();
     let mut params = json!({});
     if let Some(kind) = kind {
@@ -33,6 +39,9 @@ pub fn route(args: &[String], env: &Env) -> CmdResult {
     }
     if let Some(Flag::Value(repo)) = parsed.opts.get("repo") {
         params["repo"] = json!(repo);
+    }
+    if json {
+        return tasks::call_pretty("routing.route", params, env, 1);
     }
     tasks::call("routing.route", params, env)
 }
