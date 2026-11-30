@@ -20,11 +20,12 @@ import { LinkedTerminal } from './LinkedTerminal';
 import { PlainLog } from './PlainLog';
 import { interactiveHost, sessionActive, answerRestartsFor } from '../../term/activity';
 import { sessionStatus, phaseWords, taskStatus, taskOutcome } from '../../../../src/view-model/words';
+import { isConnectingError } from '../../data/api';
 import type { Resource, SessionData, SessionActions, Action } from './types';
 export type { SessionData, SessionActions, Resource } from './types';
 export type SessionTab = 'terminal' | 'changes' | 'brief';
 export interface SessionProps extends SessionActions {
-  embedded?: boolean; data?: SessionData | null; loading?: boolean; error?: string | null; initialTab?: SessionTab; view?:SessionTab;
+  embedded?: boolean; data?: SessionData | null; loading?: boolean; error?: unknown; initialTab?: SessionTab; view?:SessionTab;
   onReload?: () => void; onTakeover?: () => void; takeoverBusy?: boolean; takeoverStarting?: boolean;
   /** The terminal reached a live session host; rereads session data that still says not live. */
   onSessionLive?: () => void;
@@ -86,8 +87,14 @@ export function Session({ embedded = false, data, loading, error, initialTab, vi
     } catch (e) { setActionError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
-  if (error) return <section className="pc-session" role="alert"><p>{error}</p>{onReload && <Button onClick={onReload}>Try again</Button>}</section>;
-  if (!data && loading && !error) return <Skeleton layout="task" label="Loading the task" />;
+  // Reconnect is not a pane failure: keep prior session/terminal mounted; skeleton only when nothing loaded yet.
+  if (isConnectingError(error)) {
+    if (!data) return <Skeleton layout="task" label="Loading the task" />;
+  } else if (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    return <section className="pc-session" role="alert"><p>{text}</p>{onReload && <Button onClick={onReload}>Try again</Button>}</section>;
+  }
+  if (!data && loading) return <Skeleton layout="task" label="Loading the task" />;
   if (!data) return <section className="pc-session" role="status">Session not found.</section>;
   const session = data.session, status = taskStatus(data);
   const canAttach = (target: 'orca' | 'terminal') => !!session?.targets.includes(target) && !!(onAttach || onAction) && !busy;
