@@ -19,6 +19,7 @@ import { EmptyState, FilterChip, SegmentedControl } from "../../ds/Patterns";
 import { useDialogs } from "../../ds/useDialogs";
 import { AppLink } from "../../navigation";
 import { routes, type RouteQuery } from "../../router";
+import { NARROW_MEDIA, useMedia } from "../../shell/narrow";
 import { useWorkspaceKey, useWorkspaceState } from "../../workspace/state";
 import { ErrorMessage, useTaskContext } from "../task-shared";
 import { tokenValue, type TraceTree } from "../trace/model";
@@ -31,6 +32,7 @@ import {
   resolveDismissEligibility,
   organizeWorkspaceTasks,
   selectedDismissableIds,
+  sessionIconStrip,
   workspaceCardPrimaryAction,
   workspaceListKeepsTask,
   type FoldedWorkspaceTask,
@@ -513,6 +515,9 @@ function WorkspaceCard({
   onRetry: () => void;
   onOpenResult: () => void;
 }) {
+  const narrow = useMedia(NARROW_MEDIA);
+  const coarsePointer = useMedia("(pointer: coarse)");
+  const compactStrip = narrow || coarsePointer;
   const node = folded.node;
   const title = node.title;
   const tone = node.attention !== "none" ? node.attention : node.state.tone;
@@ -552,15 +557,23 @@ function WorkspaceCard({
   const toggle = <Button className="pc-workspace-session-toggle" variant="quiet" size="sm" aria-label={`${expanded ? "Collapse" : "Expand"} sessions for ${title}`} aria-expanded={expanded} onClick={onToggle}>
     <span>{sessions.length} {sessions.length === 1 ? "session" : "sessions"}</span><Icon name="chevron-down" />
   </Button>;
+  const strip = sessionIconStrip(sessions.length, compactStrip ? 1 : 2);
   const sessionIcons = !expanded && sessions.length > 0 ? (
-    <span className="pc-workspace-session-icons">{sessions.map(s => (
-      <Tooltip key={s.id} text={`${s.name} · ${s.state}`}>
-        <IconButton className="pc-workspace-session-icon" size="sm" variant="quiet" aria-label={`${s.name} · ${s.state}`} onClick={s.open}>
-          {s.shell ? <span aria-hidden="true">⌘</span> : <AgentMark agent={s.agent} size={16} />}
-          <span aria-hidden="true" className={`pc-workspace-dot pc-workspace-dot--${s.state === "Live" ? "info" : "neutral"}${s.state === "Live" ? " pc-status-dot__dot--live" : ""}`} />
-        </IconButton>
-      </Tooltip>
-    ))}</span>
+    <span className="pc-workspace-session-icons">
+      {sessions.slice(0, strip.show).map(s => (
+        <Tooltip key={s.id} text={`${s.name} · ${s.state}`}>
+          <IconButton className="pc-workspace-session-icon" size="sm" variant="quiet" aria-label={`${s.name} · ${s.state}`} onClick={s.open}>
+            {s.shell ? <span aria-hidden="true">⌘</span> : <AgentMark agent={s.agent} size={16} />}
+            <span aria-hidden="true" className={`pc-workspace-dot pc-workspace-dot--${s.state === "Live" ? "info" : "neutral"}${s.state === "Live" ? " pc-status-dot__dot--live" : ""}`} />
+          </IconButton>
+        </Tooltip>
+      ))}
+      {strip.more > 0 && (
+        <span className="pc-workspace-session-more" title={`${strip.more} more sessions`} aria-label={`${strip.more} more sessions`}>
+          +{strip.more}
+        </span>
+      )}
+    </span>
   ) : null;
 
   return <article className={`pc-workspace-card pc-workspace-card--${tone}${selected ? " pc-workspace-card--selected" : ""}`}>

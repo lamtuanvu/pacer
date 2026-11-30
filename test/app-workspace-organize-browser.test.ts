@@ -25,6 +25,7 @@ browserTest("workspace.css does not kill Settings or Setup left-panel scrolling 
         : `<section class="pc-setup-rail">${Array.from({ length: 40 }, (_, i) =>
             `<p>Setup row ${i}</p>`).join("")}<button class="pc-btn" type="button">Last setup item</button></section>`;
       const label = kind === "settings" ? "Settings" : "Setup steps";
+      // Cached hidden workspace list must not trigger :has(...) overflow:hidden on Setup/Settings.
       await page.setContent(`<!doctype html><style>${css}
         html,body,#root{height:100%;margin:0}
         .pc-app{display:flex;height:100%}
@@ -34,13 +35,29 @@ browserTest("workspace.css does not kill Settings or Setup left-panel scrolling 
       <div class="pc-app" id="root">
         <aside class="pc-side-panel pc-side-panel--left pc-side-panel--wide" aria-label="${label}">
           <div class="pc-side-panel__content">
-            <div class="pc-frame-slot"><div class="pc-view-slot">${inner}</div></div>
+            <div class="pc-frame-slot">
+              <div class="pc-view-slot" hidden inert><div class="pc-workspace-list"><div class="pc-workspace-list__body">Cached workspace</div></div></div>
+              <div class="pc-view-slot">${inner}</div>
+            </div>
           </div>
         </aside>
         <main class="pc-main"><p>Main</p></main>
       </div>`);
       const slot = page.locator(".pc-frame-slot");
       const contentEl = page.locator(".pc-side-panel__content");
+      const shape = await page.evaluate(() => {
+        const panel = document.querySelector(".pc-side-panel--left")!;
+        return {
+          hasHiddenList: !!document.querySelector(".pc-view-slot[hidden] .pc-workspace-list"),
+          hasVisibleList: !!document.querySelector(".pc-view-slot:not([hidden]) > .pc-workspace-list"),
+          contentOverflow: getComputedStyle(panel.querySelector(".pc-side-panel__content")!).overflowY,
+          slotOverflow: getComputedStyle(panel.querySelector(".pc-frame-slot")!).overflowY,
+        };
+      });
+      expect(shape.hasHiddenList).toBe(true);
+      expect(shape.hasVisibleList).toBe(false);
+      expect(shape.contentOverflow).not.toBe("hidden");
+      expect(shape.slotOverflow).not.toBe("hidden");
       const scrollers = [slot, contentEl];
       let scrolled = false;
       for (const scroller of scrollers) {
@@ -54,22 +71,25 @@ browserTest("workspace.css does not kill Settings or Setup left-panel scrolling 
         scrolled = true;
         break;
       }
-      expect(scrolled, `${kind} must scroll`).toBe(true);
+      expect(scrolled, `${kind} must scroll with a cached hidden workspace list present`).toBe(true);
       const last = kind === "settings"
         ? page.getByRole("link", { name: "Last settings item" })
         : page.getByRole("button", { name: "Last setup item" });
       const lastBox = (await last.boundingBox())!;
       const panelBox = (await page.locator(".pc-side-panel--left").boundingBox())!;
       expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(panelBox.y + panelBox.height + 2);
-      expect(await page.evaluate(() => !!document.querySelector(".pc-workspace-list"))).toBe(false);
       await page.close();
     }
   } finally {
     await browser.close();
   }
 });
-
-async function openOrganizePage(width: number, height: number, theme: "light" | "dark" = "dark") {
+async function openOrganizePage(
+  width: number,
+  height: number,
+  theme: "light" | "dark" = "dark",
+  opts: { pointer?: "fine" | "coarse" } = {},
+) {
   const result = await Bun.build({
     entrypoints: ["test/fixtures/workspace-organize-browser.tsx"],
     target: "browser",
@@ -81,6 +101,18 @@ async function openOrganizePage(width: number, height: number, theme: "light" | 
   const browser = await chromium.launch({ executablePath: browserPath!, headless: true, timeout: 20_000 });
   const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme });
   page.setDefaultTimeout(5_000);
+  if (opts.pointer) {
+    await page.addInitScript(kind => {
+      const native = window.matchMedia.bind(window);
+      window.matchMedia = ((query: string) => {
+        const coarse = kind === "coarse";
+        if (/pointer:\s*coarse/.test(query)) return { matches: coarse, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false; } } as MediaQueryList;
+        if (/pointer:\s*fine/.test(query)) return { matches: !coarse, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false; } } as MediaQueryList;
+        if (/hover:\s*none/.test(query)) return { matches: coarse, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false; } } as MediaQueryList;
+        return native(query);
+      }) as typeof window.matchMedia;
+    }, opts.pointer);
+  }
   await page.route("http://pacer.test/**", r => r.fulfill({ contentType: "text/html", body: '<!doctype html><div id="app"></div>' }));
   await page.goto("http://pacer.test/#/workspace");
   await page.addStyleTag({ content: css });
@@ -287,5 +319,78 @@ browserTest("card title More and footer controls never overlap in idle/hover/sel
   }
   if (process.env.PACER_ORG_EVIDENCE) {
     await Bun.write(`${process.env.PACER_ORG_EVIDENCE}/control-overlap.json`, JSON.stringify(evidence, null, 2));
+  }
+});
+
+browserTest("six session icons stay capped with +N and never overlap footer controls", async () => {
+  const cases: Array<{ width: number; height: number; panel?: number; pointer: "fine" | "coarse"; maxIcons: number }> = [
+    { width: 1440, height: 900, panel: 260, pointer: "fine", maxIcons: 2 },
+    { width: 1440, height: 900, panel: 260, pointer: "coarse", maxIcons: 1 },
+    { width: 375, height: 812, pointer: "fine", maxIcons: 1 },
+    { width: 375, height: 812, pointer: "coarse", maxIcons: 1 },
+  ];
+  const evidence: Record<string, unknown> = {};
+  for (const scenario of cases) {
+    const { browser, page } = await openOrganizePage(scenario.width, scenario.height, "dark", { pointer: scenario.pointer });
+    try {
+      if (scenario.panel) {
+        await page.evaluate(width => {
+          const panel = document.querySelector(".pc-side-panel--left") as HTMLElement | null;
+          if (!panel) return;
+          panel.style.setProperty("--pc-panel-width", String(width));
+          panel.style.width = `${width}px`;
+          panel.style.flexBasis = `${width}px`;
+        }, scenario.panel);
+        await page.waitForTimeout(40);
+      }
+      const card = page.locator(".pc-workspace-card").filter({ hasText: "Organize fixture task 0" }).first();
+      await card.waitFor();
+      // Ensure the collapsed strip is showing (toggle once if expanded by default).
+      if (await card.locator(".pc-workspace-session-icons").count() === 0) {
+        await card.locator(".pc-workspace-session-toggle").click();
+      }
+      const key = `${scenario.panel ?? scenario.width}-${scenario.pointer}`;
+      const metrics = await card.evaluate(node => {
+        const icons = node.querySelectorAll(".pc-workspace-session-icon");
+        const more = node.querySelector(".pc-workspace-session-more");
+        const footer = node.querySelector(".pc-workspace-card__footer") as HTMLElement | null;
+        const controls = Array.from(node.querySelectorAll(
+          ".pc-workspace-session-icon, .pc-workspace-session-more, .pc-workspace-card__agent, .pc-workspace-tries, .pc-workspace-session-toggle",
+        )).map(el => {
+          const r = el.getBoundingClientRect();
+          return {
+            name: el.getAttribute("aria-label") || el.className,
+            left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height,
+          };
+        }).filter(item => item.width > 0 && item.height > 0);
+        const overlaps = [];
+        for (let i = 0; i < controls.length; i++) {
+          for (let j = i + 1; j < controls.length; j++) {
+            const a = controls[i]!, b = controls[j]!;
+            if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+              overlaps.push(`${a.name} ∩ ${b.name}`);
+            }
+          }
+        }
+        return {
+          iconCount: icons.length,
+          more: more?.textContent || null,
+          toggle: footer?.querySelector(".pc-workspace-session-toggle")?.textContent || null,
+          overlaps,
+          overflowX: footer ? footer.scrollWidth > footer.clientWidth + 1 : null,
+        };
+      });
+      evidence[key] = metrics;
+      expect(metrics.iconCount, key).toBeLessThanOrEqual(scenario.maxIcons);
+      expect(metrics.more, key).toMatch(/^\+\d+$/);
+      expect(metrics.toggle, key).toMatch(/6 sessions/);
+      expect(metrics.overlaps, key).toEqual([]);
+      expect(metrics.overflowX, key).toBe(false);
+    } finally {
+      await browser.close();
+    }
+  }
+  if (process.env.PACER_ORG_EVIDENCE) {
+    await Bun.write(`${process.env.PACER_ORG_EVIDENCE}/session-strip.json`, JSON.stringify(evidence, null, 2));
   }
 });

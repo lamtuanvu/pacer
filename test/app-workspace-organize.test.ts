@@ -11,6 +11,7 @@ import {
   organizeWorkspaceTasks,
   sectionForBucket,
   selectedDismissableIds,
+  sessionIconStrip,
   workspaceCardPrimaryAction,
   workspaceListKeepsTask,
   type OrganizeTask,
@@ -457,4 +458,13 @@ test("subtask state checks always block the parent even when taskTree only index
     membersById: new Map([["parent-ok", [failedChild]]]),
     holdsTask: () => false,
   }).ok).toBe(false);
+});
+
+test("sessionIconStrip caps visible icons and reports the overflow count", () => {
+  expect(sessionIconStrip(0)).toEqual({ show: 0, more: 0 });
+  expect(sessionIconStrip(1)).toEqual({ show: 1, more: 0 });
+  expect(sessionIconStrip(2)).toEqual({ show: 2, more: 0 });
+  expect(sessionIconStrip(3)).toEqual({ show: 2, more: 1 });
+  expect(sessionIconStrip(6)).toEqual({ show: 2, more: 4 });
+  expect(sessionIconStrip(6, 1)).toEqual({ show: 1, more: 5 });
 });

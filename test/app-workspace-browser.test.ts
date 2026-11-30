@@ -127,7 +127,8 @@ browserTest('workspace resumes pending takeover and can control existing interac
    expect(await page.locator('.pc-workspace-panel-details').textContent()).not.toContain('read-only');
    await head.click();expect(page.url()).toContain('#/workspace');
    await page.getByRole('button',{name:'Collapse sessions for Inspect workspace session',exact:true}).click();
-   expect(await page.locator('.pc-workspace-session-icon').first().evaluate(n=>getComputedStyle(n).width)).toBe('26px');
+   // Session marks are intentionally 24px in the organized card footer (was 26px).
+   expect(await page.locator('.pc-workspace-session-icon').first().evaluate(n=>getComputedStyle(n).width)).toBe('24px');
    expect(await page.locator('.pc-workspace-session-toggle').evaluate(n=>getComputedStyle(n).height)).toBe('22px');
    await page.getByRole('button',{name:'Expand sessions for Inspect workspace session',exact:true}).click();
    expect(await page.locator('.pc-workspace-session-row').first().evaluate(n=>getComputedStyle(n).minHeight)).toBe('28px');

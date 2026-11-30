@@ -489,3 +489,9 @@ export function organizeWorkspaceTasks(
 
   return { sections, empty: !sections.length };
 }
+
+/** Cap the collapsed session-icon strip so many sessions cannot overflow the footer. */
+export function sessionIconStrip(total: number, maxVisible = 2): { show: number; more: number } {
+  const show = Math.max(0, Math.min(maxVisible, total));
+  return { show, more: Math.max(0, total - show) };
+}

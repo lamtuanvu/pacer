@@ -51,8 +51,29 @@ const api = {
     if (op === "task.get") return { ...tasks.find(t => t.id === params.id), attempts: tasks.find(t => t.id === params.id)?.attempts ?? [], work: false };
     if (op === "dispatch.list") return { tasks: [] };
     if (op === "dispatch.tree") return { nodes: [], totals: {} };
-    if (op === "terminal.list") return [];
-    if (op === "session.agent.list") return [];
+    if (op === "terminal.list") {
+      return Array.from({ length: 2 }, (_, i) => ({
+        id: `shell-org-${i}`,
+        cwd: "/tmp",
+        title: `Shell ${i + 1}`,
+        live: i === 0,
+        cols: 80,
+        rows: 24,
+        attach: { ws: `/shell-${i}` },
+      }));
+    }
+    if (op === "session.agent.list") {
+      return Array.from({ length: 3 }, (_, i) => ({
+        id: `agent-org-${i}`,
+        task_id: "org-0",
+        executor: "codex",
+        ordinal: i + 1,
+        live: i === 0,
+        state: i === 0 ? "running" : "ended",
+        request: `Agent ${i + 1}`,
+        ownerTask: tasks[0],
+      }));
+    }
     if (op === "task.session") return { host: "builtin", live: false, driving: false, takeover: { available: false }, attempt: 1, cols: 80, rows: 24, controller: null, viewers: 0, capabilities: { control: true, resize: true }, attach: { ws: "/session" } };
     if (op === "task.dismiss") {
       for (const id of params.ids ?? []) {

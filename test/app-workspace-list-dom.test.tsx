@@ -448,9 +448,10 @@ test("title-row More reserves width and the narrow bar clears Ask pacer", async 
   expect(css).toMatch(/\.pc-workspace-card__more\{[^}]*flex:\s*none/);
   expect(css).not.toMatch(/\.pc-workspace-card__acts\{/);
   expect(css).toMatch(/\.pc-app--narrow \.pc-workspace--inline \.pc-workspace-list__bar\{[^}]*frame-launcher-narrow/);
-  // Bound only when the workspace list is present — Settings/Setup/Scope must keep scrolling.
-  expect(css).toMatch(/\.pc-side-panel--left:has\(\.pc-workspace-list\)>\.pc-side-panel__content\{/);
-  expect(css).toMatch(/\.pc-side-panel--left:has\(\.pc-workspace-list\) \.pc-frame-slot\{/);
+  // Bound only when the visible view-slot hosts the list — a cached [hidden] workspace must not match.
+  expect(css).toMatch(/\.pc-side-panel--left:has\(\.pc-view-slot:not\(\[hidden\]\) > \.pc-workspace-list\)>\.pc-side-panel__content\{/);
+  expect(css).toMatch(/\.pc-side-panel--left:has\(\.pc-view-slot:not\(\[hidden\]\) > \.pc-workspace-list\) \.pc-frame-slot\{/);
+  expect(css).not.toMatch(/\.pc-side-panel--left:has\(\.pc-workspace-list\)>\.pc-side-panel__content\{/);
   expect(css).not.toMatch(/\.pc-side-panel--left>\.pc-side-panel__content\{/);
   expect(css).not.toMatch(/\.pc-side-panel--left \.pc-frame-slot\{/);
   expect(css).toMatch(/@media\(max-width:560px\),\(pointer:coarse\)\{[^}]*\.pc-workspace-card__more\{[^}]*control-touch/);

@@ -12,7 +12,7 @@
 .pc-workspace-question-chip__action{flex:none;font-size:var(--type-caption-size);line-height:var(--type-caption-line);font-weight:var(--type-body-strong-weight);color:var(--warn-fg)}
 .pc-workspace-content>.pc-terminal-view{flex:1;min-height:0}.pc-workspace-content .pc-terminal-frame{display:flex;flex-direction:column;flex:1;min-height:0;border:0;border-radius:0}.pc-workspace-content .pc-terminal-pane{height:100%;flex:1;min-height:0}
 /* Toolbar + scrolling body + bar stay bounded by the visible panel height. */
-.pc-workspace-list{display:flex;flex-direction:column;gap:0;padding:0;min-height:0;flex:1;height:100%;max-height:100%;overflow:hidden;position:relative;font-size:var(--type-body-size)}
+.pc-workspace-list{display:flex;flex-direction:column;gap:0;padding:0;min-height:0;flex:1;max-height:100%;overflow:hidden;position:relative;font-size:var(--type-body-size)}
 .pc-workspace-list__toolbar{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3) var(--space-3) var(--space-2);border-bottom:1px solid var(--line);flex:none}
 .pc-workspace-list__head{display:flex;align-items:center;gap:var(--space-3);min-height:var(--size-28);padding:0;flex:none}
 .pc-workspace-list__head>b{flex:1;font-size:var(--type-headline-size);font-weight:var(--type-headline-weight);line-height:var(--type-headline-line);min-width:0}
@@ -29,9 +29,9 @@
 .pc-workspace-list__bar{flex:none;display:flex;align-items:center;gap:var(--space-1\.5);margin:0 var(--space-2) var(--space-2);padding:var(--space-2);border-radius:var(--radius-lg);border:1px solid var(--line);background:var(--surface-card);z-index:var(--layer-sticky)}
 .pc-workspace-list__bar>b,.pc-workspace-list__bar>span{flex:1;min-width:0;padding-left:var(--space-1);font-size:var(--type-caption-size)}
 .pc-workspace-list__bar-reason{color:var(--ink-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-/* Bound only the Workspace list panel; Settings/Setup/Scope keep their own scrollports. */
-.pc-side-panel--left:has(.pc-workspace-list)>.pc-side-panel__content{flex:1;min-height:0;overflow:hidden}
-.pc-side-panel--left:has(.pc-workspace-list) .pc-frame-slot{display:flex;flex-direction:column;flex:1;min-height:0;height:100%;overflow:hidden}
+/* Bound only when the visible left slot hosts the list — a cached [hidden] workspace must not steal Setup/Scope scroll. */
+.pc-side-panel--left:has(.pc-view-slot:not([hidden]) > .pc-workspace-list)>.pc-side-panel__content{flex:1;min-height:0;overflow:hidden}
+.pc-side-panel--left:has(.pc-view-slot:not([hidden]) > .pc-workspace-list) .pc-frame-slot{display:flex;flex-direction:column;flex:1;min-height:0;height:100%;overflow:hidden}
 .pc-workspace-section{display:flex;flex-direction:column;padding-top:var(--space-1\.5)}
 .pc-workspace-section__head{display:flex;align-items:center;gap:var(--space-2);min-height:var(--size-30);padding:0 var(--space-1\.5)}
 .pc-workspace-section__toggle.pc-btn,.pc-workspace-section__toggle.pc-btn[aria-expanded=true]{flex:1;min-width:0;height:auto;min-height:var(--size-30);justify-content:flex-start;gap:var(--space-1\.5);padding:0;font-size:var(--type-label-size);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-muted);background:transparent}
@@ -70,27 +70,28 @@
 .pc-workspace-tries.pc-btn{flex:none;height:auto;min-height:0;padding:var(--space-half) var(--space-1\.5);border-radius:var(--radius-full);border:1px solid var(--line);background:var(--surface-lane);font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight);color:var(--ink-secondary)}
 /* Raise the card so the ActionMenu surface sits above neighbors without clipping focus rings. */
 .pc-workspace-card:has(.pc-action-menu__items){position:relative;z-index:var(--layer-overlay)}
-@media (hover:none),(pointer:coarse){.pc-workspace-session-icons{max-width:none}}
 .pc-workspace-try.pc-btn{display:flex;gap:var(--space-2);align-items:center;align-self:stretch;box-sizing:border-box;margin:0 var(--space-1\.5) var(--space-1) var(--size-24);padding:var(--space-1) var(--space-2);border-radius:var(--radius-md);border:1px solid var(--line);background:var(--surface-card);font-size:var(--type-caption-size);color:var(--ink-secondary);height:auto;min-height:0;width:auto;justify-content:flex-start;text-align:left}
 .pc-workspace-try__label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
 .pc-workspace-try__age{flex:none;margin-left:auto;color:var(--ink-muted)}
 .pc-workspace-try--warn{color:var(--warn-fg)}.pc-workspace-try--bad{color:var(--bad-fg)}.pc-workspace-try--info{color:var(--info-fg)}.pc-workspace-try--good{color:var(--good-fg)}
 .pc-workspace-card__sessions{display:flex;flex-direction:column;min-width:0}
 .pc-workspace-session-toggle.pc-btn{flex:0 0 auto;margin-left:auto;gap:var(--space-1);padding:0 var(--space-1);height:var(--size-22);min-height:0;border:0;border-radius:var(--radius-sm);font-size:var(--type-caption-size);font-weight:var(--type-body-weight);color:var(--ink-muted);white-space:nowrap}
-.pc-workspace-session-icons{display:flex;flex:0 1 auto;min-width:0;max-width:var(--size-48);gap:var(--space-half);overflow:visible;scrollbar-width:none;align-items:center}.pc-workspace-session-icons>.pc-tooltip{position:relative;flex:none;width:var(--size-24);height:var(--size-24);overflow:visible}
+.pc-workspace-session-icons{display:flex;flex:0 1 auto;min-width:0;max-width:calc(var(--size-24) * 2 + var(--size-28) + var(--space-1));gap:var(--space-half);overflow:visible;scrollbar-width:none;align-items:center}.pc-workspace-session-icons>.pc-tooltip{position:relative;flex:none;width:var(--size-24);height:var(--size-24);overflow:visible}
+.pc-workspace-session-more{flex:none;min-width:var(--size-24);height:var(--size-24);display:inline-grid;place-items:center;font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight);color:var(--ink-muted);font-variant-numeric:tabular-nums}
 /* Keep session marks at 24px; beat narrow .pc-btn:is(...):not(.tray .pc-btn) touch min-size (0,4,0). */
 .pc-workspace-card .pc-workspace-session-icon.pc-btn.pc-btn--sm.pc-icon-button{position:relative;display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:var(--size-24);height:var(--size-24);min-width:var(--size-24);min-height:0;border:0;border-radius:var(--radius-sm);padding:0;overflow:visible}
 .pc-workspace-session-icon>.pc-workspace-dot{position:absolute;right:0;bottom:0;margin:0;box-shadow:0 0 0 var(--stroke-icon) var(--surface-card)}
-/* Touch/narrow: 44px hit, 24px visual (icon/mark stay size-16), layout slot grows so neighbors never overlap. */
+/* Touch/narrow: 44px hit, 24px visual (icon/mark stay size-16); strip stays capped via +N, not max-width:none. */
 @media(max-width:560px),(pointer:coarse){
   .pc-workspace-card__more{width:var(--control-touch);height:var(--control-touch);display:grid;place-items:center;margin-top:var(--space-half)}
   .pc-workspace-card__more .pc-action-menu{width:var(--control-touch);height:var(--control-touch)}
   .pc-workspace-card .pc-workspace-card__more .pc-action-menu__trigger.pc-btn.pc-icon-button{width:var(--control-touch);height:var(--control-touch);min-width:var(--control-touch);min-height:var(--control-touch);padding:0}
   .pc-workspace-card__more .pc-action-menu__trigger svg{width:var(--size-16);height:var(--size-16)}
-  .pc-workspace-session-icons{gap:var(--space-1);max-width:none}
+  .pc-workspace-session-icons{gap:var(--space-1);max-width:calc(var(--control-touch) + var(--size-28) + var(--space-1))}
   .pc-workspace-session-icons>.pc-tooltip{width:var(--control-touch);height:var(--control-touch);display:grid;place-items:center}
   .pc-workspace-card .pc-workspace-session-icon.pc-btn.pc-btn--sm.pc-icon-button{width:var(--control-touch);height:var(--control-touch);min-width:var(--control-touch);min-height:var(--control-touch)}
   .pc-workspace-session-icon>.pc-agent-mark,.pc-workspace-session-icon>span[aria-hidden=true]:not(.pc-workspace-dot){width:var(--size-16);height:var(--size-16);font-size:var(--size-16);line-height:var(--size-16)}
+  .pc-workspace-session-more{min-width:var(--size-28);height:var(--control-touch)}
 }
 .pc-workspace-session-rows{display:flex;flex-direction:column;gap:var(--size-1);padding:0 var(--space-half) var(--space-half) var(--size-22)}
 .pc-workspace-session-row.pc-btn{height:auto;min-height:var(--size-28);width:100%;padding:var(--space-1) var(--space-2);border:0;border-radius:var(--radius-sm);gap:var(--space-2);font-size:var(--type-caption-size);line-height:var(--type-caption-line);font-weight:var(--type-body-weight);justify-content:flex-start;color:var(--ink-secondary)}
@@ -103,14 +104,14 @@
 .pc-workspace-task h2{margin:0;font-size:var(--type-label-size);font-weight:var(--type-label-weight);line-height:var(--type-label-line);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-muted)}.pc-workspace-task p{margin:0;white-space:pre-wrap}.pc-workspace-task section{display:flex;flex-direction:column;gap:var(--space-1\.5)}
 .pc-workspace-file.pc-btn{justify-content:flex-start;gap:var(--space-2);padding:var(--space-1\.5) 0;border:0;height:auto;font-family:var(--font-mono);font-size:var(--type-caption-size)}.pc-workspace-file>span:first-child{flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .pc-workspace-panel-details{display:flex;align-items:center;gap:var(--space-2);min-width:0;max-width:var(--size-440)}.pc-workspace-panel-details>div{flex:1;display:flex;flex-direction:column;min-width:0;gap:0}.pc-workspace-panel-details b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--type-caption-size);line-height:var(--type-caption-line)}.pc-workspace-panel-details>div>span{font-size:var(--type-label-size);line-height:var(--type-label-line);color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pc-workspace--inline{overflow:auto;flex-direction:column;min-height:0}.pc-workspace--inline .pc-workspace-list{max-height:none;min-height:0;flex:1 1 auto;display:flex;overflow:visible}.pc-workspace--inline .pc-workspace-list__toolbar{position:static}.pc-workspace--inline .pc-workspace-list__body{overflow:visible;padding-bottom:var(--space-4);flex:none}.pc-workspace--inline .pc-workspace-center{min-height:0;flex:1 1 auto}.pc-workspace--inline .pc-workspace-task{min-height:0;flex:none}
-/* Narrow inline: page still scrolls, but undo/bulk bars pin above the bottom nav (sticky cannot pull them up). */
-.pc-app--narrow .pc-workspace--inline{overflow:auto;max-height:none}
+/* Outer frame scrolls (overflow:visible) so sticky task tabs stay in the viewport; do not reintroduce the 30vh list cap (U8). */
+.pc-workspace--inline{overflow:visible;flex-direction:column;min-height:0}.pc-workspace--inline .pc-workspace-list{max-height:none;min-height:0;flex:none;display:flex;overflow:visible}.pc-workspace--inline .pc-workspace-list__toolbar{position:static}.pc-workspace--inline .pc-workspace-list__body{overflow:visible;padding-bottom:var(--space-4);flex:none}.pc-workspace--inline .pc-workspace-center{min-height:50vh;flex:none}.pc-workspace--inline .pc-workspace-task{min-height:0;flex:none}
+/* Narrow: keep outer scroll; pin undo/bulk above the bottom nav and Ask pacer. */
+.pc-app--narrow .pc-workspace--inline{overflow:visible;max-height:none}
 .pc-app--narrow .pc-workspace--inline .pc-workspace-list{max-height:none;min-height:0;flex:none}
 .pc-app--narrow .pc-workspace--inline .pc-workspace-list__body{padding-bottom:calc(var(--size-64) + max(var(--frame-nav, var(--size-56)), var(--frame-launcher-narrow)) + env(safe-area-inset-bottom,0px))}
-/* Pin above the bottom nav and fully above Ask pacer (--frame-launcher-narrow is the launcher top). */
 .pc-app--narrow .pc-workspace--inline .pc-workspace-list__bar{position:fixed;left:var(--space-2);right:var(--space-2);bottom:max(calc(var(--frame-nav, var(--size-56)) + env(safe-area-inset-bottom,0px)), var(--frame-launcher-narrow));margin:0;z-index:var(--layer-sticky)}
-.pc-app--narrow .pc-workspace--inline .pc-workspace-center{min-height:0;flex:none}
+.pc-app--narrow .pc-workspace--inline .pc-workspace-center{min-height:calc((100dvh - var(--pc-frame-header-height) - max(var(--frame-nav),calc(var(--size-56) + env(safe-area-inset-bottom)))) * .5);flex:none}
 .pc-app--narrow .pc-workspace-task>.pc-tabs{top:var(--pc-frame-header-height);position:sticky;background:var(--surface-card)}
 .pc-workspace-content[hidden]{display:none}
 .pc-workspace-task .pc-trace__cost{display:grid}
