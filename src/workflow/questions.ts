@@ -109,7 +109,7 @@ export function assertOpenQuestionCaps(ctx: Ctx, runId: string, askerTaskId?: st
     throw new CoreError("conflict", `conflict: asker ${askerTaskId} already has ${MAX_OPEN_QUESTIONS_PER_ASKER} open questions`);
   }
 }
-import { completeWakeupRef, enqueueWakeup, stepsOfRootTree, stepWakeRef } from "./wakeups";
+import { assertNoOpenBlockingAsk, completeWakeupRef, enqueueWakeup, stepsOfRootTree, stepWakeRef } from "./wakeups";
 import { orchestratorTaskIdForGrant, verifyRunGrant } from "./run-grant";
 import { publish } from "../link/publish";
 
@@ -545,7 +545,12 @@ export async function answerQuestion(
     const root = getRun(ctx, rootRunId(ctx, run.id)) ?? run;
     const def = getDefinition(ctx, `${root.workflow}@${root.version}`) ?? getDefinition(ctx, root.workflow);
     const stepDef = (getDefinition(ctx, `${run.workflow}@${run.version}`) ?? def)?.steps[current.stepId];
+    // A run grant may not move the step past the planner's own unanswered blocking question; the person may.
+    const instance = { runId: current.runId, stepId: current.stepId, attempt: current.attempt, branch: current.branch };
     if (stepDef?.type === "generate") {
+      if ((ctx.env.PACER_RUN_GRANT || isOrchestratorSession(ctx)) && rootRunId(ctx, current.runId) === requireRunGrant(ctx).runId) {
+        assertNoOpenBlockingAsk(ctx, instance);
+      }
       return answerApprovalQuestion(ctx, current, parsed, deps);
     }
     if (!stepDef || stepDef.type !== "human") {
@@ -563,6 +568,7 @@ export async function answerQuestion(
       if (!canAutoDecide(root, current.stepId, stepDef)) {
         throw new CoreError("not_allowed", "Orchestrator cannot answer this step (must, strict, or auto off)");
       }
+      assertNoOpenBlockingAsk(ctx, instance);
       answeredBy = orchestratorTaskIdForGrant(ctx, grant) ?? "orchestrator";
     } else if (personCaller(ctx)) {
       answeredBy = "person";

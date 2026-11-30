@@ -61,7 +61,13 @@ const all = (root: unknown): Node[] => {
 const text = (n: Node): string => n.nodeType === 3 ? String(n.data ?? "") : (n.childNodes ?? []).map(text).join("");
 const buttons = (root: unknown) => all(root).filter(n => n.tagName?.toLowerCase() === "button");
 const button = (root: unknown, label: string) => buttons(root).find(n => text(n).trim() === label);
-const disabled = (n: Node) => n.getAttribute?.("disabled") !== null && n.getAttribute?.("disabled") !== undefined;
+/** Not pressable, yet still focusable: a natively disabled control drops focus to the page body. */
+const disabled = (n: Node) => {
+  expect(n.getAttribute?.("disabled") ?? null).toBeNull();
+  return String(n.getAttribute?.("aria-disabled")) === "true";
+};
+/** What `snapshot.get` answers with. */
+const snapshotOf = (attention: AttentionItem[]) => ({ seq: 1, snapshot: { attention } });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const press = async (n: Node) => { await act(async () => { n.focus?.(); n.click!(); await tick(); }); };
 
@@ -182,45 +188,84 @@ test("an action whose row stays moves no focus, however long it waits", async ()
   } finally { dom.restore(); }
 });
 
-test("Needs you Retry step sends the run revision read just before sending, once", async () => {
+test("while the row waits, focus stays on the pressed control and pressing again sends nothing", async () => {
+  const view = await needsYou({ removeOnRefetch: false });
+  try {
+    const yes = button(view.dom.container, "Yes")!;
+    await press(yes);
+    await sleep(120);
+    expect(view.dom.doc.activeElement).toBe(yes as never);
+    await press(button(view.dom.container, "Yes")!);
+    await press(button(view.dom.container, "No")!);
+    expect(view.log.filter(e => e.what === "question.answer")).toHaveLength(1);
+  } finally { await view.done(); }
+});
+
+test("focus leaves the removed control for the page at once, never waiting on the body", async () => {
+  const view = await needsYou();
+  try {
+    const main = fakeMain(view.dom);
+    await press(button(view.dom.container, "Yes")!);
+    await until(() => !button(view.dom.container, "Yes"), 1500);
+    await sleep(20);
+    expect(main.focused).toBe(1);
+  } finally { await view.done(); }
+});
+
+test("Needs you says so when Done shows and the row never changes, and its choices work again", async () => {
+  const dom = appDom();
+  const store = storeOf([question]);
+  const runner = createActionRunner({ call: async () => ({}) as never, waitFor: async () => false, refetch: () => {}, navigate: () => {} });
+  await mount(dom, <ActionContext.Provider value={runner}><TaskContext.Provider value={{ state: store.getState(), api: {} as never }}><NeedsYouPage query={query} /></TaskContext.Provider></ActionContext.Provider>);
+  try {
+    await press(button(dom.container, "Yes")!);
+    await sleep(150);
+    expect(domText(dom.container)).toContain("Nothing has changed yet. You can try again.");
+    expect(dom.spoken()).toBe("Nothing has changed yet. You can try again.");
+    expect(disabled(button(dom.container, "Yes")!)).toBe(false);
+  } finally { await unmount(dom); dom.restore(); }
+});
+
+test("Needs you Retry step sends the offer's revision read just before sending, once", async () => {
   const calls: { op: string; params: Record<string, unknown> }[] = [];
   const runner = createActionRunner({
     call: async <T,>(op: string, params: unknown) => {
       calls.push({ op, params: params as Record<string, unknown> });
-      return (op === "run.get" ? { run: { id: "run_1", rev: 26 }, steps: [{ stepId: "build", attempt: 1, status: "failed" }] } : {}) as T;
+      return (op === "snapshot.get" ? snapshotOf([failedStep(26)]) : {}) as T;
     },
     waitFor: async () => true, refetch: () => {}, navigate: () => {},
   });
-  expect((await runner.run("k", failedStep(22).actions[0]!, () => true, failedStep(22).id)).status).toBe("done");
+  expect((await runner.run("k", failedStep(22).actions[0]!, () => true, failedStep(22))).status).toBe("done");
   expect(calls).toEqual([
-    { op: "run.get", params: { id: "run_1" } },
+    { op: "snapshot.get", params: {} },
     { op: "step.retry", params: { id: "run_1", step: "build", expect_rev: 26 } },
   ]);
 });
 
-test("a step that already started again keeps the offered revision, so the service refuses the stale press", async () => {
-  const sent: Record<string, unknown>[] = [];
-  const runner = createActionRunner({
-    call: async <T,>(op: string, params: unknown) => {
-      if (op === "run.get") return { run: { id: "run_1", rev: 30 }, steps: [{ stepId: "build", attempt: 1, status: "failed" }, { stepId: "build", attempt: 2, status: "failed" }] } as T;
-      sent.push(params as Record<string, unknown>);
-      throw new ApiError("conflict", "run changed", undefined, 409);
-    },
-    waitFor: async () => true, refetch: () => {}, navigate: () => {},
-  });
-  expect((await runner.run("k", failedStep(22).actions[0]!, () => true, failedStep(22).id)).status).toBe("handled");
-  expect(sent).toEqual([{ id: "run_1", step: "build", expect_rev: 22 }]);
+test("an offer that moved on keeps its revision, so the service refuses the stale press", async () => {
+  for (const now of [[], [{ ...failedStep(30), since: 21 }], [{ ...failedStep(30), actions: [] }], [{ ...failedStep(30), detail: "Another failure." }]]) {
+    const sent: Record<string, unknown>[] = [];
+    const runner = createActionRunner({
+      call: async <T,>(op: string, params: unknown) => {
+        if (op === "snapshot.get") return snapshotOf(now) as T;
+        sent.push(params as Record<string, unknown>);
+        throw new ApiError("conflict", "run changed", undefined, 409);
+      },
+      waitFor: async () => true, refetch: () => {}, navigate: () => {},
+    });
+    expect((await runner.run("k", failedStep(22).actions[0]!, () => true, failedStep(22))).status).toBe("handled");
+    expect(sent).toEqual([{ id: "run_1", step: "build", expect_rev: 22 }]);
+  }
 });
 
 test("the run view's first Retry step is accepted although its own run read is older than the service", async () => {
   const failed: Fixture = { ...plain, get: { ...plain.get, run: { ...plain.get.run, rev: 7, status: "waiting" }, steps: [{ runId: "run_1", stepId: "build", attempt: 1, status: "failed", startedAt: 900 }] }, questions: [] };
   const dom = appDom();
   const calls: Calls = { ops: [] };
-  let reads = 0;
   const retried: unknown[] = [];
   const api: BrowserApi = apiFor(failed, calls, {
-    // The page's cached read is revision 7; the offer carries 11; the service is at 12 by the time of the press.
-    "run.get": () => ++reads === 1 ? failed.get : { ...failed.get, run: { ...failed.get.run, rev: 12 } },
+    // The page's cached run read is revision 7; its offer carries 11; the service offers 12 by the time of the press.
+    "snapshot.get": () => snapshotOf([failedStep(12)]),
     "step.retry": p => {
       retried.push(p);
       if ((p as { expect_rev: number }).expect_rev !== 12) throw new ApiError("conflict", "stale", undefined, 409);
@@ -242,16 +287,50 @@ test("the run view's first Retry step is accepted although its own run read is o
   } finally { await unmount(dom); dom.restore(); }
 });
 
+test("focus leaves a removed tray row for the popover at once", async () => {
+  const api = { call: async <T,>(op: string) => (op === "snapshot.get" ? snapshotOf([failedStep(4)]) : {}) as T } as unknown as BrowserApi;
+  const dom = appDom();
+  const store = storeOf([failedStep(4)]);
+  const tray = () => <Tray snapshot={store.getState().snapshot as never} api={api} ipc={{ resize: async () => {}, desktop: false } as never} ops={new Set(["step.retry"])} />;
+  await mount(dom, tray());
+  try {
+    const main = fakeMain(dom);
+    await press(buttons(dom.container).find(n => n.getAttribute?.("title") === "Retry step")!);
+    await sleep(40);
+    expect(main.focused).toBe(0);
+    store.set([]);
+    await mount(dom, tray());
+    await sleep(20);
+    expect(main.focused).toBe(1);
+  } finally { await unmount(dom); dom.restore(); }
+});
+
+test("the tray says so when its Done row never changes, and keeps focus on the pressed button", async () => {
+  const api = { call: async <T,>(op: string) => (op === "snapshot.get" ? snapshotOf([failedStep(4)]) : {}) as T } as unknown as BrowserApi;
+  const dom = appDom();
+  const snapshot = storeOf([failedStep(4)]).getState().snapshot!;
+  await mount(dom, <Tray snapshot={snapshot as never} api={api} ipc={{ resize: async () => {}, desktop: false } as never} ops={new Set(["step.retry"])} settleMs={150} />);
+  try {
+    const retry = () => buttons(dom.container).find(n => n.getAttribute?.("title") === "Retry step")!;
+    const pressed = retry();
+    await press(pressed);
+    await sleep(40);
+    expect([disabled(retry()), dom.doc.activeElement === pressed as never]).toEqual([true, true]);
+    await until(() => domText(dom.container).includes("Nothing has changed yet. You can try again."), 1000);
+    expect(disabled(retry())).toBe(false);
+  } finally { await unmount(dom); dom.restore(); }
+});
+
 test("the tray reads the revision before a Retry step, refetches at once and disables the row's button", async () => {
   const calls: { op: string; params: unknown }[] = [];
   let refetched = 0;
   const api = { call: async <T,>(op: string, params: unknown) => {
     calls.push({ op, params });
-    return (op === "run.get" ? { run: { id: "run_1", rev: 9 }, steps: [{ stepId: "build", attempt: 1, status: "failed" }] } : {}) as T;
+    return (op === "snapshot.get" ? snapshotOf([failedStep(9)]) : {}) as T;
   } } as unknown as BrowserApi;
   const dom = appDom();
   const snapshot = storeOf([failedStep(4)]).getState().snapshot!;
-  await mount(dom, <Tray snapshot={snapshot as never} api={api} ipc={{ resize: async () => {}, desktop: false } as never} ops={new Set(["step.retry", "run.get"])} onRefresh={() => { refetched++; }} />);
+  await mount(dom, <Tray snapshot={snapshot as never} api={api} ipc={{ resize: async () => {}, desktop: false } as never} ops={new Set(["step.retry", "snapshot.get"])} onRefresh={() => { refetched++; }} />);
   try {
     const retry = () => buttons(dom.container).find(n => n.getAttribute?.("title") === "Retry step")!;
     await press(retry());

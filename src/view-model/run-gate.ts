@@ -90,6 +90,8 @@ export function runPersonNote(runId: string, attention: RunItems, waitsOn?: stri
   if (own.some(item => item.kind === "orchestrator_failed")) return "The planner waits for you";
   return waitsOn === "you" || waitsOn === "person" ? "This run waits for you" : "Nothing waits on you";
 }
+/** Said when an accepted action's row never changes and its choices work again. */
+export const UNCHANGED_WORDS = "Nothing has changed yet. You can try again.";
 export const acceptWords = (item: AttentionItem | undefined): string => item?.gate ? MERGE_ON_ACCEPT_WORDS : RECORD_ONLY_WORDS;
 export const isConflictGate = (item: AttentionItem | undefined): boolean =>
   item?.gate?.kind === "step_conflict" || item?.gate?.kind === "branch_conflict";

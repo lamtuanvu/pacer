@@ -60,6 +60,7 @@ test("a workflow action refetches at once and again until its row leaves; one th
   expect(waits[0]).toBeLessThanOrEqual(500);
   expect(waits.reduce((sum, ms) => sum + ms, 0)).toBe(10_000);
   expect(runner.settling("item")).toBe(false);
+  expect(runner.state("item:go")).toEqual({ status: "unconfirmed", message: expect.stringContaining("Nothing has changed yet") });
 });
 
 test("no event within the timeout still leaves the action accepted without a global refetch for non-workflow ops", async () => {

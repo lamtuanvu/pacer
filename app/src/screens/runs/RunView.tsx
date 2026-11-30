@@ -197,7 +197,7 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
                     : null}
                   {item.actions.filter((action: any) => action.op !== "ui.open").map((action: any) =>
                     // As offered: the runner reads the run's revision again just before sending.
-                    <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} item={item.id} action={action} confirmDone={gone} />)}
+                    <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} item={item} action={action} confirmDone={gone} />)}
                 </span>
               </div>;
             })}

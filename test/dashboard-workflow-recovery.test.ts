@@ -79,18 +79,18 @@ describe("terminal Retry step", () => {
   test("Home carries the offer, and the first press sends the revision read just before it", async () => {
     const ctx = ctxOf([failed(22)], { state: { ...initialState(), screen: "home" } });
     const item = homeScreen(ctx).items.find(i => i.id.includes("step_failed"))!;
-    expect(item.primary?.effect).toMatchObject({ type: "action", offer: "step_failed:run_1:build#1" });
+    expect(item.primary?.effect).toMatchObject({ type: "action", offer: { id: "step_failed:run_1:build#1", since: at - 10 } });
 
     const s = snapshot();
     s.attention = [failed(22)];
     const calls: [string, unknown][] = [];
     const client: ApiClient = {
       kind: "http",
-      hello: async () => ({ protocol: "3.0.0", pacer: "0", ops: ["step.retry", "run.get"], events: [] }),
+      hello: async () => ({ protocol: "3.0.0", pacer: "0", ops: ["step.retry", "snapshot.get"], events: [] }),
       snapshot: async () => ({ protocol: "3.0.0", seq: 1, snapshot: s }),
       call: async <T,>(op: string, params?: unknown) => {
-        if (op === "run.get" || op === "step.retry") calls.push([op, params]);
-        return (op === "run.get" ? { run: { id: "run_1", rev: 26 }, steps: [{ stepId: "build", attempt: 1, status: "failed" }] } : {}) as T;
+        if (op === "snapshot.get" || op === "step.retry") calls.push([op, params]);
+        return (op === "snapshot.get" ? { snapshot: { attention: [failed(26)] } } : {}) as T;
       },
       subscribe: () => () => {}, close: () => {},
     };
@@ -98,6 +98,6 @@ describe("terminal Retry step", () => {
     await dash.refresh();
     await dash.run(item.primary!.effect);
     await dash.settle();
-    expect(calls).toEqual([["run.get", { id: "run_1" }], ["step.retry", { id: "run_1", step: "build", expect_rev: 26 }]]);
+    expect(calls).toEqual([["snapshot.get", {}], ["step.retry", { id: "run_1", step: "build", expect_rev: 26 }]]);
   });
 });

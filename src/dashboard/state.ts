@@ -1,5 +1,5 @@
 /** Navigation, selection and overlays for the TUI. Pure: keys become a new state and, at most, one effect. */
-import type { Action } from "../attention/types";
+import type { Action, AttentionItem } from "../attention/types";
 import type { ManagedStep } from "../view-model/managed-root";
 import {
   encodeMultiAnswer,
@@ -17,8 +17,8 @@ export const SCREEN_KEYS: Record<string, ScreenId> = { "1": "home", "2": "review
 export type Effect =
   | { type: "history-more" }
   /** `fallback`: managed dispatch.* steps run when the service refuses the action for managed work (view-model/managed-root). */
-  /** `offer` is the attention item that offered the action. */
-  | { type: "action"; action: Action; fallback?: ManagedStep[]; offer?: string }
+  /** `offer` is the attention item that offered the action, as the person saw it. */
+  | { type: "action"; action: Action; fallback?: ManagedStep[]; offer?: AttentionItem }
   | { type: "navigate"; screen: ScreenId; id?: string; section?: string }
   | { type: "attach"; id: string; target: "here" | "terminal" | "tmux" }
   | { type: "prompt"; prompt: PromptSpec }

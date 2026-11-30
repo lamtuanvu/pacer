@@ -1,7 +1,7 @@
 /** The dashboard controller: holds state, reads through the API client, runs effects and draws frames. */
 import { ApiError, type ApiClient } from "../api/client";
 import { withManagedFallback, type ManagedStep } from "../view-model/managed-root";
-import type { Action } from "../attention/types";
+import type { Action, AttentionItem } from "../attention/types";
 import { emptySnapshot } from "../link/envelope";
 import type { ClientSnapshot, ClientTask } from "../view-model/snapshot";
 import { displayTitle } from "../view-model/titles";
@@ -389,7 +389,7 @@ export class Dashboard {
     }
   }
 
-  private async call(action: Action, fallback?: ManagedStep[], offer?: string) {
+  private async call(action: Action, fallback?: ManagedStep[], offer?: AttentionItem) {
     try {
       // A conversation's progress can advance its revision while its end/resume
       // confirmation is open. Fetch the current revision just before the write.

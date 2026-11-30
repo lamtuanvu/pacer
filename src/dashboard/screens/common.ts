@@ -1,4 +1,4 @@
-import type { Action } from "../../attention/types";
+import type { Action, AttentionItem } from "../../attention/types";
 import { agentInfo, runnerAgent } from "../../view-model/agents";
 import { executorLabel, type AccountLike } from "../../view-model/words";
 import { clock } from "../../view-model/time";
@@ -29,8 +29,8 @@ const SECTION_IDS: Record<string, string> = {
   strategies: "strategies", updates: "updates", notifications: "notifications", appearance: "appearance", hosts: "hosts",
 };
 /** Service actions become TUI acts. `ui.open` navigates inside the TUI; unknown ops are hidden (UI-13). */
-/** `item` is the attention item offering the action: a run action reads the run's revision again before sending. */
-export function serviceAct(ctx: ScreenCtx, action: Action, subject?: string, item?: string): Act | undefined {
+/** `item` is the attention item offering the action: a run action reads that offer again before sending. */
+export function serviceAct(ctx: ScreenCtx, action: Action, subject?: string, item?: AttentionItem): Act | undefined {
   if (action.op === "ui.open") {
     const view = String(action.params.view ?? ""), id = typeof action.params.id === "string" ? action.params.id : undefined;
     if (view === "run" && id) return { label: "Open run", effect: { type: "run-view", id } };

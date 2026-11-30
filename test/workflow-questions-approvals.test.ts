@@ -20,6 +20,7 @@ import { chooseWorkflow, recordStepResult, startRun, type EngineDeps } from "../
 import { submitGraph } from "../src/workflow/generate";
 import { advanceRuns } from "../src/workflow/tick";
 import { askQuestion } from "../src/workflow/questions";
+import { getQuestion } from "../src/workflow/store";
 import { issueRunGrant } from "../src/workflow/run-grant";
 import { claimedWakeups, enqueueWakeup, liveTurn, openWakeups } from "../src/workflow/wakeups";
 import { buildHandoverPrompt } from "../src/workflow/orchestrator";
@@ -312,6 +313,28 @@ test("an executor's open blocking question cannot be passed by a result: its tas
   await w.tick();
   expect(w.row(run.id, "work").status).toBe("running");
   expect(getRun(w.ctx, run.id)!.status).not.toBe("done");
+});
+
+test("a run grant cannot answer the step's own question past the planner's open blocking question; the person can", async () => {
+  const w = world();
+  const def = w.install({
+    id: "t/ask-human", version: 1, entry: "sign",
+    steps: { sign: { type: "human", decision: "auto", question: { text: "Sign?", kind: "approve_revise" } }, done: { type: "end" } },
+    edges: [{ from: "sign", to: "done" }],
+  });
+  const run = await w.start(def);
+  await w.person("run.set_auto", { id: run.id, auto: true, expect_rev: getRun(w.ctx, run.id)!.rev });
+  await w.turn(run.id);
+  const own = listQuestions(w.ctx, run.id, "open").find(q => q.askerKind === "human_step")!;
+  expect(own.answerer).toBe("orchestrator");
+  const asked = await askQuestion(w.grantCtx(run.id), { ...question, stepId: "sign" });
+  await expect(w.agent(w.grantCtx(run.id), "question.answer", { id: own.id, answer: "approve", expect_rev: own.rev }))
+    .rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("blocking question") });
+  expect(w.row(run.id, "sign").status).toBe("waiting");
+  expect(getQuestion(w.ctx, asked.id)!.status).toBe("open");
+  const now = getQuestion(w.ctx, own.id)!;
+  await w.person("question.answer", { id: own.id, answer: "approve", expect_rev: now.rev });
+  expect(getRun(w.ctx, run.id)!.status).toBe("done");
 });
 
 test("choosing a workflow is refused while the planner's blocking question on that step is open", async () => {

@@ -1,5 +1,6 @@
 import type { Action } from "../../../src/api/read-model/types";
-import { isReviewGate, OutcomeError, outcomeProblem } from "../../../src/view-model/run-gate";
+import { isReviewGate, OutcomeError, outcomeProblem, UNCHANGED_WORDS } from "../../../src/view-model/run-gate";
+import type { AttentionItem } from "../../../src/attention/types";
 import { freshRunAction } from "../../../src/view-model/run-action";
 import { ApiError, type BrowserApi } from "./api";
 import type { StoreState } from "./store";
@@ -8,6 +9,8 @@ export type ActionState =
   | { status: "idle" } | { status: "pending" } | { status: "done" }
   | { status: "error"; message: string; hint?: string; /** The call answered, but did nothing: see `OutcomeError`. */ problem?: true }
   | { status: "handled"; message: string }
+  /** The service accepted the call and showed done, but the row never changed. */
+  | { status: "unconfirmed"; message: string }
   | { status: "job"; jobId: string };
 export interface ActionDeps {
   call: BrowserApi["call"];
@@ -82,9 +85,9 @@ export function createActionRunner(deps: ActionDeps) {
     refetch: () => deps.refetch(),
     /**
      * `confirmDone` says when the effect shows in the store; the action reads done as soon as the call succeeds.
-     * `item` is the attention item that offered the action: a run action reads the run's revision again first.
+     * `item` is the attention item that offered the action: a run action reads that offer again first.
      */
-    async run(key: string, action: Action, confirmDone?: (s: StoreState) => boolean, item?: string): Promise<ActionState> {
+    async run(key: string, action: Action, confirmDone?: (s: StoreState) => boolean, item?: AttentionItem): Promise<ActionState> {
       if (action.op === "ui.open") { deps.navigate(uiHref(action.params)); return set(key, { status: "done" }); }
       // A review gate stays until its work is decided: a dismiss shortcut does nothing to it.
       if ((action.op === "attention.dismiss" || action.op === "attention.snooze") && isReviewGate(String(action.params.id))) return set(key, { status: "idle" });
@@ -135,7 +138,7 @@ export function createActionRunner(deps: ActionDeps) {
       }
       const done = set(key, { status: "done" });
       // Not awaited: the person hears the outcome now, while the page catches up.
-      void confirmEffect(confirmDone, deps, isWorkflowOp(action.op)).then(() => { end({ status: "idle" }); });
+      void confirmEffect(confirmDone, deps, isWorkflowOp(action.op)).then(landed => { end(landed ? { status: "idle" } : { status: "unconfirmed", message: UNCHANGED_WORDS }); });
       return done;
     },
   };
