@@ -18,6 +18,7 @@ import {
   type RunRow,
   type StepRow,
 } from "./store";
+import { failedBranchActions as failedBranchActionsView } from "../view-model/failed-branch";
 import { stepRetriesSpent } from "./retries";
 import { chooseStepChildRunId } from "./wakeups";
 
@@ -146,6 +147,13 @@ export function unpublishedApprovalInTree(ctx: Ctx, runId: string): DecisionRow 
   return null;
 }
 
+/** Whether skipping this failed row is refused because its stamped choose child
+ *  still owes a publication (the same gate `skipFailedStep` used to check alone). */
+export function chooseSkipBlockedByPublish(ctx: Ctx, row: { result?: unknown }): boolean {
+  const childId = chooseStepChildRunId(row.result);
+  return !!childId && unpublishedApprovalInTree(ctx, childId) !== null;
+}
+
 export type ReopenApprovalHold = { attempt: number; question: QuestionRow };
 
 /** Insert the waiting hold step and its question in one immediate transaction, after
@@ -229,7 +237,9 @@ function treeRuns(ctx: Ctx, rootId: string): RunRow[] {
  *  step whose chosen child is still live (that child is judged itself) and a
  *  generate step whose live generated child has nothing under way (that child is
  *  not in the tree, so it is judged here). A live run with no such step and no
- *  failed step is between steps, which also counts. */
+ *  failed step is between steps, which also counts. An open planner question on
+ *  any step of this run (including a failed one) also counts, so a publish dead
+ *  end does not withdraw it. */
 function busy(ctx: Ctx, run: RunRow): boolean {
   const def = definitionOf(ctx, run);
   const open = stepsOfRun(ctx, run.id).filter(s => s.status === "running" || s.status === "waiting");
@@ -244,6 +254,11 @@ function busy(ctx: Ctx, run: RunRow): boolean {
       || stepsOfRun(ctx, child.id).some(r => r.status === "failed" && !r.advancedAt));
   });
   if (work.length > 0) return true;
+  const openPlannerAsk = workflowDatabase(ctx).query(
+    `SELECT 1 FROM workflow_questions
+     WHERE run_id = ? AND status = 'open' AND answerer = 'orchestrator' LIMIT 1`,
+  ).get(run.id);
+  if (openPlannerAsk) return true;
   return open.length === 0 && openFailedRows(ctx, run.id).length === 0;
 }
 
@@ -266,8 +281,11 @@ export function publishHolds(ctx: Ctx, live: RunRow[]): PublishHold[] {
       const failed = openFailedRows(ctx, run.id);
       if (failed.length === 0) continue;
       const rows = stepsOfRun(ctx, run.id);
-      // Same real-retry rule as engine skip/retry (joined/dismissed rows do not spend it).
-      const retryable = failed.some(s => !stepRetriesSpent(rows, s));
+      // Same shared rule as engine skip/retry: joined/dismissed/cap-spent rows are not retryable.
+      const retryable = failed.some(s => failedBranchActionsView(rows, {
+        ...s,
+        skipBlockedByPublish: chooseSkipBlockedByPublish(ctx, s),
+      }).retry);
       out.push({ run, failed, retryable });
     }
   }

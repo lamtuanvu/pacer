@@ -22,9 +22,11 @@ import {
   type EngineDeps,
 } from "../src/workflow/engine";
 import { approvedTipFromReason, unpublishedApproval, unpublishedApprovalInTree } from "../src/workflow/publish-hold";
+import { failedBranchActions } from "../src/workflow/review";
 import type { WorkflowDef } from "../src/workflow/schema";
 import {
-  addDefinition, getRun, listDecisions, recordDecision, rootRunId, setRunBranch, stepsOfRun, workflowDatabase,
+  addDefinition, getRun, listDecisions, recordDecision, rootRunId, setRunBranch, stepsOfRun, updateRun,
+  workflowDatabase,
   type RunRow,
 } from "../src/workflow/store";
 import { chooseStepChildRunId } from "../src/workflow/wakeups";
@@ -374,6 +376,40 @@ const cases: Array<[string, (w: W) => Promise<void>]> = [
   }],
 ];
 
+/** Find the open failed row an attention action names. */
+function failedRowForAction(w: W, action: { params: Record<string, unknown> }) {
+  const runId = String(action.params.id);
+  const stepId = String(action.params.step);
+  const branch = action.params.branch !== undefined ? String(action.params.branch) : undefined;
+  return stepsOfRun(w.ctx, runId).filter(s =>
+    s.stepId === stepId
+    && (branch === undefined ? s.branch === undefined : s.branch === branch)
+    && s.status === "failed",
+  ).sort((a, b) => b.attempt - a.attempt)[0];
+}
+
+/** At a checkpoint: every offered retry/skip must be allowed by the shared rule (and
+ *  therefore by the engine). Empty step_failed items are forbidden. */
+function assertOfferedFailedStepActionsAccepted(w: W): void {
+  const items = deriveWorkflowAttention(w.ctx);
+  for (const item of items) {
+    if (item.id.startsWith("step_failed:")) {
+      expect(item.actions.some(a => a.op === "step.skip" || a.op === "step.retry")).toBe(true);
+    }
+    for (const action of item.actions) {
+      if (action.op !== "step.skip" && action.op !== "step.retry") continue;
+      const row = failedRowForAction(w, action);
+      expect(row, `${item.id} offers ${action.op} for a missing row`).toBeTruthy();
+      const allowed = failedBranchActions(w.ctx, stepsOfRun(w.ctx, row!.runId), row!);
+      if (action.op === "step.skip") {
+        expect(allowed.skip, `${item.id} offers skip that the rule refuses`).toBe(true);
+      } else {
+        expect(allowed.retry, `${item.id} offers retry that the rule refuses`).toBe(true);
+      }
+    }
+  }
+}
+
 for (const [name, run] of cases) {
   test(`publish invariants: ${name}`, async () => {
     const w = world();
@@ -386,3 +422,65 @@ for (const [name, run] of cases) {
     }
   });
 }
+
+test("publish invariants: every offered failed-step action across the table is accepted when pressed", async () => {
+  // Hook every checkpoint of the invariant table: offered retry/skip must match the shared rule.
+  for (const [, run] of cases) {
+    const w = world();
+    const baseCheck = w.check;
+    w.check = () => {
+      baseCheck();
+      assertOfferedFailedStepActionsAccepted(w);
+    };
+    await run(w);
+    w.check();
+  }
+}, 60_000);
+
+test("publish invariants: pressing offered actions on owing choose / parallel cap never refuses", async () => {
+  // Router whose chosen child still owes: Skip must not be offered; Retry must press cleanly.
+  {
+    const w = world();
+    const root = await w.start(router);
+    await w.owingThenFailed(root.id, "pick");
+    const rows = stepsOfRun(w.ctx, root.id);
+    const pick = rows.filter(s => s.stepId === "pick" && s.status === "failed").at(-1)!;
+    expect(failedBranchActions(w.ctx, rows, pick)).toEqual({ retry: true, skip: false });
+    // Planner leaves the failure: Needs you then offers Retry only.
+    workflowDatabase(w.ctx).query(
+      "UPDATE workflow_wakeups SET done_at = ? WHERE run_id = ? AND cause = 'step_failed' AND done_at IS NULL",
+    ).run(w.ctx.now, root.id);
+    const live = getRun(w.ctx, root.id)!;
+    updateRun(w.ctx, live.id, live.rev, { orchestratorState: "idle" });
+    assertOfferedFailedStepActionsAccepted(w);
+    const actions = deriveWorkflowAttention(w.ctx)
+      .filter(i => i.id.startsWith("step_failed:"))
+      .flatMap(i => i.actions.filter(a => a.op === "step.skip" || a.op === "step.retry"));
+    expect(actions.map(a => a.op)).toEqual(["step.retry"]);
+    const row = failedRowForAction(w, actions[0]!)!;
+    await expect(retryFailedStep(w.ctx, { runId: row.runId, stepId: row.stepId }, undefined, w.deps))
+      .resolves.toBeTruthy();
+  }
+  // Parallel choose at the retry cap while a sibling still publishes: no refused Skip.
+  {
+    const w = world();
+    const root = await w.start(pair);
+    await w.settle(root.id, "go");
+    const y = await w.choose(root.id, "a", leaf);
+    w.healthy.add(root.id).add(y.id);
+    await w.approve(y.id);
+    await w.owingThenFailed(root.id, "b");
+    for (let i = 0; i < 3; i++) {
+      await w.retry(root.id, "b");
+      await w.owingThenFailed(root.id, "b");
+    }
+    assertOfferedFailedStepActionsAccepted(w);
+    const items = deriveWorkflowAttention(w.ctx).filter(i => i.id.startsWith(`step_failed:${root.id}:b`));
+    expect(items).toEqual([]);
+    const wakes = workflowDatabase(w.ctx).query<{ cause: string }, [string]>(
+      "SELECT cause FROM workflow_wakeups WHERE run_id = ? AND done_at IS NULL AND cause = 'step_failed'",
+    ).all(root.id);
+    expect(wakes).toEqual([]);
+    expect(w.holds(root.id)).toEqual([]);
+  }
+}, 60_000);

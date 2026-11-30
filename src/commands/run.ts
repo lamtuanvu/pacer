@@ -14,7 +14,8 @@ import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 import { safeText } from "../dashboard/frame";
 import { shellCommand } from "../install/fsx";
 import type { Ctx } from "../types";
-import { failedBranchActions, type FailedBranchRow } from "../view-model/failed-branch";
+import { failedBranchActions } from "../workflow/review";
+import type { FailedBranchRow } from "../view-model/failed-branch";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
 const STEP_USAGE = "usage: pacer step result --json '<JSON object>' | --file <path> | artifact <path> --label <text> | skip <id> <step> [--branch <name>] | retry <id> <step> [--branch <name>]";
@@ -53,7 +54,7 @@ function argsSurviveSanitising(argv: readonly string[]): boolean {
 /** What a live run waits on that can be acted on from here: open questions, and
  *  actionable failed steps with no later attempt. */
 function nextActions(
-  run: RunLike, steps: StepLike[], questions: OpenQuestion[], plan?: { stepId: string },
+  ctx: Ctx, run: RunLike, steps: StepLike[], questions: OpenQuestion[], plan?: { stepId: string },
 ): string[] {
   if (!["running", "waiting"].includes(run.status)) return [];
   const lines: string[] = [];
@@ -70,13 +71,13 @@ function nextActions(
   const asRows = steps as FailedBranchRow[];
   const failed = steps.filter(s => {
     if (s.status !== "failed") return false;
-    const a = failedBranchActions(asRows, s as FailedBranchRow);
+    const a = failedBranchActions(ctx, asRows, s as FailedBranchRow);
     return a.retry || a.skip;
   });
   for (const s of failed) {
     const named = failedStepLabel(s.stepId, s.branch);
     const branchArgs = s.branch !== undefined ? ["--branch", s.branch] : [];
-    const allowed = failedBranchActions(asRows, s as FailedBranchRow);
+    const allowed = failedBranchActions(ctx, asRows, s as FailedBranchRow);
     const dismissOnly = s.branch !== undefined && !String(s.error ?? "").startsWith("review");
     const retryArgs = allowed.retry ? ["pacer", "step", "retry", run.id, s.stepId, ...branchArgs] : null;
     const skipArgs = allowed.skip ? ["pacer", "step", "skip", run.id, s.stepId, ...branchArgs] : null;
@@ -191,7 +192,7 @@ export async function runCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): Promi
       };
       if (json) return { code: 0, out: terminalJson(got, 2), err: "" };
       const questions = await call(ctx, "question.list", { run: pos[0], status: "open" }, deps) as OpenQuestion[];
-      return { code: 0, out: [renderRun(got.run, got.steps), ...nextActions(got.run, got.steps, questions, got.pendingApproval).map(terminalText)].join("\n"), err: "" };
+      return { code: 0, out: [renderRun(got.run, got.steps), ...nextActions(ctx, got.run, got.steps, questions, got.pendingApproval).map(terminalText)].join("\n"), err: "" };
     }
     if (sub === "answer" || sub === "stop") {
       const { pos } = commandArgs(rest, [], ["json"]);

@@ -29,7 +29,7 @@ import { evalCondition, parseCondition } from "./condition";
 import { renderPrompt } from "./template";
 import { ensureStepEvidenceDir } from "./artifacts";
 import {
-  choosePublishDeadEnds, reopenApprovalHold, unpublishedApprovalInTree,
+  choosePublishDeadEnds, chooseSkipBlockedByPublish, reopenApprovalHold, unpublishedApprovalInTree,
 } from "./publish-hold";
 import { shellCommand } from "../install/fsx";
 import {
@@ -72,7 +72,7 @@ import { isCodeStep, isPlainObject, type AgentStep, type ChooseWorkflowStep, typ
 import { loadStrategy, StrategyError, workflowRouterId } from "../config/strategy";
 import { missingNeedsPrompt, validateEvidenceResult, type EvidenceNeed } from "./evidence";
 import { assertNoOpenBlockingAsk, heldByQuestion, liveTurn } from "./wakeups";
-import { MAX_STEP_RETRIES, stepRetriesSpent } from "./retries";
+import { MAX_STEP_RETRIES } from "./retries";
 
 /** Wake the root orchestrator for an auto-effective waiting human step. */
 function wakeAutoHumanStep(ctx: Ctx, run: RunRow, stepId: string, attempt: number, stepDef: HumanStep): void {
@@ -1625,8 +1625,8 @@ export async function settleParentChooseStep(
   if (child.status !== "done") {
     // Stopped chosen children used to leave the choose step stopped with no wake,
     // stranding the parent. Treat stop like any other non-done outcome: fail the
-    // step and wake so Needs you / skip / stop stay reachable (publish backstop
-    // still refuses skip while a publication is owed).
+    // step and wake only while retry or skip is still accepted (publish-skip
+    // refusal and the retry cap share failedBranchActions).
     const failed = updateStep(ctx, keyOf(row), {
       status: "failed",
       error: child.reason ?? child.status,
@@ -1634,12 +1634,16 @@ export async function settleParentChooseStep(
       result,
     });
     if (!failingRuns.has(parent.id)) {
-      enqueueWakeup(ctx, {
-        runId: parent.id,
-        cause: "step_failed",
-        ref: stepWakeRef(failed.runId, failed.stepId, failed.attempt, failed.branch),
-        createdAt: ctx.now,
-      });
+      const rows = stepsOfRun(ctx, parent.id);
+      const allowed = failedBranchActions(ctx, rows, failed);
+      if (allowed.retry || allowed.skip) {
+        enqueueWakeup(ctx, {
+          runId: parent.id,
+          cause: "step_failed",
+          ref: stepWakeRef(failed.runId, failed.stepId, failed.attempt, failed.branch),
+          createdAt: ctx.now,
+        });
+      }
     }
     // A publish dead end (retries used up, a child of this step ended owing,
     // nothing in the tree under way) fails this run now. Nested exhaustion fails
@@ -1827,7 +1831,7 @@ async function handleStepFailure(ctx: Ctx, run: RunRow, step: StepRow, deps: Eng
   // Mechanical failures (no edge, loop limit, start failure) still use failRun.
   // Child runs share the root orchestrator: wake-ups are always keyed by root.
   // A fan-out branch whose join already resolved owes no step_failed wake.
-  if (!isActionableFailedStep(stepsOfRun(ctx, run.id), step)) {
+  if (!isActionableFailedStep(ctx, stepsOfRun(ctx, run.id), step)) {
     await markRunWaiting(ctx, run.id);
     return;
   }
@@ -2306,14 +2310,21 @@ function failedStepName(row: StepRow): string {
 
 /** Refuse when failedBranchActions does not allow the chosen action. */
 function refuseUnlessAction(
+  ctx: Ctx,
   rows: StepRow[],
   row: StepRow,
   action: "retry" | "skip",
 ): void {
-  const allowed = failedBranchActions(rows, row);
+  const allowed = failedBranchActions(ctx, rows, row);
   if (action === "retry" ? allowed.retry : allowed.skip) return;
   if (row.branch !== undefined && fanoutJoined(rows, row)) {
     throw new CoreError("conflict", `conflict: step ${row.stepId} already joined`);
+  }
+  if (action === "skip" && chooseSkipBlockedByPublish(ctx, row)) {
+    throw new CoreError(
+      "not_allowed",
+      `step ${failedStepName(row)} cannot be skipped: a chosen workflow was approved for publishing and has not been published`,
+    );
   }
   if (action === "retry" && allowed.skip) {
     throw new CoreError(
@@ -2338,7 +2349,7 @@ function failedStepForAction(
   if (open.length === 0) {
     throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not failed`);
   }
-  const actionsOf = (row: StepRow) => failedBranchActions(rows, row);
+  const actionsOf = (row: StepRow) => failedBranchActions(ctx, rows, row);
   const eligible = (row: StepRow) => {
     const a = actionsOf(row);
     return action === "skip" ? a.skip : a.retry;
@@ -2357,7 +2368,7 @@ function failedStepForAction(
         `conflict: step ${stepId}/${escapeStepName(branch)} of ${runId} is not failed`,
       );
     }
-    refuseUnlessAction(rows, row, action);
+    refuseUnlessAction(ctx, rows, row, action);
     return row;
   }
   if (openActionable.length > 1) {
@@ -2371,7 +2382,7 @@ function failedStepForAction(
   if (actionable.length === 0) {
     // Name a still-actionable row (e.g. skip-only at the retry cap), not an
     // earlier dismissed sibling that openFailedSteps still lists.
-    refuseUnlessAction(rows, openActionable[0] ?? open[0]!, action);
+    refuseUnlessAction(ctx, rows, openActionable[0] ?? open[0]!, action);
     throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not actionable`);
   }
   return actionable[0]!;
@@ -2446,17 +2457,7 @@ export async function skipFailedStep(
     await publishRunChange(ctx, getRun(ctx, run.id));
     return { run: getRun(ctx, run.id)!, mode: "dismiss", row: dismissed };
   }
-  // Skipping a choose whose child still owes a publication would let the root
-  // read done without the backstop; refuse instead.
-  if (stepDef?.type === "choose_workflow") {
-    const childId = chooseStepChildRunId(row.result);
-    if (childId && unpublishedApprovalInTree(ctx, childId)) {
-      throw new CoreError(
-        "not_allowed",
-        `step ${input.stepId} cannot be skipped: a chosen workflow was approved for publishing and has not been published`,
-      );
-    }
-  }
+  // Publish-skip refusal is owned by failedBranchActions (refuseUnlessAction).
   // Keep the prior result (including a choose step's childRunId): wiping it would
   // make a superseded child look current again and revive a discharged publish debt.
   const prior = row.result != null && typeof row.result === "object" && !Array.isArray(row.result)
@@ -2488,16 +2489,7 @@ export async function retryFailedStep(
   if (!run) throw new CoreError("not_found", `unknown run ${input.runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${input.runId} is ${run.status}`);
   const row = failedStepForAction(ctx, input.runId, input.stepId, input.branch, "retry");
-  // Cap retries per step and branch — count only real retries per fan-out visit
-  // (retries.ts). A branch at its cap does not block the others.
-  const rows = stepsOfRun(ctx, input.runId);
-  if (stepRetriesSpent(rows, row)) {
-    await failChoosePublishDeadEnd(ctx, input.runId, input.stepId, deps);
-    throw new CoreError(
-      "not_allowed",
-      `step ${failedStepName(row)} has reached the retry limit (${MAX_STEP_RETRIES})`,
-    );
-  }
+  // Cap / publish-skip refusal is owned by failedBranchActions inside failedStepForAction.
   const def = loadDefinition(ctx, run);
   const stepDef = def?.steps[input.stepId];
   if (!def || !stepDef) throw new CoreError("not_found", `unknown step ${input.stepId}`);

@@ -1511,7 +1511,7 @@ test("ordinary fan-out failure: dismiss skip clears wake only; retry is branch-o
   await skipFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps);
   expect(branchRow(ctx, r.id, "a")).toMatchObject({ status: "failed", error: "executor error: boom" });
   expect(branchRow(ctx, r.id, "a").advancedAt).toBeDefined();
-  expect(failedBranchActions(stepsOfRun(ctx, r.id), branchRow(ctx, r.id, "a")))
+  expect(failedBranchActions(ctx, stepsOfRun(ctx, r.id), branchRow(ctx, r.id, "a")))
     .toEqual({ retry: false, skip: false });
   expect(branchRow(ctx, r.id, "b")).toMatchObject({
     status: beforeB.status, error: beforeB.error, attempt: beforeB.attempt,
@@ -2023,7 +2023,7 @@ test("failedBranchActions invariant matrix: join × failure × open/passed × re
                 later.stepId === s.stepId && later.branch === s.branch && later.attempt > s.attempt,
               ));
             for (const f of failedOpen) {
-              const allowed = failedBranchActions(rows, f);
+              const allowed = failedBranchActions(ctx, rows, f);
               const ref = stepWakeRef(f.runId, f.stepId, f.attempt, f.branch);
               const wakes = await wakeRefs(ctx, r.id);
               const items = deriveWorkflowAttention(ctx).filter(i => i.id.includes(`step_failed:${r.id}:`));
@@ -2051,7 +2051,7 @@ test("failedBranchActions invariant matrix: join × failure × open/passed × re
               const shown = await runCmd(["show", r.id], ctx, {});
               expect(shown.code, label).toBe(0);
               for (const f of failedOpen) {
-                const allowed = failedBranchActions(rows, f);
+                const allowed = failedBranchActions(ctx, rows, f);
                 if (!f.branch) continue;
                 const retryLine = `pacer step retry ${r.id} check --branch ${f.branch}`;
                 const skipLine = `pacer step skip ${r.id} check --branch ${f.branch}`;
@@ -2074,7 +2074,7 @@ test("failedBranchActions invariant matrix: join × failure × open/passed × re
                   && (branch === undefined ? s.branch === undefined : s.branch === branch),
                 );
                 if (!f) continue;
-                const allowed = failedBranchActions(rows, f);
+                const allowed = failedBranchActions(ctx, rows, f);
                 expect(allowed.retry || allowed.skip, `${label} wake ${ref}`).toBe(true);
               }
             }
@@ -2083,7 +2083,7 @@ test("failedBranchActions invariant matrix: join × failure × open/passed × re
             const focus = target();
             if (focus && focus.status === "failed" && focus.advancedAt === undefined
               && (run.status === "running" || run.status === "waiting")) {
-              const allowed = failedBranchActions(rows, focus);
+              const allowed = failedBranchActions(ctx, rows, focus);
               if (allowed.skip && fail === "ordinary" && joinState === "open") {
                 const before = snapshotOther(ctx, r.id, "a");
                 await skipFailedStep(ctx, { runId: r.id, stepId: "check", branch: "a" }, undefined, deps);

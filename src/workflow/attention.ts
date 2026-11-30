@@ -649,7 +649,7 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
   const rows = stepsOfRun(ctx, run.id);
   return rows.flatMap(row => {
     if (row.status !== "failed") return [];
-    const allowed = failedBranchActions(rows, row);
+    const allowed = failedBranchActions(ctx, rows, row);
     if (!allowed.retry && !allowed.skip) return [];
     const ref = stepWakeRef(row.runId, row.stepId, row.attempt, row.branch);
     if ((["step_failed", "step_invalid"] as const)

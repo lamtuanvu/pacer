@@ -12,6 +12,8 @@ export type FailedBranchRow = {
   advancedAt?: number;
   trigger?: string;
   error?: string;
+  /** When true, skip is refused: this choose step's child still owes a publication. */
+  skipBlockedByPublish?: boolean;
 };
 
 /** Whether the fan-out attempt `row` belongs to already has its join row. */
@@ -27,8 +29,9 @@ export function fanoutJoined(rows: readonly FailedBranchRow[], row: FailedBranch
  *    dismissed / join-closed (advancedAt without a later attempt): neither.
  *  - Non-fan-out failures stay actionable even when the tick stamped advancedAt
  *    after handling the settlement (that stamp is not a dismiss).
- *  - Join still open (or a non-fan-out failure), latest failed attempt: skip is
- *    always allowed; retry while real retries for this visit are under the cap.
+ *  - Join still open (or a non-fan-out failure), latest failed attempt: skip
+ *    unless a choose child's tree still owes a publication; retry while real
+ *    retries for this visit are under the cap.
  *  - Skip of a held (review-rejected) fan-out branch goes through the join; skip
  *    of an ordinary failed branch only dismisses it (engine). */
 export function failedBranchActions(
@@ -51,7 +54,10 @@ export function failedBranchActions(
   if (row.branch !== undefined && fanoutJoined(rows, row)) {
     return { retry: false, skip: false };
   }
-  return { retry: !stepRetriesSpent(rows, row), skip: true };
+  return {
+    retry: !stepRetriesSpent(rows, row),
+    skip: !row.skipBlockedByPublish,
+  };
 }
 
 /** True when retry or skip is still open for this failed row. */
