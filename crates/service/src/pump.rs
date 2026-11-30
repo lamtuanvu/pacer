@@ -169,7 +169,7 @@ impl Pump {
                 next_data.insert(id.clone(), data.clone());
                 next_times.insert(id.clone(), now);
                 if settled {
-                    settled_activity(ctx, task, &data, &mut events);
+                    settled_activity(ctx, task, &data);
                 }
             }
         }
@@ -242,7 +242,7 @@ impl Pump {
 }
 
 /// A settled task's activity line and its outbox entity (pump.ts:372-394).
-fn settled_activity(ctx: &Ctx, task: &Value, data: &Value, events: &mut Vec<Value>) {
+fn settled_activity(ctx: &Ctx, task: &Value, data: &Value) {
     let state = data["state"].as_str().unwrap_or("");
     if state == "stopped" {
         return;

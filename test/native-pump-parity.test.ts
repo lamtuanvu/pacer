@@ -9,6 +9,7 @@ import { defaultPumpDeps, pumpOnce, taskData, type PumpDeps } from "../src/link/
 import { defaultLedgerApi } from "../src/link/ledger";
 import { agentSessionsRevision } from "../src/session/agents-state";
 import { writeJsonAtomic } from "../src/fsutil";
+import { loopEffectsBridge } from "../src/api/loop-effects-bridge";
 import type { Status } from "../src/engine/status";
 import type { Ctx } from "../src/types";
 
@@ -40,6 +41,7 @@ interface Options {
   seedData?: (id: string, record: Record<string, unknown>) => Record<string, unknown>;
   files?: Record<string, unknown>;
   cases?: number;
+  effects?: { attention?: unknown[]; orcaHandles?: string[]; hostProbe?: boolean };
 }
 
 function file(path: string): unknown {
@@ -100,6 +102,9 @@ async function parity(name: string, mutate: (ctx: Ctx, ids: string[]) => void, o
   seed(tsCtx);
   seed(rsCtx);
   const tsRevision = agentSessionsRevision(tsCtx);
+  const TOKEN = "pump-effects-token";
+  let server: ReturnType<typeof Bun.serve> | undefined;
+  const effectsRecorder = join(rsHome, "effects.txt");
 
   try {
     const deps: PumpDeps = {
@@ -126,10 +131,38 @@ async function parity(name: string, mutate: (ctx: Ctx, ids: string[]) => void, o
       env.PACER_TEST_STATUS_ERROR = options.statusError;
       delete env.PACER_TEST_STATUS;
     }
+    if (options.effects) {
+      writeJsonAtomic(join(rsCtx.pacerHome, "state/test-attention.json"), options.effects.attention ?? []);
+      if (options.effects.orcaHandles) env.PACER_TEST_ORCA_HANDLES = options.effects.orcaHandles.join(",");
+      if (options.effects.hostProbe) writeJsonAtomic(join(rsCtx.pacerHome, "state/host-probe-at.json"), base.now - 301);
+      env.PACER_TEST_EFFECTS_RECORDER = effectsRecorder;
+      server = Bun.serve({
+        port: 0,
+        fetch: async request => {
+          if (request.headers.get("authorization") !== `Bearer ${TOKEN}`) return new Response("forbidden", { status: 403 });
+          const body = await request.json() as { request: unknown };
+          try {
+            return Response.json({ result: await loopEffectsBridge(rsCtx, body.request) });
+          } catch (error) {
+            const e = error as { code?: string; message?: string };
+            return Response.json({ error: { code: e.code ?? "internal", message: e.message ?? String(error) } }, { status: 400 });
+          }
+        },
+      });
+      env.PACER_TEST_CORE_URL = `http://127.0.0.1:${server.port}/?token=${TOKEN}`;
+    }
     const child = Bun.spawn([front, "_service-tick", "pump"], { env, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
     const code = await child.exited;
     expect(code, `${stdout}\n${stderr}`).toBe(0);
+    if (options.effects) {
+      const kinds = existsSync(effectsRecorder)
+        ? readFileSync(effectsRecorder, "utf8").trim().split("\n").filter(Boolean)
+        : [];
+      expect(kinds).toContain("pump.notify");
+      if (options.effects.hostProbe) expect(kinds).toContain("pump.host-probes");
+      if (options.effects.orcaHandles) expect(kinds).toContain("pump.orca-terminals");
+    }
 
     const scrub = (value: unknown): unknown => {
       if (typeof value === "string") return value.split(tsHome).join("<HOME>").split(rsHome).join("<HOME>");
@@ -187,6 +220,7 @@ async function parity(name: string, mutate: (ctx: Ctx, ids: string[]) => void, o
       }
     }
   } finally {
+    server?.stop(true);
     rmSync(root, { recursive: true, force: true });
   }
 }
@@ -231,4 +265,10 @@ test.skipIf(!front)("a changed agent-sessions revision publishes a config event"
 
 test.skipIf(!front)("a null cursor reconciles every task once", async () => {
   await parity("reconcile", () => {}, { cases: 2, seedLedger: false });
+});
+
+test.skipIf(!front)("notification, host probe and Orca steps go through Core effects", async () => {
+  await parity("effects", () => {}, {
+    effects: { attention: [], orcaHandles: ["terminal-fixture"], hostProbe: true },
+  });
 });

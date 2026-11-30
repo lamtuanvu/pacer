@@ -8,8 +8,8 @@
 use crate::{CoreEffects, LoopError};
 use pacer_foundation::{Ctx, fsutil};
 use pacer_lifecycle::{
-    AdmissionState, DrainOptions, DrainRoute, RouteAdmission, queue_preflight, resolve_runner,
-    slot_limit,
+    AdmissionState, DrainOptions, DrainRoute, RouteAdmission, SlotLimits, queue_preflight,
+    resolve_runner,
 };
 use pacer_plugin_host::{Blocker, BlockerKind, begin_blocker};
 use serde_json::{Value, json};
@@ -37,12 +37,16 @@ impl RunnerSpawn for NativeRunnerSpawn {
 }
 
 fn strategy(ctx: &Ctx) -> Value {
-    for name in ["strategy.yaml", "strategy.json"] {
-        if let Some(value) = fsutil::read_json::<Value>(&ctx.home.join(name)) {
+    for path in [
+        ctx.pacer_home.join("strategy.yaml"),
+        ctx.pacer_home.join("strategy.json"),
+        ctx.home.join("strategy.yaml"),
+    ] {
+        if let Some(value) = fsutil::read_json::<Value>(&path) {
             return value;
         }
     }
-    fsutil::read_json::<Value>(&ctx.pacer_home.join("strategy.json")).unwrap_or_else(|| json!({}))
+    json!({})
 }
 
 /// Counts enabled installed plugins that contribute a policy decision. This is
@@ -53,18 +57,27 @@ fn plugin_decides(ctx: &Ctx) -> bool {
         .get("plugins")
         .cloned()
         .unwrap_or(Value::Null);
-    let installed = plugin_config["installed"].as_array().into_iter().flatten();
-    for plugin in installed {
-        let enabled = plugin.get("enabled") != Some(&Value::Bool(false));
-        if !enabled {
+    let installed = &plugin_config["installed"];
+    let entries: Vec<(String, &Value)> = if let Some(map) = installed.as_object() {
+        map.iter().map(|(id, value)| (id.clone(), value)).collect()
+    } else {
+        installed
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|plugin| (plugin["id"].as_str().unwrap_or("").to_owned(), plugin))
+            .collect()
+    };
+    for (id, plugin) in entries {
+        if plugin.get("enabled") == Some(&Value::Bool(false)) {
             continue;
         }
-        let id = plugin["id"].as_str().unwrap_or("");
-        let contributes_policy = plugin["contributes"]
-            .as_array()
-            .is_some_and(|list| list.iter().any(|v| v.as_str() == Some("policy")))
-            || plugin.get("policy").is_some_and(|v| v != &Value::Null);
-        if id == "pacer-classify" || contributes_policy {
+        let contributes_policy = ["contributes", "capabilities"].iter().any(|key| {
+            plugin[*key]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|v| v.as_str() == Some("policy")))
+        }) || plugin.get("policy").is_some_and(|v| v != &Value::Null);
+        if id == "pacer-classify" || id.starts_with("policy") || contributes_policy {
             return true;
         }
     }
@@ -101,10 +114,25 @@ fn routes(strategy: &Value, task: &Value, machine_guard: Option<Value>) -> Vec<D
         let host = resolved
             .and_then(|r| r["host"].as_str())
             .map(str::to_owned);
+        let runner = resolved.cloned().unwrap_or_else(|| json!({}));
+        let cap = if runner["maxTasks"].is_null() {
+            runner["max_tasks"].clone()
+        } else {
+            runner["maxTasks"].clone()
+        };
+        let max = cap.as_u64().unwrap_or(1) as usize;
+        let host_max = host
+            .as_deref()
+            .and_then(|host| strategy["hosts"][host]["maxTasks"].as_u64())
+            .map(|n| n as usize);
         out.push(DrainRoute {
             executor,
             host,
-            limits: slot_limit(strategy, &id),
+            limits: SlotLimits {
+                executor: max,
+                host: host_max,
+                local: None,
+            },
             machine_guard: machine_guard.clone(),
             excluded: false,
         });
@@ -163,6 +191,11 @@ async fn drain_inner(
         // A legacy fixture may put the guard next to the execution block.
         machine_guard = s["machineGuard"].clone();
     }
+    let guard = if machine_guard.is_null() {
+        None
+    } else {
+        Some(machine_guard.clone())
+    };
     let spawn_ctx = Ctx::with(ctx.home.clone(), ctx.pacer_home.clone(), ctx.env.clone(), ctx.now);
     let mut state = AdmissionState::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
     let mut errors = Vec::new();
@@ -175,7 +208,7 @@ async fn drain_inner(
                 policy_plugins: 0,
             },
             |task| queue_preflight(&s, &projects, &empty_repo, task),
-            |task| Ok(RouteAdmission::unrestricted(routes(&s, task, Some(machine_guard.clone())))),
+            |task| Ok(RouteAdmission::unrestricted(routes(&s, task, guard.clone()))),
             |task| {
                 let id = task["id"].as_str().unwrap_or("");
                 let lease = format!("queue-drain:{id}");
