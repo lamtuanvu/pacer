@@ -1003,10 +1003,15 @@ pub async fn run_serve(
         ctx.home.clone(),
         ctx.pacer_home.clone(),
         ctx.env.clone(),
-        vec![Arc::new(Supervise::new(
-            Arc::new(CoreChildEffects { core: core.clone() }),
-            argv,
-        ))],
+        vec![
+            Arc::new(Supervise::new(
+                Arc::new(CoreChildEffects { core: core.clone() }),
+                argv,
+            )),
+            Arc::new(pacer_service::Pump::new(Arc::new(CoreChildEffects {
+                core: core.clone(),
+            }))),
+        ],
     );
     let beats = Arc::new(heartbeat::Heartbeat::new());
     let probe = tokio::spawn(heartbeat::run(core.clone(), beats.clone()));

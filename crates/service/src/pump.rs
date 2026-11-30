@@ -74,17 +74,19 @@ impl Pump {
             .unwrap_or_else(|| "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945".into());
         let agent_event = status_events::agent_session_event(ctx, &revision)
             .map_err(|e| LoopError::other(e.to_string()))?;
-        if let Some(event) = &agent_event {
-            publish(ctx, std::slice::from_ref(event));
-        }
+        let agent_published = agent_event
+            .as_ref()
+            .is_some_and(|event| publish(ctx, std::slice::from_ref(event)).transports.contains(&"outbox"));
 
         // Pause expiry is independent of status refresh: even a broken status
         // reader must still clear an expired pause for clients.
         if let Some(event) = expiry::expired_pause(ctx) {
             let expected: Value = pacer_foundation::fsutil::read_json(&ctx.pacer_home.join("state/pause.json"))
                 .unwrap_or(Value::Null);
-            publish(ctx, std::slice::from_ref(&event));
-            let _ = expiry::clear_pause(ctx, &expected);
+            let report = publish(ctx, std::slice::from_ref(&event));
+            if report.transports.contains(&"outbox") {
+                let _ = expiry::clear_pause(ctx, &expected);
+            }
         }
 
         if stop.stopped() {
@@ -217,7 +219,7 @@ impl Pump {
                 ledger.data = next_data;
                 ledger.states = next_states;
                 ledger.times = next_times;
-                if agent_event.is_some() {
+                if agent_published {
                     let _ = status_events::write_agent_seen(ctx, &revision);
                 }
                 if let Ok(mut store) = TaskStore::open(&ctx.pacer_home)

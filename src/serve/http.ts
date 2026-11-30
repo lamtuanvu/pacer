@@ -42,7 +42,7 @@ import { computeStatus, type Status } from "../engine/status";
 import type { Ctx } from "../types";
 import { currentSnapshot, invalidateConsoleCache, notifyOutbox, refreshConsoleTerminals } from "../link/store";
 import { refreshAllUsage } from "../usage/refresh";
-import { defaultPumpDeps, pumpOnce } from "../link/pump";
+
 import { tick as certificationTick } from "../dispatch/certification-schedule";
 import { brokerTick } from "../messaging/broker";
 import { callerWake } from "./caller-wake";
@@ -134,7 +134,6 @@ export function startServer(
   let brokerTimer: ReturnType<typeof setInterval> | undefined;
   let usageStart: ReturnType<typeof setTimeout> | undefined;
   let usageTimer: ReturnType<typeof setInterval> | undefined;
-  let pumpTimer: ReturnType<typeof setInterval> | undefined;
   let observationTimer: ReturnType<typeof setInterval> | undefined;
   const refreshStatus = () => {
     if(statusPending || stopped)return statusPending;
@@ -851,24 +850,6 @@ export function startServer(
   const unregisterJobs = registerJobDaemon(initialCtx);
   refreshSnapshot();
   let busy = false;
-  const tick = () => {
-    if (busy || stopped) return;
-    busy = true;
-    void Promise.resolve().then(async () => {
-      if(stopped)return;
-      const ctx = getCtx();
-      await refreshConsoleTerminals(ctx);
-      if(!cachedStatus){refreshStatus(); await statusPending;}
-      if(stopped)return;
-      return pumpOnce(ctx,{
-        ...defaultPumpDeps,status,
-        // A tick can still be awaiting repo or setup probes when stop() runs.
-        publish:(c,envs)=>stopped
-          ? Promise.resolve({seq:0,transports:[],errors:["service stopped"]})
-          : defaultPumpDeps.publish(c,envs),
-      });
-    }).catch(() => []).finally(() => { busy = false; refreshSnapshot(); });
-  };
   let cleaning = false;
   const sweep = () => {
     if (stopped || cleaning) return;
@@ -1044,7 +1025,6 @@ export function startServer(
   const statusTimer=setInterval(refreshStatus,60000);
   if (!bg) observationTimer = pumpMs>0?setInterval(()=>{if(!stopped)void refreshObservations(getCtx()).catch(()=>{});},60000):undefined;
   const terminalTimer=setInterval(()=>{if(!stopped)void Promise.resolve().then(()=>refreshConsoleTerminals(getCtx())).catch(()=>{});},10000);
-  if (!bg) pumpTimer = pumpMs > 0 ? setInterval(tick, pumpMs) : undefined;
   let stopPromise: Promise<void> | undefined;
   return { port: publicPort, token, stop: () => {
     if (stopPromise) return stopPromise;
@@ -1061,7 +1041,6 @@ export function startServer(
     clearInterval(brokerTimer);
     clearTimeout(usageStart);
     clearInterval(usageTimer);
-    clearInterval(pumpTimer);
     clearInterval(snapshotTimer);
     clearInterval(statusTimer);
     clearInterval(observationTimer);
