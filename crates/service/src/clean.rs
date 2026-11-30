@@ -501,7 +501,7 @@ fn paths_overlap(a: &str, b: &str) -> bool {
 /// Conservative equivalent of `agentChecksPending` + `agentWorkspaceBusy`:
 /// a live agent session or an unverified check generation keeps ownership of
 /// the checkout across restarts, so cleanup must keep it.
-fn agent_holds_workspace(ctx: &Ctx, id: &str, path: &str) -> bool {
+fn agent_holds_workspace(ctx: &Ctx, path: &str) -> bool {
     let Some(db) = read_db(ctx) else {
         return false;
     };
@@ -511,10 +511,9 @@ fn agent_holds_workspace(ctx: &Ctx, id: &str, path: &str) -> bool {
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
                 .map(|rows| rows.filter_map(Result::ok).collect())
                 .unwrap_or_default();
-            for (task, record) in rows {
-                if task == id {
-                    continue;
-                }
+            for (_task, record) in rows {
+                // Like Core's agentWorkspaceBusy, no task exclusion: a task's own
+                // still-live session holds its checkout too.
                 let record: Value = serde_json::from_str(&record).unwrap_or(Value::Null);
                 let cwd = record
                     .get("cwd")
@@ -536,9 +535,6 @@ fn agent_holds_workspace(ctx: &Ctx, id: &str, path: &str) -> bool {
                 .unwrap_or_default();
             let mut store = TaskStore::open(&ctx.pacer_home).ok();
             for (task, workspace) in rows {
-                if task == id {
-                    continue;
-                }
                 let workspace = workspace.or_else(|| {
                     store
                         .as_mut()
@@ -652,7 +648,7 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
     }
     // A live agent session or an unverified check generation keeps ownership
     // of the checkout across restarts, as `agentWorkspaceBusy` does in Core.
-    if agent_holds_workspace(ctx, id, &wt) {
+    if agent_holds_workspace(ctx, &wt) {
         result.keep(id, "worktree has an active agent session or pending checks");
         return Ok(result);
     }
@@ -933,7 +929,7 @@ mod tests {
             rusqlite::params![other, wt.to_string_lossy()],
         )
         .unwrap();
-        assert!(agent_holds_workspace(&ctx, id, &wt.to_string_lossy()));
+        assert!(agent_holds_workspace(&ctx, &wt.to_string_lossy()));
         let result = clean_task_locked(&ctx, id, CleanOptions::default()).unwrap();
         assert_eq!(result.removed, Vec::<String>::new());
         assert_eq!(result.kept[0].reason, "worktree has an active agent session or pending checks");
