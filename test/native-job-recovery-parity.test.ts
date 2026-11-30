@@ -58,6 +58,10 @@ async function tick(ctx: Ctx, home: string) {
 
 async function fixture(jobs: Record<string, Job>) {
   const base = fakeCtx();
+  for (const job of Object.values(jobs)) {
+    job.startedAt = base.now - 10;
+    if (job.endedAt !== undefined) job.endedAt = base.now - 5;
+  }
   const root = mkdtempSync(join(tmpdir(), "pacer-job-recovery-parity-"));
   const tsHome = join(root, "ts"), rsHome = join(root, "rs");
   const tsCtx: Ctx = { ...base, home: tsHome, pacerHome: join(tsHome, ".pacer") };
@@ -98,8 +102,8 @@ test.skipIf(!front)("an update.apply restart for this version is left to Core", 
   });
   try {
     await tick(rsCtx, rsCtx.home);
-    const stored = readJobs(rsCtx).upgrade;
+    const stored = readJobs(rsCtx)["upgrade.json"];
     expect(stored.state).toBe("running");
-    expect(stored.steps[0]).toEqual({ name: "Restart", state: "running", detail: currentVersion() });
+    expect((stored.steps as Record<string, unknown>[])[0]).toEqual({ name: "Restart", state: "running", detail: currentVersion() });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

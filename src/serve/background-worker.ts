@@ -3,7 +3,6 @@ import type { Ctx } from "../types";
 import { pumpOnce, pumpOnceOpts, defaultPumpDeps } from "../link/pump";
 import { brokerTick } from "../messaging/broker";
 import { callerWake } from "./caller-wake";
-import { autoCleanSweep } from "../core/tasks";
 import { tick as certificationTick } from "../dispatch/certification-schedule";
 import { refreshAllUsage } from "../usage/refresh";
 import { refreshObservations } from "../dispatch/refresh";
@@ -128,7 +127,6 @@ function runLoops(): void {
     loop("pump", Math.min(pumpMs, 500), 250, c => pumpOnce(c, defaultPumpDeps, pumpOnceOpts(spawn)));
   }
   loop("broker", 15_000, 1000, c => brokerTick(c, { spawnRunner: spawn, mode: statusMode, callerWake }));
-  loop("sweep", 60 * 60_000, 500, c => autoCleanSweep(c));
   loop("certification", 10 * 60_000, 2000, c => certificationTick(c));
   loop("usage", usageMs, 3000, c => refreshAllUsage({ ...c, now: Date.now() / 1000 }, true));
   // Observations follow the pump cadence, as before the worker (spec §5 draft): no

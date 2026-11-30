@@ -34,6 +34,7 @@ use pacer_dispatch_ops::tier_targets_ops;
 pub use pacer_task_ops::session_lifecycle_ops::session_lifecycle_stays_forwarded;
 use pacer_update::desktop_reconcile_ops;
 pub(crate) mod dispatch_lifecycle_sync;
+pub(crate) mod msg_clean;
 use pacer_config_ops::engine_ops;
 use pacer_config_ops::host_check_clean_setup_ops;
 use pacer_config_ops::host_mut_ops;
@@ -77,7 +78,6 @@ pub(crate) mod setup_doctor_sync;
 use pacer_config_ops::setup_ops;
 pub(crate) use pacer_core_bridge::snapshot_sync;
 pub(crate) use pacer_core_bridge::status_sync;
-pub(crate) use pacer_core_bridge::task_clean_sync;
 pub(crate) use pacer_core_bridge::task_read_sync;
 pub(crate) use pacer_core_bridge::task_review_sync;
 use pacer_task_ops::snapshot_get_ops;
@@ -211,7 +211,7 @@ pub fn status_residue_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bo
         _ => false,
     }
 }
-pub(crate) use task_dismiss_ops::{needs_task_clean_bridge, workflow_hold_stays_forwarded};
+pub(crate) use task_dismiss_ops::workflow_hold_stays_forwarded;
 pub(crate) use task_get_ops::needs_task_read_bridge;
 pub(crate) use task_review_ops::needs_task_review_bridge;
 pub(crate) use task_stop_ops::needs_task_stop_bridge;
@@ -1189,7 +1189,7 @@ pub async fn call_native(
     task_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     config_host_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     snapshot_sync: Option<pacer_foundation::api::OpFuture<'_>>,
-    task_clean_sync: Option<pacer_foundation::api::OpFuture<'_>>,
+    auto_clean: Option<pacer_foundation::api::OpFuture<'_>>,
     host_read_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     core_bridge_sync: Option<pacer_foundation::api::OpFuture<'_>>,
     task_stop_probe: Option<Value>,
@@ -1213,12 +1213,6 @@ pub async fn call_native(
         return Err(CoreError::new(
             pacer_foundation::api::Code::Unavailable,
             "endpoint synchronization bridge unavailable",
-        ));
-    }
-    if needs_task_clean_bridge(op.name) && task_clean_sync.is_none() {
-        return Err(CoreError::new(
-            pacer_foundation::api::Code::Unavailable,
-            "task clean bridge unavailable",
         ));
     }
     if needs_task_stop_bridge(op.name) && (task_stop_probe.is_none() || task_stop_effects.is_none())
@@ -1322,16 +1316,16 @@ pub async fn call_native(
             "host.get" => host_read_ops::host_get(ctx, params, parts).await?,
             _ => unreachable!("needs_host_read_bridge"),
         }
-    } else if needs_task_clean_bridge(op.name) {
-        let clean = task_clean_sync.ok_or_else(|| {
+    } else if op.name == "task.dismiss" {
+        let clean = auto_clean.ok_or_else(|| {
             CoreError::new(
                 pacer_foundation::api::Code::Unavailable,
-                "task clean bridge unavailable",
+                "native task auto-clean unavailable",
             )
         })?;
         match op.name {
             "task.dismiss" => task_dismiss_ops::task_dismiss(ctx, params, clean).await?,
-            _ => unreachable!("needs_task_clean_bridge"),
+            _ => unreachable!("task.dismiss"),
         }
     } else if needs_task_stop_bridge(op.name) {
         let probe = task_stop_probe.ok_or_else(|| {

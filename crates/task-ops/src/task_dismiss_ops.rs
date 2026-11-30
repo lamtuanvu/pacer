@@ -10,10 +10,6 @@ use serde_json::{Map, Value, json};
 
 use super::lifecycle_ops::{invalid, object, optional_expect_rev, project_api_task, type_name};
 
-pub fn needs_task_clean_bridge(op: &str) -> bool {
-    matches!(op, "task.dismiss")
-}
-
 /// A workflow review may hold a task these operations dismiss, archive or clean:
 /// only Core knows which, so it takes them when a workflow could be involved.
 pub fn workflow_hold_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {

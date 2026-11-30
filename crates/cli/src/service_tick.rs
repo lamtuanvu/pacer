@@ -10,6 +10,7 @@ use pacer_foundation::{
 };
 use pacer_service::{
     CoreEffects, LoopError, LoopName, Supervise,
+    clean::sweep_once,
     recover_jobs,
     supervise::NoCoreEffects,
     tick_once,
@@ -108,6 +109,13 @@ pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
                 Some(LoopName::Supervise) => {
                     let supervise = Supervise::new(effects(env), self_command(env));
                     tick_once(&supervise, &ctx).await
+                }
+                Some(LoopName::Sweep) => sweep_once(&ctx, effects(env).as_ref()).await,
+                Some(LoopName::History) => {
+                    let ctx = ctx.clone();
+                    tokio::task::spawn_blocking(move || pacer_service::maintain_history(&ctx))
+                        .await
+                        .map_err(|error| LoopError::other(error.to_string()))?
                 }
                 Some(other) => Err(LoopError::other(format!("service loop {other} is not implemented"))),
                 None => unreachable!("validated above"),

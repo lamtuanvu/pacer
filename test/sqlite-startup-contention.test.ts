@@ -8,7 +8,7 @@ import {
 } from "../src/tasks/store";
 import { dispatchDatabase } from "../src/dispatch/store";
 import { startServer } from "../src/serve/http";
-import { backfillTaskHistory, maintainTaskHistory, startTaskHistory } from "../src/tasks/history";
+import { backfillTaskHistory, maintainTaskHistory } from "../src/tasks/history";
 import { fakeCtx, tmpDir } from "./helpers";
 import { backfillFirstSettled } from "../src/insights/summary";
 import { getDefinition, insertRun, workflowDatabase } from "../src/workflow/store";
@@ -196,40 +196,6 @@ test("failed historical indexing does not prevent independent retention", async 
   expect(readTask(ctx, task.id)?.archived).toBe(true);
 });
 
-test("a signalled maintenance worker can be replaced on the next scheduled run", async () => {
-  const ctx = fakeCtx();
-  let daily: (() => void) | undefined;
-  const interval = globalThis.setInterval;
-  const timers = spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => {
-    if (ms === 86400_000) daily = fn;
-    return interval(fn, ms);
-  }) as typeof setInterval);
-  const children: ReturnType<typeof Bun.spawn>[] = [];
-  const spawn = Bun.spawn;
-  const spawning = spyOn(Bun, "spawn").mockImplementation(((argv: string[], options: unknown) => {
-    const child = (spawn as (...args: any[]) => ReturnType<typeof Bun.spawn>)(argv, options);
-    if (argv.includes("_task-history")) children.push(child);
-    return child;
-  }) as typeof Bun.spawn);
-  const worker = startTaskHistory(ctx);
-  try {
-    const deadline = Date.now() + 2000;
-    while (!children.length && Date.now() < deadline) await Bun.sleep(10);
-    expect(children).toHaveLength(1);
-    daily!();
-    expect(children).toHaveLength(1);
-    children[0]!.kill("SIGTERM");
-    await children[0]!.exited;
-    daily!();
-    expect(children).toHaveLength(2);
-  } finally {
-    await worker.stop();
-    expect(children.at(-1)?.signalCode).toBe("SIGTERM");
-    spawning.mockRestore(); timers.mockRestore();
-    for (const child of children) { child.kill(); await child.exited; }
-  }
-}, 10000);
-
 test("recoverOrphanTurns restores busy_timeout after a probe BUSY and after success", async () => {
   const ctx = fakeCtx();
   taskDatabase(ctx);
@@ -303,39 +269,6 @@ test("settle/revoke after a free probe never runs under busy_timeout 0", async (
   expect(getTurn(ctx, turn.id)!.status).toBe("failed");
   expect(busyTimeoutMs(ctx)).toBe(TASK_DB_BUSY_TIMEOUT_MS);
 });
-
-test("the maintenance worker exits when its service ownership pipe closes", async () => {
-  const ctx = fakeCtx();
-  const task = createTask(ctx, input);
-  updateTask(ctx, task.id, t => { t.state = "done"; });
-  dispatchDatabase(ctx).exec("DELETE FROM task_first_settle");
-  const writer = new Database(join(ctx.pacerHome, "state/tasks.db"));
-  writer.exec("BEGIN IMMEDIATE");
-  const parent = Bun.spawn([process.execPath, join(import.meta.dir, "fixtures/history-parent.ts")], {
-    env: { ...process.env, HOME: ctx.home, PACER_HOME: ctx.pacerHome },
-    stdin: "pipe", stdout: "pipe", stderr: "pipe",
-  });
-  let pid: number | undefined;
-  const alive = () => { try { process.kill(pid!, 0); return true; } catch { return false; } };
-  try {
-    const reader = parent.stdout.getReader();
-    const line = await reader.read();
-    pid = JSON.parse(new TextDecoder().decode(line.value)).worker;
-    reader.releaseLock();
-    expect(alive()).toBe(true);
-    // Keep the SQL writer held: without parent EOF, backfill cannot complete
-    // naturally until its >20s retry budget has elapsed.
-    parent.stdin.end();
-    expect(await parent.exited).toBe(0);
-    const deadline = Date.now() + 8000;
-    while (alive() && Date.now() < deadline) await Bun.sleep(20);
-    expect(alive()).toBe(false);
-  } finally {
-    writer.exec("ROLLBACK"); writer.close();
-    parent.kill(); await parent.exited;
-    if (pid && alive()) process.kill(pid, "SIGKILL");
-  }
-}, 15000);
 
 test("held workflow writer defers syncAllPluginWorkflows without delaying startServer", async () => {
   const dir = tmpDir();
