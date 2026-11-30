@@ -27,7 +27,9 @@ export function reasonCopy(raw: string | null | undefined): string {
   return 'Routing details available';
 }
 /** Known agent-CLI sign-in failures (Claude, Codex, OpenCode), matched as whole phrases only. */
-const ASK_MODE_AUTH = /\b(failed to authenticate|not logged in|login reached its time limit|please run \/login|invalid api key|authentication_error|oauth token (?:has )?expired|unauthorized|401)\b/i;
+const ASK_MODE_AUTH = /\b(failed to authenticate|not logged in|login reached its time limit|please run \/login|invalid api key|authentication_error|oauth token (?:has )?expired)\b/i;
+/** The reason after the account prefix ("<account> failed the ask-mode check: …"), so an account name never matches. */
+const askModeDetail = (raw: string) => raw.replace(/^.*?failed the ask-mode check:\s*/i, "");
 
 /** Ask-mode check / admission reasons for the executor backend; raw strings stay in technical details. */
 export function askModeCheckCopy(raw: string | null | undefined, cli?: AssistantCli | null): string {
@@ -36,9 +38,9 @@ export function askModeCheckCopy(raw: string | null | undefined, cli?: Assistant
   if (/not installed|did not report its version/i.test(raw)) return "The agent CLI isn't installed, or didn't report its version.";
   if (/\S+ changed since .+ passed the ask-mode check/i.test(raw)) return 'The CLI version changed.';
   // Containment failures win: an account or tool name must never turn them into a sign-in hint.
-  if (/a tool other than|planted file|file outside|attempted none|did not attempt/i.test(raw)) return 'The ask-mode check failed.';
+  if (/a tool other than|forbidden tool|planted file|file outside|attempted none|did not attempt|AGENTS\.md|init surface|unexpected tool/i.test(raw)) return 'The ask-mode check failed.';
   // No shell command: named accounts sign in under their own config directory, not the default one.
-  if (ASK_MODE_AUTH.test(raw)) return `${cli ? assistantCliName(cli) : 'The agent CLI'} isn't signed in for this account. Sign in again, then check again.`;
+  if (ASK_MODE_AUTH.test(askModeDetail(raw))) return `${cli ? assistantCliName(cli) : 'The agent CLI'} isn't signed in for this account. Sign in again, then check again.`;
   if (/failed the ask-mode check/i.test(raw)) return 'The ask-mode check failed.';
   return 'The ask-mode check is incomplete.';
 }

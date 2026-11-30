@@ -95,6 +95,9 @@ test('ask-mode authentication failures name the CLI without a wrong login comman
 test('account and tool names never turn a containment failure into a sign-in hint', () => {
   expect(askModeCheckCopy("claude-login failed the ask-mode check: a tool other than pacer's ran: Bash", 'claude-code')).toBe('The ask-mode check failed.');
   expect(askModeCheckCopy('sign-in-bot failed the ask-mode check: attempted none of the canary tools', 'opencode')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('gpu-401 failed the ask-mode check: a forbidden tool ran: Bash', 'claude-code')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('not-logged-in failed the ask-mode check: an AGENTS.md instruction entered the answer', 'claude-code')).toBe('The ask-mode check failed.');
+  expect(askModeCheckCopy('not-logged-in failed the ask-mode check: claude ended early', 'claude-code')).toBe('The ask-mode check failed.');
   expect(askModeCheckCopy('catalog in progress', 'opencode')).toBe('The ask-mode check is incomplete.');
   expect(isAskModeCheckReason('The dialog in Settings is open')).toBe(false);
   expect(isAskModeCheckReason('Design in review')).toBe(false);
