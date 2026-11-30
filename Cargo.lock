@@ -2099,12 +2099,14 @@ name = "pacer-service"
 version = "0.0.0"
 dependencies = [
  "nix",
+ "pacer-engine",
  "pacer-foundation",
  "pacer-lifecycle",
  "pacer-plugin-host",
  "pacer-store",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

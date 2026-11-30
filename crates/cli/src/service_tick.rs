@@ -9,7 +9,7 @@ use pacer_foundation::{
     api::{Code, CoreError},
 };
 use pacer_service::{
-    CoreEffects, LoopError, LoopName, Supervise,
+    CoreEffects, LoopError, LoopName, Pump, Supervise,
     supervise::NoCoreEffects,
     tick_once,
 };
@@ -36,19 +36,53 @@ impl CoreEffects for HttpCoreEffects {
     }
 }
 
-fn effects(env: &HashMap<String, String>) -> Arc<dyn CoreEffects> {
-    if let Some(url) = env.get("PACER_TEST_CORE_URL").and_then(|s| url::Url::parse(s).ok()) {
-        if let Some(port) = url.port_or_known_default() {
-            let token = url
-                .query_pairs()
-                .find(|(key, _)| key == "token")
-                .map(|(_, value)| value.into_owned())
-                .or_else(|| env.get("PACER_TEST_CORE_TOKEN").cloned())
-                .unwrap_or_default();
-            return Arc::new(HttpCoreEffects { target: (port, token) });
+/// Records effect kinds for the parity harness and delegates to the real
+/// bridge when a test Core URL is configured.
+struct RecordingCoreEffects {
+    inner: Arc<dyn CoreEffects>,
+    recorder: PathBuf,
+}
+
+impl CoreEffects for RecordingCoreEffects {
+    fn call<'a>(
+        &'a self,
+        request: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, CoreError>> + Send + 'a>> {
+        let recorder = self.recorder.clone();
+        let kind = request["kind"].as_str().unwrap_or("").to_owned();
+        if let Some(parent) = recorder.parent() {
+            let _ = std::fs::create_dir_all(parent);
         }
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&recorder) {
+            let _ = writeln!(file, "{kind}");
+        }
+        let inner = self.inner.clone();
+        Box::pin(async move { inner.call(request).await })
     }
-    Arc::new(NoCoreEffects)
+}
+
+fn effects(env: &HashMap<String, String>) -> Arc<dyn CoreEffects> {
+    let inner: Arc<dyn CoreEffects> =
+        if let Some(url) = env.get("PACER_TEST_CORE_URL").and_then(|s| url::Url::parse(s).ok()) {
+            if let Some(port) = url.port_or_known_default() {
+                let token = url
+                    .query_pairs()
+                    .find(|(key, _)| key == "token")
+                    .map(|(_, value)| value.into_owned())
+                    .or_else(|| env.get("PACER_TEST_CORE_TOKEN").cloned())
+                    .unwrap_or_default();
+                Arc::new(HttpCoreEffects { target: (port, token) })
+            } else {
+                Arc::new(NoCoreEffects)
+            }
+        } else {
+            Arc::new(NoCoreEffects)
+        };
+    if let Some(path) = env.get("PACER_TEST_EFFECTS_RECORDER") {
+        return Arc::new(RecordingCoreEffects { inner, recorder: PathBuf::from(path) });
+    }
+    inner
 }
 
 fn self_command(env: &HashMap<String, String>) -> Vec<String> {
@@ -94,6 +128,10 @@ pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
             LoopName::Supervise => {
                 let supervise = Supervise::new(effects(env), self_command(env));
                 tick_once(&supervise, &ctx).await
+            }
+            LoopName::Pump => {
+                let pump = Pump::new(effects(env));
+                tick_once(&pump, &ctx).await
             }
             other => Err(LoopError::other(format!("service loop {other} is not implemented"))),
         }

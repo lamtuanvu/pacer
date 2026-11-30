@@ -8,12 +8,16 @@
 //! core child shuts down. Each loop is single-flight: a tick never overlaps
 //! itself, and a stop flag is checked between records of a long tick.
 
+pub mod drain;
 pub mod health;
+pub mod pump;
 pub mod runner_spawn;
 pub mod scheduler;
 pub mod supervise;
 
+pub use drain::{DrainOutcome, RunnerSpawn, drain_queue};
 pub use health::{Health, LoopHealth};
+pub use pump::Pump;
 pub use scheduler::{ServiceLoops, tick_once};
 pub use supervise::Supervise;
 
