@@ -52,7 +52,7 @@ fn commands_exec_core_with_arguments_and_environment() {
             cmd.env("PACER_BIN", bin);
         }
         let o = cmd
-            .args(["route", "--json", "a b", "$(literal)"])
+            .args(["takeover", "a b", "$(literal)"])
             .output()
             .unwrap();
         assert_eq!(o.status.code(), Some(7));
@@ -64,7 +64,7 @@ fn commands_exec_core_with_arguments_and_environment() {
         });
         assert_eq!(
             String::from_utf8(o.stdout).unwrap(),
-            format!("prefix|route|--json|a b|$(literal)|BIN={expected};PRELOAD=|")
+            format!("prefix|takeover|a b|$(literal)|BIN={expected};PRELOAD=|")
         );
     }
 }

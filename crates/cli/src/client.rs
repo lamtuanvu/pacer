@@ -10,6 +10,7 @@ use std::{
     collections::HashMap,
     fs,
     io::{Read, Write},
+    io::IsTerminal,
     net::{TcpStream, ToSocketAddrs},
     sync::OnceLock,
     time::Duration,
@@ -43,7 +44,7 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
@@ -51,7 +52,7 @@ impl ApiError {
         }
     }
 
-    fn with_hint(mut self, hint: &str) -> Self {
+    pub fn with_hint(mut self, hint: &str) -> Self {
         if !hint.is_empty() {
             self.hint = Some(hint.into());
         }
@@ -115,7 +116,7 @@ impl Client {
         let port = env.get("PACER_PORT").map_or(DEFAULT_PORT, String::as_str);
         let base = format!("http://127.0.0.1:{port}");
         let timeout_ms = opts.timeout_ms.unwrap_or(REQUEST_TIMEOUT_MS);
-        let human = local_human(env, false);
+        let human = local_human(env, std::io::stdin().is_terminal());
         let grant = env
             .get("PACER_WORK_GRANT")
             .or_else(|| env.get("PACER_RUN_GRANT"));

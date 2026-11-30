@@ -1,0 +1,15 @@
+[package]
+name = "pacer-cli-render"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+pacer-foundation = { path = "../foundation" }
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
