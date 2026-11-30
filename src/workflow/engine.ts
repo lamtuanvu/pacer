@@ -72,7 +72,7 @@ import { isCodeStep, isPlainObject, type AgentStep, type ChooseWorkflowStep, typ
 import { loadStrategy, StrategyError, workflowRouterId } from "../config/strategy";
 import { missingNeedsPrompt, validateEvidenceResult, type EvidenceNeed } from "./evidence";
 import { assertNoOpenBlockingAsk, heldByQuestion, liveTurn } from "./wakeups";
-import { MAX_STEP_RETRIES } from "./retries";
+import { MAX_STEP_RETRIES, stepRetriesSpent } from "./retries";
 
 /** Wake the root orchestrator for an auto-effective waiting human step. */
 function wakeAutoHumanStep(ctx: Ctx, run: RunRow, stepId: string, attempt: number, stepDef: HumanStep): void {
@@ -2326,7 +2326,9 @@ function refuseUnlessAction(
       `step ${failedStepName(row)} cannot be skipped: a chosen workflow was approved for publishing and has not been published`,
     );
   }
-  if (action === "retry" && allowed.skip) {
+  // Name the retry limit whenever retries are spent, including when skip is also
+  // refused (an owing choose at the cap) — not only when skip remains open.
+  if (action === "retry" && stepRetriesSpent(rows, row)) {
     throw new CoreError(
       "not_allowed",
       `step ${failedStepName(row)} has reached the retry limit (${MAX_STEP_RETRIES})`,

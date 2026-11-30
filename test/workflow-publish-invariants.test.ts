@@ -7,30 +7,36 @@
 //    and no healthy run is failed for a publish debt;
 // I4 a tree that owes and has nothing under way is never left waiting with nothing
 //    in Needs you.
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
+import { composeSnapshotRuns } from "../src/api/read-model/runs";
 import { createTask, updateTask } from "../src/tasks/store";
-import type { Ctx } from "../src/types";
 import type { DelegateInput } from "../src/tasks/api";
 import type { TaskState } from "../src/tasks/types";
+import type { Ctx } from "../src/types";
 import { deriveWorkflowAttention } from "../src/workflow/attention";
-import { submitGraph } from "../src/workflow/generate";
 import {
   answerHumanStep, chooseWorkflow, failRun, recordStepResult, retryFailedStep, skipFailedStep, startRun,
   type EngineDeps,
 } from "../src/workflow/engine";
+import { submitGraph } from "../src/workflow/generate";
 import { approvedTipFromReason, unpublishedApproval, unpublishedApprovalInTree } from "../src/workflow/publish-hold";
+import { MAX_STEP_RETRIES } from "../src/workflow/retries";
 import { failedBranchActions } from "../src/workflow/review";
 import type { WorkflowDef } from "../src/workflow/schema";
 import {
-  addDefinition, getRun, listDecisions, recordDecision, rootRunId, setRunBranch, stepsOfRun, updateRun,
-  workflowDatabase,
+  addDefinition, getQuestion, getRun, insertQuestion, listDecisions, recordDecision, rootRunId,
+  setRunBranch, stepsOfRun, updateRun, workflowDatabase,
   type RunRow,
 } from "../src/workflow/store";
-import { chooseStepChildRunId } from "../src/workflow/wakeups";
 import { advanceRuns } from "../src/workflow/tick";
+import { chooseStepChildRunId } from "../src/workflow/wakeups";
+import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
+import { buildRustProbe, closeRustProbe, rustRequest } from "./read-model-rust-helpers";
+
+beforeAll(buildRustProbe, 600_000);
+afterAll(closeRustProbe);
 
 const work = (prompt: string) => ({ type: "agent" as const, code: false, prompt });
 
@@ -483,4 +489,112 @@ test("publish invariants: pressing offered actions on owing choose / parallel ca
     expect(wakes).toEqual([]);
     expect(w.holds(root.id)).toEqual([]);
   }
+}, 60_000);
+
+test("publish invariants: open planner ask on a failed parallel choose counts as work (M1)", async () => {
+  // Parallel choose: sibling `a` stays publishing while `b` reaches the publish
+  // dead-end shape. Raise the planner's blocking ask, then fail `a`'s child so the
+  // tree would be idle — only that ask must count as work, keep the dead end from
+  // firing, leave the question open, and still offer an accepted action.
+  const w = world();
+  const root = await w.start(pair);
+  await w.settle(root.id, "go");
+  const y = await w.choose(root.id, "a", leaf);
+  w.healthy.add(root.id).add(y.id);
+  await w.approve(y.id);
+  await w.owingThenFailed(root.id, "b");
+  for (let i = 0; i < MAX_STEP_RETRIES; i++) {
+    await w.retry(root.id, "b");
+    await w.owingThenFailed(root.id, "b");
+  }
+  expect(w.status(root.id)).not.toBe("failed");
+  const failed = stepsOfRun(w.ctx, root.id)
+    .filter(s => s.stepId === "b" && s.status === "failed")
+    .sort((a, b) => b.attempt - a.attempt)[0]!;
+  const q = insertQuestion(w.ctx, {
+    runId: root.id,
+    stepId: failed.stepId,
+    attempt: failed.attempt,
+    askerKind: "orchestrator",
+    text: "Retry publishing, or stop?",
+    answerType: "single",
+    options: [{ value: "retry" }, { value: "stop" }],
+    blocks: "step",
+    answerer: "person",
+  });
+  await failRun(w.ctx, y.id, "boom", undefined, w.deps);
+  workflowDatabase(w.ctx).query(
+    "UPDATE workflow_wakeups SET done_at = ? WHERE run_id = ? AND done_at IS NULL",
+  ).run(w.ctx.now, root.id);
+  const live = getRun(w.ctx, root.id)!;
+  updateRun(w.ctx, live.id, live.rev, { orchestratorState: "idle" });
+  await w.tick();
+  expect(w.status(root.id)).not.toBe("failed");
+  expect(getQuestion(w.ctx, q.id)?.status).toBe("open");
+  expect(w.holds(root.id)).toEqual([]);
+  const items = deriveWorkflowAttention(w.ctx);
+  const questionItem = items.find(i => i.id === `question:${q.id}`);
+  expect(questionItem).toBeTruthy();
+  expect(questionItem!.actions.some(a => a.op === "question.answer")).toBe(true);
+  assertOfferedFailedStepActionsAccepted(w);
+}, 60_000);
+
+test("publish invariants: nested router at the retry cap with discharged debt — TS/Rust waits_on you (M2)", async () => {
+  // Nested router: a superseded owing child is discharged by a published-then-failed
+  // replacement, then helpers burn the retry cap. Skip is allowed (debt gone), so
+  // waits_on is "you". Rust must match TS (not treat the superseded debt as live).
+  const w = world();
+  const root = await w.start(router);
+  const nested = await w.choose(root.id, "pick", router);
+  w.healthy.add(root.id);
+  await w.owingThenFailed(nested.id, "pick");
+  await w.retry(nested.id, "pick");
+  const published = await w.choose(nested.id, "pick", leaf);
+  await w.approve(published.id);
+  w.publish(published.id);
+  await w.fail(published.id);
+  expect(unpublishedApproval(w.ctx, published.id)).toBeNull();
+  expect(unpublishedApprovalInTree(w.ctx, nested.id)).toBeNull();
+  for (let i = 0; i < MAX_STEP_RETRIES - 1; i++) {
+    await w.retry(nested.id, "pick");
+    const h = await w.choose(nested.id, "pick", helper);
+    await w.fail(h.id);
+  }
+  // Cap spent; skip is open because the superseded debt was discharged.
+  const rows = stepsOfRun(w.ctx, nested.id);
+  const pick = rows.filter(s => s.stepId === "pick" && s.status === "failed").at(-1)!;
+  expect(failedBranchActions(w.ctx, rows, pick)).toEqual({ retry: false, skip: true });
+  workflowDatabase(w.ctx).query(
+    "UPDATE workflow_wakeups SET done_at = ? WHERE run_id = ? AND done_at IS NULL",
+  ).run(w.ctx.now, nested.id);
+  const live = getRun(w.ctx, nested.id)!;
+  updateRun(w.ctx, live.id, live.rev, { orchestratorState: "idle" });
+  const ts = composeSnapshotRuns(w.ctx).find(r => r.id === nested.id)!;
+  expect(ts.waits_on).toBe("you");
+  const rust = (await rustRequest(w.ctx, { op: "runs" }) as Array<{ id: string; waits_on: string }>)
+    .find(r => r.id === nested.id)!;
+  expect(rust.waits_on).toBe("you");
+  expect(rust.waits_on).toBe(ts.waits_on);
+}, 120_000);
+
+test("publish invariants: retry at the cap on an owing choose names the retry limit (M3)", async () => {
+  // Keep a sibling publishing so the dead end does not fire; the owing choose at
+  // the cap must name the retry limit (not "not actionable").
+  const w = world();
+  const root = await w.start(pair);
+  await w.settle(root.id, "go");
+  const y = await w.choose(root.id, "a", leaf);
+  w.healthy.add(root.id).add(y.id);
+  await w.approve(y.id);
+  await w.owingThenFailed(root.id, "b");
+  for (let i = 0; i < MAX_STEP_RETRIES; i++) {
+    await w.retry(root.id, "b");
+    await w.owingThenFailed(root.id, "b");
+  }
+  expect(w.status(root.id)).not.toBe("failed");
+  const rows = stepsOfRun(w.ctx, root.id);
+  const pick = rows.filter(s => s.stepId === "b" && s.status === "failed").at(-1)!;
+  expect(failedBranchActions(w.ctx, rows, pick)).toEqual({ retry: false, skip: false });
+  await expect(retryFailedStep(w.ctx, { runId: root.id, stepId: "b" }, undefined, w.deps))
+    .rejects.toThrow(new RegExp(`b.*retry limit \\(${MAX_STEP_RETRIES}\\)|retry limit \\(${MAX_STEP_RETRIES}\\).*b`));
 }, 60_000);

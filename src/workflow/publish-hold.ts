@@ -254,9 +254,15 @@ function busy(ctx: Ctx, run: RunRow): boolean {
       || stepsOfRun(ctx, child.id).some(r => r.status === "failed" && !r.advancedAt));
   });
   if (work.length > 0) return true;
+  // Planner-answered questions (answerer=orchestrator) and the planner's own
+  // blocking asks to the person (asker_kind=orchestrator) both count as work, so
+  // a publish dead end does not withdraw them.
   const openPlannerAsk = workflowDatabase(ctx).query(
     `SELECT 1 FROM workflow_questions
-     WHERE run_id = ? AND status = 'open' AND answerer = 'orchestrator' LIMIT 1`,
+     WHERE run_id = ? AND status = 'open'
+       AND (answerer = 'orchestrator'
+            OR (asker_kind = 'orchestrator' AND blocks IN ('step', 'branch')))
+     LIMIT 1`,
   ).get(run.id);
   if (openPlannerAsk) return true;
   return open.length === 0 && openFailedRows(ctx, run.id).length === 0;

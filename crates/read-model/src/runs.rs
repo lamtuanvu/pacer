@@ -186,15 +186,15 @@ fn approved_tip_from_reason(reason: &str) -> Option<String> {
         .map(|m| m.as_str().to_ascii_lowercase())
 }
 
-/// Whether this run itself owes a person publish approval (TS `unpublishedApproval`).
-fn run_owes_publish(db: &Connection, run_id: &str) -> bool {
+/// Decisions for one run: (kind, actor, reason), oldest first.
+fn run_decisions(db: &Connection, run_id: &str) -> Vec<(String, String, String)> {
     if !has_table(db, "workflow_decisions") {
-        return false;
+        return Vec::new();
     }
     let Ok(mut stmt) = db.prepare(
         "SELECT kind, actor, reason FROM workflow_decisions WHERE run_id = ? ORDER BY at, rowid",
     ) else {
-        return false;
+        return Vec::new();
     };
     let Ok(rows) = stmt.query_map([run_id], |row| {
         Ok((
@@ -203,9 +203,25 @@ fn run_owes_publish(db: &Connection, run_id: &str) -> bool {
             row.get::<_, String>(2)?,
         ))
     }) else {
-        return false;
+        return Vec::new();
     };
-    let decisions: Vec<(String, String, String)> = rows.flatten().collect();
+    rows.flatten().collect()
+}
+
+fn approval_answered(decisions: &[(String, String, String)], at: usize) -> bool {
+    let tip = approved_tip_from_reason(&decisions[at].2);
+    decisions.iter().enumerate().any(|(i, (kind, _, reason))| {
+        kind == "published"
+            && (i > at
+                || tip
+                    .as_ref()
+                    .is_some_and(|t| approved_tip_from_reason(reason).as_ref() == Some(t)))
+    })
+}
+
+/// Whether this run itself owes a person publish approval (TS `unpublishedApproval`).
+fn run_owes_publish(db: &Connection, run_id: &str) -> bool {
+    let decisions = run_decisions(db, run_id);
     let mut at = decisions.len() as i64 - 1;
     while at >= 0 {
         let (kind, actor, _) = &decisions[at as usize];
@@ -217,33 +233,23 @@ fn run_owes_publish(db: &Connection, run_id: &str) -> bool {
     if at < 0 {
         return false;
     }
-    let tip = approved_tip_from_reason(&decisions[at as usize].2);
-    let answered = decisions.iter().enumerate().any(|(i, (kind, _, reason))| {
-        kind == "published"
-            && (i as i64 > at
-                || tip
-                    .as_ref()
-                    .is_some_and(|t| approved_tip_from_reason(reason).as_ref() == Some(t)))
-    });
-    !answered
+    !approval_answered(&decisions, at as usize)
 }
 
-/// Owned choose descendants of `run_id` (latest child per choose step, plus
-/// superseded ones not yet satisfied). Enough for the skip-publish gate.
-fn unpublished_in_tree(
+/// Whether a person approval on this run was answered by a publication (TS `hasApprovedPublication`).
+fn has_approved_publication(db: &Connection, run_id: &str) -> bool {
+    let decisions = run_decisions(db, run_id);
+    decisions.iter().enumerate().any(|(i, (kind, actor, _))| {
+        kind == "publish_approved" && actor == "person" && approval_answered(&decisions, i)
+    })
+}
+
+/// Chosen child run ids for one run, oldest attempt first per choose step.
+fn chosen_by_step(
     db: &Connection,
     run_id: &str,
     all_steps: &HashMap<String, Vec<StepFact>>,
-    cache: &mut HashMap<String, bool>,
-) -> bool {
-    if let Some(hit) = cache.get(run_id) {
-        return *hit;
-    }
-    if run_owes_publish(db, run_id) {
-        cache.insert(run_id.to_string(), true);
-        return true;
-    }
-    // Walk stamped choose children on this run (any attempt), oldest first per step.
+) -> HashMap<String, Vec<String>> {
     let mut by_step: HashMap<String, Vec<(i64, String)>> = HashMap::new();
     if let Some(steps) = all_steps.get(run_id) {
         for s in steps {
@@ -266,21 +272,124 @@ fn unpublished_in_tree(
             ))
         })
     {
-        // Child may not be live; load its choose stamps from the DB.
         for (step_id, attempt, result) in rows.flatten() {
             if let Some(child) = child_run_id_from_result(&result) {
                 by_step.entry(step_id).or_default().push((attempt, child));
             }
         }
     }
-    for chosen in by_step.values_mut() {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for (step_id, mut chosen) in by_step {
         chosen.sort_by_key(|(attempt, _)| *attempt);
-        // Approximate ownership: include every chosen child (fail closed for waits_on).
-        for (_, child_id) in chosen.iter() {
-            if unpublished_in_tree(db, child_id, all_steps, cache) {
-                cache.insert(run_id.to_string(), true);
-                return true;
+        let mut ids = Vec::new();
+        for (_, id) in chosen {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
+        }
+        out.insert(step_id, ids);
+    }
+    out
+}
+
+fn parent_run_id(db: &Connection, run_id: &str) -> Option<String> {
+    if !has_table(db, "workflow_runs") {
+        return None;
+    }
+    db.query_row(
+        "SELECT parent_run_id FROM workflow_runs WHERE id = ?",
+        [run_id],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .ok()
+    .flatten()
+}
+
+/// Whether `child` is still owned by its parent under this choose step (TS `ownedOfStep`).
+fn child_still_owned(
+    db: &Connection,
+    chosen: &[String],
+    index: usize,
+    all_steps: &HashMap<String, Vec<StepFact>>,
+    owe_cache: &mut HashMap<String, bool>,
+) -> bool {
+    if index + 1 >= chosen.len() {
+        return true;
+    }
+    !chosen[index + 1..]
+        .iter()
+        .any(|later| satisfied(db, later, all_steps, owe_cache))
+}
+
+/// Owned children of `run_id` that still belong to its tree (TS `ownedChildren`).
+fn owned_children(
+    db: &Connection,
+    run_id: &str,
+    all_steps: &HashMap<String, Vec<StepFact>>,
+    owe_cache: &mut HashMap<String, bool>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for chosen in chosen_by_step(db, run_id, all_steps).into_values() {
+        for (i, id) in chosen.iter().enumerate() {
+            if parent_run_id(db, id).as_deref() != Some(run_id) {
+                continue;
+            }
+            if child_still_owned(db, &chosen, i, all_steps, owe_cache) {
+                out.push(id.clone());
+            }
+        }
+    }
+    out
+}
+
+/// A replacement discharges a superseded child's debt (TS `satisfied`).
+fn satisfied(
+    db: &Connection,
+    run_id: &str,
+    all_steps: &HashMap<String, Vec<StepFact>>,
+    owe_cache: &mut HashMap<String, bool>,
+) -> bool {
+    if unpublished_in_tree(db, run_id, all_steps, owe_cache) {
+        return false;
+    }
+    owned_tree(db, run_id, all_steps, owe_cache)
+        .into_iter()
+        .any(|id| has_approved_publication(db, &id))
+}
+
+/// This run and its owned choose descendants (TS `ownedTree`).
+fn owned_tree(
+    db: &Connection,
+    run_id: &str,
+    all_steps: &HashMap<String, Vec<StepFact>>,
+    owe_cache: &mut HashMap<String, bool>,
+) -> Vec<String> {
+    let mut out = vec![run_id.to_string()];
+    for id in owned_children(db, run_id, all_steps, owe_cache) {
+        out.extend(owned_tree(db, &id, all_steps, owe_cache));
+    }
+    out
+}
+
+/// Owned choose descendants of `run_id` (latest child per choose step, plus
+/// superseded ones not yet satisfied). Matches TS `unpublishedApprovalInTree`.
+fn unpublished_in_tree(
+    db: &Connection,
+    run_id: &str,
+    all_steps: &HashMap<String, Vec<StepFact>>,
+    cache: &mut HashMap<String, bool>,
+) -> bool {
+    if let Some(hit) = cache.get(run_id) {
+        return *hit;
+    }
+    if run_owes_publish(db, run_id) {
+        cache.insert(run_id.to_string(), true);
+        return true;
+    }
+    for child_id in owned_children(db, run_id, all_steps, cache) {
+        if unpublished_in_tree(db, &child_id, all_steps, cache) {
+            cache.insert(run_id.to_string(), true);
+            return true;
         }
     }
     cache.insert(run_id.to_string(), false);
