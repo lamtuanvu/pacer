@@ -115,8 +115,9 @@ export function Session({ embedded = false, data, loading, error, initialTab, vi
     {data.report && <section className="pc-session-report" aria-label="Executor report">
       <SectionHeading as="h3">Executor report</SectionHeading><Prose text={data.report}/>
     </section>}
-    {data.sessionError ? <p role="alert">{data.sessionError}</p>
-      : data.sessionLoading && !session ? <Skeleton layout="rows" label="Loading session…"/>
+    {isConnectingError(data.sessionError) && !session ? <Skeleton layout="rows" label="Loading session…"/>
+      : data.sessionError && !isConnectingError(data.sessionError) ? <p role="alert">{data.sessionError instanceof Error ? data.sessionError.message : String(data.sessionError)}</p>
+      : !isConnectingError(data.sessionError) && data.sessionLoading && !session ? <Skeleton layout="rows" label="Loading session…"/>
       : !session ? <EmptyState title="Session unavailable."/>
       : session.host === 'orca' ? <div className="pc-session-empty"><p>This session runs in Orca</p><Button disabled={!canAttach('orca')} onClick={() => void attach('orca')}>Open in Orca</Button></div>
       : headless ? <div className="pc-session-log pc-stack pc-stack--normal">

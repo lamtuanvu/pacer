@@ -54,6 +54,40 @@ test('connecting error without data shows the loading skeleton', () => {
   expect(html).not.toContain('Service is connecting');
   expect(html).not.toMatch(/role="alert"/);
 });
+test('connecting sessionError keeps the live terminal mounted when session data exists', () => {
+  // Fails on the old stringified path: sessionError was checked before the terminal branch.
+  const html = renderToString(
+    <Session data={{ ...data, sessionError: new ApiError('connecting', 'Service is connecting') }} />,
+  );
+  expect(html).toContain('pc-linked-terminal');
+  expect(html).not.toContain('Service is connecting');
+  expect(html).not.toMatch(/role="alert"/);
+});
+test('connecting sessionError without session data shows the loading skeleton', () => {
+  // Skeleton delays paint; SSR leaves an empty stack — never an alert or "unavailable".
+  const html = renderToString(
+    <Session data={{ ...data, session: undefined, sessionError: new ApiError('connecting', 'Service is connecting') }} />,
+  );
+  expect(html).toContain('pc-stack pc-stack--normal');
+  expect(html).not.toContain('Session unavailable');
+  expect(html).not.toContain('Service is connecting');
+  expect(html).not.toMatch(/role="alert"/);
+  expect(html).not.toContain('pc-linked-terminal');
+});
+test('connecting changes error keeps the prior diff mounted', () => {
+  const html = renderToString(
+    <Session
+      initialTab="changes"
+      data={{
+        ...data,
+        changes: { data: 'diff --git a/store.ts b/store.ts', error: new ApiError('connecting', 'Service is connecting') },
+      }}
+    />,
+  );
+  expect(html).toContain('diff --git a/store.ts b/store.ts');
+  expect(html).not.toContain('Service is connecting');
+  expect(html).not.toMatch(/role="alert"/);
+});
 test('Sessions list opens each task through its title link',()=>{const html=renderToString(<SessionsList running={{data:[node({id:'t-0415',state:'running'})]}} recent={{data:[node({id:'t-ended',state:'done'})]}}/>);expect(html).toContain('Running');expect(html).toContain('Completed');expect(html).toContain('href="#/workspace?task=t-0415"');expect(html).not.toContain('View result');expect(html).toContain('#/workspace?task=t-ended');expect(renderToString(<SessionsList running={{loading:true}} recent={{error:'Unavailable'}}/>)).toContain('Unavailable');expect(renderToString(<SessionsList/>)).toContain('No running sessions');});
 
 test('read-only terminal exposes size, accessible status and screen reader toggle; control capability gates take',async()=>{
