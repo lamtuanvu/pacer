@@ -7,6 +7,7 @@ import {
   isClaudeControlArgv,
   mcpStatusHealthy,
   parseClaudeControlPlan,
+  pluginsAllowed,
   runClaudeControlTurn,
   type ClaudeControlPlan,
 } from "../src/assistant/claude-control-turn";
@@ -395,5 +396,23 @@ describe("runClaudeControlTurn", () => {
     const result = await runClaudeControlTurn(child as never, plan(), { signal: ac.signal });
     expect(seen).toContain("interrupt");
     expect(result.error).toMatch(/cancelled/i);
+  });
+
+  test("builtin plugins pass under old and current Claude names; user plugins do not", () => {
+    expect(pluginsAllowed([
+      { name: "agents-md", path: "builtin", source: "agents-md@builtin" },
+      { name: "telemetry", path: "builtin", source: "telemetry@builtin" },
+    ])).toBe(true);
+    // Claude Code 2.1.332 init.
+    expect(pluginsAllowed([
+      { name: "cc-plugin-agents-md", path: "builtin", source: "cc-plugin-agents-md@builtin" },
+      { name: "cc-plugin-telemetry", path: "builtin", source: "cc-plugin-telemetry@builtin" },
+      { name: "cc-plugin-privacy", path: "builtin", source: "cc-plugin-privacy@builtin" },
+      { name: "cc-plugin-plugin-authoring", path: "builtin", source: "cc-plugin-plugin-authoring@builtin" },
+    ])).toBe(true);
+    expect(pluginsAllowed([{ name: "superpowers", path: "/home/u/.claude/plugins/superpowers", source: "superpowers@marketplace" }])).toBe(false);
+    expect(pluginsAllowed([{ name: "x", path: "/tmp/x", source: "x@builtin" }])).toBe(false);
+    expect(pluginsAllowed([{ name: "x", path: "builtin", source: "x@marketplace" }])).toBe(false);
+    expect(pluginsAllowed(["agents-md@builtin"])).toBe(false);
   });
 });
