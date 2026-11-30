@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { checkout, liveRoot, loadSession, record, type Session } from "./core";
 import { parsePlistDictionary } from "../../src/service";
+import { FIXTURE_IDENTIFIERS } from "../../src/update/desktop/bundle-identity";
 import { withOtaLedgerLock } from "./ota-lock";
 import { SERVICE_MOVE_SCENARIOS, CONSENT_SCENARIOS, OWN_LINK_SCENARIOS, exerciseSchema, runtimeSchema, resumableStartup } from "./ota-exercise-record";
 import { diagnosticSchema, validateDiagnosticFiles, type FixtureDiagnostics } from "./ota-diagnostics";
@@ -268,7 +269,10 @@ function registrationProgram(state: OtaRecord, label: string, text: string): str
       Object.values(env).some(value => typeof value !== "string" || value.length > 4096 || /[\0\r\n]/.test(value)) ||
       env.HOME !== state.pacerHome || env.PACER_HOME !== undefined && env.PACER_HOME !== state.pacerHome ||
       env.PACER_PORT !== undefined && env.PACER_PORT !== String(state.innerPort) || typeof value.KeepAlive !== "boolean" || typeof value.RunAtLoad !== "boolean" ||
-      Object.keys(value).some(key => !["Label", "ProgramArguments", "EnvironmentVariables", "KeepAlive", "RunAtLoad", "ThrottleInterval", "ProcessType", "StandardOutPath", "StandardErrorPath"].includes(key))) throw Error("Fixture registration is not owned by this lease");
+      Object.keys(value).some(key => !["Label", "ProgramArguments", "EnvironmentVariables", "KeepAlive", "RunAtLoad", "ThrottleInterval", "ProcessType", "StandardOutPath", "StandardErrorPath", "AssociatedBundleIdentifiers"].includes(key))) throw Error("Fixture registration is not owned by this lease");
+  const associated = value.AssociatedBundleIdentifiers;
+  // Fixture builds attribute Login Items to the compiled fixture app id only.
+  if (associated !== undefined && !(Array.isArray(associated) && associated.length === 1 && associated[0] === FIXTURE_IDENTIFIERS.desktop)) throw Error("Fixture registration is not owned by this lease");
   const registered = resolve(args[0] as string);
   const takeoverCli = resolve(join(state.pacerHome, ".local/bin/pacer"));
   const formulaCellar = resolve(join(state.pacerHome, "Cellar/pacer/bin/pacer"));

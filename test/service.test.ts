@@ -4,9 +4,10 @@ import { dirname, join } from "node:path";
 import { main } from "../src/cli";
 import { readManifest } from "../src/install/manifest";
 import { runDoctor } from "../src/install/doctor";
-import { health, binaryInFile, parseLaunchd, parseSystemd, plist, RELOAD_AFTER_RETURN, restartAfterUpdate, serviceBackend, serviceInstalled, servicePath, servicePATH, unit, type ServiceDeps } from "../src/service";
+import { health, binaryInFile, parseDesktopServiceRegistration, parseLaunchd, parseSystemd, plist, RELOAD_AFTER_RETURN, restartAfterUpdate, serviceBackend, serviceInstalled, servicePath, servicePATH, unit, type ServiceDeps } from "../src/service";
 import { serviceCli } from "../src/service/cli";
 import { MANAGED_BY_DESKTOP_MESSAGE, readOwner, writeOwner } from "../src/install/owner";
+import { DESKTOP_IDENTIFIERS } from "../src/update/desktop/bundle-identity";
 import { fakeCtx, tmpDir } from "./helpers";
 const goodFetch = (async () => Response.json({ ok: true, pid:456 }, { headers: { "X-Pacer": "1" } })) as NonNullable<ServiceDeps["fetch"]>;
 const deps: ServiceDeps = { platform: "darwin", uid: 501, argv: ["/opt/pacer"], fetch: goodFetch, waitMs: 0 };
@@ -30,6 +31,23 @@ test("plist escapes XML and assembles deterministic argv, home, paths and launch
   expect(text).toContain("/tmp/p&amp;x/logs/serve.log"); expect(servicePATH(ctx)).toBe("/bin:/usr/bin:/tools");
   expect(plist(ctx, ["x"])).toBe(plist(ctx, ["x"]));
   expect(binaryInFile(text, "darwin")).toBe("/tools/bun");
+  // Standalone CLI paths never claim a desktop Login Items association.
+  expect(text).not.toContain("AssociatedBundleIdentifiers");
+});
+test("desktop-bundled ProgramArguments get AssociatedBundleIdentifiers for Login Items attribution", () => {
+  const ctx = fakeCtx({ home: "/fixture/home", pacerHome: "/fixture/state", env: { PATH: "/bin" }, which: () => null });
+  const bundled = "/Applications/pacer.app/Contents/Resources/pacer";
+  const text = plist(ctx, [bundled]);
+  expect(text).toContain(`<key>AssociatedBundleIdentifiers</key><array><string>${DESKTOP_IDENTIFIERS.desktop}</string></array>`);
+  expect(plist(ctx, ["/usr/local/bin/pacer"])).not.toContain("AssociatedBundleIdentifiers");
+  expect(plist(ctx, ["/fixture/home/.local/bin/pacer"])).not.toContain("AssociatedBundleIdentifiers");
+  const registration = parseDesktopServiceRegistration(text);
+  expect(registration.argv[0]).toBe(bundled);
+  expect(() => parseDesktopServiceRegistration(text.replace(DESKTOP_IDENTIFIERS.desktop, "other.app"))).toThrow("unsupported service launch configuration");
+  expect(() => parseDesktopServiceRegistration(text.replace(
+    `<key>AssociatedBundleIdentifiers</key><array><string>${DESKTOP_IDENTIFIERS.desktop}</string></array>`,
+    `<key>AssociatedBundleIdentifiers</key><array><string>${DESKTOP_IDENTIFIERS.desktop}</string><string>extra</string></array>`,
+  ))).toThrow("unsupported service launch configuration");
 });
 test("unit quotes argv and escapes systemd percent, dollar and quotation values", () => {
   const { ctx } = fixture("linux"); ctx.pacerHome = '/tmp/pacer log%"';

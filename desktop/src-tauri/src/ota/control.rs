@@ -728,6 +728,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(argv, vec!["/opt/pacer", "serve"]);
+        let associated = format!(
+            r#"<plist><dict><key>Label</key><string>com.pacer.serve</string><key>AssociatedBundleIdentifiers</key><array><string>{}</string></array><key>ProgramArguments</key><array><string>/Applications/pacer.app/Contents/Resources/pacer</string><string>serve</string></array><key>EnvironmentVariables</key><dict><key>HOME</key><string>/tmp/user</string><key>PACER_HOME</key><string>/tmp/state</string><key>PACER_PORT</key><string>7433</string></dict></dict></plist>"#,
+            super::super::trust::APP_ID
+        );
+        assert_eq!(
+            parse_registration(
+                associated.as_bytes(),
+                Path::new("/tmp/user"),
+                Path::new("/tmp/state"),
+                7433,
+                "com.pacer.serve",
+            )
+            .unwrap(),
+            vec![
+                "/Applications/pacer.app/Contents/Resources/pacer".to_string(),
+                "serve".to_string()
+            ]
+        );
+        assert!(parse_registration(
+            associated
+                .replace(super::super::trust::APP_ID, "other.app")
+                .as_bytes(),
+            Path::new("/tmp/user"),
+            Path::new("/tmp/state"),
+            7433,
+            "com.pacer.serve",
+        )
+        .is_err());
         assert!(parse_registration(
             text.as_bytes(),
             Path::new("/tmp/user"),
@@ -1656,11 +1684,20 @@ pub fn parse_registration(
         "ProcessType",
         "StandardOutPath",
         "StandardErrorPath",
+        "AssociatedBundleIdentifiers",
     ];
     if data.keys().any(|key| !allowed.contains(&key.as_str()))
         || data.get("Label").and_then(plist::Value::as_string) != Some(label)
     {
         return Err(OtaError::Identity);
+    }
+    if let Some(associated) = data.get("AssociatedBundleIdentifiers") {
+        let ok = associated.as_array().is_some_and(|items| {
+            items.len() == 1 && items[0].as_string() == Some(super::trust::APP_ID)
+        });
+        if !ok {
+            return Err(OtaError::Identity);
+        }
     }
     let argv = data
         .get("ProgramArguments")

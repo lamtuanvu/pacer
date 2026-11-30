@@ -158,6 +158,18 @@ fn replacement_registration(bytes: &[u8], old: &str, new: &str) -> Result<Vec<u8
     if managed.get("ProcessType").and_then(plist::Value::as_string) == Some("Background") {
         managed.insert("ProcessType".into(), "Standard".into());
     }
+    // Attribute Login Items to this build's app when the rewritten program is
+    // inside the bundle; strip a stale association when moving outside it.
+    if program_inside_app_bundle(new) {
+        managed.insert(
+            "AssociatedBundleIdentifiers".into(),
+            plist::Value::Array(vec![plist::Value::String(
+                crate::ota::trust::APP_ID.to_owned(),
+            )]),
+        );
+    } else {
+        managed.remove("AssociatedBundleIdentifiers");
+    }
     let mut output = Vec::new();
     value
         .to_writer_xml(&mut output)
@@ -312,6 +324,12 @@ mod tests {
             .as_dictionary_mut()
             .unwrap()
             .insert("ProcessType".into(), "Standard".into());
+        expected.as_dictionary_mut().unwrap().insert(
+            "AssociatedBundleIdentifiers".into(),
+            plist::Value::Array(vec![plist::Value::String(
+                crate::ota::trust::APP_ID.to_owned(),
+            )]),
+        );
         assert_eq!(
             plist::Value::from_reader(std::io::Cursor::new(&bytes)).unwrap(),
             expected
@@ -328,6 +346,14 @@ mod tests {
         )
         .unwrap();
         assert_ne!(reversed, old_bytes);
+        assert!(
+            plist::Value::from_reader(std::io::Cursor::new(&reversed))
+                .unwrap()
+                .as_dictionary()
+                .unwrap()
+                .get("AssociatedBundleIdentifiers")
+                .is_none()
+        );
         let target = journal::tests::manifest().source.target;
         let managed_binary = "/tmp/current.app/Contents/Resources/pacer";
         let managed_id = resulting_installation_id(

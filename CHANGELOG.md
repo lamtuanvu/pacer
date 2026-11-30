@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS, a desktop-owned background service (launchd program inside `pacer.app`) now sets `AssociatedBundleIdentifiers` to that build's app id so System Settings › Login Items and App Background Activity show the pacer app instead of the Developer ID signer's legal name. Standalone CLI installs omit the key. Existing desktop-owned registrations get it on the next plist rewrite (takeover, own-link repair, adoption, or Background→Standard reinstall), not on a plain restart.
+
 ## [0.19.0] - 2026-11-27
 
 ### Changed
