@@ -27,7 +27,7 @@ import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
 import { canSendBack, fanoutJoined, isHeldBranch, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
 import { stepRetriesSpent } from "./retries";
-import { hasOpenWakeup, liveTurn, stepWakeRef } from "./wakeups";
+import { claimedWakeups, hasOpenWakeup, liveTurn, stepWakeRef } from "./wakeups";
 
 /** Person-facing cue so human-step / planner / executor questions differ on Dispatch. */
 function askerCue(kind: QuestionAskerKind): string {
@@ -579,12 +579,21 @@ function adoptionItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): Att
   });
 }
 
+/** A turn is about to act on what is wrong in the run. One that only writes the since-you-last-looked summary is
+ *  not: opening the run starts it, and the items shown must not leave under the person's first press. */
+function plannerActing(ctx: Ctx, runId: string): boolean {
+  const turn = liveTurn(ctx, runId);
+  if (!turn) return false;
+  const claimed = claimedWakeups(ctx, turn.id);
+  return !claimed.length || claimed.some(wake => wake.cause !== "returned");
+}
+
 /** One item per failed step that nobody is about to act on: the planner had its turn
  *  and left it, so the person can retry or skip it. A blocked or retrying planner has
  *  its own item (or retries by itself). */
 function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): AttentionItem[] {
   const root = run.parentRunId ? getRun(ctx, rootRunId(ctx, run.id)) ?? run : run;
-  if (root.orchestratorState === "blocked" || root.orchestratorState === "retrying" || liveTurn(ctx, root.id)) return [];
+  if (root.orchestratorState === "blocked" || root.orchestratorState === "retrying" || plannerActing(ctx, root.id)) return [];
   const rows = stepsOfRun(ctx, run.id);
   return rows.flatMap(row => {
     if (row.status !== "failed") return [];

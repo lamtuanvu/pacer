@@ -25,6 +25,7 @@ import { issueRunGrant } from "../src/workflow/run-grant";
 import { claimedWakeups, enqueueWakeup, liveTurn, openWakeups } from "../src/workflow/wakeups";
 import { buildHandoverPrompt } from "../src/workflow/orchestrator";
 import { deriveWorkflowAttention } from "../src/workflow/attention";
+import { freshRunAction } from "../src/view-model/run-action";
 import type { WorkflowDef } from "../src/workflow/schema";
 
 function world() {
@@ -897,6 +898,22 @@ test("a failed step nobody is working on asks the person to retry or skip it", a
   await w.person(item!.actions[0]!.op!, item!.actions[0]!.params as Record<string, unknown>);
   expect(w.row(run.id, "work")).toMatchObject({ attempt: 2, status: "running" });
   expect(deriveWorkflowAttention(w.ctx)).toEqual([]);
+});
+
+test("opening a run starts a summary turn without taking its failed step away: the first press still works", async () => {
+  const w = world();
+  const run = await failedStep(w);
+  const first = await w.turn(run.id);
+  w.finish(first.taskId!);
+  await w.tick();
+  const [offered] = deriveWorkflowAttention(w.ctx);
+  await w.person("run.seen", { id: run.id });
+  const summary = await w.turn(run.id);
+  expect(claimedWakeups(w.ctx, summary.id).map(wake => wake.cause)).toEqual(["returned"]);
+  expect(deriveWorkflowAttention(w.ctx)).toMatchObject([{ id: offered!.id }]);
+  const sent = await freshRunAction(offered!, offered!.actions[0]!, async () => ({ snapshot: { attention: deriveWorkflowAttention(w.ctx).map(item => ({ ...item, since: offered!.since })) } }));
+  await w.person(sent.op, sent.params);
+  expect(w.row(run.id, "work")).toMatchObject({ attempt: 2, status: "running" });
 });
 
 const attended: WorkflowDef = {
