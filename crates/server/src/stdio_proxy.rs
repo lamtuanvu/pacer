@@ -6,7 +6,7 @@ use pacer_foundation::{
     api::{Code, CoreError, Registry},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, io, process::Stdio};
+use std::{collections::HashMap, io, path::Path, process::Stdio};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::Command,
@@ -71,7 +71,12 @@ impl CoreBuild<'_> {
                         serde_json::from_slice::<Value>(&output.stdout).ok()
                     }
                     _ => {
-                        eprintln!("pacer: core build descriptor unavailable");
+                        // A deliberately core-less in-process client need not make noise.
+                        if !(Path::new(self.program).is_absolute()
+                            && !Path::new(self.program).exists())
+                        {
+                            eprintln!("pacer: core build descriptor unavailable");
+                        }
                         None
                     }
                 }
@@ -1307,7 +1312,15 @@ pub fn run_stdio_blocking(core: Vec<String>, env: HashMap<String, String>) -> i3
 
 /// One core child per connection; forwarded lines retain their original bytes.
 pub async fn run_stdio(core: Vec<String>, env: HashMap<String, String>) -> i32 {
-    match proxy(core, env).await {
+    match proxy_io(
+        core,
+        env,
+        BufReader::new(tokio::io::stdin()),
+        tokio::io::stdout(),
+        None,
+    )
+    .await
+    {
         Ok(code) => code,
         Err(error) => {
             eprintln!("pacer: stdio proxy: {error}");
@@ -1316,7 +1329,20 @@ pub async fn run_stdio(core: Vec<String>, env: HashMap<String, String>) -> i32 {
     }
 }
 
-async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i32> {
+/// One JSON-RPC connection over arbitrary byte streams. `run_stdio` passes the
+/// process streams; the in-process client passes a `duplex` pair.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn proxy_io<R, W>(
+    core: Vec<String>,
+    env: HashMap<String, String>,
+    input: R,
+    output: W,
+    caller_auth: Option<&'static str>,
+) -> io::Result<i32>
+where
+    R: AsyncBufRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     // A scoped session is authorized by the core alone, so nothing runs natively: a work grant,
     // an enforcement or assistant identity (API-5), or an orchestrator turn with or without its
     // run grant (API-5b).
@@ -1356,8 +1382,23 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
         value: tokio::sync::OnceCell::new(),
     };
     let mut ctx = Ctx::from_env();
+    // The connection's environment is authoritative for its home (the in-process
+    // client passes a sandbox, the stdio path passes the process environment).
+    if let Some(home) = env.get("HOME") {
+        ctx.home = std::path::PathBuf::from(home);
+    }
+    ctx.pacer_home = env
+        .get("PACER_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| ctx.home.join(".pacer"));
+    ctx.env = env.clone();
     // Only the HTTP front door may assert how a message caller authenticated.
     ctx.env.remove(crate::native::msg_ops::CALLER_AUTH_ENV);
+    // An in-process local human is the one exception: the caller's identity is
+    // asserted by the transport, never inherited from the process environment.
+    if caller_auth == Some("session") {
+        ctx = pacer_messaging_ops::msg_ops::with_http_caller(ctx, false, true);
+    }
     ctx.env.remove(core_secrets::ANNOUNCE_ENV);
     // The core child's env fixes who owns plugin processes for this connection.
     let (ownership, host_socket) = Ownership::start(&env, &ctx.pacer_home, scoped_work).await?;
@@ -1390,6 +1431,7 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
         native_config_sync_key: Some(sync_key.clone()),
     };
     let session = async {
+        let out = Mutex::new(output);
         let mut command = Command::new(program);
         host_socket
             .apply(command.args(prefix).args(["api", "--stdio"]).envs(&env))
@@ -1397,22 +1439,40 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .kill_on_drop(true);
-        let mut child = core_secrets::announce(&mut command).spawn()?;
-        let mut input = child
+        let mut child = match core_secrets::announce(&mut command).spawn() {
+            Ok(child) => child,
+            Err(_) => {
+                // An in-process client may run with no core at all: native ops
+                // still answer, and forwarded lines have nowhere to go.
+                let sink = tokio::io::sink();
+                forward_input(
+                    input,
+                    sink,
+                    &out,
+                    &ctx,
+                    &registry,
+                    (&sync_id, &sync_key, &mut sync_rx),
+                    &core_build,
+                    &mut plugins,
+                )
+                .await?;
+                return Ok(0);
+            }
+        };
+        let mut core_input = child
             .stdin
             .take()
             .ok_or_else(|| io::Error::other("missing core stdin"))?;
         // Before any forwarded line: Core reads the frame first.
-        core_secrets::send(&mut input, &secrets).await?;
-        let output = child
+        core_secrets::send(&mut core_input, &secrets).await?;
+        let core_output = child
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("missing core stdout"))?;
-        let out = Mutex::new(tokio::io::stdout());
         let link = std::sync::Arc::clone(&plugins.link);
         let incoming = forward_input(
-            BufReader::new(tokio::io::stdin()),
             input,
+            core_input,
             &out,
             &ctx,
             &registry,
@@ -1420,7 +1480,7 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
             &core_build,
             &mut plugins,
         );
-        let outgoing = forward_output(BufReader::new(output), &out, &sync_id, sync_tx, &link);
+        let outgoing = forward_output(BufReader::new(core_output), &out, &sync_id, sync_tx, &link);
         tokio::pin!(incoming, outgoing);
         let mut input_done = false;
         let mut output_done = false;

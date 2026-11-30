@@ -250,3 +250,9 @@ test("retry preserves difficulty provenance and model pin", async () => {
   const {summarizeTask} = await import("../src/tasks/api");
   expect(summarizeTask(r.retry)).not.toHaveProperty("warnings");
 });
+
+test("task.clean op mirrors core.tasks.clean", async () => {
+  const { callOp } = await import("../src/api/ops");
+  const ctx = fakeCtx();
+  expect(await callOp(ctx, "task.clean", { dry_run: true })).toEqual(await tasks.clean(ctx, { dryRun: true }));
+});

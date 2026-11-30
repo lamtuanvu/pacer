@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "route-grant-refused",
+      "argv": [
+        "route"
+      ],
+      "env": {
+        "PACER_WORK_GRANT": "pwg_x"
+      },
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: work grants only allow scoped dispatch commands\n"
+      }
+    },
+    {
+      "name": "route-repo-flag",
+      "argv": [
+        "route",
+        "--repo"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: --repo requires a path or repository key\n"
+      }
+    },
+    {
+      "name": "route-explain-no-goal",
+      "argv": [
+        "route",
+        "--explain"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: --explain needs --goal <text> or --goal-file <path>\n"
+      }
+    },
+    {
+      "name": "limits-usage",
+      "argv": [
+        "limits",
+        "nope"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer limits check [--json] | refresh [account] [--json]\n"
+      }
+    }
+  ]
+}

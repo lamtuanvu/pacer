@@ -9398,6 +9398,28 @@ Params JSON Schema:
 }
 ```
 
+### `task.clean`
+
+Remove settled task worktrees and leftover deletions; dry_run reports without changing anything.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "dry_run": {
+      "type": "boolean"
+    },
+    "force": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}
+```
+
 ### `task.delegate`
 
 Hand a brief to an executor chosen by budget and priority (or `executor`).
