@@ -2,7 +2,7 @@
 //! only the remote worktree leg is forwarded to Core's message-effects bridge.
 use pacer_foundation::{
     Ctx,
-    api::{Code, CoreError, OpFuture},
+    api::{CoreError, OpFuture},
 };
 use pacer_messaging_ops::msg_writes::Bridge;
 use pacer_service::CoreEffects;

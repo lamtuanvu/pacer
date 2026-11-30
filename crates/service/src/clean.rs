@@ -12,6 +12,7 @@ use pacer_foundation::{
     lock::{LockOptions, with_lock, with_lock_async},
 };
 use pacer_store::{TaskFilter, TaskStore, append_activity};
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -468,6 +469,120 @@ fn worktree_of(task: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn read_db(ctx: &Ctx) -> Option<rusqlite::Connection> {
+    rusqlite::Connection::open_with_flags(
+        ctx.pacer_home.join("state/tasks.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .ok()
+}
+
+fn has_table(db: &rusqlite::Connection, name: &str) -> bool {
+    db.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
+        rusqlite::params![name],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
+}
+
+fn canonical(path: &str) -> std::path::PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path))
+}
+
+fn paths_overlap(a: &str, b: &str) -> bool {
+    let (a, b) = (canonical(a), canonical(b));
+    a == b || a.starts_with(&b) || b.starts_with(&a)
+}
+
+/// Conservative equivalent of `agentChecksPending` + `agentWorkspaceBusy`:
+/// a live agent session or an unverified check generation keeps ownership of
+/// the checkout across restarts, so cleanup must keep it.
+fn agent_holds_workspace(ctx: &Ctx, id: &str, path: &str) -> bool {
+    let Some(db) = read_db(ctx) else {
+        return false;
+    };
+    if has_table(&db, "agent_sessions") {
+        if let Ok(mut stmt) = db.prepare("SELECT task, record FROM agent_sessions") {
+            let rows: Vec<(String, String)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+                .unwrap_or_default();
+            for (task, record) in rows {
+                if task == id {
+                    continue;
+                }
+                let record: Value = serde_json::from_str(&record).unwrap_or(Value::Null);
+                let cwd = record
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .or_else(|| record.get("workdir").and_then(Value::as_str));
+                if cwd.is_some_and(|cwd| paths_overlap(cwd, path)) {
+                    return true;
+                }
+            }
+        }
+    }
+    if has_table(&db, "agent_session_checks") {
+        if let Ok(mut stmt) = db.prepare(
+            "SELECT task, workspace FROM agent_session_checks WHERE generation > verified",
+        ) {
+            let rows: Vec<(String, Option<String>)> = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1).ok().flatten())))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+                .unwrap_or_default();
+            let mut store = TaskStore::open(&ctx.pacer_home).ok();
+            for (task, workspace) in rows {
+                if task == id {
+                    continue;
+                }
+                let workspace = workspace.or_else(|| {
+                    store
+                        .as_mut()
+                        .and_then(|store| store.read(&task).ok().flatten())
+                        .and_then(|task| worktree_of(&task))
+                });
+                if workspace.is_some_and(|workspace| paths_overlap(&workspace, path)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `reviewHolds` for the native sweep: a workflow step still waiting for a
+/// review keeps its checkout, even when the task record is already resolved.
+fn review_holds(ctx: &Ctx, id: &str, task: &Value) -> bool {
+    if task.get("review").is_some_and(|v| !v.is_null())
+        || str_field(task, "retriedBy").is_some()
+    {
+        return false;
+    }
+    let Some(db) = read_db(ctx) else {
+        return false;
+    };
+    if !has_table(&db, "workflow_steps") {
+        return false;
+    }
+    let step: Option<(String, Option<String>)> = db
+        .query_row(
+            "SELECT s.status, r.status FROM workflow_steps s LEFT JOIN workflow_runs r ON r.id=s.run_id WHERE s.task_id=?1",
+            rusqlite::params![id],
+            |row| Ok((row.get(0).unwrap_or_default(), row.get(1).ok().flatten())),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    step.is_some_and(|(step, run)| {
+        ["running", "waiting"].contains(&step.as_str())
+            || run.is_some_and(|run| ["running", "waiting"].contains(&run.as_str()))
+    })
+}
+
 fn clean_task_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<CleanResult, LoopError> {
     with_lock(ctx, "agent-sessions", LockOptions { stale: Duration::from_secs(600), ..LockOptions::default() }, || {
         clean_task_sessions_locked(ctx, id, o)
@@ -481,7 +596,7 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
     let Some(task) = store.read(id).map_err(LoopError::store)? else {
         return Ok(result);
     };
-    if !cleanable(&task) {
+    if !cleanable(&task) || review_holds(ctx, id, &task) {
         return Ok(result);
     }
     // A cleanable chain: no successor may still hold a review.
@@ -495,7 +610,7 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
                     result.keep(id, NOT_OWN_WORKTREE);
                     return Ok(result);
                 };
-                if !cleanable(&follower) {
+                if !cleanable(&follower) || review_holds(ctx, &next, &follower) {
                     return Ok(result);
                 }
                 cursor = follower;
@@ -535,12 +650,31 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
         result.keep(id, reason);
         return Ok(result);
     }
-    // Shared with an active or unreviewed task: keep.
+    // A live agent session or an unverified check generation keeps ownership
+    // of the checkout across restarts, as `agentWorkspaceBusy` does in Core.
+    if agent_holds_workspace(ctx, id, &wt) {
+        result.keep(id, "worktree has an active agent session or pending checks");
+        return Ok(result);
+    }
+    // Shared with an active or unreviewed task: keep. Canonicalise every
+    // recorded path and allow prefix overlap, as `shared()` does in Core.
     let others = store.list(&TaskFilter { all: true, ..Default::default() }).unwrap_or_default();
+    let paths = |task: &Value| {
+        [
+            worktree_of(task),
+            task.pointer("/brief/repo").and_then(Value::as_str).map(str::to_owned),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+    };
+    let mine = paths(&task);
     if others.iter().any(|other| {
         str_field(other, "id") != Some(id)
-            && worktree_of(other).as_deref() == Some(wt.as_str())
             && !cleanable(other)
+            && paths(other)
+                .iter()
+                .any(|p| mine.iter().any(|m| paths_overlap(p, m)))
     }) {
         result.keep(id, "worktree is shared with an active or unreviewed task");
         return Ok(result);
@@ -623,15 +757,21 @@ fn clean_task_sessions_locked(ctx: &Ctx, id: &str, o: CleanOptions) -> Result<Cl
 }
 
 /// The local sweep: removes settled, reviewed/dismissed/resolved task worktrees.
-pub async fn clean(ctx: &Ctx, _effects: &dyn CoreEffects, o: CleanOptions) -> Result<CleanResult, LoopError> {
+pub async fn clean(ctx: &Ctx, effects: &dyn CoreEffects, o: CleanOptions) -> Result<CleanResult, LoopError> {
     let mut result = CleanResult::default();
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))?;
-    let ids: Vec<String> = store
-        .list(&TaskFilter { states: Some(TERMINAL), ..Default::default() })
-        .map_err(LoopError::store)?
+    let tasks = store
+        .list(&TaskFilter { states: Some(TERMINAL), awaiting_answer: true, ..Default::default() })
+        .map_err(LoopError::store)?;
+    let ids: Vec<String> = tasks
         .iter()
         .filter_map(|task| str_field(task, "id").map(str::to_owned))
         .collect();
+    let remote = tasks
+        .iter()
+        .filter(|task| task.pointer("/run/host").and_then(Value::as_str).is_some())
+        .filter_map(|task| str_field(task, "id").map(str::to_owned))
+        .collect::<Vec<_>>();
     for id in ids {
         match with_lock_async(ctx, &format!("clean-{id}"), LockOptions::default(), || async {
             clean_task_locked(ctx, &id, o)
@@ -647,6 +787,9 @@ pub async fn clean(ctx: &Ctx, _effects: &dyn CoreEffects, o: CleanOptions) -> Re
         }
     }
     result.kept.extend(leftover_deletes(ctx));
+    if !remote.is_empty() && !o.dry_run {
+        let _ = effects.call(json!({"kind":"clean.remote","ids":remote})).await;
+    }
     Ok(result)
 }
 
@@ -766,6 +909,34 @@ mod tests {
         assert!(result.removed.is_empty());
         assert_eq!(result.kept[0].reason, NOT_OWN_WORKTREE);
         assert!(outside.join("keep.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn pending_agent_check_keeps_the_worktree() {
+        let home = tempfile::tempdir().unwrap();
+        let ctx = ctx(home.path());
+        let repo = home.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let id = "t-20261130-120004-dddd";
+        let wt = ctx.pacer_home.join("worktrees/tag").join(id);
+        fs::create_dir_all(&wt).unwrap();
+        write_task(&ctx, id, wt.to_str().unwrap(), &repo);
+        let db = rusqlite::Connection::open(ctx.pacer_home.join("state/tasks.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS agent_session_checks(task TEXT PRIMARY KEY, generation INTEGER NOT NULL, verified INTEGER NOT NULL, workspace TEXT);",
+        )
+        .unwrap();
+        // An unverified check owned by another task retains this checkout.
+        let other = "t-20261130-120005-eeee";
+        db.execute(
+            "INSERT INTO agent_session_checks(task,generation,verified,workspace) VALUES(?1,1,0,?2)",
+            rusqlite::params![other, wt.to_string_lossy()],
+        )
+        .unwrap();
+        assert!(agent_holds_workspace(&ctx, id, &wt.to_string_lossy()));
+        let result = clean_task_locked(&ctx, id, CleanOptions::default()).unwrap();
+        assert_eq!(result.removed, Vec::<String>::new());
+        assert_eq!(result.kept[0].reason, "worktree has an active agent session or pending checks");
     }
 
     #[test]

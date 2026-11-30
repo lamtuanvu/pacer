@@ -1,11 +1,9 @@
-import { fileURLToPath } from "node:url";
 import { SQLiteError } from "bun:sqlite";
 import { backfillFirstSettled } from "../insights/summary";
 import { backfillAttemptUsage } from "../tokens/store";
 import { pruneTaskChanges } from "./changes";
 import { retentionScheduler } from "./retention";
 import type { Ctx } from "../types";
-import { CORE_SECRET_ENV } from "../core-secrets";
 
 /** Only retry lock contention; malformed data and filesystem errors stay visible. */
 export async function backfillTaskHistory(ctx: Ctx): Promise<void> {
