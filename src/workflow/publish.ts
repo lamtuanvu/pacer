@@ -240,7 +240,9 @@ async function confirmStoredPublication(ctx: Ctx, run: RunRow): Promise<string |
     // Leave later work to be pushed (or refused by the gate when an approval is
     // for a different tip) rather than record the stored, older publication.
     if (localTip !== null && localTip !== required) return null;
-    if (pr.headRefOid === required) return required;
+    // Spec: use headRefOid when it can be read; fall back to the remote branch
+    // only when the head is missing — never when it was read and differs.
+    if (pr.headRefOid) return pr.headRefOid === required ? required : null;
     return (await remoteHasTip(ctx, run, required)) ? required : null;
   }
   throw new CoreError("unavailable", `cannot confirm the state of ${run.prUrl}, so nothing was published`);

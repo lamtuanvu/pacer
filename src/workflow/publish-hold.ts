@@ -99,17 +99,19 @@ function publishedAndUnencumbered(ctx: Ctx, runId: string): boolean {
 }
 
 /** A person `publish_approved` answered by a `published` decision on this run or
- *  a chosen descendant, with no unpaid approval left on that path. */
+ *  a chosen descendant, with no unpaid approval left on this run or any owned
+ *  chosen child. Every owned child must be unencumbered; one satisfied sibling
+ *  does not clear another's debt. */
 function personPublicationSatisfied(ctx: Ctx, runId: string): boolean {
+  if (unpublishedApproval(ctx, runId) !== null) return false;
+  const children = chooseChildren(ctx, runId);
+  if (children.length > 0) {
+    return children.every(child => personPublicationSatisfied(ctx, child.id));
+  }
   const decisions = listDecisions(ctx, runId);
   const hadPerson = decisions.some(d => d.kind === "publish_approved" && d.actor === "person");
   const hasPublished = decisions.some(d => d.kind === "published");
-  if (hadPerson && hasPublished && unpublishedApproval(ctx, runId) === null) return true;
-  if (unpublishedApproval(ctx, runId) !== null) return false;
-  for (const child of chooseChildren(ctx, runId)) {
-    if (personPublicationSatisfied(ctx, child.id)) return true;
-  }
-  return false;
+  return hadPerson && hasPublished;
 }
 /** An owed publish approval on this run or a non-generated chosen descendant.
  *  Used by the done/skip backstop so skipping a choose cannot leave a child owed. */
@@ -175,18 +177,26 @@ export function isPublishHoldStep(ctx: Ctx, runId: string, stepId: string, attem
 /** Cap on step.retry for a choose (and other) step — mirrored in engine retry. */
 export const MAX_STEP_RETRIES = 3;
 
-/** How many times this step's failures have already been advanced (retried). */
-export function advancedFailureCount(ctx: Ctx, runId: string, stepId: string): number {
+/** How many times this step has failed (each failed attempt), for the retry cap.
+ *  Counting advancedAt rows under-counts when the tick stamps a failure before
+ *  retry, which made the documented 3 retries effectively 2. */
+export function failedAttemptCount(ctx: Ctx, runId: string, stepId: string, branch?: string): number {
   return stepsOfRun(ctx, runId).filter(s =>
-    s.stepId === stepId && s.status === "failed" && s.advancedAt !== undefined,
+    s.stepId === stepId
+    && s.status === "failed"
+    && (branch === undefined ? s.branch === undefined : s.branch === branch),
   ).length;
 }
 
-/** Open failed choose_workflow steps whose current child still owes a publication. */
+/** Open failed choose_workflow steps while the run's root tree still owes a
+ *  publication. The debt may sit on a superseded child; the current child need
+ *  not owe. A healthy replacement that is waiting or running is not open. */
 export function openChoosePublishFailures(ctx: Ctx, runId: string): Array<{ stepId: string; canRetry: boolean }> {
   const run = getRun(ctx, runId);
   if (!run || (run.status !== "running" && run.status !== "waiting")) return [];
-  if (!unpublishedApprovalInTree(ctx, runId)) return [];
+  // Superseded debt can sit under the root while this run's own tree looks clear.
+  const rootId = rootRunId(ctx, runId);
+  if (!unpublishedApprovalInTree(ctx, rootId)) return [];
   const def = getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow);
   if (!def) return [];
   const out: Array<{ stepId: string; canRetry: boolean }> = [];
@@ -196,9 +206,11 @@ export function openChoosePublishFailures(ctx: Ctx, runId: string): Array<{ step
     const latest = rows.reduce<(typeof rows)[number] | null>((best, s) =>
       !best || s.attempt > best.attempt ? s : best, null);
     if (!latest || latest.status !== "failed") continue;
-    const childId = chooseStepChildRunId(latest.result);
-    if (!childId || !unpublishedApprovalInTree(ctx, childId)) continue;
-    out.push({ stepId, canRetry: advancedFailureCount(ctx, runId, stepId) < MAX_STEP_RETRIES });
+    // Initial failure + MAX_STEP_RETRIES retries ⇒ fail on the next exhaustion.
+    out.push({
+      stepId,
+      canRetry: failedAttemptCount(ctx, runId, stepId) <= MAX_STEP_RETRIES,
+    });
   }
   return out;
 }

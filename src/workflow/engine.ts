@@ -2343,14 +2343,14 @@ export async function retryFailedStep(
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${input.runId} is ${run.status}`);
   const open = openFailedSteps(ctx, input.runId, input.stepId);
   if (open.length === 0) throw new CoreError("conflict", `conflict: step ${input.stepId} of ${input.runId} is not failed`);
-  // Cap retries per step and branch — count prior retried failures (advancedAt),
-  // not loop attempt numbers (S N5). A branch at its cap does not block the others.
+  // Cap retries per step and branch — count failed attempts (not advancedAt), so a
+  // tick that stamps a failure before retry does not consume a retry slot (S N5).
+  // A branch at its cap does not block the others. Allow initial + MAX_STEP_RETRIES.
   const row = open.find(failed => stepsOfRun(ctx, input.runId).filter(s =>
     s.stepId === input.stepId
     && s.branch === failed.branch
-    && s.status === "failed"
-    && s.advancedAt !== undefined,
-  ).length < MAX_STEP_RETRIES);
+    && s.status === "failed",
+  ).length <= MAX_STEP_RETRIES);
   if (!row) {
     await failChoosePublishDeadEnd(ctx, input.runId, input.stepId, deps);
     throw new CoreError("not_allowed", `step ${input.stepId} has reached the retry limit (${MAX_STEP_RETRIES})`);
@@ -2363,8 +2363,8 @@ export async function retryFailedStep(
     throw new CoreError("conflict", `conflict: step ${input.stepId} already joined`);
   }
   const branchOnly = stepDef.type === "fanout" && !joined && isHeldBranch(row);
-  // Mark the failed attempt advanced so the tick does not keep recreating its wake-up.
-  try { updateStep(ctx, keyOf(row), { advancedAt: ctx.now }); } catch { /* */ }
+  // Clear the wake-up first; stamp advancedAt only after the new attempt starts so
+  // a tick in the await gap cannot treat this as an exhausted dead end.
   clearStepFailureWakeups(ctx, row);
   try {
     if (!isTerminal(getRun(ctx, run.id)) && getRun(ctx, run.id)?.status === "waiting") {
@@ -2382,6 +2382,7 @@ export async function retryFailedStep(
   } else {
     await startStep(ctx, getRun(ctx, run.id)!, def, input.stepId, row.branch, { deps, spawn });
   }
+  try { updateStep(ctx, keyOf(row), { advancedAt: ctx.now }); } catch { /* */ }
   // The failed attempt's conflicts went with it.
   pruneAbandonedConflicts(ctx, run.id);
   return getRun(ctx, run.id)!;

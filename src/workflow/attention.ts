@@ -712,7 +712,15 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
     const hits = openChoosePublishFailures(ctx, run.id).filter(h => h.canRetry);
     if (hits.length === 0) continue;
     const subject = runDetailSubject(run);
-    const at = run.updatedAt || ctx.now;
+    // Stable since from the open failed choose (not run.updatedAt): a dismiss
+    // must survive unrelated run updates that would otherwise re-notify.
+    const failedAt = Math.max(0, ...hits.map(h => {
+      const rows = stepsOfRun(ctx, run.id).filter(s => s.stepId === h.stepId && s.status === "failed");
+      const latest = rows.reduce<(typeof rows)[number] | null>((best, s) =>
+        !best || s.attempt > best.attempt ? s : best, null);
+      return latest?.endedAt ?? latest?.startedAt ?? 0;
+    }));
+    const at = failedAt > 0 ? failedAt : ctx.now;
     const stopTarget = run.parentRunId ? (getRun(ctx, rootRunId(ctx, run.id)) ?? run) : run;
     items.push({
       id: `publish_hold:${run.id}`,
