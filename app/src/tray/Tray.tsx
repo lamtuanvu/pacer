@@ -1,6 +1,7 @@
 import { useDialogs } from "../ds/useDialogs";
-import { afterVerdict } from "../data/announce";
-import { OutcomeError, outcomeProblem, shortActionLabel } from "../../../src/view-model/run-gate";
+import { afterAction, afterVerdict, keepFocus } from "../data/announce";
+import { freshRunAction } from "../../../src/view-model/run-action";
+import { OutcomeError, outcomeProblem, shortActionLabel, UNCHANGED_WORDS } from "../../../src/view-model/run-gate";
 import { DensityProvider } from "../ds/Density";
 import { ListRow, ListRowLink, Skeleton } from "../ds/Patterns";
 import { SectionHeading } from "../ds/SectionHeading";
@@ -10,7 +11,7 @@ import type { JSX } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ClientSnapshot } from "../../../src/view-model/snapshot";
 import type { BrowserApi } from "../data/api";
-import type { Action } from "../../../src/attention/types";
+import type { Action, AttentionItem } from "../../../src/attention/types";
 import { agentInfo, markAgent, runnerAgent } from "../../../src/view-model/agents";
 import { backIn, clock, durationWords } from "../../../src/view-model/time";
 import { attentionStatus, paceStatus, taskStatus } from "../../../src/view-model/words";
@@ -29,7 +30,11 @@ import { appHref, type TrayIpc } from "./ipc";
 import { actionError, actionRoute, actionSupported, visibleFailure, executorUsage, executorValue, offExecutorLabel, primaryAction, shortTitle, trayModel } from "./model";
 import { windowWords, resetWords } from "../../../src/view-model/usage";
 
-export interface TrayProps { snapshot: ClientSnapshot | null; api: BrowserApi; ipc: TrayIpc; connected?: boolean; sessionEnded?: boolean; activity?: ActivityEntry[]; ops?: ReadonlySet<string> }
+export interface TrayProps { snapshot: ClientSnapshot | null; api: BrowserApi; ipc: TrayIpc; connected?: boolean; sessionEnded?: boolean; activity?: ActivityEntry[]; ops?: ReadonlySet<string>;
+  /** Fetches the snapshot until the row an action was taken on has left it. */
+  onRefresh?: (item: { id: string; since: number }) => void;
+  /** How long an accepted row stays Done before its button works again. */
+  settleMs?: number }
 /** One short verb per row, as on the board; the full label stays in the tooltip. */
 export function rowLabel(label: string): string {
   const short = shortActionLabel(label);
@@ -47,12 +52,16 @@ function TrayStatusGlyph({ status }: { status: Status }) {
   return icon ? <span className={`pc-status--${status.tone}`} aria-hidden="true"><Icon name={icon} /></span> : <StatusGlyph status={status} />;
 }
 
-export async function performAction(action: Action, api: BrowserApi, ipc: TrayIpc, ops: ReadonlySet<string> = new Set()) {
+/** How long a row stays done while its snapshot catches up. */
+const SETTLE_MS = 10_000;
+/** `item` is the attention item offering the action: a run action reads that offer again first. */
+export async function performAction(action: Action, api: BrowserApi, ipc: TrayIpc, ops: ReadonlySet<string> = new Set(), item?: AttentionItem) {
   if (!actionSupported(action, ops)) throw new Error("This service does not support this action");
   if ((action.op === "task.answer" || action.op === "dispatch.answer") && typeof action.params.text !== "string") await ipc.open(`/needs-you?answer=${encodeURIComponent(String(action.params.id))}`);
   else if (action.op === "ui.open") await ipc.open(actionRoute(action));
   else {
-    const problem = outcomeProblem(action.op, await api.call(action.op, action.params));
+    const offered = item ? await freshRunAction(item, action, (op, params) => api.call(op, params)) : action;
+    const problem = outcomeProblem(action.op, await api.call(offered.op, offered.params));
     if (problem) throw new OutcomeError(problem);
   }
 }
@@ -74,7 +83,7 @@ export async function dismissTray(closeMenus: () => void, hide: () => Promise<un
   try { await hide(); }
   catch (error) { report(error instanceof Error ? error.message : "Could not hide tray"); }
 }
-export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = false, activity = [], ops = new Set() }: TrayProps) {
+export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = false, activity = [], ops = new Set(), onRefresh, settleMs = SETTLE_MS }: TrayProps) {
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -83,11 +92,24 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
   const [login, setLogin] = useState<boolean | null>(null);
   const strip = useRef<HTMLElement>(null);
   const model = snapshot && trayModel(snapshot, activity);
+  // Read by a settling row's timer, which outlives the render that started it.
+  const rows = useRef(snapshot?.attention);
+  rows.current = snapshot?.attention;
+  // The acted row's button: focus lost when it leaves goes to the popover at once, before it is painted on the body.
+  const acted = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const control = acted.current;
+    if (!control || control.isConnected) return;
+    acted.current = null;
+    keepFocus(control.ownerDocument);
+  });
   const stripData = JSON.stringify(model?.executors);
   // A failure on a Needs you row belongs to that row: it clears once the row is gone.
   const [failure, setFailure] = useState<{ message: string; item?: string } | null>(null);
   const setError = (message: string) => setFailure(message ? { message } : null);
   const dialogs = useDialogs();
+  // Rows whose action the service accepted: done, and gone with the next snapshot.
+  const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false), [busyItem, setBusyItem] = useState<string>(), inFlight = useRef(false), mounted = useRef(true);
   useLayoutEffect(() => () => { mounted.current = false; }, []);
   const act = (work: () => Promise<unknown>, item?: string) => {
@@ -177,8 +199,37 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
   }, [stripData]);
   const navigate = (route: string) => (event: JSX.TargetedMouseEvent<HTMLAnchorElement>) => { event.preventDefault(); act(() => ipc.open(route)); };
   // An action that asks first runs only after the person confirms it; the dialog starts on Cancel.
-  const perform = (action: Action, item: string) => {
-    const run = () => act(async () => { await performAction(action, api, ipc, ops); afterVerdict(action); }, item);
+  const perform = (action: Action, row: AttentionItem) => {
+    const item = row.id, key = `${row.id}:${row.since}`;
+    // A row action's button, to keep focus on the popover if it leaves with the row.
+    const control = root.current?.ownerDocument.activeElement as HTMLElement | null | undefined;
+    const run = () => act(async () => {
+      await performAction(action, api, ipc, ops, row);
+      if (!/^(step|run|question)\./.test(action.op)) { afterVerdict(action); return; }
+      // The service publishes a run's rows late: fetch them now, and hold this one meanwhile.
+      setSettled(held => new Set(held).add(key));
+      // Announce only: when the acted row leaves, focus the popover — never another row's action.
+      afterAction(action);
+      acted.current = control ?? null;
+      if (control) {
+        const doc = control.ownerDocument;
+        let checks = 0;
+        const watch = setInterval(() => {
+          if (!control.isConnected) {
+            clearInterval(watch);
+            keepFocus(doc);
+          } else if (++checks >= 75) clearInterval(watch);
+        }, 200);
+      }
+      onRefresh?.(row);
+      setTimeout(() => {
+        if (!mounted.current) return;
+        setSettled(held => new Set([...held].filter(done => done !== key)));
+        if (!rows.current?.some(other => other.id === row.id && other.since === row.since)) return;
+        // role=alert on the visible line already announces; do not also speak via the live region.
+        setFailure({ message: UNCHANGED_WORDS, item });
+      }, settleMs);
+    }, item);
     if (!action.confirm) { run(); return; }
     if (inFlight.current) return;
     void dialogs.confirm(action.confirm, action.label, shortActionLabel(action.label) ?? action.label).then(yes => { if (yes && mounted.current) run(); });
@@ -245,10 +296,16 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
           const status = attentionStatus(item, snapshot.tasks);
           const detail = item.detail?.trim();
           const taskTitle=<strong className="tray-ellipsis" title={shortTitle({ ...item, fullTitle: task?.fullTitle })}>{shortTitle({ ...item, fullTitle: task?.fullTitle })}</strong>;
+          // Run items and gates use the shared status; ordinary task rows keep the board's waiting/failure glyphs.
+          const runOrGate = !!item.gate || item.kind === "orchestrator_failed";
+          const tone = runOrGate ? (status.tone === "neutral" ? "info" : status.tone)
+            : item.kind === "failed" ? "bad" : item.kind === "review" ? "info" : "warn";
+          const glyph = runOrGate ? status.glyph
+            : item.kind === "failed" ? "✕" : item.kind === "review" ? "●" : "◐";
           return <ListRow className={`tray-attention tray-attention--${item.kind}`} key={item.id}
-            leading={<span className={`tray-attention-glyph tray-attention-glyph--${item.gate ? status.tone : item.kind === "failed" ? "bad" : item.kind === "review" ? "info" : "warn"}`} title={status.label} aria-hidden="true">{item.gate ? status.glyph : item.kind === "failed" ? "✕" : item.kind === "review" ? "●" : "◐"}</span>}
+            leading={<span className={`tray-attention-glyph tray-attention-glyph--${tone}`} title={status.label} aria-hidden="true">{glyph}</span>}
             content={<>{item.taskId?<TextAction className="tray-task-title" href={appHref(`/tasks/${encodeURIComponent(item.taskId)}`)} onClick={navigate(`/tasks/${encodeURIComponent(item.taskId)}`)}>{taskTitle}</TextAction>:taskTitle}<span className="tray-reason tray-ellipsis" title={detail}>{[item.repo?.label ?? task?.repo?.label, status.label, detail?.toLowerCase() === status.label.toLowerCase() ? undefined : detail].filter(Boolean).join(" · ")}</span></>}
-            actions={action && <Button variant={item.id === model.recommendedId ? "primary" : "secondary"} size="sm" aria-busy={busy && busyItem === item.id} aria-disabled={busy || sessionEnded} disabled={sessionEnded} title={action.label} onClick={() => perform(action, item.id)}><span className="tray-action__label">{busy && busyItem === item.id ? "Working…" : rowLabel(action.label)}</span></Button>}
+            actions={action && <Button variant={item.id === model.recommendedId ? "primary" : "secondary"} size="sm" aria-busy={busy && busyItem === item.id} aria-disabled={busy || sessionEnded || settled.has(`${item.id}:${item.since}`)} disabled={sessionEnded} title={action.label} onClick={() => { if (!settled.has(`${item.id}:${item.since}`)) perform(action, item); }}><span className="tray-action__label">{busy && busyItem === item.id ? "Working…" : settled.has(`${item.id}:${item.since}`) ? "Done" : rowLabel(action.label)}</span></Button>}
           />;
         })}
       </section> : <section className="tray-clear" aria-label="Needs you"><span className="tray-check"><Icon name="check-circle" /></span><span><strong>Nothing needs you</strong>{model.lastReview !== null && <span className="tray-reason">Last review cleared {timeOnly(model.lastReview)}</span>}</span></section>}
@@ -267,9 +324,11 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
         return <TextAction data-executor className={`tray-executor${value === "off" ? " tray-executor--off" : ""}${value === "out" ? " tray-executor--out" : ""}`} key={executor.id} href={appHref("/settings/agents")} onClick={navigate("/settings/agents")} aria-label={label} title={label}><span className="tray-executor-mark"><AgentMark agent={markAgent(executor.id, executor.account)} size={16} labelled={false} /></span><span className={`tray-executor-value tray-executor-value--${value === "off" ? "off" : value === "out" ? "bad" : ({ good: "good", warn: "warn", bad: "bad" } as Record<string, string>)[valueStatus.tone] ?? "muted"}`}>{value}</span></TextAction>;
       })}<TextAction data-overflow hidden className="tray-executor tray-muted" href={appHref("/settings/agents")} onClick={navigate("/settings/agents")} />{offExecutors.length > 0 && <TextAction className="tray-executor tray-executor--off tray-muted" title={`Turned off or unable to take work: ${offExecutors.map(offExecutorLabel).join(" · ")}`} href={appHref("/settings/agents")} onClick={navigate("/settings/agents")}><span className="tray-executor-mark"><AgentMark agent={markAgent(offExecutors[0]!.id, offExecutors[0]!.account)} size={16} labelled={false} /></span>{offExecutors.length} off</TextAction>}<span className="tray-grow" /><span className="tray-reason">executors</span></section>
     </>}
-    {error && <p role="alert" className="tray-error">{error}</p>}
     {dialogs.dialog}
-    </main><div className="tray-actions">
+    </main>
+    {/* Outside the scroll area so a full popover still shows why Done went back to Yes. */}
+    {error && <p role="alert" className="tray-error">{error}</p>}
+    <div className="tray-actions">
       <nav className="tray-footer" aria-label="pacer actions">
         <ButtonLink aria-keyshortcuts="Meta+N" size="sm" variant="primary" href={appHref("/tasks/new")} onClick={navigate("/tasks/new")}>New task <Kbd>⌘N</Kbd></ButtonLink>
         <ButtonLink aria-keyshortcuts="Meta+O" size="sm" href={appHref("/")} onClick={navigate("/")}>Open pacer <Kbd>⌘O</Kbd></ButtonLink>

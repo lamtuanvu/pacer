@@ -158,10 +158,14 @@ export function createMcpServer(getCtx: () => Ctx, opts: { spawnRunner?: SpawnRu
         source: z.union([z.string().min(1), z.record(z.string(), z.unknown())]),
       },
     }, async (p) => scoped("run.submit_graph", p));
-    server.registerTool("step_skip", { description: "Skip a failed step under this run grant.", inputSchema: { id: z.string(), step: z.string() } },
-      async (p) => scoped("step.skip", p));
-    server.registerTool("step_retry", { description: "Retry a failed step under this run grant.", inputSchema: { id: z.string(), step: z.string() } },
-      async (p) => scoped("step.retry", p));
+    server.registerTool("step_skip", {
+      description: "Skip a failed step under this run grant. Held (review-rejected) fan-out branches go through the join as skipped; ordinary failed fan-out branches are only dismissed (wake clears, branch stays failed). Pass branch when several fan-out failures are open.",
+      inputSchema: { id: z.string(), step: z.string(), branch: z.string().min(1).max(128).optional() },
+    }, async (p) => scoped("step.skip", p));
+    server.registerTool("step_retry", {
+      description: "Retry a failed step under this run grant, including a failed fan-out branch while its join waits (branch-only). Pass branch when several fan-out failures are open.",
+      inputSchema: { id: z.string(), step: z.string(), branch: z.string().min(1).max(128).optional() },
+    }, async (p) => scoped("step.retry", p));
     server.registerTool("pacer_question", {
       description: "Ask, answer, escalate, get or list structured run questions in this grant's run tree.",
       inputSchema: {

@@ -23,7 +23,7 @@ import { ActionCardView } from "./ActionCardView";
 import { confirmExecutorTrust } from "./executor-trust";
 import { type ScopeChoice, defaultScope, parseFrames, requestId, scopeChoices } from "./model";
 
-interface Status { available: boolean; configured: boolean; account?: string; reason?: string; hint?: string }
+interface Status { available: boolean; configured: boolean; account?: string; cli?: AssistantCli; reason?: string; hint?: string }
 interface Pending { question: string; status: string; partial: string }
 
 const SUGGESTIONS = ["What needs me today?", "Summarise today’s dispatch", "How much of my week is left?"];
@@ -176,7 +176,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
         {notice && <Alert tone="error" title="The assistant could not answer">{notice}</Alert>}
         {!available && <div id="assistant-unavailable-reason" data-assistant-refusal tabIndex={-1}><Alert tone="warning" title={status ? "The assistant is unavailable" : "Connecting to the assistant"}>{status
           ? isAskModeCheckReason(status.reason)
-            ? <><p>{askModeCheckCopy(status.reason)}{status.hint ? ` ${status.hint}` : ""}</p>{status.reason && <Disclosure summary="Technical details"><code className="pc-code-wrap">{status.reason}</code></Disclosure>}</>
+            ? <><p>{askModeCheckCopy(status.reason, status.cli)}{status.hint ? ` ${status.hint}` : ""}</p>{status.reason && <Disclosure summary="Technical details"><code className="pc-code-wrap">{status.reason}</code></Disclosure>}</>
             : `${status.reason ?? "The assistant could not be reached."}${status.hint ? ` ${status.hint}` : ""}`
           : "Waiting for the service. Try reopening the sheet if this continues."}</Alert></div>}
       </>}
@@ -226,7 +226,6 @@ function AssistantSetup({ api, refresh }: { api: { call: <T>(op: string, params:
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    setError(null); setErrorDetail(null);
     void Promise.all([api.call<{ accounts: Candidate[] }>("assistant.candidates", {}), api.call<AccountDetail[]>("account.list", {})]).then(([candidates, details]) => {
       if (!live) return;
       setAccounts(candidates.accounts.map(candidate => {
@@ -238,7 +237,7 @@ function AssistantSetup({ api, refresh }: { api: { call: <T>(op: string, params:
         const view = usageView(detail?.usageState, Date.now() / 1000);
         return { ...candidate, name: detail?.label ?? candidate.account, local, note: [candidate.models.map(model => model.name).join(", "), location, detail?.usage === "unmetered" ? "unmetered" : view.figure.endsWith("%") ? view.summaryUsed : detail?.usage ?? view.figure].join(" · ") };
       }));
-    }).catch(() => { if (live) setError("Could not load accounts. Try again."); });
+    }).catch(() => { if (live) { setError("Could not load accounts. Try again."); setErrorDetail(null); } });
     return () => { live = false; };
   }, [api, attempt]);
   // One row per account and backend: the same account can answer through pacer's agent and an agent CLI.
@@ -262,9 +261,10 @@ function AssistantSetup({ api, refresh }: { api: { call: <T>(op: string, params:
     try {
       const result = await api.call<{ passed: boolean; reason?: string }>("assistant.selftest", { account: row.account });
       if (!result.passed) {
-        setError(`${row.account}: ${askModeCheckCopy(result.reason)}`);
+        setError(`${row.account}: ${askModeCheckCopy(result.reason, row.cli)}`);
         setErrorDetail(result.reason ?? null);
       }
+      // Reload rows after a check; keep a failed check's alert (the effect must not clear it).
       setAttempt(n => n + 1);
     } catch (error) { setError(error instanceof Error ? error.message : "Could not run the ask-mode check."); }
     finally { setBusy(null); }
@@ -275,7 +275,7 @@ function AssistantSetup({ api, refresh }: { api: { call: <T>(op: string, params:
     {!!accounts?.length && <div className="pc-assistant-setup__accounts">{accounts.map(account => {
       const executor = account.backend === "executor", ready = !executor || account.available !== false;
       const cli = account.cli ?? "opencode";
-      const plain = askModeCheckCopy(account.reason);
+      const plain = askModeCheckCopy(account.reason, account.cli);
       const tools = executorSetupToolsCopy(account.liveTools, cli);
       // Strong line owns `via {CLI}` once (shared product name); the note is status only (UI-15).
       const note = executor ? (ready ? tools.note : plain) : account.note;
@@ -290,7 +290,7 @@ function AssistantSetup({ api, refresh }: { api: { call: <T>(op: string, params:
     })}</div>}
     {!accounts && !error && <p role="status">Loading accounts…</p>}
     {accounts?.length === 0 && <p>No endpoint accounts are configured.</p>}
-    {error && <Alert tone="error" title="Could not set up the assistant">{error}{errorDetail && <Disclosure summary="Technical details"><code className="pc-code-wrap">{errorDetail}</code></Disclosure>} <Button size="sm" onClick={() => setAttempt(n => n + 1)}>Try again</Button></Alert>}
+    {error && <Alert tone="error" title="Could not set up the assistant">{error}{errorDetail && <Disclosure summary="Technical details"><code className="pc-code-wrap">{errorDetail}</code></Disclosure>} <Button size="sm" onClick={() => { setError(null); setErrorDetail(null); setAttempt(n => n + 1); }}>Try again</Button></Alert>}
     <p>No endpoint you want here? <a className="pc-inline-link" href="#/settings/add-executor">Add an endpoint</a> in Settings › Dispatcher › Agents. Hide this button in <a className="pc-inline-link" href="#/settings/app">App preferences</a>.</p>
     {dialogs.dialog}
   </section>;

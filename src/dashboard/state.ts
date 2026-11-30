@@ -1,5 +1,5 @@
 /** Navigation, selection and overlays for the TUI. Pure: keys become a new state and, at most, one effect. */
-import type { Action } from "../attention/types";
+import type { Action, AttentionItem } from "../attention/types";
 import type { ManagedStep } from "../view-model/managed-root";
 import {
   encodeMultiAnswer,
@@ -7,6 +7,8 @@ import {
   QUESTION_ANSWER_MAX,
   QUESTION_NOTE_MAX,
 } from "./screens/answer-encoding";
+import { wrap } from "./frame";
+import { answerFooterRows, answerOverlayFits, answerQuestionWrapWidth } from "./screens/answer-overlay-fit";
 
 export type ScreenId = "home" | "review" | "sessions" | "runs" | "settings" | "setup";
 export const SCREEN_LABELS: Record<ScreenId, string> = { home: "Home", review: "Needs you", sessions: "Tasks", runs: "Runs", settings: "Settings", setup: "Setup" };
@@ -16,7 +18,8 @@ export const SCREEN_KEYS: Record<string, ScreenId> = { "1": "home", "2": "review
 export type Effect =
   | { type: "history-more" }
   /** `fallback`: managed dispatch.* steps run when the service refuses the action for managed work (view-model/managed-root). */
-  | { type: "action"; action: Action; fallback?: ManagedStep[] }
+  /** `offer` is the attention item that offered the action, as the person saw it. */
+  | { type: "action"; action: Action; fallback?: ManagedStep[]; offer?: AttentionItem }
   | { type: "navigate"; screen: ScreenId; id?: string; section?: string }
   | { type: "attach"; id: string; target: "here" | "terminal" | "tmux" }
   | { type: "prompt"; prompt: PromptSpec }
@@ -39,7 +42,9 @@ export interface Act {
   subject?: string;
 }
 /** A consent question. `alt` offers a second answer, such as "Change only" beside "Change and connect". */
-export interface Confirm { title: string; body?: string[]; yes?: string; alt?: { key: string; label: string; act: Act } }
+export interface Confirm { title: string; body?: string[]; yes?: string; alt?: { key: string; label: string; act: Act };
+  /** Enter cancels; only `y` goes ahead. */
+  defaultNo?: boolean }
 /** A selectable row. `primary` is the region's one primary action (UI-14); `keys` are screen keys such as x, b, a. */
 export interface Item { id: string; primary?: Act; actions: Act[]; keys: Record<string, Act> }
 
@@ -61,13 +66,15 @@ export interface AnswerFormSpec {
   recommended?: string;
   /** Shown when options are empty (malformed single/multi); Esc closes. */
   emptyHint?: string;
+  /** Nothing is chosen when the form opens: Enter alone never answers. */
+  explicit?: boolean;
   submit(answer: string, note?: string): Effect;
 }
 export type Overlay =
   /** `scroll` is the first help row shown when the help is taller than the screen. */
   | { kind: "help"; scroll?: number }
   | { kind: "menu"; title: string; actions: Act[]; index: number }
-  | { kind: "confirm"; title: string; body: string[]; yes: string; act: Act; alt?: Confirm["alt"] }
+  | { kind: "confirm"; title: string; body: string[]; yes: string; act: Act; alt?: Confirm["alt"]; defaultNo?: boolean }
   | { kind: "prompt"; spec: PromptSpec; value: string; error?: string; submitting?: boolean }
   | {
     kind: "answer";
@@ -81,6 +88,8 @@ export type Overlay =
     index: number;
     /** approve_revise moves to a note line after choosing revise. */
     phase: "choose" | "note" | "text";
+    /** First wrapped question row shown when the body is taller than the reserved area. */
+    scroll?: number;
     error?: string;
     /** True while question.answer / run.answer is in flight — blocks double Enter. */
     submitting?: boolean;
@@ -111,6 +120,10 @@ export interface KeyContext {
   sections?: string[];
   /** Body lines per page, for PgUp/PgDn. */
   page: number;
+  /** Body rows available for overlays (terminal height minus frame chrome). */
+  bodyHeight?: number;
+  /** Terminal width; used to cap answer-overlay scroll at the wrapped question. */
+  width?: number;
   /** Narrow layouts drill into a detail view. */
   wide: boolean;
   /** Screens with a detail pane. */
@@ -153,7 +166,7 @@ export function trigger(state: UiState, act: Act | undefined, confirmed = false)
   if (!act) return { state };
   if (!confirmed) {
     const confirm = guardConfirm(act);
-    if (confirm) return { state: { ...state, overlay: { kind: "confirm", title: confirm.title, body: confirm.body ?? [], yes: confirm.yes ?? act.label, act: { ...act, confirm }, ...(confirm.alt ? { alt: confirm.alt } : {}) } } };
+    if (confirm) return { state: { ...state, overlay: { kind: "confirm", title: confirm.title, body: confirm.body ?? [], yes: confirm.yes ?? act.label, act: { ...act, confirm }, ...(confirm.alt ? { alt: confirm.alt } : {}), ...(confirm.defaultNo ? { defaultNo: true } : {}) } } };
   }
   if (act.effect.type === "prompt") return { state: { ...state, overlay: { kind: "prompt", spec: act.effect.prompt, value: act.effect.prompt.value ?? "" } } };
   if (act.effect.type === "choose") return { state: { ...state, overlay: { kind: "menu", title: act.effect.title, actions: act.effect.options, index: 0 } } };
@@ -172,8 +185,9 @@ export function trigger(state: UiState, act: Act | undefined, confirmed = false)
           ...(form.emptyHint ? { emptyHint: form.emptyHint } : {}),
           selected: [],
           note: "",
-          index: 0,
+          index: form.explicit ? -1 : 0,
           phase,
+          scroll: 0,
           submit: form.submit,
         },
       },
@@ -182,8 +196,9 @@ export function trigger(state: UiState, act: Act | undefined, confirmed = false)
   return { state, effect: act.effect, act };
 }
 
-function overlayKey(state: UiState, overlay: Overlay, key: string, page: number): KeyResult {
+function overlayKey(state: UiState, overlay: Overlay, key: string, ctx: KeyContext): KeyResult {
   const close = { ...state, overlay: null };
+  const page = ctx.page;
   switch (overlay.kind) {
     case "help": {
       const step = key === "down" || key === "j" ? 1 : key === "up" || key === "k" ? -1 : key === "pagedown" ? page : key === "pageup" ? -page : 0;
@@ -192,6 +207,7 @@ function overlayKey(state: UiState, overlay: Overlay, key: string, page: number)
       return { state: key === "?" || key === "escape" || key === "q" || key === "enter" ? close : state };
     }
     case "confirm":
+      if (key === "enter" && overlay.defaultNo) return { state: close };
       if (key === "y" || key === "Y" || key === "enter") {
         const { confirm: _, ...act } = overlay.act;
         return trigger(close, act, true);
@@ -238,7 +254,7 @@ function overlayKey(state: UiState, overlay: Overlay, key: string, page: number)
       return { state };
     }
     case "answer":
-      return answerOverlayKey(state, overlay, key, close);
+      return answerOverlayKey(state, overlay, key, close, ctx);
   }
 }
 
@@ -247,11 +263,50 @@ function answerOverlayKey(
   overlay: Extract<Overlay, { kind: "answer" }>,
   key: string,
   close: UiState,
+  ctx: KeyContext,
 ): KeyResult {
   if (key === "escape") return { state: close };
   if (overlay.submitting) return { state };
+  // One press moves by less than the question rows on screen, so no line is skipped:
+  // the body less the box, the rows under the question and the two "more" markers.
+  const page = Math.max(1, ctx.bodyHeight === undefined ? 1 : ctx.bodyHeight - 4 - (overlay.recommended ? 1 : 0)
+    - answerFooterRows({ phase: overlay.phase, mode: overlay.mode, optionsLength: overlay.options.length,
+      hasRecommended: !!overlay.recommended, hasError: !!overlay.error }));
+  if (key === "pagedown" || key === "pageup") {
+    const step = key === "pagedown" ? page : -page;
+    // Cap at the wrapped question, not a fixed 500: past-end PgUp must move the view again.
+    // Same wrap width as the answer box renderer (min(terminal, 72) - 4).
+    const questionRows = wrap(overlay.title, answerQuestionWrapWidth(ctx.width ?? 80)).length;
+    const questionRoom = Math.max(1, (ctx.bodyHeight ?? page + 4) - 4
+      - (overlay.recommended ? 1 : 0)
+      - answerFooterRows({ phase: overlay.phase, mode: overlay.mode, optionsLength: overlay.options.length,
+        hasRecommended: !!overlay.recommended, hasError: !!overlay.error }));
+    const maxScroll = Math.max(0, questionRows - Math.max(1, questionRoom - 1));
+    return {
+      state: {
+        ...state,
+        overlay: { ...overlay, scroll: Math.max(0, Math.min(maxScroll, (overlay.scroll ?? 0) + step)) },
+      },
+    };
+  }
+  const choicesFit = ctx.bodyHeight === undefined || answerOverlayFits({
+    phase: overlay.phase,
+    mode: overlay.mode,
+    optionsLength: overlay.options.length,
+    hasRecommended: !!overlay.recommended,
+    hasError: !!overlay.error,
+    plain: false,
+    bodyHeight: ctx.bodyHeight,
+  });
+  const refuseTiny = (): KeyResult => ({
+    state: {
+      ...state,
+      overlay: { ...overlay, error: "Make the terminal taller to see the choices and answer." },
+    },
+  });
   /** Submit without closing: invalid_input must keep picks / typed text. */
   const finish = (answer: string, note?: string): KeyResult => {
+    if (!choicesFit) return refuseTiny();
     if (answer.length > QUESTION_ANSWER_MAX) {
       return { state: { ...state, overlay: { ...overlay, error: `Answer must be at most ${QUESTION_ANSWER_MAX} characters (${answer.length}).` } } };
     }
@@ -270,6 +325,7 @@ function answerOverlayKey(
       return { state: { ...state, overlay: { ...overlay, note: Array.from(overlay.note).slice(0, -1).join(""), error: undefined } } };
     }
     if (key === "enter") {
+      if (!choicesFit) return refuseTiny();
       const note = overlay.note.trim();
       if (overlay.phase === "note" && !note) {
         return { state: { ...state, overlay: { ...overlay, error: "Add a note for the revision." } } };
@@ -296,7 +352,15 @@ function answerOverlayKey(
   }
   const move = key === "up" || key === "k" ? -1 : key === "down" || key === "j" ? 1 : 0;
   if (move) {
-    return { state: { ...state, overlay: { ...overlay, index: Math.max(0, Math.min(overlay.options.length - 1, overlay.index + move)) } } };
+    // In yes_no mode the form starts with nothing chosen (explicit). Map the first
+    // move predictably (Down -> Yes, Up -> No) instead of clamping -1 to 0, so a
+    // choice is always visible before Enter can answer. Other explicit modes keep
+    // their first-option default, but never inherit a stale error.
+    if (overlay.mode === "yes_no" && overlay.index < 0) {
+      const next = move > 0 ? 0 : Math.max(0, overlay.options.length - 1);
+      return { state: { ...state, overlay: { ...overlay, index: next, error: undefined } } };
+    }
+    return { state: { ...state, overlay: { ...overlay, index: Math.max(0, Math.min(overlay.options.length - 1, overlay.index + move)), error: undefined } } };
   }
   if (key === " " && overlay.mode === "multi") {
     const value = overlay.options[overlay.index]?.value;
@@ -311,12 +375,12 @@ function answerOverlayKey(
     return { state: { ...state, overlay: { ...overlay, selected, error: undefined } } };
   }
   if (key === "enter") {
+    if (!choicesFit) return refuseTiny();
     const current = overlay.options[overlay.index];
     if (!current) {
-      if (!overlay.options.length) {
-        return { state: { ...state, overlay: { ...overlay, error: "No options to choose. Esc to close." } } };
-      }
-      return { state };
+      return { state: { ...state, overlay: { ...overlay, error: overlay.options.length
+        ? "Choose first: move with the arrow keys, or press the option's key."
+        : "No options to choose. Esc to close." } } };
     }
     if (overlay.mode === "multi") {
       if (!overlay.selected.length) {
@@ -337,7 +401,8 @@ function answerOverlayKey(
     }
     return finish(current.value);
   }
-  if (/^[1-9]$/.test(key) && overlay.mode !== "multi") {
+  if (/^[1-9]$/.test(key) && overlay.mode !== "multi" && overlay.mode !== "yes_no") {
+    if (!choicesFit) return refuseTiny();
     const option = overlay.options[Number(key) - 1];
     if (!option) return { state };
     const rejected = optionValueRejected(option.value);
@@ -355,7 +420,7 @@ function answerOverlayKey(
 /** Global and list keys. Screen keys come from the selected item's `keys`. */
 export function reduceKey(state: UiState, key: string, ctx: KeyContext): KeyResult {
   if (key === "interrupt") return { state, quit: true };
-  if (state.overlay) return overlayKey(state, state.overlay, key, ctx.page);
+  if (state.overlay) return overlayKey(state, state.overlay, key, ctx);
   const item = selectedItem(state, ctx.items, ctx.initial);
   const detail = state.focus === "detail";
 

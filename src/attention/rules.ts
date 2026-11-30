@@ -6,6 +6,7 @@ import { executorName } from "../link/notification";
 import { workActionRequestId } from "../work/action-id";
 import type { Action, AttentionItem, AttentionKind, AttentionUnblocks, RunAttentionPriority } from "./types";
 import { discoveryPrompts, type DiscoveryRuleInput } from "../discovery/prompts";
+import { takesMessages } from "../view-model/words";
 
 /** Stalled caller_decision older than this becomes an important (grouped) notification. */
 export const CALLER_GONE_AFTER_S = 30 * 60;
@@ -209,7 +210,7 @@ export function deriveItems(input: RuleInput): AttentionItem[] {
         ? `Waiting at prompt with no open question for ${Math.max(1, Math.floor((input.now - t.liveness.since) / 60))} min`
         : t.liveness.reason === "caller_decision" ? `Waiting for ${callerLabel(t.liveness.waitingOn)} to review and decide`
         : `Conversation stalled: ${t.liveness.reason}`;
-      add("stalled", t.id, t.goal, detail, [open("Open messages", { view: "task", id: t.id, tab: "messages" })],
+      add("stalled", t.id, t.goal, detail, [takesMessages(t) ? open("Open messages", { view: "task", id: t.id, tab: "messages" }) : open("Open task", { view: "task", id: t.id })],
         { ...extra, since: t.liveness.since, raisedAt: t.liveness.since, ...(t.liveness.waitingOn ? { waitingOn: t.liveness.waitingOn } : {}) }, t);
     }
     // An unanswered task question already raises the "question" item above.
@@ -217,7 +218,7 @@ export function deriveItems(input: RuleInput): AttentionItem[] {
     if (t.messages?.unreadForHuman && !t.dismissed && !legacyQuestion) {
       const q = t.messages.question, n = t.messages.unreadForHuman;
       // A reviewed or stopped task takes no more messages (messaging isClosed), so its question can only be read.
-      const answerable = !!q && !t.review && t.state !== "stopped";
+      const answerable = !!q && takesMessages(t) && !t.review && t.state !== "stopped";
       add("message", t.id, t.goal, q ? q.text.slice(0, 200) : `${n} unread message${n === 1 ? "" : "s"}`, [
         // A question lands on the task's answer composer; other messages only open the task.
         { ...(answerable ? open("Answer", { view: "task", id: t.id, tab: "answer" }) : open("Open task", { view: "task", id: t.id })), style: "primary" },

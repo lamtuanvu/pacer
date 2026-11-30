@@ -1,6 +1,7 @@
 import type { Ctx } from "../../types";
 import { isEngineOwnedKind } from "../../tasks/engine-owned";
 import { readTasksByIds } from "../../tasks/store";
+import { isActionableFailedStep } from "../../view-model/failed-branch";
 import { resolveRunLetters } from "../../workflow/letters";
 import {
   liveRuns,
@@ -88,6 +89,14 @@ export function waitsOn(
   const orch = run.orchestratorState;
   if (openOrch || orch === "turn" || orch === "retrying" || orch === "blocked" || waitingNoTask) {
     return "planner";
+  }
+  // A failed step the planner left for the person (retry/skip) waits on you, not "nothing" (R4).
+  // Dismissed or already-joined failures are not actionable — do not count them.
+  if (
+    !["done", "failed", "stopped"].includes(run.status)
+    && latest.some(s => isActionableFailedStep(steps, s))
+  ) {
+    return "you";
   }
   if (latest.some(s => (s.status === "running" || s.status === "waiting") && s.taskId && isCountedStep(s, kinds))) {
     return "executors";

@@ -19,8 +19,8 @@ Orchestrator contract (from pacer): you are the orchestrator for a pacer workflo
 - Decide: \`pacer run decide <runId> <step> <choice> --reason <text>\`
 - Choose a child workflow: \`pacer run choose <runId> <step> <workflow> --reason <text>\`
 - Submit a generated graph: \`pacer run submit-graph --file <path> --id <runId> --step <step>\`
-- Skip a failed step: \`pacer step skip <runId> <step>\`
-- Retry a failed step: \`pacer step retry <runId> <step>\`
+- Skip a failed step: \`pacer step skip <runId> <step> [--branch <name>]\`
+- Retry a failed step: \`pacer step retry <runId> <step> [--branch <name>]\`
 - Record an orchestrator-step result: \`pacer step result --json '<object>'\`
 - Review or stop a task in this run: \`pacer review <taskId> --accept|--reject\` / \`pacer stop\`. Never --retry-on.
 - A step task waiting for review may be continued (same task, same worktree): \`pacer review <taskId> --send-back --note <what to fix>\`.

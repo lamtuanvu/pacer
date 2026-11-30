@@ -18,6 +18,7 @@ import {
   type RunRow,
   type StepRow,
 } from "./store";
+import { stepRetriesSpent } from "./retries";
 import { chooseStepChildRunId } from "./wakeups";
 
 /** Marks the step rows the backstop opened, for the attention item (mirrored in Rust). */
@@ -194,20 +195,6 @@ export function isPublishHoldStep(ctx: Ctx, runId: string, stepId: string, attem
     && (s.trigger?.startsWith(PUBLISH_HOLD_TRIGGER) ?? false));
 }
 
-/** Cap on step.retry for a choose (and other) step — mirrored in engine retry. */
-export const MAX_STEP_RETRIES = 3;
-
-/** How many times this step has failed (each failed attempt, across loop visits),
- *  for the retry cap: the first failure plus MAX_STEP_RETRIES retries. Counting
- *  advancedAt rows under-counts when the tick stamps a failure before retry. */
-export function failedAttemptCount(ctx: Ctx, runId: string, stepId: string, branch?: string): number {
-  return stepsOfRun(ctx, runId).filter(s =>
-    s.stepId === stepId
-    && s.status === "failed"
-    && (branch === undefined ? s.branch === undefined : s.branch === branch),
-  ).length;
-}
-
 const isLive = (run: RunRow | null | undefined): run is RunRow =>
   !!run && (run.status === "running" || run.status === "waiting");
 
@@ -278,7 +265,9 @@ export function publishHolds(ctx: Ctx, live: RunRow[]): PublishHold[] {
     for (const run of stuckTree(ctx, rootId) ?? []) {
       const failed = openFailedRows(ctx, run.id);
       if (failed.length === 0) continue;
-      const retryable = failed.some(s => failedAttemptCount(ctx, run.id, s.stepId, s.branch) <= MAX_STEP_RETRIES);
+      const rows = stepsOfRun(ctx, run.id);
+      // Same real-retry rule as engine skip/retry (joined/dismissed rows do not spend it).
+      const retryable = failed.some(s => !stepRetriesSpent(rows, s));
       out.push({ run, failed, retryable });
     }
   }
@@ -293,9 +282,9 @@ export function choosePublishDeadEnds(ctx: Ctx, runId: string): string[] {
   if (!isLive(run)) return [];
   const def = definitionOf(ctx, run);
   if (!def) return [];
+  const rows = stepsOfRun(ctx, runId);
   const failed = openFailedRows(ctx, runId)
-    .filter(s => def.steps[s.stepId]?.type === "choose_workflow"
-      && failedAttemptCount(ctx, runId, s.stepId) > MAX_STEP_RETRIES);
+    .filter(s => def.steps[s.stepId]?.type === "choose_workflow" && stepRetriesSpent(rows, s));
   if (failed.length === 0 || !stuckTree(ctx, rootRunId(ctx, runId))) return [];
   const owned = ownedChildren(ctx, runId);
   return failed.map(s => s.stepId).filter(stepId => owned.some(c => {

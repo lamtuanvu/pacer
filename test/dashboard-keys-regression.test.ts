@@ -133,12 +133,13 @@ function runCtx(ops: readonly string[], detail: RunDetail = runDetail()): Screen
   };
 }
 
-test("ops gating through runViewScreen: p P A m appear only when catalogued", () => {
+test("ops gating through runViewScreen: p P A appear only when catalogued; m is never offered to a workflow planner", () => {
   const withOps = runViewScreen(runCtx(["run.pause", "run.set_priority", "run.set_auto", "msg.send", "run.stop", "run.answer"]), "r-aaaaaaaaaa");
   expect(withOps.items[0]?.keys.p).toBeDefined();
   expect(withOps.items[0]?.keys.P).toBeDefined();
   expect(withOps.items[0]?.keys.A).toBeDefined();
-  expect(withOps.items[0]?.keys.m).toBeDefined();
+  // A workflow planner never takes free-form messages (R3).
+  expect(withOps.items[0]?.keys.m).toBeUndefined();
 
   const without = runViewScreen(runCtx(["run.stop"]), "r-aaaaaaaaaa");
   expect(without.items[0]?.keys.p).toBeUndefined();

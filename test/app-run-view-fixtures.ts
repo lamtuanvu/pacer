@@ -61,7 +61,7 @@ export const plain: Fixture = {
     artifacts: [{ id: "art_aaaaaaaaaa", label: "Spec draft", name: "spec.md", mime: "text/markdown", size: 40, stepId: "brainstorm", attempt: 1 }],
   },
   questions: [openSpecQuestion],
-  messages: [{ id: "m_1", from: "person", to: "task:t_orch", kind: "message", body: "Keep it small.", createdAt: 915 }],
+  messages: [{ id: "m_1", from: "person", to: "task:t_orch", kind: "message", body: "Keep it small.", status: "pending", createdAt: 915 }],
 };
 
 /** Fan-out review in progress: two of four reviewers done, findings on one. */

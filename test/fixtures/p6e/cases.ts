@@ -317,6 +317,23 @@ export function p6eCases(): any[] {
             retryTargets: { t: "cursor#work" },
           },
         });
+    // A workflow planner takes no messages: its items open the task instead of its messages.
+    for (const kind of ["orchestrate", "implement"])
+      for (const question of [undefined, { id: "m_q", text: "Which?", at: 4 }])
+        cases.push({
+          op: "attention",
+          now: 100.25,
+          input: {
+            tasks: [
+              {
+                ...task("done"),
+                kind,
+                liveness: { stalled: true, reason: "no_progress", since: 2 },
+                messages: { unreadForHuman: 1, ...(question ? { question } : {}) },
+              },
+            ],
+          },
+        });
     for (const state of ["done", "partial"])
       for (const acceptanceState of ["failed", "passed", "none"])
         cases.push({

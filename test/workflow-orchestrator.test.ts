@@ -2608,6 +2608,28 @@ describe("round-3 N2: orchestrator prompt and CLI/MCP commands", () => {
     expect(names).toEqual(expect.arrayContaining(["step_skip", "step_retry", "run_choose"]));
     await client.close();
   });
+
+  test("MCP step_skip and step_retry declare optional branch (1-128)", async () => {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const { createMcpServer } = await import("../src/mcp/server");
+    const ctx = fakeCtx({ now: NOW, env: { PACER_RUN_GRANT: "prg_" + "b".repeat(64) } });
+    const server = createMcpServer(() => ctx);
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "1" });
+    await Promise.all([client.connect(ct), server.connect(st)]);
+    const tools = (await client.listTools()).tools;
+    for (const name of ["step_skip", "step_retry"] as const) {
+      const tool = tools.find(t => t.name === name);
+      expect(tool, name).toBeDefined();
+      const props = (tool!.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+      const required = (tool!.inputSchema as { required?: string[] }).required ?? [];
+      expect(required).toEqual(expect.arrayContaining(["id", "step"]));
+      expect(required).not.toContain("branch");
+      expect(props.branch).toMatchObject({ type: "string", minLength: 1, maxLength: 128 });
+    }
+    await client.close();
+  });
 });
 
 describe("round-4 G1: open orchestrator blocks resolve via owning run", () => {

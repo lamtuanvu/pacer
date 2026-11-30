@@ -1,6 +1,41 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 use crate::{NativeWrite, SpawnCapture, WriteResource};
+use std::collections::HashMap;
+
+#[test]
+fn ask_mode_minimal_environment_passes_user_and_logname() {
+    let ambient: HashMap<String, String> = [
+        ("HOME", "/tmp/home"),
+        ("PATH", "/bin"),
+        ("USER", "ada"),
+        ("LOGNAME", "ada"),
+        ("HTTPS_PROXY", "http://proxy"),
+        ("PRIVATE_TOKEN", "hidden"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.into(), v.into()))
+    .collect();
+    for name in ["opencode", "claude", "codex"] {
+        let env = minimal_environment(&ambient, name);
+        assert_eq!(env.get("USER").map(String::as_str), Some("ada"), "{name}");
+        assert_eq!(
+            env.get("LOGNAME").map(String::as_str),
+            Some("ada"),
+            "{name}"
+        );
+        assert_eq!(
+            env.get("HTTPS_PROXY").map(String::as_str),
+            Some("http://proxy"),
+            "{name}"
+        );
+        assert!(!env.contains_key("PRIVATE_TOKEN"), "{name}");
+    }
+    let generic = minimal_environment(&ambient, "generic-tool");
+    assert!(!generic.contains_key("USER"));
+    assert!(!generic.contains_key("LOGNAME"));
+    assert!(!generic.contains_key("HTTPS_PROXY"));
+}
 
 struct Root(PathBuf);
 impl Drop for Root {

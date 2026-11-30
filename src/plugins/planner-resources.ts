@@ -55,7 +55,8 @@ function allowedPlannerCommand(scope: string, argv: readonly string[], pacerArgv
 }
 
 function plannerEnvironment(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
-  const allowed = ["HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR"];
+  // USER/LOGNAME: macOS Keychain for Claude Code is keyed by the process user (same as ask-mode spawn).
+  const allowed = ["HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "USER", "LOGNAME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR"];
   return Object.fromEntries(allowed.flatMap(key => typeof env[key] === "string" ? [[key, env[key]]] : []));
 }
 

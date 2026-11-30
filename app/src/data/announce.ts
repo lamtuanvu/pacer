@@ -1,8 +1,10 @@
-/** Says a verdict's outcome politely, and keeps focus on the page when the decided item leaves it. */
+/** Says an action's outcome politely, and keeps focus on the page when the acted control leaves it. */
 import type { Action } from "../../../src/attention/types";
-import { verdictAnnouncement } from "../../../src/view-model/run-gate";
+import { actionAnnouncement, verdictAnnouncement } from "../../../src/view-model/run-gate";
 
 const REGION = "pc-announce", WATCH_MS = 200, WATCHES = 50;
+/** How many looks wait for an acted control to leave: longer than the wait for an action's effect. */
+const LEAVE_WATCHES = 75;
 
 function announce(text: string, doc: Document): void {
   let region = doc.getElementById(REGION);
@@ -24,7 +26,7 @@ function announce(text: string, doc: Document): void {
 export function keepFocus(doc: Document): boolean {
   const active = doc.activeElement as (Element & { isConnected?: boolean }) | null;
   if (active && active !== doc.body && active.isConnected !== false) return false;
-  const main = doc.querySelector<HTMLElement>("main");
+  const main = doc.querySelector<HTMLElement>("main") ?? doc.getElementById("main-content");
   if (!main) return false;
   if (!main.hasAttribute("tabindex")) main.tabIndex = -1;
   main.focus({ preventScroll: true });
@@ -39,4 +41,26 @@ export function afterVerdict(action: Pick<Action, "label" | "op" | "params">): v
   announce(text, doc);
   let checks = 0;
   const watch = setInterval(() => { if (keepFocus(doc) || ++checks >= WATCHES) clearInterval(watch); }, WATCH_MS);
+}
+
+/**
+ * After a Needs-you / run action the service accepted: announce it at once. Focus moves only when the acted
+ * `control` leaves the page and focus is lost with it; focus the person put elsewhere stays there.
+ */
+export function afterAction(
+  action: Pick<Action, "label" | "op" | "params">,
+  opts: { message?: string; control?: { isConnected: boolean } | null; doc?: Document } = {},
+): void {
+  const text = opts.message ?? actionAnnouncement(action);
+  const doc = opts.doc ?? (typeof document !== "undefined" ? document : undefined);
+  if (!text || !doc) return;
+  announce(text, doc);
+  const control = opts.control;
+  if (!control) return;
+  let checks = 0;
+  const watch = setInterval(() => {
+    if (!control.isConnected) keepFocus(doc);
+    else if (++checks < LEAVE_WATCHES) return;
+    clearInterval(watch);
+  }, WATCH_MS);
 }

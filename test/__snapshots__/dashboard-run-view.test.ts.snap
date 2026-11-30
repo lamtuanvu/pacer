@@ -40,7 +40,7 @@ exports[`run view screen snapshots at 120x40 1`] = `
                                                       │ 
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  
- m message orchestrator  . actions (1)  Esc back  ? help                             policy: unknown · pacer 0.0.0-test"
+ Esc back  ? help                                                                    policy: unknown · pacer 0.0.0-test"
 `;
 
 exports[`run view screen snapshots at 80x24 1`] = `
@@ -67,5 +67,5 @@ exports[`run view screen snapshots at 80x24 1`] = `
  
  ──────────────────────────────────────────────────────────────────────────────
  
- m message orchestrator  . actions (1)  Esc back  ? help        policy: unknown"
+ Esc back  ? help                            policy: unknown · pacer 0.0.0-test"
 `;

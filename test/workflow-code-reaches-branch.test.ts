@@ -1218,15 +1218,17 @@ test("a branch at the retry cap does not block retrying the others", async () =>
   const { run, x, y } = await parkedFan(w, "all");
   await w.reject(x);
   for (let i = 0; i < 3; i++) {
-    await retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps);
+    await retryFailedStep(w.ctx, { runId: run.id, stepId: "build", branch: "x" }, undefined, w.deps);
     const next = w.taskOf(run.id, "build", "x");
     await w.execute(next, { file: `x${i}.txt` });
     await w.reject(next);
   }
-  await expect(retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps))
+  await expect(retryFailedStep(w.ctx, { runId: run.id, stepId: "build", branch: "x" }, undefined, w.deps))
     .rejects.toMatchObject({ code: "not_allowed" });
   await w.reject(y);
-  await retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps);
+  await expect(retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps))
+    .rejects.toMatchObject({ code: "invalid_input" });
+  await retryFailedStep(w.ctx, { runId: run.id, stepId: "build", branch: "y" }, undefined, w.deps);
   expect(w.step(run.id, "build", "y").status).toBe("running");
 });
 
@@ -1905,8 +1907,10 @@ const expectHeld = (w: ReturnType<typeof world>, runId: string, gate: string, at
   expect(items).toHaveLength(1);
   expect(items[0]!.title).toMatch(/^Publishing did not happen/);
   expect(items[0]!.actions.map(a => a.label)).toEqual(["Approve", "Stop run"]);
-  // Revising takes a note, so it stays a typed answer.
-  expect(items[0]!.detail).toContain("Answer with: pacer answer");
+  // Revising takes a note, so it is not a one-click action; detail names the options.
+  expect(items[0]!.detail).toContain("Full question:");
+  expect(items[0]!.detail).toMatch(/Options:.*revise/i);
+  expect(items[0]!.detail).not.toContain("Answer with: pacer answer");
   // Stop targets the root of the choose chain so a held child cannot strand its parent.
   const root = getRun(w.ctx, rootRunId(w.ctx, runId))!;
   expect(items[0]!.actions[1]).toMatchObject({ op: "run.stop", params: { id: root.id, expect_rev: root.rev } });

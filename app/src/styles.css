@@ -729,8 +729,10 @@ body:has(.pc-app--narrow) .pc-toasts{bottom:calc(var(--size-56) + var(--space-5)
 .ny-title-line{display:flex;align-items:center;gap:var(--space-2);min-width:0}
 /* Two lines: title and pill, then the reason and its facts side by side; the reason gives way first. */
 .ny-content>.ny-title-line{grid-column:1/-1}
-.ny-reason+.ny-meta::before{content:"·";margin-right:var(--space-1)}
-.ny-title{font-size:var(--type-body-size);line-height:var(--type-body-line);font-weight:var(--type-body-strong-weight);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Side-by-side reason/meta on task rows only; stacked gate/run rows must not get a leading dot. */
+.ny-content>.ny-reason+.ny-meta::before{content:"·";margin-right:var(--space-1)}
+.ny-title{font-size:var(--type-body-size);line-height:var(--type-body-line);font-weight:var(--type-body-strong-weight);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ny-gate .pc-text-action{color:var(--ink);font-weight:var(--type-body-weight);text-decoration:none}
 .ny-reason{color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .ny-meta{display:flex;align-items:center;gap:var(--space-1\.5);min-width:0}
 .ny-meta .ny-mono{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:var(--size-240)}
@@ -748,7 +750,7 @@ body:has(.pc-app--narrow) .pc-toasts{bottom:calc(var(--size-56) + var(--space-5)
 .ny-options{display:flex;flex-direction:column;gap:var(--space-1\.5);align-items:flex-start}
 .ny-resume{flex-grow:1;white-space:nowrap}
 .ny-heading>.ny-cap>.pc-text-action{color:var(--link)}
-@media(max-width:767px){.pc-needs-board{padding:var(--space-4)}.ny-item{grid-template-columns:var(--size-20) minmax(0,1fr)}.ny-actions{grid-column:2;flex-wrap:wrap}.ny-title-line{flex-wrap:wrap}.ny-warning{flex-wrap:wrap}.ny-meta{flex-wrap:wrap}.ny-reason{white-space:normal}.ny-content.pc-text-action{grid-template-columns:minmax(0,1fr)}.ny-reason+.ny-meta::before{content:none}}
+@media(max-width:767px){.pc-needs-board{padding:var(--space-4)}.ny-item{grid-template-columns:var(--size-20) minmax(0,1fr)}.ny-actions{grid-column:2;flex-wrap:wrap}.ny-title-line{flex-wrap:wrap}.ny-warning{flex-wrap:wrap}.ny-meta{flex-wrap:wrap}.ny-reason{white-space:normal}.ny-content.pc-text-action{grid-template-columns:minmax(0,1fr)}.ny-content>.ny-reason+.ny-meta::before{content:none}}
 
 /* Lost-service state follows the top bar while cached page content stays visible. */
 .connection-bar{display:flex;align-items:center;gap:var(--space-2\.5);padding:var(--space-2\.5) var(--space-4);background:var(--warn-tint);color:var(--ink);border-bottom:1px solid var(--warn-line)}

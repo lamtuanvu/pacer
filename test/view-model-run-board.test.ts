@@ -99,8 +99,26 @@ test("vocabulary: plain words for actors, kinds, evidence status", () => {
   expect(actorLabel("person")).toBe("You");
   expect(actorLabel("orchestrator")).toBe("Planner");
   expect(decisionKindLabel("publish_approved")).toBe("Approved publishing");
+  expect(decisionKindLabel("skip")).toBe("Skipped a step");
+  expect(decisionKindLabel("dismiss")).toBe("Failure dismissed");
   expect(decisionKindLabel("some_new_kind")).toBe("some new kind");
   expect(evidenceStatusLabel("unverified")).toEqual({ label: "Unverified", tone: "warn", glyph: "?" });
+});
+
+test("actionAnnouncement names dismiss vs skip outcomes with step and branch", async () => {
+  const { actionAnnouncement } = await import("../src/view-model/run-gate");
+  expect(actionAnnouncement({
+    label: "Dismiss failure", op: "step.skip", params: { step: "check", branch: "a" },
+  })).toBe("Failure dismissed: check/a.");
+  expect(actionAnnouncement({
+    label: "Skip step", op: "step.skip", params: { step: "work" },
+  })).toBe("Skipping the step.");
+  expect(actionAnnouncement({
+    label: "Skip step", op: "step.skip", params: { step: "check", branch: "b" },
+  })).toMatch(/Skipping/);
+  expect(actionAnnouncement({
+    label: "Retry step", op: "step.retry", params: { step: "check", branch: "a" },
+  })).toBe("Retrying the step.");
 });
 
 test("pickSpecArtifact prefers the requested id, then a spec-like label, then the newest", () => {
