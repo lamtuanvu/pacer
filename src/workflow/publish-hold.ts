@@ -252,7 +252,9 @@ function busy(ctx: Ctx, run: RunRow): boolean {
     const childId = chooseStepChildRunId(s.result);
     const child = childId ? getRun(ctx, childId) : null;
     if (!child || !isLive(child)) return true;
-    return type === "generate" && busy(ctx, child);
+    // A failure the engine has not advanced yet may be about to be handed to a replan.
+    return type === "generate" && (busy(ctx, child)
+      || stepsOfRun(ctx, child.id).some(r => r.status === "failed" && !r.advancedAt));
   });
   if (work.length > 0) return true;
   return open.length === 0 && openFailedRows(ctx, run.id).length === 0;
