@@ -712,6 +712,31 @@ test("ordinary dismiss confirm for quorum names how many branches must succeed",
   expect(item.detail).not.toMatch(/Skip or dismiss/i);
 });
 
+test("ordinary dismiss confirm for quorum 1 uses singular branch", async () => {
+  const w = world();
+  const def = w.install({
+    id: "t/quorum1-dismiss-copy", version: 1, entry: "review",
+    steps: {
+      review: {
+        type: "fanout", branches: ["a", "b"],
+        each: { type: "agent", kind: "research", prompt: "R" },
+        join: { quorum: 1 },
+      },
+      done: { type: "end" },
+    },
+    edges: [{ from: "review", to: "done" }],
+  });
+  const run = await w.start(def);
+  updateStep(w.ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: w.ctx.now,
+  });
+  updateRun(w.ctx, run.id, getRun(w.ctx, run.id)!.rev, { status: "waiting", orchestratorState: "idle" });
+  const item = deriveWorkflowAttention(w.ctx).find(i => i.id.endsWith("/a"))!;
+  const confirm = item.actions.find(a => a.op === "step.skip")!.confirm!;
+  expect(confirm).toContain("At least 1 branch must succeed, or the run fails.");
+  expect(confirm).not.toContain("At least 1 branches must succeed");
+});
+
 test("ordinary dismiss confirm for join all does not say every other branch", async () => {
   const w = world();
   const def = w.install({

@@ -119,23 +119,20 @@ struct StepFact {
 }
 
 fn fanout_attempt(row: &StepFact) -> i64 {
-    if let Some(trigger) = row.trigger.as_deref() {
-        if let Some(rest) = trigger.strip_prefix("retry:") {
-            if let Some((n, _)) = rest.split_once(':') {
-                if let Ok(v) = n.parse::<i64>() {
-                    return v;
-                }
-            }
-        }
+    if let Some(trigger) = row.trigger.as_deref()
+        && let Some(rest) = trigger.strip_prefix("retry:")
+        && let Some((n, _)) = rest.split_once(':')
+        && let Ok(v) = n.parse::<i64>()
+    {
+        return v;
     }
     row.attempt
 }
 
 fn fanout_joined(rows: &[StepFact], row: &StepFact) -> bool {
     let attempt = fanout_attempt(row);
-    rows.iter().any(|j| {
-        j.branch.is_empty() && j.step_id == row.step_id && fanout_attempt(j) == attempt
-    })
+    rows.iter()
+        .any(|j| j.branch.is_empty() && j.step_id == row.step_id && fanout_attempt(j) == attempt)
 }
 
 /// True when retry or skip is still open (TS `isActionableFailedStep`).
@@ -143,9 +140,10 @@ fn is_actionable_failed(rows: &[StepFact], row: &StepFact) -> bool {
     if row.status != "failed" {
         return false;
     }
-    if rows.iter().any(|s| {
-        s.step_id == row.step_id && s.branch == row.branch && s.attempt > row.attempt
-    }) {
+    if rows
+        .iter()
+        .any(|s| s.step_id == row.step_id && s.branch == row.branch && s.attempt > row.attempt)
+    {
         return false;
     }
     // Fan-out only: advanced_at without a successor means dismissed or join-closed.

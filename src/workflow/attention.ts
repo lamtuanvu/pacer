@@ -133,7 +133,8 @@ function dismissJoinConsequence(def: WorkflowDef | null, stepId: string): string
   if (!step || step.type !== "fanout") return "";
   if (step.join === "any") return " If no other branch succeeds, the run fails.";
   if (typeof step.join === "object" && typeof step.join.quorum === "number") {
-    return ` At least ${step.join.quorum} branches must succeed, or the run fails.`;
+    const n = step.join.quorum;
+    return ` At least ${n} branch${n === 1 ? "" : "es"} must succeed, or the run fails.`;
   }
   if (step.join === "all") return " All branches must succeed, or the run fails.";
   return "";

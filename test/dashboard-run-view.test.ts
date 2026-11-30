@@ -185,6 +185,50 @@ describe("run tree", () => {
     expect(retries[0]!.attempt).toBe(3);
   });
 
+  test("step detail decisions stay on their own branch", () => {
+    const detail: RunDetail = {
+      ...fanoutDetail(),
+      steps: [
+        { runId: "r-aaaaaaaaaa", stepId: "review", attempt: 1, branch: "a", status: "failed", startedAt: now - 300, endedAt: now - 200 },
+        { runId: "r-aaaaaaaaaa", stepId: "review", attempt: 1, branch: "b", status: "failed", startedAt: now - 300, endedAt: now - 200 },
+        { runId: "r-aaaaaaaaaa", stepId: "review", attempt: 1, status: "waiting", startedAt: now - 100 },
+      ],
+      definition: {
+        entry: "review",
+        edges: [],
+        steps: { review: { type: "fanout", branches: ["a", "b"] } },
+      },
+      questions: [],
+      decisions: [
+        {
+          id: "d-a", runId: "r-aaaaaaaaaa", stepId: "review", attempt: 1, actor: "person",
+          kind: "dismiss", choice: "review/a", reason: "the person dismissed the failed branch review/a", at: now - 150,
+        },
+        {
+          id: "d-b", runId: "r-aaaaaaaaaa", stepId: "review", attempt: 1, actor: "person",
+          kind: "dismiss", choice: "review/b", reason: "the person dismissed the failed branch review/b", at: now - 140,
+        },
+      ],
+    };
+    const onA = renderDashboard(snapshot(), 120, 40, now, {
+      theme: PLAIN_THEME,
+      state: { screen: "runs", runView: detail.run.id, selected: { runs: "step:review:1:a" } },
+      data: dataFor(detail),
+      timeZone: "UTC",
+    });
+    expect(onA).toContain("the person dismissed the failed branch review/a");
+    expect(onA).not.toContain("the person dismissed the failed branch review/b");
+
+    const onB = renderDashboard(snapshot(), 120, 40, now, {
+      theme: PLAIN_THEME,
+      state: { screen: "runs", runView: detail.run.id, selected: { runs: "step:review:1:b" } },
+      data: dataFor(detail),
+      timeZone: "UTC",
+    });
+    expect(onB).toContain("the person dismissed the failed branch review/b");
+    expect(onB).not.toContain("the person dismissed the failed branch review/a");
+  });
+
   test("branch questions bind to their own rows; stale attempt is not offered", () => {
     const detail: RunDetail = {
       ...twoFanoutsDetail(),

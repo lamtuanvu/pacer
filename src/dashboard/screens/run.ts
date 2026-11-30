@@ -72,7 +72,13 @@ function stepDetailRows(ctx: ScreenCtx, detail: RunDetail, line: TreeLine | unde
     rows.push({ line: heading(ctx.theme, "Result") });
     for (const w of summary) rows.push({ line: [span(w, { fg: "secondary" })] });
   }
-  const decisions = (Array.isArray(detail.decisions) ? detail.decisions : []).filter(d => d.stepId === line.stepId && d.attempt === line.attempt);
+  // Fan-out dismiss/skip/retry records encode the branch in choice as "step/branch".
+  const decisions = (Array.isArray(detail.decisions) ? detail.decisions : []).filter(d =>
+    d.stepId === line.stepId
+    && d.attempt === line.attempt
+    && (line.branch === undefined
+      || d.choice === `${line.stepId}/${line.branch}`
+      || !d.choice.startsWith(`${line.stepId}/`)));
   if (decisions.length) {
     rows.push(blank());
     rows.push({ line: heading(ctx.theme, "Decisions") });
