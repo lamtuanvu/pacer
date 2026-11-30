@@ -14,6 +14,14 @@ function setup(named=true){
  return {ctx,account:loadStrategy(ctx).accounts.work};
 }
 const telemetry=JSON.stringify({type:'rate_limit_event',rate_limit_info:{unifiedWindows:{seven_day:{utilization:.33,resetsAt:1800036000},five_hour:{utilization:.1,resetsAt:1800003600}}}});
+const weeklyOnly=JSON.stringify({type:'rate_limit_event',rate_limit_info:{status:'allowed',rateLimitType:'seven_day',unifiedWindows:{seven_day:{utilization:.07,resetsAt:1800036000}}}});
+test('consented probe accepts a weekly-only telemetry event without inventing a 5h window',async()=>{
+ const {ctx,account}=setup();
+ await probeClaudeUsage(ctx,account,async()=>({code:0,stdout:weeklyOnly,stderr:'',timedOut:false}));
+ const cached=JSON.parse(readFileSync(claudeCacheFile(ctx,account),'utf8'));
+ expect(cached).toMatchObject({captured_at:ctx.now,seven_day:{used_percentage:7}});
+ expect(cached.five_hour).toBeUndefined();
+});
 for(const named of [true,false])test(`consented probe selects ${named?'named':'default'} account, isolates session and captures only telemetry`,async()=>{
  const {ctx,account}=setup(named);let cwd='';
  await probeClaudeUsage(ctx,account,async spec=>{

@@ -2,6 +2,7 @@ import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AccountCfg, AccountKind } from "../config/accounts";
 import { loginIndicator } from "../install/login";
+import { shq } from "../install/fsx";
 import { orcaAccountHome } from "../orca/accounts";
 import type { Ctx } from "../types";
 import { authObservation } from "./auth";
@@ -37,6 +38,16 @@ export function localAccountFolder(ctx: Ctx, account: AccountCfg): string | null
 const fixText = (fix: string) => fix.startsWith("run ") ? fix : `run ${fix}`;
 
 /**
+ * The unattended Claude login command shown after an authentication failure.
+ * A named account needs its own config folder; the default account uses the
+ * one Claude selects normally, so no CLAUDE_CONFIG_DIR override is shown.
+ */
+export function claudeAuthLogin(ctx: Ctx, account: AccountCfg): string {
+  const folder = localAccountFolder(ctx, account);
+  return folder ? `CLAUDE_CONFIG_DIR=${shq(folder)} claude auth login` : "claude auth login";
+}
+
+/**
  * The single source of local native sign-in, shared by `account list`, routing,
  * the read model and runner checks. It combines the login indicator (presence of
  * a login in the agent's config, never the credential itself) with recorded
@@ -67,7 +78,12 @@ export function accountSignIn(ctx: Ctx, account: AccountCfg, scope: EvidenceScop
     const failedAt = Math.max(...failures.map(f => f.observedAt!));
     let changedAt = 0;
     try { changedAt = statSync(login.file).mtimeMs / 1000; } catch { /* The indicator came from the environment. */ }
-    if (changedAt <= failedAt || changedAt > ctx.now) return { signedIn: false, reason: `signed out — authentication failed; ${fix}`, fix };
+    if (changedAt <= failedAt || changedAt > ctx.now) {
+      // An expired Claude login needs `claude auth login` in the account's own
+      // folder; the interactive `claude` hint cannot renew an unattended login.
+      const authFix = account.kind === "claude" ? `run ${claudeAuthLogin(ctx, account)}` : fix;
+      return { signedIn: false, reason: `signed out — authentication failed; ${authFix}`, fix: authFix };
+    }
     return { signedIn: true, recoveredAt: changedAt, recoveredScopes: failures.map(f => f.scope) };
   }
   return { signedIn: true };

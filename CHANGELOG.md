@@ -4,6 +4,11 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude Code executor checks accept a `rate_limit_event` with only the weekly window. The five-hour window stays unknown instead of inheriting an older value under a new timestamp, so weekly-only telemetry no longer fails **Usage readable**. A five-hour-only stream is still not a complete reading.
+- An expired Claude login is no longer shown as **Signed in**. The structured `authentication_failed` event from a test task or a delegated run marks the account signed out with the `claude auth login` command for its folder, and the check fails with that fix. Signing in again still clears the state.
+
 ## [0.20.1] - 2026-11-30
 
 ### Changed

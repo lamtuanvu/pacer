@@ -1,8 +1,9 @@
 import { withVersionFixtures } from "./planner-detect-fixtures";
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkRunner, readRunnerCheck, type RunnerCheckDeps } from "../src/core/runner-check";
+import { list as listAccounts } from "../src/core/accounts";
 import { runTestTask } from "../src/endpoints/test-task";
 import { callOp } from "../src/api/ops";
 import { getJob, registerJobDaemon } from "../src/jobs/registry";
@@ -32,6 +33,94 @@ for (const session of ["headless", "interactive"]) test(`Claude ${session} readi
   expect(job.steps[2]).toMatchObject({state: "passed", detail: "Weekly window · 94% used"});
   expect(existsSync(join(ctx.pacerHome, "cache/claude-rate-limits.work.json"))).toBe(true);
   expect(existsSync(join(ctx.pacerHome, "cache/claude-rate-limits.json"))).toBe(false);
+});
+
+test("Claude readiness accepts a weekly-only rate_limit_event", async () => {
+  const ctx = setup();
+  const strategy = JSON.parse(readFileSync(join(ctx.pacerHome, "strategy.yaml"), "utf8"));
+  strategy.accounts.work = {kind: "claude", home: join(ctx.home, "claude-work")};
+  strategy.runners["claude-code#work"] = {session: "headless"};
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), JSON.stringify(strategy));
+  mkdirSync(join(ctx.home, "claude-work"));
+  writeFileSync(join(ctx.home, "claude-work/.claude.json"), '{"oauthAccount":{}}');
+  const job = await checkRunner(ctx, "claude-code#work", {
+    detectAgents: async () => [{agent: "claude-code", found: true, version: "1", path: "/bin/claude", install_hint: "install"}],
+    runTestTask: (ctx, id) => runTestTask(ctx, id, {spawn: async spec => {
+      writeFileSync(join(spec.cwd, "hello.txt"), "ok");
+      return {code: 0, stderr: "", timedOut: false, stdout: JSON.stringify({type: "rate_limit_event", rate_limit_info: {
+        status: "allowed", rateLimitType: "seven_day", overageStatus: "rejected", overageDisabledReason: "org_level_disabled",
+        unifiedWindows: {seven_day: {utilization: 0.07, resetsAt: ctx.now + 86400}},
+      }})};
+    }}),
+  });
+  expect(job.state).toBe("passed");
+  expect(job.steps[2]).toMatchObject({state: "passed", detail: "Weekly window · 7% used"});
+  const cached = JSON.parse(readFileSync(join(ctx.pacerHome, "cache/claude-rate-limits.work.json"), "utf8"));
+  expect(cached.five_hour).toBeUndefined();
+});
+
+test("Claude expired login signs the account out and fails with the account's login command", async () => {
+  const ctx = setup(), folder = join(ctx.home, "claude-work");
+  const strategy = JSON.parse(readFileSync(join(ctx.pacerHome, "strategy.yaml"), "utf8"));
+  strategy.accounts.work = {kind: "claude", home: folder};
+  strategy.runners["claude-code#work"] = {session: "headless"};
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), JSON.stringify(strategy));
+  mkdirSync(folder, {recursive: true});
+  const loginFile = join(folder, ".claude.json");
+  writeFileSync(loginFile, '{"oauthAccount":{}}');
+  // The expired login is older than the failure the test task observes.
+  utimesSync(loginFile, ctx.now - 600, ctx.now - 600);
+  const expired = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs";
+  const stream = [
+    JSON.stringify({type: "assistant", error: "authentication_failed", is_api_error_message: true, text: expired}),
+    JSON.stringify({type: "result", is_error: true, subtype: "success", terminal_reason: "api_error", result: expired}),
+  ].join("\n");
+  const deps: RunnerCheckDeps = {
+    detectAgents: async () => [{agent: "claude-code", found: true, version: "1", path: "/bin/claude", install_hint: "install"}],
+    runTestTask: (ctx, id) => runTestTask(ctx, id, {spawn: async () => ({code: 1, stderr: "", timedOut: false, stdout: stream})}),
+  };
+  const first = await checkRunner(ctx, "claude-code#work", deps);
+  expect(first.state).toBe("failed");
+  expect(first.steps[4]).toMatchObject({name: "Test task", state: "failed"});
+  expect(first.steps[4].detail).toContain(`CLAUDE_CONFIG_DIR=${folder} claude auth login`);
+  expect(first.steps[4].detail).not.toContain(expired);
+  expect((await listAccounts(ctx)).find(a => a.name === "work")?.signedIn).toBe(false);
+  // The next check stops at Signed in with the same fix.
+  const second = await checkRunner(ctx, "claude-code#work", deps);
+  expect(second.steps[1]).toMatchObject({name: "Signed in", state: "failed"});
+  expect(second.steps[1].detail).toContain(`CLAUDE_CONFIG_DIR=${folder} claude auth login`);
+  // Signing in again rewrites the login file and clears the signed-out state.
+  utimesSync(loginFile, ctx.now + 60, ctx.now + 60);
+  expect((await listAccounts({...ctx, now: ctx.now + 61})).find(a => a.name === "work")?.signedIn).toBe(true);
+});
+
+test("Claude expired login stays signed out when the CLI rewrites .claude.json during the test task", async () => {
+  const base = setup(), folder = join(base.home, "claude-work");
+  // The check's request snapshot is older than the CLI run; the live clock is not.
+  const ctx = {...base, clock: () => base.now + 5};
+  const strategy = JSON.parse(readFileSync(join(ctx.pacerHome, "strategy.yaml"), "utf8"));
+  strategy.accounts.work = {kind: "claude", home: folder};
+  strategy.runners["claude-code#work"] = {session: "headless"};
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), JSON.stringify(strategy));
+  mkdirSync(folder, {recursive: true});
+  const loginFile = join(folder, ".claude.json");
+  writeFileSync(loginFile, '{"oauthAccount":{}}');
+  utimesSync(loginFile, ctx.now - 600, ctx.now - 600);
+  const stream = JSON.stringify({type: "assistant", error: "authentication_failed", is_api_error_message: true});
+  const deps: RunnerCheckDeps = {
+    detectAgents: async () => [{agent: "claude-code", found: true, version: "1", path: "/bin/claude", install_hint: "install"}],
+    runTestTask: (ctx, id) => runTestTask(ctx, id, {spawn: async () => {
+      // Claude Code rewrites its config file while it runs, after the check started.
+      utimesSync(loginFile, base.now + 3, base.now + 3);
+      return {code: 1, stderr: "", timedOut: false, stdout: stream};
+    }}),
+  };
+  const first = await checkRunner(ctx, "claude-code#work", deps);
+  expect(first.steps[4]).toMatchObject({name: "Test task", state: "failed"});
+  const later = {...ctx, now: base.now + 30};
+  expect((await listAccounts(later)).find(a => a.name === "work")?.signedIn).toBe(false);
+  const second = await checkRunner(later, "claude-code#work", deps);
+  expect(second.steps[1]).toMatchObject({name: "Signed in", state: "failed"});
 });
 
 function setup() {

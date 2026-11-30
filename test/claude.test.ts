@@ -4,8 +4,9 @@ afterUsageFixture(cleanupUsageFixtures);
 import { expect, test } from "bun:test";
 import { mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { claudeCachePaths, readClaude, captureClaudeStreamUsage, captureClaudeStreamUsageFile, claudeResultFromStream } from "../src/usage/claude";
+import { claudeCachePaths, readClaude, captureClaudeStreamUsage, captureClaudeStreamUsageFile, claudeResultFromStream, claudeStreamAuthFailure } from "../src/usage/claude";
 import { validateStrategy } from "../src/config/strategy";
+import { claudeAuthLogin } from "../src/usage/signin";
 
 
 const SAMPLE = {
@@ -33,14 +34,56 @@ test("Claude stream quota events populate only the selected account without cred
   expect(statSync(dirname(claudeCachePaths(ctx, account)[0])).mode & 0o777).toBe(0o700);
   expect((await readClaude(ctx)).capturedAt).toBeNull();
   expect(await Bun.file(claudeCachePaths(ctx, account)[0]).text()).not.toContain("private-session");
+  // A weekly-only stream is a complete reading now; it replaces the cache with
+  // just the window Claude actually reported.
   expect(captureClaudeStreamUsage(ctx, account, JSON.stringify({type: "rate_limit_event", rate_limit_info: {
-    unifiedWindows: {seven_day: {utilization: 42}},
-  }}))).toBe(false);
-  expect((await readClaude(ctx, account)).windows[0].usedPct).toBe(94);
+    unifiedWindows: {seven_day: {utilization: 0.42, resetsAt: ctx.now + 86400}},
+  }}))).toBe(true);
+  expect((await readClaude(ctx, account)).windows).toEqual([
+    expect.objectContaining({name: "weekly", usedPct: 42}),
+  ]);
+  // A five-hour-only stream is still not complete and leaves the cache alone.
   expect(captureClaudeStreamUsage(ctx, account, JSON.stringify({type: "rate_limit_event", rate_limit_info: {
-    rateLimitType: "seven_day", utilization: 0.01,
+    unifiedWindows: {five_hour: {utilization: 0.12, resetsAt: ctx.now + 3600}},
   }}))).toBe(false);
-  expect((await readClaude(ctx, account)).windows.map(w => w.usedPct)).toEqual([94, 0]);
+  expect((await readClaude(ctx, account)).windows.map(w => w.name)).toEqual(["weekly"]);
+});
+
+test("weekly-only Claude stream does not carry an older 5h value forward", async () => {
+  const ctx = fakeCtx({now: 1791640000});
+  const account = validateStrategy({planner: "claude-code", accounts: {main: {kind: "claude"}}}, "test").accounts.main;
+  await put(claudeCachePaths(ctx, account)[0], SAMPLE, ctx.now - 100);
+  expect((await readClaude(ctx, account)).windows.map(w => w.name)).toEqual(["weekly", "5h"]);
+  // Real capture from Claude Code 2.1.331: only the weekly window is present.
+  const stream = JSON.stringify({type: "rate_limit_event", rate_limit_info: {
+    status: "allowed", resetsAt: 1796335200, rateLimitType: "seven_day",
+    overageStatus: "rejected", overageDisabledReason: "org_level_disabled", isUsingOverage: false,
+    unifiedWindows: {seven_day: {utilization: 0.07, resetsAt: 1796335200, status: "allowed"}},
+  }});
+  expect(captureClaudeStreamUsage(ctx, account, stream)).toBe(true);
+  expect(await Bun.file(claudeCachePaths(ctx, account)[0]).json()).toEqual({
+    seven_day: {used_percentage: 7, resets_at: 1796335200},
+    captured_at: ctx.now,
+    source: "session-log",
+  });
+  const reading = await readClaude(ctx, account);
+  expect(reading.windows.map(w => w.name)).toEqual(["weekly"]);
+  expect(reading.windows[0].usedPct).toBe(7);
+  expect(reading.capturedAt).toBe(ctx.now);
+});
+
+test("Claude's structured authentication error is not inferred from agent prose", () => {
+  const expired = [
+    JSON.stringify({type: "assistant", error: "authentication_failed", is_api_error_message: true,
+      text: "Failed to authenticate: this login reached its time limit and cannot be renewed."}),
+    JSON.stringify({type: "result", is_error: true, subtype: "success", terminal_reason: "api_error",
+      result: "Failed to authenticate: this login reached its time limit and cannot be renewed."}),
+  ].join("\n");
+  expect(claudeStreamAuthFailure(expired)).toBe(true);
+  expect(claudeStreamAuthFailure(JSON.stringify({type: "assistant", message: {content: [
+    {type: "text", text: "I added authentication checks to the API handler"},
+  ]}}))).toBe(false);
+  expect(claudeStreamAuthFailure(JSON.stringify({type: "result", result: "Finished the task"}))).toBe(false);
 });
 
 test("completed Claude stream refreshes the named account and keeps the readable result", async () => {
@@ -61,6 +104,23 @@ test("completed Claude stream refreshes the named account and keeps the readable
   expect((await readClaude(ctx, account)).windows.map(w => w.usedPct)).toEqual([57, 12]);
   expect((await readClaude(ctx)).capturedAt).toBeNull();
   expect(claudeResultFromStream(await Bun.file(path).text())).toBe("Finished the task");
+});
+
+test("completed stream file accepts a weekly-only quota event", async () => {
+  const ctx = fakeCtx();
+  const account = validateStrategy({planner: "claude-code", accounts: {main: {kind: "claude"}}}, "test").accounts.main;
+  const path = join(ctx.home, "stdout-weekly");
+  writeFileSync(path, [
+    JSON.stringify({type: "assistant", message: {content: [{type: "text", text: "intermediate"}]}}),
+    JSON.stringify({type: "rate_limit_event", rate_limit_info: {unifiedWindows: {
+      seven_day: {utilization: 0.07, resetsAt: ctx.now + 86400},
+    }}}),
+    JSON.stringify({type: "result", result: "Finished the task"}),
+  ].join("\n"));
+  expect(await captureClaudeStreamUsageFile(ctx, account, path)).toBe(true);
+  const reading = await readClaude(ctx, account);
+  expect(reading.windows.map(w => w.name)).toEqual(["weekly"]);
+  expect(reading.windows[0].usedPct).toBe(7);
 });
 
 async function put(path: string, data: unknown, mtime: number) {

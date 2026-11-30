@@ -121,10 +121,15 @@ state (see [accounts](accounts.md#sign-in-state)), not a usage reading; for a
 remote runner the test task checks the host's login. For a local Claude quota
 account with missing or stale usage, the test task collects Claude Code's own
 structured quota telemetry and **Usage readable** is checked again afterward.
-It passes only when current usage is available; missing telemetry fails with
-subscription and CLI-update guidance. No planner status line is needed for
-this check. Codex's missing first session-log reading is still skipped with its
-reason. A usage reader error still fails the check. The row shows `checking` while
+A weekly-only `rate_limit_event` is a complete reading; the five-hour window
+stays unknown instead of carrying an older value forward. It passes only when
+current usage is available; missing telemetry fails with subscription and
+CLI-update guidance. If Claude reports a structured authentication failure, the
+account is marked signed out and the check fails with the `claude auth login`
+command for that account's folder (the default account has no
+`CLAUDE_CONFIG_DIR`); the next check then stops at **Signed in**. No planner
+status line is needed for this check. Codex's missing first session-log reading
+is still skipped with its reason. A usage reader error still fails the check. The row shows `checking` while
 running and `lastCheck` after completion; a failed check shows `failing` and
 executor attention.
 

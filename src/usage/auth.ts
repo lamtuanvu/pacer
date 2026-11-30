@@ -8,9 +8,14 @@ import type { Ctx, UsageReading } from "../types";
 import { AUTH_LIFETIME_S } from "./freshness";
 
 const authFile = (ctx: Ctx) => join(ctx.pacerHome, "state", "auth-failed.json");
-const authError = /not logged in|please log in|401|unauthorized|authentication/i;
+// Claude Code's expired-login text says "Failed to authenticate" and never the
+// noun "authentication", so the old patterns missed it. Requiring both phrases
+// on one line keeps ordinary work text that mentions authentication or a
+// renewal from being read as a CLI login failure.
+const claudeLoginExpired = "login reached its time limit[^\\n]{0,160}cannot be renewed";
+const authError = new RegExp(`not logged in|please log in|401|unauthorized|authentication|${claudeLoginExpired}`, "i");
 /** Attempt output is mostly the agent's own work, which may mention auth; match only CLI login failures. */
-export const attemptAuthError = /not logged in|please (?:log|sign) in|login required|401 unauthorized|invalid api key|authentication (?:failed|required)/i;
+export const attemptAuthError = new RegExp(`not logged in|please (?:log|sign) in|login required|401 unauthorized|invalid api key|authentication (?:failed|required)|${claudeLoginExpired}`, "i");
 
 export function readAuthFailures(ctx: Ctx): Record<string, number> {
   return readJson<Record<string, number>>(authFile(ctx)) ?? {};
