@@ -328,8 +328,14 @@ async fn relaunch(ctx: &Ctx, self_command: &[String], store: &mut TaskStore, sel
         }
     }) {
         Ok(_) => {}
-        Err(pacer_store::StoreError::Conflict) => return Ok(()),
-        Err(error) => return Err(LoopError::store(error)),
+        Err(pacer_store::StoreError::Conflict) => {
+            let _ = lease.finish();
+            return Ok(());
+        }
+        Err(error) => {
+            let _ = lease.finish();
+            return Err(LoopError::store(error));
+        }
     };
     if let Err(error) = runner_spawn::launch(ctx, self_command, id, lease.id()).await {
         eprintln!("pacer: service task {id} runner relaunch failed: {error}");
