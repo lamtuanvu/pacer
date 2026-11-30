@@ -89,13 +89,13 @@ const eligibleCodex = (p: Parts) => {
   } });
 };
 
-type Case = { name: string; op: string; params: unknown; ctx: Ctx; parts: Parts; forwarded?: boolean };
+type Case = { name: string; op: string; params: unknown; ctx: Ctx; parts: Parts; forwarded?: boolean; golden?: string };
 const FILES = ["state/mode-hold.json", "state/repos.json"];
 
 async function scenarios(): Promise<Case[]> {
   const cases: Case[] = [];
-  const add = async (name: string, ctx: Ctx, op: string, params: unknown, p?: Parts, forwarded = false) =>
-    cases.push({ name, op, params, ctx, parts: p ?? await parts(ctx), forwarded });
+  const add = async (name: string, ctx: Ctx, op: string, params: unknown, p?: Parts, forwarded = false, golden?: string) =>
+    cases.push({ name, op, params, ctx, parts: p ?? await parts(ctx), forwarded, golden });
 
   const local = seed({ strategy: LOCAL });
   await add("hold until the planner account resets", local, "mode.hold", { mode: "strict" }, await parts(local, p => {
@@ -114,7 +114,24 @@ async function scenarios(): Promise<Case[]> {
   for (const params of [{ mode: "strict", until: NOW + 30 }, { mode: "normal", until: 1_700_000_100 }, { mode: "relaxed", until: 1e16 }, { mode: "relaxed", until: 2 ** 53 + 2 }, { mode: "relaxed", until: 18446744073709549568 }, { mode: "x", until: "y" }, { mode: "normal", until: null }, [], null]) {
     await add(`hold params ${JSON.stringify(params)}`, local, "mode.hold", params);
   }
-  for (const until of [2 ** 64, 1e20, 1e21]) await add(`hold until ${until} forwards`, local, "mode.hold", { mode: "relaxed", until }, undefined, true);
+  // Values JS spells in full or as `1e+21` are native now: the file keeps JSON.stringify's bytes.
+  for (const until of [2 ** 64, 1e20, 1e21]) await add(`hold until ${until} stays native`, local, "mode.hold", { mode: "relaxed", until });
+
+  // Every former forward class is answered natively. TS-identical classes compare with TS;
+  // runtime-text classes (S0/Q1) compare code/hint and Rust's frozen golden message.
+  for (const [name, text, golden] of [
+    ["YAML syntax error", "planner: [\n", "YAML syntax error:"],
+    ["empty document", "", "empty strategy document"],
+    ["tabs", "\tplanner: claude-code\n", "accounts must be a non-empty mapping"],
+    ["merge key", "<<: {a: 1}\n", "accounts must be a non-empty mapping"],
+    ["anchor", "a: &k {b: 1}\nc: *k\n", "accounts must be a non-empty mapping"],
+    ["__proto__", "a:\n  __proto__: {}\n", "accounts must be a non-empty mapping"],
+  ] as const) await add(`hold with ${name}`, seed({ strategy: text }), "mode.hold", { mode: "normal" }, { accounts: [], providers: [] }, false, golden);
+  const dirHome = seed({ strategy: LOCAL });
+  rmSync(join(dirHome.pacerHome, "strategy.yaml"));
+  mkdirSync(join(dirHome.pacerHome, "strategy.yaml"));
+  await add("hold with a directory at the strategy path", dirHome, "mode.hold", { mode: "normal" }, { accounts: [], providers: [] }, false, "Is a directory");
+  await add("hold with active ..", seed({ strategy: LOCAL, setup: ctx => writeFileSync(join(ctx.pacerHome, "active"), "..\n") }), "mode.hold", { mode: "normal" }, { accounts: [], providers: [] }, false, "no strategy found at");
 
   const strict = seed({ strategy: LOCAL, policy: STRICT, registered: true });
   await add("route by repository alias", strict, "routing.route", { repo: KEY, kind: "tests" });
@@ -227,13 +244,20 @@ test("Rust answers held modes, repository and least-loaded routes and policy ret
       if (c.op === "routing.route" && c.name.includes("active name")) expect(`${c.name}: ${JSON.stringify(expected[i])}`).toContain("devbox paused");
       return;
     }
+    if (c.golden) {
+      const got = actual[i]!.error, want = expected[i]!.error;
+      expect(`${c.name}: code ${got?.code}`).toBe(`${c.name}: code ${want?.code}`);
+      expect(`${c.name}: hint ${JSON.stringify(got?.hint)}`).toBe(`${c.name}: hint ${JSON.stringify(want?.hint)}`);
+      expect(`${c.name}: message ${got?.message}`).toContain(c.golden);
+      return;
+    }
     expect(`${c.name}: ${JSON.stringify(actual[i])}`).toBe(`${c.name}: ${JSON.stringify(expected[i])}`);
     for (const file of FILES) expect(`${c.name}: ${file} ${read(join(rs, file))}`).toBe(`${c.name}: ${file} ${read(join(ts, file))}`);
   });
   // The matrix must reach every behavior it claims to.
   const text = JSON.stringify(expected);
   for (const fragment of [
-    `"until":${NOW + 7200}`, `"until":${NOW + 7 * 86400}`, '"until":1700007200}', '"until":1700000100}', '"until":10000000000000000}', '"until":18446744073709550000}', "mode hold until must be a future unix timestamp",
+    `"until":${NOW + 7200}`, `"until":${NOW + 7 * 86400}`, '"until":1700007200}', '"until":1700000100}', '"until":10000000000000000}', '"until":18446744073709550000}', '"until":18446744073709552000}', '"until":100000000000000000000}', '"until":1e+21}', "mode hold until must be a future unix timestamp",
     `"policy":{"source":"project","repoKey":"${KEY}","rev":3`, "Cannot establish repository identity for project routing",
     " · load 3/4", " · load 0/2", " · load 1/2", '"state":"down"', "Host offline", "Invalid option: expected one of",
   ]) expect(text).toContain(fragment);
@@ -351,10 +375,12 @@ for (const transport of ["stdio", "http"] as const) {
     const replies = await compare(transport, { strategy: LOCAL }, () => [
       { op: "mode.hold", params: { mode: "relaxed", until: 1e16 }, native: true },
       { op: "mode.hold", params: { mode: "relaxed", until: 18446744073709549568 }, native: true },
-      { op: "mode.hold", params: { mode: "relaxed", until: 1e20 }, native: false },
+      { op: "mode.hold", params: { mode: "relaxed", until: 1e20 }, native: true },
+      { op: "mode.hold", params: { mode: "relaxed", until: 1e21 }, native: true },
     ]);
     expect(replies[0]).toContain('"until":10000000000000000}');
     expect(replies[1]).toContain('"until":18446744073709550000}');
     expect(replies[2]).toContain('"until":100000000000000000000}');
+    expect(replies[3]).toContain('"until":1e+21}');
   }, 180_000);
 }
