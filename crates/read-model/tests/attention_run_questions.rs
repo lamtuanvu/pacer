@@ -511,7 +511,7 @@ fn a_publish_hold_question_also_offers_stop_run() {
     assert_eq!(held.len(), 2);
     assert_eq!(
         serde_json::to_string(&held[1]).expect("json"),
-        r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_heldxxxxx","expect_rev":1},"style":"danger","confirm":"Stop this run?"}"#
+        r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_heldxxxxx","expect_rev":1},"style":"danger","confirm":"Stop run \"Ship?\"?"}"#
     );
 }
 
@@ -550,6 +550,6 @@ fn a_publish_hold_on_a_chosen_child_stops_the_root() {
     assert_eq!(held.len(), 2);
     assert_eq!(
         serde_json::to_string(&held[1]).expect("json"),
-        r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_rootxxxxxx","expect_rev":3},"style":"danger","confirm":"Stop this run?"}"#
+        r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_rootxxxxxx","expect_rev":3},"style":"danger","confirm":"Stop run \"Route\"? This also ends its chosen workflow \"Ship?\"."}"#
     );
 }

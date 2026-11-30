@@ -14,6 +14,7 @@ import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 import { safeText } from "../dashboard/frame";
 import { shellCommand } from "../install/fsx";
 import type { Ctx } from "../types";
+import { unpublishedApproval } from "../workflow/publish-hold";
 import { failedBranchActions } from "../workflow/review";
 import type { FailedBranchRow } from "../view-model/failed-branch";
 
@@ -97,6 +98,11 @@ function nextActions(
     lines.push(parts.length > 1
       ? `failed step ${named}: ${parts.join("  or  ")}`
       : `failed step ${named}: ${parts[0]}`);
+  }
+  if (unpublishedApproval(ctx, run.id) && failed.length) {
+    lines.push(
+      `publishing was approved but did not happen: stop with ${shellCommand(["pacer", "run", "stop", run.id])}`,
+    );
   }
   return lines;
 }

@@ -460,9 +460,14 @@ fn run_question_actions(
     }
 }
 
+const PUBLISH_HOLD_PREFACE: &str = "Publishing did not happen, so this run cannot finish. Approve to publish again, or stop the run.";
+
 /// Mirror of TS `runQuestionTitle` — clip to 79 + … when over 80 code points (I-1).
 fn run_question_title(text_body: &str) -> String {
-    let collapsed = collapsed_question_text(text_body);
+    let mut collapsed = collapsed_question_text(text_body);
+    if let Some(rest) = collapsed.strip_prefix(PUBLISH_HOLD_PREFACE) {
+        collapsed = trim_shared_whitespace(rest).to_string();
+    }
     if collapsed.chars().count() <= QUESTION_TITLE_CLIP {
         collapsed
     } else {
@@ -804,12 +809,31 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
             && let Some(list) = actions.as_array_mut()
         {
             let (stop_id, stop_rev) = root_run_stop_target(&db, &run_cols, &run_id, run_rev);
+            let (stop_title, stop_workflow) = if stop_id == run_id {
+                (title.clone(), workflow.clone())
+            } else {
+                db.query_row(
+                    "SELECT title, workflow FROM workflow_runs WHERE id = ?1",
+                    rusqlite::params![stop_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .unwrap_or_else(|_| (title.clone(), workflow.clone()))
+            };
+            let stop_name = run_detail_subject(&stop_title, &stop_workflow);
+            let confirm = if stop_id != run_id {
+                let child_name = run_detail_subject(&title, &workflow);
+                format!(
+                    "Stop run \"{stop_name}\"? This also ends its chosen workflow \"{child_name}\"."
+                )
+            } else {
+                format!("Stop run \"{stop_name}\"?")
+            };
             list.push(json!({
                 "label": "Stop run",
                 "op": "run.stop",
                 "params": { "id": stop_id, "expect_rev": stop_rev },
                 "style": "danger",
-                "confirm": "Stop this run?",
+                "confirm": confirm,
             }));
         }
         obj.insert("actions".into(), actions);

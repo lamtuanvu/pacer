@@ -284,7 +284,7 @@ describe("workflow attention action consistency", () => {
     const failed = deriveWorkflowAttention(ctx).find(i => i.id === `orchestrator_failed:${run.id}`)!;
     const stop = failed.actions.find(a => a.op === "run.stop")!;
     expect(stop.label).toBe("Stop run");
-    expect(stop.confirm).toBe("Stop this run?");
+    expect(stop.confirm).toMatch(/^Stop run "/);
     expect(stop.style).toBe("danger");
   });
 

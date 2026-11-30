@@ -706,10 +706,12 @@ describe("confirming a one-click human-step answer", () => {
     expect(reduceKey(state, "enter", runsCtx([])).effect).toBeUndefined();
     expect(reduceKey(state, "y", runsCtx([])).effect).toMatchObject({ type: "action", action: { op: "step.skip" } });
   });
-  test("other confirmations keep Enter as yes", () => {
-    const stop = serviceAct(ctx, { label: "Stop run", op: "run.stop", params: { id: "run_aaaaaaaaaa", expect_rev: 1 }, confirm: "Stop this run?" });
+  test("stopping a run also takes y, not Enter", () => {
+    const stop = serviceAct(ctx, { label: "Stop run", op: "run.stop", params: { id: "run_aaaaaaaaaa", expect_rev: 1 }, confirm: 'Stop run "Billing"?' });
     const state = trigger(initialState("home"), stop).state;
-    expect(reduceKey(state, "enter", runsCtx([])).effect).toBeDefined();
+    expect(state.overlay).toMatchObject({ kind: "confirm", defaultNo: true });
+    expect(reduceKey(state, "enter", runsCtx([])).effect).toBeUndefined();
+    expect(reduceKey(state, "y", runsCtx([])).effect).toMatchObject({ type: "action", action: { op: "run.stop" } });
   });
 });
 

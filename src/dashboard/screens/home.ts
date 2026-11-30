@@ -36,7 +36,18 @@ export function homeScreen(ctx: ScreenCtx): ScreenView {
     const review: Act | undefined = a.kind === "review" && a.taskId ? { label: "Review changes", effect: { type: "navigate", screen: "review", id: a.taskId } } : undefined;
     // A run question opens its form: Enter must not pick an answer for the person.
     const answer = runQuestionAnswer(a, ctx.supports);
-    const item: Item = { id: `attention:${a.id}`, primary: answer ?? acts[0], actions: [...(answer ? acts : acts.slice(1)), ...defined([review, dismiss])], keys: { ...(dismiss ? { x: dismiss } : {}), ...(review ? { v: review } : {}) } };
+    // Stop run must not be the Enter primary on a hold (B3): open the run first.
+    const firstEffect = acts[0]?.effect;
+    const stopOnly = !answer && firstEffect?.type === "action" && firstEffect.action.op === "run.stop";
+    const openRun: Act | undefined = a.run && stopOnly
+      ? { label: "Open run", effect: { type: "run-view", id: a.run.id } }
+      : undefined;
+    const item: Item = {
+      id: `attention:${a.id}`,
+      primary: answer ?? openRun ?? acts[0],
+      actions: [...(answer || openRun ? acts : acts.slice(1)), ...defined([review, dismiss])],
+      keys: { ...(dismiss ? { x: dismiss } : {}), ...(review ? { v: review } : {}) },
+    };
     const w = wide ? flex(width, [{ fixed: 20 }, { weight: 3, min: 16 }, { fixed: 10 }, { weight: 2, min: 10 }, { fixed: 5 }]) : flex(width, [{ fixed: 20 }, { weight: 1, min: 12 }, { weight: 1, min: 8 }]);
     const cells = wide
       ? [{ content: statusSpans(theme, attentionStatus(a, s.tasks)), width: w[0]! }, { content: title, width: w[1]!, style: { bold: true } }, { content: a.repo?.label ?? "", width: w[2]!, style: { fg: "muted" as const } }, { content: a.detail, width: w[3]!, style: { fg: "secondary" as const } }, { content: time(ctx, a.raisedAt), width: w[4]!, align: "right" as const, style: { fg: "muted" as const } }]

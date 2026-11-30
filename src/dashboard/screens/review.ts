@@ -117,9 +117,18 @@ export function reviewScreen(ctx: ScreenCtx): ScreenView {
   for (const a of queue) {
     const task = s.tasks.find(t=>t.id===a.taskId);
     const form = runQuestionAnswer(a, ctx.supports);
+    const first = a.actions[0] ? serviceAct(ctx, a.actions[0], a.title, a) : undefined;
+    const firstEffect = first?.effect;
+    const stopOnly = !form && firstEffect?.type === "action" && firstEffect.action.op === "run.stop";
+    const openRun: Act | undefined = a.run && stopOnly
+      ? { label: "Open run", effect: { type: "run-view", id: a.run.id } }
+      : undefined;
+    const acts = defined(a.actions.map(action => serviceAct(ctx, action, a.title, a)));
     const item = a.kind === "review" && a.taskId ? reviewItem(ctx,a,task,ctx.data.details.get(a.taskId)?.value) : {
-      id:`attention:${a.id}`, primary:form ?? (a.actions[0]?serviceAct(ctx,a.actions[0],a.title,a):undefined),
-      actions:defined(a.actions.slice(form ? 0 : 1).map(action=>serviceAct(ctx,action,a.title,a))), keys:{},
+      id:`attention:${a.id}`,
+      primary: form ?? openRun ?? first,
+      actions: form || openRun ? acts : defined(a.actions.slice(1).map(action => serviceAct(ctx, action, a.title, a))),
+      keys: {},
     };
     items.push(item);
     const w=flex(listWidth-MARK,[{fixed:20},{weight:1,min:8}],1);

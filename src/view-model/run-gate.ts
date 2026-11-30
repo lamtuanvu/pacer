@@ -54,6 +54,7 @@ export function actionAnnouncement(action: { label?: string; op: string; params:
     return "Skipping the step.";
   }
   if (action.op === "run.retry_orchestrator") return "Retrying the planner.";
+  if (action.op === "run.stop") return "Stopped the run.";
   return null;
 }
 /** The tasks of a run's steps whose merge conflicted. */
@@ -71,7 +72,8 @@ export function runGateNote(runId: string, attention: readonly { run?: { id: str
 type RunItems = readonly { id: string; kind: string; run?: { id: string }; gate?: { kind: string }; question?: unknown }[] | undefined;
 /** An item of the run that only the person's action moves, besides its questions and reviews. */
 const needsPerson = (item: NonNullable<RunItems>[number]) =>
-  item.kind === "orchestrator_failed" || item.gate?.kind === "branch_conflict" || item.id.startsWith("budget_spent:");
+  item.kind === "orchestrator_failed" || item.kind === "publish_hold"
+  || item.gate?.kind === "branch_conflict" || item.id.startsWith("budget_spent:");
 /**
  * What a run waits on, for every surface: an open question for the person, then a review, then anything else only
  * the person can move (a failed step, a blocked planner, a conflict, a spent budget), then the service's own word.

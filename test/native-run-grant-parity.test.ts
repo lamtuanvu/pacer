@@ -50,9 +50,11 @@ const graph = JSON.stringify({
 function installStubs(bin: string) {
   for (const name of ["claude", "codex"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
   const script = join(bin, "gh");
+  // Publish confirms an open PR (and its head) before a later push; answer that query.
   writeFileSync(script, `#!/bin/sh
 case "$1 $2" in
   "pr list") echo "[]" ;;
+  "pr view") echo '{"url":"https://example.test/pr/1","state":"OPEN","isDraft":true}' ;;
   "pr create") cat >/dev/null; echo "https://example.test/pr/1" ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac

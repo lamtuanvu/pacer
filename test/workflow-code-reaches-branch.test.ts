@@ -1287,7 +1287,7 @@ test("a branch that cannot be adopted for a reason other than a conflict is show
   expect(item.detail).not.toContain("object store");
   expect(item.gate).toMatchObject({ kind: "adoption", technical: expect.stringContaining("object store is broken") });
   expect(item.actions.map(a => a.op)).toEqual(["ui.open", "run.stop"]);
-  expect(item.actions[1]!.confirm).toBe("Stop this run?");
+  expect(item.actions[1]!.confirm).toMatch(/^Stop run "/);
   expect(await adoptGeneratedBranches(w.ctx, getRun(w.ctx, run.id)!)).toBe(true);
   expect(deriveWorkflowAttention(w.ctx).some(i => i.id === `run_review:adopt:${childId}`)).toBe(false);
 });
@@ -1905,15 +1905,15 @@ const expectHeld = (w: ReturnType<typeof world>, runId: string, gate: string, at
   expect(w.step(runId, gate)).toMatchObject({ status: "waiting", attempt });
   const items = deriveWorkflowAttention(w.ctx).filter(i => i.id.startsWith("question:") && i.run!.id === runId);
   expect(items).toHaveLength(1);
-  expect(items[0]!.title).toMatch(/^Publishing did not happen/);
+  expect(items[0]!.title).toMatch(/Ship it\?|Publish/);
   expect(items[0]!.actions.map(a => a.label)).toEqual(["Approve", "Stop run"]);
   // Revising takes a note, so it is not a one-click action; detail names the options.
-  expect(items[0]!.detail).toContain("Full question:");
   expect(items[0]!.detail).toMatch(/Options:.*revise/i);
   expect(items[0]!.detail).not.toContain("Answer with: pacer answer");
   // Stop targets the root of the choose chain so a held child cannot strand its parent.
   const root = getRun(w.ctx, rootRunId(w.ctx, runId))!;
   expect(items[0]!.actions[1]).toMatchObject({ op: "run.stop", params: { id: root.id, expect_rev: root.rev } });
+  expect(items[0]!.actions[1]!.confirm).toMatch(/^Stop run "/);
 };
 
 for (const published of [false, true]) {

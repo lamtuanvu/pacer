@@ -120,7 +120,7 @@ export function MultiRun({ query }: { query: RouteQuery }) {
   const shownRuns = new Set(model.lines.map(line => line.id));
   // What waits on the person besides the questions listed here: reviews, conflicts, failed steps, blocked planners, spent budgets.
   const others = (state.snapshot?.attention ?? []).filter(item => item.run && shownRuns.has(item.run.id)
-    && (item.gate || item.kind === "orchestrator_failed" || item.id.startsWith("budget_spent:")));
+    && (item.gate || item.kind === "orchestrator_failed" || item.kind === "publish_hold" || item.id.startsWith("budget_spent:")));
   const gated = others.length, reviewsOnly = others.every(item => item.gate && item.gate.kind !== "adoption");
   const answering = answerId ? model.queue.find(q => q.id === answerId) ?? null : null;
   const canAnswer = ops.has("question.answer");

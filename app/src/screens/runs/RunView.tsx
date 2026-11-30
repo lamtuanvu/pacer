@@ -225,7 +225,11 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
           {openQuestions.length ? (
             <section className="rv-section" aria-label="Needs your answer">
               <h2 className="rv-title">Needs your answer</h2>
-              {openQuestions.map(q => <RunQuestionCard key={q.id} question={q} canAnswer={canAnswer} api={api} onAnswered={answered} onConflict={reloadQuestion} />)}
+              {openQuestions.map(q => {
+                const attn = runAttention.find((item: { id: string }) => item.id === `question:${q.id}`);
+                return <RunQuestionCard key={q.id} question={q} canAnswer={canAnswer} api={api} onAnswered={answered} onConflict={reloadQuestion}
+                  attentionItem={attn} />;
+              })}
             </section>
           ) : null}
           {railNode}
