@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude Code executor checks accept a `rate_limit_event` with only the weekly window. The five-hour window stays unknown instead of inheriting an older value under a new timestamp, so weekly-only telemetry no longer fails **Usage readable**. A five-hour-only stream is still not a complete reading.
+- An expired Claude login is no longer shown as **Signed in**. The structured `authentication_failed` event from a test task or a delegated run marks the account signed out with the `claude auth login` command for its folder, and the check fails with that fix. Signing in again still clears the state.
 ### Changed
 
 - Native subagent control is inspected, probed and renewed for the headless launch, the only one that can be certified, whatever launch mode the runner is configured with. A runner on the interactive default (or set to `session: interactive`) no longer reads as unsupported in Dispatcher or `pacer dispatch enforcement`.

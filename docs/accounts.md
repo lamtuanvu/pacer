@@ -418,7 +418,10 @@ The login check never reads credentials. It looks for an `oauthAccount` entry in
 Claude's `.claude.json`, the presence of Codex's `auth.json`, or Cursor's
 `authInfo`, in the account's folder, or for the agent's API key variable in
 pacer's environment. A recorded authentication failure stops counting once the
-agent rewrites that file, for example after you log in again.
+agent rewrites that file, for example after you log in again. Claude Code's
+structured `authentication_failed` event in a test task or a delegated run
+records that failure directly; the fix is `CLAUDE_CONFIG_DIR=<folder> claude auth
+login` for a named account, or `claude auth login` for the default account.
 
 A signed-out executor is excluded from routing with the reason
 `signed out — <fix>`, shown as Unavailable with that reason in the Executors

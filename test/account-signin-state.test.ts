@@ -132,7 +132,7 @@ test("routing excludes an executor whose authentication failed after its last lo
   // The failure is newer than the login file: excluded with the authentication reason.
   utimesSync(join(work, ".claude.json"), ctx.now - 600, ctx.now - 600);
   let st = await computeStatus(ctx, loadStrategy(ctx));
-  expect(st.executors.excluded.find(e => e.id === "claude-code#work")?.reason).toBe("signed out — authentication failed; run claude and log in");
+  expect(st.executors.excluded.find(e => e.id === "claude-code#work")?.reason).toBe(`signed out — authentication failed; run CLAUDE_CONFIG_DIR=${work} claude auth login`);
   expect(st.executors.ranked.some(e => e.id === "claude-code#work")).toBe(false);
   // Logging in again rewrites the login file after the failure: ranked again.
   utimesSync(join(work, ".claude.json"), ctx.now + 60, ctx.now + 60);

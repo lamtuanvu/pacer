@@ -24,9 +24,13 @@ export function captureClaudeStreamUsage(ctx: Ctx, account: AccountCfg, stdout: 
       windows[name] = {used_percentage: Math.round(used * 10000) / 100, resets_at: parseTs(window.resetsAt)};
     }
   }
-  // Do not replace a complete account snapshot with incomplete telemetry or
-  // make an older, missing window look fresh by borrowing this timestamp.
-  if (!windows.seven_day || !windows.five_hour) return false;
+  // Current Claude Code streams can report only the weekly window. Accept them:
+  // only the windows observed in this stream are written with this captured_at,
+  // so a missing five_hour stays unknown instead of borrowing an older value.
+  // A five-hour-only stream is not a complete reading: the paced weekly window
+  // is what routing and pace bind to, and accepting a short window alone would
+  // silently hide a previously known weekly value behind a fresh timestamp.
+  if (!windows.seven_day) return false;
   const path = claudeCacheFile(ctx, account), dir = dirname(path);
   mkdirSync(dir, {recursive: true, mode: 0o700});
   chmodSync(dir, 0o700);
@@ -69,6 +73,20 @@ export function claudeResultFromStream(stdout: string): string | null {
     if (isObj(event) && event.type === "result" && typeof event.result === "string") return event.result;
   }
   return null;
+}
+
+/**
+ * Claude's structured stream-json error for an expired or unusable login. This
+ * is a field on the CLI's own event, not a guess from agent-written prose.
+ */
+export function claudeStreamAuthFailure(stdout: string): boolean {
+  for (const line of stdout.split("\n")) {
+    let event: unknown;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (!isObj(event) || (event.type !== "assistant" && event.type !== "result")) continue;
+    if (event.error === "authentication_failed") return true;
+  }
+  return false;
 }
 
 export function claudeCacheFile(ctx: Ctx, account?: AccountCfg): string {

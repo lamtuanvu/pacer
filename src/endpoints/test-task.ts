@@ -5,7 +5,10 @@ import { loadStrategy } from "../config/strategy";
 import { launchFor, runnerEnv } from "../exec/launch";
 import { execProcess, executorEnv, type ExecSpec, type ExecResult } from "../exec/process";
 import type { Ctx } from "../types";
-import { captureClaudeStreamUsage } from "../usage/claude";
+import { captureClaudeStreamUsage, claudeStreamAuthFailure } from "../usage/claude";
+import { markAuthFailed } from "../usage/auth";
+import { claudeAuthLogin } from "../usage/signin";
+import { accountEvidenceScope } from "../evidence/scope";
 import { testManagedEndpoint } from "../plugins/endpoint-test";
 import { configProviders, signedInProviders } from "./detect";
 import { redactEndpointError, writeEndpointState, type EndpointState } from "./state";
@@ -40,7 +43,21 @@ async function runInTestRepo(ctx: Ctx, runnerId: string, deps: TestTaskDeps, dir
       if (!launch.argv.includes("--verbose")) launch.argv.push("--verbose");
     }
     const result = await (deps.spawn ?? execProcess)({...launch, env, timeoutMs});
-    if (runner.agent === "claude-code") captureClaudeStreamUsage(ctx, strategy.accounts[runner.account], result.stdout);
+    if (runner.agent === "claude-code") {
+      const account = strategy.accounts[runner.account];
+      captureClaudeStreamUsage(ctx, account, result.stdout);
+      // The CLI's structured error is definitive: unlike attempt output, it is
+      // not the agent's own work text. Mark the account with its own evidence
+      // scope so sign-in and routing stop treating the expired login as valid.
+      if (claudeStreamAuthFailure(result.stdout)) {
+        // Stamp the failure after the CLI exits, like delegated attempts do. The
+        // CLI can rewrite .claude.json during the run, and sign-in reads a login
+        // file newer than the failure as a new login.
+        const endedAt = Math.max(ctx.now, ctx.clock?.() ?? Date.now() / 1000);
+        markAuthFailed({...ctx, now: endedAt}, runner.account, "authentication failed", {scope: accountEvidenceScope(account, strategy.hosts)});
+        throw Error(`Claude login expired. Run ${claudeAuthLogin(ctx, account)} to sign in again.`);
+      }
+    }
     if (result.timedOut) throw Error("test task timed out");
     if (result.code !== 0) throw Error(result.stderr.trim() || result.stdout.trim() || `test task exited ${result.code}`);
     const file = join(repo, "hello.txt");

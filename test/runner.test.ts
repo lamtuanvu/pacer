@@ -623,6 +623,21 @@ test("attempt authentication failures in output or logs mark the bound account",
   }
 });
 
+test("a delegated Claude run with Claude's expired-login output marks the account", async () => {
+  const ctx = fakeCtx();
+  const s = validateStrategy({accounts: {plan: {kind: "claude"}, work: {kind: "claude", home: "~/.claude-work"}},
+    planner: "claude-code", routing: [{default: ["claude-code#work"]}]}, "test");
+  const st = {...status(), providers: [{id: "claude-code#work", usage: "quota", windows: [], binding: null,
+    verdict: "ON_PACE", installed: true, stale: false}]} as Status;
+  const expired = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs";
+  const outcome = outcomeFor("claude-code#work", 1, false, expired);
+  outcome.attempt.log = join(ctx.home, "attempt.log");
+  writeFileSync(outcome.attempt.log, "");
+  await runTask(ctx, newTask(ctx, {requestedExecutor: "claude-code#work"}).id,
+    {...deps({"claude-code#work": outcome}, st), loadStrategy: () => s});
+  expect(readAuthFailures(ctx)).toEqual({work: outcome.attempt.endedAt});
+});
+
 test("a successful attempt whose work mentions auth errors does not sign the account out", async () => {
   const ctx = fakeCtx();
   const s = validateStrategy({accounts: {plan: {kind: "claude"}, team: {kind: "codex", home: "~/.codex-team"}}, planner: "claude-code", routing: [{default: ["codex#team"]}]}, "test");
