@@ -394,3 +394,42 @@ browserTest("six session icons stay capped with +N and never overlap footer cont
     await Bun.write(`${process.env.PACER_ORG_EVIDENCE}/session-strip.json`, JSON.stringify(evidence, null, 2));
   }
 });
+
+browserTest("a retried card with extra sessions keeps +N clear of the agent name at narrow panel widths", async () => {
+  for (const scenario of [{ width: 1440, panel: 272 }, { width: 1440, panel: 200 }, { width: 375, panel: 0 }]) {
+    const { browser, page } = await openOrganizePage(scenario.width, 900, "dark", { pointer: "fine" });
+    try {
+      if (scenario.panel) {
+        await page.evaluate(width => {
+          const panel = document.querySelector(".pc-side-panel--left") as HTMLElement;
+          panel.style.width = `${width}px`;
+          panel.style.flexBasis = `${width}px`;
+        }, scenario.panel);
+        await page.waitForTimeout(40);
+      }
+      const card = page.locator(".pc-workspace-card").filter({ hasText: "Organize fixture task 0" }).first();
+      await card.waitFor();
+      if (await card.locator(".pc-workspace-session-icons").count() === 0) await card.locator(".pc-workspace-session-toggle").click();
+      await card.locator(".pc-workspace-session-more").waitFor();
+      await card.locator(".pc-workspace-tries").waitFor();
+      const key = String(scenario.panel || scenario.width);
+      expect(await page.evaluate(cardControlOverlap).then(r => r?.overlaps), key).toEqual([]);
+      const metrics = await card.evaluate(node => {
+        const box = (selector: string) => node.querySelector(selector)!.getBoundingClientRect();
+        const strip = node.querySelector(".pc-workspace-session-icons") as HTMLElement;
+        const items = Array.from(node.querySelectorAll(".pc-workspace-card__footer > *")).map(el => el.getBoundingClientRect());
+        const hit = items.some((a, i) => items.slice(i + 1).some(b => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5));
+        const footer = box(".pc-workspace-card__footer");
+        return {
+          hit,
+          stripClipped: box(".pc-workspace-session-more").right > strip.getBoundingClientRect().right + 0.5,
+          inside: items.every(r => r.left >= footer.left - 0.5 && r.right <= footer.right + 0.5),
+        };
+      });
+      expect(metrics, key).toEqual({ hit: false, stripClipped: false, inside: true });
+      if (process.env.PACER_ORG_EVIDENCE) await card.screenshot({ path: `${process.env.PACER_ORG_EVIDENCE}/retry-card-${key}.png` });
+    } finally {
+      await browser.close();
+    }
+  }
+});

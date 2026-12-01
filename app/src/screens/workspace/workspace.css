@@ -64,9 +64,9 @@
 .pc-workspace-card__tokens{flex:none;font-variant-numeric:tabular-nums}
 .pc-workspace-card__age{margin-left:auto;flex:none}
 .pc-workspace-host{display:inline-flex;align-items:center;flex:none;height:var(--size-18);padding:0 var(--space-1\.5);border-radius:var(--radius-sm);background:var(--surface-lane);color:var(--ink-secondary);font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight)}.pc-workspace-repo{min-width:0;font-family:var(--font-mono);font-size:var(--type-label-size);color:var(--ink-secondary)}
-.pc-workspace-card__status{min-width:0}.pc-workspace-card__status--warn{color:var(--warn-fg)}.pc-workspace-card__status--bad{color:var(--bad-fg)}
-.pc-workspace-card__footer{display:flex;flex-wrap:nowrap;align-items:center;gap:var(--space-1);padding:0 var(--space-1\.5) var(--space-1) var(--size-24);min-height:var(--size-28);font-size:var(--type-caption-size);color:var(--ink-muted);min-width:0}
-.pc-workspace-card__agent{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:var(--size-32);flex:1 1 auto;line-height:var(--size-24)}
+.pc-workspace-card__status{flex:0 0 auto;max-width:70%;min-width:0}.pc-workspace-card__status--warn{color:var(--warn-fg)}.pc-workspace-card__status--bad{color:var(--bad-fg)}
+.pc-workspace-card__footer{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);padding:0 var(--space-1\.5) var(--space-1) var(--size-24);min-height:var(--size-28);font-size:var(--type-caption-size);color:var(--ink-muted);min-width:0}
+.pc-workspace-card__agent{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:var(--size-32);flex:1 1 0;line-height:var(--size-24)}
 .pc-workspace-tries.pc-btn{flex:none;height:auto;min-height:0;padding:var(--space-half) var(--space-1\.5);border-radius:var(--radius-full);border:1px solid var(--line);background:var(--surface-lane);font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight);color:var(--ink-secondary)}
 /* Raise the card so the ActionMenu surface sits above neighbors without clipping focus rings. */
 .pc-workspace-card:has(.pc-action-menu__items){position:relative;z-index:var(--layer-overlay)}
@@ -76,7 +76,7 @@
 .pc-workspace-try--warn{color:var(--warn-fg)}.pc-workspace-try--bad{color:var(--bad-fg)}.pc-workspace-try--info{color:var(--info-fg)}.pc-workspace-try--good{color:var(--good-fg)}
 .pc-workspace-card__sessions{display:flex;flex-direction:column;min-width:0}
 .pc-workspace-session-toggle.pc-btn{flex:0 0 auto;margin-left:auto;gap:var(--space-1);padding:0 var(--space-1);height:var(--size-22);min-height:0;border:0;border-radius:var(--radius-sm);font-size:var(--type-caption-size);font-weight:var(--type-body-weight);color:var(--ink-muted);white-space:nowrap}
-.pc-workspace-session-icons{display:flex;flex:0 1 auto;min-width:0;max-width:calc(var(--size-24) * 2 + var(--size-28) + var(--space-1));gap:var(--space-half);overflow:visible;scrollbar-width:none;align-items:center}.pc-workspace-session-icons>.pc-tooltip{position:relative;flex:none;width:var(--size-24);height:var(--size-24);overflow:visible}
+.pc-workspace-session-icons{display:flex;flex:none;gap:var(--space-half);overflow:visible;scrollbar-width:none;align-items:center}.pc-workspace-session-icons>.pc-tooltip{position:relative;flex:none;width:var(--size-24);height:var(--size-24);overflow:visible}
 .pc-workspace-session-more{flex:none;min-width:var(--size-24);height:var(--size-24);display:inline-grid;place-items:center;font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight);color:var(--ink-muted);font-variant-numeric:tabular-nums}
 /* Keep session marks at 24px; beat narrow .pc-btn:is(...):not(.tray .pc-btn) touch min-size (0,4,0). */
 .pc-workspace-card .pc-workspace-session-icon.pc-btn.pc-btn--sm.pc-icon-button{position:relative;display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:var(--size-24);height:var(--size-24);min-width:var(--size-24);min-height:0;border:0;border-radius:var(--radius-sm);padding:0;overflow:visible}
@@ -87,11 +87,13 @@
   .pc-workspace-card__more .pc-action-menu{width:var(--control-touch);height:var(--control-touch)}
   .pc-workspace-card .pc-workspace-card__more .pc-action-menu__trigger.pc-btn.pc-icon-button{width:var(--control-touch);height:var(--control-touch);min-width:var(--control-touch);min-height:var(--control-touch);padding:0}
   .pc-workspace-card__more .pc-action-menu__trigger svg{width:var(--size-16);height:var(--size-16)}
-  .pc-workspace-session-icons{gap:var(--space-1);max-width:calc(var(--control-touch) + var(--size-28) + var(--space-1))}
+  .pc-workspace-session-icons{gap:var(--space-1)}
   .pc-workspace-session-icons>.pc-tooltip{width:var(--control-touch);height:var(--control-touch);display:grid;place-items:center}
   .pc-workspace-card .pc-workspace-session-icon.pc-btn.pc-btn--sm.pc-icon-button{width:var(--control-touch);height:var(--control-touch);min-width:var(--control-touch);min-height:var(--control-touch)}
   .pc-workspace-session-icon>.pc-agent-mark,.pc-workspace-session-icon>span[aria-hidden=true]:not(.pc-workspace-dot){width:var(--size-16);height:var(--size-16);font-size:var(--size-16);line-height:var(--size-16)}
   .pc-workspace-session-more{min-width:var(--size-28);height:var(--control-touch)}
+  .pc-workspace-session-icon>.pc-workspace-dot{right:calc((var(--control-touch) - var(--size-24)) / 2);bottom:calc((var(--control-touch) - var(--size-24)) / 2)}
+  .pc-workspace-tries.pc-btn{padding-inline:var(--space-3)}
 }
 .pc-workspace-session-rows{display:flex;flex-direction:column;gap:var(--size-1);padding:0 var(--space-half) var(--space-half) var(--size-22)}
 .pc-workspace-session-row.pc-btn{height:auto;min-height:var(--size-28);width:100%;padding:var(--space-1) var(--space-2);border:0;border-radius:var(--radius-sm);gap:var(--space-2);font-size:var(--type-caption-size);line-height:var(--type-caption-line);font-weight:var(--type-body-weight);justify-content:flex-start;color:var(--ink-secondary)}

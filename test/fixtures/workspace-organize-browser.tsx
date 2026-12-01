@@ -27,6 +27,8 @@ const tasks = Array.from({ length: 24 }, (_, i) => ({
   reviewRequest: null,
   dismissed: false,
   activeAgentSessions: 0,
+  retryOf: i === 0 ? "org-4" : undefined,
+  retriedBy: i === 4 ? "org-0" : undefined,
   attempts: i === 0
     ? [{ executor: "codex", startedAt: now - 120, endedAt: now - 60, log: "" }]
     : [],

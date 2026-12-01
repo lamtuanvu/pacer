@@ -558,6 +558,7 @@ function WorkspaceCard({
     <span>{sessions.length} {sessions.length === 1 ? "session" : "sessions"}</span><Icon name="chevron-down" />
   </Button>;
   const strip = sessionIconStrip(sessions.length, compactStrip ? 1 : 2);
+  const moreSessions = `${strip.more} more ${strip.more === 1 ? "session" : "sessions"}`;
   const sessionIcons = !expanded && sessions.length > 0 ? (
     <span className="pc-workspace-session-icons">
       {sessions.slice(0, strip.show).map(s => (
@@ -569,7 +570,7 @@ function WorkspaceCard({
         </Tooltip>
       ))}
       {strip.more > 0 && (
-        <span className="pc-workspace-session-more" title={`${strip.more} more sessions`} aria-label={`${strip.more} more sessions`}>
+        <span className="pc-workspace-session-more" title={moreSessions} aria-label={moreSessions}>
           +{strip.more}
         </span>
       )}
