@@ -26,9 +26,9 @@
 .pc-workspace-list__body{flex:1;min-height:0;overflow-y:auto;padding:var(--space-1) var(--space-2) var(--space-2);overflow-x:hidden}
 .pc-workspace-list__empty{padding:var(--space-8) var(--space-4);text-align:center;color:var(--ink-muted)}
 /* Pinned as the last flex child so long lists never cover the last card. */
-.pc-workspace-list__bar{flex:none;display:flex;align-items:center;gap:var(--space-1\.5);margin:0 var(--space-2) var(--space-2);padding:var(--space-2);border-radius:var(--radius-lg);border:1px solid var(--line);background:var(--surface-card);z-index:var(--layer-sticky)}
+.pc-workspace-list__bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1\.5);margin:0 var(--space-2) var(--space-2);padding:var(--space-2);border-radius:var(--radius-lg);border:1px solid var(--line);background:var(--surface-card);z-index:var(--layer-sticky)}
 .pc-workspace-list__bar>b,.pc-workspace-list__bar>span{flex:1;min-width:0;padding-left:var(--space-1);font-size:var(--type-caption-size)}
-.pc-workspace-list__bar-reason{color:var(--ink-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pc-workspace-list__bar>.pc-workspace-list__bar-reason{flex:1 0 100%;order:1;color:var(--ink-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 /* Bound only when the visible left slot hosts the list — a cached [hidden] workspace must not steal Setup/Scope scroll. */
 .pc-side-panel--left:has(.pc-view-slot:not([hidden]) > .pc-workspace-list)>.pc-side-panel__content{flex:1;min-height:0;overflow:hidden}
 .pc-side-panel--left:has(.pc-view-slot:not([hidden]) > .pc-workspace-list) .pc-frame-slot{display:flex;flex-direction:column;flex:1;min-height:0;height:100%;overflow:hidden}
@@ -60,11 +60,11 @@
 .pc-workspace-card:hover{background:var(--surface-lane)}
 .pc-workspace-card__heading{display:flex;align-items:center;gap:var(--space-2);width:100%;min-width:0}.pc-workspace-card__title{font-size:var(--type-body-size);font-weight:var(--type-body-strong-weight);line-height:var(--type-body-line);color:var(--ink);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc-workspace-dot{display:inline-block;width:var(--size-6);height:var(--size-6);border-radius:var(--radius-full);background:var(--ink-muted);flex:none}.pc-workspace-card__heading>.pc-workspace-dot{width:var(--size-8);height:var(--size-8)}.pc-workspace-dot--info{background:var(--info-fg)}.pc-workspace-dot--warn{background:var(--warn-fg)}.pc-workspace-dot--bad{background:var(--bad-fg)}.pc-workspace-dot--good{background:var(--good-fg)}
-.pc-workspace-card__meta{box-sizing:border-box;width:100%;display:flex;gap:var(--space-1\.5);padding-left:var(--size-16);align-items:center;color:var(--ink-muted);font-size:var(--type-caption-size);line-height:var(--type-caption-line);min-width:0}.pc-workspace-card__meta>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-workspace-card__meta{box-sizing:border-box;width:100%;display:flex;flex-wrap:wrap;gap:var(--space-1\.5);padding-left:var(--size-16);align-items:center;color:var(--ink-muted);font-size:var(--type-caption-size);line-height:var(--type-caption-line);min-width:0}.pc-workspace-card__meta>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc-workspace-card__tokens{flex:none;font-variant-numeric:tabular-nums}
 .pc-workspace-card__age{margin-left:auto;flex:none}
 .pc-workspace-host{display:inline-flex;align-items:center;flex:none;height:var(--size-18);padding:0 var(--space-1\.5);border-radius:var(--radius-sm);background:var(--surface-lane);color:var(--ink-secondary);font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight)}.pc-workspace-repo{min-width:0;font-family:var(--font-mono);font-size:var(--type-label-size);color:var(--ink-secondary)}
-.pc-workspace-card__status{flex:0 0 auto;max-width:70%;min-width:0}.pc-workspace-card__status--warn{color:var(--warn-fg)}.pc-workspace-card__status--bad{color:var(--bad-fg)}
+.pc-workspace-card__status{min-width:0}.pc-workspace-card__status--warn{color:var(--warn-fg)}.pc-workspace-card__status--bad{color:var(--bad-fg)}
 .pc-workspace-card__footer{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);padding:0 var(--space-1\.5) var(--space-1) var(--size-24);min-height:var(--size-28);font-size:var(--type-caption-size);color:var(--ink-muted);min-width:0}
 .pc-workspace-card__agent{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:var(--size-32);flex:1 1 0;line-height:var(--size-24)}
 .pc-workspace-tries.pc-btn{flex:none;height:auto;min-height:0;padding:var(--space-half) var(--space-1\.5);border-radius:var(--radius-full);border:1px solid var(--line);background:var(--surface-lane);font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight);color:var(--ink-secondary)}
