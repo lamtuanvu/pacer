@@ -2,6 +2,7 @@
 pub mod attach;
 
 pub mod control;
+pub mod dirs;
 pub mod files;
 pub mod framing;
 mod json_number;
@@ -15,3 +16,4 @@ pub mod session_args;
 pub mod takeover;
 pub mod targets;
 pub mod version;
+pub mod viewer_admission;

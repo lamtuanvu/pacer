@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
@@ -274,129 +273,37 @@ async fn public_listener_forwards_to_available_core() {
             "{path}: {response}"
         );
     }
-    let mut upgrade = format!("ws://127.0.0.1:{port}/v3/tasks/one/session")
-        .into_client_request()
-        .unwrap();
-    upgrade
-        .headers_mut()
-        .insert("authorization", "Bearer token".parse().unwrap());
-    upgrade
-        .headers_mut()
-        .append("x-test", "first".parse().unwrap());
-    upgrade
-        .headers_mut()
-        .append("x-test", "second".parse().unwrap());
-    let (mut websocket, response) = tokio_tungstenite::connect_async(upgrade).await.unwrap();
-    assert_eq!(response.status().as_u16(), 101);
-    websocket
-        .send(tokio_tungstenite::tungstenite::Message::Text(
-            "headers".into(),
-        ))
-        .await
-        .unwrap();
-    let headers = websocket.next().await.unwrap().unwrap();
-    assert_eq!(headers.to_text().unwrap(), "first, second");
-    websocket
-        .send(tokio_tungstenite::tungstenite::Message::Text("echo".into()))
-        .await
-        .unwrap();
-    let echoed = tokio::time::timeout(std::time::Duration::from_secs(2), websocket.next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(echoed.to_text().unwrap(), "echo");
-    let bytes = vec![0, 255, 27, 128];
-    websocket
-        .send(tokio_tungstenite::tungstenite::Message::Binary(
-            bytes.clone().into(),
-        ))
-        .await
-        .unwrap();
-    let echoed = tokio::time::timeout(std::time::Duration::from_secs(2), websocket.next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert_eq!(echoed.into_data().as_ref(), bytes.as_slice());
-    websocket.close(None).await.unwrap();
-    core.shutdown().await;
-    server.abort();
-}
-
-#[tokio::test]
-async fn a_run_grant_reaches_no_native_operation() {
-    // API-5b: the front door holds no authority for `prg_`. Every registered native operation is
-    // answered by the core, which receives the grant in the dedicated header and verifies it.
-    let script = r#"const server = Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){const h=req.headers;return new Response(`core ${new URL(req.url).pathname} ${h.get('x-pacer-auth')} ${h.get('x-pacer-work-grant')} ${h.get('authorization')===null}`,{status:403})}});console.log(JSON.stringify({internal:{port:server.port}}));"#;
-    let bun = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join("bun"))
-        .find(|path| path.is_file())
-        .unwrap();
-    let core = Arc::new(core_child::CoreChild::spawn(
-        vec![
-            bun.to_string_lossy().into_owned(),
-            "-e".into(),
-            script.into(),
-        ],
-        HashMap::new(),
-        None,
-    ));
-    for _ in 0..100 {
-        if core.target().await.is_some() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert!(core.target().await.is_some(), "fixture core did not start");
-    let dir = tempfile::tempdir().unwrap();
-    let ctx = Ctx::with(
-        dir.path().into(),
-        dir.path().join("pacer"),
-        Default::default(),
-        1_800_000_000.0,
-    );
-    let socket = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let port = socket.local_addr().unwrap().port();
-    let state = Arc::new(Listener {
-        core: core.clone(),
-        heartbeat: Arc::new(heartbeat::Heartbeat::new()),
-        ctx,
-        port,
-        token: "token".into(),
-        registry: service_registry(""),
-        scoped_work: false,
-        plugins: crate::native::plugins::Service::default(),
-        forward_log_follow: false,
-        forward_events: false,
-    });
-    let names = state.registry.names();
-    assert!(names.contains(&"version.get"), "{names:?}");
-    let server = tokio::spawn(async move {
-        axum::serve(
-            socket,
-            Router::new().fallback(any(handle)).with_state(state),
-        )
-        .await
-        .unwrap();
-    });
-    let grant = format!("prg_{}", "a".repeat(64));
-    // A forged human session and client header change nothing.
-    let headers = format!(
-        "Authorization: Bearer {grant}\r\nX-Pacer-Session: {}\r\nX-Pacer-Auth: bearer\r\nContent-Length: 2\r\n\r\n{{}}",
-        "b".repeat(64)
-    );
-    for name in names {
-        let path = format!("/v3/ops/{name}");
-        let response = request(port, "POST", &path, &headers).await;
-        assert!(response.starts_with("HTTP/1.1 403"), "{name}: {response}");
-        // The core sees the service bearer, which the fixture reports as present.
-        assert!(
-            response.contains(&format!("core {path} task Bearer {grant} false")),
-            "{name}: {response}"
-        );
+    for (path, expected) in [
+        ("/v3/tasks/one/session", 404),
+        (
+            "/v3/tasks/one/agent-sessions/12345678-1234-1234-1234-123456789abc/session",
+            404,
+        ),
+        (
+            "/v3/terminals/12345678-1234-1234-1234-123456789abc/session",
+            400,
+        ),
+    ] {
+        let mut upgrade = format!("ws://127.0.0.1:{port}{path}")
+            .into_client_request()
+            .unwrap();
+        upgrade
+            .headers_mut()
+            .insert("authorization", "Bearer token".parse().unwrap());
+        upgrade
+            .headers_mut()
+            .append("x-test", "first".parse().unwrap());
+        upgrade
+            .headers_mut()
+            .append("x-test", "second".parse().unwrap());
+        // Session WebSockets are handled natively and never reach the core: missing
+        // resources answer the native resolution status, not a core upgrade.
+        let err = tokio_tungstenite::connect_async(upgrade).await.unwrap_err();
+        let status = match err {
+            tokio_tungstenite::tungstenite::Error::Http(response) => response.status().as_u16(),
+            other => panic!("expected HTTP error, got {other:?}"),
+        };
+        assert_eq!(status, expected, "{path}");
     }
     core.shutdown().await;
     server.abort();

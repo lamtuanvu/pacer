@@ -35,8 +35,11 @@ pub mod native_listener;
 #[cfg(target_os = "macos")]
 pub mod native_trust;
 pub mod proxy;
+mod session_ws;
+#[cfg(test)]
+#[path = "tests/session_ws.rs"]
+mod session_ws_tests;
 pub mod sessions;
-pub mod ws;
 
 use crate::native::{call_native, service_registry};
 use axum::{
@@ -854,16 +857,13 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
     if let Some(response) = app_assets::route(&req) {
         return response;
     }
+    let route_path = req.uri().path().to_owned();
+    if let Some(route) = session_ws::route(&route_path, req.headers()) {
+        return session_ws::upgrade(ctx, req, auth, route).await;
+    }
     let Some(target) = state.core.target().await else {
         return proxy::unavailable(path.starts_with("/app/"));
     };
-    if (path.starts_with("/v2/tasks/") || path.starts_with("/v3/tasks/"))
-        && path.ends_with("/session")
-        && header_value(req.headers(), "upgrade")
-            .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
-    {
-        return ws::bridge(req, target, auth).await;
-    }
     proxy::forward(req, target, auth).await
 }
 fn native_error(error: CoreError) -> Response {

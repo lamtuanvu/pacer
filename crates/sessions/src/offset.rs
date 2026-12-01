@@ -1,17 +1,27 @@
 //! `Number(raw)` plus safe-integer validation from the TS WebSocket route.
 use crate::targets::js_space;
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("invalid from offset")]
 pub struct InvalidOffset;
-pub fn parse_from(raw: Option<&str>) -> Result<Option<u64>, InvalidOffset> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("invalid session attempt")]
+pub struct InvalidAttempt;
+
+/// The maximum safe integer shared by `Number.isSafeInteger` and the recording bounds.
+const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
+
+/// ECMAScript `Number(raw)` for query parameters. Returns a finite, integral
+/// value (the coercion result) or rejects when `Number` would be `NaN`, `Infinity`
+/// or a non-integral float. Negative and zero values are allowed here; callers
+/// apply their own lower bounds.
+fn number(raw: &str) -> Result<f64, ()> {
     if raw.is_empty() {
-        return Err(InvalidOffset);
+        return Err(());
     }
     let s = raw.trim_matches(js_space);
-    let number = if s.is_empty() {
+    let n = if s.is_empty() {
         0.0
     } else if s.starts_with("0x")
         || s.starts_with("0X")
@@ -27,14 +37,14 @@ pub fn parse_from(raw: Option<&str>) -> Result<Option<u64>, InvalidOffset> {
         };
         let digits = &s[2..];
         if digits.is_empty() {
-            return Err(InvalidOffset);
+            return Err(());
         }
         let mut n = 0.0;
         for c in digits.chars() {
-            let digit = c.to_digit(radix).ok_or(InvalidOffset)?;
+            let digit = c.to_digit(radix).ok_or(())?;
             n = n * f64::from(radix) + f64::from(digit);
-            if n > 9_007_199_254_740_991.0 {
-                return Err(InvalidOffset);
+            if !n.is_finite() || n > MAX_SAFE {
+                return Err(());
             }
         }
         n
@@ -45,12 +55,42 @@ pub fn parse_from(raw: Option<&str>) -> Result<Option<u64>, InvalidOffset> {
             .bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E'))
         {
-            return Err(InvalidOffset);
+            return Err(());
         }
-        s.parse::<f64>().map_err(|_| InvalidOffset)?
+        let n = s.parse::<f64>().map_err(|_| ())?;
+        if !n.is_finite() {
+            return Err(());
+        }
+        n
     };
-    if !(0.0..=9_007_199_254_740_991.0).contains(&number) || number.fract() != 0.0 {
+    if n.fract() != 0.0 || n.abs() > MAX_SAFE {
+        return Err(());
+    }
+    Ok(n)
+}
+
+/// `?from=` semantics (`src/serve/session-ws.ts:119`): a missing query is `None`; a
+/// present value must coerce to a safe integer `>= 0`.
+pub fn parse_from(raw: Option<&str>) -> Result<Option<u64>, InvalidOffset> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let n = number(raw).map_err(|_| InvalidOffset)?;
+    if n < 0.0 {
         return Err(InvalidOffset);
     }
-    Ok(Some(number as u64))
+    Ok(Some(n as u64))
+}
+
+/// `?attempt=` semantics (`src/serve/session-ws.ts:94`): a missing query is `None`;
+/// a present value must coerce to a safe integer `>= 1`.
+pub fn parse_attempt(raw: Option<&str>) -> Result<Option<u64>, InvalidAttempt> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let n = number(raw).map_err(|_| InvalidAttempt)?;
+    if n < 1.0 {
+        return Err(InvalidAttempt);
+    }
+    Ok(Some(n as u64))
 }

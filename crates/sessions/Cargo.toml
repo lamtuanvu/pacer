@@ -11,6 +11,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tempfile = "3"
+pacer-foundation = { path = "../foundation" }
+pacer-store = { path = "../store" }
+rusqlite = { version = "0.41", features = ["bundled"] }
+tokio.workspace = true
 
 [lints]
 workspace = true
