@@ -85,7 +85,7 @@ Identical pacer skill copies may appear; update refresh keeps them identical.
   msg send|inbox|log|read|confirm|close|policy    message other agents
   tree <task>    turn state of a task tree
   workflow validate|add <file> | list    check, install and list workflow files
-  run start|list|show|graph|submit-graph|answer|stop|sync|publish|cleanup|auto|planner|budget|priority|pause|resume|seen|decide|choose    start and follow runs
+  run start|list|show|graph|submit-graph|answer|stop|retry-orchestrator|sync|publish|cleanup|auto|planner|budget|priority|pause|resume|seen|decide|choose    start and follow runs
   step result --json <object> | --file <path> | artifact <path> --label <text> | skip <id> <step> | retry <id> <step>    report or resolve a workflow step
   usage: pacer question escalate <id> --suggested <text> --reason <text> [--expect-rev N] | get <id> | list [--run <id>] [--status open|answered|withdrawn] | convert <task-id> [--json]
   watch <task-id> [--timeout <seconds>] [--json]   stream output until settled (default 600, max 3000)"####.to_owned()
