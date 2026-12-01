@@ -1,0 +1,893 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "dispatch-usage",
+      "argv": [
+        "dispatch"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+      }
+    },
+    {
+      "name": "dispatch-submit-usage",
+      "argv": [
+        "dispatch",
+        "submit",
+        "--goal",
+        "g"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+      }
+    },
+    {
+      "name": "dispatch-review-choose",
+      "argv": [
+        "dispatch",
+        "review",
+        "--id",
+        "x"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: Choose --accept or --reject\n"
+      }
+    },
+    {
+      "name": "dispatch-tree-text",
+      "argv": [
+        "dispatch",
+        "tree",
+        "--id",
+        "t-1"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.tree",
+          "params": {
+            "id": "t-1"
+          },
+          "result": {
+            "nodes": [
+              {
+                "taskId": "t-1",
+                "depth": 0,
+                "state": "running",
+                "title": "root",
+                "rev": 2
+              },
+              {
+                "taskId": "t-child",
+                "depth": 1,
+                "state": "done",
+                "title": "child",
+                "model": "local/q",
+                "rev": 5
+              }
+            ],
+            "totals": {
+              "tasks": 2,
+              "running": 1,
+              "queued": 0
+            }
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "t-1 running root\n  t-child done child [local/q]\nTotal 2, running 1, queued 0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-tree-json",
+      "argv": [
+        "dispatch",
+        "tree",
+        "--id",
+        "t-1",
+        "--json"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.tree",
+          "params": {
+            "id": "t-1"
+          },
+          "result": {
+            "nodes": [
+              {
+                "taskId": "t-1",
+                "depth": 0,
+                "state": "running",
+                "title": "root",
+                "rev": 2
+              },
+              {
+                "taskId": "t-child",
+                "depth": 1,
+                "state": "done",
+                "title": "child",
+                "model": "local/q",
+                "rev": 5
+              }
+            ],
+            "totals": {
+              "tasks": 2,
+              "running": 1,
+              "queued": 0
+            }
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"nodes\": [\n    {\n      \"taskId\": \"t-1\",\n      \"depth\": 0,\n      \"state\": \"running\",\n      \"title\": \"root\",\n      \"rev\": 2\n    },\n    {\n      \"taskId\": \"t-child\",\n      \"depth\": 1,\n      \"state\": \"done\",\n      \"title\": \"child\",\n      \"model\": \"local/q\",\n      \"rev\": 5\n    }\n  ],\n  \"totals\": {\n    \"tasks\": 2,\n    \"running\": 1,\n    \"queued\": 0\n  }\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-preview-text",
+      "argv": [
+        "dispatch",
+        "preview",
+        "--repo",
+        "/repo",
+        "--goal",
+        "g"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.preview",
+          "params": {
+            "repo": "/repo",
+            "goal": "g",
+            "requirements": {}
+          },
+          "result": {
+            "engine": {
+              "id": "core",
+              "version": "1.0.0"
+            },
+            "validation": "ok",
+            "recommendedAction": "no-op",
+            "proposal": {
+              "state": "ranked",
+              "step": "s1",
+              "choices": [
+                {
+                  "id": "a",
+                  "reason": "fast"
+                },
+                {
+                  "id": "b",
+                  "reason": "cheap"
+                }
+              ]
+            },
+            "excluded": [
+              {
+                "id": "c",
+                "reason": "busy"
+              }
+            ],
+            "uncertainty": [
+              "low confidence"
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Engine: core@1.0.0 (ok)\nStep: s1\n1. a: fast\n2. b: cheap\nExcluded c: busy\nlow confidence\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-preview-json",
+      "argv": [
+        "dispatch",
+        "preview",
+        "--repo",
+        "/repo",
+        "--goal",
+        "g",
+        "--json"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.preview",
+          "params": {
+            "repo": "/repo",
+            "goal": "g",
+            "requirements": {}
+          },
+          "result": {
+            "engine": {
+              "id": "core",
+              "version": "1.0.0"
+            },
+            "validation": "ok",
+            "recommendedAction": "no-op",
+            "proposal": {
+              "state": "ranked",
+              "step": "s1",
+              "choices": [
+                {
+                  "id": "a",
+                  "reason": "fast"
+                },
+                {
+                  "id": "b",
+                  "reason": "cheap"
+                }
+              ]
+            },
+            "excluded": [
+              {
+                "id": "c",
+                "reason": "busy"
+              }
+            ],
+            "uncertainty": [
+              "low confidence"
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"engine\": {\n    \"id\": \"core\",\n    \"version\": \"1.0.0\"\n  },\n  \"validation\": \"ok\",\n  \"recommendedAction\": \"no-op\",\n  \"proposal\": {\n    \"state\": \"ranked\",\n    \"step\": \"s1\",\n    \"choices\": [\n      {\n        \"id\": \"a\",\n        \"reason\": \"fast\"\n      },\n      {\n        \"id\": \"b\",\n        \"reason\": \"cheap\"\n      }\n    ]\n  },\n  \"excluded\": [\n    {\n      \"id\": \"c\",\n      \"reason\": \"busy\"\n    }\n  ],\n  \"uncertainty\": [\n    \"low confidence\"\n  ]\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-submit",
+      "argv": [
+        "dispatch",
+        "submit",
+        "--goal",
+        "g",
+        "--repo",
+        "/repo"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.submit",
+          "params": {
+            "goal": "g",
+            "repo": "/repo",
+            "options": {}
+          },
+          "result": {
+            "task_id": "t-1"
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"task_id\": \"t-1\"\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-child-grant",
+      "argv": [
+        "dispatch",
+        "child",
+        "--goal",
+        "g",
+        "--request-id",
+        "r"
+      ],
+      "env": {
+        "PACER_WORK_GRANT": "pwg_test"
+      },
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.child",
+          "params": {
+            "goal": "g",
+            "requestId": "r",
+            "options": {}
+          },
+          "result": {
+            "task_id": "t-child"
+          },
+          "auth": "Bearer pwg_test"
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"task_id\": \"t-child\"\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-list",
+      "argv": [
+        "dispatch",
+        "list"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.list",
+          "params": {},
+          "result": {
+            "nodes": [],
+            "totals": {
+              "tasks": 0,
+              "running": 0,
+              "queued": 0
+            }
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"nodes\": [],\n  \"totals\": {\n    \"tasks\": 0,\n    \"running\": 0,\n    \"queued\": 0\n  }\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-events",
+      "argv": [
+        "dispatch",
+        "events",
+        "--id",
+        "t-1"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.events",
+          "params": {
+            "id": "t-1",
+            "after": 0
+          },
+          "result": {
+            "events": []
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"events\": []\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-wait",
+      "argv": [
+        "dispatch",
+        "wait",
+        "--id",
+        "t-1"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.wait",
+          "params": {
+            "id": "t-1",
+            "timeout_s": 600
+          },
+          "result": {
+            "task": {
+              "id": "t-1"
+            }
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"task\": {\n    \"id\": \"t-1\"\n  }\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-review",
+      "argv": [
+        "dispatch",
+        "review",
+        "--id",
+        "t-1",
+        "--accept"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.tree",
+          "params": {
+            "id": "t-1"
+          },
+          "result": {
+            "nodes": [
+              {
+                "taskId": "t-1",
+                "depth": 0,
+                "state": "running",
+                "title": "root",
+                "rev": 2
+              },
+              {
+                "taskId": "t-child",
+                "depth": 1,
+                "state": "done",
+                "title": "child",
+                "model": "local/q",
+                "rev": 5
+              }
+            ],
+            "totals": {
+              "tasks": 2,
+              "running": 1,
+              "queued": 0
+            }
+          }
+        },
+        {
+          "op": "dispatch.review",
+          "params": {
+            "id": "t-1",
+            "accepted": true,
+            "expect_rev": 2
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-retry",
+      "argv": [
+        "dispatch",
+        "retry",
+        "--id",
+        "t-1",
+        "--request-id",
+        "r"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.tree",
+          "params": {
+            "id": "t-1"
+          },
+          "result": {
+            "nodes": [
+              {
+                "taskId": "t-1",
+                "depth": 0,
+                "state": "running",
+                "title": "root",
+                "rev": 2
+              },
+              {
+                "taskId": "t-child",
+                "depth": 1,
+                "state": "done",
+                "title": "child",
+                "model": "local/q",
+                "rev": 5
+              }
+            ],
+            "totals": {
+              "tasks": 2,
+              "running": 1,
+              "queued": 0
+            }
+          }
+        },
+        {
+          "op": "dispatch.retry",
+          "params": {
+            "id": "t-1",
+            "requestId": "r",
+            "expect_rev": 2
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-answer",
+      "argv": [
+        "dispatch",
+        "answer",
+        "--id",
+        "t-1",
+        "--request-id",
+        "r",
+        "--text",
+        "hello"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.tree",
+          "params": {
+            "id": "t-1"
+          },
+          "result": {
+            "nodes": [
+              {
+                "taskId": "t-1",
+                "depth": 0,
+                "state": "running",
+                "title": "root",
+                "rev": 2
+              },
+              {
+                "taskId": "t-child",
+                "depth": 1,
+                "state": "done",
+                "title": "child",
+                "model": "local/q",
+                "rev": 5
+              }
+            ],
+            "totals": {
+              "tasks": 2,
+              "running": 1,
+              "queued": 0
+            }
+          }
+        },
+        {
+          "op": "dispatch.answer",
+          "params": {
+            "id": "t-1",
+            "requestId": "r",
+            "text": "hello",
+            "expect_rev": 2
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-stop",
+      "argv": [
+        "dispatch",
+        "stop",
+        "--id",
+        "t-1"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.stop",
+          "params": {
+            "id": "t-1"
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-dependencies",
+      "argv": [
+        "dispatch",
+        "dependencies",
+        "--id",
+        "t-1",
+        "--expect-rev",
+        "2",
+        "--depends-on",
+        "a,b"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.dependencies",
+          "params": {
+            "id": "t-1",
+            "dependencies": [
+              "a",
+              "b"
+            ],
+            "expect_rev": 2
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-waive",
+      "argv": [
+        "dispatch",
+        "waive",
+        "--id",
+        "t-1",
+        "--expect-rev",
+        "2",
+        "--dependency",
+        "a",
+        "--reason",
+        "why"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.dependencies.waive",
+          "params": {
+            "id": "t-1",
+            "dependency": "a",
+            "reason": "why",
+            "expect_rev": 2
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-models",
+      "argv": [
+        "dispatch",
+        "models"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.models",
+          "params": {},
+          "result": {
+            "models": []
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"models\": []\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-refresh",
+      "argv": [
+        "dispatch",
+        "refresh",
+        "--executor",
+        "codex"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.refresh",
+          "params": {
+            "runner": "codex",
+            "force": false
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-analytics",
+      "argv": [
+        "dispatch",
+        "analytics",
+        "--repo",
+        "/repo"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.analytics",
+          "params": {
+            "repo": "/repo"
+          },
+          "result": {
+            "learningRevision": 5
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"learningRevision\": 5\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-enforcement",
+      "argv": [
+        "dispatch",
+        "enforcement",
+        "--repo",
+        "/repo"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.enforcement",
+          "params": {
+            "repo": "/repo"
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-probe",
+      "argv": [
+        "dispatch",
+        "probe",
+        "--repo",
+        "/repo",
+        "--executor",
+        "codex"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.enforcement.probe",
+          "params": {
+            "repo": "/repo",
+            "runner": "codex"
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-learning-reset",
+      "argv": [
+        "dispatch",
+        "learning-reset",
+        "--repo",
+        "/repo"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "dispatch.analytics",
+          "params": {
+            "repo": "/repo"
+          },
+          "result": {
+            "learningRevision": 5
+          }
+        },
+        {
+          "op": "dispatch.learning.reset",
+          "params": {
+            "repo": "/repo",
+            "excluded": false,
+            "expect_rev": 5
+          },
+          "result": {
+            "recorded": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"recorded\": true\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dispatch-bad-op",
+      "argv": [
+        "dispatch",
+        "nope"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer dispatch preview|submit|child|list|tree|events|wait|review|retry|answer|stop|dependencies|waive|models|refresh|analytics|enforcement|probe|learning-reset ... [--json]\n"
+      }
+    }
+  ]
+}

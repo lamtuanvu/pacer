@@ -1,0 +1,1129 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "machine-show",
+      "argv": [
+        "machine",
+        "show"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "machine.get",
+          "params": {},
+          "result": {
+            "id": "m1",
+            "name": "box",
+            "rev": 3,
+            "cloneSuspected": false
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "name  box\nid    m1\nrev   3\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "machine-show-json",
+      "argv": [
+        "machine",
+        "show",
+        "--json"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "machine.get",
+          "params": {},
+          "result": {
+            "id": "m1",
+            "name": "box",
+            "rev": 3,
+            "cloneSuspected": false
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"id\": \"m1\",\n  \"name\": \"box\",\n  \"rev\": 3,\n  \"cloneSuspected\": false\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "machine-rename",
+      "argv": [
+        "machine",
+        "rename",
+        "New",
+        "Name"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "machine.get",
+          "params": {},
+          "result": {
+            "id": "m1",
+            "name": "box",
+            "rev": 3,
+            "cloneSuspected": false
+          }
+        },
+        {
+          "op": "machine.set",
+          "params": {
+            "name": "New Name",
+            "expect_rev": 3
+          },
+          "result": {
+            "id": "m1",
+            "name": "New Name",
+            "rev": 4,
+            "cloneSuspected": false
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "name  New Name\nid    m1\nrev   4\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "machine-rotate-no",
+      "argv": [
+        "machine",
+        "rotate"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: rotating the machine key replaces this machine's id; paired machines that cannot be told must pair again. Re-run with --yes.\n"
+      }
+    },
+    {
+      "name": "machine-rotate",
+      "argv": [
+        "machine",
+        "rotate",
+        "--yes"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "machine.rotate",
+          "params": {},
+          "result": {
+            "oldId": "m1",
+            "newId": "m2"
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Machine key rotated.\nold id  m1\nnew id  m2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "machine-bogus",
+      "argv": [
+        "machine",
+        "bogus"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer machine show | rename <name> | rotate --yes [--json]\n"
+      }
+    },
+    {
+      "name": "machine-rename-executor",
+      "argv": [
+        "machine",
+        "rename",
+        "x"
+      ],
+      "env": {
+        "PACER_ROLE": "executor"
+      },
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: PACER_ROLE=executor: renaming or rotating this machine is for the operator, not executor sessions.\n"
+      }
+    },
+    {
+      "name": "discovery-ls",
+      "argv": [
+        "discovery"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "discovery.list",
+          "params": {},
+          "result": {
+            "available": true,
+            "enabled": true,
+            "network": {
+              "key": "k1",
+              "label": "home",
+              "advertise": null,
+              "muted": false,
+              "name": "pacer-k3x9"
+            },
+            "found": [
+              {
+                "discoveryId": "abcdaaaaaaaaaaaaaaaaaa",
+                "name": "studio",
+                "version": "1",
+                "lastSeen": 1,
+                "silenced": false
+              }
+            ],
+            "rev": 1,
+            "networksRev": 1
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Network home: not answered as pacer-k3x9.\nFound (names are unverified):\nabcdaaaa  studio  1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "discovery-ls-json",
+      "argv": [
+        "discovery",
+        "ls",
+        "--json"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "discovery.list",
+          "params": {},
+          "result": {
+            "available": true,
+            "enabled": true,
+            "network": {
+              "key": "k1",
+              "label": "home",
+              "advertise": null,
+              "muted": false,
+              "name": "pacer-k3x9"
+            },
+            "found": [
+              {
+                "discoveryId": "abcdaaaaaaaaaaaaaaaaaa",
+                "name": "studio",
+                "version": "1",
+                "lastSeen": 1,
+                "silenced": false
+              }
+            ],
+            "rev": 1,
+            "networksRev": 1
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"available\": true,\n  \"enabled\": true,\n  \"network\": {\n    \"key\": \"k1\",\n    \"label\": \"home\",\n    \"advertise\": null,\n    \"muted\": false,\n    \"name\": \"pacer-k3x9\"\n  },\n  \"found\": [\n    {\n      \"discoveryId\": \"abcdaaaaaaaaaaaaaaaaaa\",\n      \"name\": \"studio\",\n      \"version\": \"1\",\n      \"lastSeen\": 1,\n      \"silenced\": false\n    }\n  ],\n  \"rev\": 1,\n  \"networksRev\": 1\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "discovery-on",
+      "argv": [
+        "discovery",
+        "on"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "discovery.set",
+          "params": {
+            "enabled": true
+          },
+          "result": {
+            "enabled": true,
+            "rev": 1,
+            "networksRev": 1
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Discovery is on.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "discovery-network",
+      "argv": [
+        "discovery",
+        "network"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "discovery.network.get",
+          "params": {},
+          "result": {
+            "current": null,
+            "networks": [],
+            "rev": 1,
+            "networksRev": 1
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "No networks recorded.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "discovery-network-advertise-bad",
+      "argv": [
+        "discovery",
+        "network",
+        "--advertise",
+        "maybe"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer discovery ls [--json] | on|off [--json] | pair|later|ignore <id-prefix> | mute-network | network [--advertise on|off] [--json]\n"
+      }
+    },
+    {
+      "name": "discovery-pair-ambiguous",
+      "argv": [
+        "discovery",
+        "pair",
+        "abcd"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "discovery.list",
+          "params": {},
+          "result": {
+            "available": true,
+            "enabled": true,
+            "network": {
+              "key": "k1",
+              "label": "home",
+              "advertise": null,
+              "muted": false,
+              "name": "pacer-k3x9"
+            },
+            "found": [
+              {
+                "discoveryId": "abcdaaaaaaaaaaaaaaaaaa",
+                "name": "one",
+                "version": "1",
+                "lastSeen": 1,
+                "silenced": false
+              },
+              {
+                "discoveryId": "abcdbbbbbbbbbbbbbbbbbb",
+                "name": "two",
+                "version": "1",
+                "lastSeen": 1,
+                "silenced": false
+              }
+            ],
+            "rev": 1,
+            "networksRev": 1
+          }
+        }
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: abcd is ambiguous; it matches 2 machines.\n"
+      }
+    },
+    {
+      "name": "discovery-pair-none",
+      "argv": [
+        "discovery",
+        "pair",
+        "zzz"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "discovery.list",
+          "params": {},
+          "result": {
+            "available": true,
+            "enabled": true,
+            "network": {
+              "key": "k1",
+              "label": "home",
+              "advertise": null,
+              "muted": false,
+              "name": "pacer-k3x9"
+            },
+            "found": [
+              {
+                "discoveryId": "abcdaaaaaaaaaaaaaaaaaa",
+                "name": "one",
+                "version": "1",
+                "lastSeen": 1,
+                "silenced": false
+              }
+            ],
+            "rev": 1,
+            "networksRev": 1
+          }
+        }
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: no found machine matches zzz; it was not found.\n"
+      }
+    },
+    {
+      "name": "discovery-mute-none",
+      "argv": [
+        "discovery",
+        "mute-network"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "discovery.network.get",
+          "params": {},
+          "result": {
+            "current": null,
+            "networks": [],
+            "rev": 1,
+            "networksRev": 1
+          }
+        }
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: this machine's current network is unknown, so there is nothing to change.\n"
+      }
+    },
+    {
+      "name": "project-list",
+      "argv": [
+        "project",
+        "strategy",
+        "list"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "project.strategy.list",
+          "params": {},
+          "result": [
+            {
+              "repo": {
+                "key": "r",
+                "label": "Repo"
+              },
+              "rev": 1,
+              "executors": [
+                "cursor#cursor@local",
+                "codex#codex@local"
+              ],
+              "available": []
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Repo (r) · revision 1\n1. cursor#cursor@local\n2. codex#codex@local\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "project-show",
+      "argv": [
+        "project",
+        "strategy",
+        "show",
+        "--repo",
+        "r"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "project.strategy.get",
+          "params": {
+            "repo": "r"
+          },
+          "result": {
+            "repo": {
+              "key": "r",
+              "label": "Repo"
+            },
+            "rev": 1,
+            "executors": [
+              "cursor#cursor@local",
+              "codex#codex@local"
+            ],
+            "available": []
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Repo (r) · revision 1\n1. cursor#cursor@local\n2. codex#codex@local\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "project-set-empty",
+      "argv": [
+        "project",
+        "strategy",
+        "set",
+        "--repo",
+        "r",
+        "--executors",
+        ","
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: --executors needs at least one executor id. To use the global strategy for this repository, run: pacer project strategy remove --repo \"r\"\n"
+      }
+    },
+    {
+      "name": "project-set",
+      "argv": [
+        "project",
+        "strategy",
+        "set",
+        "--repo",
+        "r",
+        "--executors",
+        "a,b"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "project.strategy.get",
+          "params": {
+            "repo": "r"
+          },
+          "result": {
+            "repo": {
+              "key": "r",
+              "label": "Repo"
+            },
+            "rev": 1,
+            "executors": [
+              "cursor#cursor@local",
+              "codex#codex@local"
+            ],
+            "available": []
+          }
+        },
+        {
+          "op": "project.strategy.set",
+          "params": {
+            "repo": "r",
+            "expect_rev": 1,
+            "executors": [
+              "a",
+              "b"
+            ]
+          },
+          "result": {
+            "repo": {
+              "key": "r",
+              "label": "Repo"
+            },
+            "rev": 2,
+            "executors": [
+              "cursor#cursor@local",
+              "codex#codex@local"
+            ],
+            "available": []
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Repo (r) · revision 2\n1. cursor#cursor@local\n2. codex#codex@local\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "project-remove",
+      "argv": [
+        "project",
+        "strategy",
+        "remove",
+        "--repo",
+        "r"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "project.strategy.get",
+          "params": {
+            "repo": "r"
+          },
+          "result": {
+            "repo": {
+              "key": "r",
+              "label": "Repo"
+            },
+            "rev": 1,
+            "executors": [
+              "cursor#cursor@local",
+              "codex#codex@local"
+            ],
+            "available": []
+          }
+        },
+        {
+          "op": "project.strategy.remove",
+          "params": {
+            "repo": "r",
+            "expect_rev": 1
+          },
+          "result": {
+            "repo": {
+              "key": "r",
+              "label": "Repo"
+            },
+            "rev": 1,
+            "executors": null,
+            "available": []
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Repo (r) · revision 1\nUsing global strategy\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "project-nope",
+      "argv": [
+        "project",
+        "nope"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer project strategy list | show --repo <path-or-key> | set --repo <path-or-key> --executors <id,id> | remove --repo <path-or-key> [--json]\n"
+      }
+    },
+    {
+      "name": "desktop-status",
+      "argv": [
+        "desktop-update",
+        "status",
+        "--installation",
+        "i1"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "desktop.update.status",
+          "params": {
+            "installationId": "i1"
+          },
+          "result": {
+            "installationId": "i1",
+            "current": "1.0.0",
+            "target": "1.1.0",
+            "phase": "ready",
+            "revision": 7
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Desktop 1.0.0: ready → 1.1.0\nInstallation: i1 · revision 7\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "desktop-restart-missing",
+      "argv": [
+        "desktop-update",
+        "restart",
+        "--installation",
+        "i1"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer desktop-update: restart requires the displayed --version and --revision\n"
+      }
+    },
+    {
+      "name": "desktop-check",
+      "argv": [
+        "desktop-update",
+        "check",
+        "--installation",
+        "i1",
+        "--request-id",
+        "req1"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "desktop.update.status",
+          "params": {
+            "installationId": "i1"
+          },
+          "result": {
+            "installationId": "i1",
+            "current": "1.0.0",
+            "target": "1.1.0",
+            "phase": "ready",
+            "revision": 7
+          }
+        },
+        {
+          "op": "desktop.update.check",
+          "params": {
+            "installationId": "i1",
+            "expectRevision": 7,
+            "requestId": "req1"
+          },
+          "result": {
+            "installationId": "i1",
+            "current": "1.0.0",
+            "target": "1.1.0",
+            "phase": "ready",
+            "revision": 7
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Desktop 1.0.0: ready → 1.1.0\nInstallation: i1 · revision 7\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "desktop-status-none",
+      "argv": [
+        "desktop-update",
+        "status",
+        "--installation",
+        "i1"
+      ],
+      "env": {
+        "PACER_API": "inprocess"
+      },
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer desktop-update: a running service with a verified desktop connection is required\n"
+      }
+    },
+    {
+      "name": "attachment-list",
+      "argv": [
+        "attachment",
+        "list",
+        "--draft",
+        "d1"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v3/attachments",
+          "status": 200,
+          "body": "{\"attachments\":[]}"
+        }
+      ],
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"attachments\": []\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "attachment-upload",
+      "argv": [
+        "attachment",
+        "upload",
+        "--draft",
+        "d1",
+        "--file",
+        "token"
+      ],
+      "cwd": "home",
+      "home": "basic",
+      "service": "fake",
+      "routes": [
+        {
+          "method": "POST",
+          "path": "/v3/attachments",
+          "status": 201,
+          "body": "{\"id\":\"a1\"}"
+        }
+      ],
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"id\": \"a1\"\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "attachment-download",
+      "argv": [
+        "attachment",
+        "download",
+        "--draft",
+        "d1",
+        "--id",
+        "x",
+        "--out",
+        "out.bin"
+      ],
+      "cwd": "home",
+      "home": "basic",
+      "service": "fake",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v3/attachments/x",
+          "status": 200,
+          "body": "hello"
+        }
+      ],
+      "normalize": [
+        [
+          "\"[^\"]*/out\\.bin\"",
+          "\"OUT\""
+        ]
+      ],
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"path\": \"OUT\",\n  \"size\": 5\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "attachment-download-exists",
+      "argv": [
+        "attachment",
+        "download",
+        "--draft",
+        "d1",
+        "--id",
+        "x",
+        "--out",
+        "token"
+      ],
+      "cwd": "home",
+      "home": "basic",
+      "service": "fake",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v3/attachments/x",
+          "status": 200,
+          "body": "hello"
+        }
+      ],
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "Cannot create output file; it may already exist\n"
+      }
+    },
+    {
+      "name": "attachment-list-error-json",
+      "argv": [
+        "attachment",
+        "list",
+        "--draft",
+        "d1",
+        "--json"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v3/attachments",
+          "status": 400,
+          "body": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"Draft not found\"}}"
+        }
+      ],
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"Draft not found\"}}\n"
+      }
+    },
+    {
+      "name": "attachment-download-exists-json",
+      "argv": [
+        "attachment",
+        "download",
+        "--draft",
+        "d1",
+        "--id",
+        "x",
+        "--out",
+        "token",
+        "--json"
+      ],
+      "cwd": "home",
+      "home": "basic",
+      "service": "fake",
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v3/attachments/x",
+          "status": 200,
+          "body": "hello"
+        }
+      ],
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"Cannot create output file; it may already exist\"}}\n"
+      }
+    },
+    {
+      "name": "attachment-nope",
+      "argv": [
+        "attachment",
+        "nope"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "attachment list|upload|remove|download --draft <id> [--file <path>] [--id <id>] [--out <path>] [--json]\n"
+      }
+    },
+    {
+      "name": "session-start-usage",
+      "argv": [
+        "session",
+        "start"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer session: Put your request after --\n"
+      }
+    },
+    {
+      "name": "session-start",
+      "argv": [
+        "session",
+        "start",
+        "--repo",
+        "r",
+        "--",
+        "do",
+        "it"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "normalizeParams": [
+        [
+          "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+          "<uuid>"
+        ]
+      ],
+      "replies": [
+        {
+          "op": "session.prepare",
+          "params": {
+            "repo": "r"
+          },
+          "result": {
+            "executors": [
+              {
+                "id": "codex",
+                "available": true
+              }
+            ],
+            "base": "main"
+          }
+        },
+        {
+          "op": "session.draft.create",
+          "params": {},
+          "result": {
+            "id": "d1"
+          }
+        },
+        {
+          "op": "session.create",
+          "params": {
+            "request_id": "<uuid>",
+            "draftId": "d1",
+            "request": "do it",
+            "repo": "r",
+            "executor": "codex",
+            "workspace": {
+              "mode": "new",
+              "base": "main"
+            },
+            "attachments": []
+          },
+          "result": {
+            "task_id": "t-1"
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Session t-1 started.\nRun: pacer attach t-1 --control\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "session-end",
+      "argv": [
+        "session",
+        "end",
+        "t-1"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "task.get",
+          "params": {
+            "id": "t-1"
+          },
+          "result": {
+            "rev": 3
+          }
+        },
+        {
+          "op": "session.end",
+          "params": {
+            "id": "t-1",
+            "expect_rev": 3
+          },
+          "result": {
+            "ended": true
+          }
+        }
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": "Session t-1 ended.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "session-resume-usage",
+      "argv": [
+        "session",
+        "resume"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer session: A session ID is required\n"
+      }
+    },
+    {
+      "name": "session-start-exclusive",
+      "argv": [
+        "session",
+        "start",
+        "--base",
+        "a",
+        "--checkout",
+        "b",
+        "--",
+        "x"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer session: --base and --checkout are mutually exclusive\n"
+      }
+    }
+  ]
+}

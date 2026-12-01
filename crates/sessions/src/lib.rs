@@ -11,6 +11,7 @@ pub mod operations;
 pub mod params;
 pub mod plain;
 pub mod recording;
+pub mod reports;
 pub mod session_args;
 pub mod takeover;
 pub mod targets;

@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "argv": [
+    "t-1",
+    "--control",
+    "--timeout",
+    "2",
+    "--json"
+  ],
+  "stdin": "{\"type\":\"input\",\"text\":\"x\"}\n",
+  "auth": "Bearer test-token",
+  "expect": {
+    "code": 0,
+    "stdout": "{\"type\":\"control\",\"you\":false,\"task_id\":\"t-1\"}\n{\"type\":\"control\",\"you\":true,\"task_id\":\"t-1\"}\n{\"type\":\"output\",\"task_id\":\"t-1\",\"base64\":\"Z290IGl0\"}\n{\"type\":\"exit\",\"code\":0,\"task_id\":\"t-1\"}\n",
+    "stderr": ""
+  },
+  "errorCases": [
+    {
+      "name": "bad-id",
+      "argv": [
+        "bad id!"
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"session io requires a task ID\"}}\n"
+      }
+    },
+    {
+      "name": "force-without-control",
+      "argv": [
+        "t-1",
+        "--force"
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"Timeout must be 1–3000 seconds; --force requires --control\"}}\n"
+      }
+    },
+    {
+      "name": "timeout-out-of-range",
+      "argv": [
+        "t-1",
+        "--timeout",
+        "0"
+      ],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"Timeout must be 1–3000 seconds; --force requires --control\"}}\n"
+      }
+    }
+  ]
+}
