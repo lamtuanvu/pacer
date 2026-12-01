@@ -1,5 +1,5 @@
 id: pacer-dev/ask
-version: 1
+version: 2
 title: Ask
 inputs: { brief: string }
 steps:

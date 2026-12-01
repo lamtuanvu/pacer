@@ -5,7 +5,7 @@ import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { defaultBackends } from "./backends-extra";
 import { type AttemptOutcome, runAttempt } from "./direct";
-import { launchModeFor } from "./launch";
+import { launchModeFor, type LaunchModeChoice } from "./launch";
 import { validateExecution } from "../config/execution";
 
 export interface Backend {
@@ -50,14 +50,15 @@ const loggedDirect = (line: string): Backend => ({
 });
 
 /**
+ * `lane` is the launch mode the task itself requires, over the runner's configuration.
  * Orca hosts interactive runs; headless runs, connections and unsupported agent TUIs require direct execution.
  * Without Orca, interactive runs use the builtin PTY of the direct backend.
  */
-export async function selectBackend(ctx: Ctx, s: Strategy, extras: Backend[] = defaultBackends(), runnerId?: string): Promise<Backend> {
+export async function selectBackend(ctx: Ctx, s: Strategy, extras: Backend[] = defaultBackends(), runnerId?: string, lane?: LaunchModeChoice): Promise<Backend> {
   const runner = runnerId ? resolveRunner(s, runnerId) : undefined;
   // The same resolution as the attempt (runAttempt), including strict enforcement's headless rule.
-  const launch = runner ? launchModeFor({id: runner.id, via: runner.agent === "opencode" ? "opencode" : null, session: runner.session}, validateExecution(s.execution),
-    {managed: ctx.env.PACER_ENFORCEMENT_MODE === "strict"}) : undefined;
+  const launch = lane ?? (runner ? launchModeFor({id: runner.id, via: runner.agent === "opencode" ? "opencode" : null, session: runner.session}, validateExecution(s.execution),
+    {managed: ctx.env.PACER_ENFORCEMENT_MODE === "strict"}) : undefined);
   const account = runner ? s.accounts[runner.account] : undefined;
   const wantsOrca = ctx.env.PACER_BACKEND === "orca" || (!ctx.env.PACER_BACKEND && s.execution?.backend === "orca");
   if (wantsOrca && runner) {

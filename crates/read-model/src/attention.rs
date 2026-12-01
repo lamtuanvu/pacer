@@ -3,6 +3,12 @@ use pacer_foundation::Ctx;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
+
+/// A workflow planner task takes no messages: only answers to its own questions reach it.
+fn takes_messages(t: &Value) -> bool {
+    t["kind"] != "orchestrate"
+}
+
 fn action(label: &str, op: &str, params: Value) -> Value {
     json!({
     "label":label,"op":op,"params":params}
@@ -302,7 +308,7 @@ fn run_detail_subject(title: &str, workflow: &str) -> String {
     let collapsed = collapse_newlines(title);
     let raw = trim_shared_whitespace(&collapsed);
     let subject = if raw.is_empty() { workflow } else { raw };
-    clip_code_points(subject, RUN_DETAIL_CLIP, false)
+    clip_code_points(subject, RUN_DETAIL_CLIP, true)
 }
 
 fn option_fits_button(value: &str) -> bool {
@@ -349,6 +355,27 @@ fn option_choice_actions(
         })
         .collect();
     Value::Array(actions)
+}
+
+/// A human step decides what the run does next (publishing included): every one-click
+/// answer to it asks first. Mirrors the TS `runQuestionActions` confirm.
+fn confirm_human_answers(actions: &mut Value, text_body: &str) {
+    let asked = collapsed_question_text(text_body);
+    for action in actions.as_array_mut().into_iter().flatten() {
+        let Some(action) = action.as_object_mut() else {
+            continue;
+        };
+        let answer = action
+            .get("params")
+            .and_then(|p| p.get("answer"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        action.insert(
+            "confirm".into(),
+            json!(format!("Answer \"{answer}\" to: {asked}")),
+        );
+    }
 }
 
 /// Mirror of TS `runQuestionActions` — first action must succeed via direct op call.
@@ -433,9 +460,14 @@ fn run_question_actions(
     }
 }
 
+const PUBLISH_HOLD_PREFACE: &str = "Publishing did not happen, so this run cannot finish. Approve to publish again, or stop the run.";
+
 /// Mirror of TS `runQuestionTitle` — clip to 79 + … when over 80 code points (I-1).
 fn run_question_title(text_body: &str) -> String {
-    let collapsed = collapsed_question_text(text_body);
+    let mut collapsed = collapsed_question_text(text_body);
+    if let Some(rest) = collapsed.strip_prefix(PUBLISH_HOLD_PREFACE) {
+        collapsed = trim_shared_whitespace(rest).to_string();
+    }
     if collapsed.chars().count() <= QUESTION_TITLE_CLIP {
         collapsed
     } else {
@@ -450,21 +482,10 @@ fn run_question_detail(
     answer_type: &str,
     options: Option<&[Value]>,
     recommended: Option<&str>,
-    id: &str,
     run_subject: &str,
-    actions: &Value,
     question_text: &str,
 ) -> String {
-    let action_count = actions.as_array().map_or(0, Vec::len);
-    let first_label = actions
-        .as_array()
-        .and_then(|arr| arr.first())
-        .and_then(|a| a.get("label"))
-        .and_then(|v| v.as_str());
     let mut parts: Vec<String> = Vec::new();
-    if let Some(label) = first_label {
-        parts.push(format!("The first button answers \"{label}\"."));
-    }
     parts.push(format!("{run_subject}."));
     parts.push(format!("{}.", asker_cue(asker_kind)));
     let collapsed = collapsed_question_text(question_text);
@@ -502,15 +523,48 @@ fn run_question_detail(
             clip_code_points(&collapse_newlines(rec), OPTION_DETAIL_CLIP, true)
         ));
     }
-    // m1: CLI hint when no buttons, or when listed options exceed the buttons shown.
-    if action_count == 0
-        || opt_words
-            .as_ref()
-            .is_some_and(|opts| opts.len() > action_count)
-    {
-        parts.push(format!("Answer with: pacer answer {id} \"<your answer>\""));
-    }
     parts.join(" ")
+}
+
+/// Mirror of TS `isPublishHoldStep`: the publishing backstop opened this attempt.
+fn is_publish_hold_step(db: &Connection, run_id: &str, step_id: &str, attempt: i64) -> bool {
+    db.query_row(
+        "SELECT 1 FROM workflow_steps WHERE run_id = ?1 AND step_id = ?2 AND attempt = ?3
+           AND \"trigger\" LIKE 'publish-hold:%'",
+        rusqlite::params![run_id, step_id, attempt],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+/// Walk `parent_run_id` to the root and return its id/rev for Stop run (TS `rootRunId`).
+fn root_run_stop_target(
+    db: &Connection,
+    run_cols: &HashSet<String>,
+    run_id: &str,
+    run_rev: i64,
+) -> (String, i64) {
+    if !run_cols.contains("parent_run_id") {
+        return (run_id.to_string(), run_rev);
+    }
+    let mut id = run_id.to_string();
+    let mut rev = run_rev;
+    for _ in 0..64 {
+        let row: Result<(Option<String>, i64), rusqlite::Error> = db.query_row(
+            "SELECT parent_run_id, rev FROM workflow_runs WHERE id = ?1",
+            rusqlite::params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        );
+        let Ok((parent, this_rev)) = row else {
+            break;
+        };
+        rev = this_rev;
+        match parent.filter(|s| !s.is_empty()) {
+            Some(parent_id) => id = parent_id,
+            None => break,
+        }
+    }
+    (id, rev)
 }
 
 pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
@@ -550,7 +604,7 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
         "SELECT q.id, q.run_id, q.step_id, q.attempt, q.branch, q.asker_task_id, q.asker_kind,
                 q.text, q.answer_type, q.options, q.recommended, q.blocks, q.artifact,
                 q.suggested, q.rev, q.created_at, r.title, r.workflow, r.status,
-                {priority_expr}, {letter_expr}, {origin_expr}
+                {priority_expr}, {letter_expr}, {origin_expr}, r.rev
          FROM workflow_questions q
          JOIN workflow_runs r ON r.id = q.run_id
          WHERE q.status = 'open' AND q.answerer = 'person'
@@ -585,6 +639,7 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
             row.get::<_, Option<String>>(19)?,
             row.get::<_, Option<String>>(20)?,
             row.get::<_, Option<String>>(21)?,
+            row.get::<_, i64>(22)?,
         ))
     }) {
         Ok(rows) => rows,
@@ -622,8 +677,8 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
         let (
             id,
             run_id,
-            _step_id,
-            _attempt,
+            step_id,
+            attempt,
             branch,
             asker_task_id,
             asker_kind,
@@ -642,6 +697,7 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
             priority,
             letter,
             origin,
+            run_rev,
         ) = row;
         let unblocks = match blocks.as_str() {
             "branch" => "branch",
@@ -686,22 +742,23 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
             .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
             .and_then(|v| v.as_array().cloned());
         let recommended_val = recommended.filter(|s| !s.is_empty());
-        let actions = run_question_actions(
+        let mut actions = run_question_actions(
             &id,
             rev,
             &answer_type,
             parsed_options.as_deref(),
             recommended_val.as_deref(),
         );
+        if asker_kind == "human_step" {
+            confirm_human_answers(&mut actions, &text_body);
+        }
         let item_title = run_question_title(&text_body);
         let detail = run_question_detail(
             &asker_kind,
             &answer_type,
             parsed_options.as_deref(),
             recommended_val.as_deref(),
-            &id,
             &detail_subject,
-            &actions,
             &text_body,
         );
         let mut question = Map::new();
@@ -742,6 +799,42 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
         obj.insert("notify".into(), json!(notify));
         if let Some(caller) = waiting_on {
             obj.insert("waitingOn".into(), json!(caller));
+        }
+        // A run held for a publication that did not happen can also be stopped.
+        // Stop the root of the choose chain (mirrors TS): stopping only the held
+        // child would leave the parent waiting with no attention item.
+        let mut actions = actions;
+        if asker_kind == "human_step"
+            && is_publish_hold_step(&db, &run_id, &step_id, attempt)
+            && let Some(list) = actions.as_array_mut()
+        {
+            let (stop_id, stop_rev) = root_run_stop_target(&db, &run_cols, &run_id, run_rev);
+            let (stop_title, stop_workflow) = if stop_id == run_id {
+                (title.clone(), workflow.clone())
+            } else {
+                db.query_row(
+                    "SELECT title, workflow FROM workflow_runs WHERE id = ?1",
+                    rusqlite::params![stop_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .unwrap_or_else(|_| (title.clone(), workflow.clone()))
+            };
+            let stop_name = run_detail_subject(&stop_title, &stop_workflow);
+            let confirm = if stop_id != run_id {
+                let child_name = run_detail_subject(&title, &workflow);
+                format!(
+                    "Stop run \"{stop_name}\"? This also ends its chosen workflow \"{child_name}\"."
+                )
+            } else {
+                format!("Stop run \"{stop_name}\"?")
+            };
+            list.push(json!({
+                "label": "Stop run",
+                "op": "run.stop",
+                "params": { "id": stop_id, "expect_rev": stop_rev },
+                "style": "danger",
+                "confirm": confirm,
+            }));
         }
         obj.insert("actions".into(), actions);
         obj.insert("unblocks".into(), json!(unblocks));
@@ -1066,12 +1159,14 @@ pub fn raised(
                 id,
                 title,
                 &stalled_detail(&t["liveness"], ctx.now),
-                vec![open(
-                    "Open messages",
-                    json!({
-                    "view":"task","id":id,"tab":"messages"}
-                    ),
-                )],
+                vec![if takes_messages(&t) {
+                    open(
+                        "Open messages",
+                        json!({"view":"task","id":id,"tab":"messages"}),
+                    )
+                } else {
+                    open("Open task", json!({"view":"task","id":id}))
+                }],
                 ctx.now,
                 e,
                 Some(&t),
@@ -1080,7 +1175,8 @@ pub fn raised(
         if truth(&t["messages"]["unreadForHuman"]) && !truth(&t["dismissed"]) && !legacy {
             let q = &t["messages"]["question"];
             let n = num(&t["messages"]["unreadForHuman"]);
-            let answerable = truth(q) && !truth(&t["review"]) && t["state"] != "stopped";
+            let answerable =
+                truth(q) && takes_messages(&t) && !truth(&t["review"]) && t["state"] != "stopped";
             let mut a = if answerable {
                 open(
                     "Answer",
@@ -1339,6 +1435,24 @@ fn stalled_detail(liveness: &Value, now: f64) -> String {
 }
 
 #[cfg(test)]
+mod run_detail_subject_tests {
+    use super::run_detail_subject;
+
+    #[test]
+    fn long_titles_clip_with_an_ellipsis_like_typescript() {
+        let long = "A".repeat(100);
+        let clipped = run_detail_subject(&long, "wf");
+        assert_eq!(clipped, format!("{}…", "A".repeat(80)));
+        assert_eq!(clipped.chars().count(), 81);
+    }
+
+    #[test]
+    fn empty_title_falls_back_to_the_workflow_slug() {
+        assert_eq!(run_detail_subject("", "my-workflow"), "my-workflow");
+    }
+}
+
+#[cfg(test)]
 mod managed_action_tests {
     use super::*;
     use std::collections::HashMap;
@@ -1452,5 +1566,39 @@ mod stalled_detail_tests {
             stalled_detail(&json!({"reason":"cycle","since":now}), now),
             "Conversation stalled: cycle"
         );
+    }
+}
+
+#[cfg(test)]
+mod planner_message_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_stalled_planner_is_opened_not_messaged() -> std::io::Result<()> {
+        let task = json!({"id":"t-1","title":"orchestrate","goal":"orchestrate","kind":"orchestrate","state":"done","updatedAt":10,
+            "liveness":{"stalled":true,"reason":"no_progress","since":40}});
+        let dir = tempfile::tempdir()?;
+        let ctx = Ctx::with(
+            dir.path().into(),
+            dir.path().join("home"),
+            Default::default(),
+            100.0,
+        );
+        let items = raised(
+            &ctx,
+            &[task],
+            &[],
+            &[],
+            &json!({"items":[]}),
+            &Value::Null,
+            false,
+        );
+        let label = items
+            .iter()
+            .find(|item| item["kind"] == "stalled")
+            .map(|item| item["actions"][0]["label"].clone());
+        assert_eq!(label, Some(json!("Open task")));
+        Ok(())
     }
 }

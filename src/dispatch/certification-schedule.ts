@@ -9,8 +9,6 @@ import { loadStrategy, MissingStrategyError } from "../config/strategy";
 import { isPlannerRunner } from "../config/runner-id";
 import { repoFor } from "../core/repos";
 import { listActiveAndRecentTasks } from "../tasks/store";
-import { launchModeFor } from "../exec/launch";
-import { validateExecution } from "../config/execution";
 import { computeStatus, type Status } from "../engine/status";
 import { startJob } from "../jobs/registry";
 import {
@@ -227,9 +225,9 @@ export function isScheduledRunner(s: Strategy, runnerId: string): boolean {
 export function plannerScheduleKey(s: Strategy): string | null {
   const planner = findPlannerRunner(s);
   if (!planner) return null;
-  const cfg = s.providers[planner.id];
-  if (!cfg) return null;
-  return JSON.stringify([planner.id, planner.account, launchModeFor(cfg, validateExecution(s.execution), { managed: true }).mode]);
+  if (!s.providers[planner.id]) return null;
+  // Only the headless launch can be certified, whatever the runner's configured mode.
+  return JSON.stringify([planner.id, planner.account, "headless"]);
 }
 
 export function recordProbeOutcome(
@@ -406,7 +404,7 @@ export async function tick(ctx: Ctx, deps: TickDeps = {}): Promise<void> {
     let unsupportedReason: string | null;
     let certificate: CertificateStatus;
     try {
-      target = await resolveEnforcementTarget(ctx, strategy, runnerId, repo);
+      target = await resolveEnforcementTarget(ctx, strategy, runnerId, repo, { headless: true });
       unsupportedReason = probeSupportReason(target, repo);
       certificate = certificateStatus(ctx, target);
     } catch {

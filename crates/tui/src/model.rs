@@ -315,6 +315,13 @@ pub fn attention_status(a: &V, s: &V) -> Line {
         "adoption" => return line("✕ Run blocked"),
         _ => {}
     }
+    // Matches `attentionStatus` in `src/view-model/words.ts` (UI-10).
+    if kind == "orchestrator_failed" {
+        return line("✕ Run blocked");
+    }
+    if kind == "publish_hold" {
+        return line("✕ Publishing failed");
+    }
     if kind == "review" {
         return line("◐ Review requested");
     }

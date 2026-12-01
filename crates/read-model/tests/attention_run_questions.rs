@@ -244,10 +244,9 @@ fn run_question_item_shape_matches_typescript() {
     assert_eq!(text(&item["actions"][0]["op"]), "question.answer");
     assert_eq!(text(&item["actions"][0]["label"]), "a");
     assert_eq!(text(&item["actions"][0]["params"]["answer"]), "a");
-    // UI-1: title is the question; detail opens with the first-button cue + run title.
+    // UI-1: title is the question; detail opens with the run title + asker cue.
     assert_eq!(text(&item["title"]), "Ship?");
-    assert!(text(&item["detail"]).starts_with("The first button answers \"a\"."));
-    assert!(text(&item["detail"]).contains("Ship?."));
+    assert!(text(&item["detail"]).starts_with("Ship?."));
     assert!(text(&item["detail"]).contains("Asked by a step."));
     assert!(text(&item["detail"]).contains("Options: a / b."));
     assert!(v2_compat::is_workflow_attention_item(item));
@@ -466,4 +465,91 @@ fn r2_i3_mixed_run_branch_ordinary_sort_is_total_order() {
     let mut again = items.clone();
     attention::sort(&mut again);
     assert_eq!(again, items);
+}
+
+/// Mirrors TS: only the attempt the publishing backstop opened offers Stop run.
+#[test]
+fn a_publish_hold_question_also_offers_stop_run() {
+    let (_dir, ctx) = ctx();
+    let now = ctx.now;
+    seed_question(
+        &ctx,
+        "run_heldxxxxx",
+        "q_heldxxxxxx",
+        "step",
+        now - 10.0,
+        "Ship?",
+    );
+    seed_question(
+        &ctx,
+        "run_plainxxxx",
+        "q_plainxxxxx",
+        "step",
+        now - 5.0,
+        "Ship?",
+    );
+    let db = rusqlite::Connection::open(ctx.pacer_home.join("state/tasks.db")).expect("open db");
+    db.execute_batch(
+        "UPDATE workflow_questions SET asker_kind = 'human_step', answer_type = 'approve_revise', options = NULL;
+         CREATE TABLE workflow_steps(run_id TEXT, step_id TEXT, attempt INTEGER, \"trigger\" TEXT);
+         INSERT INTO workflow_steps VALUES ('run_heldxxxxx', 'ask', 1, 'publish-hold:run_heldxxxxx/ask#1');
+         INSERT INTO workflow_steps VALUES ('run_plainxxxx', 'ask', 1, NULL);",
+    )
+    .expect("steps");
+    let items = attention::run_question_items(&ctx);
+    let actions = |q: &str| {
+        items
+            .iter()
+            .find(|i| i["question"]["id"] == json!(q))
+            .expect("item")["actions"]
+            .as_array()
+            .expect("actions")
+            .clone()
+    };
+    assert_eq!(actions("q_plainxxxxx").len(), 1);
+    let held = actions("q_heldxxxxxx");
+    assert_eq!(held.len(), 2);
+    assert_eq!(
+        serde_json::to_string(&held[1]).expect("json"),
+        r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_heldxxxxx","expect_rev":1},"style":"danger","confirm":"Stop run \"Ship?\"?"}"#
+    );
+}
+
+/// Stop run on a held choose child targets the root (mirrors TS).
+#[test]
+fn a_publish_hold_on_a_chosen_child_stops_the_root() {
+    let (_dir, ctx) = ctx();
+    let now = ctx.now;
+    seed_question(
+        &ctx,
+        "run_childxxxxx",
+        "q_childxxxxx",
+        "step",
+        now - 10.0,
+        "Publishing did not happen, so this run cannot finish. Ship?",
+    );
+    let db = rusqlite::Connection::open(ctx.pacer_home.join("state/tasks.db")).expect("open db");
+    db.execute_batch(
+        "ALTER TABLE workflow_runs ADD COLUMN parent_run_id TEXT;
+         UPDATE workflow_runs SET parent_run_id = 'run_rootxxxxxx' WHERE id = 'run_childxxxxx';
+         INSERT OR IGNORE INTO workflow_runs(id, workflow, version, repo, brief, title, status, reason, loops, rev, created_at, updated_at)
+         VALUES ('run_rootxxxxxx', 't/router', 1, '/tmp', 'B', 'Route', 'waiting', NULL, '{}', 3, 1, 1);
+         UPDATE workflow_questions SET asker_kind = 'human_step', answer_type = 'approve_revise', options = NULL;
+         CREATE TABLE IF NOT EXISTS workflow_steps(run_id TEXT, step_id TEXT, attempt INTEGER, \"trigger\" TEXT);
+         INSERT INTO workflow_steps VALUES ('run_childxxxxx', 'ask', 1, 'publish-hold:run_childxxxxx/ask#1');",
+    )
+    .expect("child hold");
+    let items = attention::run_question_items(&ctx);
+    let held = items
+        .iter()
+        .find(|i| i["question"]["id"] == json!("q_childxxxxx"))
+        .expect("item")["actions"]
+        .as_array()
+        .expect("actions")
+        .clone();
+    assert_eq!(held.len(), 2);
+    assert_eq!(
+        serde_json::to_string(&held[1]).expect("json"),
+        r#"{"label":"Stop run","op":"run.stop","params":{"id":"run_rootxxxxxx","expect_rev":3},"style":"danger","confirm":"Stop run \"Route\"? This also ends its chosen workflow \"Ship?\"."}"#
+    );
 }

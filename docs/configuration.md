@@ -227,6 +227,8 @@ running count.
 `headless`. A runner's own `session:` setting overrides it. With `execution.backend: orca`, interactive tasks run in Orca terminals and headless tasks run directly. Change it with
 `pacer config set execution.launch_mode headless` or in
 **Settings → This machine → Delegated task launch**. See [Launch mode](executors.md#launch-mode).
+Tasks a workflow delegates to an executor always launch headless, whatever this setting or a runner's
+`session:` says.
 In the app, use **Settings → Executors → Parallel tasks** to set each executor’s limit,
 and **Settings → This machine → Parallel tasks on this machine** for the shared local limit.
 Remote host limits are under **Settings → Remote hosts**. The app explains when a machine

@@ -172,6 +172,7 @@ async fn denied_records_the_denial_and_lost_decision_for_an_executor() {
     assert_eq!(out, json!({"recorded": true}));
     assert_eq!(fake.calls.len(), 1);
     assert_eq!(fake.calls[0].1["kind"], "dispatch.enforcement-exclusions");
+    assert_eq!(fake.calls[0].1["task"], id.as_str());
     let mut state = open(&ctx).unwrap();
     let db = state.tasks.connection().unwrap();
     let decision: String = db

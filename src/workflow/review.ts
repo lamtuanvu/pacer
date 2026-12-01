@@ -13,9 +13,15 @@ import { readTask, updateTask } from "../tasks/store";
 import { canContinue, TERMINAL_STATES, type TaskRecord } from "../tasks/types";
 import { isCodeStep, type WorkflowDef } from "./schema";
 import {
-  attachStepTask, branchOwner, fanoutAttempt, getDefinition, getRun, liveRuns, removeRunConflicts, replaceRunConflicts,
+  attachStepTask, branchOwner, getDefinition, getRun, liveRuns, removeRunConflicts, replaceRunConflicts,
   runsSharingBranch, stepByTaskIfPresent, stepsOfRun, updateStep, workflowDatabase, workflowSchemaPresent, type RunConflict, type RunRow, type StepRow,
 } from "./store";
+import {
+  failedBranchActions as failedBranchActionsView,
+  fanoutJoined as fanoutJoinedView,
+  type FailedBranchRow,
+} from "../view-model/failed-branch";
+import { chooseSkipBlockedByPublish } from "./publish-hold";
 
 /** Whether the row's step is an agent or fan-out branch step that changes code. */
 export function isCodeRow(def: WorkflowDef, row: StepRow): boolean {
@@ -127,9 +133,43 @@ export function isHeldBranch(row: StepRow): boolean {
 }
 
 /** Whether the fan-out attempt `row` belongs to already has its join row. */
-export function fanoutJoined(rows: StepRow[], row: StepRow): boolean {
-  const attempt = fanoutAttempt(row);
-  return rows.some(j => j.branch === undefined && j.stepId === row.stepId && j.attempt === attempt);
+export function fanoutJoined(rows: readonly FailedBranchRow[], row: FailedBranchRow): boolean {
+  return fanoutJoinedView(rows, row);
+}
+
+/** Annotate a row with the publish-skip gate so the pure shared rule can see it. */
+export function withPublishSkipGate(ctx: Ctx, row: FailedBranchRow & { result?: unknown }): FailedBranchRow {
+  return { ...row, skipBlockedByPublish: chooseSkipBlockedByPublish(ctx, row) };
+}
+
+/** What the person or planner may do with a failed step row: retry and/or skip.
+ *  Owns the publish-skip gate (choose child still owes) on top of the pure
+ *  view-model rule, so engine, wakes, attention, run show and waits_on agree. */
+export function failedBranchActions(
+  ctx: Ctx,
+  rows: readonly FailedBranchRow[],
+  row: FailedBranchRow & { result?: unknown },
+): { retry: boolean; skip: boolean } {
+  return failedBranchActionsView(rows, withPublishSkipGate(ctx, row));
+}
+
+/** True when retry or skip is still open for this failed row. */
+export function isActionableFailedStep(
+  ctx: Ctx,
+  rows: readonly FailedBranchRow[],
+  row: FailedBranchRow & { result?: unknown },
+): boolean {
+  const actions = failedBranchActions(ctx, rows, row);
+  return actions.retry || actions.skip;
+}
+
+/** True when skip is allowed for this failed row (see failedBranchActions). */
+export function isSkippableFailedStep(
+  ctx: Ctx,
+  rows: readonly FailedBranchRow[],
+  row: FailedBranchRow & { result?: unknown },
+): boolean {
+  return failedBranchActions(ctx, rows, row).skip;
 }
 
 /**

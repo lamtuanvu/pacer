@@ -251,6 +251,34 @@ fn workflow_aggregates_pin_open_problem_at_counts_seq_seven() {
     assert_eq!(replay.discovery_at_counts.get(&7), Some(&0));
 }
 
+/// `publish_hold:` is a workflow attention id: v2 counts must subtract it like
+/// the other prefixes (parity with `src/link/outbox-index.ts`).
+#[test]
+fn workflow_aggregates_count_publish_hold_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().to_path_buf(),
+        dir.path().to_path_buf(),
+        Default::default(),
+        1.0,
+    );
+    let path = ctx.pacer_home.join("link/outbox.jsonl");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        attention_line(1, "publish_hold:r1", "blocked", false)
+            + &line(2, "counts", "counts")
+            + &attention_line(3, "publish_hold:r1", "blocked", true)
+            + &line(4, "counts", "counts"),
+    )
+    .unwrap();
+    let replay = read_outbox_replay(&ctx, 0.0).unwrap();
+    assert_eq!(replay.workflow_at_counts.get(&2), Some(&1));
+    assert_eq!(replay.workflow_problems_at_counts.get(&2), Some(&1));
+    assert_eq!(replay.workflow_at_counts.get(&4), Some(&0));
+    assert_eq!(replay.workflow_problems_at_counts.get(&4), Some(&0));
+}
+
 /// A code step's review item is a workflow item by its id alone: its kind is `review`.
 #[test]
 fn workflow_aggregates_count_review_gate_items() {

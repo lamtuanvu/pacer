@@ -7,6 +7,7 @@ import { clock } from "../../view-model/time";
 import { captionReset, usageView } from "../../view-model/usage";
 import { box, clip, clipEnd, fit, glyph, heading, lineWidth, meter, pad, paint, rule, span, statusSpans, toneRole, wrap, type Line, type PaintRow } from "../frame";
 import { QUESTION_ANSWER_MAX, QUESTION_NOTE_MAX } from "./answer-encoding";
+import { answerOverlayFits, answerQuestionWrapWidth } from "./answer-overlay-fit";
 import { SCREEN_KEYS, SCREEN_LABELS, selectedItem, type Item, type Overlay, type ScreenId, type UiState } from "../state";
 import type { Style, TerminalTheme } from "../theme";
 import { MARK, type UpdateState } from "./common";
@@ -226,13 +227,14 @@ function listRows(rows: Row[], selectedId: string | undefined, showSelection: bo
 
 function overlayLines(input: FrameInput, overlay: Overlay, view: ScreenView, width: number, height: number): Line[] {
   const { theme } = input, w = Math.min(width, 72);
+  const questionWrap = answerQuestionWrapWidth(width);
   switch (overlay.kind) {
     case "help": return box(theme, "Keyboard shortcuts", scrolled(theme, helpLines(input), overlay.scroll ?? 0, Math.max(3, height - 2)), w);
     case "confirm": return box(theme, overlay.title, [
       ...overlay.body.flatMap(text => wrap(text, w - 4).map(line => [span(line, { fg: "secondary" })])), [],
       // Enter confirms and Esc cancels for every confirm (same as y/n); document both so the hint matches keys.
       // Use glyph() so plain/ASCII themes show "Enter", not a bare "#" from ascii transliteration.
-      [span(`y/${glyph(theme, "⏎")}`, { bold: true }), span(` ${overlay.yes}`), ...(overlay.alt ? [span(" · "), span(overlay.alt.key, { bold: true }), span(` ${overlay.alt.label}`)] : []), span(" · "), span("n/Esc", { bold: true }), span(" Cancel")],
+      [span(overlay.defaultNo ? "y" : `y/${glyph(theme, "⏎")}`, { bold: true }), span(` ${overlay.yes}`), ...(overlay.alt ? [span(" · "), span(overlay.alt.key, { bold: true }), span(` ${overlay.alt.label}`)] : []), span(" · "), span(overlay.defaultNo ? `n/${glyph(theme, "⏎")}/Esc` : "n/Esc", { bold: true }), span(" Cancel")],
     ], w);
     case "menu": return box(theme, overlay.title, [...overlay.actions.map((a, i): Line => [span(i === overlay.index ? `${glyph(theme, "›")} ` : "  ", { fg: "focus", bold: true }), span(`${i + 1}`, { bold: true }), span(` ${a.label}`, a.danger ? { fg: "bad" } : {})]), [], [span("1-9 or ⏎ choose · Esc cancel", { fg: "muted" })]], w);
     case "prompt": {
@@ -250,70 +252,103 @@ function overlayLines(input: FrameInput, overlay: Overlay, view: ScreenView, wid
       return box(theme, overlay.spec.title, promptLines, w);
     }
     case "answer": {
-      const lines: Line[] = [];
-      // Question body in the box (title alone is clipped); bound wrap depth (N6).
-      const bodyLines = wrap(overlay.title, w - 4, 6).map((wline): Line => [span(wline, { fg: "secondary" })]);
-      if (overlay.recommended) lines.push([span(`Recommended: ${overlay.recommended}`, { fg: "good" })]);
-      if (overlay.phase === "text" || overlay.phase === "note") {
-        const max = overlay.phase === "note" ? QUESTION_NOTE_MAX : QUESTION_ANSWER_MAX;
-        lines.push(...bodyLines, []);
-        lines.push([span(overlay.phase === "note" ? "Revision note" : "Your answer", { fg: "secondary" })]);
-        lines.push([span(`${glyph(theme, "›")} `, { fg: "focus" }), span(clipEnd(overlay.note, w - 8)), span(theme.unicode ? "▌" : "_", { fg: "focus" })]);
-        lines.push([span(`${overlay.note.length}/${max}`, { fg: overlay.note.length > max ? "bad" : "muted" })]);
-        if (overlay.error) lines.push(statusSpans(theme, { label: overlay.error, tone: "bad", glyph: "✕" }));
-        lines.push([], [span("⏎ submit · Esc cancel", { fg: "muted" })]);
-        return box(theme, "Answer", lines, w);
+      const header: Line[] = [];
+      if (overlay.recommended) header.push([span(`Recommended: ${overlay.recommended}`, { fg: "good" })]);
+      const questionRows = wrap(overlay.title, questionWrap).map((wline): Line => [span(wline, { fg: "secondary" })]);
+      const footer = answerFooterLines(theme, overlay, w);
+      const fitInput = {
+        phase: overlay.phase,
+        mode: overlay.mode,
+        optionsLength: overlay.options.length,
+        hasRecommended: !!overlay.recommended,
+        hasError: !!overlay.error,
+        plain: theme.plain,
+        bodyHeight: height,
+      };
+      if (!answerOverlayFits(fitInput)) {
+        const msg = wrap("Make the terminal taller to see the choices and answer.", w - 4)
+          .map((line): Line => [span(line, { fg: "warn" })]);
+        return box(theme, "Answer", [...header, ...msg], w);
       }
-      if (overlay.mode === "yes_no") {
-        lines.push(...bodyLines, []);
-        lines.push([span("y", { bold: true }), span(" Yes   "), span("n", { bold: true }), span(" No")]);
-        if (overlay.recommended) lines.push([span(`Recommended: ${overlay.recommended}`, { fg: "muted" })]);
-        if (overlay.error) lines.push(statusSpans(theme, { label: overlay.error, tone: "bad", glyph: "✕" }));
-        lines.push([], [span("y / n · Esc cancel", { fg: "muted" })]);
-        return box(theme, "Answer", lines, w);
-      }
-      lines.push(...bodyLines);
-      if (bodyLines.length) lines.push([]);
-      for (const [i, option] of overlay.options.entries()) {
-        const on = overlay.selected.includes(option.value);
-        const focused = i === overlay.index;
-        const cursor = focused ? `${glyph(theme, "›")} ` : "  ";
-        // Multi keeps › with the checkbox so PLAIN_THEME/NO_COLOR still marks focus.
-        const mark = overlay.mode === "multi"
-          ? `${cursor}${on ? "[x]" : "[ ]"} `
-          : cursor;
-        const rec = option.value === overlay.recommended ? " · recommended" : "";
-        const note = option.note ? ` · ${option.note}` : "";
-        lines.push([
-          span(mark, { fg: "focus", bold: true }),
-          span(`${i + 1} ${option.label}${rec}${note}`, focused ? { bold: true } : {}),
-        ]);
-      }
-      if (!overlay.options.length) {
-        // Wrap so the question id and `pacer answer … "<your answer>"` stay fully visible (N6).
-        const hint = overlay.emptyHint ?? 'This question has no options; answer it with pacer answer "<your answer>"';
-        lines.push(...wrap(hint, w - 4).map((line): Line => [span(line, { fg: "warn" })]));
-      }
-      if (overlay.error) lines.push(statusSpans(theme, { label: overlay.error, tone: "bad", glyph: "✕" }));
-      const hint = !overlay.options.length
-        ? "Esc cancel"
-        : overlay.mode === "multi"
-          ? "space toggle · ⏎ submit · Esc cancel"
-          : "1-9 or ⏎ choose · Esc cancel";
-      lines.push([], [span(hint, { fg: "muted" })]);
-      return box(theme, "Answer", lines, w);
+      // Box chrome (title/borders) sits outside the body rows; keep the overlay within `height`.
+      const chrome = theme.plain ? 1 : 2;
+      const questionRoom = Math.max(0, height - chrome - header.length - footer.length);
+      const shownQuestion = questionRoom > 0
+        ? scrolled(theme, questionRows, overlay.scroll ?? 0, questionRoom, "PgUp PgDn scroll")
+        : [];
+      return box(theme, "Answer", [...header, ...shownQuestion, ...footer], w);
     }
   }
 }
+
+/** Fixed choice / text-input / hint rows below the scrollable question body. */
+function answerFooterLines(theme: TerminalTheme, overlay: Extract<Overlay, { kind: "answer" }>, w: number): Line[] {
+  const lines: Line[] = [];
+  if (overlay.phase === "text" || overlay.phase === "note") {
+    const max = overlay.phase === "note" ? QUESTION_NOTE_MAX : QUESTION_ANSWER_MAX;
+    lines.push([]);
+    lines.push([span(overlay.phase === "note" ? "Revision note" : "Your answer", { fg: "secondary" })]);
+    lines.push([span(`${glyph(theme, "›")} `, { fg: "focus" }), span(clipEnd(overlay.note, w - 8)), span(theme.unicode ? "▌" : "_", { fg: "focus" })]);
+    lines.push([span(`${overlay.note.length}/${max}`, { fg: overlay.note.length > max ? "bad" : "muted" })]);
+    if (overlay.error) lines.push(statusSpans(theme, { label: overlay.error, tone: "bad", glyph: "✕" }));
+    lines.push([], [span("⏎ submit · Esc cancel", { fg: "muted" })]);
+    return lines;
+  }
+  if (overlay.mode === "yes_no") {
+    lines.push([]);
+    const yesFocused = overlay.index === 0;
+    const noFocused = overlay.index === 1;
+    lines.push([
+      span(yesFocused ? `${glyph(theme, "›")} ` : "  ", { fg: "focus", bold: true }),
+      span("y", { bold: true }), span(" Yes   "),
+      span(noFocused ? `${glyph(theme, "›")} ` : "  ", { fg: "focus", bold: true }),
+      span("n", { bold: true }), span(" No"),
+    ]);
+    if (overlay.recommended) lines.push([span(`Recommended: ${overlay.recommended}`, { fg: "muted" })]);
+    if (overlay.error) lines.push(statusSpans(theme, { label: overlay.error, tone: "bad", glyph: "✕" }));
+    lines.push([], [span("y / n · Esc cancel", { fg: "muted" })]);
+    return lines;
+  }
+  lines.push([]);
+  for (const [i, option] of overlay.options.entries()) {
+    const on = overlay.selected.includes(option.value);
+    const focused = i === overlay.index;
+    const cursor = focused ? `${glyph(theme, "›")} ` : "  ";
+    // Multi keeps › with the checkbox so PLAIN_THEME/NO_COLOR still marks focus.
+    const mark = overlay.mode === "multi"
+      ? `${cursor}${on ? "[x]" : "[ ]"} `
+      : cursor;
+    const rec = option.value === overlay.recommended ? " · recommended" : "";
+    const note = option.note ? ` · ${option.note}` : "";
+    lines.push([
+      span(mark, { fg: "focus", bold: true }),
+      span(`${i + 1} ${option.label}${rec}${note}`, focused ? { bold: true } : {}),
+    ]);
+  }
+  if (!overlay.options.length) {
+    // Wrap so the question id and `pacer answer … "<your answer>"` stay fully visible (N6).
+    const hint = overlay.emptyHint ?? 'This question has no options; answer it with pacer answer "<your answer>"';
+    lines.push(...wrap(hint, w - 4).map((line): Line => [span(line, { fg: "warn" })]));
+  }
+  if (overlay.error) lines.push(statusSpans(theme, { label: overlay.error, tone: "bad", glyph: "✕" }));
+  const hint = !overlay.options.length
+    ? "Esc cancel"
+    : overlay.mode === "multi"
+      ? "space toggle · ⏎ submit · Esc cancel"
+      : overlay.index < 0 ? "↑↓ then ⏎, or 1-9, choose · Esc cancel" : "1-9 or ⏎ choose · Esc cancel";
+  lines.push([], [span(hint, { fg: "muted" })]);
+  return lines;
+}
+
 /** Show `rows` from `scroll` within `room` lines, marking rows hidden above and below. */
-function scrolled(theme: TerminalTheme, rows: Line[], scroll: number, room: number): Line[] {
+function scrolled(theme: TerminalTheme, rows: Line[], scroll: number, room: number, how = "j k scroll"): Line[] {
   if (rows.length <= room) return rows;
   const offset = Math.max(0, Math.min(scroll, rows.length - (room - 1)));
   const up = offset > 0;
   let shown = room - (up ? 1 : 0);
   const down = offset + shown < rows.length;
   if (down) shown -= 1;
-  const marker = (arrow: string, n: number): Line => [span(`${glyph(theme, arrow)} ${n} more · j k scroll`, { fg: "muted" })];
+  const marker = (arrow: string, n: number): Line => [span(`${glyph(theme, arrow)} ${n} more · ${how}`, { fg: "muted" })];
   return [...(up ? [marker("↑", offset)] : []), ...rows.slice(offset, offset + shown), ...(down ? [marker("↓", rows.length - offset - shown)] : [])];
 }
 /** Help rows: [keys, label, op that must be offered]. Rows whose op is absent are hidden (UI-13). */
@@ -329,7 +364,7 @@ const SCREEN_HELP: Partial<Record<ScreenId, HelpRow[]>> = {
   runs: [
     ["⏎", "Open run / task"], ["a", "Answer", "question.answer"], ["p", "Pause or resume", "run.pause"],
     ["s", "Stop", "run.stop"], ["P", "Cycle priority", "run.set_priority"], ["A", "Toggle auto", "run.set_auto"],
-    ["m", "Message orchestrator", "msg.send"], ["Esc", "Back to run list"],
+    ["Esc", "Back to run list"],
   ],
   settings: [["⏎ / →", "Open a section"], ["← →", "Adjust a value"], ["Esc", "Back to sections"]],
   setup: [["⏎", "Run the selected step"], ["x", "Skip first delegation", "onboarding.skip"]],
@@ -356,10 +391,10 @@ function confirmKeyBar(
   const { theme } = input;
   const enter = glyph(theme, "⏎");
   const groups: Line[] = [
-    [span(`y/${enter}`, { bold: true }), span(` ${overlay.yes}`, { fg: "secondary" })],
+    [span(overlay.defaultNo ? "y" : `y/${enter}`, { bold: true }), span(` ${overlay.yes}`, { fg: "secondary" })],
   ];
   if (overlay.alt) groups.push([span(overlay.alt.key, { bold: true }), span(` ${overlay.alt.label}`, { fg: "secondary" })]);
-  groups.push([span("n/Esc", { bold: true }), span(" Cancel", { fg: "secondary" })]);
+  groups.push([span(overlay.defaultNo ? `n/${enter}/Esc` : "n/Esc", { bold: true }), span(" Cancel", { fg: "secondary" })]);
   const help: Line = [span("?", { bold: true }), span(" help", { fg: "secondary" })];
   const version = span(`pacer ${input.version}`, { fg: "muted" });
   const join = (list: Line[]) => list.flatMap((g, i) => i ? [span("  "), ...g] : g);

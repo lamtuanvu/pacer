@@ -118,7 +118,10 @@ export function MultiRun({ query }: { query: RouteQuery }) {
   }), [runs, listState.queue, state.snapshot?.runs, state.snapshot?.executors, store.details, focus, quiet]);
   // Review gates are acted on in Needs you: this board names them, so it never reads as clear.
   const shownRuns = new Set(model.lines.map(line => line.id));
-  const gated = (state.snapshot?.attention ?? []).filter(item => item.gate && item.run && shownRuns.has(item.run.id)).length;
+  // What waits on the person besides the questions listed here: reviews, conflicts, failed steps, blocked planners, spent budgets.
+  const others = (state.snapshot?.attention ?? []).filter(item => item.run && shownRuns.has(item.run.id)
+    && (item.gate || item.kind === "orchestrator_failed" || item.kind === "publish_hold" || item.id.startsWith("budget_spent:")));
+  const gated = others.length, reviewsOnly = others.every(item => item.gate && item.gate.kind !== "adoption");
   const answering = answerId ? model.queue.find(q => q.id === answerId) ?? null : null;
   const canAnswer = ops.has("question.answer");
   const unavailable = listState.unavailable;
@@ -159,7 +162,7 @@ export function MultiRun({ query }: { query: RouteQuery }) {
 
         <section className="lb-section" aria-labelledby="mr-queue">
           <h2 className="pc-section-heading" id="mr-queue" ref={queueHeading} tabIndex={-1}>Needs you</h2>
-          {gated > 0 && <p className="lb-cap">{gated} {gated === 1 ? "review or conflict waits" : "reviews or conflicts wait"} in <TextAction className="pc-inline-link" href={withQuery("#/needs-you", query)}>Needs you</TextAction>.</p>}
+          {gated > 0 && <p className="lb-cap">{gated} {reviewsOnly ? gated === 1 ? "review or conflict waits" : "reviews or conflicts wait" : gated === 1 ? "other item waits" : "other items wait"} in <TextAction className="pc-inline-link" href={withQuery("#/needs-you", query)}>Needs you</TextAction>.</p>}
           {model.queue.length === 0 ? <p className="lb-cap">{gated ? "No questions are open" : "Nothing needs you"}{quiet || focus ? " in this view" : ""}.</p> : (
             <ol className="lb-list" aria-label="Questions across runs, most blocking first">
               {model.queue.map(q => (

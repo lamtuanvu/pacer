@@ -1,12 +1,14 @@
 /** The dashboard controller: holds state, reads through the API client, runs effects and draws frames. */
 import { ApiError, type ApiClient } from "../api/client";
 import { withManagedFallback, type ManagedStep } from "../view-model/managed-root";
-import type { Action } from "../attention/types";
+import type { Action, AttentionItem } from "../attention/types";
 import { emptySnapshot } from "../link/envelope";
 import type { ClientSnapshot, ClientTask } from "../view-model/snapshot";
 import { displayTitle } from "../view-model/titles";
 import { outcomeProblem } from "../view-model/run-gate";
+import { freshRunAction } from "../view-model/run-action";
 import { jobKindCopy } from "../view-model/copy";
+import { messageDeliveryWords } from "../view-model/words";
 import type { StatusTone } from "../view-model/words";
 import { renderFrame, screenView, tabs, type FrameInput } from "./screens/shell";
 import { KINDS, scopedReviewQueue } from "./screens/review";
@@ -328,7 +330,7 @@ export class Dashboard {
     // requested screen is kept so finishing setup returns to it.
     const shown = { ...this.state, screen };
     const result = reduceKey(shown, key, {
-      items: view.items, tabs: tabs(this.snapshot), sections: view.sections, page: Math.max(1, ctx.height - 2), wide: ctx.wide,
+      items: view.items, tabs: tabs(this.snapshot), sections: view.sections, page: Math.max(1, ctx.height - 2), bodyHeight: ctx.height, width: ctx.width, wide: ctx.wide,
       hasDetail: !!view.detail, repos: (this.snapshot.repos ?? []).map(r => r.key), supports: this.supports, ...(view.initial ? { initial: view.initial } : {}),
     });
     this.state = result.state.screen === screen && screen !== this.state.screen ? { ...result.state, screen: this.state.screen } : result.state;
@@ -369,7 +371,7 @@ export class Dashboard {
         this.draw();
         return;
       case "local": this.report(effect.label); await effect.run(); return;
-      case "action": await this.call(effect.action, effect.fallback); return;
+      case "action": await this.call(effect.action, effect.fallback, effect.offer); return;
       case "attach": await this.attach(effect.id, effect.target); return;
       case "answer-form": return; // reducer opens the answer overlay
       case "handoff": {
@@ -387,7 +389,7 @@ export class Dashboard {
     }
   }
 
-  private async call(action: Action, fallback?: ManagedStep[]) {
+  private async call(action: Action, fallback?: ManagedStep[], offer?: AttentionItem) {
     try {
       // A conversation's progress can advance its revision while its end/resume
       // confirmation is open. Fetch the current revision just before the write.
@@ -397,6 +399,7 @@ export class Dashboard {
         params = { ...params, expect_rev: current.rev };
       }
       const call = (op: string, p: Record<string, unknown>) => this.deps.client.call<Record<string, unknown> | null>(op, p);
+      if (offer) params = (await freshRunAction(offer, { ...action, params }, call)).params;
       const result = (fallback ? await withManagedFallback(call, { op: action.op, params }, fallback) : await call(action.op, params)) as Record<string, unknown> | null;
       // Answer overlays stay open until success so invalid_input can keep typed text.
       if ((action.op === "question.answer" || action.op === "run.answer") && this.state.overlay) {
@@ -405,7 +408,13 @@ export class Dashboard {
       const problem = outcomeProblem(action.op, result);
       if (problem) this.report(problem, "bad");
       else {
-        this.report(action.op === "config.set" && typeof result?.warning === "string" ? result.warning : successCopy(action, result), action.op === "config.set" && typeof result?.warning === "string" ? "warn" : "good");
+        const delivery = action.op === "msg.send" && result && typeof result === "object" && typeof (result as { delivery?: unknown }).delivery === "string"
+          ? (result as { delivery: string }).delivery : undefined;
+        // A held message is not success: warn tone (no ✓) so the reason stays readable (R3).
+        const held = action.op === "msg.send" && (delivery === "held" || delivery === "closed" || delivery === "cap" || delivery === "no_session" || delivery === "live_unavailable");
+        const copy = action.op === "config.set" && typeof result?.warning === "string" ? result.warning : successCopy(action, result);
+        const tone = action.op === "config.set" && typeof result?.warning === "string" ? "warn" : held ? "warn" : "good";
+        this.report(copy, tone);
         if (action.op === "task.review") this.afterReview(String(action.params.id));
       }
     } catch (error) {
@@ -597,6 +606,13 @@ function successCopy(action: Action, result: Record<string, unknown> | null): st
         : reading === "available" ? `Update available: ${String(r.latest)}` : reading === "current" ? "Up to date" : "Not checked";
     }
     case "task.dismiss": case "attention.dismiss": return "Dismissed";
+    case "msg.send": {
+      const delivery = typeof r.delivery === "string" ? r.delivery : undefined;
+      const hold = r.hold && typeof r.hold === "object" ? (r.hold as { reason?: unknown }) : undefined;
+      const words = messageDeliveryWords(delivery, hold);
+      // Lead with the delivery words when held so a narrow status line keeps the reason (R3).
+      return delivery === "held" ? words : `${action.label}: ${words}`;
+    }
     default: return `${action.label}: done`;
   }
 }

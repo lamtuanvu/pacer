@@ -158,7 +158,8 @@ Successful execution confirms availability only. Authentication/subscription fai
 
 ## Launch mode
 
-Delegated tasks start in interactive mode by default. An interactive task opens in
+Delegated tasks start in interactive mode by default, except the
+[workflow executor tasks](#workflow-executor-tasks) described below. An interactive task opens in
 the agent's own terminal UI, which you can watch or take over. It finishes when the
 agent runs `pacer report`. Run that command with the launch environment unchanged;
 do not override `PACER_HOME` or `HOME` for it. Agent reports resolve the launch
@@ -179,7 +180,7 @@ pacer config set execution.launch_mode headless
 
 In the app, use **Settings → This machine → Delegated task launch**.
 
-Defaults never silently downgrade to headless. Remote runners, unsupported interactive
+Outside workflows, defaults never silently downgrade to headless. Remote runners, unsupported interactive
 launchers and native Codex versions lacking per-run hook overrides refuse an
 interactive launch with an actionable error. An explicit runner or global headless
 setting, or the legacy API's `interactive: false`, deliberately opts out.
@@ -200,6 +201,7 @@ as `needs_input` while retaining running ownership internally. Orca workers rema
 owned while an unanswered question is open, without the former four-hour expiry.
 Retries and follow-up turns follow the configured mode; default follow-ups replay
 the thread interactively instead of launching a hidden headless continuation.
+Workflow executor tasks are the exception and resume headless.
 
 The launch mode and `execution.backend` combine as follows:
 
@@ -215,6 +217,26 @@ acknowledgement and, in an Orca worktree pacer created for the task, the project
 answers described below), and finishes when the worker reports `worker_done`. You watch and
 take over the agent in Orca; pacer's own take over and `pacer report` completion do
 not apply there.
+
+### Workflow executor tasks
+
+Tasks a workflow delegates to an executor always launch headless on the direct
+backend, whatever the runner's `session:`, `execution.launch_mode` or
+`execution.backend` says. This covers agent and reviewer steps, fan-out branches,
+the children they delegate with `dispatch.child`, and the retries, send-backs and
+follow-up messages of any of these. Only tasks pacer itself creates this way
+qualify; a `request_id` that looks like a step's does not. A step task stored by an
+older version changes to headless when its next attempt starts. Planner turns are
+not affected: they stay headless unless the step sets `interactive: true`.
+
+These tasks therefore lose interactive watch and takeover. There is no agent
+terminal to watch or type into, and Take over is not available for the
+provider-owned headless run they normally use. You can still read the log, send a
+message for the next turn and stop the task.
+
+Strict workflow work starts only once the runner has a current certificate for its
+headless launch (see [Native subagent control](dispatch.md#native-subagent-control)).
+Only Claude Code can be certified today.
 
 ## Permission policy
 

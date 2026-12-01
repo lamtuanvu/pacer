@@ -1,6 +1,6 @@
 import type { RepoRef } from "../api/read-model/types";
 
-export type AttentionKind = "question" | "review" | "failed" | "limit" | "stuck" | "stalled" | "account_signin" | "executor_down" | "host_down" | "planner_quota" | "setup" | "update" | "discovery" | "discovery-network" | "message" | "orchestrator_failed";
+export type AttentionKind = "question" | "review" | "failed" | "limit" | "stuck" | "stalled" | "account_signin" | "executor_down" | "host_down" | "planner_quota" | "setup" | "update" | "discovery" | "discovery-network" | "message" | "orchestrator_failed" | "publish_hold";
 export type AttentionUnblocks = "run" | "branch" | "nothing";
 export type RunAttentionPriority = "urgent" | "normal" | "background";
 export interface Action { label: string; op: string; params: Record<string, unknown>; style?: "primary" | "danger"; confirm?: string }

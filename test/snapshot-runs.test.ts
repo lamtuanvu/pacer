@@ -9,6 +9,7 @@ import {
   insertRun,
   insertStep,
   updateRun,
+  updateStep,
   workflowDatabase,
   workflowSchemaPresent,
   type RunRow,
@@ -66,6 +67,9 @@ test("letters A–Z then AA; unicode; paused; each waits_on; hidden steps exclud
   const task = createTask(ctx, { brief: { goal: "work", repo: "/tmp" }, kind: "code", requestedExecutor: null, timeoutS: 60 });
   insertStep(ctx, { runId: runs[5]!.id, stepId: "code", attempt: 1, status: "running", taskId: task.id });
 
+  // A failed step the planner left for the person waits on you, not "nothing" (R4).
+  insertStep(ctx, { runId: runs[8]!.id, stepId: "code", attempt: 1, status: "failed" });
+
   const root = createTask(ctx, { brief: { goal: "root", repo: "/tmp" }, kind: "workflow-root", requestedExecutor: null, timeoutS: 60 });
   updateTask(ctx, root.id, t => { t.kind = "workflow-root"; });
   insertStep(ctx, { runId: runs[5]!.id, stepId: "wfroot", attempt: 1, status: "running", taskId: root.id });
@@ -88,6 +92,7 @@ test("letters A–Z then AA; unicode; paused; each waits_on; hidden steps exclud
   expect(byId.get(runs[5]!.id)!.steps).toEqual({ running: 1, waiting: 0, done: 0, failed: 0 });
   expect(byId.get(runs[6]!.id)!.paused_reason).toBe("pacing: strict");
   expect(byId.get(runs[7]!.id)!.waits_on).toBe("nothing");
+  expect(byId.get(runs[8]!.id)!.waits_on).toBe("you");
 
   const letters = composed.map(r => r.letter).sort((a, b) => a.length - b.length || a.localeCompare(b));
   expect(letters).toEqual([...Array.from({ length: 26 }, (_, i) => letterAt(i)), "AA"]);
@@ -95,6 +100,28 @@ test("letters A–Z then AA; unicode; paused; each waits_on; hidden steps exclud
   const urgentIdx = composed.findIndex(r => r.id === runs[1]!.id);
   const backgroundIdx = composed.findIndex(r => r.id === runs[2]!.id);
   expect(urgentIdx).toBeLessThan(backgroundIdx);
+});
+
+test("dismissed fan-out failure does not make waits_on you while a sibling runs", () => {
+  const ctx = { ...fakeCtx(), now: NOW };
+  workflowDatabase(ctx);
+  const run = insertRun(ctx, {
+    workflow: "demo/flow", version: 1, repo: "/tmp", brief: "b", title: "Dismiss waits",
+  });
+  const task = createTask(ctx, {
+    brief: { goal: "work", repo: "/tmp" }, kind: "code", requestedExecutor: null, timeoutS: 60,
+  });
+  insertStep(ctx, {
+    runId: run.id, stepId: "review", attempt: 1, branch: "a", status: "failed",
+  });
+  updateStep(ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "boom", endedAt: NOW, advancedAt: NOW,
+  });
+  insertStep(ctx, {
+    runId: run.id, stepId: "review", attempt: 1, branch: "b", status: "running", taskId: task.id,
+  });
+  const snap = composeSnapshotRuns(ctx).find(r => r.id === run.id)!;
+  expect(snap.waits_on).toBe("executors");
 });
 
 test("TS and Rust runs JSON are byte-identical over one fixture", async () => {

@@ -216,7 +216,6 @@ export const RUN_SEEN_ERROR = "Couldn't mark this run as seen.";
 /** Run view heading when nothing names the run yet. */
 export const RUN_HEADING = "Run";
 export const RUN_MESSAGES_ERROR = "Couldn't load the latest messages.";
-export const RUN_MESSAGE_SEND_ERROR = "Couldn't send your message. It is still in the box; try again.";
 export const RUN_ARTIFACT_ERROR = "The file could not be read.";
 export const RUN_OUTPUT_ERROR = "The output could not be read.";
 export const QUESTION_SUBMIT_ERROR = "Couldn't submit your answer. Try again.";

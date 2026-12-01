@@ -37,6 +37,12 @@ let stdin = "";
 for await (const chunk of Bun.stdin.stream()) stdin += Buffer.from(chunk).toString("utf8");
 fs.appendFileSync(log, JSON.stringify({ argv, stdin, env: process.env }) + "\\n");
 const joined = argv.join(" ");
+if (joined.includes("pr view")) {
+  process.stdout.write(JSON.stringify({
+    url: "https://example.test/pr/1", state: "OPEN", isDraft: false,
+  }) + "\\n");
+  process.exit(0);
+}
 if (joined.includes("pr list")) { process.stdout.write("[]\\n"); process.exit(0); }
 if (joined.includes("pr create")) { process.stdout.write("https://example.test/pr/1\\n"); process.exit(0); }
 process.exit(1);

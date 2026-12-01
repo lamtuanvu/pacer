@@ -12,8 +12,7 @@ import { elapsed } from "../../view-model/time";
 import { cols, flex, glyph, heading, span, statusSpans, wrap } from "../frame";
 import { stepReviewStatus } from "../../view-model/words";
 import type { Act, Item } from "../state";
-import { blank, empty, MARK, opAct } from "./common";
-import { MSG_BODY_MAX } from "./answer-encoding";
+import { blank, empty, MARK, opAct, serviceAct } from "./common";
 import { questionAnswerAct } from "./question-form";
 import type { Row, RunDetail, RunQuestion, RunStepRow, ScreenCtx, ScreenView } from "./types";
 
@@ -73,7 +72,13 @@ function stepDetailRows(ctx: ScreenCtx, detail: RunDetail, line: TreeLine | unde
     rows.push({ line: heading(ctx.theme, "Result") });
     for (const w of summary) rows.push({ line: [span(w, { fg: "secondary" })] });
   }
-  const decisions = (Array.isArray(detail.decisions) ? detail.decisions : []).filter(d => d.stepId === line.stepId && d.attempt === line.attempt);
+  // Fan-out dismiss/skip/retry records encode the branch in choice as "step/branch".
+  const decisions = (Array.isArray(detail.decisions) ? detail.decisions : []).filter(d =>
+    d.stepId === line.stepId
+    && d.attempt === line.attempt
+    && (line.branch === undefined
+      || d.choice === `${line.stepId}/${line.branch}`
+      || !d.choice.startsWith(`${line.stepId}/`)));
   if (decisions.length) {
     rows.push(blank());
     rows.push({ line: heading(ctx.theme, "Decisions") });
@@ -123,6 +128,38 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
   });
   if (answer) { keys.a = answer; actions.push(answer); }
 
+  // A failed step the person can recover: same Retry/Skip as Needs you and the web run view.
+  if (selectedStep?.status === "failed") {
+    const failedId = `step_failed:${run.id}:${selectedStep.stepId}#${selectedStep.attempt}${
+      selectedStep.branch ? `/${selectedStep.branch}` : ""}`;
+    const failed = (ctx.s.attention ?? []).find(item =>
+      item.kind === "orchestrator_failed"
+      && item.id === failedId
+      && item.actions.some(action => action.op === "step.retry" || action.op === "step.skip"));
+    if (failed) {
+      for (const action of failed.actions.filter(a => a.op === "step.retry" || a.op === "step.skip")) {
+        const act = serviceAct(ctx, action, undefined, failed);
+        if (!act) continue;
+        if (action.op === "step.retry") keys.r = act;
+        if (action.op === "step.skip") keys.x = act;
+        actions.push(act);
+      }
+    }
+  }
+
+  // Held publish question or publish_hold: offer the same Stop run the attention item carries.
+  const holdItem = selectedQuestion
+    ? (ctx.s.attention ?? []).find(item => item.id === `question:${selectedQuestion.id}`)
+    : (ctx.s.attention ?? []).find(item => item.kind === "publish_hold" && item.run?.id === run.id);
+  if (holdItem) {
+    for (const action of holdItem.actions.filter(a => a.op === "run.stop")) {
+      const act = serviceAct(ctx, action, undefined, holdItem);
+      if (!act) continue;
+      keys.s = act;
+      actions.push(act);
+    }
+  }
+
   const paused = run.status === "paused"
     || (typeof (run as { paused_reason?: unknown }).paused_reason === "string")
     || (typeof (run as { pausedReason?: unknown }).pausedReason === "string");
@@ -136,11 +173,14 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
     const act = opAct(ctx, "Pause", "run.pause", { id: run.id, expect_rev: rev });
     if (act) { keys.p = act; actions.push(act); }
   }
-  const stop = opAct(ctx, "Stop", "run.stop", { id: run.id, expect_rev: rev }, {
-    danger: true,
-    confirm: { title: "Stop this run?", body: [run.title || run.workflow], yes: "Stop" },
-  });
-  if (stop) { keys.s = stop; actions.push(stop); }
+  if (!keys.s) {
+    const name = run.title || run.workflow;
+    const stop = opAct(ctx, "Stop", "run.stop", { id: run.id, expect_rev: rev }, {
+      danger: true,
+      confirm: { title: `Stop run "${name}"?`, body: [name], yes: "Stop", defaultNo: true },
+    });
+    if (stop) { keys.s = stop; actions.push(stop); }
+  }
 
   if (ctx.supports("run.set_priority")) {
     const next = nextRunPriority(run.priority);
@@ -151,26 +191,6 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
     const next = !(run.auto ?? true);
     const act = opAct(ctx, next ? "Auto on" : "Auto off", "run.set_auto", { id: run.id, auto: next, expect_rev: rev });
     if (act) { keys.A = act; actions.push(act); }
-  }
-  if (ctx.supports("msg.send") && run.orchestratorTaskId) {
-    const to = `task:${run.orchestratorTaskId}`;
-    keys.m = {
-      label: "Message orchestrator",
-      effect: {
-        type: "prompt",
-        prompt: {
-          title: "Message the orchestrator",
-          label: "Message",
-          required: "Write a message first.",
-          maxLength: MSG_BODY_MAX,
-          submit: body => ({
-            type: "action",
-            action: { label: "Message sent", op: "msg.send", params: { to, body } },
-          }),
-        },
-      },
-    };
-    actions.push(keys.m);
   }
   hints.push("Esc back");
   return { actions, keys, hints };
@@ -205,6 +225,18 @@ export function runViewScreen(ctx: ScreenCtx, runId: string): ScreenView {
       span(` · ${detail.run.workflow}`, { fg: "muted" }),
     ],
   });
+  const hold = (ctx.s.attention ?? []).find(item =>
+    item.kind === "publish_hold" && item.run?.id === runId);
+  if (hold) {
+    // Hold prose sits in the list pane: wrap to that width so 120/160 columns
+    // do not clip mid-sentence when the list is 52 cells wide.
+    const holdWidth = (ctx.wide ? 52 : ctx.width) - MARK;
+    list.push(blank());
+    list.push({ line: heading(ctx.theme, "Publishing failed") });
+    for (const line of wrap(hold.detail, holdWidth)) {
+      list.push({ line: [span(line, { fg: "warn" })] });
+    }
+  }
   if (!detail.definition) {
     list.push({
       line: [span("Workflow definition for this version is unavailable; steps listed by start time.", { fg: "muted" })],

@@ -11,6 +11,7 @@ import {
   adoptGeneratedBranches, integrationWorktreeUnderLock, withMergeLock,
 } from "./branch";
 import { pruneAbandonedConflicts } from "./review";
+import { approvedTipFromReason, unpublishedApproval } from "./publish-hold";
 
 /** Extra names beyond ghEnv that publish children may need. */
 const PUBLISH_EXTRA = new Set([
@@ -109,12 +110,6 @@ async function branchTipCommitTime(ctx: Ctx, repo: string, branch: string): Prom
   return n;
 }
 
-/** Parse `tip=<sha>` from a publish_approved reason. */
-export function approvedTipFromReason(reason: string): string | null {
-  const m = /\btip=([0-9a-f]{40,64})\b/i.exec(reason);
-  return m?.[1]?.toLowerCase() ?? null;
-}
-
 /** What allows a publish: the person's approval of this tip, or only their draft
  *  opt-in, which must never reach anything but a draft pull request. */
 export type PublishAuthority = "approval" | "draft_opt_in";
@@ -180,15 +175,82 @@ async function assertBranchHasCommits(ctx: Ctx, run: RunRow): Promise<void> {
   }
 }
 
-/** Whether the run branch tip is what the pull request already has: the tip the
- *  last publish recorded, else (later work, which the person may have pushed, or a
- *  publish from before tips were recorded) the remote branch itself. Never assumed:
- *  later work is pushed or refused. */
-async function alreadyPushed(ctx: Ctx, run: RunRow): Promise<boolean> {
-  if (!run.branch) return true; // cleaned up after publishing: nothing left to push
-  const local = (await branchTipSha(ctx, run.repo, run.branch)).toLowerCase();
+/** The tip a stored pull request must carry for the run to count as published:
+ *  the unpaid approval's tip, else the local run branch tip when the branch
+ *  exists, else the last published tip. Null when nothing is confirmable. */
+async function requiredPublishTip(ctx: Ctx, run: RunRow): Promise<string | null> {
+  const approval = unpublishedApproval(ctx, run.id);
+  const approved = approval ? approvedTipFromReason(approval.reason) : null;
+  if (approved) return approved;
+  if (run.branch) {
+    try { return (await branchTipSha(ctx, run.repo, run.branch)).toLowerCase(); }
+    catch { /* the branch may be deleted */ }
+  }
   const published = listDecisions(ctx, run.id).filter(d => d.kind === "published").at(-1);
-  if (published && approvedTipFromReason(published.reason) === local) return true;
+  return published ? approvedTipFromReason(published.reason) : null;
+}
+
+/** Confirm a stored pull request already carries the work and return the confirmed
+ *  tip, or null when a push is still owed. The pull request's head (headRefOid,
+ *  or the remote branch when that is missing) must match the tip that must be on
+ *  it: the approved tip when one is owed, else the local run branch tip when the
+ *  branch still exists, else the last published tip. Nothing is ever recorded
+ *  without such a confirmed tip. A closed pull request never counts, and a
+ *  replacement pull request is never adopted: closing one and opening a new one
+ *  for the run is a known limitation (the stored URL is not replaced). Later
+ *  accepted local work must be on the pull request or it is pushed or refused. */
+async function confirmStoredPublication(ctx: Ctx, run: RunRow): Promise<string | null> {
+  if (!run.prUrl) return null;
+  const ghBin = ctx.which("gh");
+  if (!ghBin) throw new CoreError("unavailable", "gh is not installed");
+  const seen = await ghJson(
+    ctx,
+    [ghBin, "pr", "view", run.prUrl, "--json", "url,state,isDraft,headRefOid"],
+    run.repo,
+    publishChildEnv(ctx),
+    `the state of ${run.prUrl}`,
+  );
+  const pr = asPullRequest(seen, run.prUrl);
+  if (!pr) throw new CoreError("unavailable", `cannot confirm the state of ${run.prUrl}, so nothing was published`);
+  const required = await requiredPublishTip(ctx, run);
+  const localTip = await localRunTip(ctx, run);
+  if (pr.state === "CLOSED") {
+    // A closed pull request never counts, even when a new open one of the branch
+    // already carries the tip: the stored URL is not replaced.
+    throw new CoreError(
+      "not_allowed",
+      `${run.prUrl} is closed: it does not count as published. ${byHand(run)}`,
+    );
+  }
+  // Later accepted local work ahead of the pull request must be pushed (or, for
+  // a merged pull request that can take no more, refused). Without this check a
+  // stored pull request at an approved but older tip would be recorded as
+  // published while the run branch silently keeps newer work. A deleted local
+  // branch (merged and cleaned up) still counts when the head is the required tip.
+  const localCurrent = localTip === null || localTip === required;
+  if (pr.state === "MERGED") {
+    if (required && pr.headRefOid === required && localCurrent) return required;
+    throw new CoreError(
+      "not_allowed",
+      `${run.prUrl} is merged: the later work was not pushed. ${byHand(run)}`,
+    );
+  }
+  if (pr.state === "OPEN") {
+    if (!required) return null;
+    // Leave later work to be pushed (or refused by the gate when an approval is
+    // for a different tip) rather than record the stored, older publication.
+    if (localTip !== null && localTip !== required) return null;
+    // Spec: use headRefOid when it can be read; fall back to the remote branch
+    // only when the head is missing — never when it was read and differs.
+    if (pr.headRefOid) return pr.headRefOid === required ? required : null;
+    return (await remoteHasTip(ctx, run, required)) ? required : null;
+  }
+  throw new CoreError("unavailable", `cannot confirm the state of ${run.prUrl}, so nothing was published`);
+}
+
+/** True when the origin run branch carries `tip`. Never assumed: this needs git. */
+async function remoteHasTip(ctx: Ctx, run: RunRow, tip: string): Promise<boolean> {
+  if (!run.branch) return false;
   const remote = await ctx.run(
     ["git", "-C", run.repo, "ls-remote", "origin", `refs/heads/${run.branch}`],
     60_000, { env: publishChildEnv(ctx) },
@@ -196,7 +258,30 @@ async function alreadyPushed(ctx: Ctx, run: RunRow): Promise<boolean> {
   if (remote.code !== 0) {
     throw new CoreError("unavailable", `cannot confirm that ${run.prUrl} has the run branch's latest work: ${firstLine(remote.stderr) || `git ls-remote exit ${remote.code}`}`);
   }
-  return remote.stdout.trim().split(/\s+/)[0]?.toLowerCase() === local;
+  return remote.stdout.trim().split(/\s+/)[0]?.toLowerCase() === tip;
+}
+
+/** The local run branch tip, or null when the branch is gone. */
+async function localRunTip(ctx: Ctx, run: RunRow): Promise<string | null> {
+  if (!run.branch) return null;
+  try { return (await branchTipSha(ctx, run.repo, run.branch)).toLowerCase(); }
+  catch { return null; }
+}
+
+/** A pull request that already has the work answers a publish without a push. When
+ *  that is how an approval was met (the person pushed by hand), record the
+ *  confirmed tip — never `unknown`. */
+async function alreadyPublished(ctx: Ctx, run: RunRow, tip: string): Promise<PublishResult> {
+  if (unpublishedApproval(ctx, run.id)) {
+    const last = listDecisions(ctx, run.id).filter(d => d.kind === "published").at(-1);
+    const current = getRun(ctx, run.id) ?? run;
+    recordDecision(ctx, {
+      runId: run.id, stepId: "publish", attempt: 1, actor: "engine", kind: "published", choice: current.prUrl ?? run.prUrl!,
+      reason: `tip=${tip} draft=${/\bdraft=true\b/.test(last?.reason ?? "")}`,
+    });
+  }
+  const latest = getRun(ctx, run.id) ?? run;
+  return { pr_url: latest.prUrl ?? run.prUrl!, run: latest };
 }
 
 /** The publish gate; on a run with a pull request, says that it lacks later work. */
@@ -212,16 +297,38 @@ async function gateFor(ctx: Ctx, run: RunRow, draft: boolean): Promise<PublishAu
 }
 
 /** The way out when pacer may not push: the person's own git. A finished approval
- *  step cannot be answered again, so such a refusal is final inside pacer. */
-const byHand = (run: RunRow) => `To publish it yourself, run: git push origin ${run.branch}`;
+ *  step cannot be answered again, so such a refusal is final inside pacer. Only
+ *  suggest actions pacer can then record — never "open a new pull request" for a
+ *  closed or merged URL that the run keeps. */
+const byHand = (run: RunRow) => run.branch
+  ? `To publish it yourself, run: git push origin ${run.branch}`
+  : "To publish it yourself, push the approved tip";
 
-type PullRequest = { url: string; state: string; isDraft: boolean };
+/** Prefer git's rejection reason over the leading `To ...` remote line. */
+function pushFailureReason(stderr: string, stdout: string, code: number): string {
+  const text = `${stderr}\n${stdout}`;
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const reason = lines.find(l =>
+    /rejected|non-fast-forward|failed to push|error:/i.test(l) && !/^To\s+\S+/i.test(l),
+  );
+  if (reason) return reason.replace(/^!\s*/, "").replace(/^error:\s*/i, "");
+  const first = firstLine(stderr) || firstLine(stdout);
+  if (first && !/^To\s+\S+/i.test(first)) return first;
+  const fallback = lines.find(l => !/^To\s+\S+/i.test(l));
+  return fallback || first || `git push exit ${code}`;
+}
+
+type PullRequest = { url: string; state: string; isDraft: boolean; headRefOid?: string };
 
 const asPullRequest = (value: unknown, url?: string): PullRequest | null => {
-  const pr = value as { url?: unknown; state?: unknown; isDraft?: unknown } | null;
+  const pr = value as { url?: unknown; state?: unknown; isDraft?: unknown; headRefOid?: unknown } | null;
   const at = typeof pr?.url === "string" ? pr.url : url;
-  return pr && at && typeof pr.state === "string" && typeof pr.isDraft === "boolean"
-    ? { url: at, state: pr.state.toUpperCase(), isDraft: pr.isDraft } : null;
+  if (!(pr && at && typeof pr.state === "string" && typeof pr.isDraft === "boolean")) return null;
+  const out: PullRequest = { url: at, state: pr.state.toUpperCase(), isDraft: pr.isDraft };
+  if (typeof pr.headRefOid === "string" && /^[0-9a-f]{40,64}$/i.test(pr.headRefOid)) {
+    out.headRefOid = pr.headRefOid.toLowerCase();
+  }
+  return out;
 };
 
 /** What gh says now. Anything it cannot confirm refuses: nothing is pushed. */
@@ -253,13 +360,13 @@ async function assertPushablePr(
     `the draft opt-in only publishes to a draft pull request, and ${url} is not one (or cannot be confirmed as one): nothing was pushed. ${byHand(run)}`,
   );
   if (run.prUrl) {
-    const seen = await ghJson(ctx, [ghBin, "pr", "view", run.prUrl, "--json", "url,state,isDraft"], wt, env, `the state of ${run.prUrl}`);
+    const seen = await ghJson(ctx, [ghBin, "pr", "view", run.prUrl, "--json", "url,state,isDraft,headRefOid"], wt, env, `the state of ${run.prUrl}`);
     const pr = asPullRequest(seen, run.prUrl);
     if (!pr) throw new CoreError("unavailable", `cannot confirm the state of ${run.prUrl}, so nothing was pushed`);
     if (pr.state !== "OPEN") {
       throw new CoreError(
         "not_allowed",
-        `${run.prUrl} is ${pr.state.toLowerCase()}: the later work was not pushed. ${byHand(run)} and open a new pull request`,
+        `${run.prUrl} is ${pr.state.toLowerCase()}: the later work was not pushed. ${byHand(run)}`,
       );
     }
     const published = listDecisions(ctx, run.id).filter(d => d.kind === "published").at(-1);
@@ -336,7 +443,8 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
   // A generated child publishes its owner's branch, under the owner's gate.
   const run = branchOwner(ctx, asked);
   const rev = run.rev;
-  if (run.prUrl && await alreadyPushed(ctx, run)) return { pr_url: run.prUrl, run };
+  const confirmed = run.prUrl ? await confirmStoredPublication(ctx, run) : null;
+  if (confirmed !== null) return alreadyPublished(ctx, run, confirmed);
 
   await gateFor(ctx, run, input.draft);
 
@@ -345,7 +453,8 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
     if (live.rev !== rev) {
       throw new CoreError("conflict", `conflict: run ${runId} changed since rev ${input.expectRev}`);
     }
-    if (live.prUrl && await alreadyPushed(ctx, live)) return { pr_url: live.prUrl, run: live };
+    const reconfirmed = live.prUrl ? await confirmStoredPublication(ctx, live) : null;
+    if (reconfirmed !== null) return alreadyPublished(ctx, live, reconfirmed);
     const via = await gateFor(ctx, live, input.draft);
     if (!live.branch || !live.baseRef) {
       throw new CoreError("invalid_input", `run ${runId} has no branch to publish`);
@@ -367,7 +476,7 @@ export async function publishRun(ctx: Ctx, runId: string, input: PublishInput): 
       { env: pathEnv },
     );
     if (pushed.code !== 0) {
-      throw new CoreError("unavailable", cap(firstLine(pushed.stderr) || firstLine(pushed.stdout) || `git push exit ${pushed.code}`, STDERR_CAP));
+      throw new CoreError("unavailable", cap(pushFailureReason(pushed.stderr, pushed.stdout, pushed.code), STDERR_CAP));
     }
 
     // Later work goes to the branch of the pull request already opened.

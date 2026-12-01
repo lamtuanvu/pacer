@@ -50,6 +50,8 @@ export function storedBlockers(ctx: Ctx): Blocker[] {
   for (const task of entries(join(ctx.pacerHome, "runs"))) {
     const root = join(ctx.pacerHome, "runs", task);
     for (const attempt of entries(root)) {
+      // A workflow run's evidence and artifact files are agent data, never attempts.
+      if (task.startsWith("run_") && (attempt === "evidence" || attempt === "artifacts")) continue;
       const dir = join(root, attempt);
       if (runFinished(dir)) continue;
       if (existsSync(join(dir, "pid")) || existsSync(join(dir, "session.json"))) {
