@@ -75,7 +75,7 @@ import { resolvePlacement, reuseWorktreePlacement, TERMINAL_STATES, type Attempt
 import { liveTurnForTask } from "../workflow/wakeups";
 import { issueRunGrant } from "../workflow/run-grant";
 import { orchestratorRootRun, pinTurnPlanner, plannerWaitDetail, rankTurnPlanner, turnPlanner } from "../workflow/turn-planner";
-import { startedForStep } from "../workflow/step-task";
+import { isWorkflowExecutorTask } from "../workflow/step-task";
 import { taskLaunchChoice } from "../exec/launch";
 
 export const MAX_ATTEMPTS = 3;
@@ -228,7 +228,7 @@ async function unmanageUnreachableRoot(ctx: Ctx, strategy: Strategy, task: TaskR
   if (hasChildren()) return false;
   const repo = task.repo?.path ?? task.brief.repo, reasons: string[] = [];
   for (const runner of new Set(routable)) {
-    const reason = await enforcementExclusion({...ctx, now: Date.now()/1000}, strategy, runner, repo, false, {headless: startedForStep(ctx, task.id)});
+    const reason = await enforcementExclusion({...ctx, now: Date.now()/1000}, strategy, runner, repo, false, {headless: isWorkflowExecutorTask(ctx, task.id)});
     if (!reason) return false;
     reasons.push(`${runner}: ${reason}`);
   }
@@ -252,7 +252,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
   };
   let duplicate:string|undefined;
   // A workflow's executor task launches headless, whatever the strategy or runner default says.
-  const headless=startedForStep(ctx,id);
+  const headless=isWorkflowExecutorTask(ctx,id);
   let task=await withLock(ctx,`brief-${createHash("sha256").update(key(initial)).digest("hex")}`,async()=>{
     return withLock(ctx, "slots", async () => withTaskLock(ctx,id,()=>{
       const current=readTask(ctx,id);

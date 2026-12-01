@@ -22,7 +22,6 @@ import {
   type FailedBranchRow,
 } from "../view-model/failed-branch";
 import { chooseSkipBlockedByPublish } from "./publish-hold";
-import { startedForStep } from "./step-task";
 
 /** Whether the row's step is an agent or fan-out branch step that changes code. */
 export function isCodeRow(def: WorkflowDef, row: StepRow): boolean {
@@ -211,6 +210,18 @@ export function clearTaskConflict(ctx: Ctx, taskId: string): void {
   if (!run) return;
   const dropped = removeRunConflicts(ctx, branchOwner(ctx, run).id, entry => entry.taskId === taskId);
   for (const entry of dropped) closeConflictRecord(ctx, entry.resolutionTaskId);
+}
+
+/** Whether a task was started for a workflow step (itself, or the task it retries). */
+function startedForStep(ctx: Ctx, taskId: string): boolean {
+  const seen = new Set<string>();
+  for (let id: string | undefined = taskId; id && !seen.has(id);) {
+    seen.add(id);
+    const task: TaskRecord | null = readTask(ctx, id);
+    if (task?.requestId?.startsWith("wf:")) return true;
+    id = task?.retryOf;
+  }
+  return false;
 }
 
 /**

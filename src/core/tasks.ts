@@ -40,7 +40,7 @@ export { taskActivity } from "../tasks/activity";
 import { taskActivity } from "../tasks/activity";
 import { autoCleanTask } from "../tasks/cleanup";
 import { assertDismissable, resumeBlocked } from "../workflow/review";
-import { startedForStep } from "../workflow/step-task";
+import { isWorkflowExecutorTask } from "../workflow/step-task";
 
 /** A work root a person started. It keeps the usual task controls; managed children and planner roots use dispatch.*. */
 export function userStartedRoot(ctx: Ctx, t: TaskRecord): boolean {
@@ -525,7 +525,7 @@ async function retryTask(
           ...(task.force ? { force: true } : {}),
           ...(executor ? { executor } : {}),
           // A retry of a workflow's executor task stays headless, also when the original predates the mark.
-          ...(startedForStep(ctx, task.id) ? { interactive: false }
+          ...(isWorkflowExecutorTask(ctx, task.id) ? { interactive: false, workflowStep: true }
             : task.interactive !== undefined ? { interactive: task.interactive } : {}),
           ...(task.group ? { group: task.group } : {}),
           // The retry belongs to whoever the original belongs to, not to whoever retried it.

@@ -901,6 +901,7 @@ async function delegateAgentRow(ctx: Ctx, run: RunRow, row: StepRow, stepDef: Ag
       title: stepTitle(live, row.stepId, row.branch),
       requestId,
       interactive: false,
+      workflowStep: true,
       ...(dispatch ? { dispatch } : {}),
       ...placement,
     }, e.spawn));
@@ -979,6 +980,7 @@ async function delegateFanoutBranch(ctx: Ctx, run: RunRow, row: StepRow, stepDef
       title: stepTitle(live, row.stepId, branch),
       requestId,
       interactive: false,
+      workflowStep: true,
       ...(dispatch ? { dispatch } : {}),
       ...placement,
     }, e.spawn));

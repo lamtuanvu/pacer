@@ -52,7 +52,7 @@ import { isRecordedStopPending } from "./recorded-stop-pending";
 import { type Brief, type ManagedSkipReason, TERMINAL_STATES, type TaskRecord, type WorktreeRequest } from "./types";
 import { messagingOverrideSchema, userStartedGrants } from "../messaging/types";
 import { callerParticipant } from "../messaging/participants";
-import { startedForStep } from "../workflow/step-task";
+import { isWorkflowExecutorTask } from "../workflow/step-task";
 
 export const EXECUTOR_DELEGATE_ERROR = "PACER_ROLE=executor: pacer executors cannot delegate onward; complete the assigned task directly.";
 export function validBase(base: string): boolean {
@@ -136,7 +136,7 @@ export class DelegateError extends Error {
 
 export const difficultyWarning = () => ({code: "difficulty_missing", field: "difficulty", values: ["simple", "standard", "complex"]});
 
-export interface DelegateInput { difficulty?: Difficulty; difficultySource?: "brief" | "unspecified"; model?: string; /** Trusted operation lifetime, never parsed from client/plugin input. */ admissionSignal?:AbortSignal; admissionDeadline?:number; admissionTaskLock?:string; admissionPaths?:readonly string[]; admissionPrepare?:()=>Promise<void>; admissionValidate?:(candidate:Readonly<DelegateInput>)=>void; /** Trusted commit discipline; never parsed from client/plugin input. */ commitWith?: (commit:()=>TaskRecord)=>TaskRecord; admissionContext?:()=>string; dispatch?: WorkOptions; workParent?: string; workGrant?: string; /** Same-root dependency task ids, applied before launch so the runner can be held. */ dependencies?: string[]; workRequest?: {scope:string;key:string;fingerprint:string}; /** Internal pre-admitted launch, never parsed from API input. */ admissionLease?: string; title?: string; requestId?: string; source?: TaskRecord["source"]; repoRef?: RepoRef; client?: string; repoValidated?: boolean; reuseWorktree?: string; baseBranch?: string; baseSha?: string; brief: Brief; kind?: string | null; executor?: string | null; timeoutMin?: number; retryOf?: string; force?: boolean; worktree?: WorktreeRequest; worktree_reason?: string; /** `pacer delegate --interactive`: routed and reviewed like any delegated task, but a `conversation` task with a live terminal. */ interactive?: boolean; /** `pacer delegate --group <name>`: lanes sharing a named Orca parent worktree. */ group?: string; origin?: string; callerReach?: import("../messaging/caller-reach").CallerReach; messaging?: import("../messaging/types").MessagingOverride; grant?: boolean }
+export interface DelegateInput { difficulty?: Difficulty; difficultySource?: "brief" | "unspecified"; model?: string; /** Trusted operation lifetime, never parsed from client/plugin input. */ admissionSignal?:AbortSignal; admissionDeadline?:number; admissionTaskLock?:string; admissionPaths?:readonly string[]; admissionPrepare?:()=>Promise<void>; admissionValidate?:(candidate:Readonly<DelegateInput>)=>void; /** Trusted commit discipline; never parsed from client/plugin input. */ commitWith?: (commit:()=>TaskRecord)=>TaskRecord; admissionContext?:()=>string; dispatch?: WorkOptions; workParent?: string; workGrant?: string; /** Same-root dependency task ids, applied before launch so the runner can be held. */ dependencies?: string[]; workRequest?: {scope:string;key:string;fingerprint:string}; /** Internal pre-admitted launch, never parsed from API input. */ admissionLease?: string; title?: string; requestId?: string; source?: TaskRecord["source"]; repoRef?: RepoRef; client?: string; repoValidated?: boolean; reuseWorktree?: string; baseBranch?: string; baseSha?: string; brief: Brief; kind?: string | null; executor?: string | null; timeoutMin?: number; retryOf?: string; force?: boolean; worktree?: WorktreeRequest; worktree_reason?: string; /** `pacer delegate --interactive`: routed and reviewed like any delegated task, but a `conversation` task with a live terminal. */ interactive?: boolean; /** A workflow executor task (a step, a branch, their children and retries); set by the host only, never parsed from API input. */ workflowStep?: boolean; /** `pacer delegate --group <name>`: lanes sharing a named Orca parent worktree. */ group?: string; origin?: string; callerReach?: import("../messaging/caller-reach").CallerReach; messaging?: import("../messaging/types").MessagingOverride; grant?: boolean }
 export type SpawnRunner = (ctx: Ctx, taskId: string) => number | undefined;
 
 /** How to re-invoke this pacer: `bun src/cli.ts` in development, the compiled binary otherwise. */
@@ -359,7 +359,7 @@ export function strictCandidateSkip(ctx: Ctx, s: Strategy, input: DelegateInput,
     ?? (input.kind || !s.routing.length ? executorsFor(input.kind ?? null, s) : s.routing.flatMap(rule => rule.executors.map(id => resolveRunner(s, id)?.id ?? id)));
   const misses: {code: ManagedSkipReason; detail: string}[] = [];
   // A workflow step task, and a retry of one, launches headless whatever the runner's configuration says.
-  const headless = !!input.requestId?.startsWith("wf:") || !!input.retryOf && startedForStep(ctx, input.retryOf);
+  const headless = !!input.workflowStep || !!input.retryOf && isWorkflowExecutorTask(ctx, input.retryOf);
   for (const id of new Set(ids)) {
     if (!input.executor && executorExclusion(ctx, s, id)) continue;
     const ready = strictReadiness(ctx, s, id, repo, {headless});
@@ -402,6 +402,7 @@ function commitDelegate(
     requestedExecutor: input.executor ?? null,
     timeoutS: Math.round((input.timeoutMin ?? DEFAULT_TIMEOUT_MIN) * 60),
     ...(input.interactive === false ? {interactive: false} : {}),
+    ...(input.workflowStep ? {workflowStep: true} : {}),
     ...(input.interactive ? {interactionMode: "conversation" as const, conversation: {activity: "starting" as const}, interactive: true} : {}),
     ...(input.group ? {group: input.group} : {}),
   }, created => {

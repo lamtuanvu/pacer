@@ -33,6 +33,7 @@ import { recordWorkReview } from "../dispatch/learning";
 import { pidAlive } from "../link/store";
 import { authorizeRunGrantOperation } from "../workflow/run-grant";
 import { STEP_SELF_OPS, questionStaysOnStep, verifiedStepWorker } from "../workflow/step-identity";
+import { isWorkflowExecutorTask } from "../workflow/step-task";
 
 // The assistant grant (`pag_`): the internal issue/revoke API the assistant service calls (spec §3).
 export { issueAssistantGrant, authorizeAssistantGrant, revokeAssistantGrants, ASSISTANT_GRANT_KIND, type AssistantGrant } from "../dispatch/work";
@@ -107,6 +108,8 @@ export async function delegateChild(ctx:Ctx,input:WorkInput,spawn:SpawnRunner=sp
   const request:DelegateInput={difficulty:options.difficulty, difficultySource:"brief",model:options.model,brief:{goal:input.goal,repo:parent.brief.repo,acceptance:input.acceptance,acceptanceTimeoutMin:input.acceptanceTimeoutMin,context:input.context,constraints:input.constraints,base:parentBase,worktreeBase:"head"},title:input.title,
    repoRef:parent.repo,repoValidated:true,kind:(KINDS as readonly string[]).includes(input.kind??"")?input.kind:null,executor:input.executor,source:"planner",dispatch:options,workParent:caller.taskId,
    workGrant:token,workRequest:{scope,key,fingerprint},worktree:"new",worktree_reason:"Isolated delegated child work",
+   // A child of a workflow's executor task launches headless, as its parent does.
+   ...(isWorkflowExecutorTask(ctx,caller.taskId)?{interactive:false,workflowStep:true}:{}),
    admissionTaskLock:caller.taskId,admissionPaths:[parentCheckout],admissionValidate:validateProgress,
    admissionPrepare:async()=>{const current=await boundedGitRead(ctx.run,["git","-C",parentCheckout,"rev-parse","--verify","HEAD"],10000);if(current.code!==0||current.stdout.trim()!==parentBase)throw new CoreError("conflict","Parent HEAD changed during child admission");}};
   const current=fresh();return delegateTask({...current,env:{...current.env,PACER_ROLE:undefined,PACER_WORK_GRANT:undefined}},request,spawn,loadStrategy(current));

@@ -293,6 +293,8 @@ export interface TaskRecord {
   title?: string;
   source?: "planner" | "ui" | "cli" | "onboarding";
   requestId?: string;
+  /** The host created this task for a workflow step, or as its child or retry: it launches headless. */
+  workflowStep?: boolean;
   repo?: RepoRef;
   client?: string;
   /** Checkpoint for the in-flight attempt, retained when its runner resumes. */

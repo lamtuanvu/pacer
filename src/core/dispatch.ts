@@ -23,7 +23,7 @@ import { exclusionReason, reason as makeReason, type Reason } from "../dispatch/
 import { readOnlyReviewReader } from "../dispatch/learning";
 import { slotTasksReadOnly, storedObservationsReadOnly, type ReadOnlyStore } from "../dispatch/readonly";
 import { pluginRegistry } from "../plugins";
-import { startedForStep } from "../workflow/step-task";
+import { isWorkflowExecutorTask } from "../workflow/step-task";
 
 /**
  * Switches previewDispatch to its read-only form for `dispatch.explain`: no `--version` spawn, no plugin start,
@@ -76,7 +76,7 @@ export async function previewDispatch(ctx: Ctx, input: unknown, deps: DispatchDe
   }
   const strict = deps.taskId ? getWork(ctx,deps.taskId)?.options.delegationEnforcement === "strict" : brief.delegationEnforcement !== "cooperative";
   // A workflow step task is judged by the headless launch it will make.
-  const headless = !!deps.taskId && startedForStep(ctx, deps.taskId);
+  const headless = !!deps.taskId && isWorkflowExecutorTask(ctx, deps.taskId);
   const use = slotUse((ro ? slotTasksReadOnly(ro.store) : listTasksWhere(ctx, {states: SLOT_STATES, all: true})).filter(t=>t.id!==deps.taskId),ctx);
   const allowed = new Set<string>();
   for (const runner of existing.ranked) {

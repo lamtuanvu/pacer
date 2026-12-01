@@ -8,19 +8,22 @@ import { defaultHooks } from "../src/classify/hooks";
 import { loadStrategy } from "../src/config/strategy";
 import { ensureRunnerIntegration } from "../src/core/integrations";
 import { retry } from "../src/core/tasks";
+import { reviewWork } from "../src/core/work";
+import { callOp } from "../src/api/ops";
 import {
   STRICT_INTERACTIVE_REASON, certifyExecutor, enforcementDiagnostics, enforcementExclusion, resolveEnforcementTarget,
 } from "../src/dispatch/enforcement";
-import { getWork, registerWork } from "../src/dispatch/work";
+import { getWork, issueWorkGrant, registerWork } from "../src/dispatch/work";
 import { selectBackend } from "../src/exec/backend";
 import { runnerEnv } from "../src/exec/launch";
 import { sendMessage } from "../src/messaging/send";
 import { runTask } from "../src/tasks/runner";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { TaskRecord } from "../src/tasks/types";
-import { startRun } from "../src/workflow/engine";
+import { onTaskSettled, recordStepResult, startRun } from "../src/workflow/engine";
+import { isWorkflowExecutorTask } from "../src/workflow/step-task";
 import type { WorkflowDef } from "../src/workflow/schema";
-import { addDefinition, stepsOfRun } from "../src/workflow/store";
+import { addDefinition, stepByTask, stepsOfRun } from "../src/workflow/store";
 import { eligibility } from "./fixtures/eligibility";
 import { fakeCtx, realRun } from "./helpers";
 
@@ -154,26 +157,107 @@ test("a follow-up message resumes a workflow step headless", async () => {
   } finally { f.cleanup(); }
 });
 
-/** A step task stored by an older version: its request id names the step, and nothing marks the launch mode. */
-function legacyStepTask({ ctx, repo }: Fixture): string {
-  const task = createTask(ctx, { brief: { goal: "legacy step", repo }, kind: "research", requestedExecutor: null,
-    timeoutS: 60, requestId: "wf:r-legacy:one:1:", placement: { requested: "current" } });
-  updateTask(ctx, task.id, t => { t.difficulty = "simple"; });
-  registerWork(ctx, task.id, { difficulty: "simple" });
-  return task.id;
+/** Strip what this version stores, leaving a task as an older version wrote it. */
+function asStoredBefore({ ctx }: Fixture, id: string) {
+  updateTask(ctx, id, t => { delete t.workflowStep; delete t.interactive; });
 }
 
 test("a step task stored before this rule, and its retry on another request, launch headless", async () => {
   const f = fixture("interactive");
   try {
     await certifyHeadless(f);
-    const id = legacyStepTask(f);
-    expectHeadlessDone(await launch(f, id));
-    const { retry: next } = await retry(f.ctx, id, { executor: "claude-code" }, { spawnRunner: () => {} });
+    const [id] = await stepTasks(f, agentStep);
+    asStoredBefore(f, id!);
+    expectHeadlessDone(await launch(f, id!));
+    asStoredBefore(f, id!);
+    const { retry: next } = await retry(f.ctx, id!, { executor: "claude-code" }, { spawnRunner: () => {} });
     expect(next.requestId).toBeUndefined();
     expect(readTask(f.ctx, next.id)?.interactive).toBe(false);
     expect(getWork(f.ctx, next.id)).toBeDefined();
     expectHeadlessDone(await launch(f, next.id));
+  } finally { f.cleanup(); }
+});
+
+/** A running step task asks for a child through its own work grant, as `dispatch.child` does. */
+async function childOf(f: Fixture, parent: string, executor?: string) {
+  updateTask(f.ctx, parent, t => { t.state = "running"; });
+  const ctx = { ...f.ctx, now: Date.now() / 1000 };
+  const grant = issueWorkGrant(ctx, parent, 1);
+  const granted = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_WORK_GRANT: grant } };
+  const child = await callOp(granted, "dispatch.child", { goal: "child work", requestId: "child-1", difficulty: "simple",
+    ...(executor ? { executor } : {}) }, { spawnRunner: () => 1 }) as { task_id: string };
+  return { id: child.task_id, granted };
+}
+
+for (const pinned of [true, false]) {
+  const route = pinned ? "a pinned" : "a routed";
+  test(`a child a workflow step delegates to ${route} executor launches headless and the step settles`, async () => {
+    const f = fixture();
+    try {
+      await certifyHeadless(f);
+      const [parent] = await stepTasks(f, agentStep);
+      const child = await childOf(f, parent!, pinned ? "claude-code" : undefined);
+      expect(readTask(f.ctx, child.id)?.interactive).toBe(false);
+      const done = await launch(f, child.id);
+      expectHeadlessDone(done);
+      await reviewWork({ ...child.granted, now: Date.now() / 1000 }, child.id, true, undefined, readTask(f.ctx, child.id)!.rev);
+      // The step reports its result as `pacer step result` does, then its attempt ends.
+      recordStepResult({ ...f.ctx, now: Date.now() / 1000 }, parent!, { ok: true });
+      const settled = await launch(f, parent!);
+      expectHeadlessDone(settled);
+      await onTaskSettled({ ...f.ctx, now: Date.now() / 1000 }, parent!, () => {});
+      expect(stepByTask(f.ctx, parent!)?.error).toBeUndefined();
+      expect(stepByTask(f.ctx, parent!)?.status).toBe("done");
+    } finally { f.cleanup(); }
+  });
+}
+
+test("a child of a step task, both stored before this rule, launches headless", async () => {
+  const f = fixture("interactive");
+  try {
+    await certifyHeadless(f);
+    const [parent] = await stepTasks(f, agentStep);
+    asStoredBefore(f, parent!);
+    const child = await childOf(f, parent!);
+    asStoredBefore(f, child.id);
+    expectHeadlessDone(await launch(f, child.id));
+  } finally { f.cleanup(); }
+});
+
+const CLAIM = "wf:r-claimed:one:1:";
+
+test("a delegation that claims a step's request id gets no workflow treatment", async () => {
+  const f = fixture("interactive");
+  try {
+    await certifyHeadless(f);
+    const sent = await callOp(f.ctx, "task.delegate", { goal: "claimed", repo: f.repo, request_id: CLAIM, executor: "claude-code",
+      difficulty: "simple", workflowStep: true }, { appAuthenticated: true, spawnRunner: () => 1 }) as { task_id: string };
+    const task = readTask(f.ctx, sent.task_id)!;
+    expect(task.workflowStep).toBeUndefined();
+    expect(task.interactive).toBeUndefined();
+    expect(isWorkflowExecutorTask(f.ctx, task.id)).toBe(false);
+    const result = await launch(f, task.id);
+    expect(result.interactive).toBeUndefined();
+    expect(result.state).toBe("failed");
+    expect(result.result?.report).toBe(`claude-code: ${STRICT_INTERACTIVE_REASON}`);
+  } finally { f.cleanup(); }
+});
+
+test("a submitted work item and its child cannot claim workflow treatment", async () => {
+  const f = fixture("interactive");
+  try {
+    await certifyHeadless(f);
+    const sent = await callOp(f.ctx, "dispatch.submit", { goal: "claimed root", repo: f.repo, requestId: CLAIM,
+      executor: "claude-code", workflowStep: true, options: { difficulty: "simple", allowDelegation: true } },
+      { spawnRunner: () => 1 }) as { task_id: string };
+    const child = await childOf(f, sent.task_id, "claude-code");
+    for (const id of [child.id, sent.task_id]) {
+      expect(isWorkflowExecutorTask(f.ctx, id)).toBe(false);
+      const result = await launch(f, id);
+      expect(result.interactive).toBeUndefined();
+      expect(result.state).toBe("failed");
+      expect(result.result?.report).toBe(`claude-code: ${STRICT_INTERACTIVE_REASON}`);
+    }
   } finally { f.cleanup(); }
 });
 

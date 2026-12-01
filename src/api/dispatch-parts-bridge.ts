@@ -9,7 +9,7 @@ import { openReadOnlyStore } from "../dispatch/readonly";
 import { executorExclusion } from "../executors/availability";
 import { draftStrategy } from "../strategy/service";
 import type { Ctx } from "../types";
-import { startedForStep } from "../workflow/step-task";
+import { isWorkflowExecutorTask } from "../workflow/step-task";
 
 const runners = z.array(z.string().min(1).max(256)).max(512);
 /**
@@ -58,7 +58,7 @@ export async function dispatchPartsFor(ctx: Ctx, input: unknown) {
     return enforcementDiagnosticsParts(ro, strategy, p.repo);
   }
   // `denied` names its task: a workflow step task is judged by the headless launch it makes.
-  const target = { headless: !!p.task && startedForStep(ro, p.task) };
+  const target = { headless: !!p.task && isWorkflowExecutorTask(ctx, p.task) };
   if (!p.cached) return Promise.all(p.runners.map(async runner => ({ runner, reason: await enforcementExclusion(ctx, strategy, runner, p.repo, false, target), unverified: null })));
   const store = openReadOnlyStore(ro);
   try {
