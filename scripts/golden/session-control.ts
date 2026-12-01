@@ -11,11 +11,7 @@ import {
   parseOpencodeSessions,
 } from "../../src/session/takeover";
 import { assertCallerCanInvoke } from "../../src/api/caller-policy";
-import {
-  viewerMessageFrames,
-  socketFrameMessage,
-} from "../../src/serve/session-ws";
-import { WireDecoder, FrameType, wire } from "../../src/session/framing";
+import { WireDecoder, FrameType, wire, socketFrameMessage, viewerMessageFrames } from "../../src/session/framing";
 import { renderSessionFrame } from "../../src/session/attach";
 import { stripQueryReplies } from "../../src/session/queries";
 import { pendingAfter } from "../../src/session/viewers";
