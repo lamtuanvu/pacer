@@ -26,8 +26,6 @@ import { triggerHandover } from "../tasks/handover-service";
 import { recoverFixtureHandover } from "../service/upgrade";
 import { compiledNativeFixture } from "../update/desktop/native-fixture";
 import { recoverJobs, registerJobDaemon } from "../jobs/registry";
-import { sessionWebSocket, upgradeSession, upgradeTerminal, upgradeAgentSession, type SessionWS } from "./session-ws";
-import { isExecutorSession } from "../install/role";
 import { randomBytes } from "node:crypto";
 import { checkSession, safeEqual } from "./app-auth";
 import { appPage, appRoute } from "./app-routes";
@@ -161,9 +159,8 @@ export function startServer(
     try{watchers.push(watch(dir,()=>{invalidateConsoleCache(initialCtx);scheduleSnapshot();}));}catch{}
   }
   refreshStatus();
-  let server: ReturnType<typeof Bun.serve<SessionWS>>;
-  try { server = Bun.serve<SessionWS>({
-    websocket: sessionWebSocket,
+  let server: ReturnType<typeof Bun.serve>;
+  try { server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 0,
@@ -767,15 +764,6 @@ export function startServer(
       if (attachmentResponse) return attachmentResponse;
       const captureResponse = await desktopCaptureRoute(req, getCtx());
       if (captureResponse) return captureResponse;
-      if (sessionRoute) return upgradeSession(req, server, getCtx(), sessionRoute[1]!);
-      if (agentSessionRoute) {
-        if (workGrant || isExecutorSession(requestCtx())) return new Response("forbidden\n", {status:403});
-        return upgradeAgentSession(req,server,getCtx(),agentSessionRoute[1]!,agentSessionRoute[2]!);
-      }
-      if (terminalRoute) {
-        if (workGrant || isExecutorSession(requestCtx())) return new Response("forbidden\n", { status: 403 });
-        return upgradeTerminal(req, server, getCtx(), terminalRoute[1]!);
-      }
       if (/^\/v[23]\//.test(pathname)) {
         // The local TUI holds the bearer token and proves the human with an app session it exchanged for
         // (X-Pacer-Session). A bearer alone stays the non-privileged `external:local`, and only identity changes:

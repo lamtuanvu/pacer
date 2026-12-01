@@ -4,8 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join } from "node:path";
 import { hostSupported, hostOlder, hostVersionView, negotiate, parseVersions, readSessionVersion, SESSION_PROTOCOL, writeSessionVersion } from "../src/session/protocol";
 import { ViewerHub } from "../src/session/viewers";
-import { FrameType, WireDecoder, wire } from "../src/session/framing";
-import { socketFrameMessage, viewerMessageFrames } from "../src/serve/session-ws";
+import { FrameType, WireDecoder, wire, socketFrameMessage, viewerMessageFrames } from "../src/session/framing";
 import { startRun } from "../src/supervisor/run";
 import { pruneTaskSessions } from "../src/session/retention";
 import { SCRIPTS } from "../src/remote/scripts";
