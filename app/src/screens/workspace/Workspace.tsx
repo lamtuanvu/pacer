@@ -241,6 +241,7 @@ export function Workspace({id,panel,query}:{id?:string;panel?:string;query:Route
   shellFor={shellFor}
   onSelect={task=>{setSelected(task.id);setRight('overview');sessionPanel(task);}}
   onClearSelection={()=>setSelected('')}
+  onRestoreSelection={setSelected}
   onToggle={taskId=>setExpanded(p=>({...p,[taskId]:!p[taskId]}))}
   onSession={sessionPanel}
   onShell={(task,s)=>open({id:s.id,task:task.id,kind:'shell',title:`Your shell · ${s.title}`,shell:s})}

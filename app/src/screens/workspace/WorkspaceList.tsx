@@ -119,7 +119,7 @@ function usePendingDismiss(
 
 export function WorkspaceList({
   id, query, tasks, work, attention, details, agents, shells, selected, expanded, activePanel, historyError, loading,
-  membersFor, shellFor, onSelect, onToggle, onSession, onShell, onAgent, onAttempt, onReloadHistory, onClearSelection,
+  membersFor, shellFor, onSelect, onToggle, onSession, onShell, onAgent, onAttempt, onReloadHistory, onClearSelection, onRestoreSelection,
 }: {
   id?: string;
   query: RouteQuery;
@@ -144,6 +144,7 @@ export function WorkspaceList({
   onAttempt: (task: ApiTask, n: number, label: string) => void;
   onReloadHistory: () => void;
   onClearSelection?: () => void;
+  onRestoreSelection?: (taskId: string) => void;
 }) {
   const key = useWorkspaceKey(id);
   const now = Date.now() / 1000;
@@ -161,6 +162,7 @@ export function WorkspaceList({
   const selectButton = useRef<HTMLButtonElement>(null);
   const liveRegion = useRef<HTMLParagraphElement>(null);
   const undoBarFocused = useRef(false);
+  const clearedSelection = useRef<string>();
   // Start unset so a selected card in collapsed Done opens on first mount.
   const prevSelected = useRef<string | undefined>(undefined);
   const dialogs = useDialogs();
@@ -253,7 +255,9 @@ export function WorkspaceList({
       .filter(Boolean) as string[][];
     if (!chains.length) return;
     const dismissedIds = new Set(chains.flat());
-    if (selected && dismissedIds.has(selected)) onClearSelection?.();
+    // Undo selects the task again, unless another one was picked in the meantime.
+    clearedSelection.current = selected && dismissedIds.has(selected) ? selected : undefined;
+    if (clearedSelection.current) onClearSelection?.();
     // Record before queue so a sync re-render cannot miss focus-in-bar for expiry.
     undoBarFocused.current = true;
     dismiss.queue(chains);
@@ -471,6 +475,7 @@ export function WorkspaceList({
       <Button ref={undoButton} size="sm" onClick={() => {
         dismiss.undo();
         undoBarFocused.current = false;
+        if (clearedSelection.current && (!selected || selected === clearedSelection.current)) onRestoreSelection?.(clearedSelection.current);
         // Undo removes this button; focus Select on the next frame once the bar is gone.
         requestAnimationFrame(() => selectButton.current?.focus());
       }}>Undo</Button>

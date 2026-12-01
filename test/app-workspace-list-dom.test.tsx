@@ -57,6 +57,9 @@ function stubBrowserApis(dom: ReturnType<typeof installDom>) {
 async function openList(options: {
   tasks?: ClientTask[];
   selecting?: boolean;
+  selected?: string;
+  onClearSelection?: () => void;
+  onRestoreSelection?: (id: string) => void;
 } = {}) {
   resetWorkspaceDismissForTests();
   const dom = installDom();
@@ -91,6 +94,9 @@ async function openList(options: {
           agents={[]}
           shells={[]}
           expanded={{}}
+          selected={options.selected}
+          onClearSelection={options.onClearSelection}
+          onRestoreSelection={options.onRestoreSelection}
           activePanel=""
           membersFor={() => []}
           shellFor={() => false}
@@ -181,6 +187,17 @@ test("undo bar keeps a stable focus target after Undo", async () => {
   expect(select).toBeTruthy();
   await act(async () => { click(undo!); await tick(); await tick(); });
   expect(dom.doc.activeElement).toBe(select);
+  await unmount(dom);
+  dom.restore();
+});
+
+test("Undo selects the dismissed task again", async () => {
+  const seen: string[] = [];
+  const { dom, all: nodes } = await openList({ selected: "stop", onClearSelection: () => seen.push("cleared"), onRestoreSelection: id => seen.push(id) });
+  await dismissViaMore(nodes, "Stopped task");
+  const undo = nodes().find(n => n.localName === "button" && domText(n).trim() === "Undo");
+  await act(async () => { click(undo!); await tick(); await tick(); });
+  expect(seen).toEqual(["cleared", "stop"]);
   await unmount(dom);
   dom.restore();
 });
