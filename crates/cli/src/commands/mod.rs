@@ -29,6 +29,7 @@ pub mod executor;
 pub mod hosts;
 pub mod limits;
 pub mod machine;
+pub mod msg;
 pub mod project;
 pub mod route;
 pub mod session;

@@ -1,0 +1,333 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "msg-nope",
+      "argv": [
+        "msg",
+        "nope"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer msg send|inbox|log|read|confirm|close|policy|hook\n"
+      }
+    },
+    {
+      "name": "msg-send-arity",
+      "argv": [
+        "msg",
+        "send",
+        "only-one"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer msg send <task|participant> | --to <participant> \"<text>\" [--question] [--answer <id>] [--request-id <k>] [--wait] [--json]\n"
+      }
+    },
+    {
+      "name": "msg-send-duplicate",
+      "argv": [
+        "msg",
+        "send",
+        "--to",
+        "human",
+        "--to",
+        "codex",
+        "hi"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: duplicate option: --to\n"
+      }
+    },
+    {
+      "name": "msg-send-missing-task",
+      "argv": [
+        "msg",
+        "send",
+        "t-20260115-180000-cafe",
+        "hello"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: Unknown task t-20260115-180000-cafe\n"
+      }
+    },
+    {
+      "name": "msg-log-arity",
+      "argv": [
+        "msg",
+        "log"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: task: Invalid input: expected string, received undefined\n"
+      }
+    },
+    {
+      "name": "msg-read-arity",
+      "argv": [
+        "msg",
+        "read"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: ids: Too small: expected array to have >=1 items\n"
+      }
+    },
+    {
+      "name": "msg-close-arity",
+      "argv": [
+        "msg",
+        "close"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: task: Invalid input: expected string, received undefined\n"
+      }
+    },
+    {
+      "name": "msg-hook-bad",
+      "argv": [
+        "msg",
+        "hook",
+        "stop"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer msg hook session|stop|prompt --planner <claude-code|codex>\n"
+      }
+    },
+    {
+      "name": "msg-hook-bad-kind",
+      "argv": [
+        "msg",
+        "hook",
+        "stop",
+        "--planner",
+        "gemini"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer msg hook session|stop|prompt --planner <claude-code|codex>\n"
+      }
+    },
+    {
+      "name": "tree-usage",
+      "argv": [
+        "tree"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer tree <task> [--json]\n"
+      }
+    },
+    {
+      "name": "tree-arity",
+      "argv": [
+        "tree",
+        "a",
+        "b"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer tree <task> [--json]\n"
+      }
+    },
+    {
+      "name": "tree-missing",
+      "argv": [
+        "tree",
+        "t-20260115-180000-cafe"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "task:t-20260115-180000-cafe  missing (closed)  pending 0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-hook-stop",
+      "argv": [
+        "msg",
+        "hook",
+        "stop",
+        "--planner",
+        "codex"
+      ],
+      "home": "basic",
+      "service": "none",
+      "stdin": "{}",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-inbox",
+      "argv": [
+        "msg",
+        "inbox"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "inbox for external:local\n\n(no messages)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-inbox-all-json",
+      "argv": [
+        "msg",
+        "inbox",
+        "--all",
+        "--json"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"participant\": \"external:local\",\n  \"messages\": []\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-read-none",
+      "argv": [
+        "msg",
+        "read",
+        "m-00000000000000-deadbeef"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "marked 0 read\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-log-missing",
+      "argv": [
+        "msg",
+        "log",
+        "t-20260115-180000-cafe"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "(no messages)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-close-missing",
+      "argv": [
+        "msg",
+        "close",
+        "t-20260115-180000-cafe"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: Unknown participant task:t-20260115-180000-cafe\n"
+      }
+    },
+    {
+      "name": "msg-policy",
+      "argv": [
+        "msg",
+        "policy"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"config\": {\n    \"defaults\": true,\n    \"rules\": [],\n    \"message\": {\n      \"max_bytes\": 65536\n    },\n    \"tree\": {\n      \"max_turns\": 50\n    },\n    \"liveness\": {\n      \"interval_s\": 60,\n      \"backoff_max_s\": 900,\n      \"max_nudges\": 3,\n      \"nudge_in_modes\": [\n        \"relaxed\",\n        \"normal\",\n        \"strict\",\n        \"emergency\"\n      ],\n      \"escalate_after_s\": 900,\n      \"caller_wake_after_s\": 300,\n      \"caller_wake_in_modes\": [\n        \"relaxed\",\n        \"normal\"\n      ],\n      \"retry_delivery\": true\n    },\n    \"hooks\": {\n      \"stop\": \"block\",\n      \"stop_release_after\": 2\n    },\n    \"grants\": {\n      \"user_started_tasks\": \"on\"\n    },\n    \"keep_worktree_days\": 7\n  },\n  \"rules\": [\n    {\n      \"effect\": \"allow\",\n      \"from_kind\": \"human\",\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"to_kind\": \"human\",\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"from_position\": \"top\",\n      \"relation\": [\n        \"child\",\n        \"top_peer\"\n      ],\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"from_position\": \"child\",\n      \"relation\": [\n        \"parent\"\n      ],\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"from_position\": \"child\",\n      \"relation\": [\n        \"sibling\",\n        \"child\"\n      ],\n      \"grant\": \"required\",\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"from_kind\": \"external\",\n      \"relation\": [\n        \"child\"\n      ],\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"relation\": [\n        \"run_peer\"\n      ],\n      \"layer\": \"default\"\n    }\n  ]\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-policy-check",
+      "argv": [
+        "msg",
+        "policy",
+        "--check",
+        "--from",
+        "human",
+        "--to",
+        "codex:worker",
+        "--kind",
+        "message"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: check.to: Invalid string: must match pattern /^(human|broker|external:[A-Za-z0-9._:-]{1,128}|task:t-\\d{8}-\\d{6}-[0-9a-f]{4})$/\n"
+      }
+    }
+  ]
+}

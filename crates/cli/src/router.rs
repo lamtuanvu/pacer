@@ -215,6 +215,8 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
         "session" => return Some(emit(&commands::session::session(&args[1..], env))),
         "machine" => return Some(emit(&commands::machine::machine(&args[1..], env))),
         "discovery" => return Some(emit(&commands::discovery::discovery(&args[1..], env))),
+        "msg" => return Some(emit(&commands::msg::msg(&args[1..], env))),
+        "tree" => return Some(emit(&commands::msg::tree(&args[1..], env))),
         "config" => return Some(emit(&commands::config::config(&args[1..], env))),
         "open" => return Some(emit(&commands::open::open(&args[1..], env))),
         "doctor" => return Some(emit(&commands::doctor::doctor(&args[1..], env))),

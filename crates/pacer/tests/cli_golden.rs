@@ -57,3 +57,11 @@ fn clients_goldens() {
         include_str!("../../cli/tests/golden/cli/clients.json"),
     );
 }
+
+#[test]
+fn msg_goldens() {
+    golden::run_area(
+        "msg",
+        include_str!("../../cli/tests/golden/cli/msg.json"),
+    );
+}

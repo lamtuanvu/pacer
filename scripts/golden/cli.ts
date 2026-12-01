@@ -27,6 +27,7 @@ import { cases as adminReads } from "./cli/cases/admin-reads";
 import { cases as admin } from "./cli/cases/admin";
 import { cases as dispatch } from "./cli/cases/dispatch";
 import { cases as clients } from "./cli/cases/clients";
+import { cases as msg } from "./cli/cases/msg";
 import { outPath as sessionIoPath, record as recordSessionIo } from "./cli/session-io";
 
 export type GoldenError = { code: string; message: string; hint?: string };
@@ -80,6 +81,7 @@ const areas: { name: string; cases: CliCase[] }[] = [
   { name: "admin", cases: admin },
   { name: "dispatch", cases: dispatch },
   { name: "clients", cases: clients },
+  { name: "msg", cases: msg },
 ];
 
 const envFor = (home: string, user: string, extra: Record<string, string>) => {
