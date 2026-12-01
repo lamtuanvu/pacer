@@ -304,7 +304,7 @@ export function selectedDismissableIds(
   if (excluded > 0) {
     return {
       ids,
-      reason: `${excluded} selected ${excluded === 1 ? "task is" : "tasks are"} still running or waiting, so they stay out of this dismiss.`,
+      reason: `${excluded} selected ${excluded === 1 ? "task is" : "tasks are"} still running or waiting, so ${excluded === 1 ? "it stays" : "they stay"} out of this dismiss.`,
     };
   }
   return { ids };
