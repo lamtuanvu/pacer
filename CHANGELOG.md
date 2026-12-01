@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-01
+
 ### Changed
 
 - Native subagent control is inspected, probed and renewed for the headless launch, the only one that can be certified, whatever launch mode the runner is configured with. A runner on the interactive default (or set to `session: interactive`) no longer reads as unsupported in Dispatcher or `pacer dispatch enforcement`.
