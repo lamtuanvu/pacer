@@ -302,16 +302,16 @@ describe("schedule repository follows managed work", () => {
   });
 });
 
-test("planner schedule key shares managed launch-mode resolution with enforcement", async () => {
+test("planner schedule key and certification target the headless launch even when the runner resolves interactive", async () => {
   const ctx = fakeCtx(), repo = setupEnforcementContext(ctx);
   writeStrategyYaml(ctx, "auto");
   const strategy = loadStrategy(ctx);
-  // Simulate managed work gaining interactive support: both callers must follow it.
   const mode = spyOn(launch, "launchModeFor").mockReturnValue({ mode: "interactive", explicit: false });
   try {
-    const target = await resolveEnforcementTarget(ctx, strategy, "claude-code", repo);
+    const target = await resolveEnforcementTarget(ctx, strategy, "claude-code", repo, { headless: true });
     expect(plannerScheduleKey(strategy)).toBe(JSON.stringify([target.runner, target.account, target.launchMode]));
-    expect(mode).toHaveBeenCalledTimes(2);
-    expect(mode.mock.calls.every(call => call[2]?.managed === true)).toBe(true);
+    expect(target.launchMode).toBe("headless");
+    // A check without the headless request still follows the configured mode.
+    expect((await resolveEnforcementTarget(ctx, strategy, "claude-code", repo)).launchMode).toBe("interactive");
   } finally { mode.mockRestore(); }
 });

@@ -22,6 +22,7 @@ import { recordConsent } from "../dispatch/certification-schedule";
 import { authorizeEnforcementToken } from "../dispatch/enforcement-token";
 import { appendWorkEvent, dispatchDatabase, updateWorkDecision } from "../dispatch/store";
 import { enforcementExclusion } from "../dispatch/enforcement";
+import { startedForStep } from "../workflow/step-task";
 import { clientControlOps } from "./ops-client-control";
 import pkg from "../../package.json";
 import { PROTOCOL_VERSION } from "./protocol";
@@ -652,7 +653,7 @@ export const OPS: Record<string, OpDef> = {
     appendWorkEvent(ctx,attempt.taskId,"native-child.denied",{agent:p.agent,attempt:attempt.attempt});
     const task=readTask(ctx,attempt.taskId);
     if(task?.executor){
-      const reason=await enforcementExclusion(ctx,loadStrategy(ctx),task.executor,task.repo?.path??task.brief.repo);
+      const reason=await enforcementExclusion(ctx,loadStrategy(ctx),task.executor,task.repo?.path??task.brief.repo,false,{headless:startedForStep(ctx,task.id)});
       if(reason){
         const row=dispatchDatabase(ctx).query<{data:string},[string,number]>("SELECT data FROM work_decisions WHERE task_id=? AND attempt=?").get(attempt.taskId,attempt.attempt);
         const existing=row?(JSON.parse(row.data) as {enforcement?:Record<string,unknown>}).enforcement:undefined;

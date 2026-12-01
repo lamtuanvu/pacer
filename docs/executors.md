@@ -168,6 +168,13 @@ Pacer picks the mode in this order:
 2. The global `execution.launch_mode` (`interactive` or `headless`).
 3. `interactive`.
 
+Tasks a workflow delegates to an executor are the exception. Agent steps (including
+reviewer steps), fan-out branches, and their retries, send-backs and follow-up
+messages always launch headless on the direct backend, whatever the runner's
+`session:` or `execution.launch_mode` says. A step task stored by an older version
+changes to headless when its next attempt starts. Planner turns are not affected:
+they stay headless unless the step sets `interactive: true`.
+
 ```sh
 pacer config set execution.launch_mode headless
 ```
@@ -183,7 +190,8 @@ Codex accounts routed through OpenCode use OpenCode's capabilities.
 Strict native subagent control is currently certified only for headless launches.
 Strict dispatch therefore refuses an unsupported interactive launch; it does not
 silently change the launch mode or weaken enforcement. Explicit headless strict
-work retains its existing certification requirements.
+work retains its existing certification requirements. Workflow executor tasks launch
+headless, so strict workflow steps need only the runner's headless certificate.
 
 An interactive terminal remains owned and answerable while waiting for input,
 including after `pacer ask` and after a turn ends. Waiting time is excluded from
@@ -195,6 +203,7 @@ as `needs_input` while retaining running ownership internally. Orca workers rema
 owned while an unanswered question is open, without the former four-hour expiry.
 Retries and follow-up turns follow the configured mode; default follow-ups replay
 the thread interactively instead of launching a hidden headless continuation.
+Workflow executor tasks resume headless.
 
 The launch mode and `execution.backend` combine as follows:
 

@@ -243,6 +243,7 @@ export async function startStepTask(
     title: input.title,
     requestId: input.requestId,
     workParent: rootId,
+    interactive: false,
     ...(dispatch ? { dispatch } : {}),
     ...(input.worktree ? { worktree: input.worktree } : {}),
     ...(input.worktree_reason ? { worktree_reason: input.worktree_reason } : {}),

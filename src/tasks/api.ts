@@ -52,6 +52,7 @@ import { isRecordedStopPending } from "./recorded-stop-pending";
 import { type Brief, type ManagedSkipReason, TERMINAL_STATES, type TaskRecord, type WorktreeRequest } from "./types";
 import { messagingOverrideSchema, userStartedGrants } from "../messaging/types";
 import { callerParticipant } from "../messaging/participants";
+import { startedForStep } from "../workflow/step-task";
 
 export const EXECUTOR_DELEGATE_ERROR = "PACER_ROLE=executor: pacer executors cannot delegate onward; complete the assigned task directly.";
 export function validBase(base: string): boolean {
@@ -357,9 +358,11 @@ export function strictCandidateSkip(ctx: Ctx, s: Strategy, input: DelegateInput,
   const ids = input.executor ? [input.executor] : selection?.executors
     ?? (input.kind || !s.routing.length ? executorsFor(input.kind ?? null, s) : s.routing.flatMap(rule => rule.executors.map(id => resolveRunner(s, id)?.id ?? id)));
   const misses: {code: ManagedSkipReason; detail: string}[] = [];
+  // A workflow step task, and a retry of one, launches headless whatever the runner's configuration says.
+  const headless = !!input.requestId?.startsWith("wf:") || !!input.retryOf && startedForStep(ctx, input.retryOf);
   for (const id of new Set(ids)) {
     if (!input.executor && executorExclusion(ctx, s, id)) continue;
-    const ready = strictReadiness(ctx, s, id, repo);
+    const ready = strictReadiness(ctx, s, id, repo, {headless});
     if (ready.ready) return null;
     misses.push({code: ready.code, detail: `${id}: ${ready.detail}`});
   }

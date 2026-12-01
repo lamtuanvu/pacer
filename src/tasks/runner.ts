@@ -75,6 +75,8 @@ import { resolvePlacement, reuseWorktreePlacement, TERMINAL_STATES, type Attempt
 import { liveTurnForTask } from "../workflow/wakeups";
 import { issueRunGrant } from "../workflow/run-grant";
 import { orchestratorRootRun, pinTurnPlanner, plannerWaitDetail, rankTurnPlanner, turnPlanner } from "../workflow/turn-planner";
+import { startedForStep } from "../workflow/step-task";
+import { taskLaunchChoice } from "../exec/launch";
 
 export const MAX_ATTEMPTS = 3;
 /** Only a structured executor identity is evidence of the model actually used. */
@@ -226,7 +228,7 @@ async function unmanageUnreachableRoot(ctx: Ctx, strategy: Strategy, task: TaskR
   if (hasChildren()) return false;
   const repo = task.repo?.path ?? task.brief.repo, reasons: string[] = [];
   for (const runner of new Set(routable)) {
-    const reason = await enforcementExclusion({...ctx, now: Date.now()/1000}, strategy, runner, repo);
+    const reason = await enforcementExclusion({...ctx, now: Date.now()/1000}, strategy, runner, repo, false, {headless: startedForStep(ctx, task.id)});
     if (!reason) return false;
     reasons.push(`${runner}: ${reason}`);
   }
@@ -249,6 +251,8 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
     return JSON.stringify([repo,t.brief.goal.trim(),t.brief.acceptance?.trim()??""]);
   };
   let duplicate:string|undefined;
+  // A workflow's executor task launches headless, whatever the strategy or runner default says.
+  const headless=startedForStep(ctx,id);
   let task=await withLock(ctx,`brief-${createHash("sha256").update(key(initial)).digest("hex")}`,async()=>{
     return withLock(ctx, "slots", async () => withTaskLock(ctx,id,()=>{
       const current=readTask(ctx,id);
@@ -268,6 +272,8 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
       started=true;
       return updateTask(ctx,id,t=>{
         t.runnerPid=process.pid;t.runnerPacer=currentVersion();delete t.queue;
+        // A new attempt of a step task stored without the headless mark (an older version's, or a retry of one) gains it.
+        if(!resumable && headless) t.interactive=false;
         if(dispatched) t.attemptStartedAt=Date.now()/1000;
       });
     }));
@@ -652,7 +658,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         const selectedRunner = resolveRunner(s, pick);
         if (selectedRunner) await ensureRunnerIntegration(ctx, selectedRunner);
       }
-      const backend = resuming || deps.runAttempt ? null : needsDirectBackend(task, work?.options.delegationEnforcement === "strict") ? directBackend : await selectBackend(ctx, s, undefined, pick);
+      const backend = resuming || deps.runAttempt ? null : needsDirectBackend(task, work?.options.delegationEnforcement === "strict") ? directBackend : await selectBackend(ctx, s, undefined, pick, headless ? taskLaunchChoice(task) : undefined);
       attemptedBackend = backend?.id ?? "direct";
       const localOwnerCandidate = !resuming && !deps.runAttempt && backend?.id === "direct" &&
         ctx.env.PACER_BACKEND !== "orca" && task.interactionMode !== "conversation" &&
@@ -771,9 +777,9 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
       if(work?.options.delegationEnforcement==="strict"&&!(resuming&&handedOver)){
         const checkedCtx={...ctx,now:Date.now()/1000};
         const checkedRepo=task.repo?.path??task.brief.repo;
-        let reason=await enforcementExclusion(checkedCtx,s,pick,checkedRepo,task.interactionMode==="conversation");
+        let reason=await enforcementExclusion(checkedCtx,s,pick,checkedRepo,task.interactionMode==="conversation",{headless});
         let evidence:ReturnType<typeof certificateEvidence>|undefined;
-        if(!reason)try{evidence=certificateEvidence(checkedCtx,await resolveEnforcementTarget(checkedCtx,s,pick,checkedRepo));}
+        if(!reason)try{evidence=certificateEvidence(checkedCtx,await resolveEnforcementTarget(checkedCtx,s,pick,checkedRepo,{headless}));}
         catch(error){reason=error instanceof Error?error.message:"Native subagent control is unverified";}
         if(reason===STRICT_INTERACTIVE_REASON&&pick===task.requestedExecutor){
           releaseDispatch(ctx,id);

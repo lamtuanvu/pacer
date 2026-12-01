@@ -23,6 +23,7 @@ import { exclusionReason, reason as makeReason, type Reason } from "../dispatch/
 import { readOnlyReviewReader } from "../dispatch/learning";
 import { slotTasksReadOnly, storedObservationsReadOnly, type ReadOnlyStore } from "../dispatch/readonly";
 import { pluginRegistry } from "../plugins";
+import { startedForStep } from "../workflow/step-task";
 
 /**
  * Switches previewDispatch to its read-only form for `dispatch.explain`: no `--version` spawn, no plugin start,
@@ -74,6 +75,8 @@ export async function previewDispatch(ctx: Ctx, input: unknown, deps: DispatchDe
     if (!ro.store.available) ro.uncertainty.push(makeReason("tasks_unavailable", "info"));
   }
   const strict = deps.taskId ? getWork(ctx,deps.taskId)?.options.delegationEnforcement === "strict" : brief.delegationEnforcement !== "cooperative";
+  // A workflow step task is judged by the headless launch it will make.
+  const headless = !!deps.taskId && startedForStep(ctx, deps.taskId);
   const use = slotUse((ro ? slotTasksReadOnly(ro.store) : listTasksWhere(ctx, {states: SLOT_STATES, all: true})).filter(t=>t.id!==deps.taskId),ctx);
   const allowed = new Set<string>();
   for (const runner of existing.ranked) {
@@ -82,10 +85,10 @@ export async function previewDispatch(ctx: Ctx, input: unknown, deps: DispatchDe
     const unknownHost = host && (!cached || cached.at > ctx.now || ctx.now - cached.at >= 60);
     let reason: string | null = null;
     if (strict && ro) {
-      const checked = await enforcementExclusionCached(ctx, strategy, runner.id, repo.path, ro.store);
+      const checked = await enforcementExclusionCached(ctx, strategy, runner.id, repo.path, ro.store, false, {headless});
       reason = checked.reason;
       if (checked.unverified) ro.uncertainty.push(makeReason("enforcement_unverified", "info", {agent: checked.unverified}, runner.id));
-    } else if (strict) reason = await enforcementExclusion(ctx,strategy,runner.id,repo.path,deps.taskId?readTask(ctx,deps.taskId)?.interactionMode==="conversation":false);
+    } else if (strict) reason = await enforcementExclusion(ctx,strategy,runner.id,repo.path,deps.taskId?readTask(ctx,deps.taskId)?.interactionMode==="conversation":false,{headless});
     const otherReason = deps.includePlanner && host ? "scoped child delegation requires local grant transport" : slotBlock(strategy, runner.id, use) ?? (unknownHost ? `host ${host} reachability unknown (cached preview)` : await remoteExclusion({ ...ctx, readOnly: true }, strategy, runner.id, {repo: repo.path, placement: "new"}, {reachable: async () => cached?.reachable === true, skipSlots: true}));
     if (reason || otherReason) {
       excluded.push({id: runner.id, reason: reason ?? otherReason!});
