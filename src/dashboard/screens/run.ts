@@ -228,9 +228,12 @@ export function runViewScreen(ctx: ScreenCtx, runId: string): ScreenView {
   const hold = (ctx.s.attention ?? []).find(item =>
     item.kind === "publish_hold" && item.run?.id === runId);
   if (hold) {
+    // Hold prose sits in the list pane: wrap to that width so 120/160 columns
+    // do not clip mid-sentence when the list is 52 cells wide.
+    const holdWidth = (ctx.wide ? 52 : ctx.width) - MARK;
     list.push(blank());
     list.push({ line: heading(ctx.theme, "Publishing failed") });
-    for (const line of wrap(hold.detail, ctx.width - MARK)) {
+    for (const line of wrap(hold.detail, holdWidth)) {
       list.push({ line: [span(line, { fg: "warn" })] });
     }
   }

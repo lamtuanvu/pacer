@@ -851,16 +851,23 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
     const stopTarget = run.parentRunId ? (getRun(ctx, rootRunId(ctx, run.id)) ?? run) : run;
     const root = stopTarget;
     const rows = stepsOfRun(ctx, run.id);
+    // Same gates as failedStepItems: blocked/retrying/acting planner, and an open
+    // step wake, hide Retry/Skip. A chosen child's hold only offers Stop (Retry
+    // lives on the parent), so its text must not claim Retry or Skip.
     const personCanAct = root.orchestratorState !== "blocked"
       && root.orchestratorState !== "retrying"
       && !plannerActing(ctx, root.id);
-    const retryOffered = retryable && personCanAct;
-    const skipOffered = personCanAct && failed.some(s => {
-      const allowed = failedBranchActions(ctx, rows, s);
-      if (!allowed.skip) return false;
+    const wakeOpen = (s: StepRow) => {
       const ref = stepWakeRef(s.runId, s.stepId, s.attempt, s.branch);
-      return !(["step_failed", "step_invalid"] as const)
+      return (["step_failed", "step_invalid"] as const)
         .some(cause => hasOpenWakeup(ctx, root.id, cause, ref));
+    };
+    const onParent = !run.parentRunId;
+    const retryOffered = onParent && retryable && personCanAct
+      && failed.some(s => failedBranchActions(ctx, rows, s).retry && !wakeOpen(s));
+    const skipOffered = onParent && personCanAct && failed.some(s => {
+      const allowed = failedBranchActions(ctx, rows, s);
+      return !!allowed.skip && !wakeOpen(s);
     });
     const guidance = retryOffered
       ? "Retry the failed step, or stop the run."

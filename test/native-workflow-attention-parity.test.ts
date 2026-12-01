@@ -64,6 +64,9 @@ async function fixture(): Promise<{ ctx: Ctx; ids: string[]; runs: string[] }> {
     kind: "publish_approved", choice: "approve", reason: `tip=${"a".repeat(40)}`,
   });
   await failRun(ctx, child.id, "publishing loop exhausted", undefined, deps);
+  // Pause the hold root so a live HTTP service cannot start a planner turn between
+  // the twin snapshot reads (expect_rev would otherwise drift).
+  updateRun(ctx, root.id, getRun(ctx, root.id)!.rev, { pausedReason: "person" });
   const derived = deriveWorkflowAttention(ctx).map(item => item.id);
   const pick = (prefix: string) => {
     const id = derived.find(candidate => candidate.startsWith(prefix));
@@ -205,6 +208,9 @@ for (const [transport, run] of [["stdio", stdio], ["HTTP", http]] as const) {
     const nativeHome = twin(ctx), forwardHome = twin(ctx);
     const requests = calls(ids);
     const native = await run(nativeHome, "", requests);
+    // HTTP previously raced when a planner turn landed between reads; with the
+    // hold root paused, an 8s gap on one twin must still match.
+    if (transport === "HTTP") await Bun.sleep(8_000);
     const forwarded = await run(forwardHome, ALL, requests);
     expect(forwarded.native).toEqual([]);
     expect(native.replies).toEqual(forwarded.replies);

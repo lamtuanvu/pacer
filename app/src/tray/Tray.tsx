@@ -297,7 +297,7 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
           const detail = item.detail?.trim();
           const taskTitle=<strong className="tray-ellipsis" title={shortTitle({ ...item, fullTitle: task?.fullTitle })}>{shortTitle({ ...item, fullTitle: task?.fullTitle })}</strong>;
           // Run items and gates use the shared status; ordinary task rows keep the board's waiting/failure glyphs.
-          const runOrGate = !!item.gate || item.kind === "orchestrator_failed";
+          const runOrGate = !!item.gate || item.kind === "orchestrator_failed" || item.kind === "publish_hold";
           const tone = runOrGate ? (status.tone === "neutral" ? "info" : status.tone)
             : item.kind === "failed" ? "bad" : item.kind === "review" ? "info" : "warn";
           const glyph = runOrGate ? status.glyph

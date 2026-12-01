@@ -14,8 +14,9 @@ import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 import { safeText } from "../dashboard/frame";
 import { shellCommand } from "../install/fsx";
 import type { Ctx } from "../types";
-import { unpublishedApproval } from "../workflow/publish-hold";
+import { deriveWorkflowAttention } from "../workflow/attention";
 import { failedBranchActions } from "../workflow/review";
+import { getRun, rootRunId } from "../workflow/store";
 import type { FailedBranchRow } from "../view-model/failed-branch";
 
 const USAGE = "usage: pacer run start <workflow|auto> --brief <text> [--repo <path>] [--title <t>] [--priority urgent|normal|background] [--publish draft] | list [--status <s>] | show <id> | graph <id> [--version N] | submit-graph --file <path> --id <run> --step <step> | answer <id> <step> <answer> | stop <id> | retry-orchestrator <id> | sync <id> | publish <id> --title <t> --body-file <path> [--draft] | cleanup <id> [--delete-branch] [--yes] | auto <id> on|off | planner <id> <agent> | budget <id> [--turns N] [--messages N] | priority <id> urgent|normal|background | pause <id> | resume <id> | seen <id> | decide <id> <step> <choice> --reason <text> | decide --json '{\"id\",\"kind\":\"summary\",\"summary\":\"…\"}' | decide <id> --json '{\"kind\":\"summary\",\"summary\":\"…\"}' | choose <id> <step> <workflow> --reason <text> [--json]";
@@ -99,10 +100,33 @@ function nextActions(
       ? `failed step ${named}: ${parts.join("  or  ")}`
       : `failed step ${named}: ${parts[0]}`);
   }
-  if (unpublishedApproval(ctx, run.id) && failed.length) {
-    lines.push(
-      `publishing was approved but did not happen: stop with ${shellCommand(["pacer", "run", "stop", run.id])}`,
-    );
+  // Same stop target Needs you uses: the hold's run.stop (root when a chosen
+  // child is held). Show on the held run and on its router root.
+  const hold = deriveWorkflowAttention(ctx).find(item => {
+    if (item.kind !== "publish_hold" || !item.run) return false;
+    if (item.run.id === run.id) return true;
+    return rootRunId(ctx, item.run.id) === run.id;
+  });
+  if (hold) {
+    const stop = hold.actions.find(a => a.op === "run.stop");
+    const stopId = typeof stop?.params.id === "string" ? stop.params.id : run.id;
+    const stopTarget = getRun(ctx, stopId);
+    const stopName = stopTarget?.title?.trim() || stopTarget?.workflow || stopId;
+    const held = hold.run ? getRun(ctx, hold.run.id) : null;
+    const heldName = held?.title?.trim() || held?.workflow || hold.run?.id;
+    if (stopId !== run.id && heldName) {
+      lines.push(
+        `publishing was approved but did not happen: stop with ${shellCommand(["pacer", "run", "stop", stopId])} (stops "${stopName}" and this chosen workflow)`,
+      );
+    } else if (stopId === run.id && hold.run && hold.run.id !== run.id && heldName) {
+      lines.push(
+        `publishing was approved but did not happen: stop with ${shellCommand(["pacer", "run", "stop", stopId])} (stops "${stopName}" and chosen workflow "${heldName}")`,
+      );
+    } else {
+      lines.push(
+        `publishing was approved but did not happen: stop with ${shellCommand(["pacer", "run", "stop", stopId])}`,
+      );
+    }
   }
   return lines;
 }

@@ -20,7 +20,7 @@ import {
   addDefinition, getRun, rootRunId, setRunBranch, stepsOfRun, updateRun, workflowDatabase,
 } from "../src/workflow/store";
 import { advanceRuns } from "../src/workflow/tick";
-import { completeWakeupRef, stepWakeRef } from "../src/workflow/wakeups";
+import { completeWakeupRef, enqueueWakeup, stepWakeRef } from "../src/workflow/wakeups";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
 
 const work = (prompt: string) => ({ type: "agent" as const, code: false, prompt });
@@ -125,6 +125,42 @@ describe("publish_hold instruction truth (B4)", () => {
     const hold = deriveWorkflowAttention(w.ctx).find(i => i.id === `publish_hold:${run.id}`)!;
     expect(hold.detail).not.toMatch(/Retry the failed step/i);
     expect(hold.actions.map(a => a.label)).toEqual(["Stop run"]);
+  });
+
+  test("an open failed-step wake hides Retry from hold detail (same gate as Skip)", async () => {
+    const { w, run } = await heldLeaf();
+    const ship = stepsOfRun(w.ctx, run.id).filter(s => s.stepId === "ship").at(-1)!;
+    enqueueWakeup(w.ctx, {
+      runId: run.id,
+      cause: "step_failed",
+      ref: stepWakeRef(ship.runId, ship.stepId, ship.attempt, ship.branch),
+    });
+    const hold = deriveWorkflowAttention(w.ctx).find(i => i.id === `publish_hold:${run.id}`)!;
+    expect(hold.detail).not.toMatch(/Retry the failed step/i);
+    expect(hold.actions.map(a => a.label)).toEqual(["Stop run"]);
+    expect(deriveWorkflowAttention(w.ctx).some(i => i.id.startsWith(`step_failed:${run.id}:`))).toBe(false);
+  });
+
+  test("a held chosen child's hold does not claim Retry (Retry is on the parent)", async () => {
+    const w = world();
+    const root = await startRun(w.ctx, {
+      workflow: router.id, repo: w.repo, brief: "b", title: "Release via router",
+    }, undefined, w.deps);
+    const child = await chooseWorkflow(w.ctx, {
+      runId: root.id, stepId: "pick", workflow: leaf.id, reason: "pick leaf",
+    }, undefined, w.deps);
+    setRunBranch(w.ctx, child.id, { branch: "main", base_ref: "main", base_sha: w.sha });
+    updateRun(w.ctx, child.id, getRun(w.ctx, child.id)!.rev, { title: "Billing release" });
+    await answerHumanStep(w.ctx, child.id, "gate", "approve", getRun(w.ctx, child.id)!.rev, w.deps);
+    const taskId = w.latest(child.id, "ship").taskId!;
+    updateTask(w.ctx, taskId, t => { t.state = "failed"; });
+    await w.tick();
+
+    const childHold = deriveWorkflowAttention(w.ctx).find(i => i.id === `publish_hold:${child.id}`)!;
+    expect(childHold.detail).not.toMatch(/Retry the failed step|Skip the failed step/i);
+    expect(childHold.detail).toMatch(/Stop the run/);
+    expect(childHold.actions.map(a => a.label)).toEqual(["Stop run"]);
+    expect(childHold.actions[0]!.params.id).toBe(rootRunId(w.ctx, child.id));
   });
 
   test("skip of a failed publishing step that reopens approval does not claim the run continues finished", async () => {
