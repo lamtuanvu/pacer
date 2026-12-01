@@ -1,5 +1,5 @@
 id: pacer-dev/bug
-version: 1
+version: 2
 title: Bug fix
 inputs: { brief: string }
 steps:
@@ -30,6 +30,7 @@ steps:
     type: agent
     role: orchestrator
     prompt: prompts/open-pr.md
+    result: { required: [published] }
   done:
     type: end
 edges:
@@ -38,4 +39,5 @@ edges:
   - [test, approve_publish]
   - [approve_publish, open_pr, "result.answer == 'approve'"]
   - [approve_publish, test, "result.answer == 'revise'", { max_loops: 2 }]
-  - [open_pr, done]
+  - [open_pr, done, "result.published == true"]
+  - [open_pr, approve_publish, "not (result.published == true)", { max_loops: 3 }]

@@ -216,6 +216,18 @@ test('v2 snapshot and events strip workflow attention while leaving other items'
       actions: [],
       notify: 'all',
     },
+    {
+      id: 'publish_hold:r1',
+      kind: 'question',
+      severity: 'blocked',
+      repo: null,
+      title: 'hold',
+      detail: 'd',
+      raisedAt: 1,
+      since: 1,
+      actions: [{ label: 'Stop run', op: 'run.stop', params: { id: 'r1' } }],
+      notify: 'important',
+    },
     // Kind alone must also filter, even with a non-prefix id.
     {
       id: 'custom:orch',

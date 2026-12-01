@@ -977,7 +977,7 @@ pub fn dispatch_enforcement_denied<'a>(
                         .map(str::to_owned)
                 })
                 .unwrap_or_default();
-            let reason = exclusion_reason(executor, &repo, bridge).await?;
+            let reason = exclusion_reason(executor, &repo, &task_id, bridge).await?;
             if let Some(reason) = reason {
                 let loss = json!({ "at": ctx.now, "reason": reason });
                 update_work_decision_loss(ctx, &task_id, attempt, &loss)?;
@@ -1144,10 +1144,12 @@ fn update_work_decision_loss(
 }
 
 /// The runner's native-control exclusion reason for `repo`, via the existing
-/// `dispatch.enforcement-exclusions` bridge kind (`cached: false`).
+/// `dispatch.enforcement-exclusions` bridge kind (`cached: false`). `task`
+/// lets Core judge a workflow step task by the headless launch it makes.
 async fn exclusion_reason(
     runner: &str,
     repo: &str,
+    task: &str,
     bridge: &mut dyn Bridge,
 ) -> Result<Option<String>, CoreError> {
     let parts = bridge
@@ -1156,6 +1158,7 @@ async fn exclusion_reason(
             "repo": repo,
             "runners": [runner],
             "cached": false,
+            "task": task,
         }))
         .await?;
     let entry = parts

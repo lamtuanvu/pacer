@@ -1,4 +1,4 @@
-import type { Action } from "../../attention/types";
+import type { Action, AttentionItem } from "../../attention/types";
 import { agentInfo, runnerAgent } from "../../view-model/agents";
 import { executorLabel, type AccountLike } from "../../view-model/words";
 import { clock } from "../../view-model/time";
@@ -29,7 +29,8 @@ const SECTION_IDS: Record<string, string> = {
   strategies: "strategies", updates: "updates", notifications: "notifications", appearance: "appearance", hosts: "hosts",
 };
 /** Service actions become TUI acts. `ui.open` navigates inside the TUI; unknown ops are hidden (UI-13). */
-export function serviceAct(ctx: ScreenCtx, action: Action, subject?: string): Act | undefined {
+/** `item` is the attention item offering the action: a run action reads that offer again before sending. */
+export function serviceAct(ctx: ScreenCtx, action: Action, subject?: string, item?: AttentionItem): Act | undefined {
   if (action.op === "ui.open") {
     const view = String(action.params.view ?? ""), id = typeof action.params.id === "string" ? action.params.id : undefined;
     if (view === "run" && id) return { label: "Open run", effect: { type: "run-view", id } };
@@ -46,8 +47,10 @@ export function serviceAct(ctx: ScreenCtx, action: Action, subject?: string): Ac
   if (!ctx.supports(action.op)) return undefined;
   return {
     label: action.label,
-    effect: { type: "action", action },
-    ...(action.confirm ? { confirm: { title: action.confirm } } : {}),
+    effect: { type: "action", action, ...(item ? { offer: item } : {}) },
+    // An answer that asks first is a human step's, and a skip moves a run past failed
+    // work: a stray Enter must send neither.
+    ...(action.confirm ? { confirm: { title: action.confirm, ...(action.op === "question.answer" || action.op === "step.skip" || action.op === "run.stop" ? { body: [action.confirm], defaultNo: true } : {}) } } : {}),
     ...(action.style === "danger" ? { danger: true } : {}),
     ...(subject ? { subject } : {}),
   };

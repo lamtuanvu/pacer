@@ -6,12 +6,15 @@ import {
   reviewerPanels, sentenceCase, stripSteps, testsAndPr, type BoardChild, type BoardInput, type BoardMessage, type BoardQuestion,
 } from "../../../../src/view-model/run-board";
 import {
-  orchestratorBlock, pausedReasonLabel, runAge, runPriorityLabel, runStatus, waitsOnLabel, awaitsVerdict,
+  orchestratorBlock, pausedReasonLabel, runAge, runPriorityLabel, runStatus, waitsOnLabel,
   RUN_QUESTIONS_ERROR, RUN_SEEN_ERROR,
 } from "../../../../src/view-model/runs";
+import { attentionStatus } from "../../../../src/view-model/words";
+import { runWaitsOn } from "../../../../src/view-model/run-gate";
 import type { RunQuestionView } from "../../data/runs";
 import { runIdentity, useRetryFocus, useRunDetail, useRunSeen } from "./run-data";
 import { useActions } from "../../data/action-context";
+import { ActionButton } from "../ActionButton";
 import { Alert } from "../../ds/Alert";
 import { Button, ButtonLink } from "../../ds/Button";
 import { Page } from "../../ds/Page";
@@ -90,7 +93,6 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
   const run = isObj(raw) ? raw : null;
   const orchTaskId = typeof run?.orchestratorTaskId === "string" ? run.orchestratorTaskId : "";
   const canAnswer = ops.has("question.answer");
-  const canMessage = !!orchTaskId && ops.has("msg.send");
   const requestedArtifact = artifactFromHash();
 
   const avail = view ? boardAvailability(view.input, !!orchTaskId) : { brainstorm: false, review: false, execution: false, tests: false };
@@ -105,11 +107,6 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
     void load();
   };
   const reloadQuestion = () => { setAnnounce("This question changed. Showing the latest version."); void load(); };
-  const send = async (body: string) => {
-    const call = runner ? <T,>(op: string, params?: unknown) => runner.call<T>(op, params) : api.call.bind(api);
-    await call("msg.send", { to: `task:${orchTaskId}`, body });
-    await load();
-  };
 
   // Header facts
   const snapRun = state.snapshot?.runs?.find(r => r.id === runId);
@@ -117,8 +114,8 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
   const pausedReason = typeof run?.pausedReason === "string" ? run.pausedReason : typeof snapRun?.paused_reason === "string" ? snapRun.paused_reason : undefined;
   const status = runStatus(pausedReason ? "paused" : String(run?.status ?? "running"));
   const openQuestions = (view?.questions ?? []).filter(isOpenForPerson);
-  const waits = !openQuestions.length && awaitsVerdict(runId, state.snapshot?.attention) ? "review"
-    : snapRun?.waits_on ?? (openQuestions.length ? "you" : status.label === "Waiting" ? "orchestrator" : "-");
+  const runAttention = (state.snapshot?.attention ?? []).filter((item: { run?: { id: string } }) => item.run?.id === runId);
+  const waits = runWaitsOn({ id: runId, status: status.label === "Waiting" ? "waiting" : undefined, waitsOn: snapRun?.waits_on }, state.snapshot?.attention, openQuestions.length > 0);
   const orch = isObj(run?.orchestrator) ? run!.orchestrator as { state?: string; planner?: string; reason?: string; next_wake_at?: number } : undefined;
   const orchLine = sentenceCase(orchestratorBlock(orch, now));
   const orchAttention = orchestratorNeedsAttention(orch);
@@ -127,7 +124,7 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
   const backHref = withQuery("#/runs", query);
 
   const rail = view ? (
-    <ConversationRail entries={conversationRail({ ...view.input, questions: (view.input.questions ?? []).filter(q => !openQuestions.some(o => o.id === q.id)) }, orchTaskId || undefined)} now={now} canMessage={canMessage} onSend={send} messagesError={detailState?.messagesError} />
+    <ConversationRail entries={conversationRail({ ...view.input, questions: (view.input.questions ?? []).filter(q => !openQuestions.some(o => o.id === q.id)) }, orchTaskId || undefined)} now={now} messagesError={detailState?.messagesError} />
   ) : null;
   const railNode = frame ? <><FrameSlot name="right">{rail}</FrameSlot>{frame.inline ? rail : null}</> : rail;
 
@@ -179,9 +176,33 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
           <span className="rv-fact">Started {runAge(createdAt, now)}</span>
         </div>
         {pausedReason ? <Alert tone="warning" title={pausedReasonLabel(pausedReason)}><p>Steps already running finish; nothing new starts until the run resumes.</p></Alert> : null}
-        {orchAttention
+        {orchAttention && !runAttention.some((item: any) => item.kind === "orchestrator_failed")
           ? <Alert tone="warning" title={orch?.state === "retrying" ? "The planner is retrying" : "The planner is blocked"}><p data-orchestrator>{orchLine}</p></Alert>
           : <p className="rv-cap" data-orchestrator>{orchLine}</p>}
+        {runAttention.filter((item: any) => item.kind !== "question").length ? (
+          <section className="rv-section" aria-label="Needs your attention">
+            <h2 className="rv-title">Needs your attention</h2>
+            {runAttention.filter((item: any) => item.kind !== "question").map((item: any) => {
+              const status = attentionStatus(item, state.snapshot?.tasks ?? []);
+              const gone = (s: { snapshot: typeof state.snapshot }) => !s.snapshot?.attention?.some((a: { id: string; since?: number }) => a.id === item.id && a.since === item.since);
+              return <div key={item.id} className="ny-item" data-attention-id={item.id}>
+                <span aria-hidden="true" className={`ny-glyph ny-glyph--${status.tone === "neutral" ? "info" : status.tone}`}>{status.glyph}</span>
+                <div className="ny-gate">
+                  <span className="ny-title-line"><span className="ny-title">{item.title}</span><Pill tone={status.tone}>{status.label}</Pill></span>
+                  <span className="ny-reason">{item.detail}</span>
+                </div>
+                <span className="ny-actions">
+                  {(item.kind === "review" || item.gate?.kind === "step_review") && (item.taskId || item.run?.id)
+                    ? <ButtonLink typography="board" size="sm" href={item.taskId ? `#/tasks/${encodeURIComponent(item.taskId)}/review` : `#/runs/${encodeURIComponent(item.run.id)}`}>Review</ButtonLink>
+                    : null}
+                  {item.actions.filter((action: any) => action.op !== "ui.open").map((action: any) =>
+                    // As offered: the runner reads the run's revision again just before sending.
+                    <ActionButton key={action.label} runner={runner} id={`${item.id}:${action.label}`} item={item} action={action} confirmDone={gone} />)}
+                </span>
+              </div>;
+            })}
+          </section>
+        ) : null}
 
         {offered.length > 1 ? (
           <div className="rv-boards" role="group" aria-label="Run boards">
@@ -204,7 +225,11 @@ export function RunView({ runId, query, fetchText }: { runId: string; query: Rou
           {openQuestions.length ? (
             <section className="rv-section" aria-label="Needs your answer">
               <h2 className="rv-title">Needs your answer</h2>
-              {openQuestions.map(q => <RunQuestionCard key={q.id} question={q} canAnswer={canAnswer} api={api} onAnswered={answered} onConflict={reloadQuestion} />)}
+              {openQuestions.map(q => {
+                const attn = runAttention.find((item: { id: string }) => item.id === `question:${q.id}`);
+                return <RunQuestionCard key={q.id} question={q} canAnswer={canAnswer} api={api} onAnswered={answered} onConflict={reloadQuestion}
+                  attentionItem={attn} />;
+              })}
             </section>
           ) : null}
           {railNode}

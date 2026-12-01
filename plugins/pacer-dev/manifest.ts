@@ -2,7 +2,7 @@ import type { PluginManifest } from "@pacer/plugin";
 
 export const manifest = {
   id: "pacer-dev",
-  version: "1.0.1",
+  version: "1.1.0",
   publisher: "pacer",
   host: ">=1.12.0",
   contributes: {

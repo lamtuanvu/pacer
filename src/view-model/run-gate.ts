@@ -1,5 +1,6 @@
 /** Workflow review-gate items and verdict results, in the words every surface uses. Framework-free. */
 import type { AttentionItem } from "../attention/types";
+import { awaitsVerdict } from "./runs";
 import { mergeConflictStatus, stepReviewStatus, taskStatus, type Status, type TaskStatusInput } from "./words";
 
 /** What accepting does: an ordinary task, and a workflow code step. */
@@ -35,17 +36,73 @@ export function verdictAnnouncement(action: { label?: string; op: string; params
   const verdict = action.op === "task.review" ? String(action.params.verdict) : "";
   return Object.hasOwn(VERDICT_SAID, verdict) ? VERDICT_SAID[verdict]! : null;
 }
+/** What to announce for Needs-you / run-view actions after they take effect (R2). */
+export function actionAnnouncement(action: { label?: string; op: string; params: Record<string, unknown> }): string | null {
+  const verdict = verdictAnnouncement(action);
+  if (verdict) return verdict;
+  if (action.op === "question.answer") {
+    const answer = String(action.params.answer ?? "").trim();
+    return answer ? `Answered ${answer}.` : "Answer submitted.";
+  }
+  if (action.op === "step.retry") return "Retrying the step.";
+  if (action.op === "step.skip") {
+    const step = typeof action.params.step === "string" ? action.params.step : "";
+    const branch = typeof action.params.branch === "string" ? action.params.branch : "";
+    const named = step ? (branch ? `${step}/${branch}` : step) : "";
+    const dismiss = /dismiss/i.test(action.label ?? "");
+    if (dismiss) return named ? `Failure dismissed: ${named}.` : "Failure dismissed.";
+    return "Skipping the step.";
+  }
+  if (action.op === "run.retry_orchestrator") return "Retrying the planner.";
+  if (action.op === "run.stop") return "Stopped the run.";
+  return null;
+}
 /** The tasks of a run's steps whose merge conflicted. */
 export const conflictedTasks = (attention: Items): Set<string> =>
   new Set((attention ?? []).flatMap(item => item.gate?.kind === "step_conflict" && item.taskId ? [item.taskId] : []));
 /** What a run's gates ask of the person, short enough for the board's two-line note;
  *  null when none is open. */
-export function runGateNote(runId: string, attention: Items): string | null {
+export function runGateNote(runId: string, attention: readonly { run?: { id: string }; gate?: { kind: string } }[] | undefined): string | null {
   const kinds = new Set((attention ?? []).flatMap(item => item.gate && item.run?.id === runId ? [item.gate.kind] : []));
   if (kinds.has("step_conflict") || kinds.has("branch_conflict")) return "A conflict waits for you";
   if (kinds.has("adoption")) return "The run is blocked";
   return kinds.has("step_review") ? "A review waits for you" : null;
 }
+/** What the run-level words read of an attention item. */
+type RunItems = readonly { id: string; kind: string; run?: { id: string }; gate?: { kind: string }; question?: unknown }[] | undefined;
+/** An item of the run that only the person's action moves, besides its questions and reviews. */
+const needsPerson = (item: NonNullable<RunItems>[number]) =>
+  item.kind === "orchestrator_failed" || item.kind === "publish_hold"
+  || item.gate?.kind === "branch_conflict" || item.id.startsWith("budget_spent:");
+/**
+ * What a run waits on, for every surface: an open question for the person, then a review, then anything else only
+ * the person can move (a failed step, a blocked planner, a conflict, a spent budget), then the service's own word.
+ * `openQuestion` is the screen's own reading of the run's questions; without it the attention items speak.
+ */
+export function runWaitsOn(run: { id: string; status?: string; waitsOn?: string }, attention: RunItems, openQuestion = false): string {
+  const own = (attention ?? []).filter(item => item.run?.id === run.id);
+  if (openQuestion || own.some(item => item.kind === "question" && item.question)) return "you";
+  if (awaitsVerdict(run.id, attention)) return "review";
+  if (own.some(needsPerson)) return "you";
+  if (run.waitsOn && run.waitsOn !== "nothing") return run.waitsOn;
+  if (run.status === "waiting") return "orchestrator";
+  return run.waitsOn ?? "-";
+}
+/** What the Live board's You station says; it never says nothing waits where `waitsOn` names the person. */
+export function runPersonNote(runId: string, attention: RunItems, waitsOn?: string, openQuestion = false): string {
+  const own = (attention ?? []).filter(item => item.run?.id === runId);
+  if (openQuestion || own.some(item => item.kind === "question" && item.question)) return "A question waits for you";
+  const gate = runGateNote(runId, attention);
+  if (gate) return gate;
+  if (own.some(item => item.id.startsWith("step_failed:"))) return "A failed step waits for you";
+  if (own.some(item => item.id.startsWith("budget_spent:"))) return "The planning budget waits for you";
+  if (own.some(item => item.kind === "orchestrator_failed")) return "The planner waits for you";
+  return waitsOn === "you" || waitsOn === "person" ? "This run waits for you" : "Nothing waits on you";
+}
+/** Said when an accepted action's row never changes and its choices work again. */
+export const UNCHANGED_WORDS = "Nothing has changed yet. You can try again.";
+/** Said when a refused action's row is still waiting: nothing handled it, so the person can press again. */
+export const NOT_APPLIED_WORDS = "That wasn't applied. You can try again.";
 export const acceptWords = (item: AttentionItem | undefined): string => item?.gate ? MERGE_ON_ACCEPT_WORDS : RECORD_ONLY_WORDS;
 export const isConflictGate = (item: AttentionItem | undefined): boolean =>
   item?.gate?.kind === "step_conflict" || item?.gate?.kind === "branch_conflict";

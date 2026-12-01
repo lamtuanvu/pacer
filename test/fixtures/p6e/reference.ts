@@ -6,6 +6,7 @@ import { z } from "zod";
 import { CoreError } from "../../../src/core/errors";
 import { isReviewGate, REVIEW_GATE_STAYS } from "../../../src/view-model/run-gate";
 import { workActionRequestId } from "../../../src/work/action-id";
+import { takesMessages } from "../../../src/view-model/words";
 const transpiler = new Bun.Transpiler({ loader: "ts" });
 function load(path: string, names: string[], deps: Record<string, any>) {
   const source = transpiler
@@ -59,6 +60,7 @@ const rules = load("src/attention/rules.ts", ["deriveItems", "sortItems", "CALLE
   awaitsAnswer,
   executorName,
   workActionRequestId,
+  takesMessages,
 });
 const taskAttention = load("src/core/task-attention.ts", ["deriveTaskItems"], {
   ...taskFns,

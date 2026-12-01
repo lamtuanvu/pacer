@@ -3,7 +3,7 @@ import type {ComponentType} from "preact";
 import {Button} from "../../ds/Button";
 import {Skeleton} from "../../ds/Patterns";
 
-type ThreadProps={id:string;closed:boolean;notice?:string|null};
+type ThreadProps={id:string;closed:boolean;notice?:string|null;noMessages?:boolean};
 /** The thread and its view model load on first use, like LazyWork, to keep app.js inside its budget. */
 let resolvedView: ComponentType<ThreadProps>|null = null;
 export function LazyThread(props:ThreadProps){

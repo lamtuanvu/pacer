@@ -27,6 +27,12 @@ impl Item {
         self.fields.get(key).unwrap_or(&Value::Null)
     }
 }
+
+/// A workflow planner task takes no messages: only answers to its own questions reach it.
+fn takes_messages(t: &Value) -> bool {
+    t["kind"] != "orchestrate"
+}
+
 fn open(label: &str, params: Value) -> Value {
     json!({"label":label,"op":"ui.open","params":params})
 }
@@ -384,10 +390,14 @@ pub fn derive(input: &Value, time: f64) -> Vec<Item> {
                 id,
                 goal,
                 &stalled_detail(&t["liveness"], time),
-                vec![open(
-                    "Open messages",
-                    json!({"view":"task","id":id,"tab":"messages"}),
-                )],
+                vec![if takes_messages(t) {
+                    open(
+                        "Open messages",
+                        json!({"view":"task","id":id,"tab":"messages"}),
+                    )
+                } else {
+                    open("Open task", json!({"view":"task","id":id}))
+                }],
                 x,
                 Some(t),
             );
@@ -403,7 +413,7 @@ pub fn derive(input: &Value, time: f64) -> Vec<Item> {
                 .unwrap_or(&t["updatedAt"])
                 .clone();
             x["raisedAt"] = x["since"].clone();
-            let answerable = has && !truth(&t["review"]) && state != "stopped";
+            let answerable = has && takes_messages(t) && !truth(&t["review"]) && state != "stopped";
             let mut act = if answerable {
                 open("Answer", json!({"view":"task","id":id,"tab":"answer"}))
             } else {
@@ -935,5 +945,26 @@ mod gate_tests {
         ] {
             assert!(refused.is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod planner_message_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_stalled_planner_is_opened_not_messaged() {
+        let task = json!({"id":"t-1","title":"orchestrate","goal":"orchestrate","kind":"orchestrate","state":"done","updatedAt":10,
+            "liveness":{"stalled":true,"reason":"no_progress","since":40}});
+        let items = derive(
+            &json!({"tasks":[task],"executors":[],"accounts":[],"setup":{"items":[]}}),
+            100.0,
+        );
+        let label = items
+            .iter()
+            .find(|item| item.get("kind") == "stalled")
+            .map(|item| item.get("actions")[0]["label"].clone());
+        assert_eq!(label, Some(json!("Open task")));
     }
 }

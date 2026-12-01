@@ -1,5 +1,5 @@
 id: pacer-dev/feature
-version: 2
+version: 4
 title: Feature (generated plan)
 inputs: { brief: string }
 policy:
@@ -47,6 +47,7 @@ steps:
     type: agent
     role: orchestrator
     prompt: prompts/open-pr.md
+    result: { required: [published] }
   done:
     type: end
 edges:
@@ -58,4 +59,5 @@ edges:
   - [plan, approve_publish, "result.status == 'done'"]
   - [approve_publish, open_pr, "result.answer == 'approve'"]
   - [approve_publish, plan, "result.answer == 'revise'", { max_loops: 2 }]
-  - [open_pr, done]
+  - [open_pr, done, "result.published == true"]
+  - [open_pr, approve_publish, "not (result.published == true)", { max_loops: 3 }]

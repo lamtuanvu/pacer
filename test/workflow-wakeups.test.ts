@@ -10,9 +10,11 @@ import {
   needsOrchestrator,
   openWakeups,
   releaseWakeups,
+  stepWakeRef,
+  wakeCauseStillOpen,
   type WakeCause,
 } from "../src/workflow/wakeups";
-import { insertRun, insertStep, workflowDatabase } from "../src/workflow/store";
+import { insertRun, insertStep, updateStep, workflowDatabase } from "../src/workflow/store";
 import { fakeCtx, tmpDir } from "./helpers";
 
 const NOW = 1_700_000_000;
@@ -165,4 +167,43 @@ test("workflow_runs gains the orchestrator columns in place", () => {
   ).get(run.id)!;
   expect(row.auto).toBe(0);
   expect(row.planner).toBeNull();
+});
+
+test("needsOrchestrator keeps ordinary and held fan-out failures while the join waits; drops them after join", () => {
+  const ctx = fakeCtx({ now: NOW });
+  const run = insertRun(ctx, { workflow: "t/fan", version: 1, repo: tmpDir(), brief: "b" });
+  // Ordinary failure: retryable while the join still waits.
+  insertStep(ctx, {
+    runId: run.id, stepId: "review", attempt: 1, branch: "a",
+    status: "running", taskId: "t-a",
+  });
+  updateStep(ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "a" }, {
+    status: "failed", error: "executor error: boom",
+  });
+  // Held review reject: person/planner may retry or skip.
+  insertStep(ctx, {
+    runId: run.id, stepId: "review", attempt: 1, branch: "b",
+    status: "running", taskId: "t-b",
+  });
+  updateStep(ctx, { runId: run.id, stepId: "review", attempt: 1, branch: "b" }, {
+    status: "failed", error: "review rejected",
+  });
+  // Sibling still running so the run stays live.
+  insertStep(ctx, {
+    runId: run.id, stepId: "review", attempt: 1, branch: "c",
+    status: "running", taskId: "t-c",
+  });
+
+  const ordinaryRef = stepWakeRef(run.id, "review", 1, "a");
+  const heldRef = stepWakeRef(run.id, "review", 1, "b");
+  const needed = needsOrchestrator(ctx).filter(n => n.runId === run.id && n.cause === "step_failed");
+  expect(needed.map(n => n.ref).sort()).toEqual([ordinaryRef, heldRef].sort());
+  expect(wakeCauseStillOpen(ctx, run.id, "step_failed", ordinaryRef)).toBe(true);
+  expect(wakeCauseStillOpen(ctx, run.id, "step_failed", heldRef)).toBe(true);
+
+  // Join row: neither failure is actionable any more.
+  insertStep(ctx, { runId: run.id, stepId: "review", attempt: 1, status: "done" });
+  expect(needsOrchestrator(ctx).filter(n => n.runId === run.id && n.cause === "step_failed")).toEqual([]);
+  expect(wakeCauseStillOpen(ctx, run.id, "step_failed", ordinaryRef)).toBe(false);
+  expect(wakeCauseStillOpen(ctx, run.id, "step_failed", heldRef)).toBe(false);
 });

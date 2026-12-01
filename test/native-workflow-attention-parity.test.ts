@@ -9,7 +9,7 @@ import { fakeCtx, tmpDir } from "./helpers";
 import { spawnPinned } from "./port-isolation";
 import { startRun, type EngineDeps } from "../src/workflow/engine";
 import { deriveWorkflowAttention } from "../src/workflow/attention";
-import { addDefinition, getRun, updateRun } from "../src/workflow/store";
+import { addDefinition, getRun, recordDecision, updateRun, workflowDatabase } from "../src/workflow/store";
 import type { WorkflowDef } from "../src/workflow/schema";
 import { REVIEW_GATE_STAYS } from "../src/view-model/run-gate";
 import type { Ctx } from "../src/types";
@@ -17,9 +17,9 @@ import type { Ctx } from "../src/types";
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const core = JSON.stringify([process.execPath, join(import.meta.dir, "../src/cli.ts")]);
 const ALL = "snapshot.get,attention.snooze,attention.dismiss";
-const WORKFLOW = /^(question:q_|run_review:|budget_|orchestrator_failed:|unresolved_wake:)/;
+const WORKFLOW = /^(question:q_|run_review:|budget_|orchestrator_failed:|step_failed:|unresolved_wake:|publish_hold:)/;
 
-/** Three live runs, each with a person question; one planner is blocked, one has spent its planning budget. */
+/** Live runs with person questions, planner/budget items, and a real publish_hold. */
 async function fixture(): Promise<{ ctx: Ctx; ids: string[]; runs: string[] }> {
   const ctx = fakeCtx({ now: Math.floor(Date.now() / 1000) - 60, which: () => null });
   mkdirSync(join(ctx.pacerHome, "state"), { recursive: true, mode: 0o700 });
@@ -29,12 +29,44 @@ async function fixture(): Promise<{ ctx: Ctx; ids: string[]; runs: string[] }> {
     steps: { sign: { type: "human", question: { text: "Sign?", kind: "approve_revise" } }, done: { type: "end" } },
     edges: [{ from: "sign", to: "done" }],
   };
+  const router: WorkflowDef = {
+    id: "n/router", version: 1, entry: "pick",
+    steps: { pick: { type: "choose_workflow" }, done: { type: "end" } },
+    edges: [{ from: "pick", to: "done" }],
+  };
+  const leaf: WorkflowDef = {
+    id: "n/leaf", version: 1, entry: "gate",
+    steps: {
+      gate: { type: "human", decision: "must", approves: "publish", question: { text: "Ship?", kind: "approve_revise" } },
+      done: { type: "end" },
+    },
+    edges: [{ from: "gate", to: "done", when: "result.answer == 'approve'" }],
+  };
   addDefinition(ctx, def, JSON.stringify(def), { prompts: {} });
+  addDefinition(ctx, router, JSON.stringify(router), { prompts: {} });
+  addDefinition(ctx, leaf, JSON.stringify(leaf), { prompts: {} });
   const deps: EngineDeps = { delegate: async () => { throw new Error("no agent step"); }, stopTask: () => {} };
   const runs: string[] = [];
   for (let i = 0; i < 3; i++) runs.push((await startRun(ctx, { workflow: def.id, repo: ctx.home, brief: "b" }, undefined, deps)).id);
   updateRun(ctx, runs[1]!, getRun(ctx, runs[1]!)!.rev, { orchestratorState: "blocked", reason: "three failures" });
   updateRun(ctx, runs[2]!, getRun(ctx, runs[2]!)!.rev, { spent: JSON.stringify({ orchestrator_turns: 9999, message_turns: 0 }) });
+  // The first run's question is one the publishing backstop opened: both sides add Stop run.
+  workflowDatabase(ctx).query(`UPDATE workflow_steps SET "trigger" = ? WHERE run_id = ?`)
+    .run(`publish-hold:${runs[0]}/sign#1`, runs[0]!);
+  // A choose whose approved child failed to publish raises publish_hold: (S1).
+  // Seed the approval decision directly — answerHumanStep needs a run branch tip.
+  const { chooseWorkflow, failRun } = await import("../src/workflow/engine");
+  const root = await startRun(ctx, { workflow: router.id, repo: ctx.home, brief: "hold" }, undefined, deps);
+  runs.push(root.id);
+  const child = await chooseWorkflow(ctx, { runId: root.id, stepId: "pick", workflow: leaf.id, reason: "a" }, undefined, deps);
+  recordDecision(ctx, {
+    runId: child.id, stepId: "gate", attempt: 1, actor: "person",
+    kind: "publish_approved", choice: "approve", reason: `tip=${"a".repeat(40)}`,
+  });
+  await failRun(ctx, child.id, "publishing loop exhausted", undefined, deps);
+  // Pause the hold root so a live HTTP service cannot start a planner turn between
+  // the twin snapshot reads (expect_rev would otherwise drift).
+  updateRun(ctx, root.id, getRun(ctx, root.id)!.rev, { pausedReason: "person" });
   const derived = deriveWorkflowAttention(ctx).map(item => item.id);
   const pick = (prefix: string) => {
     const id = derived.find(candidate => candidate.startsWith(prefix));
@@ -42,8 +74,12 @@ async function fixture(): Promise<{ ctx: Ctx; ids: string[]; runs: string[] }> {
     return id;
   };
   const questions = derived.filter(id => id.startsWith("question:q_"));
-  if (questions.length !== runs.length) throw new Error(`fixture raises ${questions.length} questions: ${derived}`);
-  return { ctx, ids: [pick("orchestrator_failed:"), pick("budget_spent:"), ...questions], runs };
+  if (questions.length < runs.length - 1) throw new Error(`fixture raises ${questions.length} questions: ${derived}`);
+  return {
+    ctx,
+    ids: [pick("orchestrator_failed:"), pick("budget_spent:"), pick("publish_hold:"), ...questions.filter(id => !id.includes(root.id))],
+    runs,
+  };
 }
 
 function twin(ctx: Ctx) {
@@ -172,9 +208,15 @@ for (const [transport, run] of [["stdio", stdio], ["HTTP", http]] as const) {
     const nativeHome = twin(ctx), forwardHome = twin(ctx);
     const requests = calls(ids);
     const native = await run(nativeHome, "", requests);
+    // HTTP previously raced when a planner turn landed between reads; with the
+    // hold root paused, an 8s gap on one twin must still match.
+    if (transport === "HTTP") await Bun.sleep(8_000);
     const forwarded = await run(forwardHome, ALL, requests);
     expect(forwarded.native).toEqual([]);
     expect(native.replies).toEqual(forwarded.replies);
+    const stops = (native.replies[0] as { items: { id: string; actions: { label: string }[] }[] }).items
+      .filter(item => item.id.startsWith("question:") && item.actions.some(action => action.label === "Stop run"));
+    expect(stops).toHaveLength(1);
     // The items are listed, then hidden by the snooze, and stay hidden.
     const snapshots = native.replies.filter(reply => reply.method === "snapshot.get") as { items: { id: string }[] }[];
     expect(snapshots.map(s => s.items.map(item => item.id))).toEqual([[...ids].sort(), [], []]);

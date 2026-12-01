@@ -81,6 +81,18 @@ test("executor labels use proper names for known agents and accounts", () => {
   expect(executorLabel("gemini")).toBe("Gemini");
 });
 
+test("a failed step, blocked planner and adoption share Run blocked on every surface", async () => {
+  const { attentionStatus, runBlocked } = await import("../src/view-model/words");
+  for (const item of [
+    { kind: "orchestrator_failed", id: "step_failed:run_1:build#1" },
+    { kind: "orchestrator_failed", id: "orchestrator_failed:run_1" },
+    { kind: "orchestrator_failed", id: "unresolved_wake:run_1" },
+    { kind: "orchestrator_failed", gate: { kind: "adoption" } },
+  ]) {
+    expect(attentionStatus(item)).toEqual(runBlocked);
+  }
+});
+
 test("every task, session, executor and pace state has a complete descriptor", async () => {
   const { sessionStatus, executorStatus, paceStatus, attentionStatus } = await import('../src/view-model/words');
   const groups = [

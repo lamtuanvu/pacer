@@ -44,8 +44,9 @@ import {
 import { submitGraph, validateGenerated } from "../src/workflow/generate";
 import { parseWorkflow } from "../src/workflow/parse";
 import { publishRun } from "../src/workflow/publish";
+import { reopenApprovalHold, unpublishedApproval } from "../src/workflow/publish-hold";
 import type { WorkflowDef } from "../src/workflow/schema";
-import { addDefinition, clearRunBranch, getRun, listDecisions, recordDecision, setCursor, setPublishOptIn, setRunConflict, setRunBranch, stepsOfRun, workflowDatabase, type StepRow } from "../src/workflow/store";
+import { addDefinition, clearRunBranch, getRun, listDecisions, recordDecision, rootRunId, setCursor, setPublishOptIn, setRunConflict, setRunBranch, setRunPrUrl, stepsOfRun, workflowDatabase, type StepRow } from "../src/workflow/store";
 import { taskChangesSince } from "../src/tasks/changes";
 import { settleTurn } from "../src/workflow/orchestrator";
 import { issueRunGrant } from "../src/workflow/run-grant";
@@ -64,8 +65,13 @@ function world() {
   const gh = join(bin, "gh");
   const prView = join(bin, "pr-view.json"), prList = join(bin, "pr-list.json");
   /** What GitHub says about the pull request now; null: gh cannot tell. */
-  const pr = (state: { state: string; isDraft: boolean } | null) =>
-    state ? writeFileSync(prView, JSON.stringify(state)) : rmSync(prView, { force: true });
+  const pr = (state: { state: string; isDraft: boolean; headRefOid?: string; url?: string } | null) =>
+    state ? writeFileSync(prView, JSON.stringify({
+      url: state.url ?? "https://github.com/acme/widget/pull/7",
+      state: state.state,
+      isDraft: state.isDraft,
+      ...(state.headRefOid ? { headRefOid: state.headRefOid } : {}),
+    })) : rmSync(prView, { force: true });
   writeFileSync(gh, `#!/bin/sh
 echo "$@" >> "${ghLog}"
 case "$1 $2" in
@@ -73,7 +79,7 @@ case "$1 $2" in
   "pr view") cat "${prView}" 2>/dev/null || exit 1 ;;
   *) cat >/dev/null
      case "$*" in *--draft*) d=true ;; *) d=false ;; esac
-     echo "{\\"state\\":\\"OPEN\\",\\"isDraft\\":$d}" > "${prView}"
+     echo "{\\"url\\":\\"https://github.com/acme/widget/pull/7\\",\\"state\\":\\"OPEN\\",\\"isDraft\\":$d}" > "${prView}"
      echo "https://github.com/acme/widget/pull/7" ;;
 esac
 `);
@@ -576,10 +582,10 @@ test("bundled bug workflow: the pushed branch carries the fix", async () => {
   expect(w.git(w.remote, "diff", "--name-only", `main..${branch}`).split("\n").sort()).toEqual(["fix.test.txt", "fix.txt"]);
 });
 
-test("bundled feature@2: the generated child's code reaches the parent's branch and PR", async () => {
+test("bundled feature@4: the generated child's code reaches the parent's branch and PR", async () => {
   const w = world();
   w.bundled("feature-v2.yaml");
-  const run = await startRun(w.ctx, { workflow: "pacer-dev/feature@2", repo: w.repo, brief: "add it" }, undefined, w.deps);
+  const run = await startRun(w.ctx, { workflow: "pacer-dev/feature@4", repo: w.repo, brief: "add it" }, undefined, w.deps);
   const orch = w.step(run.id, "brainstorm").taskId!;
   updateTask(w.ctx, orch, t => { t.state = "running"; });
   recordStepResult(w.ctx, orch, { spec: "s" });
@@ -1212,15 +1218,17 @@ test("a branch at the retry cap does not block retrying the others", async () =>
   const { run, x, y } = await parkedFan(w, "all");
   await w.reject(x);
   for (let i = 0; i < 3; i++) {
-    await retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps);
+    await retryFailedStep(w.ctx, { runId: run.id, stepId: "build", branch: "x" }, undefined, w.deps);
     const next = w.taskOf(run.id, "build", "x");
     await w.execute(next, { file: `x${i}.txt` });
     await w.reject(next);
   }
-  await expect(retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps))
+  await expect(retryFailedStep(w.ctx, { runId: run.id, stepId: "build", branch: "x" }, undefined, w.deps))
     .rejects.toMatchObject({ code: "not_allowed" });
   await w.reject(y);
-  await retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps);
+  await expect(retryFailedStep(w.ctx, { runId: run.id, stepId: "build" }, undefined, w.deps))
+    .rejects.toMatchObject({ code: "invalid_input" });
+  await retryFailedStep(w.ctx, { runId: run.id, stepId: "build", branch: "y" }, undefined, w.deps);
   expect(w.step(run.id, "build", "y").status).toBe("running");
 });
 
@@ -1279,7 +1287,7 @@ test("a branch that cannot be adopted for a reason other than a conflict is show
   expect(item.detail).not.toContain("object store");
   expect(item.gate).toMatchObject({ kind: "adoption", technical: expect.stringContaining("object store is broken") });
   expect(item.actions.map(a => a.op)).toEqual(["ui.open", "run.stop"]);
-  expect(item.actions[1]!.confirm).toBe("Stop this run?");
+  expect(item.actions[1]!.confirm).toMatch(/^Stop run "/);
   expect(await adoptGeneratedBranches(w.ctx, getRun(w.ctx, run.id)!)).toBe(true);
   expect(deriveWorkflowAttention(w.ctx).some(i => i.id === `run_review:adopt:${childId}`)).toBe(false);
 });
@@ -1520,7 +1528,12 @@ test("publishing reports success once the later work was pushed by hand, and pus
   s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
   const calls = readFileSync(s.w.ghLog, "utf8");
   expect((await s.publish(false)).pr_url).toBe("https://github.com/acme/widget/pull/7");
-  expect(readFileSync(s.w.ghLog, "utf8")).toBe(calls);
+  // Confirming the open pull request is the only gh work; no push or create.
+  const after = readFileSync(s.w.ghLog, "utf8");
+  expect(after.startsWith(calls)).toBe(true);
+  expect(after.slice(calls.length).trim().split("\n")).toEqual([
+    `pr view https://github.com/acme/widget/pull/7 --json url,state,isDraft,headRefOid`,
+  ]);
   // Origin must have this tip, not an earlier one.
   const pushed = s.w.git(s.w.remote, "rev-parse", s.branch);
   s.moreWork("again.txt");
@@ -1844,4 +1857,730 @@ test("remote host cleanup keeps a held task's worktree and issues no grant for i
   expect(calls.filter(argv => argv[0] === "ssh")).toEqual([]);
   await w.reject(y);
   await expect(issueConfiguredHostClean(ctx, "box", y, false)).resolves.toBeDefined();
+});
+
+// Publish backstop: a run the person approved for publishing is not done until that
+// publication happened, whatever the graph or the agent reports.
+
+/** A publishing graph with an unconditional edge to the end, as earlier bundled versions had. */
+const unchecked: WorkflowDef = {
+  id: "t/unchecked", version: 1, entry: "impl",
+  steps: {
+    impl: { type: "agent", kind: "feature", prompt: "I" },
+    gate: { type: "human", decision: "must", approves: "publish", question: { text: "Ship it?", kind: "approve_revise" } },
+    ship: { type: "agent", role: "orchestrator", prompt: "Publish" },
+    done: { type: "end" },
+  },
+  edges: [
+    { from: "impl", to: "gate" }, { from: "gate", to: "ship", when: "result.answer == 'approve'" },
+    { from: "ship", to: "done" },
+  ],
+};
+
+async function publishing(w: ReturnType<typeof world>, runId: string, gate: string, ship: string) {
+  const approve = () => answerHumanStep(w.ctx, runId, gate, "approve", getRun(w.ctx, runId)!.rev, w.deps);
+  const publish = () => publishRun(w.ctx, runId, { draft: false, title: "t", body: "b", expectRev: getRun(w.ctx, runId)!.rev });
+  /** One turn of the publishing step: report, settle, tick. */
+  const report = async (result: unknown) => {
+    const taskId = w.step(runId, ship).taskId!;
+    updateTask(w.ctx, taskId, t => { t.state = "running"; });
+    recordStepResult(w.ctx, taskId, result);
+    updateTask(w.ctx, taskId, t => { t.state = "done"; });
+    await w.tick();
+  };
+  return { approve, publish, report };
+}
+
+async function atGate() {
+  const w = world();
+  w.install(unchecked);
+  const run = await startRun(w.ctx, { workflow: unchecked.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await w.execute(w.step(run.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(run.id, "impl").taskId!);
+  return { w, run, ...await publishing(w, run.id, "gate", "ship") };
+}
+
+const expectHeld = (w: ReturnType<typeof world>, runId: string, gate: string, attempt: number) => {
+  expect(getRun(w.ctx, runId)!.status).toBe("waiting");
+  expect(w.step(runId, gate)).toMatchObject({ status: "waiting", attempt });
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.id.startsWith("question:") && i.run!.id === runId);
+  expect(items).toHaveLength(1);
+  expect(items[0]!.title).toMatch(/Ship it\?|Publish/);
+  expect(items[0]!.actions.map(a => a.label)).toEqual(["Approve", "Stop run"]);
+  // Revising takes a note, so it is not a one-click action; detail names the options.
+  expect(items[0]!.detail).toMatch(/Options:.*revise/i);
+  expect(items[0]!.detail).not.toContain("Answer with: pacer answer");
+  // Stop targets the root of the choose chain so a held child cannot strand its parent.
+  const root = getRun(w.ctx, rootRunId(w.ctx, runId))!;
+  expect(items[0]!.actions[1]).toMatchObject({ op: "run.stop", params: { id: root.id, expect_rev: root.rev } });
+  expect(items[0]!.actions[1]!.confirm).toMatch(/^Stop run "/);
+};
+
+for (const published of [false, true]) {
+  test(`an approved publish that did not happen keeps the run from done (agent reports published ${published})`, async () => {
+    const s = await atGate();
+    await s.approve();
+    await s.report({ published });
+    expectHeld(s.w, s.run.id, "gate", 2);
+    await s.w.tick();
+    await s.w.tick();
+    expectHeld(s.w, s.run.id, "gate", 2);
+    // Approving again retries; a real publication then ends the run.
+    await s.approve();
+    expect(s.w.step(s.run.id, "ship").attempt).toBe(2);
+    await s.publish();
+    await s.report({ published: true });
+    expect(getRun(s.w.ctx, s.run.id)!.status).toBe("done");
+  });
+}
+test("skipping the failed publishing step does not end the run as done", async () => {
+  const s = await atGate();
+  await s.approve();
+  const taskId = s.w.step(s.run.id, "ship").taskId!;
+  updateTask(s.w.ctx, taskId, t => { t.state = "failed"; });
+  await s.w.tick();
+  expect(s.w.step(s.run.id, "ship").status).toBe("failed");
+  await skipFailedStep(s.w.ctx, { runId: s.run.id, stepId: "ship" }, undefined, s.w.deps);
+  expectHeld(s.w, s.run.id, "gate", 2);
+  await stopRun(s.w.ctx, s.run.id, getRun(s.w.ctx, s.run.id)!.rev, s.w.deps);
+  expect(getRun(s.w.ctx, s.run.id)!.status).toBe("stopped");
+});
+
+test("a later approval needs its own publication; one pushed by hand and confirmed counts", async () => {
+  const s = await shipped("approval");
+  s.moreWork("later.txt");
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${s.w.git(s.w.repo, "rev-parse", s.branch)}`,
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  await s.publish(false);
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).toBeNull();
+});
+
+/** Drives the shipped bug workflow to its first publish approval. */
+async function bundledBug() {
+  const w = world();
+  const def = w.bundled("bug.yaml");
+  const run = await startRun(w.ctx, { workflow: `${def.id}@${def.version}`, repo: w.repo, brief: "fix it" }, undefined, w.deps);
+  await w.execute(w.step(run.id, "investigate").taskId!);
+  const fix = w.step(run.id, "reproduce_or_fix").taskId!;
+  await w.execute(fix, { file: "fix.txt" });
+  await w.accept(fix);
+  const testTask = w.step(run.id, "test").taskId!;
+  await w.execute(testTask, { result: evidence });
+  await w.accept(testTask);
+  return { w, def, run, ...await publishing(w, run.id, "approve_publish", "open_pr") };
+}
+
+test("bundled bug@2: a failed publish returns to the approval and a retry can finish the run", async () => {
+  const s = await bundledBug();
+  expect(s.def.version).toBe(2);
+  await s.approve();
+  expect(() => recordStepResult(s.w.ctx, s.w.step(s.run.id, "open_pr").taskId!, { error: "x" })).toThrow("published");
+  await s.report({ published: false, error: "gh: not logged in" });
+  expect(s.w.step(s.run.id, "approve_publish")).toMatchObject({ status: "waiting", attempt: 2 });
+  expect(getRun(s.w.ctx, s.run.id)!.status).toBe("waiting");
+  await s.approve();
+  await s.publish();
+  await s.report({ published: true });
+  expect(getRun(s.w.ctx, s.run.id)!.status).toBe("done");
+});
+
+test("bundled bug@2: the fourth failed publish fails the run, never done", async () => {
+  const s = await bundledBug();
+  for (let i = 0; i < 4; i++) {
+    await s.approve();
+    await s.report({ published: false });
+  }
+  expect(getRun(s.w.ctx, s.run.id)).toMatchObject({ status: "failed", reason: "loop limit open_pr->approve_publish" });
+});
+
+/** Router that picks a child workflow, then ends. */
+const routerPick: WorkflowDef = {
+  id: "t/router-pick", version: 1, entry: "pick",
+  steps: { pick: { type: "choose_workflow" }, done: { type: "end" } },
+  edges: [{ from: "pick", to: "done" }],
+};
+
+/** A replacement child that ships no pull request: nothing to approve or publish. */
+const plain: WorkflowDef = {
+  id: "t/plain", version: 1, entry: "impl",
+  steps: { impl: { type: "agent", kind: "feature", prompt: "P" }, done: { type: "end" } },
+  edges: [{ from: "impl", to: "done" }],
+};
+
+test("skipping a failed choose whose child owes a publication does not end the root as done", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const child = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "fix" }, undefined, w.deps);
+  await w.execute(w.step(child.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(child.id, "impl").taskId!);
+  const pub = await publishing(w, child.id, "gate", "ship");
+  await pub.approve();
+  await pub.report({ published: false });
+  expectHeld(w, child.id, "gate", 2);
+  expect(unpublishedApproval(w.ctx, child.id)).not.toBeNull();
+  await failRun(w.ctx, child.id, "publishing loop exhausted", undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  await expect(skipFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps))
+    .rejects.toMatchObject({ code: "not_allowed" });
+  expect(getRun(w.ctx, root.id)!.status).not.toBe("done");
+});
+
+test("Stop run on a held chosen child targets and stops the root", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const child = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "fix" }, undefined, w.deps);
+  await w.execute(w.step(child.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(child.id, "impl").taskId!);
+  const pub = await publishing(w, child.id, "gate", "ship");
+  await pub.approve();
+  await pub.report({ published: false });
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.id.startsWith("question:") && i.run!.id === child.id);
+  expect(items).toHaveLength(1);
+  const stop = items[0]!.actions.find(a => a.label === "Stop run")!;
+  expect(stop).toMatchObject({
+    op: "run.stop",
+    params: { id: root.id, expect_rev: getRun(w.ctx, root.id)!.rev },
+  });
+  await callOp(w.ctx, stop.op, stop.params, { spawnRunner: () => 4242 });
+  expect(getRun(w.ctx, root.id)!.status).toBe("stopped");
+  expect(getRun(w.ctx, child.id)!.status).toBe("stopped");
+});
+
+test("a closed pull request with matching tip does not count as published", async () => {
+  const s = await shipped("approval");
+  s.moreWork("later.txt");
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  const tip = s.w.git(s.w.repo, "rev-parse", s.branch);
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${tip}`,
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  s.w.pr({ state: "CLOSED", isDraft: false, headRefOid: tip });
+  let closedMsg = "";
+  try {
+    await s.publish(false);
+  } catch (err) {
+    closedMsg = err instanceof Error ? err.message : String(err);
+  }
+  expect(closedMsg).toMatch(/closed/i);
+  // By-hand advice must not suggest opening a new pull request: pacer cannot
+  // record one after the stored URL stays closed.
+  expect(closedMsg).not.toMatch(/open a new pull request|reopen/i);
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+});
+
+test("a merged pull request whose head is the approved tip counts as published even if the branch is gone", async () => {
+  const s = await shipped("approval");
+  const tip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${tip}`,
+  });
+  // Same tip was already published once; a fresh unpaid tip needs later work first.
+  s.moreWork("merged.txt");
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  const mergedTip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 3, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${mergedTip}`,
+  });
+  s.w.pr({ state: "MERGED", isDraft: false, headRefOid: mergedTip });
+  // Remote branch deleted after merge; drop the run's branch so ls-remote cannot confirm.
+  s.w.git(s.w.repo, "push", "origin", "--delete", s.branch);
+  clearRunBranch(s.w.ctx, s.run.id);
+  await s.publish(false);
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).toBeNull();
+});
+
+for (const how of ["approval", "draft_opt_in"] as const) {
+  test(`a merged pull request at the old tip does not count while the run branch has later work (${how})`, async () => {
+    const s = await shipped(how);
+    // The pull request was merged at the tip that was published; the run branch
+    // now has later accepted work that was not pushed. Nothing is owed.
+    const mergedTip = s.w.git(s.w.remote, "rev-parse", s.branch).toLowerCase();
+    s.moreWork("later.txt");
+    s.w.pr({ state: "MERGED", isDraft: how === "draft_opt_in", headRefOid: mergedTip });
+    const check = async (draft: boolean) => {
+      let msg = "";
+      try {
+        await s.publish(draft);
+      } catch (err) {
+        msg = err instanceof Error ? err.message : String(err);
+      }
+      expect(msg).toMatch(/merged: the later work was not pushed/);
+      // Merged pull requests take no more pushes as a new PR: do not advise that.
+      expect(msg).not.toMatch(/open a new pull request|reopen/i);
+    };
+    if (how === "approval") {
+      await check(false);
+      await check(true);
+    } else {
+      await check(true);
+    }
+    s.untouched();
+  });
+}
+
+test("an approved tip is recorded as published only once the pull request has it", async () => {
+  const s = await shipped("approval");
+  const firstTip = s.w.git(s.w.remote, "rev-parse", s.branch).toLowerCase();
+  s.moreWork("b.txt");
+  const bTip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${bTip}`,
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  // The person moves the run branch back to the already-published tip, and the
+  // open pull request still has that older tip: the approved tip must not be
+  // recorded as published.
+  s.w.git(s.w.repo, "update-ref", `refs/heads/${s.branch}`, firstTip);
+  s.w.pr({ state: "OPEN", isDraft: false, headRefOid: firstTip });
+  await expect(s.publish(false)).rejects.toMatchObject({
+    code: "not_allowed",
+    message: expect.stringMatching(/different run branch tip/),
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  expect(listDecisions(s.w.ctx, s.run.id).filter(d => d.kind === "published" && d.reason.includes(`tip=${bTip}`))).toEqual([]);
+});
+
+test("a publication is recorded with the confirmed tip, never unknown", async () => {
+  const s = await shipped("approval");
+  s.moreWork("later.txt");
+  const tip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  // A legacy approval without a tip, answered by pushing the branch by hand.
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: "approves: publish",
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  await s.publish(false);
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).toBeNull();
+  const last = listDecisions(s.w.ctx, s.run.id).filter(d => d.kind === "published").at(-1)!;
+  expect(last.reason).toContain(`tip=${tip}`);
+  expect(last.reason).not.toContain("tip=unknown");
+});
+
+test("a closed pull request is not recovered by a new open one: it stays refused", async () => {
+  const s = await shipped("approval");
+  s.moreWork("later.txt");
+  s.w.git(s.w.repo, "push", "-q", "origin", s.branch);
+  const tip = s.w.git(s.w.repo, "rev-parse", s.branch).toLowerCase();
+  recordDecision(s.w.ctx, {
+    runId: s.run.id, stepId: "ok", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${tip}`,
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  s.w.pr({ state: "CLOSED", isDraft: false, headRefOid: tip });
+  // Even when a new open pull request of the branch already carries the tip, the
+  // stored closed one counts for nothing and the run is refused: the closed one
+  // is never replaced or adopted.
+  writeFileSync(s.w.prList, JSON.stringify([
+    { url: "https://github.com/acme/widget/pull/12", state: "OPEN", isDraft: false, headRefOid: tip },
+  ]));
+  await expect(s.publish(false)).rejects.toMatchObject({
+    code: "not_allowed",
+    message: expect.stringMatching(/closed/),
+  });
+  expect(unpublishedApproval(s.w.ctx, s.run.id)).not.toBeNull();
+  expect(getRun(s.w.ctx, s.run.id)!.prUrl).toBe("https://github.com/acme/widget/pull/7");
+});
+
+test("with an open pull request, an unpaid approval at the head but later local work is not silently published", async () => {
+  const w = world();
+  w.install(unchecked);
+  const run = await startRun(w.ctx, { workflow: unchecked.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await w.execute(w.step(run.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(run.id, "impl").taskId!);
+  const branch = getRun(w.ctx, run.id)!.branch!;
+  // The approved tip is pushed to the remote and sits on the stored pull request.
+  const approved = w.git(w.repo, "rev-parse", branch).toLowerCase();
+  w.git(w.repo, "push", "-q", "origin", branch);
+  setRunPrUrl(w.ctx, run.id, "https://github.com/acme/widget/pull/7");
+  // The person approved publishing this tip; no publication has been recorded.
+  recordDecision(w.ctx, {
+    runId: run.id, stepId: "gate", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${approved}`,
+  });
+  expect(unpublishedApproval(w.ctx, run.id)).not.toBeNull();
+  // Later accepted work C on the local run branch, not on the pull request.
+  const tree = join(tmpDir(), "later");
+  w.git(w.repo, "worktree", "add", "-q", "--force", tree, branch);
+  writeFileSync(join(tree, "c.txt"), "c");
+  w.git(tree, "add", "c.txt");
+  w.git(tree, "commit", "-qm", "c");
+  w.git(w.repo, "worktree", "remove", "--force", tree);
+  const local = w.git(w.repo, "rev-parse", branch).toLowerCase();
+  expect(local).not.toBe(approved);
+  // The approved tip is on the open pull request, but the local run branch is
+  // ahead with later accepted work: publish must refuse with the reason and the
+  // by-hand command, not silently record the approved tip.
+  w.pr({ state: "OPEN", isDraft: false, headRefOid: approved });
+  await expect(publishRun(w.ctx, run.id, {
+    draft: false, title: "t", body: "b", expectRev: getRun(w.ctx, run.id)!.rev,
+  })).rejects.toMatchObject({
+    code: "not_allowed",
+    message: expect.stringMatching(/git push origin /),
+  });
+  expect(unpublishedApproval(w.ctx, run.id)).not.toBeNull();
+  expect(listDecisions(w.ctx, run.id).filter(d => d.kind === "published" && d.reason.includes(`tip=${approved}`))).toEqual([]);
+});
+
+test("with a merged pull request, an unpaid approval at the head but later local work is refused", async () => {
+  const w = world();
+  w.install(unchecked);
+  const run = await startRun(w.ctx, { workflow: unchecked.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await w.execute(w.step(run.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(run.id, "impl").taskId!);
+  const branch = getRun(w.ctx, run.id)!.branch!;
+  const approved = w.git(w.repo, "rev-parse", branch).toLowerCase();
+  w.git(w.repo, "push", "-q", "origin", branch);
+  setRunPrUrl(w.ctx, run.id, "https://github.com/acme/widget/pull/7");
+  recordDecision(w.ctx, {
+    runId: run.id, stepId: "gate", attempt: 2, actor: "person", kind: "publish_approved", choice: "approve",
+    reason: `approves: publish tip=${approved}`,
+  });
+  expect(unpublishedApproval(w.ctx, run.id)).not.toBeNull();
+  const tree = join(tmpDir(), "later");
+  w.git(w.repo, "worktree", "add", "-q", "--force", tree, branch);
+  writeFileSync(join(tree, "c.txt"), "c");
+  w.git(tree, "add", "c.txt");
+  w.git(tree, "commit", "-qm", "c");
+  w.git(w.repo, "worktree", "remove", "--force", tree);
+  const local = w.git(w.repo, "rev-parse", branch).toLowerCase();
+  expect(local).not.toBe(approved);
+  // The merged pull request has the approved tip, but the local run branch has
+  // later accepted work that was not pushed: it is refused, not silently done.
+  w.pr({ state: "MERGED", isDraft: false, headRefOid: approved });
+  await expect(publishRun(w.ctx, run.id, {
+    draft: false, title: "t", body: "b", expectRev: getRun(w.ctx, run.id)!.rev,
+  })).rejects.toMatchObject({
+    code: "not_allowed",
+    message: expect.stringMatching(/merged: the later work was not pushed/),
+  });
+  expect(unpublishedApproval(w.ctx, run.id)).not.toBeNull();
+});
+
+test("a retried choose step's replacement, once it publishes, lets the root finish", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  // First chosen child is approved for publishing then fails with the debt.
+  const a = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "a" }, undefined, w.deps);
+  await w.execute(w.step(a.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(a.id, "impl").taskId!);
+  const pubA = await publishing(w, a.id, "gate", "ship");
+  await pubA.approve();
+  await pubA.report({ published: false });
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  await failRun(w.ctx, a.id, "publishing loop exhausted", undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  // Retrying the root's choose step offers a fresh child.
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("waiting");
+  // The replacement child approves, publishes and ends done; the root may finish.
+  const b = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  await w.execute(w.step(b.id, "impl").taskId!, { file: "b.txt" });
+  await w.accept(w.step(b.id, "impl").taskId!);
+  const pubB = await publishing(w, b.id, "gate", "ship");
+  await pubB.approve();
+  await pubB.publish();
+  await pubB.report({ published: true });
+  // The superseded child's unpaid approval is discharged: only the current child
+  // owns the choose step.
+  expect(getRun(w.ctx, root.id)!.status).toBe("done");
+});
+
+test("a retried choose step's replacement that publishes nothing leaves the superseded child's debt", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  w.install(plain);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  // First chosen child is approved for publishing then fails with the debt.
+  const a = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "a" }, undefined, w.deps);
+  await w.execute(w.step(a.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(a.id, "impl").taskId!);
+  const pubA = await publishing(w, a.id, "gate", "ship");
+  await pubA.approve();
+  await pubA.report({ published: false });
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  await failRun(w.ctx, a.id, "publishing loop exhausted", undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  // The replacement publishes nothing: it just reaches its end. The superseded
+  // child's unpaid approval must survive, so the root never reads done while the
+  // whole tree has zero published decisions, and the tree stays visible.
+  const b = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: plain.id, reason: "b" }, undefined, w.deps);
+  await w.execute(w.step(b.id, "impl").taskId!, { file: "b.txt" });
+  await w.accept(w.step(b.id, "impl").taskId!);
+  expect(getRun(w.ctx, b.id)!.status).toBe("done");
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  expect(listDecisions(w.ctx, root.id).filter(d => d.kind === "published")).toHaveLength(0);
+  // The root fails with a visible reason (it does not read done, and it is not
+  // silently stuck): the superseded child's unpaid approval is still owed.
+  await w.tick();
+  expect(getRun(w.ctx, root.id)).toMatchObject({
+    status: "failed",
+    reason: "publishing was approved but did not happen",
+  });
+  expect(getRun(w.ctx, root.id)!.status).not.toBe("done");
+});
+
+test("a retried choose step's replacement that is skipped leaves the superseded child's debt", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const a = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "a" }, undefined, w.deps);
+  await w.execute(w.step(a.id, "impl").taskId!, { file: "a.txt" });
+  await w.accept(w.step(a.id, "impl").taskId!);
+  const pubA = await publishing(w, a.id, "gate", "ship");
+  await pubA.approve();
+  await pubA.report({ published: false });
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  await failRun(w.ctx, a.id, "publishing loop exhausted", undefined, w.deps);
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  // The replacement fails; its parent choose step fails and is then skipped.
+  const b = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  await failRun(w.ctx, b.id, "boom", undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  // Skipping the failed replacement must leave the superseded child's debt: the
+  // root must not read done without a publication.
+  await skipFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  await w.tick();
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  expect(getRun(w.ctx, root.id)!.status).not.toBe("done");
+});
+
+test("reopening the publish hold is refused when the run is no longer live", async () => {
+  const s = await atGate();
+  await s.approve();
+  await s.report({ published: false });
+  expectHeld(s.w, s.run.id, "gate", 2);
+  await stopRun(s.w.ctx, s.run.id, getRun(s.w.ctx, s.run.id)!.rev, s.w.deps);
+  // Clear any waiting row left before stop so a non-live reopen would otherwise insert.
+  const before = stepsOfRun(s.w.ctx, s.run.id).filter(r => r.stepId === "gate").length;
+  expect(reopenApprovalHold(s.w.ctx, s.run.id, "gate", {
+    type: "human", decision: "must", approves: "publish",
+    question: { text: "Ship it?", kind: "approve_revise" },
+  })).toBeNull();
+  expect(stepsOfRun(s.w.ctx, s.run.id).filter(r => r.stepId === "gate")).toHaveLength(before);
+  expect(deriveWorkflowAttention(s.w.ctx).filter(i => i.run?.id === s.run.id)).toHaveLength(0);
+});
+
+/** Chosen child that is approved for publishing then failed with the debt still owed. */
+async function chooseThenFailWithPublishDebt(w: ReturnType<typeof world>, rootId: string, reason: string) {
+  const child = await chooseWorkflow(w.ctx, { runId: rootId, stepId: "pick", workflow: unchecked.id, reason }, undefined, w.deps);
+  await w.execute(w.step(child.id, "impl").taskId!, { file: `${reason}.txt` });
+  await w.accept(w.step(child.id, "impl").taskId!);
+  const pub = await publishing(w, child.id, "gate", "ship");
+  await pub.approve();
+  await pub.report({ published: false });
+  expect(unpublishedApproval(w.ctx, child.id)).not.toBeNull();
+  await failRun(w.ctx, child.id, "publishing loop exhausted", undefined, w.deps);
+  expect(w.step(rootId, "pick").status).toBe("failed");
+  return child;
+}
+
+test("S1: after a chosen child fails to publish, Needs you offers Stop run while the choose can still be retried", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, root.id, "a");
+  // Planner does nothing: the person must still see a way forward.
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.id === `publish_hold:${root.id}`);
+  expect(items).toHaveLength(1);
+  expect(items[0]!.actions.map(a => a.label)).toContain("Stop run");
+  expect(items[0]!.title).toMatch(/approved for publishing/);
+  expect(items[0]!.title).toMatch(/ · run [A-Z]/);
+  const { needs } = seen(w);
+  expect(needs.some(i => i.id === `publish_hold:${root.id}`)).toBe(true);
+});
+
+test("S1: when a replacement fails before approval, Needs you still shows while the superseded child owes a publication", async () => {
+  // Child A is approved and fails with debt; the retry chooses B, which fails before
+  // any approval. The latest choose's current child owes nothing, but the root tree
+  // still owes A's publication — the person must not be left with an empty Needs you.
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const a = await chooseThenFailWithPublishDebt(w, root.id, "a");
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  const b = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  await failRun(w.ctx, b.id, "boom before approval", undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  expect(unpublishedApproval(w.ctx, b.id)).toBeNull();
+  expect(getRun(w.ctx, root.id)!.status).not.toBe("failed");
+  const items = deriveWorkflowAttention(w.ctx).filter(i => i.id === `publish_hold:${root.id}`);
+  expect(items).toHaveLength(1);
+  expect(items[0]!.actions.map(a => a.label)).toContain("Stop run");
+  const { needs } = seen(w);
+  expect(needs.some(i => i.id === `publish_hold:${root.id}`)).toBe(true);
+});
+
+test("S1: when retries are exhausted after a replacement that owes nothing, the root fails with the publish reason", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, root.id, "a");
+  for (let i = 0; i < 2; i++) {
+    await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+    const child = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: `early${i}` }, undefined, w.deps);
+    await failRun(w.ctx, child.id, "boom before approval", undefined, w.deps);
+  }
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  const last = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "last" }, undefined, w.deps);
+  await failRun(w.ctx, last.id, "boom before approval", undefined, w.deps);
+  await w.tick();
+  expect(getRun(w.ctx, root.id)).toMatchObject({
+    status: "failed",
+    reason: "publishing was approved but did not happen",
+  });
+  expect(deriveWorkflowAttention(w.ctx).filter(i => i.id === `publish_hold:${root.id}`)).toHaveLength(0);
+});
+
+test("S1: when the choose retry limit is reached and skip is refused, the root fails with a clear reason", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, root.id, "a");
+  for (let i = 0; i < 3; i++) {
+    await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+    await chooseThenFailWithPublishDebt(w, root.id, `r${i}`);
+  }
+  // Nobody calls retry: the engine must not leave the root waiting with no Needs you.
+  await w.tick();
+  expect(getRun(w.ctx, root.id)).toMatchObject({
+    status: "failed",
+    reason: "publishing was approved but did not happen",
+  });
+  expect(deriveWorkflowAttention(w.ctx).filter(i => i.id === `publish_hold:${root.id}`)).toHaveLength(0);
+});
+
+test("S1: a healthy run with a running replacement does not raise Stop run for superseded failures", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, root.id, "a");
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("waiting");
+  // Replacement is live: superseded failures must not raise a publish_hold Stop run.
+  expect(deriveWorkflowAttention(w.ctx).filter(i => i.id === `publish_hold:${root.id}`)).toHaveLength(0);
+});
+
+test("S1: a nested router's exhausted choose does not fail the root while the root can still retry", async () => {
+  const nestedRouter: WorkflowDef = {
+    id: "t/nested-router", version: 1, entry: "pick",
+    steps: { pick: { type: "choose_workflow" }, done: { type: "end" } },
+    edges: [{ from: "pick", to: "done" }],
+  };
+  const w = world();
+  w.install(routerPick);
+  w.install(nestedRouter);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const mid = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: nestedRouter.id, reason: "mid" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, mid.id, "a");
+  for (let i = 0; i < 3; i++) {
+    await retryFailedStep(w.ctx, { runId: mid.id, stepId: "pick" }, undefined, w.deps);
+    await chooseThenFailWithPublishDebt(w, mid.id, `r${i}`);
+  }
+  await w.tick();
+  // Nested router settles as failed; the root's choose fails once and can still be retried.
+  expect(getRun(w.ctx, mid.id)!.status).toBe("failed");
+  expect(getRun(w.ctx, root.id)!.status).not.toBe("failed");
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  expect(deriveWorkflowAttention(w.ctx).some(i => i.id === `publish_hold:${root.id}`)).toBe(true);
+});
+
+test("a replacement router whose child publishes lets the root finish", async () => {
+  const nestedRouter: WorkflowDef = {
+    id: "t/nested-router-pub", version: 1, entry: "pick",
+    steps: { pick: { type: "choose_workflow" }, done: { type: "end" } },
+    edges: [{ from: "pick", to: "done" }],
+  };
+  const w = world();
+  w.install(routerPick);
+  w.install(nestedRouter);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  const a = await chooseThenFailWithPublishDebt(w, root.id, "a");
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  const mid = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: nestedRouter.id, reason: "mid" }, undefined, w.deps);
+  const b = await chooseWorkflow(w.ctx, { runId: mid.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  await w.execute(w.step(b.id, "impl").taskId!, { file: "b.txt" });
+  await w.accept(w.step(b.id, "impl").taskId!);
+  const pubB = await publishing(w, b.id, "gate", "ship");
+  await pubB.approve();
+  await pubB.publish();
+  await pubB.report({ published: true });
+  // Root finishes; A's decision row may remain, but the tree no longer owes it.
+  expect(getRun(w.ctx, root.id)!.status).toBe("done");
+});
+
+test("after a published-then-failed replacement, retry and skip agree the debt is gone", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, { workflow: routerPick.id, repo: w.repo, brief: "b" }, undefined, w.deps);
+  await chooseThenFailWithPublishDebt(w, root.id, "a");
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  const b = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  await w.execute(w.step(b.id, "impl").taskId!, { file: "b.txt" });
+  await w.accept(w.step(b.id, "impl").taskId!);
+  const pubB = await publishing(w, b.id, "gate", "ship");
+  await pubB.approve();
+  await pubB.publish();
+  expect(listDecisions(w.ctx, b.id).some(d => d.kind === "published")).toBe(true);
+  expect(unpublishedApproval(w.ctx, b.id)).toBeNull();
+  // Published, then failed before the child could finish: debt is discharged.
+  await failRun(w.ctx, b.id, "later failure", undefined, w.deps);
+  expect(w.step(root.id, "pick").status).toBe("failed");
+  // Skip must agree with retry that the superseded debt is gone (skip is allowed).
+  await skipFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  expect(getRun(w.ctx, root.id)!.status).toBe("done");
+});
+
+test("a replacement's draft opt-in publication does not discharge an older approval", async () => {
+  const w = world();
+  w.install(routerPick);
+  w.install(unchecked);
+  const root = await startRun(w.ctx, {
+    workflow: routerPick.id, repo: w.repo, brief: "b", publish: "draft",
+  }, undefined, w.deps);
+  const a = await chooseThenFailWithPublishDebt(w, root.id, "a");
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  await retryFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  const b = await chooseWorkflow(w.ctx, { runId: root.id, stepId: "pick", workflow: unchecked.id, reason: "b" }, undefined, w.deps);
+  expect(getRun(w.ctx, b.id)!.publishOptIn).toBe("draft");
+  await w.execute(w.step(b.id, "impl").taskId!, { file: "b.txt" });
+  await w.accept(w.step(b.id, "impl").taskId!);
+  // Draft opt-in publishes without a person approval on B.
+  await publishRun(w.ctx, b.id, { draft: true, title: "t", body: "b", expectRev: getRun(w.ctx, b.id)!.rev });
+  expect(listDecisions(w.ctx, b.id).some(d => d.kind === "published")).toBe(true);
+  await failRun(w.ctx, b.id, "stop after draft publish", undefined, w.deps);
+  // Skip of the current child may pass (B owes nothing); the root must still
+  // not read done while A's person approval is unpaid.
+  await skipFailedStep(w.ctx, { runId: root.id, stepId: "pick" }, undefined, w.deps);
+  await w.tick();
+  expect(unpublishedApproval(w.ctx, a.id)).not.toBeNull();
+  expect(getRun(w.ctx, root.id)!.status).not.toBe("done");
 });

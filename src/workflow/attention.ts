@@ -12,6 +12,7 @@ import { agentInfo } from "../view-model/agents";
 import {
   branchOwner,
   getRun,
+  getDefinition,
   rootRunId,
   listOpenPersonQuestions,
   liveRuns,
@@ -21,11 +22,15 @@ import {
   type QuestionBlocks,
   type QuestionRow,
   type RunRow,
+  type StepRow,
 } from "./store";
+import { isPublishHoldStep, PUBLISH_HOLD_PREFACE, publishHolds, unpublishedApproval } from "./publish-hold";
 import { readTask, taskDatabase } from "../tasks/store";
 import { isBudgetBlocked, parseBudget, parseSpent } from "./budget";
 import { resolveRunLetters } from "./letters";
-import { canSendBack, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
+import { canSendBack, failedBranchActions, mergeConflictFor, removedWorktree, reviewDueTask } from "./review";
+import { claimedWakeups, hasOpenWakeup, liveTurn, stepWakeRef } from "./wakeups";
+import type { WorkflowDef } from "./schema";
 
 /** Person-facing cue so human-step / planner / executor questions differ on Dispatch. */
 function askerCue(kind: QuestionAskerKind): string {
@@ -103,7 +108,42 @@ function runDetailSubject(run: Pick<RunRow, "title" | "workflow">): string {
   const raw = typeof run.title === "string"
     ? trimSharedWhitespace(collapseNewlines(run.title))
     : "";
-  return clipCodePoints(raw || run.workflow, RUN_DETAIL_CLIP);
+  return clipCodePoints(raw || run.workflow, RUN_DETAIL_CLIP, true);
+}
+
+/** A failed step's error in plain words; never the bare enum "failed".
+ *  Trivial lowercase reasons become a short sentence (UI-12). */
+function failedStepReason(error: string | null | undefined): string {
+  const raw = trimSharedWhitespace(collapseNewlines(error ?? ""));
+  if (!raw || /^failed$/i.test(raw)) return "It stopped with no further detail.";
+  const clipped = clipCodePoints(raw, RUN_DETAIL_CLIP, true);
+  if (/^[a-z]/.test(clipped) && !/[.!?…]$/.test(clipped)) {
+    return `${clipped[0]!.toUpperCase()}${clipped.slice(1)}.`;
+  }
+  return /[.!?…]$/.test(clipped) ? clipped : `${clipped}.`;
+}
+
+/** Definition for a run's workflow, when stored. */
+function definitionOf(ctx: Ctx, run: Pick<RunRow, "workflow" | "version">): WorkflowDef | null {
+  return getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow);
+}
+
+/** What dismissing an ordinary failed fan-out branch means for the join, in plain words. */
+function dismissJoinConsequence(def: WorkflowDef | null, stepId: string): string {
+  const step = def?.steps[stepId];
+  if (!step || step.type !== "fanout") return "";
+  if (step.join === "any") return " If no other branch succeeds, the run fails.";
+  if (typeof step.join === "object" && typeof step.join.quorum === "number") {
+    const n = step.join.quorum;
+    return ` At least ${n} branch${n === 1 ? "" : "es"} must succeed, or the run fails.`;
+  }
+  if (step.join === "all") return " All branches must succeed, or the run fails.";
+  return "";
+}
+
+/** Ordinary failed fan-out branch: dismiss only (not a held/review-rejected skip). */
+function isOrdinaryFanoutDismiss(row: StepRow): boolean {
+  return row.branch !== undefined && !row.error?.startsWith("review");
 }
 
 /** An option that would not fit a Dispatch button (m2). */
@@ -140,6 +180,15 @@ function optionChoiceActions(
  * renders only the first action). Text/multi and other shapes have no op action.
  */
 export function runQuestionActions(q: QuestionRow): Action[] {
+  const actions = questionAnswerActions(q);
+  // A human step decides what the run does next (publishing included): every
+  // one-click answer to it asks first, so no single key or click decides it.
+  if (q.askerKind !== "human_step") return actions;
+  const asked = collapsedQuestionText(q.text);
+  return actions.map(action => ({ ...action, confirm: `Answer "${String(action.params.answer)}" to: ${asked}` }));
+}
+
+function questionAnswerActions(q: QuestionRow): Action[] {
   const id = q.id;
   const expect_rev = q.rev;
   if (q.answerType === "yes_no") {
@@ -193,7 +242,11 @@ export function runQuestionActions(q: QuestionRow): Action[] {
  * 79 and append … so the tray/Dispatch line shows the text was truncated (I-1).
  */
 export function runQuestionTitle(q: QuestionRow): string {
-  const collapsed = collapsedQuestionText(q.text);
+  let collapsed = collapsedQuestionText(q.text);
+  // Keep the real question on a held publish ask; the preface stays in the detail.
+  if (collapsed.startsWith(PUBLISH_HOLD_PREFACE)) {
+    collapsed = trimSharedWhitespace(collapsed.slice(PUBLISH_HOLD_PREFACE.length));
+  }
   if (Array.from(collapsed).length <= QUESTION_TITLE_CLIP) return collapsed;
   return clipCodePoints(collapsed, QUESTION_TITLE_CLIP - 1, true);
 }
@@ -209,9 +262,6 @@ export function runQuestionDetail(
   run: Pick<RunRow, "title" | "workflow">,
 ): string {
   const parts: string[] = [];
-  if (actions.length > 0) {
-    parts.push(`The first button answers "${actions[0]!.label}".`);
-  }
   parts.push(`${runDetailSubject(run)}.`, `${askerCue(q.askerKind)}.`);
   const collapsed = collapsedQuestionText(q.text);
   if (Array.from(collapsed).length > QUESTION_TITLE_CLIP) {
@@ -223,10 +273,6 @@ export function runQuestionDetail(
   }
   if (q.recommended) {
     parts.push(`Recommended: ${clipCodePoints(collapseNewlines(q.recommended), OPTION_DETAIL_CLIP, true)}.`);
-  }
-  // m1: CLI hint when no buttons, or when listed options exceed the buttons shown.
-  if (actions.length === 0 || (opts !== null && opts.length > actions.length)) {
-    parts.push(`Answer with: pacer answer ${q.id} "<your answer>"`);
   }
   return parts.join(" ");
 }
@@ -314,7 +360,18 @@ function attentionRunRef(run: RunRow, letters?: Map<string, string>) {
 function runQuestionItem(ctx: Ctx, q: QuestionRow, run: RunRow, letters?: Map<string, string>): AttentionItem {
   const unblocks = unblocksFor(q.blocks);
   const at = q.createdAt || ctx.now;
-  const actions = runQuestionActions(q);
+  const answers = runQuestionActions(q);
+  // A run held for a publication that did not happen can also be stopped from here.
+  // Stop the root of the choose chain: stopping only the held child would leave the
+  // parent waiting forever with a stopped choose step and no attention item.
+  const held = q.askerKind === "human_step" && q.stepId !== undefined && q.attempt !== undefined
+    && isPublishHoldStep(ctx, run.id, q.stepId, q.attempt);
+  const stopTarget = held && run.parentRunId
+    ? (getRun(ctx, rootRunId(ctx, run.id)) ?? run)
+    : run;
+  const actions = held
+    ? [...answers, stopRunAction(stopTarget, stopTarget.id !== run.id ? run : undefined)]
+    : answers;
   const waitingOn = runExternalCaller(run);
   return {
     id: `question:${q.id}`,
@@ -322,7 +379,7 @@ function runQuestionItem(ctx: Ctx, q: QuestionRow, run: RunRow, letters?: Map<st
     severity: unblocks === "nothing" ? "decide" : "blocked",
     repo: null,
     title: runQuestionTitle(q),
-    detail: runQuestionDetail(q, actions, run),
+    detail: runQuestionDetail(q, answers, run),
     raisedAt: at,
     since: at,
     notify: notifyLevelForRun("question", run, ctx.now, { since: at, unblocks }),
@@ -390,13 +447,18 @@ export function switchPlannerTarget(
   return planners.find(p => p !== cur) ?? null;
 }
 
-function stopRunAction(run: RunRow): Action {
+/** Stop confirm names the run; when stopping a parent for a held child, say that too. */
+function stopRunAction(run: RunRow, alsoEnds?: RunRow): Action {
+  const name = runDetailSubject(run);
+  const confirm = alsoEnds && alsoEnds.id !== run.id
+    ? `Stop run "${name}"? This also ends its chosen workflow "${runDetailSubject(alsoEnds)}".`
+    : `Stop run "${name}"?`;
   return {
     label: "Stop run",
     op: "run.stop",
     params: { id: run.id, expect_rev: run.rev },
     style: "danger",
-    confirm: "Stop this run?",
+    confirm,
   };
 }
 
@@ -510,7 +572,12 @@ function branchConflictItems(ctx: Ctx, run: RunRow, letters: Map<string, string>
   return (run.conflict ?? []).filter(entry => /^(base|child):/.test(entry.taskId)).map(entry => {
     const record = entry.resolutionTaskId;
     const base = entry.taskId.startsWith("base:") ? entry.taskId.slice("base:".length) : null;
-    const rev = readTask(ctx, record)?.rev;
+    const recordTask = readTask(ctx, record);
+    const rev = recordTask?.rev;
+    // Prefer the record's own time so opening the run (which bumps run.updatedAt) does not move the offer.
+    const at = typeof recordTask?.createdAt === "number" && recordTask.createdAt > 0
+      ? recordTask.createdAt
+      : attentionClock(ctx, run, `branch_conflict:${record}`);
     const accept: Action[] = rev === undefined ? [] : [{
       label: "Accept the resolution", op: "task.review", params: { id: record, verdict: "accept", expect_rev: rev },
       confirm: `Accept the merge you committed on pacer/${record}? This merges it into the run branch.`,
@@ -522,10 +589,10 @@ function branchConflictItems(ctx: Ctx, run: RunRow, letters: Map<string, string>
       repo: null,
       taskId: record,
       title: gateTitle(base ? `Merge conflict: update from ${base}` : "Merge conflict: sub-workflow changes", run, letters),
-      detail: `${runDetailSubject(run)}. ${base ? `Updating the run branch from ${base} conflicts` : "A sub-workflow's changes conflict with the run branch"}, and publishing waits. ${base ? "Try the update again after the branches change, or resolve" : "Resolve"} it by hand with the commands, run in the repository, then accept.`,
-      raisedAt: run.updatedAt,
-      since: run.updatedAt,
-      notify: notifyLevelForRun("question", run, ctx.now, { since: run.updatedAt, unblocks: "run" }),
+      detail: `${base ? `Updating the run branch from ${base} conflicts` : "A sub-workflow's changes conflict with the run branch"}, and publishing waits. ${base ? "Try the update again after the branches change, or resolve" : "Resolve"} it by hand with the commands, run in the repository, then accept.`,
+      raisedAt: at,
+      since: at,
+      notify: notifyLevelForRun("question", run, ctx.now, { since: at, unblocks: "run" }),
       gate: {
         kind: "branch_conflict" as const,
         recordId: record,
@@ -575,6 +642,82 @@ function adoptionItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): Att
   });
 }
 
+/** A turn is about to act on what is wrong in the run. One that only writes the since-you-last-looked summary is
+ *  not: opening the run starts it, and the items shown must not leave under the person's first press. */
+function plannerActing(ctx: Ctx, runId: string): boolean {
+  const turn = liveTurn(ctx, runId);
+  if (!turn) return false;
+  const claimed = claimedWakeups(ctx, turn.id);
+  return !claimed.length || claimed.some(wake => wake.cause !== "returned");
+}
+
+/** One item per failed step that nobody is about to act on: the planner had its turn
+ *  and left it, so the person can retry or skip it. A blocked or retrying planner has
+ *  its own item (or retries by itself). */
+function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): AttentionItem[] {
+  const root = run.parentRunId ? getRun(ctx, rootRunId(ctx, run.id)) ?? run : run;
+  if (root.orchestratorState === "blocked" || root.orchestratorState === "retrying" || plannerActing(ctx, root.id)) return [];
+  const rows = stepsOfRun(ctx, run.id);
+  return rows.flatMap(row => {
+    if (row.status !== "failed") return [];
+    const allowed = failedBranchActions(ctx, rows, row);
+    if (!allowed.retry && !allowed.skip) return [];
+    const ref = stepWakeRef(row.runId, row.stepId, row.attempt, row.branch);
+    if ((["step_failed", "step_invalid"] as const)
+      .some(cause => hasOpenWakeup(ctx, root.id, cause, ref))) return [];
+    const name = row.branch ? `${row.stepId}/${row.branch}` : row.stepId;
+    const at = row.endedAt ?? row.startedAt;
+    const waitingOn = runExternalCaller(root);
+    const params = {
+      id: run.id, step: row.stepId, expect_rev: run.rev,
+      ...(row.branch !== undefined ? { branch: row.branch } : {}),
+    };
+    const subject = runDetailSubject(root);
+    const dismissOnly = isOrdinaryFanoutDismiss(row);
+    const joinNote = dismissOnly ? dismissJoinConsequence(definitionOf(ctx, run), row.stepId) : "";
+    const owingPublish = unpublishedApproval(ctx, run.id) !== null;
+    const skipConfirm = dismissOnly
+      ? `Dismiss failed step "${name}" of ${subject}? The branch stays failed and can no longer be retried.${joinNote}`
+      : owingPublish
+        ? `Skip step "${name}" of ${subject}? Skipping does not publish; you will be asked to approve publishing again.`
+        : `Skip step "${name}" of ${subject}? The run continues as if it had finished.`;
+    const skip: Action = {
+      label: dismissOnly ? "Dismiss failure" : "Skip step",
+      op: "step.skip", params,
+      confirm: skipConfirm,
+    };
+    const retry: Action = { label: "Retry step", op: "step.retry", params, style: "primary" as const };
+    const actions = [
+      ...(allowed.retry ? [retry] : []),
+      ...(allowed.skip ? [skip] : []),
+    ];
+    if (actions.length === 0) return [];
+    const reason = failedStepReason(row.error);
+    const detail = allowed.retry && allowed.skip
+      ? (dismissOnly
+        ? `${subject}. ${reason} Retry it, or dismiss it. If dismissed, the branch stays failed and can no longer be retried.`
+        : `${subject}. ${reason} Retry it, or skip it to continue.`)
+      : allowed.skip
+        ? `${subject}. ${reason} ${dismissOnly ? "Dismiss it" : "Skip it"}; retries are spent.`
+        : `${subject}. ${reason} Retry it.`;
+    return [{
+      id: `step_failed:${run.id}:${row.stepId}#${row.attempt}${row.branch ? `/${row.branch}` : ""}`,
+      kind: "orchestrator_failed" as const,
+      severity: "blocked" as const,
+      repo: null,
+      title: clipCodePoints(`Step "${name}" failed`, QUESTION_TITLE_CLIP, true),
+      detail,
+      raisedAt: at,
+      since: at,
+      notify: notifyLevelForRun("question", root, ctx.now, { since: at, unblocks: "run" }),
+      ...(waitingOn ? { waitingOn } : {}),
+      actions,
+      unblocks: "run" as const,
+      run: attentionRunRef(root, letters),
+    }];
+  });
+}
+
 /** Attention items for live runs: blocked orchestrator, budget thresholds, and person questions. */
 export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
   const items: AttentionItem[] = [];
@@ -589,6 +732,7 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
   for (const run of live) {
     items.push(
       ...reviewItems(ctx, run, letters), ...branchConflictItems(ctx, run, letters), ...adoptionItems(ctx, run, letters),
+      ...failedStepItems(ctx, run, letters),
     );
     // Child runs share the root's orchestrator/budget attention.
     if (run.parentRunId) continue;
@@ -693,6 +837,58 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
         run: attentionRunRef(run, letters),
       });
     }
+  }
+  // A root tree that owes a publication while nothing in it is under way shows
+  // publish_hold on every live run with an open failed step (publish-hold.ts), so
+  // such a run is never left waiting with nothing in Needs you. A tree with work
+  // under way shows nothing: no healthy run is offered Stop run for a debt.
+  for (const { run, failed, retryable } of publishHolds(ctx, live)) {
+    const subject = runDetailSubject(run);
+    // Stable since from the open failed steps (not run.updatedAt): a dismiss
+    // must survive unrelated run updates that would otherwise re-notify.
+    const failedAt = Math.max(0, ...failed.map(s => s.endedAt ?? s.startedAt ?? 0));
+    const at = failedAt > 0 ? failedAt : ctx.now;
+    const stopTarget = run.parentRunId ? (getRun(ctx, rootRunId(ctx, run.id)) ?? run) : run;
+    const root = stopTarget;
+    const rows = stepsOfRun(ctx, run.id);
+    // Same gates as failedStepItems: blocked/retrying/acting planner, and an open
+    // step wake, hide Retry/Skip. A chosen child's hold only offers Stop (Retry
+    // lives on the parent), so its text must not claim Retry or Skip.
+    const personCanAct = root.orchestratorState !== "blocked"
+      && root.orchestratorState !== "retrying"
+      && !plannerActing(ctx, root.id);
+    const wakeOpen = (s: StepRow) => {
+      const ref = stepWakeRef(s.runId, s.stepId, s.attempt, s.branch);
+      return (["step_failed", "step_invalid"] as const)
+        .some(cause => hasOpenWakeup(ctx, root.id, cause, ref));
+    };
+    const onParent = !run.parentRunId;
+    const retryOffered = onParent && retryable && personCanAct
+      && failed.some(s => failedBranchActions(ctx, rows, s).retry && !wakeOpen(s));
+    const skipOffered = onParent && personCanAct && failed.some(s => {
+      const allowed = failedBranchActions(ctx, rows, s);
+      return !!allowed.skip && !wakeOpen(s);
+    });
+    const guidance = retryOffered
+      ? "Retry the failed step, or stop the run."
+      : skipOffered
+        ? "Skip the failed step, or stop the run."
+        : "Stop the run.";
+    items.push({
+      id: `publish_hold:${run.id}`,
+      kind: "publish_hold",
+      severity: "blocked",
+      repo: null,
+      title: gateTitle(`${subject} was approved for publishing and has not been published`, run, letters),
+      detail: `${subject}. Publishing did not happen, so this run cannot finish. ${guidance}`,
+      raisedAt: at,
+      since: at,
+      notify: notifyLevelForRun("question", run, ctx.now, { since: at, unblocks: "run" }),
+      ...(runExternalCaller(run) ? { waitingOn: runExternalCaller(run)! } : {}),
+      actions: [stopRunAction(stopTarget, stopTarget.id !== run.id ? run : undefined)],
+      unblocks: "run",
+      run: attentionRunRef(run, letters),
+    });
   }
   return sortItems(items);
 }

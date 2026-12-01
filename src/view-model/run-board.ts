@@ -3,6 +3,7 @@
  * future TUI share one reading. Nothing here invents structure: strips, reviewer lanes, waves and
  * evidence all come from step rows, the stored definition, graph versions and artifact metadata.
  */
+import { neverDelivered } from "./words";
 import type { RunDecision, RunDetail, RunQuestion, RunStepRow } from "../dashboard/screens/types";
 import { buildRunTree, stepAwaitsReview, stepTypeOf, type TreeLine } from "./run-tree";
 import { stepMarkerFor, type StepMarker } from "./runs";
@@ -17,7 +18,7 @@ export type BoardQuestion = Pick<RunQuestion, "id" | "text" | "stepId" | "attemp
   status?: string; answerer?: string; answer?: string; note?: string; answerType?: string; createdAt?: number;
 };
 
-export interface BoardMessage { id: string; from: string; to: string; kind: string; body: string; at: number }
+export interface BoardMessage { id: string; from: string; to: string; kind: string; body: string; at: number; status?: string }
 
 export interface ArtifactMeta { id: string; label: string; name: string; mime: string; size: number; stepId: string; attempt?: number }
 
@@ -83,7 +84,8 @@ export function actorLabel(actor: string): string {
 export function decisionKindLabel(kind: string): string {
   const labels: Record<string, string> = {
     choose: "Chose a path", answer: "Answered", approve_graph: "Approved the plan", revise_graph: "Asked for a revision",
-    publish_approved: "Approved publishing", published: "Published", decide: "Decided", skip: "Skipped a step", retry: "Retried a step",
+    publish_approved: "Approved publishing", published: "Published", decide: "Decided",
+    skip: "Skipped a step", dismiss: "Failure dismissed", retry: "Retried a step",
   };
   return labels[kind] ?? (kind.replace(/_/g, " ") || "Decision");
 }
@@ -141,7 +143,7 @@ export function stripSteps(detail: RunDetail, questions: BoardQuestion[]): Strip
 export type RailEntry =
   | { kind: "decision"; id: string; at: number; stepId: string; actor: string; title: string; reason: string }
   | { kind: "question"; id: string; at: number; stepId?: string; text: string; status: string; answer?: string; note?: string }
-  | { kind: "message"; id: string; at: number; from: string; to: string; body: string; mine: boolean };
+  | { kind: "message"; id: string; at: number; from: string; to: string; body: string; mine: boolean; undelivered?: boolean };
 
 /** Decisions with reasons, questions and messages to the planner, oldest first. */
 export function conversationRail(input: Pick<BoardInput, "decisions" | "questions" | "messages">, orchestratorTaskId?: string): RailEntry[] {
@@ -157,7 +159,9 @@ export function conversationRail(input: Pick<BoardInput, "decisions" | "question
   }
   for (const m of input.messages ?? []) {
     const toPlanner = !!orchestratorTaskId && m.to === `task:${orchestratorTaskId}`;
-    entries.push({ kind: "message", id: m.id, at: m.at, from: m.from, to: m.to, body: m.body, mine: toPlanner });
+    // Held or still-pending messages to a planner never arrive.
+    const undelivered = toPlanner && neverDelivered(m);
+    entries.push({ kind: "message", id: m.id, at: m.at, from: m.from, to: m.to, body: m.body, mine: toPlanner, ...(undelivered ? { undelivered: true } : {}) });
   }
   return entries.map((e, i) => ({ e, i })).sort((a, b) => (a.e.at - b.e.at) || (a.i - b.i)).map(x => x.e);
 }

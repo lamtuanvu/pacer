@@ -1,4 +1,5 @@
 /** Review: the queue on the left, the selected task's evidence and verdict on the right. */
+import { runQuestionAnswer } from "./runs";
 import type { AttentionItem } from "../../attention/types";
 import { reviewQueue, needsYou } from "../../view-model/selectors";
 import { costCopy, reasonCopy } from "../../view-model/copy";
@@ -82,7 +83,7 @@ export function reviewItem(ctx: ScreenCtx, a: AttentionItem, task?: ClientTask, 
     const keys: Item["keys"] = {};
     const actions = defined(a.actions.map((action): Act | undefined => {
       const kind = action.op === "task.review" ? String(action.params.verdict) : action.op;
-      const own = serviceAct(ctx, action, title);
+      const own = serviceAct(ctx, action, title, a);
       if (!own) return undefined;
       const act: Act = kind === "accept"
         ? { label: action.label === "Accept" ? "Accept and merge" : action.label, effect: { type: "action", action: { ...action, label: "Accepted" } }, confirm: { title: `Accept "${title}"?`, body: [action.confirm ?? MERGE_ON_ACCEPT_WORDS], yes: "Accept" } }
@@ -115,9 +116,19 @@ export function reviewScreen(ctx: ScreenCtx): ScreenView {
   const items: Item[] = [];
   for (const a of queue) {
     const task = s.tasks.find(t=>t.id===a.taskId);
+    const form = runQuestionAnswer(a, ctx.supports);
+    const first = a.actions[0] ? serviceAct(ctx, a.actions[0], a.title, a) : undefined;
+    const firstEffect = first?.effect;
+    const stopOnly = !form && firstEffect?.type === "action" && firstEffect.action.op === "run.stop";
+    const openRun: Act | undefined = a.run && stopOnly
+      ? { label: "Open run", effect: { type: "run-view", id: a.run.id } }
+      : undefined;
+    const acts = defined(a.actions.map(action => serviceAct(ctx, action, a.title, a)));
     const item = a.kind === "review" && a.taskId ? reviewItem(ctx,a,task,ctx.data.details.get(a.taskId)?.value) : {
-      id:`attention:${a.id}`, primary:a.actions[0]?serviceAct(ctx,a.actions[0],a.title):undefined,
-      actions:defined(a.actions.slice(1).map(action=>serviceAct(ctx,action,a.title))), keys:{},
+      id:`attention:${a.id}`,
+      primary: form ?? openRun ?? first,
+      actions: form || openRun ? acts : defined(a.actions.slice(1).map(action => serviceAct(ctx, action, a.title, a))),
+      keys: {},
     };
     items.push(item);
     const w=flex(listWidth-MARK,[{fixed:20},{weight:1,min:8}],1);

@@ -57,8 +57,13 @@ export function observeClaudeCanary(output:string,entry:string):CanaryResult {
 const checkedVersions=new Map<string,string>();
 const versionKey=(binary:string)=>{try{return `${binary}:${statSync(binary).mtimeMs}`;}catch{return binary;}};
 export class EnforcementUnverified extends Error{constructor(readonly agent:string){super(`${agent} version has not been checked in this process`);}}
+/**
+ * `headless` selects the runner's headless launch, the only one native control can be certified for: certification
+ * always asks for it, and so does a check for a task that launches headless whatever the runner's configuration says.
+ */
+export interface TargetOptions {headless?:boolean}
 /** The target for `runnerId` without its version; throws when no strict launch is possible. Spawns nothing. */
-function localTarget(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string):Omit<EnforcementTarget,"version"> {
+function localTarget(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string,opts:TargetOptions={}):Omit<EnforcementTarget,"version"> {
   const runner=strategy.runners[runnerId],cfg=strategy.providers[runnerId];
   if(!runner||!cfg||runner.host)throw new CoreError("not_allowed","Strict native control requires a local executor");
   const executable:Partial<Record<typeof runner.agent,string>>={"claude-code":"claude",codex:"codex",cursor:"cursor-agent",opencode:"opencode"};
@@ -68,13 +73,13 @@ function localTarget(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string):Omit
   if(!binary)throw new CoreError("not_allowed",`Executor ${runner.agent} is not installed`);
   if(!strategy.accounts[runner.account])throw new CoreError("not_allowed","Executor account is unavailable");
   const controlFiles=controlFilesFor(ctx,strategy,runnerId,repo);
-  // The same precedence as a strict attempt: only an explicit runner session makes it interactive.
-  const launchMode=launchModeFor(cfg,validateExecution(strategy.execution),{managed:true}).mode;
+  // The same precedence as a strict attempt.
+  const launchMode=opts.headless?"headless":launchModeFor(cfg,validateExecution(strategy.execution),{managed:true}).mode;
   const launch=launchFor({...cfg,session:launchMode},"__prompt__","__repo__","__run__","__task__");
   return {runner:runnerId,account:runner.account,agent:runner.agent,binary,controlFiles,launchMode,launchArgs:launch.argv,guardArgv:pacerArgv(ctx.env)};
 }
-export async function resolveEnforcementTarget(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string,opts:{cachedVersionOnly?:boolean}={}):Promise<EnforcementTarget> {
-  const base=localTarget(ctx,strategy,runnerId,repo),binary=base.binary;
+export async function resolveEnforcementTarget(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string,opts:TargetOptions&{cachedVersionOnly?:boolean}={}):Promise<EnforcementTarget> {
+  const base=localTarget(ctx,strategy,runnerId,repo,opts),binary=base.binary;
   let version:string|undefined;
   if(opts.cachedVersionOnly){
     version=checkedVersions.get(versionKey(binary));
@@ -159,10 +164,10 @@ export function probeSupportReason(target:EnforcementTarget,repo:string):string|
   if(target.controlFiles.some(file=>file.startsWith(`${repo}/`)&&existsSync(file)))return "Project-level native control overrides need an exact-environment canary";
   return null;
 }
-export async function enforcementExclusion(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string,conversation=false):Promise<string|null> {
+export async function enforcementExclusion(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string,conversation=false,opts:TargetOptions={}):Promise<string|null> {
   try {
     if(conversation)return "Native child blocking for conversation launches has not been verified";
-    const target=await resolveEnforcementTarget(ctx,strategy,runnerId,repo);
+    const target=await resolveEnforcementTarget(ctx,strategy,runnerId,repo,opts);
     const unsupported=probeSupportReason(target,repo);
     if(unsupported)return unsupported;
     const status=certificateStatus(ctx,target);
@@ -177,9 +182,9 @@ export type StrictReadiness = {ready:true}|{ready:false;code:"interactive"|"unsu
  * and runs no probe. A stored, unexpired certificate counts; its fingerprint is checked only when this process
  * already knows the version. The runner's own strict check stays authoritative at launch.
  */
-export function strictReadiness(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string):StrictReadiness {
+export function strictReadiness(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string,opts:TargetOptions={}):StrictReadiness {
   let target:Omit<EnforcementTarget,"version">;
-  try {target=localTarget(ctx,strategy,runnerId,repo);}
+  try {target=localTarget(ctx,strategy,runnerId,repo,opts);}
   catch(error) {return {ready:false,code:"unavailable",detail:error instanceof Error?error.message:"Executor is unavailable"};}
   const version=checkedVersions.get(versionKey(target.binary));
   const unsupported=probeSupportReason({...target,version:version??""},repo);
@@ -219,10 +224,10 @@ function scheduleFor(ctx:Ctx,strategy:Strategy,target:EnforcementTarget,repo:str
  * The read-only form of `enforcementExclusion`: it never spawns `--version` and never opens the writable store.
  * With no cached version check the runner is not excluded on that ground and `unverified` is set instead.
  */
-export async function enforcementExclusionCached(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string,store:ReadOnlyStore,conversation=false):Promise<{reason:string|null;unverified:string|null}> {
+export async function enforcementExclusionCached(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string,store:ReadOnlyStore,conversation=false,opts:TargetOptions={}):Promise<{reason:string|null;unverified:string|null}> {
   try {
     if(conversation)return {reason:"Native child blocking for conversation launches has not been verified",unverified:null};
-    const target=await resolveEnforcementTarget(ctx,strategy,runnerId,repo,{cachedVersionOnly:true});
+    const target=await resolveEnforcementTarget(ctx,strategy,runnerId,repo,{...opts,cachedVersionOnly:true});
     const unsupported=probeSupportReason(target,repo);
     if(unsupported)return {reason:unsupported,unverified:null};
     const status=certificateStatus(ctx,target,store);
@@ -238,7 +243,7 @@ export async function enforcementDiagnostics(ctx:Ctx,strategy:Strategy,repo:stri
   const rows=[];
   for(const runner of Object.values(strategy.runners)){
     try {
-      const target=await resolveEnforcementTarget(ctx,strategy,runner.id,repo);
+      const target=await resolveEnforcementTarget(ctx,strategy,runner.id,repo,{headless:true});
       const unsupported=probeSupportReason(target,repo);
       const cert = certificateStatus(ctx,target);
       const attempt = state.attempts[key(target)];
@@ -302,7 +307,7 @@ export async function enforcementDiagnosticsParts(ctx:Ctx,strategy:Strategy,repo
   const rows=[];
   for(const runner of Object.values(strategy.runners)){
     try {
-      const target=await resolveEnforcementTarget(ctx,strategy,runner.id,repo);
+      const target=await resolveEnforcementTarget(ctx,strategy,runner.id,repo,{headless:true});
       const unsupported=probeSupportReason(target,repo);
       const cert=certificateStatus(ctx,target);
       let scheduledCert:CertificateStatus|null=null,scheduledUnsupported:string|null=null;
@@ -339,14 +344,14 @@ export async function certifyExecutor(ctx:Ctx,target:EnforcementTarget,probe:()=
 
 /** The host launches the selected native CLI and accepts only a real guard invocation. */
 export async function probeNativeControl(ctx:Ctx,strategy:Strategy,runnerId:string,repo:string):Promise<CertificateStatus> {
-  const target=await resolveEnforcementTarget(ctx,strategy,runnerId,repo);
+  const target=await resolveEnforcementTarget(ctx,strategy,runnerId,repo,{headless:true});
   const unsupported=probeSupportReason(target,repo);
   if(unsupported)return {state:"uncertified",reason:unsupported};
   // Loaded on demand: the plugin host reaches the op table, and task delegation reads this module synchronously.
   const {agentDelegationControl}=await import("../plugins/agent-session");
   const control=await agentDelegationControl(ctx,{agent:target.agent,version:target.version});
   if(control.mechanism!=="hook")return {state:"uncertified",reason:"This native control adapter does not yet have a host-observed canary"};
-  const cfg=strategy.providers[runnerId],account=strategy.accounts[target.account];
+  const cfg={...strategy.providers[runnerId]!,session:"headless" as const},account=strategy.accounts[target.account];
   return certifyExecutor(ctx,target,async()=>{
     const root=mkdtempSync(join(tmpdir(),"pacer-control-canary-"));
     try {

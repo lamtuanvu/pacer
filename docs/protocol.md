@@ -123,7 +123,7 @@ Repository identity and existence reads use an in-memory cache. New paths can in
 
 ## Attention and actions
 
-Each attention item is `{ id, kind, severity, repo, taskId?, executor?, host?, account?, title, detail, raisedAt, since, actions, notify, snoozedUntil? }`. Workflow review-gate items (ids `run_review:…`) add `gate: { kind, recordId?, commands?, technical? }` with kind `step_review`, `step_conflict`, `branch_conflict` or `adoption`; clients offer the item's own actions, honour `confirm`, and show it while it is present, whatever the task's state. Times are Unix seconds. Kinds are `question`, `review`, `failed`, `limit`, `stuck`, `account_signin`, `executor_down`, `host_down`, `planner_quota`, `setup` and `update`. Severity is `blocked`, `problem` or `decide`; items are ordered in that order, oldest `since` first within a severity. Clients preserve this order and use service counts rather than deriving conditions locally. Older services without `attention` may use client heuristics.
+Each attention item is `{ id, kind, severity, repo, taskId?, executor?, host?, account?, title, detail, raisedAt, since, actions, notify, snoozedUntil? }`. Workflow review-gate items (ids `run_review:…`) add `gate: { kind, recordId?, commands?, technical? }` with kind `step_review`, `step_conflict`, `branch_conflict` or `adoption`; clients offer the item's own actions, honour `confirm`, and show it while it is present, whatever the task's state. Times are Unix seconds. Kinds are `question`, `review`, `failed`, `limit`, `stuck`, `account_signin`, `executor_down`, `host_down`, `planner_quota`, `setup`, `update` and `publish_hold`. Severity is `blocked`, `problem` or `decide`; items are ordered in that order, oldest `since` first within a severity. Clients preserve this order and use service counts rather than deriving conditions locally. Older services without `attention` may use client heuristics.
 
 An action is `{ label, op, params, style?, confirm? }`; style is `primary` or `danger`. Show the supplied confirmation before dispatching a confirmed action. Registered operations go through the normal operation transport. `ui.open` is client navigation, never a registered service operation: `{ op: "ui.open", params: { view: "review" | "task" | "session" | "settings", id?, section? } }`.
 
@@ -8931,7 +8931,7 @@ Params JSON Schema:
 
 ### `step.retry`
 
-Retry a failed step under a live run grant: start a new attempt of the same step.
+Retry a failed step, or a failed fan-out branch while its join waits, with a new attempt (branch-only for fan-out). Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may retry a step of its own run. Result is the run plus additive `action` `{ mode: retry, step, branch?, attempt }` naming the row acted on.
 
 Params JSON Schema:
 
@@ -8948,6 +8948,16 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 128
+    },
+    "branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "expect_rev": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
     }
   },
   "required": [
@@ -8960,7 +8970,7 @@ Params JSON Schema:
 
 ### `step.skip`
 
-Skip a failed step under a live run grant: mark it done as skipped and advance the run.
+Skip a failed step. A held (review-rejected) fan-out branch is marked done as skipped and goes through its join; an ordinary failed fan-out branch is only dismissed (wake clears, branch stays failed, join unchanged); a non-fan-out failure is marked done as skipped and advances. Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may skip a step of its own run. Result is the run plus additive `action` `{ mode: dismiss|skip, step, branch?, attempt }` naming the row acted on.
 
 Params JSON Schema:
 
@@ -8977,6 +8987,16 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 128
+    },
+    "branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "expect_rev": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
     }
   },
   "required": [
