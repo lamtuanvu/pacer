@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { appendFileSync, openSync, closeSync, readSync, statSync, readFileSync, writeFileSync, renameSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { selfCommand } from "../tasks/api";
 import type { Launch } from "../exec/launch";
 import type { McpChoices } from "../exec/claude-trust";
 import type { Ctx } from "../types";
@@ -152,7 +153,7 @@ export function planInteractive(agent: string, dir: string, launch: Launch, opti
   const files: { name: "report-hook.sh" | "claude-settings.json"; content: string; mode: number }[] = [];
   let hooks: Record<string, unknown> | undefined;
   if (options.sessionHooks !== false) {
-    const cli = /(^|\/)bun(?:\.exe)?$/.test(process.execPath) ? [process.execPath, fileURLToPath(new URL("../cli.ts", import.meta.url))] : [process.execPath];
+    const cli = selfCommand(process.argv, process.execPath, process.env);
     const script = join(dir, "report-hook.sh");
     files.push({name: "report-hook.sh", content: `#!/bin/sh\nexec ${[...cli, "_session-hook", dir].map(quote).join(" ")}\n`, mode: 0o700});
     const command = `/bin/sh ${quote(script)}`;

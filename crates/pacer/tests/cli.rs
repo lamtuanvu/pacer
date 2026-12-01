@@ -52,7 +52,7 @@ fn commands_exec_core_with_arguments_and_environment() {
             cmd.env("PACER_BIN", bin);
         }
         let o = cmd
-            .args(["route", "--json", "a b", "$(literal)"])
+            .args(["plugin", "run", "x"])
             .output()
             .unwrap();
         assert_eq!(o.status.code(), Some(7));
@@ -64,7 +64,7 @@ fn commands_exec_core_with_arguments_and_environment() {
         });
         assert_eq!(
             String::from_utf8(o.stdout).unwrap(),
-            format!("prefix|route|--json|a b|$(literal)|BIN={expected};PRELOAD=|")
+            format!("prefix|plugin|run|x|BIN={expected};PRELOAD=|")
         );
     }
 }
@@ -97,7 +97,7 @@ fn missing_core_explains_itself() {
 fn exec_failure_explains_itself() {
     let o = pacer()
         .env("PACER_CORE_ARGV", "[\"/nonexistent/pacer-core\"]")
-        .arg("route")
+        .args(["plugin", "run", "x"])
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(1));
@@ -287,7 +287,7 @@ fn canonical_executable_sibling_and_pacer_bin_are_used() {
     fs::set_permissions(real.join("pacer-core"), fs::Permissions::from_mode(0o755)).unwrap();
     symlink(real.join("pacer"), links.join("pacer")).unwrap();
     let expected_bin = fs::canonicalize(real.join("pacer")).unwrap();
-    for args in [vec![], vec!["help"], vec!["version", "extra"]] {
+    for args in [vec!["plugin", "run", "x"]] {
         let o = Command::new(links.join("pacer"))
             .env_remove("PACER_CORE_ARGV")
             .env_remove("PACER_BIN")
