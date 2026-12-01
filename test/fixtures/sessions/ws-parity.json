@@ -1,0 +1,82 @@
+[
+  {
+    "label": "hello",
+    "from": null,
+    "bridged": false,
+    "frames": [
+      [
+        {
+          "type": 1,
+          "data": "{\"v\":1,\"client\":\"app\"}"
+        }
+      ]
+    ]
+  },
+  {
+    "label": "hello-from",
+    "from": 8,
+    "bridged": false,
+    "frames": [
+      [
+        {
+          "type": 1,
+          "data": "{\"v\":1,\"client\":\"app\",\"from\":8}"
+        }
+      ]
+    ]
+  },
+  {
+    "label": "hello-bridged",
+    "from": null,
+    "bridged": true,
+    "frames": [
+      [
+        {
+          "type": 1,
+          "data": "{\"v\":1,\"client\":\"app\",\"readOnly\":true}"
+        }
+      ]
+    ]
+  },
+  {
+    "label": "input-wire",
+    "from": null,
+    "bridged": false,
+    "frames": [
+      [
+        {
+          "type": 10,
+          "data": "x"
+        }
+      ]
+    ]
+  },
+  {
+    "deliver": "Error: deliver is not accepted from WebSocket clients"
+  },
+  {
+    "label": "replay",
+    "frames": [
+      {
+        "type": 2,
+        "kind": "json",
+        "data": "{\"cols\":80,\"rows\":24}"
+      },
+      {
+        "type": 3,
+        "kind": "wire",
+        "len": 3
+      },
+      {
+        "type": 3,
+        "kind": "wire",
+        "len": 4
+      },
+      {
+        "type": 7,
+        "kind": "json",
+        "data": "{\"code\":0,\"at\":3000}"
+      }
+    ]
+  }
+]
