@@ -49,7 +49,18 @@ let stdin = "";
 for await (const chunk of Bun.stdin.stream()) stdin += Buffer.from(chunk).toString("utf8");
 fs.appendFileSync(log, JSON.stringify({ argv, stdin }) + "\\n");
 const joined = argv.join(" ");
-if (joined.includes("pr list") || joined.includes("pr view")) {
+if (joined.includes("pr view")) {
+  const prior = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
+  if (prior.includes("pr create") || prior.includes('"create"')) {
+    process.stdout.write(JSON.stringify({
+      url: "https://example.test/pr/1", state: "OPEN", isDraft: false,
+    }) + "\\n");
+    process.exit(0);
+  }
+  process.stderr.write("no pr\\n");
+  process.exit(1);
+}
+if (joined.includes("pr list")) {
   const prior = fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "";
   if (prior.includes("pr create") || prior.includes('"create"')) {
     process.stdout.write("https://example.test/pr/1\\n");
@@ -291,4 +302,33 @@ test("originRepoSlug accepts dots in repo names (https and ssh)", async () => {
     expect((await ctx.run(["git", "-C", repo, "remote", "add", "origin", remote], 5_000)).code).toBe(0);
     expect(await originRepoSlug(ctx, repo)).toBe(want);
   }
+});
+
+test("a rejected push surfaces git's reason, not only the To line", async () => {
+  const { ctx, run } = await seededPublishable();
+  const { bin } = installGhStub(ctx.home);
+  withGhPath(ctx, bin);
+  await approveFresh(ctx, getRun(ctx, run.id)!);
+  const baseRun = ctx.run;
+  ctx.run = async (argv, timeoutMs, o) => {
+    if (argv.includes("push") && argv.includes("origin")) {
+      return {
+        code: 1,
+        stdout: "",
+        stderr: "To https://github.com/acme/widget.git\n ! [rejected]        branch -> branch (non-fast-forward)\nerror: failed to push some refs to 'https://github.com/acme/widget.git'\n",
+      };
+    }
+    return baseRun(argv, timeoutMs, o);
+  };
+  await expect(publishRun(ctx, run.id, {
+    draft: false, title: "t", body: "b", expectRev: getRun(ctx, run.id)!.rev,
+  })).rejects.toMatchObject({
+    code: "unavailable",
+    message: expect.stringMatching(/non-fast-forward|failed to push|rejected/i),
+  });
+  await expect(publishRun(ctx, run.id, {
+    draft: false, title: "t", body: "b", expectRev: getRun(ctx, run.id)!.rev,
+  })).rejects.toMatchObject({
+    message: expect.not.stringMatching(/^To https:\/\//),
+  });
 });

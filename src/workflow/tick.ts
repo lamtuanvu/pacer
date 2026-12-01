@@ -25,8 +25,8 @@ import {
   taskByRequestId, unadvancedDoneSteps, updateRun, updateStep, type StepRow,
 } from "./store";
 import {
-  defaultEngineDeps, failRun, joinFanout, onTaskSettled, readvanceStep, reconcileOrphanStep, settleParentChooseStep,
-  stepRequestId, type EngineDeps,
+  defaultEngineDeps, failRun, joinFanout, onTaskSettled, readvanceStep, reconcileOrphanStep, settleChoosePublishDeadEnds,
+  settleParentChooseStep, stepRequestId, type EngineDeps,
 } from "./engine";
 import { orchestrateRuns, type OrchestratorDeps } from "./orchestrator";
 import { enqueueWakeup, stepWakeRef } from "./wakeups";
@@ -408,6 +408,9 @@ export async function advanceRuns(
   handled += walk.handled;
   handled += await settleReviewedSteps(ctx, spawn, deps);
   handled += await settleEndedChildren(ctx, spawn, deps);
+  // S1: a choose that cannot be retried while a publication is still owed must
+  // fail the run; do not wait for someone to call step.retry.
+  try { handled += await settleChoosePublishDeadEnds(ctx, deps); } catch { /* never block the tick */ }
   // Recovery last: the change loop settles what the log still holds; the recovery
   // then repairs what a lock error took out of it (Review Focus: run correctness 10).
   // It is skipped when the walk stopped early (a transient or an aborted rescan):

@@ -460,9 +460,14 @@ fn run_question_actions(
     }
 }
 
+const PUBLISH_HOLD_PREFACE: &str = "Publishing did not happen, so this run cannot finish. Approve to publish again, or stop the run.";
+
 /// Mirror of TS `runQuestionTitle` — clip to 79 + … when over 80 code points (I-1).
 fn run_question_title(text_body: &str) -> String {
-    let collapsed = collapsed_question_text(text_body);
+    let mut collapsed = collapsed_question_text(text_body);
+    if let Some(rest) = collapsed.strip_prefix(PUBLISH_HOLD_PREFACE) {
+        collapsed = trim_shared_whitespace(rest).to_string();
+    }
     if collapsed.chars().count() <= QUESTION_TITLE_CLIP {
         collapsed
     } else {
@@ -521,6 +526,47 @@ fn run_question_detail(
     parts.join(" ")
 }
 
+/// Mirror of TS `isPublishHoldStep`: the publishing backstop opened this attempt.
+fn is_publish_hold_step(db: &Connection, run_id: &str, step_id: &str, attempt: i64) -> bool {
+    db.query_row(
+        "SELECT 1 FROM workflow_steps WHERE run_id = ?1 AND step_id = ?2 AND attempt = ?3
+           AND \"trigger\" LIKE 'publish-hold:%'",
+        rusqlite::params![run_id, step_id, attempt],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+/// Walk `parent_run_id` to the root and return its id/rev for Stop run (TS `rootRunId`).
+fn root_run_stop_target(
+    db: &Connection,
+    run_cols: &HashSet<String>,
+    run_id: &str,
+    run_rev: i64,
+) -> (String, i64) {
+    if !run_cols.contains("parent_run_id") {
+        return (run_id.to_string(), run_rev);
+    }
+    let mut id = run_id.to_string();
+    let mut rev = run_rev;
+    for _ in 0..64 {
+        let row: Result<(Option<String>, i64), rusqlite::Error> = db.query_row(
+            "SELECT parent_run_id, rev FROM workflow_runs WHERE id = ?1",
+            rusqlite::params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        );
+        let Ok((parent, this_rev)) = row else {
+            break;
+        };
+        rev = this_rev;
+        match parent.filter(|s| !s.is_empty()) {
+            Some(parent_id) => id = parent_id,
+            None => break,
+        }
+    }
+    (id, rev)
+}
+
 pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
     let path = ctx.pacer_home.join("state/tasks.db");
     let db = match Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
@@ -558,7 +604,7 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
         "SELECT q.id, q.run_id, q.step_id, q.attempt, q.branch, q.asker_task_id, q.asker_kind,
                 q.text, q.answer_type, q.options, q.recommended, q.blocks, q.artifact,
                 q.suggested, q.rev, q.created_at, r.title, r.workflow, r.status,
-                {priority_expr}, {letter_expr}, {origin_expr}
+                {priority_expr}, {letter_expr}, {origin_expr}, r.rev
          FROM workflow_questions q
          JOIN workflow_runs r ON r.id = q.run_id
          WHERE q.status = 'open' AND q.answerer = 'person'
@@ -593,6 +639,7 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
             row.get::<_, Option<String>>(19)?,
             row.get::<_, Option<String>>(20)?,
             row.get::<_, Option<String>>(21)?,
+            row.get::<_, i64>(22)?,
         ))
     }) {
         Ok(rows) => rows,
@@ -630,8 +677,8 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
         let (
             id,
             run_id,
-            _step_id,
-            _attempt,
+            step_id,
+            attempt,
             branch,
             asker_task_id,
             asker_kind,
@@ -650,6 +697,7 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
             priority,
             letter,
             origin,
+            run_rev,
         ) = row;
         let unblocks = match blocks.as_str() {
             "branch" => "branch",
@@ -751,6 +799,42 @@ pub fn run_question_items(ctx: &Ctx) -> Vec<Value> {
         obj.insert("notify".into(), json!(notify));
         if let Some(caller) = waiting_on {
             obj.insert("waitingOn".into(), json!(caller));
+        }
+        // A run held for a publication that did not happen can also be stopped.
+        // Stop the root of the choose chain (mirrors TS): stopping only the held
+        // child would leave the parent waiting with no attention item.
+        let mut actions = actions;
+        if asker_kind == "human_step"
+            && is_publish_hold_step(&db, &run_id, &step_id, attempt)
+            && let Some(list) = actions.as_array_mut()
+        {
+            let (stop_id, stop_rev) = root_run_stop_target(&db, &run_cols, &run_id, run_rev);
+            let (stop_title, stop_workflow) = if stop_id == run_id {
+                (title.clone(), workflow.clone())
+            } else {
+                db.query_row(
+                    "SELECT title, workflow FROM workflow_runs WHERE id = ?1",
+                    rusqlite::params![stop_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )
+                .unwrap_or_else(|_| (title.clone(), workflow.clone()))
+            };
+            let stop_name = run_detail_subject(&stop_title, &stop_workflow);
+            let confirm = if stop_id != run_id {
+                let child_name = run_detail_subject(&title, &workflow);
+                format!(
+                    "Stop run \"{stop_name}\"? This also ends its chosen workflow \"{child_name}\"."
+                )
+            } else {
+                format!("Stop run \"{stop_name}\"?")
+            };
+            list.push(json!({
+                "label": "Stop run",
+                "op": "run.stop",
+                "params": { "id": stop_id, "expect_rev": stop_rev },
+                "style": "danger",
+                "confirm": confirm,
+            }));
         }
         obj.insert("actions".into(), actions);
         obj.insert("unblocks".into(), json!(unblocks));

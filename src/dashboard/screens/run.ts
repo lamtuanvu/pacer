@@ -147,6 +147,19 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
     }
   }
 
+  // Held publish question or publish_hold: offer the same Stop run the attention item carries.
+  const holdItem = selectedQuestion
+    ? (ctx.s.attention ?? []).find(item => item.id === `question:${selectedQuestion.id}`)
+    : (ctx.s.attention ?? []).find(item => item.kind === "publish_hold" && item.run?.id === run.id);
+  if (holdItem) {
+    for (const action of holdItem.actions.filter(a => a.op === "run.stop")) {
+      const act = serviceAct(ctx, action, undefined, holdItem);
+      if (!act) continue;
+      keys.s = act;
+      actions.push(act);
+    }
+  }
+
   const paused = run.status === "paused"
     || (typeof (run as { paused_reason?: unknown }).paused_reason === "string")
     || (typeof (run as { pausedReason?: unknown }).pausedReason === "string");
@@ -160,11 +173,14 @@ function runActions(ctx: ScreenCtx, detail: RunDetail, selectedQuestion?: RunQue
     const act = opAct(ctx, "Pause", "run.pause", { id: run.id, expect_rev: rev });
     if (act) { keys.p = act; actions.push(act); }
   }
-  const stop = opAct(ctx, "Stop", "run.stop", { id: run.id, expect_rev: rev }, {
-    danger: true,
-    confirm: { title: "Stop this run?", body: [run.title || run.workflow], yes: "Stop" },
-  });
-  if (stop) { keys.s = stop; actions.push(stop); }
+  if (!keys.s) {
+    const name = run.title || run.workflow;
+    const stop = opAct(ctx, "Stop", "run.stop", { id: run.id, expect_rev: rev }, {
+      danger: true,
+      confirm: { title: `Stop run "${name}"?`, body: [name], yes: "Stop", defaultNo: true },
+    });
+    if (stop) { keys.s = stop; actions.push(stop); }
+  }
 
   if (ctx.supports("run.set_priority")) {
     const next = nextRunPriority(run.priority);
@@ -209,6 +225,18 @@ export function runViewScreen(ctx: ScreenCtx, runId: string): ScreenView {
       span(` · ${detail.run.workflow}`, { fg: "muted" }),
     ],
   });
+  const hold = (ctx.s.attention ?? []).find(item =>
+    item.kind === "publish_hold" && item.run?.id === runId);
+  if (hold) {
+    // Hold prose sits in the list pane: wrap to that width so 120/160 columns
+    // do not clip mid-sentence when the list is 52 cells wide.
+    const holdWidth = (ctx.wide ? 52 : ctx.width) - MARK;
+    list.push(blank());
+    list.push({ line: heading(ctx.theme, "Publishing failed") });
+    for (const line of wrap(hold.detail, holdWidth)) {
+      list.push({ line: [span(line, { fg: "warn" })] });
+    }
+  }
   if (!detail.definition) {
     list.push({
       line: [span("Workflow definition for this version is unavailable; steps listed by start time.", { fg: "muted" })],

@@ -39,7 +39,7 @@ export function NeedsYouPage({ query }: { query: RouteQuery }) {
   // A workflow gate and a run's own item (its questions, a blocked planner, a failed step) are listed
   // even without a task: the item carries what to do, and the run view answers it.
   const items = needsYou(snapshot, { repo: query.repo || null }).filter(item => item.gate || runItem(item) || item.taskId && ["question", "failed", "review"].includes(item.kind));
-  const inTab = (item: AttentionItem, value: string) => value === "all" || item.kind === value || value === "failed" && (item.gate?.kind === "adoption" || item.kind === "orchestrator_failed");
+  const inTab = (item: AttentionItem, value: string) => value === "all" || item.kind === value || value === "failed" && (item.gate?.kind === "adoption" || item.kind === "orchestrator_failed" || item.kind === "publish_hold");
   const shown = items.filter(item => inTab(item, tab));
   // An executor needs attention when it is down, blocked, its reading went historical (the record's freshness), or nothing says it can take work.
   const unavailable = capacity(snapshot).filter(row => row.rank !== "planner" && (["down", "blocked", "exhausted", "disabled", "failing"].includes(row.state)
@@ -80,7 +80,7 @@ export function NeedsYouPage({ query }: { query: RouteQuery }) {
 }
 
 /** A workflow run's item that belongs to no task. */
-const runItem = (item: AttentionItem) => !item.taskId && !!item.run && ["question", "orchestrator_failed"].includes(item.kind);
+const runItem = (item: AttentionItem) => !item.taskId && !!item.run && ["question", "orchestrator_failed", "publish_hold"].includes(item.kind);
 
 /** Meta already names the run: drop a leading "Subject. " from detail (full or clipped with …). */
 export function detailWithoutRunSubject(item: AttentionItem): string {

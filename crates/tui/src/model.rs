@@ -319,6 +319,9 @@ pub fn attention_status(a: &V, s: &V) -> Line {
     if kind == "orchestrator_failed" {
         return line("✕ Run blocked");
     }
+    if kind == "publish_hold" {
+        return line("✕ Publishing failed");
+    }
     if kind == "review" {
         return line("◐ Review requested");
     }

@@ -125,7 +125,7 @@ test("every shipped YAML validates; prompt paths exist; publish is must-only; ki
   }
 });
 
-test("structural assertions: router, feature@1, feature@2, bug@1, ask@1", () => {
+test("structural assertions: router, feature@3, feature@4, bug@2, ask@2", () => {
   const router = assertValid(loadYaml("router.yaml"));
   expect(router).toMatchObject({ id: "pacer-dev/router", version: 1 });
   expect(router.steps.choose).toMatchObject({ type: "choose_workflow" });
@@ -134,7 +134,7 @@ test("structural assertions: router, feature@1, feature@2, bug@1, ask@1", () => 
   expect((router.steps.choose as { from?: string[] }).from).toBeUndefined();
 
   const feature1 = assertValid(loadYaml("feature.yaml"));
-  expect(feature1).toMatchObject({ id: "pacer-dev/feature", version: 1 });
+  expect(feature1).toMatchObject({ id: "pacer-dev/feature", version: 3 });
   expect(feature1.steps.brainstorm).toMatchObject({
     type: "agent", role: "orchestrator", interactive: true,
   });
@@ -159,7 +159,7 @@ test("structural assertions: router, feature@1, feature@2, bug@1, ask@1", () => 
   expect(feature1.steps).not.toHaveProperty("plan");
 
   const feature2 = assertValid(loadYaml("feature-v2.yaml"));
-  expect(feature2).toMatchObject({ id: "pacer-dev/feature", version: 2 });
+  expect(feature2).toMatchObject({ id: "pacer-dev/feature", version: 4 });
   expect(feature2.steps.plan).toMatchObject({
     type: "generate",
     role: "orchestrator",
@@ -170,13 +170,13 @@ test("structural assertions: router, feature@1, feature@2, bug@1, ask@1", () => 
   expect(feature2.steps).not.toHaveProperty("code_review");
 
   const bug = assertValid(loadYaml("bug.yaml"));
-  expect(bug).toMatchObject({ id: "pacer-dev/bug", version: 1 });
+  expect(bug).toMatchObject({ id: "pacer-dev/bug", version: 2 });
   expect(bug.steps.investigate).toMatchObject({ type: "agent", kind: "research", code: false });
   expect(bug.steps.reproduce_or_fix).toMatchObject({ type: "agent", code: true });
   expect(bug.steps.approve_publish).toMatchObject({ approves: "publish", decision: "must" });
 
   const ask = assertValid(loadYaml("ask.yaml"));
-  expect(ask).toMatchObject({ id: "pacer-dev/ask", version: 1 });
+  expect(ask).toMatchObject({ id: "pacer-dev/ask", version: 2 });
   expect(ask.steps.answer).toMatchObject({ type: "agent", role: "orchestrator", code: false });
   expect(ask.steps.approve_answer).toMatchObject({ type: "human", question: { kind: "approve_revise" } });
   expect(Object.values(ask.steps).some(s => s.type === "human" && "approves" in s && s.approves === "publish")).toBe(false);
@@ -216,21 +216,21 @@ test("plugin sync stores all pages with origin; re-sync is a no-op; disable pins
 
   const defs = listDefinitions(ctx).filter(d => d.id.startsWith("pacer-dev/"));
   expect(defs.map(d => `${d.id}@${d.version}`).sort()).toEqual([
-    "pacer-dev/ask@1",
-    "pacer-dev/bug@1",
-    "pacer-dev/feature@1",
-    "pacer-dev/feature@2",
+    "pacer-dev/ask@2",
+    "pacer-dev/bug@2",
+    "pacer-dev/feature@3",
+    "pacer-dev/feature@4",
     "pacer-dev/router@1",
   ]);
   for (const d of defs) {
-    expect(d.origin).toBe("plugin:pacer-dev@1.0.1");
+    expect(d.origin).toBe("plugin:pacer-dev@1.1.0");
     expect(d.disabled).toBe(false);
     expect(getDefinition(ctx, `${d.id}@${d.version}`)).not.toBeNull();
   }
 
   // Two-page (and multi-page) paging: host followed next through every page.
   expect(getDefinition(ctx, "pacer-dev/router@1")).not.toBeNull();
-  expect(getDefinition(ctx, "pacer-dev/ask@1")).not.toBeNull();
+  expect(getDefinition(ctx, "pacer-dev/ask@2")).not.toBeNull();
 
   const before = workflowDatabase(ctx).query(
     "SELECT COUNT(*) AS n FROM workflow_defs WHERE id LIKE 'pacer-dev/%'",
@@ -257,7 +257,7 @@ test("plugin sync stores all pages with origin; re-sync is a no-op; disable pins
   await callOp(ctx, "plugin.disable", { id: "pacer-dev" });
   expect(isDefinitionDisabled(ctx, "pacer-dev/router@1")).toBe(true);
   expect(await codeOf(callOp(ctx, "run.start", {
-    workflow: "pacer-dev/feature@1", repo, brief: "nope",
+    workflow: "pacer-dev/feature@3", repo, brief: "nope",
   }))).toBe("not_allowed");
 
   // Pinned definition still resolves for the live run.
@@ -318,7 +318,7 @@ test("compiled pacer-dev embeds YAML and prompts without runtime FS reads", asyn
         after = page.next;
       }
       expect(seen.sort()).toEqual([
-        "ask@1", "bug@1", "feature@1", "feature@2", "router@1",
+        "ask@2", "bug@2", "feature@3", "feature@4", "router@1",
       ].sort());
       expect(allPrompts.has("prompts/open-pr.md")).toBe(true);
       expect(allPrompts.has("prompts/orchestrator.md")).toBe(true);
@@ -443,24 +443,45 @@ edges: [[approve, done]]
 test("agent step prompts include shared data-marker and real-install rules", async () => {
   const ctx = home();
   await syncPluginWorkflows(ctx, "pacer-dev");
-  const paths = ["prompts/implement.md", "prompts/open-pr.md", "prompts/investigate.md", "prompts/ask.md"];
-  for (const path of paths) {
-    const text = getDefinitionPrompt(ctx, "pacer-dev/feature", 1, path)
-      ?? getDefinitionPrompt(ctx, "pacer-dev/bug", 1, path)
-      ?? getDefinitionPrompt(ctx, "pacer-dev/ask", 1, path);
+  const refs = [
+    ["pacer-dev/feature", 3, "prompts/implement.md"], ["pacer-dev/feature", 3, "prompts/test.md"],
+    ["pacer-dev/feature", 4, "prompts/open-pr.md"], ["pacer-dev/bug", 2, "prompts/investigate.md"],
+    ["pacer-dev/bug", 2, "prompts/bugfix.md"], ["pacer-dev/ask", 2, "prompts/ask.md"],
+  ] as const;
+  for (const [id, version, path] of refs) {
+    const text = getDefinitionPrompt(ctx, id, version, path);
     expect(text, path).toBeTruthy();
     expect(text!).toContain("Data-marker rule");
     expect(text!).toContain("Real-install rule");
     expect(text!).toContain("Never touch the person's real pacer install");
+    // The one place under the data home a step may write.
+    expect(text!).toContain("The one exception is this step's run evidence directory");
+    // No later line in the prompt repeats the rule without that exception.
+    for (const line of text!.split("\n")) {
+      if (/~\/\.pacer|real pacer install/.test(line) && !/Never touch the person's real pacer install/.test(line)) {
+        expect(line, `${path}: ${line}`).toContain("evidence directory");
+      }
+    }
   }
 }, 60000);
+
+test("shipped publishing workflows send a failed publish back to the approval, at most three times", () => {
+  for (const file of ["feature.yaml", "feature-v2.yaml", "bug.yaml"]) {
+    const def = assertValid(loadYaml(file));
+    expect(def.steps.open_pr).toMatchObject({ result: { required: ["published"] } });
+    expect(def.edges.filter(e => e.from === "open_pr")).toEqual([
+      { from: "open_pr", to: "done", when: "result.published == true" },
+      { from: "open_pr", to: "approve_publish", when: "not (result.published == true)", maxLoops: 3 },
+    ]);
+  }
+});
 
 test("approve_publish revise edges are wired on shipped feature workflows", async () => {
   const ctx = home();
   await syncPluginWorkflows(ctx, "pacer-dev");
-  const feature = getDefinition(ctx, "pacer-dev/feature@1")!;
-  const feature2 = getDefinition(ctx, "pacer-dev/feature@2")!;
-  const bug = getDefinition(ctx, "pacer-dev/bug@1")!;
+  const feature = getDefinition(ctx, "pacer-dev/feature@3")!;
+  const feature2 = getDefinition(ctx, "pacer-dev/feature@4")!;
+  const bug = getDefinition(ctx, "pacer-dev/bug@2")!;
   for (const def of [feature, feature2, bug]) {
     const edges = def.edges ?? [];
     const publish = edges.filter(e => e.from === "approve_publish");

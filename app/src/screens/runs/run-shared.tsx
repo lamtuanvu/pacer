@@ -5,9 +5,11 @@ import { Alert } from "../../ds/Alert";
 import { Button } from "../../ds/Button";
 import { Pill } from "../../ds/Pill";
 import { QuestionForm, type QuestionFormQuestion } from "../../ds/QuestionForm";
+import type { AttentionItem } from "../../../../src/attention/types";
 import { useActions } from "../../data/action-context";
 import type { BrowserApi } from "../../data/api";
 import type { RunQuestionView } from "../../data/runs";
+import { ActionButton } from "../ActionButton";
 import { runStatus, stepMarkerGlyph, RUN_ARTIFACT_ERROR, RUN_QUESTIONS_ERROR, type StepMarker } from "../../../../src/view-model/runs";
 import { stepReviewStatus } from "../../../../src/view-model/words";
 import type { ArtifactMeta } from "../../../../src/view-model/run-board";
@@ -78,13 +80,15 @@ export function ArtifactText({ runId, artifact, revision, fetchText = defaultFet
 }
 
 /** One question, drawn by the shared form (queue, run view and Live board look the same). */
-export function RunQuestionCard({ question, canAnswer, api, onAnswered, onConflict, artifactLabel }: {
+export function RunQuestionCard({ question, canAnswer, api, onAnswered, onConflict, artifactLabel, attentionItem }: {
   question: RunQuestionView;
   canAnswer: boolean;
   api: BrowserApi;
   onAnswered: () => void;
   onConflict: () => void;
   artifactLabel?: string;
+  /** Matching attention item so a held publish ask can show Stop run. */
+  attentionItem?: AttentionItem;
 }) {
   const runner = useActions();
   const form: QuestionFormQuestion = {
@@ -102,9 +106,20 @@ export function RunQuestionCard({ question, canAnswer, api, onAnswered, onConfli
     });
     onAnswered();
   };
+  const stopActions = attentionItem?.actions.filter(a => a.op === "run.stop") ?? [];
+  const gone = attentionItem
+    ? (s: { snapshot: { attention?: Array<{ id: string; since?: number }> } | null }) =>
+      !s.snapshot?.attention?.some(a => a.id === attentionItem.id && a.since === attentionItem.since)
+    : undefined;
   return (
     <div className="rv-box rv-box--form">
       <QuestionForm key={`${question.id}:${question.rev}`} question={form} canAnswer={canAnswer} onSubmit={submit} onConflict={onConflict} />
+      {stopActions.length ? (
+        <span className="ny-actions">
+          {stopActions.map(action =>
+            <ActionButton key={action.label} runner={runner} id={`${question.id}:${action.label}`} item={attentionItem} action={action} confirmDone={gone} />)}
+        </span>
+      ) : null}
     </div>
   );
 }

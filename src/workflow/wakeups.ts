@@ -285,7 +285,7 @@ export function wakeCauseStillOpen(ctx: Ctx, runId: string, cause: WakeCause, re
     if (cause === "step_failed" || cause === "step_invalid") {
       if (step.status !== "failed" || step.advancedAt) return false;
       // Open only while failedBranchActions still allows retry or skip.
-      const allowed = failedBranchActions(steps, step);
+      const allowed = failedBranchActions(ctx, steps, step);
       if (!allowed.retry && !allowed.skip) return false;
       return true;
     }
@@ -613,6 +613,30 @@ export function needsOrchestrator(ctx: Ctx): NeedsOrchestrator[] {
     out.push({ runId, cause, ref, ...(createdAt !== undefined ? { createdAt } : {}) });
   };
 
+  // Close step_failed / step_invalid wakes whose shared rule no longer accepts retry
+  // or skip (publish-skip refusal and the retry cap). Do not use wakeCauseStillOpen
+  // here: a non-fan-out failure may have advancedAt from the tick and still be
+  // actionable, and that helper treats any advancedAt as closed.
+  for (const wake of db.query<{ run_id: string; cause: string; ref: string }, []>(
+    `SELECT run_id, cause, ref FROM workflow_wakeups
+     WHERE done_at IS NULL AND cause IN ('step_failed', 'step_invalid')`,
+  ).all()) {
+    const parsed = parseWakeRef(wake.ref);
+    if (!parsed) continue;
+    const owning = parsed.runId ?? wake.run_id;
+    const steps = stepsOfRun(ctx, owning);
+    const step = steps.find(s =>
+      s.stepId === parsed.stepId
+      && s.attempt === parsed.attempt
+      && (parsed.branch === undefined ? s.branch === undefined : s.branch === parsed.branch),
+    );
+    if (!step || step.status !== "failed") continue;
+    const allowed = failedBranchActions(ctx, steps, step);
+    if (!allowed.retry && !allowed.skip) {
+      completeWakeupRef(ctx, wake.run_id, wake.cause as WakeCause, wake.ref);
+    }
+  }
+
   // A failed row is open only when it is not yet advanced/resolved and no later
   // attempt of the same step/branch exists (round-2 B4: step.retry livelock).
   const failed = db.query<{
@@ -646,13 +670,18 @@ export function needsOrchestrator(ctx: Ctx): NeedsOrchestrator[] {
       && s.attempt === row.attempt
       && (row.branch == null ? s.branch === undefined : s.branch === row.branch),
     );
-    // Match retry/skip: only while failedBranchActions still allows an action.
-    if (stepRow) {
-      const allowed = failedBranchActions(steps, stepRow);
-      if (!allowed.retry && !allowed.skip) continue;
-    }
     const ref = stepWakeRef(row.run_id, row.step_id, row.attempt, row.branch ?? undefined);
     const cause: WakeCause = row.error === "no step result" ? "step_invalid" : "step_failed";
+    // Match retry/skip: only while failedBranchActions still allows an action.
+    // Close a wake opened earlier (e.g. while retries remained) once neither is accepted.
+    if (stepRow) {
+      const allowed = failedBranchActions(ctx, steps, stepRow);
+      if (!allowed.retry && !allowed.skip) {
+        completeWakeupRef(ctx, root, "step_failed", ref);
+        completeWakeupRef(ctx, root, "step_invalid", ref);
+        continue;
+      }
+    }
     if (hasOpenWakeup(ctx, root, cause, ref)) continue;
     push(root, cause, ref, row.started_at);
   }

@@ -148,7 +148,7 @@ steps:
       require_last: { kind: tests }
     approval: auto            # the graph is approved before it runs
   approve_publish: { type: human, decision: must, approves: publish, question: { kind: approve_revise } }
-  open_pr: { type: agent, role: orchestrator, prompt: prompts/open-pr.md }
+  open_pr: { type: agent, role: orchestrator, prompt: prompts/open-pr.md, result: { required: [published] } }
   done: { type: end }
 edges:
   - [brainstorm, approve_spec]
@@ -158,7 +158,8 @@ edges:
   - [review, brainstorm, "result.verdict == 'revise'", { max_loops: 2 }]
   - [plan, approve_publish, "result.status == 'done'"]   # other outcomes go to the re-plan policy
   - [approve_publish, open_pr, "result.answer == 'approve'"]
-  - [open_pr, done]
+  - [open_pr, done, "result.published == true"]
+  - [open_pr, approve_publish, "not (result.published == true)", { max_loops: 3 }]
 ```
 
 Field names are illustrative; the builder fixes the exact schema (see "Left to the builder").
@@ -376,6 +377,8 @@ Ordinary tasks' accept is unchanged.
 
 **Stopping a run that has merged work.** `run.stop` stops the run's running step tasks and leaves the run branch, and everything already merged into it, untouched. It never resets, deletes or pushes anything. The stopped run shows its branch and how many commits it is ahead of base. From there the person can keep the branch (the default), publish it (below), or delete it with `run.cleanup`.
 
+**Stopping a chosen or generated child.** Stopping one chosen or generated child (`run.stop` on the child) stops that child and fails the parent's choose/generate step, waking the orchestrator so it can choose again, skip, or stop the parent; the parent itself is not stopped. Stopping the whole run (`run.stop` on the root) stops every live child and keeps the parent's choose/generate step `stopped` too, with no `step_failed` wake-up on the stopped tree.
+
 **Clean-up.** When a run reaches a terminal state:
 
 - its integration worktree is removed;
@@ -395,6 +398,11 @@ Publishing is outward-facing, so `run.publish` checks a gate itself; holding the
 - **A draft opt-in.** The person passed `publish: draft` to `run.start`, which allows draft PRs only.
 
 A workflow cannot loosen this. The PR step therefore comes *after* its approval step. The maintainer chose this gate (D5).
+
+**A publish that did not happen.** A run must not read done when its approved publish did not happen. Two rules apply (D13).
+
+- **The workflow routes the failure.** The PR step's result requires `published`. In the bundled workflows `result.published == true` leads to the end and anything else returns to the publish approval, at most 3 times (`max_loops`); beyond that the run fails. The change ships as new definition versions, because a stored version is never rewritten.
+- **The engine is the backstop, whatever the graph or an agent reports.** A run with a `publish_approved` decision cannot become done until a `published` decision, which `run.publish` records after the push and with a pull request, either follows the latest approval or names the tip it approved. The backstop also covers a non-generated chosen descendant: skipping the parent's failed `choose_workflow` step does not pass it, and finishing the parent while a child still owes a publication fails the parent. Only the child that currently owns a choose step (the one the latest attempt chose) owes its publication; a later attempt that chose a replacement discharges the superseded child's owed approval only once nothing in that replacement's tree is owed and a run in that tree (the replacement itself or a chosen descendant; helper children that never publish do not count against it) recorded a publication that answered a person approval — draft opt-in alone does not discharge, and a replacement that publishes nothing, fails, is skipped or is stopped leaves the superseded debt, so the root never reads done without a publication. Skipping a failed choose keeps the child stamp so a published-then-failed replacement is not mistaken for the superseded child again. When the root's tree owes a publication (including when the debt sits on a superseded child and the current child owes nothing) and nothing in the tree is under way (no running step, no waiting question, no choose step still to be chosen), every live run in the tree with a failed step shows **Stop run** (`publish_hold`, TypeScript and Rust dismiss/snooze; its `since` follows the failed steps, so a dismiss survives unrelated run updates). While any run in the tree still works, for example a chosen child that is publishing, nothing is shown and nothing is failed for the debt. A choose step that has used its 3 retries, and one of whose own children ended owing, can never be discharged: once the tree is idle that run fails with a clear reason (a nested router's fails only that run, so its parent's choose step can retry). A `run.publish` records a publication only with a tip confirmed from GitHub or the remote: the confirmed tip is the pull request's `headRefOid` when it can be read (or the remote branch tip only when the head cannot be read), and it must match the approved tip when one is owed, the local run branch tip when the branch still exists, and the last published tip otherwise — never `unknown`. It counts on an **open** pull request that carries the tip, or on a **merged** pull request whose head is the approved tip and, when the local run branch still exists, the current local branch tip (pushed by hand; the branch may already be deleted). A **closed** pull request never counts by itself, and a new open pull request of the same branch is not adopted in its place: closing one and opening a fresh one is a known limitation. Later accepted local work that is not on the pull request is never silently left out: for an open pull request it is pushed; for a merged one it is refused with the reason and the by-hand command (without advising a new pull request pacer cannot record), with or without an approval owed. A rejected push surfaces git's reason, not only the `To ...` line. When a run reaches an end without that, the engine opens a new attempt of the step that recorded the approval and the run waits (waiting step and question in one transaction, after a liveness check). Its question starts "Publishing did not happen", and its attention item offers the answers and **Stop run** (targeting the root of the choose chain). Approving retries along the graph. Skipping a failed step does not pass the backstop, and no step name is built into it. A run whose approval step can no longer be found fails instead. Runs without a publish approval, including draft opt-in runs, are unaffected.
 
 **Merge commits** are made with `git merge --no-ff`. When the repository requires sign-off (as pacer does), a repository setting adds `--signoff`, so merge commits carry the person's sign-off. Squash-merging the PR upstream is the repository's own choice.
 
@@ -499,7 +507,7 @@ An agent-driven test is an ordinary `agent` step whose agent drives the real pro
    ```
 
    The engine checks that the three counts match `surfaces`, and refuses the result if they do not. Edge conditions read it like any result, for example `result.failed == 0 and result.unverified == 0`. An `unverified` surface is never counted as passed.
-2. **Artifacts.** `step.artifact { path, label }` copies a file from the asking task's worktree or evidence directory into the run's artifact store under `PACER_HOME`. That store is per run and per step, with 10 MiB per file and 200 MiB per run. The call returns an `art_` id that results and the UI refer to. Board 5 draws captures and reports from these ids.
+2. **Artifacts.** `step.artifact { path, label }` copies a file from the asking task's worktree or the run's evidence directory (each step instance's prompt names its own subdirectory of it, so same-named files do not collide) into the run's artifact store under `PACER_HOME`. That store is per run and per step, with 10 MiB per file and 200 MiB per run. The call returns an `art_` id that results and the UI refer to. Board 5 draws captures and reports from these ids.
 3. **Tool routing.** A step may declare `needs: [browser]`, `[desktop]` or `[tui]`. The dispatcher then picks only executors whose configuration advertises that tool. Executors advertise tools in a `tools` list in their runner configuration, which the dispatcher matches (D9).
 
 For pacer's own `pacer-dev` workflow, the test step's prompt has the agent:
@@ -537,6 +545,7 @@ The maintainer decided these on 2026-11-20. The table keeps the options consider
 | D10 | Run questions on v2 and the existing attention surfaces | `/v3`-only items carrying the run's identity | Runs page only; also on v2 as plain questions | 4 |
 | D11 | Where the generated Rust run types live | A new area crate, `crates/workflow-protocol`, from Phase 2 | stay in `crates/client-protocol` | 2 |
 | D12 | Consent for workflows from installed plugins | At install, and again when a later version adds a workflow | at install only; for every new workflow version | 7 |
+| D13 | A run whose approved publish did not happen (decided 2026-11-27) | Both: the bundled workflows return to the publish approval (at most 3 times), and the engine never ends an approved run as done without the publication, asking the approval again | workflow edges only; a declared `must_publish` step contract; engine backstop only | 5 |
 
 The maintainer also approved, on 2026-11-20, the API-5b rule amendment (the per-turn `prg_` run grant) and both ADR 0011 amendments (the wider route for run participants, and interactive orchestrator turns). They take effect when [ADR 0029](../decisions/0029-workflow-frame.md) merges.
 

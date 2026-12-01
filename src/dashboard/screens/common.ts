@@ -50,7 +50,7 @@ export function serviceAct(ctx: ScreenCtx, action: Action, subject?: string, ite
     effect: { type: "action", action, ...(item ? { offer: item } : {}) },
     // An answer that asks first is a human step's, and a skip moves a run past failed
     // work: a stray Enter must send neither.
-    ...(action.confirm ? { confirm: { title: action.confirm, ...(action.op === "question.answer" || action.op === "step.skip" ? { body: [action.confirm], defaultNo: true } : {}) } } : {}),
+    ...(action.confirm ? { confirm: { title: action.confirm, ...(action.op === "question.answer" || action.op === "step.skip" || action.op === "run.stop" ? { body: [action.confirm], defaultNo: true } : {}) } } : {}),
     ...(action.style === "danger" ? { danger: true } : {}),
     ...(subject ? { subject } : {}),
   };

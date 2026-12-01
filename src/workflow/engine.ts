@@ -27,6 +27,10 @@ import { appendActivity } from "../activity/log";
 import { backEdgeIndexes } from "./validate";
 import { evalCondition, parseCondition } from "./condition";
 import { renderPrompt } from "./template";
+import { ensureStepEvidenceDir } from "./artifacts";
+import {
+  choosePublishDeadEnds, chooseSkipBlockedByPublish, reopenApprovalHold, unpublishedApprovalInTree,
+} from "./publish-hold";
 import { shellCommand } from "../install/fsx";
 import {
   attachStepTask, branchOwner, bumpEntryStartAttempts, claimEntryLease,
@@ -35,7 +39,7 @@ import {
   entryLeaseSeconds, fireEdge, getDefinition,
   getRun, insertFanoutBranches, insertJoinStep, isGeneratedRun,
   insertRun, insertStep, leaseNow,
-  listQuestions, liveRunsNeedingEntry, newEntryOwner,
+  listQuestions, liveRuns, liveRunsNeedingEntry, newEntryOwner,
   recordDecision, resetEntryStartAttempts, rootRunId,
   runEntityValue, setGraphStatus, setPublishOptIn,
   startRunDelayMs, stepByTask, stepsOfRun,
@@ -345,6 +349,11 @@ function publishQuestionWithdrawn(ctx: Ctx, q: ReturnType<typeof withdrawOpenQue
  *  stopped run). */
 async function patchRun(ctx: Ctx, runId: string, patch: RunPatch, o?: EngineOptions): Promise<RunRow> {
   const run = liveRun(ctx, runId);
+  // Fail closed: no path ends a run as done while an approved publication is owed
+  // on this run or a non-generated chosen descendant.
+  if (patch.status === "done" && unpublishedApprovalInTree(ctx, runId)) {
+    throw new CoreError("not_allowed", `run ${runId} was approved for publishing and has not been published`);
+  }
   // Terminal status + question withdrawal share one transaction (M-j): a crash
   // between updateRun and withdraw must not leave open questions on a terminal run.
   let withdrawn: ReturnType<typeof withdrawOpenQuestionsForRun> = [];
@@ -386,8 +395,43 @@ async function patchRun(ctx: Ctx, runId: string, patch: RunPatch, o?: EngineOpti
   return updated;
 }
 
+/** Ends a run that reached its end. While a publication the person approved has not
+ *  happened, the run instead waits on that approval step again: approving retries
+ *  along the graph, and the person can stop the run. */
+async function finishRun(ctx: Ctx, runId: string, def: WorkflowDef, o: EngineOptions): Promise<void> {
+  const approval = unpublishedApprovalInTree(ctx, runId);
+  if (!approval) {
+    await patchRun(ctx, runId, { status: "done" }, o);
+    return;
+  }
+  // The approval lives on a chosen child: this run's definition has no step to reopen.
+  if (approval.runId !== runId) {
+    await failRun(ctx, runId, "publishing was approved but did not happen", undefined, o.deps);
+    return;
+  }
+  const stepDef = def.steps[approval.stepId];
+  if (stepDef?.type !== "human") {
+    await failRun(ctx, runId, "publishing was approved but did not happen", undefined, o.deps);
+    return;
+  }
+  const held = reopenApprovalHold(ctx, runId, approval.stepId, stepDef);
+  const run = getRun(ctx, runId)!;
+  if (held) {
+    void publish(ctx, [{
+      type: "entity",
+      data: { kind: "question", id: held.question.id, value: questionEntityValue(held.question) },
+    }]).catch(() => {});
+    wakeAutoHumanStep(ctx, run, approval.stepId, held.attempt, stepDef);
+  }
+  if (run.status !== "waiting") await patchRun(ctx, runId, { status: "waiting" });
+}
+
 /** Runs whose failRun cascade is in progress — settleParentChooseStep skips wakes. */
 const failingRuns = new Set<string>();
+
+/** Runs whose stopRun cascade is in progress — settleParentChooseStep keeps the
+ *  parent's choose/generate step stopped instead of failing-and-waking it. */
+const stoppingRuns = new Set<string>();
 
 /** Stops a step row's task, unless it finished and only waits for a verdict:
  *  that task stays as it is, still reviewable. A resumed one is stopped. */
@@ -775,7 +819,7 @@ export async function chooseWorkflow(
  *  first and delegates after the transaction, so a crash before the delegation is
  *  an ordinary orphan the reconciliation recovers. */
 type StepBrief = {
-  brief: { goal: string; repo: string; base?: string; commitWork?: boolean };
+  brief: { goal: string; repo: string; base?: string; commitWork?: boolean; evidenceDir?: string };
   placement: { worktree?: "new"; worktree_reason?: string };
 };
 
@@ -784,8 +828,8 @@ type StepBrief = {
  * run branch tip (created on first use) and is told to commit. Every other step of
  * a run that has a branch also starts from that tip, so it sees the accepted work.
  */
-async function stepBrief(ctx: Ctx, run: RunRow, stepDef: AgentStep, prompt: string): Promise<StepBrief> {
-  const brief: StepBrief["brief"] = { goal: prompt, repo: run.repo };
+async function stepBrief(ctx: Ctx, run: RunRow, stepDef: AgentStep, prompt: string, requestId: string): Promise<StepBrief> {
+  const brief: StepBrief["brief"] = { goal: prompt, repo: run.repo, evidenceDir: ensureStepEvidenceDir(ctx, run.id, requestId) };
   if (!isCodeStep(stepDef)) {
     const branch = branchOwner(ctx, run).branch;
     if (!branch) return { brief, placement: {} };
@@ -839,7 +883,7 @@ async function delegateAgentRow(ctx: Ctx, run: RunRow, row: StepRow, stepDef: Ag
   const priority = taskPriorityFor(runPriorityOf(live));
   const workNode = isWorkNodeRun(live);
   const dispatch = stepDispatchOptions(priority, workNode);
-  const { brief, placement } = await stepBrief(ctx, live, stepDef, prompt);
+  const { brief, placement } = await stepBrief(ctx, live, stepDef, prompt, requestId);
   const task = await admitted(() => workNode
     ? startStepTask(ctx, live, {
       brief,
@@ -916,7 +960,7 @@ async function delegateFanoutBranch(ctx: Ctx, run: RunRow, row: StepRow, stepDef
   const priority = taskPriorityFor(runPriorityOf(live));
   const workNode = isWorkNodeRun(live);
   const dispatch = stepDispatchOptions(priority, workNode);
-  const { brief, placement } = await stepBrief(ctx, live, stepDef.each, prompt);
+  const { brief, placement } = await stepBrief(ctx, live, stepDef.each, prompt, requestId);
   const task = await admitted(() => workNode
     ? startStepTask(ctx, live, {
       brief,
@@ -1196,7 +1240,7 @@ async function seedFinishedAndResume(
 
   if (startedAny || isTerminal(getRun(ctx, run.id))) return;
   if (endReachable) {
-    await patchRun(ctx, run.id, { status: "done" });
+    await finishRun(ctx, run.id, def, e);
     return;
   }
   await failRun(ctx, run.id, "replan seed has no unfinished frontier and no reachable end", undefined, e.deps);
@@ -1564,7 +1608,12 @@ export async function settleParentChooseStep(
     // The step's result is the child's: edges read `result.status`.
     status: child.status,
   };
-  if (child.status === "stopped") {
+  if (child.status === "stopped" && stoppingRuns.has(parent.id)) {
+    // Stopping a whole run stops its children first, so their settlement lands
+    // while the parent is mid-stop: keep the choose/generate step stopped and
+    // wake nothing on the stopped tree. A child stopped on its own (parent still
+    // live) falls through and fails the step so Needs you / skip / stop stay
+    // reachable.
     updateStep(ctx, keyOf(row), {
       status: "stopped",
       error: child.reason ?? "stopped",
@@ -1574,9 +1623,10 @@ export async function settleParentChooseStep(
     return;
   }
   if (child.status !== "done") {
-    // Mark the choose/generate step failed and wake the root orchestrator —
-    // unless the parent is mid-failRun cascade (children fail before the parent
-    // patches), when a step_failed wake would only noise a dying run (M4).
+    // Stopped chosen children used to leave the choose step stopped with no wake,
+    // stranding the parent. Treat stop like any other non-done outcome: fail the
+    // step and wake only while retry or skip is still accepted (publish-skip
+    // refusal and the retry cap share failedBranchActions).
     const failed = updateStep(ctx, keyOf(row), {
       status: "failed",
       error: child.reason ?? child.status,
@@ -1584,13 +1634,21 @@ export async function settleParentChooseStep(
       result,
     });
     if (!failingRuns.has(parent.id)) {
-      enqueueWakeup(ctx, {
-        runId: parent.id,
-        cause: "step_failed",
-        ref: stepWakeRef(failed.runId, failed.stepId, failed.attempt, failed.branch),
-        createdAt: ctx.now,
-      });
+      const rows = stepsOfRun(ctx, parent.id);
+      const allowed = failedBranchActions(ctx, rows, failed);
+      if (allowed.retry || allowed.skip) {
+        enqueueWakeup(ctx, {
+          runId: parent.id,
+          cause: "step_failed",
+          ref: stepWakeRef(failed.runId, failed.stepId, failed.attempt, failed.branch),
+          createdAt: ctx.now,
+        });
+      }
     }
+    // A publish dead end (retries used up, a child of this step ended owing,
+    // nothing in the tree under way) fails this run now. Nested exhaustion fails
+    // only this run; the parent's choose step can still retry.
+    await failChoosePublishDeadEnd(ctx, parent.id, failed.stepId, deps);
     return;
   }
   const claimed = claimStepAnswer(ctx, keyOf(row), result);
@@ -1773,7 +1831,7 @@ async function handleStepFailure(ctx: Ctx, run: RunRow, step: StepRow, deps: Eng
   // Mechanical failures (no edge, loop limit, start failure) still use failRun.
   // Child runs share the root orchestrator: wake-ups are always keyed by root.
   // A fan-out branch whose join already resolved owes no step_failed wake.
-  if (!isActionableFailedStep(stepsOfRun(ctx, run.id), step)) {
+  if (!isActionableFailedStep(ctx, stepsOfRun(ctx, run.id), step)) {
     await markRunWaiting(ctx, run.id);
     return;
   }
@@ -2166,7 +2224,7 @@ async function advanceFrom(ctx: Ctx, runId: string, def: WorkflowDef, settled: S
       });
     });
     if (busy) return;
-    await patchRun(ctx, runId, { status: "done" });
+    await finishRun(ctx, runId, def, e);
   }
   markAdvanced();
 }
@@ -2184,6 +2242,37 @@ export async function readvanceStep(ctx: Ctx, row: StepRow, spawn?: SpawnRunner,
   if (!def || !def.steps[row.stepId]) return false;
   await advanceFrom(ctx, run.id, def, row, row.result, { deps, spawn });
   return true;
+}
+
+/** Fail this run when its failed choose step is a publish dead end (see
+ *  publish-hold.ts): retries used up, a child of the step ended owing, and nothing
+ *  in the root tree is under way. Idempotent when the run is already terminal. */
+async function failChoosePublishDeadEnd(
+  ctx: Ctx,
+  runId: string,
+  stepId: string,
+  deps: EngineDeps,
+): Promise<void> {
+  if (!choosePublishDeadEnds(ctx, runId).includes(stepId)) return;
+  const live = getRun(ctx, runId);
+  if (!live || RUN_TERMINAL.includes(live.status)) return;
+  await failRun(ctx, runId, "publishing was approved but did not happen", undefined, deps);
+}
+
+/** Tick backstop: a live run with a publish dead end fails with a clear reason
+ *  instead of waiting forever with nothing in Needs you. */
+export async function settleChoosePublishDeadEnds(
+  ctx: Ctx,
+  deps: EngineDeps = defaultEngineDeps,
+): Promise<number> {
+  let n = 0;
+  for (const run of liveRuns(ctx)) {
+    const stepId = choosePublishDeadEnds(ctx, run.id)[0];
+    if (stepId === undefined) continue;
+    await failChoosePublishDeadEnd(ctx, run.id, stepId, deps);
+    if (getRun(ctx, run.id)?.status === "failed") n++;
+  }
+  return n;
 }
 
 /** The open failed instances of a step: failures not superseded by a later attempt
@@ -2221,16 +2310,25 @@ function failedStepName(row: StepRow): string {
 
 /** Refuse when failedBranchActions does not allow the chosen action. */
 function refuseUnlessAction(
+  ctx: Ctx,
   rows: StepRow[],
   row: StepRow,
   action: "retry" | "skip",
 ): void {
-  const allowed = failedBranchActions(rows, row);
+  const allowed = failedBranchActions(ctx, rows, row);
   if (action === "retry" ? allowed.retry : allowed.skip) return;
   if (row.branch !== undefined && fanoutJoined(rows, row)) {
     throw new CoreError("conflict", `conflict: step ${row.stepId} already joined`);
   }
-  if (action === "retry" && allowed.skip) {
+  if (action === "skip" && chooseSkipBlockedByPublish(ctx, row)) {
+    throw new CoreError(
+      "not_allowed",
+      `step ${failedStepName(row)} cannot be skipped: a chosen workflow was approved for publishing and has not been published`,
+    );
+  }
+  // Name the retry limit whenever retries are spent, including when skip is also
+  // refused (an owing choose at the cap) — not only when skip remains open.
+  if (action === "retry" && stepRetriesSpent(rows, row)) {
     throw new CoreError(
       "not_allowed",
       `step ${failedStepName(row)} has reached the retry limit (${MAX_STEP_RETRIES})`,
@@ -2253,7 +2351,7 @@ function failedStepForAction(
   if (open.length === 0) {
     throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not failed`);
   }
-  const actionsOf = (row: StepRow) => failedBranchActions(rows, row);
+  const actionsOf = (row: StepRow) => failedBranchActions(ctx, rows, row);
   const eligible = (row: StepRow) => {
     const a = actionsOf(row);
     return action === "skip" ? a.skip : a.retry;
@@ -2272,7 +2370,7 @@ function failedStepForAction(
         `conflict: step ${stepId}/${escapeStepName(branch)} of ${runId} is not failed`,
       );
     }
-    refuseUnlessAction(rows, row, action);
+    refuseUnlessAction(ctx, rows, row, action);
     return row;
   }
   if (openActionable.length > 1) {
@@ -2286,7 +2384,7 @@ function failedStepForAction(
   if (actionable.length === 0) {
     // Name a still-actionable row (e.g. skip-only at the retry cap), not an
     // earlier dismissed sibling that openFailedSteps still lists.
-    refuseUnlessAction(rows, openActionable[0] ?? open[0]!, action);
+    refuseUnlessAction(ctx, rows, openActionable[0] ?? open[0]!, action);
     throw new CoreError("conflict", `conflict: step ${stepId} of ${runId} is not actionable`);
   }
   return actionable[0]!;
@@ -2361,7 +2459,13 @@ export async function skipFailedStep(
     await publishRunChange(ctx, getRun(ctx, run.id));
     return { run: getRun(ctx, run.id)!, mode: "dismiss", row: dismissed };
   }
-  const result = { skipped: true };
+  // Publish-skip refusal is owned by failedBranchActions (refuseUnlessAction).
+  // Keep the prior result (including a choose step's childRunId): wiping it would
+  // make a superseded child look current again and revive a discharged publish debt.
+  const prior = row.result != null && typeof row.result === "object" && !Array.isArray(row.result)
+    ? row.result as Record<string, unknown>
+    : {};
+  const result = { ...prior, skipped: true };
   const done = claimFailedStep(ctx, row, input.expectRev,
     () => updateStep(ctx, keyOf(row), { status: "done", result, endedAt: ctx.now }));
   pruneAbandonedConflicts(ctx, run.id);
@@ -2387,15 +2491,7 @@ export async function retryFailedStep(
   if (!run) throw new CoreError("not_found", `unknown run ${input.runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${input.runId} is ${run.status}`);
   const row = failedStepForAction(ctx, input.runId, input.stepId, input.branch, "retry");
-  // Cap retries per step and branch — count prior retried failures (advancedAt),
-  // not loop attempt numbers (S N5). A branch at its cap does not block the others.
-  const rows = stepsOfRun(ctx, input.runId);
-  if (stepRetriesSpent(rows, row)) {
-    throw new CoreError(
-      "not_allowed",
-      `step ${failedStepName(row)} has reached the retry limit (${MAX_STEP_RETRIES})`,
-    );
-  }
+  // Cap / publish-skip refusal is owned by failedBranchActions inside failedStepForAction.
   const def = loadDefinition(ctx, run);
   const stepDef = def?.steps[input.stepId];
   if (!def || !stepDef) throw new CoreError("not_found", `unknown step ${input.stepId}`);
@@ -2892,21 +2988,26 @@ export async function stopRun(ctx: Ctx, runId: string, expectRev: number, deps: 
   if (!run) throw new CoreError("not_found", `unknown run ${runId}`);
   if (RUN_TERMINAL.includes(run.status)) throw new CoreError("conflict", `conflict: run ${runId} is ${run.status}`);
   if (run.rev !== expectRev) throw new CoreError("conflict", `conflict: run ${runId} changed since rev ${expectRev}`);
-  // Stop choose/generate children first so their settlement does not race the parent.
-  const children = workflowDatabase(ctx).query<{ id: string; rev: number }, [string]>(
-    "SELECT id, rev FROM workflow_runs WHERE parent_run_id = ? AND status IN ('running', 'waiting')",
-  ).all(runId);
-  for (const child of children) {
-    try { await stopRun(ctx, child.id, child.rev, deps); } catch { /* */ }
+  stoppingRuns.add(runId);
+  try {
+    // Stop choose/generate children first so their settlement does not race the parent.
+    const children = workflowDatabase(ctx).query<{ id: string; rev: number }, [string]>(
+      "SELECT id, rev FROM workflow_runs WHERE parent_run_id = ? AND status IN ('running', 'waiting')",
+    ).all(runId);
+    for (const child of children) {
+      try { await stopRun(ctx, child.id, child.rev, deps); } catch { /* */ }
+    }
+    for (const row of stepsOfRun(ctx, runId)) {
+      if (row.status !== "running" && row.status !== "waiting") continue;
+      stopStepTask(ctx, row, deps);
+      try { updateStep(ctx, keyOf(row), { status: "stopped", endedAt: ctx.now }); } catch { /* the row may have settled meanwhile */ }
+    }
+    pruneAbandonedConflicts(ctx, runId);
+    const stopped = await patchRun(ctx, runId, { status: "stopped" }, { deps, spawn: undefined });
+    settleRootWorkNode(ctx, stopped, "stopped");
+    const report = await branchReportFor(ctx, stopped);
+    return report.ahead === undefined ? { ...stopped, ...report } : { ...stopped, ahead: report.ahead };
+  } finally {
+    stoppingRuns.delete(runId);
   }
-  for (const row of stepsOfRun(ctx, runId)) {
-    if (row.status !== "running" && row.status !== "waiting") continue;
-    stopStepTask(ctx, row, deps);
-    try { updateStep(ctx, keyOf(row), { status: "stopped", endedAt: ctx.now }); } catch { /* the row may have settled meanwhile */ }
-  }
-  pruneAbandonedConflicts(ctx, runId);
-  const stopped = await patchRun(ctx, runId, { status: "stopped" }, { deps, spawn: undefined });
-  settleRootWorkNode(ctx, stopped, "stopped");
-  const report = await branchReportFor(ctx, stopped);
-  return report.ahead === undefined ? { ...stopped, ...report } : { ...stopped, ahead: report.ahead };
 }

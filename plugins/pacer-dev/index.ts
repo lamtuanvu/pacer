@@ -33,6 +33,8 @@ const SHARED_PROMPTS: Record<string, string> = {
 const REAL_INSTALL_RULE = `## Real-install rule (hard)
 
 Never touch the person's real pacer install: \`/Applications/pacer.app\`, \`~/.local/bin/pacer*\`, \`~/.pacer\`, or \`com.pacer.serve\`. Use only a temporary \`PACER_HOME\`/\`HOME\` sandbox harness.
+
+The one exception is this step's run evidence directory, which your task contract names (under \`runs/\` in pacer's data home): save the files you attach with \`pacer step artifact\` there. Nothing else in that data home.
 `;
 
 function agentPrompt(body: string): string {
@@ -80,10 +82,10 @@ type Page = {
 /** Stable page order; one workflow per reply. `next` is the following page's `name@version`. */
 const PAGES: Page[] = [
   { name: "router", version: 1, source: routerYaml, prompts: { ...SHARED_PROMPTS } },
-  { name: "feature", version: 1, source: featureYaml, prompts: FEATURE_PROMPTS },
-  { name: "feature", version: 2, source: featureV2Yaml, prompts: FEATURE_V2_PROMPTS },
-  { name: "bug", version: 1, source: bugYaml, prompts: BUG_PROMPTS },
-  { name: "ask", version: 1, source: askYaml, prompts: ASK_PROMPTS },
+  { name: "feature", version: 3, source: featureYaml, prompts: FEATURE_PROMPTS },
+  { name: "feature", version: 4, source: featureV2Yaml, prompts: FEATURE_V2_PROMPTS },
+  { name: "bug", version: 2, source: bugYaml, prompts: BUG_PROMPTS },
+  { name: "ask", version: 2, source: askYaml, prompts: ASK_PROMPTS },
 ];
 
 function pageKey(page: Page): string {

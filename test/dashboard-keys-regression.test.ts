@@ -158,7 +158,8 @@ test("stop-confirm uses runViewScreen's real s act", () => {
     "s",
     ctx({ items: view.items, hasDetail: true }),
   );
-  expect(asked.state.overlay).toMatchObject({ kind: "confirm", title: "Stop this run?" });
+  expect(asked.state.overlay).toMatchObject({ kind: "confirm", defaultNo: true });
+  expect(String((asked.state.overlay as { title?: string } | null)?.title ?? "")).toMatch(/^Stop run "/);
 });
 
 test("paused without run.resume offers neither Pause nor Resume", () => {
