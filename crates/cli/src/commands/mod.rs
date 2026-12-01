@@ -13,6 +13,8 @@ pub mod bench;
 pub mod config;
 pub mod doctor;
 pub mod install;
+pub mod internal;
+pub mod mcp;
 pub mod open;
 pub mod orca;
 pub mod plugin;

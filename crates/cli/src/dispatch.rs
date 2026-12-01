@@ -143,8 +143,13 @@ pub fn main(argv: Vec<String>) -> i32 {
                         2
                     }
                 }
-            } else {
+            } else if matches!(words.as_slice(), ["plugin", "run", _]) {
                 exec_core(&core, args, &env)
+            } else {
+                // Unknown/unhandled input no longer reaches pacer-core.
+                let cmd = args.first().cloned().unwrap_or_default();
+                eprintln!("{}", pacer_cli_render::usage::unknown(&cmd));
+                2
             }
         }
         Err(error) => {

@@ -221,7 +221,12 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
         "open" => return Some(emit(&commands::open::open(&args[1..], env))),
         "doctor" => return Some(emit(&commands::doctor::doctor(&args[1..], env))),
         "strategy" => return Some(emit(&commands::strategy::strategy(&args[1..], env))),
-        "plugin" => return Some(emit(&commands::plugin::plugin(&args[1..], env))),
+        "plugin" => {
+            if args.get(1).map(String::as_str) == Some("run") {
+                return None;
+            }
+            return Some(emit(&commands::plugin::plugin(&args[1..], env)));
+        }
         "account" => {
             if let Some(c) = commands::accounts::account(&args[1..], env) {
                 return Some(emit(&c));
@@ -301,6 +306,21 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
                 return commands::transport::api_stdio(rest);
             }
             return Some(emit(&commands::api::api(rest, env)));
+        }
+        "mcp" => {
+            return Some(commands::mcp::mcp(&args[1..], env));
+        }
+        "_run" => {
+            return Some(commands::internal::run_task(&args[1..], env));
+        }
+        "_session" => {
+            return Some(commands::internal::session_host(&args[1..], env));
+        }
+        "_task-history" => {
+            return Some(commands::internal::task_history(&args[1..], env));
+        }
+        "_activity" => {
+            return Some(commands::internal::activity(&args[1..], env));
         }
         "serve" => {
             let exe = std::env::current_exe().ok()?;

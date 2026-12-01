@@ -4,6 +4,7 @@ import { backfillFirstSettled } from "../insights/summary";
 import { backfillAttemptUsage } from "../tokens/store";
 import { pruneTaskChanges } from "./changes";
 import { retentionScheduler } from "./retention";
+import { selfCommand } from "./api";
 import type { Ctx } from "../types";
 import { CORE_SECRET_ENV } from "../core-secrets";
 
@@ -28,10 +29,7 @@ export function startTaskHistory(ctx: Ctx): { stop: () => Promise<void> } {
   let stopped = false;
   const run = () => {
     if (stopped || child) return;
-    const source = /(^|\/)bun(?:\.exe)?$/.test(process.execPath);
-    const argv = source
-      ? [process.execPath, fileURLToPath(new URL("../cli.ts", import.meta.url)), "_task-history"]
-      : [process.execPath, "_task-history"];
+    const argv = [...selfCommand(), "_task-history"];
     const env = { ...ctx.env, HOME: ctx.home, PACER_HOME: ctx.pacerHome, PACER_HISTORY_PARENT_PIPE: "1" };
     for (const key of [...CORE_SECRET_ENV, "PACER_INTERNAL_NATIVE_BOOTSTRAP", "PACER_WORK_GRANT", "PACER_RUN_GRANT", "PACER_ENFORCEMENT_TOKEN", "NODE_OPTIONS", "BUN_OPTIONS"]) {
       delete (env as NodeJS.ProcessEnv)[key];

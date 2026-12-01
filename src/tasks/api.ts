@@ -38,7 +38,7 @@ import { appendLabel } from "./labels";
 import { executorExclusion } from "../executors/availability";
 import { spawnSync } from "node:child_process";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { KINDS, type Strategy, loadStrategy } from "../config/strategy";
 import { validateExecution } from "../config/execution";
@@ -138,8 +138,19 @@ export const difficultyWarning = () => ({code: "difficulty_missing", field: "dif
 export interface DelegateInput { difficulty?: Difficulty; difficultySource?: "brief" | "unspecified"; model?: string; /** Trusted operation lifetime, never parsed from client/plugin input. */ admissionSignal?:AbortSignal; admissionDeadline?:number; admissionTaskLock?:string; admissionPaths?:readonly string[]; admissionPrepare?:()=>Promise<void>; admissionValidate?:(candidate:Readonly<DelegateInput>)=>void; /** Trusted commit discipline; never parsed from client/plugin input. */ commitWith?: (commit:()=>TaskRecord)=>TaskRecord; admissionContext?:()=>string; dispatch?: WorkOptions; workParent?: string; workGrant?: string; /** Same-root dependency task ids, applied before launch so the runner can be held. */ dependencies?: string[]; workRequest?: {scope:string;key:string;fingerprint:string}; /** Internal pre-admitted launch, never parsed from API input. */ admissionLease?: string; title?: string; requestId?: string; source?: TaskRecord["source"]; repoRef?: RepoRef; client?: string; repoValidated?: boolean; reuseWorktree?: string; baseBranch?: string; baseSha?: string; brief: Brief; kind?: string | null; executor?: string | null; timeoutMin?: number; retryOf?: string; force?: boolean; worktree?: WorktreeRequest; worktree_reason?: string; /** `pacer delegate --interactive`: routed and reviewed like any delegated task, but a `conversation` task with a live terminal. */ interactive?: boolean; /** `pacer delegate --group <name>`: lanes sharing a named Orca parent worktree. */ group?: string; origin?: string; callerReach?: import("../messaging/caller-reach").CallerReach; messaging?: import("../messaging/types").MessagingOverride; grant?: boolean }
 export type SpawnRunner = (ctx: Ctx, taskId: string) => number | undefined;
 
+function isExecutable(path: string): boolean {
+  try { accessSync(path, constants.X_OK); return true; } catch { return false; }
+}
+
 /** How to re-invoke this pacer: `bun src/cli.ts` in development, the compiled binary otherwise. */
-export function selfCommand(argv: string[] = process.argv, execPath: string = process.execPath): string[] {
+export function selfCommand(
+  argv: string[] = process.argv,
+  execPath: string = process.execPath,
+  env: Record<string, string | undefined> = process.env,
+  executable: (path: string) => boolean = isExecutable,
+): string[] {
+  const pacerBin = env.PACER_BIN;
+  if (pacerBin && executable(pacerBin)) return [pacerBin];
   const script = argv[1] ?? "";
   // In a compiled binary a worker's argv[1] is its embedded entrypoint (/$bunfs/root/... or B:\~BUN\root\...),
   // which the binary would read as an unknown command.

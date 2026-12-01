@@ -24,6 +24,7 @@ tokio.workspace = true
 jiff = "0.2.38"
 libc = "0.2"
 pacer-server = { path = "../server" }
+pacer-mcp = { path = "../mcp" }
 pacer-cli-render = { path = "../cli-render" }
 
 [dev-dependencies]

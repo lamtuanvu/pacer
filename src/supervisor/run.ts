@@ -10,6 +10,7 @@ import { basename, dirname, join } from "node:path";
 import { killTree } from "../exec/process";
 import type { ProcessIdentity } from "../update/desktop/process-identity";
 import { withUmask } from "../exec/login-env";
+import { selfCommand } from "../tasks/api";
 import { WRAPPER_SH } from "./wrapper";
 import { makeCtx } from "../ctx";
 import { loadStrategy } from "../config/strategy";
@@ -78,10 +79,8 @@ export function startRun(spec: RunSpec): { pid: number } | { error: string } {
     if(pty) {
       chmodSync(spec.dir,0o700); if(taskRun) chmodSync(dirname(spec.dir),0o700);
       writeFileSync(join(spec.dir,"session.json"),JSON.stringify({interactive,interactionMode:spec.interactionMode,taskId:spec.taskId,takeover:spec.takeover,...(spec.terminal?{terminal:true}:{}),argv,cwd:spec.cwd,...(spec.keepColor?.length?{keepColor:spec.keepColor}:{}),pacerHome:ctx.pacerHome,capBytes:(spec.sessionLogMb ?? execution?.sessionLogMb ?? 8)*1024*1024}),{mode:0o600});
-      // Bun source runs and compiled binaries both re-enter through the CLI.
-      command=/(^|\/)bun(?:\.exe)?$/.test(process.execPath)
-        ? [process.execPath,fileURLToPath(new URL("../cli.ts",import.meta.url)),"_session",spec.dir]
-        : [process.execPath,"_session",spec.dir];
+      // Prefer PACER_BIN (the Rust front door) when set and executable.
+      command=[...selfCommand(), "_session", spec.dir];
       pruneSessions(ctx,execution?.sessionRetentionDays ?? 14);
     }
     attachRunEvidenceSync(ctx, lease, spec.dir);
