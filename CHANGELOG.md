@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- Dispatcher now lets you add a ready agent to a routing list even if its last test task failed.
+
 ## [0.20.2] - 2026-12-01
 
 ### Changed
