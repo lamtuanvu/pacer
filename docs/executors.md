@@ -13,6 +13,8 @@ Install and authenticate executor CLIs yourself. pacer launches existing tools; 
 
 The planner itself is excluded from executor ranking. An optional `model` selects the model passed to a native launcher; Cursor Free setups can use `model: auto` as in the starter example.
 
+Local Cursor tasks require `cursor-agent --version` to return a Cursor date-and-build ID such as `2026.11.30-6facbbb`. If the executable reports Grok or another unrecognized version, routing skips Cursor. Repoint `cursor-agent` on PATH to the Cursor CLI. The next status check detects the replacement.
+
 ## Default and allowed models
 
 `runners.<id>.model` is the executor's default model. It is used by readiness

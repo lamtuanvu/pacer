@@ -2,6 +2,8 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs
 import { join } from "node:path";
 import { resolveRunner } from "../config/runner-id";
 import { loadStrategy } from "../config/strategy";
+import { cursorCliReason } from "../exec/cursor-cli";
+import { onPath } from "../exec/login-env";
 import { launchFor, runnerEnv } from "../exec/launch";
 import { execProcess, executorEnv, type ExecSpec, type ExecResult } from "../exec/process";
 import type { Ctx } from "../types";
@@ -33,6 +35,12 @@ async function runInTestRepo(ctx: Ctx, runnerId: string, deps: TestTaskDeps, dir
     // execution.launch_mode does not apply: a test task has no one to report completion.
     const launch = launchFor({...provider, session: runner.agent === "claude-code" ? "headless" : provider.session ?? "headless"},
       "Create a file named hello.txt containing exactly: ok", repo, repo, "endpoint-test");
+    if (runner.agent === "cursor") {
+      const path = onPath(env, "cursor-agent");
+      const reason = await cursorCliReason(ctx, path, env.PATH);
+      if (reason) throw Error(reason);
+      launch.argv[0] = path!;
+    }
     if (runner.agent === "claude-code") {
       // Headless sessions do not run status lines. Claude's own stream includes
       // account-scoped quota telemetry after its first API response.

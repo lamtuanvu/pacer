@@ -1,3 +1,4 @@
+import { cursorCliReason } from "../exec/cursor-cli";
 import { join } from "node:path";
 import { resolveRunner } from "../config/runner-id";
 import { loadStrategy } from "../config/strategy";
@@ -54,6 +55,11 @@ export async function checkRunner(ctx: Ctx, id: string, deps: RunnerCheckDeps = 
     try {
       const names = {agy: "Antigravity", codex: "Codex", "claude-code": "Claude Code", cursor: "Cursor", opencode: "OpenCode"};
       await perform("CLI found", `${names[runner.agent]} on ${runner.host ?? "this Mac"}`, async () => {
+        if (!runner.host && runner.agent === "cursor") {
+          const reason = await cursorCliReason(ctx, ctx.which("cursor-agent"), ctx.env.PATH);
+          if (reason) throw Error(reason);
+          return;
+        }
         const agent = runner.agent in AGENT_BINS ? runner.agent as AgentId : undefined;
         const found = (await (deps.detectAgents ?? detectAgents)(ctx, {host: runner.host ?? undefined, agent})).find(a => a.agent === runner.agent);
         if (!found?.found) throw Error(found?.install_hint ?? "Agent CLI not found");

@@ -9,6 +9,7 @@ import { show } from "./service";
 import type { Ctx } from "../types";
 import { withWork } from "../update/desktop/admission";
 import { withLock } from "../core/lock";
+import { cursorCliReason } from "../exec/cursor-cli";
 function writeAtomic(path:string,contents:string) {
   const temporary=`${path}.${randomBytes(4).toString("hex")}.tmp`;
   try {
@@ -17,10 +18,15 @@ function writeAtomic(path:string,contents:string) {
   } finally { rmSync(temporary,{force:true}); }
 }
 /** The planner CLI argv that starts a strategy session with this prompt. */
-export function strategyArgv(agent:string,prompt:string):string[] {
+export async function strategyArgv(ctx:Ctx,agent:string,prompt:string):Promise<string[]> {
+  if (agent === "cursor") {
+    const path = ctx.which("cursor-agent");
+    const reason = await cursorCliReason(ctx, path, ctx.env.PATH);
+    if (reason) throw new Error(reason);
+    return [path!,"--force","--trust","--sandbox","disabled","--",prompt];
+  }
   return agent==='opencode'?['opencode','run','--standalone','--auto',prompt]
     : agent==='claude-code'?['claude','--dangerously-skip-permissions','--',prompt]
-    : agent==='cursor'?['cursor-agent','--force','--trust','--sandbox','disabled','--',prompt]
     : ['codex','--no-daemon','--dangerously-bypass-approvals-and-sandbox','--',prompt];
 }
 export async function build(ctx:Ctx,opts:{agent?:string;from?:string;brief?:string;worktree?:string;request_id?:string}={}, deps:{open?:typeof openInTerminal}={}) {
@@ -58,6 +64,6 @@ async function buildAdmitted(ctx:Ctx,opts:{agent?:string;from?:string;brief?:str
     if(opts.request_id) writeAtomic(intentPath,JSON.stringify({request,prompt}));
     writeAtomic(path,prompt);
   }
-  const result=await (deps.open ?? openInTerminal)(ctx,{argv:strategyArgv(agent,prompt),title:'pacer strategy',worktree:opts.worktree,requestId:opts.request_id});
+  const result=await (deps.open ?? openInTerminal)(ctx,{argv:await strategyArgv(ctx,agent,prompt),title:'pacer strategy',worktree:opts.worktree,requestId:opts.request_id});
   return {...result,path,message:result.opened?'Session opened in a new terminal':`Run: ${result.command}`};
 }

@@ -21,9 +21,13 @@ const strategy = validateStrategy({ planner: "claude-code", providers: { "claude
 for (const p of Object.values(strategy.providers)) p.session = "headless";
 function executorCtx() {
   const bin = tmpDir(), path = join(bin, "cursor-agent");
-  writeFileSync(path, '#!/bin/sh\n[ "$1" = create-chat ] && exit 1\ncat >/dev/null\necho executed\n');
+  writeFileSync(path, '#!/bin/sh\n[ "$1" = --version ] && { echo 2026.11.30-6facbbb; exit 0; }\n[ "$1" = create-chat ] && exit 1\ncat >/dev/null\necho executed\n');
   chmodSync(path, 0o755);
-  return fakeCtx({ run: realRun, env: { PATH: `${bin}:${process.env.PATH}` } });
+  return fakeCtx({
+    run: realRun,
+    env: { PATH: `${bin}:${process.env.PATH}` },
+    which: (name) => (name === "cursor-agent" ? path : Bun.which(name, { PATH: `${bin}:${process.env.PATH ?? ""}` }) ?? null),
+  });
 }
 const strategyText = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n  cursor: {}\nexecution:\n  launch_mode: headless\n";
 

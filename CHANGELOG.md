@@ -6,6 +6,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- Local Cursor tasks check the CLI identity before launch. If an update replaces `cursor-agent` with Grok, routing skips Cursor and shows how to restore it.
 - Dispatcher now lets you add a ready agent to a routing list even if its last test task failed.
 
 ## [0.20.2] - 2026-12-01

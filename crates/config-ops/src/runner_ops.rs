@@ -403,6 +403,18 @@ pub async fn runner_list(
                     bad["reason"].clone(),
                 );
             }
+            if let Some(reason) = provider
+                .and_then(|p| p["brokenReason"].as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return row(
+                    &id,
+                    eligibility,
+                    "broken",
+                    Some(&Value::Null),
+                    json!(reason),
+                );
+            }
             match eligibility {
                 Some(e) if e["state"] == "ineligible" => {
                     let quota = e["reasons"]

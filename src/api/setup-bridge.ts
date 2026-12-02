@@ -21,7 +21,7 @@ export async function setupEffectsBridge(ctx: Ctx, request: unknown, deps: OpDep
     && (r.requestId === undefined || typeof r.requestId === "string" && ID.test(r.requestId))) {
     const [{ strategyArgv }, { withWork }, { openInTerminal }] = await Promise.all([import("../strategy/launcher"), import("../update/desktop/admission"), import("../terminal/open")]);
     const requestId = r.requestId as string | undefined;
-    const options = { argv: strategyArgv(r.agent, readFileSync(join(ctx.pacerHome, "link", "sessions", `${r.id}.md`), "utf8")),
+    const options = { argv: await strategyArgv(ctx, r.agent, readFileSync(join(ctx.pacerHome, "link", "sessions", `${r.id}.md`), "utf8")),
       title: "pacer strategy", worktree: r.worktree as string | undefined, requestId };
     const open = deps.openTerminal ?? deps.openInTerminal ?? openInTerminal;
     return withWork(ctx, { kind: "operation", id: "strategy-build", label: "Opening strategy planning session" },

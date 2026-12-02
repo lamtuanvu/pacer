@@ -41,9 +41,10 @@ import { heldOpenForHuman } from "../messaging/participants";
 import { parseOpencodeSessions } from "../session/takeover";
 import { claudeConfigFile, grantClaudeFolderTrust, projectMcpChoices, type McpChoices } from "./claude-trust";
 import { providerRetryingReason } from "./broken";
+import { cursorCliReason } from "./cursor-cli";
 import { LIMIT_QUIET_S, type RetryBanner, detectLimit, detectSessionLimit, renderedScreen, retryBanner, retryBannerHint, sessionLimitExcerpt, sessionLimitText, tailText } from "./limits";
 import { type ExecResult, executorEnv, execProcess } from "./process";
-import { profileColor, profileKeys, strictServiceEnv, terminalEnv, terminalEnvNote, terminalEnvRecord, terminalUmask, type TerminalEnv } from "./login-env";
+import { profileColor, profileKeys, onPath, strictServiceEnv, terminalEnv, terminalEnvNote, terminalEnvRecord, terminalUmask, type TerminalEnv } from "./login-env";
 import { recordDefaultFolder, recordRunFolder, withDefaultFolder } from "./account-folder";
 import { buildPrompt } from "./prompt";
 import { localRunIO, readOutput, startRun } from "../supervisor/run";
@@ -476,6 +477,12 @@ async function startTakeoverRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, pr
     if (agent === "claude-code") note += await preapproveClaudeTrust(ctx, env, run.mode, run.workdir, trust && !("error" in trust) ? trust.main : undefined);
     // The user drives a take over, so Claude's own project MCP prompt stays.
     const launch = prepareInteractive(agent,dir,resumeLaunchFor(cfg,request.sessionId,run.workdir,dir,trustRoot),{attended:true});
+    if (agent === "cursor") {
+      const path = onPath(env, "cursor-agent");
+      const reason = await cursorCliReason(ctx, path, env.PATH);
+      if (reason) throw Error(reason);
+      launch.argv[0] = path!;
+    }
     env.PACER_HOME = ctx.pacerHome; env.PACER_RUN_DIR = dir; env.PACER_TRANSCRIPT_REPORT = join(dir,"transcript-report.md");
     mkdirSync(dir,{recursive:true,mode:0o700});
     writeFileSync(join(dir,"argv"),launch.argv.join(" "),{mode:0o600});
@@ -615,6 +622,15 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       ? { runGrant: ctx.env.PACER_RUN_GRANT } : undefined);
     const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
     if (cfg.via !== "opencode") recordDefaultFolder(ctx, agent, account, base);
+    const cursorPath = agent === "cursor" ? onPath(env, "cursor-agent") : null;
+    if (agent === "cursor") {
+      const mismatch = await cursorCliReason(ctx, cursorPath, env.PATH);
+      if (mismatch) {
+        const refused = outcome(cfg, startedAt, { code: 1, stdout: "", stderr: mismatch, timedOut: false }, log, mismatch);
+        refused.attempt.brokenReason = mismatch;
+        return refused;
+      }
+    }
     if (choice.fallback) note += `launch mode: headless (${choice.fallback})\n\n`;
     const interactive = cfg.session === "interactive";
     turn = !conversation && task.pendingTurn ? claimTurnMessages(ctx, task) : null;
@@ -628,7 +644,7 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       else if (agent === "claude-code") agentSession = {id:crypto.randomUUID(),source:"assigned"};
       else if (agent === "cursor") {
         try {
-          const chat = await execProcess({argv:["cursor-agent","create-chat"],cwd:workdir,env,timeoutMs:5000});
+          const chat = await execProcess({argv:[cursorPath!,"create-chat"],cwd:workdir,env,timeoutMs:5000});
           const id = chat.stdout.trim();
           if (chat.code === 0 && id && !/\s|[\x00-\x1f\x7f]/.test(id)) agentSession = {id,source:"assigned"};
         } catch { /* best effort: launch unchanged */ }
@@ -673,6 +689,7 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       launch = resumed ?? launchFor(cfg, turn ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n") : prompt + instructions,
         workdir, rdir, task.id, agentSession?.id, "error" in git ? task.brief.repo : git.main);
     }
+    if (cursorPath) launch.argv[0] = cursorPath;
     if(env.PACER_ENFORCEMENT_MODE==="strict"&&agent==="claude-code")launch={...launch,argv:strictClaudeLaunch(ctx,launch.argv,rdir)};
     if (interactive) {
       if (agent === "codex" && cfg.via !== "opencode" && !conversation) await requireCodexInteractive(ctx, env);

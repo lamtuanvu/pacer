@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ProviderCfg } from "../config/strategy";
@@ -8,6 +8,8 @@ import { STRICT_INTERACTIVE_REASON, planStrictClaudeLaunch } from "../dispatch/e
 import { mcpNotApproved, preapproveClaudeTrust, projectMcpAnswers } from "../exec/direct";
 import { EXECUTOR_ARGV_BYTES, INTERACTIVE_PROMPT_BYTES, launchFor, launchModeFor, taskLaunchChoice, promptFileInstruction,
   providerEnv, resumeHeadlessFor, type Launch, type LaunchModeChoice } from "../exec/launch";
+import { CoreError } from "../core/errors";
+import { cursorCliReason } from "../exec/cursor-cli";
 import { executorEnv, execProcess } from "../exec/process";
 import { profileColor, profileKeys, strictServiceEnv, terminalEnv, terminalEnvNote, terminalUmask } from "../exec/login-env";
 import { recordDefaultFolder } from "../exec/account-folder";
@@ -17,11 +19,21 @@ import { parseOpencodeSessions } from "../session/takeover";
 import { planInteractive, requireCodexInteractive } from "../session/reports";
 import type { RunRef, TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
-import type { ExecutorLaunchFile } from "./authority";
+import type { CallResources, ExecutorLaunchFile } from "./authority";
+
+type ExecutablePin = Pick<NonNullable<CallResources["executorClaim"]>["launch"], "executable" | "executableIdentity">;
+export function pinOwnedExecutable(selected: string | null): ExecutablePin {
+  if (!selected) throw new CoreError("plugin_unavailable", "executor binary is unavailable");
+  const executable = realpathSync(selected), stat = statSync(executable);
+  if (!stat.isFile() || !(stat.mode & 0o111))
+    throw new CoreError("plugin_unavailable", "executor binary is not executable");
+  const { dev, ino, size, mtimeMs, mode } = stat;
+  return { executable, executableIdentity: { dev, ino, size, mtimeMs, mode } };
+}
 
 export type OwnedLaunchPlan = { refused: string; cfg: ProviderCfg } | {
   refused?: undefined; cfg: ProviderCfg; interactive: boolean; note: string; launch: Launch;
-  files: ExecutorLaunchFile[]; env: Record<string, string>; umask?: string; keepColor?: string[];
+  cursorPin?: ExecutablePin; files: ExecutorLaunchFile[]; env: Record<string, string>; umask?: string; keepColor?: string[];
   agentSession?: NonNullable<RunRef["agentSession"]>; turnResume?: "replayed" };
 
 /**
@@ -48,6 +60,14 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
       ? { runGrant: ctx.env.PACER_RUN_GRANT } : undefined);
   const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
   if (cfg.via !== "opencode") recordDefaultFolder(ctx, agent, account, base);
+  // The provider grants a service-resolved executable; create-chat must use that same selection.
+  let cursorPin: ExecutablePin | undefined;
+  if (agent === "cursor") {
+    try { cursorPin = pinOwnedExecutable(ctx.which("cursor-agent")); }
+    catch { /* Refuse a disappeared executable through the normal prelaunch settlement. */ }
+    const mismatch = await cursorCliReason(ctx, cursorPin?.executable ?? null, env.PATH);
+    if (mismatch) throw new CoreError("invalid_input", mismatch);
+  }
   if (choice.fallback) note += `launch mode: headless (${choice.fallback})\n\n`;
   const interactive = cfg.session === "interactive";
   const pendingTurn = task.pendingTurn;
@@ -65,7 +85,7 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
     else if (agent === "claude-code") agentSession = { id: randomUUID(), source: "assigned" };
     else if (agent === "cursor") {
       try {
-        const chat = await execProcess({ argv: ["cursor-agent", "create-chat"], cwd: workdir, env, timeoutMs: 5000 });
+        const chat = await execProcess({ argv: [cursorPin!.executable, "create-chat"], cwd: workdir, env, timeoutMs: 5000 });
         const id = chat.stdout.trim();
         if (chat.code === 0 && id && !/\s|[\x00-\x1f\x7f]/.test(id)) agentSession = { id, source: "assigned" };
       } catch { /* best effort: launch unchanged */ }
@@ -137,7 +157,7 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
     env.PACER_TRANSCRIPT_REPORT = join(dir, "transcript-report.md");
   }
   const umask = terminalUmask(base), keepColor = profileColor(base);
-  return { cfg, interactive, note, launch, files,
+  return { cfg, interactive, note, launch, files, ...(cursorPin ? {cursorPin} : {}),
     env: Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
     ...(umask ? { umask } : {}), ...(keepColor.length ? { keepColor } : {}),
     ...(agentSession ? { agentSession } : {}), ...(turn && !resumeSession ? { turnResume: "replayed" as const } : {}) };

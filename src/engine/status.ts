@@ -15,6 +15,7 @@ import { parseRunnerId, formatRunnerId, runnerDefaults, resolveRunner } from "..
 import type { AccountCfg, RunnerCfg } from "../config/accounts";
 import { readBlocked } from "../executors/blocked";
 import { readBroken } from "../exec/broken";
+import { cursorCliReason } from "../exec/cursor-cli";
 import type { ProviderCfg, Strategy } from "../config/strategy";
 import { type ActivityProfile, loadActivity } from "../pace/activity";
 import { isCalendar } from "../pace/clock";
@@ -169,7 +170,6 @@ export async function computeStatus(
   const warnings = Object.values(s.accounts).filter(a => a.usageSource === "orca")
     .map(a => `account ${a.name}: usage_source orca is no longer read; using ${a.kind === "claude" || a.kind === "codex" ? "native" : "reactive"}`);
   const blocked = Object.fromEntries(Object.entries(readBlocked(ctx)).map(([id, mark]) => [resolveRunner(s, id)?.id ?? id, mark]));
-  const broken = Object.fromEntries(Object.entries(readBroken(ctx)).map(([id, mark]) => [resolveRunner(s, id)?.id ?? id, mark]));
   // Active limit marks, keyed by the exhausted.json key they were recorded under, so marks
   // written under an alias or agent id match the same way executorExclusion matches them.
   const marks = activeLimitObservations(ctx);
@@ -262,6 +262,12 @@ export async function computeStatus(
   // the binary there.
   const loginPath = opts.servicePath ? undefined : cachedLoginPath(ctx.env, ctx.home);
   const installed = (bin: string) => loginPath !== undefined ? onPath({PATH: loginPath}, bin) !== null : ctx.which(bin) !== null;
+  let cursorReason: string | undefined;
+  if (Object.values(s.runners).some(r => r.agent === "cursor" && r.host === null)) {
+    const path = loginPath === undefined ? ctx.which("cursor-agent") : onPath({ PATH: loginPath }, "cursor-agent");
+    if (path) cursorReason = await cursorCliReason(ctx, path, loginPath ?? ctx.env.PATH, opts.cacheOnly);
+  }
+  const broken = Object.fromEntries(Object.entries(readBroken(ctx)).map(([id, mark]) => [resolveRunner(s, id)?.id ?? id, mark]));
   const providers: ProviderStatus[] = Object.values(s.runners).map(runner => {
     const { account, reading, endpointReason, endpointNotTested, scope, snapshot, usage, unlimited } = byAccount[runner.account];
     const runnerScope = { ...scope, runner: runner.name, model: runner.model ?? "default", host: runner.host ?? "local" };
@@ -274,6 +280,7 @@ export async function computeStatus(
     const verdict: Verdict = usage === "unmetered" && !windows.length ? "UNMETERED" : unlimited && !windows.length ? "OK" : live.length ? binding?.verdict ?? "UNKNOWN" : "UNKNOWN";
     // Remote and endpoint runners have separate authentication; local login files do not describe them.
     const signIn = (opts.includePlannerSignIn || !(runner.agent === s.planner.agent && runner.account === s.planner.account)) && runner.host === null && account.kind !== "endpoint" ? accountSignIn(ctx, account, runnerScope) : null;
+    const brokenReason = broken[runner.name]?.reason ?? (runner.host === null && runner.agent === "cursor" ? cursorReason : undefined);
     const provider: ProviderStatus = {
       id: runner.name, account: account.name, usage, windows, binding, verdict,
       ...(!s.legacy ? {agent: runner.agent} : {}),
@@ -284,7 +291,7 @@ export async function computeStatus(
       installed: runner.host !== null || installed(BINARIES[runner.agent] ?? runner.agent),
       stale: reading.stale || windows.some(w => w.stale),
       ...(blocked[runner.name] ? { blockedReason: blocked[runner.name].reason, blockedUntil: blocked[runner.name].until } : {}),
-      ...(broken[runner.name] ? { brokenReason: broken[runner.name].reason } : {}),
+      ...(brokenReason ? { brokenReason } : {}),
       ...(reading.error ? { error: reading.error } : {}),
       ...(reading.error && reading.errorCode ? { errorCode: reading.errorCode } : {}),
       evidenceScope: scope, evidenceRevision: snapshot.revision,
