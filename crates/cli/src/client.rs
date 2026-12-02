@@ -41,6 +41,7 @@ pub struct ApiError {
     pub code: String,
     pub message: String,
     pub hint: Option<String>,
+    pub reason: Option<String>,
 }
 
 impl ApiError {
@@ -49,12 +50,20 @@ impl ApiError {
             code: code.into(),
             message: message.into(),
             hint: None,
+            reason: None,
         }
     }
 
     pub fn with_hint(mut self, hint: &str) -> Self {
         if !hint.is_empty() {
             self.hint = Some(hint.into());
+        }
+        self
+    }
+
+    pub fn with_reason(mut self, reason: &str) -> Self {
+        if !reason.is_empty() {
+            self.reason = Some(reason.into());
         }
         self
     }
@@ -69,6 +78,12 @@ impl From<pacer_foundation::api::CoreError> for ApiError {
                 .unwrap_or_else(|| "internal".into()),
             message: error.message,
             hint: error.hint,
+            reason: error
+                .data
+                .as_ref()
+                .and_then(|data| data.get("reason"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         }
     }
 }
@@ -295,6 +310,12 @@ fn service_reply(status: u16, text: &str) -> Result<Value, ApiError> {
             .with_hint(
                 error
                     .get("hint")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            )
+            .with_reason(
+                error
+                    .get("reason")
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
             ));

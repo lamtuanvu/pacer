@@ -9,6 +9,25 @@ use crate::core_exec::resolve_core;
 use pacer_cli_render::usage;
 use std::{path::Path, sync::LazyLock};
 
+/// Read hook/grant stdin with a short deadline so an open pipe never keeps the
+/// front-door alive for the producer to close it.
+fn read_raw_stdin() -> String {
+    use std::io::Read;
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut input = Vec::new();
+        let result = std::io::stdin()
+            .read_to_end(&mut input)
+            .map(|_| String::from_utf8_lossy(&input).into_owned());
+        let _ = send.send(result);
+    });
+    receive
+        .recv_timeout(std::time::Duration::from_millis(1500))
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
+}
+
 /// Every top-level command name from `src/commands/index.ts` and `src/cli.ts`.
 /// clap only classifies; `--`-prefixed names are matched before it in `run`.
 pub const NAMES: &[&str] = &[
@@ -119,24 +138,52 @@ fn version() -> String {
         .to_owned()
 }
 
-/// The core's grant preamble (`src/cli.ts:528-533`), except `status`, which
-/// keeps the shipped front-door refusal in `dispatch.rs`.
+/// `isUserPlannerHook` (`src/cli.ts:486-490`). `rest` is argv after the command.
+fn is_user_planner_hook(cmd: &str, rest: &[String]) -> bool {
+    match (cmd, rest) {
+        ("statusline", []) => true,
+        ("status", [flag, planner]) => {
+            flag == "--hook"
+                && matches!(
+                    planner.as_str(),
+                    "claude-code" | "codex" | "cursor" | "opencode"
+                )
+        }
+        ("msg", [hook, kind, flag, planner]) => {
+            hook == "hook"
+                && matches!(kind.as_str(), "session" | "stop" | "prompt")
+                && flag == "--planner"
+                && matches!(planner.as_str(), "claude-code" | "codex")
+        }
+        _ => false,
+    }
+}
+
+/// The core's grant preamble (`src/cli.ts:525-533`). `args` is the full argv
+/// including the command name (same shape `dispatch` passes to `run`).
 fn grant_refusal(cmd: &str, args: &[String], env: &Env) -> Option<i32> {
-    let hook = cmd == "status"
-        && args.len() == 2
-        && args[0] == "--hook"
-        && matches!(
-            args[1].as_str(),
-            "claude-code" | "codex" | "cursor" | "opencode"
-        );
+    let rest = args.get(1..).unwrap_or(&[]);
+    // Under a work/run grant, planner status/statusline/msg hooks are silent no-ops.
+    if (env.contains_key("PACER_WORK_GRANT")
+        || env.contains_key("PACER_RUN_GRANT")
+        || env.get("PACER_ROLE").map(String::as_str) == Some("orchestrator"))
+        && !env.contains_key("PACER_ASSISTANT_GRANT")
+        && is_user_planner_hook(cmd, rest)
+    {
+        return Some(emit(&CmdResult::ok(String::new())));
+    }
     let strict_guard = cmd == "guard"
-        && args.first().map(String::as_str) == Some("--planner")
+        && rest.first().map(String::as_str) == Some("--planner")
         && env.get("PACER_ENFORCEMENT_MODE").map(String::as_str) == Some("strict");
     if env.contains_key("PACER_WORK_GRANT")
-        && !hook
         && !strict_guard
         && !matches!(cmd, "dispatch" | "mcp" | "api" | "review")
     {
+        // Non-hook `status` is refused earlier in `dispatch.rs` with the
+        // shipped "cannot read global status" text; other commands share this.
+        if cmd == "status" {
+            return None;
+        }
         return Some(emit(&CmdResult::fail(
             2,
             "pacer: work grants only allow scoped dispatch commands",
@@ -215,6 +262,50 @@ pub fn run(args: &[String], env: &Env) -> Option<i32> {
                 return commands::transport::api_stdio(rest);
             }
             return Some(emit(&commands::api::api(rest, env)));
+        }
+        "status" => {
+            let stdin = read_raw_stdin();
+            return Some(emit(&commands::hooks::status(args.get(1..).unwrap_or(&[]), env, &stdin)));
+        }
+        "statusline" if args.len() == 1 => {
+            return Some(emit(&commands::hooks::statusline(&args[1..], env)));
+        }
+        "session-start" => {
+            let stdin = read_raw_stdin();
+            return Some(emit(&commands::hooks::session_start(
+                &args[1..],
+                env,
+                &stdin,
+            )));
+        }
+        // When a paired native bootstrap envelope is present, leave `guard` to
+        // the core so bootstrap validation stays authoritative (parity test).
+        "guard"
+            if args.get(1).map(String::as_str) == Some("--planner")
+                && !env.contains_key("PACER_INTERNAL_NATIVE_BOOTSTRAP") =>
+        {
+            let stdin = read_raw_stdin();
+            return Some(emit(&commands::hooks::guard(&args[1..], env, &stdin)));
+        }
+        "report" => return Some(emit(&commands::report::report(&args[1..], env))),
+        "_session-hook" => {
+            let stdin = read_raw_stdin();
+            return Some(emit(&commands::report::session_hook(&args[1..], env, &stdin)));
+        }
+        "msg" => {
+            let stdin = read_raw_stdin();
+            return Some(emit(&commands::msg::msg(&args[1..], env, &stdin)));
+        }
+        "tree" => {
+            return Some(emit(&commands::msg::tree(&args[1..], env)));
+        }
+        "takeover" => {
+            let stdin = read_raw_stdin();
+            return Some(emit(&commands::attach::takeover(&args[1..], env, &stdin)));
+        }
+        "attach" => {
+            let stdin = read_raw_stdin();
+            return Some(emit(&commands::attach::attach(&args[1..], env, &stdin)));
         }
         "serve" => {
             let exe = std::env::current_exe().ok()?;

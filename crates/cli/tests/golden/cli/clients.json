@@ -21,6 +21,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "name  box\nid    m1\nrev   3\n",
@@ -48,6 +49,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"id\": \"m1\",\n  \"name\": \"box\",\n  \"rev\": 3,\n  \"cloneSuspected\": false\n}\n",
@@ -89,6 +91,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "name  New Name\nid    m1\nrev   4\n",
@@ -104,6 +107,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -129,6 +133,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Machine key rotated.\nold id  m1\nnew id  m2\n",
@@ -144,6 +149,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -163,6 +169,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -204,6 +211,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Network home: not answered as pacer-k3x9.\nFound (names are unverified):\nabcdaaaa  studio  1\n",
@@ -247,6 +255,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"available\": true,\n  \"enabled\": true,\n  \"network\": {\n    \"key\": \"k1\",\n    \"label\": \"home\",\n    \"advertise\": null,\n    \"muted\": false,\n    \"name\": \"pacer-k3x9\"\n  },\n  \"found\": [\n    {\n      \"discoveryId\": \"abcdaaaaaaaaaaaaaaaaaa\",\n      \"name\": \"studio\",\n      \"version\": \"1\",\n      \"lastSeen\": 1,\n      \"silenced\": false\n    }\n  ],\n  \"rev\": 1,\n  \"networksRev\": 1\n}\n",
@@ -274,6 +283,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Discovery is on.\n",
@@ -300,6 +310,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "No networks recorded.\n",
@@ -317,6 +328,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -367,6 +379,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -410,6 +423,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -436,6 +450,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -471,6 +486,7 @@
           ]
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Repo (r) · revision 1\n1. cursor#cursor@local\n2. codex#codex@local\n",
@@ -508,6 +524,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Repo (r) · revision 1\n1. cursor#cursor@local\n2. codex#codex@local\n",
@@ -528,6 +545,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -590,6 +608,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Repo (r) · revision 2\n1. cursor#cursor@local\n2. codex#codex@local\n",
@@ -643,6 +662,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Repo (r) · revision 1\nUsing global strategy\n",
@@ -658,6 +678,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -689,6 +710,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Desktop 1.0.0: ready → 1.1.0\nInstallation: i1 · revision 7\n",
@@ -706,6 +728,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -754,6 +777,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Desktop 1.0.0: ready → 1.1.0\nInstallation: i1 · revision 7\n",
@@ -774,6 +798,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -799,6 +824,7 @@
         }
       ],
       "replies": [],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"attachments\": []\n}\n",
@@ -827,6 +853,7 @@
         }
       ],
       "replies": [],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"id\": \"a1\"\n}\n",
@@ -863,6 +890,7 @@
         ]
       ],
       "replies": [],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"path\": \"OUT\",\n  \"size\": 5\n}\n",
@@ -893,6 +921,7 @@
         }
       ],
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -919,6 +948,7 @@
         }
       ],
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -950,6 +980,7 @@
         }
       ],
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -965,6 +996,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -980,6 +1012,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -1047,6 +1080,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Session t-1 started.\nRun: pacer attach t-1 --control\n",
@@ -1083,6 +1117,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Session t-1 ended.\n",
@@ -1098,6 +1133,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -1119,6 +1155,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",

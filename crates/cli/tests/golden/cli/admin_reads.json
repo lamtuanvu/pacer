@@ -10,6 +10,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -25,6 +26,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -43,6 +45,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",

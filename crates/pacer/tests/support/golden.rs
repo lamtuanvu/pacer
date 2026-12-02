@@ -40,6 +40,10 @@ struct Case {
     replies: Vec<Reply>,
     #[serde(default)]
     routes: Vec<Route>,
+    #[serde(default, rename = "seedFiles")]
+    seed_files: HashMap<String, String>,
+    #[serde(default)]
+    files: Vec<(String, String)>,
     #[serde(default)]
     cwd: Option<String>,
     #[serde(default)]
@@ -328,7 +332,27 @@ fn run_case(case: &Case) {
     let home = temp.path().join("pacer-home");
     let user = temp.path().join("user");
     copy_tree(&Path::new(HOMES).join(&case.home), &home);
+    // Replace {{PACER_HOME}} placeholder in all files under the copied home
+    for entry in walkdir::WalkDir::new(&home) {
+        let entry = entry.unwrap();
+        if entry.file_type().is_file() {
+            let path = entry.path();
+            if let Ok(content) = fs::read_to_string(path) {
+                if content.contains("{{PACER_HOME}}") {
+                    let replaced = content.replace("{{PACER_HOME}}", &home.to_string_lossy());
+                    fs::write(path, replaced).unwrap();
+                }
+            }
+        }
+    }
     fs::create_dir_all(&user).unwrap();
+    for (rel, content) in &case.seed_files {
+        let target = home.join(rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(&target, content).unwrap();
+    }
     let server = if case.replies.is_empty() && case.routes.is_empty() {
         None
     } else {
@@ -370,13 +394,19 @@ fn run_case(case: &Case) {
         command.env("PACER_API", "inprocess");
     }
     for (name, value) in &case.env {
-        command.env(name, value);
+        let resolved = value.replace("{{PACER_HOME}}", &home.to_string_lossy());
+        command.env(name, resolved);
     }
     if case.cwd.as_deref() == Some("home") {
         command.current_dir(&home);
     }
+    let argv: Vec<String> = case
+        .argv
+        .iter()
+        .map(|arg| arg.replace("{{PACER_HOME}}", &home.to_string_lossy()))
+        .collect();
     let mut child = command
-        .args(&case.argv)
+        .args(&argv)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -456,6 +486,17 @@ fn run_case(case: &Case) {
                 );
             }
         }
+    }
+    for (rel, expected) in &case.files {
+        let target = home.join(rel);
+        let actual = match fs::read(&target) {
+            Ok(bytes) => normalized(
+                &String::from_utf8_lossy(&bytes),
+                &case.normalize,
+            ),
+            Err(_) => String::new(),
+        };
+        assert_eq!(&actual, expected, "{}: file after run {}", case.name, rel);
     }
 }
 

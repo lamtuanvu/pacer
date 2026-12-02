@@ -8,15 +8,17 @@
 import { spawn } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { callOp } from "../../src/api/ops";
 import { helloBody } from "../../src/api/protocol";
 import { makeCtx } from "../../src/ctx";
@@ -26,9 +28,12 @@ import { cases as route } from "./cli/cases/route";
 import { cases as adminReads } from "./cli/cases/admin-reads";
 import { cases as dispatch } from "./cli/cases/dispatch";
 import { cases as clients } from "./cli/cases/clients";
+import { cases as hooks } from "./cli/cases/hooks";
+import { cases as msg } from "./cli/cases/msg";
+import { cases as attach } from "./cli/cases/attach";
 import { outPath as sessionIoPath, record as recordSessionIo } from "./cli/session-io";
 
-export type GoldenError = { code: string; message: string; hint?: string };
+export type GoldenError = { code: string; message: string; hint?: string; reason?: string };
 export type GoldenReply = {
   op: string;
   params: unknown;
@@ -58,6 +63,10 @@ export type CliCase = {
   routes?: GoldenRoute[];
   /** Run from the copied PACER_HOME instead of HOME (for relative file paths). */
   cwd?: "home" | "user";
+  /** Extra files written into the copied home, after the base home is copied. */
+  seedFiles?: Record<string, string>;
+  /** Relative PACER_HOME paths captured after the run, recorded as file triples. */
+  files?: string[];
   /** Regex replacements applied to recorded op params, as well as to output. */
   normalizeParams?: [string, string][];
   normalize?: [string, string][];
@@ -78,6 +87,9 @@ const areas: { name: string; cases: CliCase[] }[] = [
   { name: "admin_reads", cases: adminReads },
   { name: "dispatch", cases: dispatch },
   { name: "clients", cases: clients },
+  { name: "hooks", cases: hooks },
+  { name: "msg", cases: msg },
+  { name: "attach-replay", cases: attach },
 ];
 
 const envFor = (home: string, user: string, extra: Record<string, string>) => {
@@ -122,10 +134,20 @@ function runCli(argv: string[], env: Record<string, string>, input: string, cwd:
     const child = spawn(process.execPath, [cli, ...argv], { cwd, env });
     let stdout = "";
     let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      fail(new Error(`golden CLI timed out: ${argv.join(" ")}`));
+    }, 30_000);
     child.stdout.on("data", (chunk) => (stdout += chunk.toString()));
     child.stderr.on("data", (chunk) => (stderr += chunk.toString()));
-    child.on("error", fail);
-    child.on("close", (code) => done({ code: code ?? 1, stdout, stderr }));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      fail(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done({ code: code ?? 1, stdout, stderr });
+    });
     child.stdin.on("error", () => undefined);
     child.stdin.end(input);
   });
@@ -140,24 +162,74 @@ async function record(item: CliCase): Promise<Recorded> {
   try {
     cpSync(join(homeDir, item.home), homeA, { recursive: true });
     cpSync(join(homeDir, item.home), homeB, { recursive: true });
+    const expandHomeFiles = (root: string) => {
+      const walk = (dir: string) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const target = join(dir, entry.name);
+          if (entry.isDirectory()) walk(target);
+          else {
+            const text = readFileSync(target, "utf8");
+            if (text.includes("{{PACER_HOME}}")) {
+              writeFileSync(target, text.replaceAll("{{PACER_HOME}}", root));
+            }
+          }
+        }
+      };
+      walk(root);
+    };
+    expandHomeFiles(homeA);
+    expandHomeFiles(homeB);
+    const writeSeed = (root: string) => {
+      for (const [rel, content] of Object.entries(item.seedFiles ?? {})) {
+        const target = join(root, rel);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, content.replaceAll("{{PACER_HOME}}", root));
+      }
+    };
+    writeSeed(homeA);
+    writeSeed(homeB);
     mkdirSync(userA, { recursive: true });
     mkdirSync(userB, { recursive: true });
+    const resolveEnv = (home: string, user: string, extra: Record<string, string>) => {
+      const env = envFor(home, user, extra);
+      for (const [name, value] of Object.entries(env)) {
+        if (value.includes("{{PACER_HOME}}")) {
+          env[name] = value.replaceAll("{{PACER_HOME}}", home);
+        }
+      }
+      return env;
+    };
     const ctx = makeCtx({
       home: userB,
       pacerHome: homeB,
-      env: envFor(homeB, userB, {}),
+      // Ops must see the same case env as the CLI (e.g. CLAUDECODE for msg identity).
+      env: resolveEnv(homeB, userB, item.env ?? {}),
       now: 1_800_000_000,
     });
     const declared: GoldenReply[] = [];
+    const asError = (error: unknown): GoldenError => {
+      const e = error as {
+        code?: string;
+        message: string;
+        hint?: string;
+        data?: { reason?: unknown };
+      };
+      const reason = typeof e.data?.reason === "string" ? e.data.reason : undefined;
+      return {
+        code: e.code ?? "internal",
+        message: e.message,
+        ...(e.hint ? { hint: e.hint } : {}),
+        ...(reason ? { reason } : {}),
+      };
+    };
     for (const [op, params] of item.ops ?? []) {
       try {
         declared.push({ op, params, result: await callOp(ctx, op, params) });
       } catch (error) {
-        const e = error as { code?: string; message: string; hint?: string };
         declared.push({
           op,
           params,
-          error: { code: e.code ?? "internal", message: e.message, ...(e.hint ? { hint: e.hint } : {}) },
+          error: asError(error),
           status: 500,
         });
       }
@@ -202,15 +274,10 @@ async function record(item: CliCase): Promise<Recorded> {
             try {
               reply = { op, params, result: await callOp(ctx, op, params) };
             } catch (error) {
-              const e = error as { code?: string; message: string; hint?: string };
               reply = {
                 op,
                 params,
-                error: {
-                  code: e.code ?? "internal",
-                  message: e.message,
-                  ...(e.hint ? { hint: e.hint } : {}),
-                },
+                error: asError(error),
                 status: 500,
               };
             }
@@ -266,13 +333,13 @@ async function record(item: CliCase): Promise<Recorded> {
       port = address.port;
     }
 
-    const env = envFor(
-      homeA,
-      userA,
-      { ...(item.env ?? {}), ...(port ? { PACER_PORT: String(port) } : {}) },
-    );
+    const env = resolveEnv(homeA, userA, {
+      ...(item.env ?? {}),
+      ...(port ? { PACER_PORT: String(port) } : {}),
+    });
     const cwd = item.cwd === "home" ? homeA : userA;
-    const child = await runCli(item.argv, env, item.stdin ?? "", cwd);
+    const argv = item.argv.map((arg) => arg.replaceAll("{{PACER_HOME}}", homeA));
+    const child = await runCli(argv, env, item.stdin ?? "", cwd);
     if (server) await new Promise<void>((done) => server!.close(() => done()));
     const apply = (text: string, rules: [string, string][]) =>
       rules.reduce(
@@ -288,7 +355,7 @@ async function record(item: CliCase): Promise<Recorded> {
     const paramsRules = item.normalizeParams ?? [];
     const replies = (received.length ? received : declared).map((reply) =>
       paramsRules.length
-        ? { ...reply, params: JSON.parse(apply(JSON.stringify(reply.params), paramsRules)) }
+        ? (JSON.parse(apply(JSON.stringify(reply), paramsRules)) as GoldenReply)
         : reply,
     );
     const routes = receivedRoutes.map((route) => ({
@@ -297,10 +364,19 @@ async function record(item: CliCase): Promise<Recorded> {
         ? { body: apply(route.body, paramsRules) }
         : {}),
     }));
+    const files = (item.files ?? []).flatMap((rel) => {
+      const target = join(homeA, rel);
+      return existsSync(target)
+        ? [[rel, normalize(readFileSync(target, "utf8"))]]
+        : [];
+    });
+    // Always write files as array of [rel, content] tuples, even if empty.
+    const filesField = { files: files };
     return {
       ...item,
       replies,
       ...(routes.length ? { routes } : {}),
+      ...filesField,
       expect,
     };
   } finally {

@@ -9,6 +9,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -26,6 +27,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -43,6 +45,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",
@@ -91,6 +94,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "t-1 running root\n  t-child done child [local/q]\nTotal 2, running 1, queued 0\n",
@@ -140,6 +144,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"nodes\": [\n    {\n      \"taskId\": \"t-1\",\n      \"depth\": 0,\n      \"state\": \"running\",\n      \"title\": \"root\",\n      \"rev\": 2\n    },\n    {\n      \"taskId\": \"t-child\",\n      \"depth\": 1,\n      \"state\": \"done\",\n      \"title\": \"child\",\n      \"model\": \"local/q\",\n      \"rev\": 5\n    }\n  ],\n  \"totals\": {\n    \"tasks\": 2,\n    \"running\": 1,\n    \"queued\": 0\n  }\n}\n",
@@ -199,6 +204,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "Engine: core@1.0.0 (ok)\nStep: s1\n1. a: fast\n2. b: cheap\nExcluded c: busy\nlow confidence\n",
@@ -259,6 +265,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"engine\": {\n    \"id\": \"core\",\n    \"version\": \"1.0.0\"\n  },\n  \"validation\": \"ok\",\n  \"recommendedAction\": \"no-op\",\n  \"proposal\": {\n    \"state\": \"ranked\",\n    \"step\": \"s1\",\n    \"choices\": [\n      {\n        \"id\": \"a\",\n        \"reason\": \"fast\"\n      },\n      {\n        \"id\": \"b\",\n        \"reason\": \"cheap\"\n      }\n    ]\n  },\n  \"excluded\": [\n    {\n      \"id\": \"c\",\n      \"reason\": \"busy\"\n    }\n  ],\n  \"uncertainty\": [\n    \"low confidence\"\n  ]\n}\n",
@@ -290,6 +297,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"task_id\": \"t-1\"\n}\n",
@@ -325,6 +333,7 @@
           "auth": "Bearer pwg_test"
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"task_id\": \"t-child\"\n}\n",
@@ -353,6 +362,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"nodes\": [],\n  \"totals\": {\n    \"tasks\": 0,\n    \"running\": 0,\n    \"queued\": 0\n  }\n}\n",
@@ -381,6 +391,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"events\": []\n}\n",
@@ -411,6 +422,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"task\": {\n    \"id\": \"t-1\"\n  }\n}\n",
@@ -471,6 +483,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -532,6 +545,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -596,6 +610,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -623,6 +638,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -659,6 +675,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -695,6 +712,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -718,6 +736,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"models\": []\n}\n",
@@ -746,6 +765,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -773,6 +793,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"learningRevision\": 5\n}\n",
@@ -800,6 +821,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -830,6 +852,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -868,6 +891,7 @@
           }
         }
       ],
+      "files": [],
       "expect": {
         "code": 0,
         "stdout": "{\n  \"recorded\": true\n}\n",
@@ -883,6 +907,7 @@
       "home": "basic",
       "service": "none",
       "replies": [],
+      "files": [],
       "expect": {
         "code": 2,
         "stdout": "",

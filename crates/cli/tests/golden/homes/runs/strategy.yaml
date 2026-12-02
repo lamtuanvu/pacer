@@ -1,0 +1,4 @@
+planner: claude-code
+providers:
+  claude-code: {}
+  local: { via: opencode, model: local/q, usage: unmetered }

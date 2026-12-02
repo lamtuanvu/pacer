@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "attach-replay",
+      "argv": [
+        "attach",
+        "t-20270115-150000-feed",
+        "--replay",
+        "--read-only"
+      ],
+      "home": "basic",
+      "service": "none",
+      "seedFiles": {
+        "tasks/t-20270115-150000-feed.json": "{\"rev\":1,\"id\":\"t-20270115-150000-feed\",\"createdAt\":1800000000,\"brief\":{\"goal\":\"replay fixture\",\"repo\":\".\"},\"kind\":null,\"requestedExecutor\":null,\"timeoutS\":60,\"state\":\"done\",\"attempts\":[]}",
+        "runs/t-20270115-150000-feed/1/session.log": "PACERTTY\u0001\u0000\u0000\u0000C{\"cols\":80,\"rows\":24,\"startedAt\":0,\"generation\":0,\"outputOffset\":0}\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004one\n\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0004two\n\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0006three\n",
+        "runs/t-20270115-150000-feed/1/session.ckpt": "{\"generation\":0,\"outputOffset\":0,\"cols\":80,\"rows\":24,\"scrollbackAnsi\":\"\",\"screenAnsi\":\"hello from the session\\n\",\"modes\":{}}"
+      },
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "\u001b[0m\u001b[2J\u001b[Hhello from the session\none\ntwo\nthree\n",
+        "stderr": ""
+      }
+    }
+  ]
+}
