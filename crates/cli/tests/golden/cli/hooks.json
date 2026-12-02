@@ -1,0 +1,422 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "status",
+      "argv": [
+        "status"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "- Claude: Uncertain fallback · Executor availability is not confirmed; No budget observation is available\n- Local: Eligible · Execution permitted\npolicy: open\nMode: NORMAL - Claude usage not measured yet (waiting for the first status-line update). Delegate substantial execution work.\nExecutor preference: opencode#local\nPace clock: calendar (not enough activity history yet)\nrunning work: 1 task, 0 sessions\n  task t-20270115-150000-ebac on runner from an older release (older)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "status-json",
+      "argv": [
+        "status",
+        "--json"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "\"generatedAt\":\\s*[\\d.]+",
+          "\"generatedAt\": TIME"
+        ],
+        [
+          "\"evaluatedAt\":\\s*[\\d.]+",
+          "\"evaluatedAt\": TIME"
+        ],
+        [
+          "\"observedAt\":\\s*[\\d.]+",
+          "\"observedAt\": TIME"
+        ],
+        [
+          "\"capturedAt\":\\s*[\\d.]+",
+          "\"capturedAt\": TIME"
+        ],
+        [
+          "\"at\":\\s*[\\d.]+",
+          "\"at\": TIME"
+        ]
+      ],
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n \"policy\": {\n  \"mode\": \"open\",\n  \"plugins\": 0\n },\n \"paused\": null,\n \"modeHold\": null,\n \"generatedAt\": TIME,\n \"strategy\": \"default\",\n \"planner\": \"claude-code\",\n \"mode\": \"normal\",\n \"disabled\": false,\n \"calendarPace\": true,\n \"accounts\": [\n  {\n   \"name\": \"claude-code\",\n   \"kind\": \"claude\",\n   \"verdict\": \"UNKNOWN\",\n   \"eligibility\": {\n    \"state\": \"uncertain\",\n    \"reasons\": [\n     {\n      \"code\": \"availability_unknown\",\n      \"evidenceIds\": []\n     },\n     {\n      \"code\": \"budget_missing\",\n      \"evidenceIds\": []\n     }\n    ],\n    \"evaluatedAt\": TIME,\n    \"validUntil\": null,\n    \"evidenceAgeS\": null,\n    \"availability\": \"unknown\",\n    \"budget\": \"unknown\",\n    \"spendingRisk\": \"unknown\"\n   },\n   \"evidence\": {\n    \"facts\": {\n     \"availability\": [],\n     \"budget\": [],\n     \"spending\": []\n    },\n    \"conflicts\": []\n   },\n   \"usedPct\": null,\n   \"pacePct\": null,\n   \"resetsAt\": null,\n   \"window\": null,\n   \"stale\": true,\n   \"runners\": [\n    \"claude-code\"\n   ],\n   \"source\": null,\n   \"capturedAt\": null,\n   \"spendUsd\": null,\n   \"usageState\": {\n    \"scope\": {\n     \"account\": \"claude-code\"\n    },\n    \"source\": \"unknown\",\n    \"figure\": null,\n    \"windows\": [],\n    \"limit\": null,\n    \"blockedRunners\": [],\n    \"observedAt\": null,\n    \"freshness\": \"historical\",\n    \"verdict\": \"UNKNOWN\",\n    \"eligibility\": {\n     \"state\": \"uncertain\",\n     \"reasons\": [\n      {\n       \"code\": \"availability_unknown\",\n       \"evidenceIds\": []\n      },\n      {\n       \"code\": \"budget_missing\",\n       \"evidenceIds\": []\n      }\n     ],\n     \"evaluatedAt\": TIME,\n     \"validUntil\": null,\n     \"evidenceAgeS\": null,\n     \"availability\": \"unknown\",\n     \"budget\": \"unknown\",\n     \"spendingRisk\": \"unknown\"\n    },\n    \"spend\": null,\n    \"error\": {\n     \"message\": \"no Claude rate-limit data yet (the Claude Code status line writes it)\",\n     \"at\": TIME\n    }\n   }\n  },\n  {\n   \"name\": \"local\",\n   \"kind\": \"endpoint\",\n   \"verdict\": \"UNMETERED\",\n   \"eligibility\": {\n    \"state\": \"eligible\",\n    \"reasons\": [],\n    \"evaluatedAt\": TIME,\n    \"validUntil\": null,\n    \"evidenceAgeS\": null,\n    \"availability\": \"ready\",\n    \"budget\": \"not_required\",\n    \"spendingRisk\": \"unknown\"\n   },\n   \"evidence\": {\n    \"facts\": {\n     \"availability\": [\n      {\n       \"id\": \"f7c1949aae0391b887b0b86a\",\n       \"scope\": {\n        \"account\": \"local\",\n        \"identity\": \"32d010c6f35961069ea4b28cca0d0f0135c159eb3b6a316d7c157c72f8b96ed3\"\n       },\n       \"source\": \"configuration\",\n       \"observedAt\": TIME,\n       \"validUntil\": null,\n       \"reason\": \"measurement_contract\",\n       \"value\": \"ready\"\n      }\n     ],\n     \"budget\": [],\n     \"spending\": []\n    },\n    \"conflicts\": []\n   },\n   \"usedPct\": null,\n   \"pacePct\": null,\n   \"resetsAt\": null,\n   \"window\": null,\n   \"stale\": false,\n   \"runners\": [\n    \"opencode#local\"\n   ],\n   \"source\": \"unmetered\",\n   \"capturedAt\": null,\n   \"spendUsd\": null,\n   \"usageState\": {\n    \"scope\": {\n     \"account\": \"local\"\n    },\n    \"source\": \"unmetered\",\n    \"figure\": null,\n    \"windows\": [],\n    \"limit\": null,\n    \"blockedRunners\": [],\n    \"observedAt\": null,\n    \"freshness\": \"unknown\",\n    \"verdict\": \"UNMETERED\",\n    \"eligibility\": {\n     \"state\": \"eligible\",\n     \"reasons\": [],\n     \"evaluatedAt\": TIME,\n     \"validUntil\": null,\n     \"evidenceAgeS\": null,\n     \"availability\": \"ready\",\n     \"budget\": \"not_required\",\n     \"spendingRisk\": \"unknown\"\n    },\n    \"spend\": null,\n    \"error\": null\n   }\n  }\n ],\n \"providers\": [\n  {\n   \"id\": \"claude-code\",\n   \"account\": \"claude-code\",\n   \"usage\": \"quota\",\n   \"windows\": [],\n   \"binding\": null,\n   \"verdict\": \"UNKNOWN\",\n   \"installed\": true,\n   \"stale\": true,\n   \"error\": \"no Claude rate-limit data yet (the Claude Code status line writes it)\",\n   \"evidenceScope\": {\n    \"account\": \"claude-code\",\n    \"identity\": \"c34adf013bbdf5da436184548713017046fa1cca0b91a50dab28c73d291b1b8f\"\n   },\n   \"evidenceRevision\": 0,\n   \"eligibility\": {\n    \"state\": \"uncertain\",\n    \"reasons\": [\n     {\n      \"code\": \"availability_unknown\",\n      \"evidenceIds\": []\n     },\n     {\n      \"code\": \"budget_missing\",\n      \"evidenceIds\": []\n     }\n    ],\n    \"evaluatedAt\": TIME,\n    \"validUntil\": null,\n    \"evidenceAgeS\": null,\n    \"availability\": \"unknown\",\n    \"budget\": \"unknown\",\n    \"spendingRisk\": \"unknown\"\n   },\n   \"usageState\": {\n    \"scope\": {\n     \"account\": \"claude-code\",\n     \"runner\": \"claude-code\"\n    },\n    \"source\": \"unknown\",\n    \"figure\": null,\n    \"windows\": [],\n    \"limit\": null,\n    \"blockedRunners\": [],\n    \"observedAt\": null,\n    \"freshness\": \"historical\",\n    \"verdict\": \"UNKNOWN\",\n    \"eligibility\": {\n     \"state\": \"uncertain\",\n     \"reasons\": [\n      {\n       \"code\": \"availability_unknown\",\n       \"evidenceIds\": []\n      },\n      {\n       \"code\": \"budget_missing\",\n       \"evidenceIds\": []\n      }\n     ],\n     \"evaluatedAt\": TIME,\n     \"validUntil\": null,\n     \"evidenceAgeS\": null,\n     \"availability\": \"unknown\",\n     \"budget\": \"unknown\",\n     \"spendingRisk\": \"unknown\"\n    },\n    \"spend\": null,\n    \"error\": {\n     \"message\": \"no Claude rate-limit data yet (the Claude Code status line writes it)\",\n     \"at\": TIME\n    }\n   }\n  },\n  {\n   \"id\": \"opencode#local\",\n   \"account\": \"local\",\n   \"usage\": \"unmetered\",\n   \"windows\": [],\n   \"binding\": null,\n   \"verdict\": \"UNMETERED\",\n   \"installed\": true,\n   \"stale\": false,\n   \"evidenceScope\": {\n    \"account\": \"local\",\n    \"identity\": \"32d010c6f35961069ea4b28cca0d0f0135c159eb3b6a316d7c157c72f8b96ed3\"\n   },\n   \"evidenceRevision\": 1,\n   \"eligibility\": {\n    \"state\": \"eligible\",\n    \"reasons\": [],\n    \"evaluatedAt\": TIME,\n    \"validUntil\": null,\n    \"evidenceAgeS\": null,\n    \"availability\": \"ready\",\n    \"budget\": \"not_required\",\n    \"spendingRisk\": \"unknown\"\n   },\n   \"usageState\": {\n    \"scope\": {\n     \"account\": \"local\",\n     \"runner\": \"opencode#local\"\n    },\n    \"source\": \"unmetered\",\n    \"figure\": null,\n    \"windows\": [],\n    \"limit\": null,\n    \"blockedRunners\": [],\n    \"observedAt\": null,\n    \"freshness\": \"unknown\",\n    \"verdict\": \"UNMETERED\",\n    \"eligibility\": {\n     \"state\": \"eligible\",\n     \"reasons\": [],\n     \"evaluatedAt\": TIME,\n     \"validUntil\": null,\n     \"evidenceAgeS\": null,\n     \"availability\": \"ready\",\n     \"budget\": \"not_required\",\n     \"spendingRisk\": \"unknown\"\n    },\n    \"spend\": null,\n    \"error\": null\n   }\n  }\n ],\n \"executors\": {\n  \"ranked\": [\n   {\n    \"id\": \"opencode#local\",\n    \"account\": \"local\",\n    \"eligibility\": {\n     \"state\": \"eligible\",\n     \"reasons\": [],\n     \"evaluatedAt\": TIME,\n     \"validUntil\": null,\n     \"evidenceAgeS\": null,\n     \"availability\": \"ready\",\n     \"budget\": \"not_required\",\n     \"spendingRisk\": \"unknown\"\n    },\n    \"score\": 1,\n    \"verdict\": \"UNMETERED\",\n    \"reason\": \"unmetered\"\n   }\n  ],\n  \"excluded\": [\n   {\n    \"id\": \"claude-code\",\n    \"account\": \"claude-code\",\n    \"reason\": \"planner\",\n    \"eligibility\": {\n     \"state\": \"ineligible\",\n     \"reasons\": [\n      {\n       \"code\": \"availability_unknown\",\n       \"evidenceIds\": []\n      },\n      {\n       \"code\": \"budget_missing\",\n       \"evidenceIds\": []\n      },\n      {\n       \"code\": \"planner\",\n       \"evidenceIds\": []\n      }\n     ],\n     \"evaluatedAt\": TIME,\n     \"validUntil\": null,\n     \"evidenceAgeS\": null,\n     \"availability\": \"unknown\",\n     \"budget\": \"unknown\",\n     \"spendingRisk\": \"unknown\"\n    }\n   }\n  ],\n  \"uncertain\": []\n }\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "status-bogus",
+      "argv": [
+        "status",
+        "--bogus"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "normalize": [
+        [
+          "\"generatedAt\":\\s*[\\d.]+",
+          "\"generatedAt\": TIME"
+        ]
+      ],
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer status: unknown argument \"--bogus\"\nusage: pacer status [--line | --json | --hook <planner>]\n"
+      }
+    },
+    {
+      "name": "status-json-hook-conflict",
+      "argv": [
+        "status",
+        "--json",
+        "--hook",
+        "claude-code"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer status: give only one of --line, --json, --hook <planner>\nusage: pacer status [--line | --json | --hook <planner>]\n"
+      }
+    },
+    {
+      "name": "status-hook-nope",
+      "argv": [
+        "status",
+        "--hook",
+        "nope"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer status: --hook needs a planner: claude-code, codex, cursor, opencode\n"
+      }
+    },
+    {
+      "name": "status-hook-claude-code",
+      "argv": [
+        "status",
+        "--hook",
+        "claude-code"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Subscription budget status (pacer):\\n- Claude: Uncertain fallback · Executor availability is not confirmed; No budget observation is available\\n- Local: Eligible · Execution permitted\\npolicy: open\\nMode: NORMAL - Claude usage not measured yet (waiting for the first status-line update). Delegate substantial execution work.\\nExecutor preference: opencode#local\\nPace clock: calendar (not enough activity history yet)\"}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "status-hook-claude-code-non-planner",
+      "argv": [
+        "status",
+        "--hook",
+        "claude-code"
+      ],
+      "home": "empty",
+      "service": "none",
+      "stdin": "{\"session_id\":\"sess-1\",\"cwd\":\"/repo\"}",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "status-hook-claude-code-broken-strategy",
+      "argv": [
+        "status",
+        "--hook",
+        "claude-code"
+      ],
+      "home": "empty",
+      "service": "none",
+      "seedFiles": {
+        "strategy.yaml": "planner: [unclosed"
+      },
+      "stdin": "{\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"general-purpose\",\"prompt\":\"explore the repo\"}}",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "pacer-no-args",
+      "argv": [],
+      "home": "tasks",
+      "service": "fake",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "- Claude: Uncertain fallback · Executor availability is not confirmed; No budget observation is available\n- Local: Eligible · Execution permitted\npolicy: open\nMode: NORMAL - Claude usage not measured yet (waiting for the first status-line update). Delegate substantial execution work.\nExecutor preference: opencode#local\nPace clock: calendar (not enough activity history yet)\nrunning work: 1 task, 0 sessions\n  task t-20270115-150000-ebac on runner from an older release (older)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "statusline",
+      "argv": [
+        "statusline"
+      ],
+      "home": "empty",
+      "service": "none",
+      "normalize": [
+        [
+          "/.*?/(?:ts-home|pacer-home)/strategy\\.yaml",
+          "/HOME/strategy.yaml"
+        ],
+        [
+          "/.*?/ts-home/strategy\\.yaml",
+          "/HOME/strategy.yaml"
+        ],
+        [
+          "/.*?/pacer-home/strategy\\.yaml",
+          "/HOME/strategy.yaml"
+        ]
+      ],
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "◆ Budget ? (no strategy found at /HOME/strategy.yaml)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "statusline-rate-limits",
+      "argv": [
+        "statusline"
+      ],
+      "home": "empty",
+      "service": "none",
+      "stdin": "{\"rate_limits\":[{\"name\":\"requests\",\"limit\":100,\"remaining\":50,\"reset_at\":1700000000},{\"name\":\"tokens\",\"limit\":10000,\"remaining\":5000,\"reset_at\":1700000000}]}",
+      "files": [],
+      "normalize": [
+        [
+          "/.*?/(?:ts-home|pacer-home)/strategy\\.yaml",
+          "/HOME/strategy.yaml"
+        ],
+        [
+          "/.*?/ts-home/strategy\\.yaml",
+          "/HOME/strategy.yaml"
+        ],
+        [
+          "/.*?/pacer-home/strategy\\.yaml",
+          "/HOME/strategy.yaml"
+        ]
+      ],
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "◆ Budget ? (no strategy found at /HOME/strategy.yaml)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "session-start-claude-code",
+      "argv": [
+        "session-start",
+        "--planner",
+        "claude-code"
+      ],
+      "home": "empty",
+      "service": "none",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "This applies only when you are the planner pacer is configured for; if pacer started you as an executor (PACER_ROLE=executor), ignore it.\n# pacer delegation policy (Claude Code is the planner)\n\nYour role: plan, decide and review; delegate execution.\n\nThe budget block arrives at session start. Read it before choosing work or an executor.\n\n## Modes\n\n| Mode | How to work |\n| --- | --- |\n| strict/emergency | Delegate execution to available executors; reserve planner budget for decisions and review. |\n| normal | Delegate substantial execution work; keep planning and review with the planner. |\n| relaxed | You may execute directly or delegate when useful. |\n\n## Delegation workflow\n\nUse the installed `pacer` skill for CLI routing, brief files, waiting and review.\nRun `pacer route <kind> --json`, then `pacer delegate --brief-file <path|-> --json`.\nReview the diff and run acceptance before `pacer review <id> --accept|--reject`. Use `pacer msg send <id> \"…\"` for follow-ups; it continues the same agent and worktree.\n\n## Subagents\n\n**Claude-model subagents (general-purpose, Sonnet, Haiku, …) count as you doing the work**.\nA hook blocks them for execution work unless the mode is `relaxed`, no executor is available, or `PACER=off`. Read-only helpers and reviewers stay allowed.\n\n## Review and completion\n\nReview each delegated result and verify before reporting done. Check the changes and run the acceptance command; then run `pacer review <id> --accept|--reject [--kind <k>]` to record your verdict and any corrected kind tag.\n\nWhen a human decision is needed, use `pacer task request-review <id> --note \"<specific concern>\"` (or MCP task_request_review) instead of recording a verdict you have not reached. Successful execution alone never means acceptance. A completed run without a verdict stays in history and does not require a second human acknowledgment.\n\nEscape hatch: set `PACER=off` to disable pacing and delegation enforcement for the session.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "guard-fail-open-claude-code",
+      "argv": [
+        "guard",
+        "--planner",
+        "claude-code"
+      ],
+      "home": "empty",
+      "service": "none",
+      "seedFiles": {
+        "strategy.yaml": "planner: [unclosed"
+      },
+      "stdin": "{\"tool_name\":\"Agent\",\"tool_input\":{\"subagent_type\":\"general-purpose\",\"prompt\":\"explore the repo\"}}",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "guard-claude-code-bash-codex",
+      "argv": [
+        "guard",
+        "--planner",
+        "claude-code"
+      ],
+      "home": "empty",
+      "service": "none",
+      "stdin": "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"codex exec x\"}}",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "guard-claude-code-bad-json",
+      "argv": [
+        "guard",
+        "--planner",
+        "claude-code"
+      ],
+      "home": "empty",
+      "service": "none",
+      "stdin": "not valid json",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "report-status-done",
+      "argv": [
+        "report",
+        "--status",
+        "done",
+        "--summary",
+        "s"
+      ],
+      "home": "runs",
+      "service": "none",
+      "env": {
+        "PACER_RUN_DIR": "{{PACER_HOME}}/runs/t-20261130-091103-abcd/1",
+        "PACER_REPORT_TOKEN": "owned-token"
+      },
+      "files": [
+        [
+          "runs/t-20261130-091103-abcd/1/held-report.json",
+          "{\"status\":\"done\",\"summary\":\"s\",\"at\": TIME,\"attempt\":1}"
+        ]
+      ],
+      "normalize": [
+        [
+          "\"at\":\\s*[\\d.]+",
+          "\"at\": TIME"
+        ]
+      ],
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "Reported done\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "report-usage",
+      "argv": [
+        "report"
+      ],
+      "home": "runs",
+      "service": "none",
+      "env": {
+        "PACER_RUN_DIR": "{{PACER_HOME}}/runs/t-20261130-091103-abcd/1",
+        "PACER_REPORT_TOKEN": "owned-token"
+      },
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: report status must be done, failed, needs-input or running\n"
+      }
+    },
+    {
+      "name": "session-hook-stop",
+      "argv": [
+        "_session-hook",
+        "{{PACER_HOME}}/runs/t-20261130-091103-abcd/1"
+      ],
+      "home": "runs",
+      "service": "none",
+      "env": {
+        "PACER_RUN_DIR": "{{PACER_HOME}}/runs/t-20261130-091103-abcd/1",
+        "PACER_REPORT_TOKEN": "owned-token"
+      },
+      "stdin": "{\"hook_event_name\":\"Stop\"}",
+      "files": [
+        [
+          "runs/t-20261130-091103-abcd/1/session-status.json",
+          "{\"status\":\"turn-ended\",\"summary\":\"Agent finished its turn; attach to answer or report completion\",\"at\": TIME}"
+        ]
+      ],
+      "normalize": [
+        [
+          "\"at\":\\s*[\\d.]+",
+          "\"at\": TIME"
+        ]
+      ],
+      "replies": [],
+      "expect": {
+        "code": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "session-hook-elsewhere",
+      "argv": [
+        "_session-hook",
+        "{{PACER_HOME}}"
+      ],
+      "home": "runs",
+      "service": "none",
+      "env": {
+        "PACER_RUN_DIR": "{{PACER_HOME}}/runs/t-20261130-091103-abcd/1",
+        "PACER_REPORT_TOKEN": "owned-token"
+      },
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: invalid hook destination\n"
+      }
+    }
+  ]
+}

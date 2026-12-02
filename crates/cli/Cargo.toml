@@ -10,6 +10,7 @@ rust-version.workspace = true
 test-ops = ["pacer-server/test-ops"]
 
 [dependencies]
+serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 clap = { version = "4", default-features = false, features = ["std"] }
 thiserror.workspace = true
@@ -24,6 +25,10 @@ tokio.workspace = true
 jiff = "0.2.38"
 pacer-server = { path = "../server" }
 pacer-cli-render = { path = "../cli-render" }
+pacer-install = { path = "../install" }
+pacer-sessions = { path = "../sessions" }
+pacer-config = { path = "../config" }
+pacer-engine = { path = "../engine" }
 
 [dev-dependencies]
 tempfile = "3"
