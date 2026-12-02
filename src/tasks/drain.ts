@@ -161,7 +161,7 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
       if(budgeted&&policyBudget<=0)break;
       let task = waiting[index];
       let toolsStale = false;
-      const s = deps.loadStrategy(ctx);
+      let s = deps.loadStrategy(ctx);
       const work=getWork(ctx,task.id);
       if(work?.options.expiresAt!==undefined&&work.options.expiresAt<=Date.now()/1000){
         updateTask(ctx,task.id,t=>{t.state="failed";delete t.queue;t.result={status:"failed",executor:null,model:null,files:"",report:"Work dispatch deadline expired",backend:"direct"};});
@@ -206,14 +206,17 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         ...(broken[p.id] ? {brokenReason: broken[p.id].reason} : {}),
       }]));
       const kind = await Promise.resolve().then(() => hooks.taskKind(ctx, task)).catch(() => task.kind);
+      // Status and kind hooks are the in-flight window. Rank from the strategy they left behind,
+      // then commit only if that same snapshot still holds.
+      s = deps.loadStrategy(ctx);
       const ranking = orchTurn ? rankTurnPlanner(req!, s, statuses) : rankExecutors(kind, s, statuses, selection && { executors: selection.executors, order: "configured" }, {includePlanner:getWork(ctx,task.id)?.options.allowDelegation,
         targetTier: fallbackTier(task.difficulty, (s.dispatch ?? dispatchConfigSchema.parse({})).tierTargets)});
       let candidates = ranking.ranked.map(e => e.id);
       const live = readTask(ctx, task.id) ?? task;
       const needs = orchTurn ? [] : live.toolRoute?.needs ?? [];
-      const basisRev = live.rev;
+      let basisRev = live.rev;
       const basisTools = toolsFingerprint(s);
-      // `s` was read before the status await. Commit only when tools, needs and the task revision still match it.
+      // Commit only when the task and the tool snapshot this decision used are still current.
       const admissionFresh = () => {
         const current = readTask(ctx, task.id);
         if (!current || current.rev !== basisRev || current.state !== "queued" || !current.queue) return false;
@@ -254,6 +257,17 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         }
         eligible.push(id);
       }
+      // Bind the receipt to the goal the attempt will see. A later rewrite would change the
+      // revision the receipt holds and cancel the admission it just made.
+      if (needs.length && toolDecision && toolDecision.qualified.length > 0 && eligible.length > 0) {
+        const why = toolDecision.why;
+        const written = updateTask(ctx, task.id, t => {
+          if (t.state !== "queued" || !t.queue) return;
+          const next = goalForToolDecision(t.brief.goal, { missing: [], why });
+          if (t.brief.goal !== next) t.brief = { ...t.brief, goal: next };
+        });
+        basisRev = written.rev;
+      }
       let routeAdmission: Awaited<ReturnType<typeof authorizeRoute>>;
       const policyStarted=budgetNow();
       try {
@@ -277,6 +291,9 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         if (projectRevision(readProjectStrategies(ctx), snapshot.repoKey) !== snapshot.rev) { policyChanged = true; return; }
         const current = readTask(ctx, task.id);
         if (current?.state !== "queued" || !current.queue || readPause(ctx)) return;
+        // Tools, the project allowlist and the reservation commit together. A stale snapshot
+        // retries the whole decision, including project exhaustion.
+        if (needs.length && !admissionFresh()) { toolsStale = true; return; }
         if (selection && !permitted.length && task.interactionMode !== "conversation" && !orchTurn) {
           updateTask(ctx, task.id, t => {
             routeAdmission.revalidate();
@@ -309,17 +326,13 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         if (tierHead) slotCandidates = [tierHead];
         const executor = slotCandidates.find(id => !executorExclusion(ctx, s, id) && !slotBlock(s, id, use, {guard: true}));
         if (!executor) {
-          if (needs.length && toolDecision) {
-            if (!admissionFresh()) { toolsStale = true; return; }
-            rememberToolDecision(ctx, task.id, toolDecision);
-          }
+          if (needs.length && toolDecision) rememberToolDecision(ctx, task.id, toolDecision);
           if (orchTurn) {
             const why = ranking.excluded.find(e => e.id === req)?.reason ?? executorExclusion(ctx, s, req!);
             holdForPlanner(ctx, task.id, s, req!, why !== undefined || !permitted.includes(req!) ? {reason: why} : undefined, use);
           } else refreshCapacityWait(ctx, task.id, s, tierHead ?? permitted.find(id => !executorExclusion(ctx, s, id)), use);
           return;
         }
-        if (needs.length && !admissionFresh()) { toolsStale = true; return; }
         // A running reservation is claimed by the spawned process before its first attempt.
         const selected=updateTask(ctx, task.id, t => {
           routeAdmission.revalidate();
@@ -335,14 +348,6 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
           t.state = "running"; t.executor = executor; delete t.queue; delete t.runnerPid;
         });
         routeAdmission.checkpoint(selected);
-        // The route receipt binds the brief, so the host note is rewritten only after that commit.
-        if (toolDecision) {
-          const why = toolDecision.why;
-          updateTask(ctx, task.id, t => {
-            const goal = goalForToolDecision(t.brief.goal, { missing: [], why });
-            if (t.brief.goal !== goal) t.brief = { ...t.brief, goal };
-          });
-        }
         return current;
         });
         if (!reserved) return;

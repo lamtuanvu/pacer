@@ -460,7 +460,18 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         // Managed work may retry a tried runner that still has an untried dispatch candidate
         // (another model or account), as on main; plain tasks never retry a tried executor.
         const untried=(runner:string)=>work?dispatchCandidates.some(c=>c.runner===runner&&!triedCandidates.has(c.id)):!tried.has(runner);
-        routeAdmission=await authorizeRoute({...ctx,now:Date.now()/1000},id,routable.filter(untried),{
+        const admitting = routable.filter(untried);
+        // The host note is not the requested work. Bind the receipt to the goal the attempt will
+        // see; rewriting it after checkpoint changes the revision and cancels this admission.
+        if (toolRouteWhy && admitting.length > 0) {
+          const why = toolRouteWhy;
+          task = updateTask(ctx, id, t => {
+            if (t.state !== "queued" && t.state !== "running") return;
+            const next = goalForToolDecision(t.brief.goal, { missing: [], why });
+            if (t.brief.goal !== next) t.brief = { ...t.brief, goal: next };
+          });
+        }
+        routeAdmission=await authorizeRoute({...ctx,now:Date.now()/1000},id,admitting,{
           strategy:current=>deps.loadStrategy(current),contextFingerprint:()=>JSON.stringify({tried:[...tried],triedCandidates:[...triedCandidates]}),
         });
         const authorized=routeAdmission.candidates;
@@ -609,13 +620,6 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
             }
           });
           if(pick) routeAdmission!.checkpoint(task);
-          if (pick && toolRouteWhy) {
-            const why = toolRouteWhy;
-            task = updateTask(ctx, id, t => {
-              const goal = goalForToolDecision(t.brief.goal, { missing: [], why });
-              if (t.brief.goal !== goal) t.brief = { ...t.brief, goal };
-            });
-          }
         }));
         if (unmanaged) { task = readTask(ctx, id)!; i--; continue; }
         if (policyChanged) {

@@ -3,17 +3,22 @@ import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateStrategy, loadStrategy } from "../src/config/strategy";
+import type { RunnerEvidenceTool } from "../src/config/accounts";
 import { defaultHooks } from "../src/classify/hooks";
 import type { Status } from "../src/engine/status";
 import { ruleFor } from "../src/engine/rank";
 import { runTask, type RunnerDeps } from "../src/tasks/runner";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
+import type { TaskState } from "../src/tasks/types";
 import { registerWork } from "../src/dispatch/work";
 import { dispatchDatabase } from "../src/dispatch/store";
 import { drainQueue } from "../src/tasks/drain";
 import { queueDeps, queueTask } from "./queue-helpers";
 import { pause } from "../src/core/pause";
-import { fakeCtx } from "./helpers";
+import { writeProjectStrategy } from "../src/config/project-strategies";
+import { projectReferences } from "../src/engine/project-routing";
+import { resolveRepo } from "../src/core/repos";
+import { fakeCtx, gitRepo, realRun } from "./helpers";
 import { pairStrategy } from "./fixtures/balance-pair";
 
 const strategy = validateStrategy({
@@ -527,3 +532,198 @@ test("a queued task with no tool route still reserves an ordinary runner", async
   const executor = readTask(ctx, task.id)?.executor;
   expect(executor === "codex" || executor === "cursor").toBe(true);
 });
+
+const HOST_NOTE = "No executor advertises desktop; report those surfaces as unverified.";
+const NOTED_GOAL = `work\n\n${HOST_NOTE}`;
+
+interface ToolSet { codex: readonly RunnerEvidenceTool[]; cursor: readonly RunnerEvidenceTool[] }
+interface FlightRow {
+  name: string;
+  surface: "drain" | "runner";
+  before: ToolSet;
+  after?: ToolSet;
+  allowlist: readonly string[] | null;
+  goal: string;
+  /** Applied inside the status read, before the admission commits. */
+  during?: { tools?: boolean; allowlist?: readonly string[] | null; goal?: string };
+  /** The allowlisted runner gains the tool after the decision snapshot, inside executor filtering. */
+  flipAfterDecision?: boolean;
+  expect: { state: TaskState; executor?: string; goal?: string; spawned: boolean };
+}
+
+function toolsStrategy(tools: ToolSet) {
+  const parsed = validateStrategy({
+    planner: "claude-code", providers: { "claude-code": {}, codex: {}, cursor: {} },
+    pacing: { policy: "priority" },
+    routing: [{ default: ["codex", "cursor"] }],
+  }, "test");
+  parsed.runners.codex = { ...parsed.runners.codex!, tools: [...tools.codex] };
+  parsed.runners.cursor = { ...parsed.runners.cursor!, tools: [...tools.cursor] };
+  return parsed;
+}
+
+const flightRows: FlightRow[] = [
+  {
+    name: "allowlisted executor gains the tool during the status read",
+    surface: "drain",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    after: { codex: ["browser", "desktop"], cursor: ["desktop"] },
+    allowlist: ["codex"],
+    goal: NOTED_GOAL,
+    during: { tools: true },
+    expect: { state: "running", executor: "codex", goal: "work", spawned: true },
+  },
+  {
+    name: "capable runner loses the tool during the status read",
+    surface: "drain",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    after: { codex: ["browser"], cursor: ["browser"] },
+    allowlist: null,
+    goal: "work",
+    during: { tools: true },
+    expect: { state: "failed", goal: NOTED_GOAL, spawned: false },
+  },
+  {
+    name: "a tool gained during the status read reserves and drops the host note",
+    surface: "drain",
+    before: { codex: ["browser"], cursor: ["browser"] },
+    after: { codex: ["browser"], cursor: ["desktop"] },
+    allowlist: null,
+    goal: NOTED_GOAL,
+    during: { tools: true },
+    expect: { state: "running", executor: "cursor", goal: "work", spawned: true },
+  },
+  {
+    name: "shrinking the allowlist during status does not reserve the runner that lost permission",
+    surface: "drain",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    allowlist: ["cursor"],
+    goal: NOTED_GOAL,
+    during: { allowlist: ["codex"] },
+    expect: { state: "limit", spawned: false },
+  },
+  {
+    name: "an external brief edit during status is what the reservation binds",
+    surface: "drain",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    allowlist: null,
+    goal: NOTED_GOAL,
+    during: { goal: "revised work" },
+    expect: { state: "running", executor: "cursor", goal: "revised work", spawned: true },
+  },
+  {
+    name: "tools, allowlist and brief edited together settle from that later basis",
+    surface: "drain",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    after: { codex: ["browser", "desktop"], cursor: ["desktop"] },
+    allowlist: ["codex"],
+    goal: NOTED_GOAL,
+    during: { tools: true, goal: "revised work" },
+    expect: { state: "running", executor: "codex", goal: "revised work", spawned: true },
+  },
+  {
+    name: "a tool gained after the decision snapshot is not failed from the earlier allowlist",
+    surface: "drain",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    after: { codex: ["browser", "desktop"], cursor: ["desktop"] },
+    allowlist: ["codex"],
+    goal: NOTED_GOAL,
+    flipAfterDecision: true,
+    expect: { state: "running", executor: "codex", goal: "work", spawned: true },
+  },
+  {
+    name: "a direct runner drops the host note and launches the qualified executor",
+    surface: "runner",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    allowlist: null,
+    goal: NOTED_GOAL,
+    expect: { state: "done", executor: "cursor", goal: "work", spawned: true },
+  },
+  {
+    name: "a direct runner keeps the project allowlist when it drops the host note",
+    surface: "runner",
+    before: { codex: ["browser", "desktop"], cursor: ["desktop"] },
+    allowlist: ["codex"],
+    goal: NOTED_GOAL,
+    expect: { state: "done", executor: "codex", goal: "work", spawned: true },
+  },
+  {
+    name: "a direct runner binds an external brief edit made during status",
+    surface: "runner",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    allowlist: null,
+    goal: NOTED_GOAL,
+    during: { goal: "revised work" },
+    expect: { state: "done", executor: "cursor", goal: "revised work", spawned: true },
+  },
+];
+
+for (const row of flightRows) {
+  test(`admission in flight: ${row.name}`, async () => {
+    const before = toolsStrategy(row.before);
+    const after = toolsStrategy(row.after ?? row.before);
+    const ctx = fakeCtx({ home: gitRepo(), run: realRun });
+    const repo = await resolveRepo(ctx, ctx.home);
+    if (row.allowlist) await writeProjectStrategy(ctx, repo.key, projectReferences(before, row.allowlist), 0);
+    const task = queueTask(ctx, row.goal);
+    updateTask(ctx, task.id, t => {
+      t.queue = { reason: "no_slot", since: 10, position: 1 };
+      t.toolRoute = { needs: ["desktop"], qualified: [], missing: ["desktop"], chosen: null, why: HOST_NOTE };
+    });
+    let strategy = before;
+    const deps: RunnerDeps = { ...queueDeps(before), hooks: defaultHooks, loadStrategy: () => strategy };
+    const compute = deps.computeStatus!;
+    let applied = false;
+    deps.computeStatus = async (...args) => {
+      const status = await compute(...args);
+      if (!applied && row.during) {
+        applied = true;
+        if (row.during.tools) strategy = after;
+        if (row.during.allowlist !== undefined) {
+          await writeProjectStrategy(
+            ctx, repo.key,
+            row.during.allowlist ? projectReferences(after, row.during.allowlist) : null,
+            row.allowlist ? 1 : 0,
+          );
+        }
+        if (row.during.goal !== undefined) {
+          updateTask(ctx, task.id, t => { t.brief = { ...t.brief, goal: row.during!.goal! }; });
+        }
+      }
+      return status;
+    };
+    if (row.flipAfterDecision) {
+      deps.hooks = {
+        ...defaultHooks,
+        filterExecutors: async (_ctx, _task, ranked) => {
+          strategy = after;
+          return ranked;
+        },
+      };
+    }
+    const spawned: string[] = [];
+    const launched: string[] = [];
+    let goalAtLaunch = "";
+    const attempt = deps.runAttempt!;
+    deps.runAttempt = async (attemptCtx, cfg, record, onSpawn) => {
+      launched.push(cfg.id);
+      goalAtLaunch = readTask(attemptCtx, task.id)?.brief.goal ?? "";
+      return attempt(attemptCtx, cfg, record, onSpawn);
+    };
+    if (row.surface === "drain") {
+      await drainQueue(ctx, (_c, id) => { spawned.push(id); return process.pid; }, deps);
+    } else {
+      await runTask(ctx, task.id, deps);
+    }
+    const settled = readTask(ctx, task.id)!;
+    expect(settled.state).toBe(row.expect.state);
+    if (row.expect.goal !== undefined) expect(settled.brief.goal).toBe(row.expect.goal);
+    if (row.expect.executor) expect(settled.executor ?? settled.attempts.at(-1)?.executor).toBe(row.expect.executor);
+    else expect(settled.executor).toBeUndefined();
+    if (row.surface === "drain") expect(spawned).toEqual(row.expect.spawned ? [task.id] : []);
+    else {
+      expect(launched).toEqual(row.expect.spawned && row.expect.executor ? [row.expect.executor] : []);
+      if (row.expect.spawned && row.expect.goal !== undefined) expect(goalAtLaunch).toBe(row.expect.goal);
+    }
+  }, 20_000);
+}

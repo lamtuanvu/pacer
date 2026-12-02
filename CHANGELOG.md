@@ -38,6 +38,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- Admitting a workflow step now commits one decision. The runners that advertise its tools, the project allowlist and the reservation are checked again together before the step is reserved, failed for a missing tool, or stopped at the project limit. A host note removed from the brief is bound into that decision, so removing it no longer cancels an admission that can run.
 - A retry of a workflow step keeps that step's tool needs, and the queue reserves only a runner that advertises every one of them. When none still does, the queued step fails instead of waiting on an incompatible runner. Missing-tool attention stays only while that attempt can be retried or skipped, including while a planner wake is open, and leaves after a retry or a dismissed fan-out branch. The terminal run view and the Live board offer Retry and Skip for that item and say a failed step is waiting.
 - Queue admission re-reads runner tools at the moment it reserves or fails a step, so a strategy change during the status read cannot reserve a runner that no longer advertises the step's needs, or fail a step that a runner can now do. A retry and a capacity wait drop a stale unverified-tools note and record who qualifies now. Dismissing a missing-tool fan-out branch says the branch stays failed, and what that does to the join.
 

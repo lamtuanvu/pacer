@@ -358,6 +358,44 @@ runners:
   expect(result.toolRoute).toMatchObject({ chosen: "cursor", missing: [], why: "advertises desktop" });
 });
 
+test("a direct start drops the unverified host note and launches once the tool is advertised", async () => {
+  const ctx = fakeCtx();
+  writeTools(ctx, `planner: codex
+accounts:
+  codex: {kind: codex}
+runners:
+  codex:
+    tools: [browser]
+`);
+  addDefinition(ctx, agent(["desktop"]), "source");
+  const { deps } = recordingDeps();
+  const run = await startRun(ctx, { workflow: "t/needs", repo: tmpDir(), brief: "B" }, undefined, deps);
+  const original = stepsOfRun(ctx, run.id)[0]!;
+  const why = "No executor advertises desktop; report those surfaces as unverified.";
+  const withNote = readTask(ctx, original.taskId!)?.brief.goal ?? "";
+  expect(withNote.endsWith(`\n\n${why}`)).toBe(true);
+  const withoutNote = withNote.slice(0, -(`\n\n${why}`).length);
+  writeTools(ctx);
+  let goalAtAttempt = "";
+  const launched: string[] = [];
+  const runner = routeRunner(competingStrategy(true));
+  runner.runAttempt = async (attemptCtx, cfg) => {
+    launched.push(cfg.id);
+    goalAtAttempt = readTask(attemptCtx, original.taskId!)?.brief.goal ?? "";
+    return {
+      exec: { code: 0, stdout: "", stderr: "", timedOut: false }, report: "done",
+      attempt: { executor: cfg.id, model: null, startedAt: 1, endedAt: 2, exitCode: 0, timedOut: false, limitHit: false, log: "" },
+    };
+  };
+  const result = await runTask(ctx, original.taskId!, runner);
+  expect(launched).toEqual(["cursor"]);
+  expect(goalAtAttempt).toBe(withoutNote);
+  expect(result.state).toBe("done");
+  expect(result.attempts).toHaveLength(1);
+  expect(result.attempts[0]?.executor).toBe("cursor");
+  expect(result.toolRoute).toMatchObject({ chosen: "cursor", missing: [], why: "advertises desktop" });
+});
+
 test("a retry with no qualifying runner is not launched", async () => {
   const ctx = fakeCtx();
   writeTools(ctx, `planner: codex
