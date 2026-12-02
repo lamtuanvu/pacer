@@ -2,10 +2,10 @@
 pub mod app_assets;
 pub mod app_codes;
 pub mod app_pages;
-pub mod auth;
 #[cfg(test)]
 #[path = "tests/app_pages.rs"]
 mod app_pages_tests;
+pub mod auth;
 pub mod core_child;
 pub mod discovery;
 #[cfg(test)]
@@ -117,10 +117,7 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             // `/app/auth` is the sign-in hop: redeem the one-time code and set a
             // session cookie from a same-origin page (src/serve/app-routes.ts:51-57).
             if req.method() != axum::http::Method::GET {
-                return app_pages::app_page(
-                    "Method not allowed.",
-                    StatusCode::METHOD_NOT_ALLOWED,
-                );
+                return app_pages::app_page("Method not allowed.", StatusCode::METHOD_NOT_ALLOWED);
             }
             let code = req
                 .uri()

@@ -95,7 +95,9 @@ async fn app_page_bytes_equal_the_typescript_renderings() {
             "{message} {status}"
         );
         assert!(!html.to_ascii_lowercase().contains("<script"));
-        assert!(html.contains("font: var(--type-body-size)/var(--type-body-line) var(--font-sans)"));
+        assert!(
+            html.contains("font: var(--type-body-size)/var(--type-body-line) var(--font-sans)")
+        );
         assert!(html.contains("prefers-color-scheme: dark"));
         assert!(html.contains("<a class=\"button\""));
         assert!(html.contains("readonly value=\"pacer open\""));
@@ -123,10 +125,7 @@ async fn hop_page_sets_the_cookie_and_script_csp() {
         response.headers().get("set-cookie").unwrap(),
         "pacer_session=0123456789abcdef0123456789abcdef; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
     );
-    assert_eq!(
-        response.headers().get("cache-control").unwrap(),
-        "no-store"
-    );
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
     assert_eq!(
         response.headers().get("content-type").unwrap(),
         "text/html; charset=utf-8"
@@ -154,7 +153,10 @@ fn a_typescript_written_code_is_redeemed_once_and_expires() {
     // The exact bytes TypeScript's createCode writes.
     std::fs::write(
         store.join("codes.json"),
-        format!("[{{\"hash\":\"{digest}\",\"expiresAt\":{}}}]\n", ctx.now + 60.0),
+        format!(
+            "[{{\"hash\":\"{digest}\",\"expiresAt\":{}}}]\n",
+            ctx.now + 60.0
+        ),
     )
     .unwrap();
     assert!(app_codes::redeem(&ctx, &code).unwrap());
@@ -168,7 +170,10 @@ fn a_typescript_written_code_is_redeemed_once_and_expires() {
     // A record whose expiry has passed is ignored, just as app-auth.ts:20 filters it.
     std::fs::write(
         store.join("codes.json"),
-        format!("[{{\"hash\":\"{digest}\",\"expiresAt\":{}}}]\n", ctx.now + 1.0),
+        format!(
+            "[{{\"hash\":\"{digest}\",\"expiresAt\":{}}}]\n",
+            ctx.now + 1.0
+        ),
     )
     .unwrap();
     ctx.now += 2.0;
@@ -176,10 +181,7 @@ fn a_typescript_written_code_is_redeemed_once_and_expires() {
 
     use std::os::unix::fs::MetadataExt;
     assert_eq!(
-        std::fs::metadata(store.join("codes.json"))
-            .unwrap()
-            .mode()
-            & 0o777,
+        std::fs::metadata(store.join("codes.json")).unwrap().mode() & 0o777,
         0o600
     );
     assert_eq!(std::fs::metadata(&store).unwrap().mode() & 0o777, 0o700);
@@ -190,9 +192,10 @@ fn native_code_creation_is_compatible_with_the_typescript_store() {
     let (_dir, ctx) = fixture();
     let code = app_codes::create(&ctx).unwrap();
     assert_eq!(code.len(), 64);
-    let records: Value =
-        serde_json::from_str(&std::fs::read_to_string(ctx.pacer_home.join("app/codes.json")).unwrap())
-            .unwrap();
+    let records: Value = serde_json::from_str(
+        &std::fs::read_to_string(ctx.pacer_home.join("app/codes.json")).unwrap(),
+    )
+    .unwrap();
     let record = &records[0];
     assert_eq!(record["hash"], hex::encode(Sha256::digest(code.as_bytes())));
     assert_eq!(record["expiresAt"].as_f64().unwrap(), ctx.now + 60.0);
@@ -231,7 +234,11 @@ async fn asset_misses_and_unsupported_methods_are_native_pages() {
         let response = app_assets::route(&request).unwrap_or_else(|| panic!("{method} {path}"));
         assert_eq!(response.status().as_u16(), status, "{method} {path}");
         let bytes = body(response).await;
-        let expected = body(app_pages::app_page(message, StatusCode::from_u16(status).unwrap())).await;
+        let expected = body(app_pages::app_page(
+            message,
+            StatusCode::from_u16(status).unwrap(),
+        ))
+        .await;
         assert_eq!(bytes, expected, "{method} {path}");
     }
     // The sign-in route stays in serve::handle so it can redeem a code.

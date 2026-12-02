@@ -254,7 +254,11 @@ async fn committed_auth_goldens() {
                     "This link has expired. Run `pacer open` again.",
                     StatusCode::FORBIDDEN,
                 );
-                assert_eq!(page.status().as_u16() as u64, row["status"].as_u64().unwrap(), "{name}");
+                assert_eq!(
+                    page.status().as_u16() as u64,
+                    row["status"].as_u64().unwrap(),
+                    "{name}"
+                );
                 let body = to_bytes(page.into_body(), usize::MAX).await.unwrap();
                 assert_eq!(
                     hex::encode(Sha256::digest(&body)),

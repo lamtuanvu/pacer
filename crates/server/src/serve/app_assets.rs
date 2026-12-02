@@ -47,9 +47,10 @@ pub fn route<B>(req: &Request<B>) -> Option<Response> {
         .next()
         .unwrap_or(path);
     let has_extension = basename.rfind('.').is_some_and(|position| position > 0);
-    let file = match assets().iter().find(|asset| {
-        asset.path == if path.is_empty() { "index.html" } else { path }
-    }) {
+    let file = match assets()
+        .iter()
+        .find(|asset| asset.path == if path.is_empty() { "index.html" } else { path })
+    {
         Some(file) => file,
         None if !has_extension => assets().iter().find(|asset| asset.path == "index.html")?,
         None => {

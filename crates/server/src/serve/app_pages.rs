@@ -51,10 +51,7 @@ fn hop_csp() -> &'static str {
     static CSP: OnceLock<String> = OnceLock::new();
     CSP.get_or_init(|| {
         let hash = STANDARD.encode(Sha256::digest(HOP_SCRIPT.as_bytes()));
-        APP_HEADERS_CSP.replace(
-            "script-src 'self'",
-            &format!("script-src 'sha256-{hash}'"),
-        )
+        APP_HEADERS_CSP.replace("script-src 'self'", &format!("script-src 'sha256-{hash}'"))
     })
 }
 
@@ -79,7 +76,10 @@ fn app_headers(response: &mut Response, csp: &str) {
         "content-security-policy",
         HeaderValue::from_str(csp).expect("CSP is ASCII"),
     );
-    headers.insert("x-content-type-options", HeaderValue::from_static("nosniff"));
+    headers.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
     headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     headers.insert(
         "content-type",
@@ -92,7 +92,11 @@ fn app_headers(response: &mut Response, csp: &str) {
 pub fn app_page(message: &str, status: StatusCode) -> Response {
     let expired = status == StatusCode::UNAUTHORIZED
         || (status == StatusCode::FORBIDDEN && message.contains("link has expired"));
-    let action = if expired { "Sign in again" } else { "Open pacer" };
+    let action = if expired {
+        "Sign in again"
+    } else {
+        "Open pacer"
+    };
     let body = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>pacer</title><style>{PAGE_STYLE}</style></head><body{}><main><h1>pacer</h1><p>{}</p><a class=\"button\" href=\"{}\">{}</a><section id=\"sign-in\"><p>Run this command in your terminal to open a fresh sign-in link.</p><label for=\"command\">Select and copy command</label><input id=\"command\" aria-label=\"Run pacer open\" readonly value=\"pacer open\"></section></main></body></html>",
         if expired {
