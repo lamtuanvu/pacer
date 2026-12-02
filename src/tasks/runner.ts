@@ -10,7 +10,7 @@ import { extractAttemptTokens } from "../tokens/extract";
 import { attemptUsageText, recordAttemptUsage } from "../tokens/store";
 import { resolveTaskDispatch, reserveDispatch, releaseDispatch, selectedDispatchModel, selectedDispatchTier } from "../dispatch/runtime";
 import { goalForToolDecision } from "../workflow/tool-route";
-import { applyRouteDecision, captureRouteAdmission, routeAdmissionCurrent, type RouteAdmissionBasis } from "./route-admission";
+import { ADMISSION_RETRY, admissionInputsMatch, admitRoute, applyRouteDecision, type AdmissionEpoch, type AdmissionStep, type RouteAdmissionBasis } from "./route-admission";
 import {dispatchSettingsHash} from "../dispatch/learning";
 import { dispatchConfigSchema, type Candidate, type DispatchPreview } from "../dispatch/types";
 import { buildModelInventory } from "../dispatch/inventory";
@@ -99,6 +99,8 @@ export interface RunnerDeps {
   verifyRepo: (repo: string, acceptance: string | undefined, env: Ctx["env"], timeoutMs?: number, pipefail?: boolean) => Promise<Verification>;
   hooks?: DecisionHooks;
   spawnRunner?: SpawnRunner;
+  /** Test seam: runs at each admission step before that step's read or write. */
+  onAdmissionStep?(step: AdmissionStep): void | Promise<void>;
 }
 
 const DEFAULTS: RunnerDeps = {
@@ -296,7 +298,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
   try {
     let s = deps.loadStrategy(ctx);
     const hooks = deps.hooks ?? activeHooks;
-    const kind = await safe(() => hooks.taskKind(ctx, task), task.kind);
+    let kind = await safe(() => hooks.taskKind(ctx, task), task.kind);
     const tried = new Set<string>();
     const triedCandidates = new Set<string>();
     const policyExcluded = new Map<string,string>();
@@ -338,30 +340,47 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
       let dispatchCandidates: Candidate[] = [];
       let routeAdmission: Awaited<ReturnType<typeof authorizeRoute>> | undefined;
       let basis: RouteAdmissionBasis | undefined;
+      let directEpoch: AdmissionEpoch | undefined;
+      const admissionLive = () => {
+        if (!directEpoch) return true;
+        const needs = task.kind === "orchestrate" ? [] : readTask(ctx, id)?.toolRoute?.needs ?? [];
+        return admissionInputsMatch(ctx, directEpoch, deps.loadStrategy(ctx), needs);
+      };
       let routableCandidates: string[] = [];
       const work = getWork(ctx,id);
       let byId: Record<string, Status["providers"][number]> = {};
       if (resuming) {
         pick = resuming.executor;
       } else {
-        if (stopped(ctx, id)) {
-          return finish(ctx, id, { status: "stopped", executor: null, model: null, files: "", report: "stopped before an executor ran", backend: "direct" });
-        }
-        s = deps.loadStrategy(ctx);
         const repo = task.repo && !task.repo.identityUnverified ? task.repo : await resolvePolicyRepo(ctx, task.brief.repo);
         if (task.repo?.key !== repo.key) task = updateTask(ctx, id, t => { t.repo = repo; });
         const orchTurn = task.kind === "orchestrate";
-        if (orchTurn) task = pinTurnPlanner(ctx, s, task);
+        if (orchTurn) task = pinTurnPlanner(ctx, deps.loadStrategy(ctx), task);
         const now = Date.now() / 1000;
         // The installed check uses the PATH the attempt will: strict work runs with the service's environment;
         // other work reads the login environment first.
         const servicePath = work?.options.delegationEnforcement === "strict";
         if (!servicePath) await terminalEnv(ctx.env, {cwd: ctx.home}).catch(() => undefined);
-        const st = await deps.computeStatus({ ...ctx, now }, s, {
-          includePlannerSignIn: task.interactionMode === "conversation" || orchTurn,
-          servicePath,
-        });
-        startStatus = st;
+        const outcome = await admitRoute({
+          ctx, taskId: id, repoKey: repo.key, fromStates: ["queued", "running"],
+          needsOf: current => current.kind === "orchestrate" ? [] : current.toolRoute?.needs ?? [],
+          loadStrategy: current => deps.loadStrategy(current),
+          computeStatus: (current, strategy) => deps.computeStatus({ ...current, now }, strategy, {
+            includePlannerSignIn: task.interactionMode === "conversation" || orchTurn,
+            servicePath,
+          }),
+          onStep: deps.onAdmissionStep,
+          decide: async (gate) => {
+        s = gate.snap.strategy;
+        const st = startStatus = gate.snap.status;
+        task = gate.snap.task;
+        kind = await safe(() => hooks.taskKind(ctx, task), task.kind);
+        const admission = basis = gate.snap.basis;
+        directEpoch = gate.snap.epoch;
+        policySnapshot = { repoKey: admission.repoKey, rev: admission.projectRev, selection: admission.selection };
+        selection = admission.selection;
+        toolExcluded = new Set(admission.toolExcluded);
+        toolRouteWhy = admission.decision?.why;
         const blocked = readBlocked({ ...ctx, now });
         const broken = readBroken({ ...ctx, now });
         byId = Object.fromEntries(st.providers.map((p) => [p.id, { ...p, ...(blocked[p.id] ? {blockedReason:blocked[p.id].reason,blockedUntil:blocked[p.id].until} : {}), ...(broken[p.id] ? { brokenReason: broken[p.id].reason } : {}) }]));
@@ -370,28 +389,18 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           if (reason === "Blocked by you") p.blockedReason = reason;
           if (reason === "exhausted") { p.verdict = "EXHAUSTED"; p.eligibility = restrictEligibility(p.eligibility, "budget_exhausted"); }
         }
-        // Status is the in-flight window. Qualify tools and resolve the project allowlist
-        // from the strategy it left behind, then commit only while that basis still holds.
-        s = deps.loadStrategy(ctx);
-        const needs = orchTurn ? [] : task.toolRoute?.needs ?? [];
-        const admission = captureRouteAdmission(ctx, s, repo.key, needs);
-        basis = admission;
-        policySnapshot = { repoKey: admission.repoKey, rev: admission.projectRev, selection: admission.selection };
-        selection = admission.selection;
-        toolExcluded = new Set(admission.toolExcluded);
-        toolRouteWhy = admission.decision?.why;
         if (admission.decision && admission.decision.qualified.length === 0) {
-          if (!routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), admission)) {
-            if (++policyChanges > 20) throw new Error("Project policy keeps changing; retry once editing is complete");
-            i--; continue;
-          }
-          task = updateTask(ctx, id, t => {
+          if (!gate.matches()) return ADMISSION_RETRY;
+          const wrote = gate.commit(t => {
             t.state = "failed";
             t.result = { status: "failed", executor: null, model: null, files: "", report: admission.decision!.why, backend: "direct" };
             applyRouteDecision(t, admission, null);
             delete t.queue; delete t.runnerPid; delete t.executor; delete t.attemptStartedAt;
           });
-          return task;
+          if (wrote === "stale") return ADMISSION_RETRY;
+          if (wrote === "stopped") return { stopped: true };
+          task = wrote;
+          return { leave: true };
         }
         if (!tried.has(task.requestedExecutor ?? "")) requireProjectExecutor(selection, task.requestedExecutor);
         // A conversation's requested executor is a preference the ranked list still validates and can
@@ -444,7 +453,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           const kept = [];
           for (const candidate of ranking.ranked) {
             if (!toolExcluded.has(candidate.id)) { kept.push(candidate); continue; }
-            const gap = needs.filter(need => !(s.runners[candidate.id]?.tools ?? []).includes(need));
+            const gap = gate.snap.needs.filter(need => !(s.runners[candidate.id]?.tools ?? []).includes(need));
             excluded.push({ id: candidate.id, ...(candidate.account ? { account: candidate.account } : {}), reason: `does not advertise ${gap.join(", ")}` });
           }
           ranking.ranked = kept;
@@ -459,19 +468,19 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         // (another model or account), as on main; plain tasks never retry a tried executor.
         const untried=(runner:string)=>work?dispatchCandidates.some(c=>c.runner===runner&&!triedCandidates.has(c.id)):!tried.has(runner);
         const admitting = routable.filter(untried);
-        if (!routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), admission)) {
-          if (++policyChanges > 20) throw new Error("Project policy keeps changing; retry once editing is complete");
-          i--; continue;
-        }
+        if (!gate.matches()) return ADMISSION_RETRY;
         // The host note is not the requested work. Bind the receipt to the goal the attempt will
-        // see; rewriting it after checkpoint changes the revision and cancels this admission.
+        // see. This write advances the attempt's revision, so the receipt is not cancelled by it.
         if (toolRouteWhy && admitting.length > 0) {
           const why = toolRouteWhy;
-          task = updateTask(ctx, id, t => {
+          const wrote = gate.commit(t => {
             if (t.state !== "queued" && t.state !== "running") return;
             const next = goalForToolDecision(t.brief.goal, { missing: [], why });
             if (t.brief.goal !== next) t.brief = { ...t.brief, goal: next };
           });
+          if (wrote === "stale") return ADMISSION_RETRY;
+          if (wrote === "stopped") return { stopped: true };
+          task = wrote;
         }
         routeAdmission=await authorizeRoute({...ctx,now:Date.now()/1000},id,admitting,{
           strategy:current=>deps.loadStrategy(current),contextFingerprint:()=>JSON.stringify({tried:[...tried],triedCandidates:[...triedCandidates]}),
@@ -488,11 +497,15 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         // A model engine may offer only its next choice. Re-run normal routing
         // with the cumulative runner exclusions before reserving anything.
         // Every repeat removes at least one current candidate; no policy-count cap.
-        if(work&&Object.keys(routeAdmission.excludedBy).length) {i--;continue;}
+        if(work&&Object.keys(routeAdmission.excludedBy).length) return { retryAttempt: true };
         let policyChanged = false, unmanaged = false;
         await withLock(ctx, "slots", () => withLock(ctx, PROJECT_STRATEGIES_LOCK, async () => {
-          if (!routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), admission)) { policyChanged = true; return; }
-          routeAdmission!.revalidate();
+          if (!gate.matches()) { policyChanged = true; return; }
+          try { routeAdmission!.revalidate(); }
+          catch (error) {
+            if (error instanceof CoreError && error.code === "conflict" && !gate.matches()) { policyChanged = true; return; }
+            throw error;
+          }
           requirePolicyIdentity(ctx, repo);
           if (stopped(ctx, id)) return;
           const use = slotUse(listTasksWhere(ctx, { states: SLOT_STATES }).filter(t => t.id !== id),ctx);
@@ -611,27 +624,56 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           }
           if (req && !requested && !requestedUnavailable) requestedUnavailable = excluded.find(e => e.id === req)?.reason ?? "not in the routing list";
           const fallback = req && pick && pick !== req && requestedUnavailable ? { requested: req, reason: requestedUnavailable, executor: pick } : undefined;
-          if (pick) task = updateTask(ctx, id, t => {
-            routeAdmission!.revalidate();
-            t.state = "running"; t.executor = pick; t.attemptStartedAt = now; delete t.queue; delete t.run;
-            if (fallback) t.executorFallback = fallback;
-            applyRouteDecision(t, admission, pick!);
-          });
-          if(pick) routeAdmission!.checkpoint(task);
+          if (pick) {
+            const wrote = gate.commit(t => {
+              routeAdmission!.revalidate();
+              t.state = "running"; t.executor = pick; t.attemptStartedAt = now; delete t.queue; delete t.run;
+              if (fallback) t.executorFallback = fallback;
+              applyRouteDecision(t, admission, pick!);
+            });
+            if (wrote === "stale") { policyChanged = true; return; }
+            if (wrote === "stopped") return;
+            task = wrote;
+            routeAdmission!.checkpoint(task);
+          }
         }));
-        if (unmanaged) { task = readTask(ctx, id)!; i--; continue; }
-        if (policyChanged) {
-          if (++policyChanges > 20) throw new Error("Project policy keeps changing; retry once editing is complete");
-          i--; continue;
+        if (policyChanged) return ADMISSION_RETRY;
+        if (unmanaged) return { retryAttempt: true };
+        const settled = readTask(ctx, id);
+        if (settled?.state === "stopped") return { stopped: true };
+        if (settled?.queue || settled?.state === "failed" || settled?.state === "limit") {
+          task = settled;
+          return { leave: true };
         }
-        if (task.queue || task.state === "failed") return task;
+        return { leave: false };
+          },
+        });
+        if (!outcome.ok) {
+          if (outcome.reason === "stopped") {
+            return finish(ctx, id, { status: "stopped", executor: null, model: null, files: "", report: "stopped before an executor ran", backend: "direct" });
+          }
+          task = updateTask(ctx, id, t => {
+            if (t.state === "stopped" || userStopped(t)) return;
+            if (t.state !== "queued" && t.state !== "running") return;
+            t.state = "queued";
+            t.queue = { reason: "waiting_retry", detail: "Admission inputs kept changing", since: initial.queue?.since ?? Date.now() / 1000, position: 1 };
+            delete t.runnerPid; delete t.executor; delete t.attemptStartedAt; delete t.pendingAttempt;
+          });
+          return task;
+        }
+        directEpoch = outcome.epoch;
+        if (outcome.value.retryAttempt) { i--; continue; }
+        if (outcome.value.leave) return readTask(ctx, id)!;
       }
       if (!pick) {
-        if (basis && !routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), basis)) {
-          if (++policyChanges > 20) throw new Error("Project policy keeps changing; retry once editing is complete");
+        if (!admissionLive()) {
+          if (++policyChanges > 20) throw new CoreError("conflict", "Executor policy keeps changing; retry once editing is complete");
           i--; continue;
         }
-        if (basis?.decision) task = updateTask(ctx, id, t => { applyRouteDecision(t, basis!, null); });
+        if (basis?.decision) task = updateTask(ctx, id, t => {
+          if (t.state === "stopped" || userStopped(t)) return;
+          applyRouteDecision(t, basis!, null);
+        });
         break;
       }
       if (!resuming) {
@@ -767,7 +809,9 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
       const usageAtStart = resuming ? task.pendingAttempt?.usageAtStart : usage(startStatus);
       if (resuming) routing = task.pendingAttempt?.routing;
       // Synchronous body: withLock then releases before yielding (session-create is also taken by withLockSync).
+      let admissionMoved = false;
       task = await withLock(ctx,'session-create',()=>{
+       if (!resuming && !admissionLive()) { admissionMoved = true; return readTask(ctx, id)!; }
        requireAgentWorkspaceBackend(ctx,id,attemptedBackend,!!resolveRunner(s,pick!)?.host);
        return updateTask(ctx, id, t => {
         if(!resuming) routeAdmission!.revalidate();
@@ -775,6 +819,10 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         t.executor = pick; t.backend = attemptedBackend; t.attemptStartedAt = resuming ? t.attemptStartedAt ?? resuming.startedAt : Date.now() / 1000;
        });
       },{staleMs:600000});
+      if (admissionMoved) {
+        if (++policyChanges > 20) throw new CoreError("conflict", "Executor policy keeps changing; retry once editing is complete");
+        i--; continue;
+      }
       if(!resuming) routeAdmission!.checkpoint(task);
       const before = resuming ? null : await repoFingerprint(ctx, task.brief.repo);
       if (!resuming) {
@@ -785,6 +833,12 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           i--; continue;
         }
         const prepared = await prepareLaunch(launchCtx, currentStrategy, pick, deps.computeStatus, startStatus);
+        // A strategy, tool, allowlist or brief edit during this status read retries
+        // admission. Revalidate would otherwise abort the step on the discarded receipt.
+        if (!admissionLive()) {
+          if (++policyChanges > 20) throw new CoreError("conflict", "Executor policy keeps changing; retry once editing is complete");
+          i--; continue;
+        }
         const refreshedById = Object.fromEntries(prepared.status.providers.map(p => [p.id, p]));
         const refreshedRanking = task.kind === "orchestrate" ? rankTurnPlanner(pick, currentStrategy, refreshedById) : rankExecutors(kind, currentStrategy, refreshedById, selection && {executors: selection.executors, order: "configured"},
           {includePlanner: !!work?.options.allowDelegation || task.interactionMode === "conversation", targetTier: fallbackTier(task.difficulty, (currentStrategy.dispatch ?? dispatchConfigSchema.parse({})).tierTargets)});
@@ -804,6 +858,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         }
         const refreshedDispatch=work?await resolveTaskDispatch(launchCtx,task,currentStrategy,prepared.status,triedCandidates,new Set([...policyExcluded.keys(), ...toolExcluded])):undefined;
         const valid = await withLock(ctx, "slots", () => withLock(ctx, PROJECT_STRATEGIES_LOCK, async () => {
+          if (!admissionLive()) return false;
           routeAdmission!.revalidate();
           if (policySnapshot && projectRevision(readProjectStrategies(ctx), policySnapshot.repoKey) !== policySnapshot.rev) return false;
           const latest = deps.loadStrategy(ctx);
@@ -826,7 +881,12 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         routing = { ...routing!, eligibility: prepared.decision,
           ...(prepared.decision.state === "uncertain" ? { fallback: "uncertain" as const } : {}),
           why: toolRouteWhy ? `${toolRouteWhy}; ${refreshedWhy}` : refreshedWhy };
+        if (!admissionLive()) {
+          if (++policyChanges > 20) throw new CoreError("conflict", "Executor policy keeps changing; retry once editing is complete");
+          i--; continue;
+        }
         task = await withLock(ctx, "slots", () => withLock(ctx, PROJECT_STRATEGIES_LOCK, async () => {
+          if (!admissionLive()) throw new CoreError("conflict", "Executor policy keeps changing; retry once editing is complete");
           routeAdmission!.revalidate();
           if(policySnapshot && projectRevision(readProjectStrategies(ctx),policySnapshot.repoKey)!==policySnapshot.rev)
             throw new CoreError("conflict","Project policy changed before route commit");
