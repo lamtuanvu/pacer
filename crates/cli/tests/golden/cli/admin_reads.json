@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "host-usage",
+      "argv": [
+        "host",
+        "bogus"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer host list|check|setup|clean [alias] [--repo <path>] [--json]\n"
+      }
+    },
+    {
+      "name": "executor-models-usage",
+      "argv": [
+        "executor",
+        "models"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: usage: pacer executor models <id> [--default <m>] [--allow <m>:<tier>] [--remove <m>]\n"
+      }
+    },
+    {
+      "name": "executor-set-bad-enabled",
+      "argv": [
+        "executor",
+        "set",
+        "codex",
+        "--enabled",
+        "maybe"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: --enabled must be true or false\n"
+      }
+    }
+  ]
+}

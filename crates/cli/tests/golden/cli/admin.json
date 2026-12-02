@@ -1,0 +1,160 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "install-executor",
+      "argv": [
+        "install",
+        "claude-code"
+      ],
+      "env": {
+        "PACER_ROLE": "executor"
+      },
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: PACER_ROLE=executor: installing or uninstalling planner integrations rewrites real agent folders; run this outside a delegated task.\n"
+      }
+    },
+    {
+      "name": "install-unknown",
+      "argv": [
+        "install",
+        "nope"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: unknown planner nope; choose claude-code, codex, cursor, opencode\n"
+      }
+    },
+    {
+      "name": "install-both-mcp",
+      "argv": [
+        "install",
+        "claude-code",
+        "--mcp",
+        "--no-mcp"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer install <planner> [--mcp|--no-mcp]\n"
+      }
+    },
+    {
+      "name": "uninstall-unknown",
+      "argv": [
+        "uninstall",
+        "nope"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: unknown planner nope; choose claude-code, codex, cursor, opencode\n"
+      }
+    },
+    {
+      "name": "integrations-usage",
+      "argv": [
+        "integrations",
+        "run"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer integrations refresh [--json]\n"
+      }
+    },
+    {
+      "name": "init-unknown",
+      "argv": [
+        "init",
+        "bogus"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer init [--planner <id>] [--yes] [--service] [--agents a,b] [--no-dashboard] [--json]\n"
+      }
+    },
+    {
+      "name": "orca-usage",
+      "argv": [
+        "orca",
+        "run"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer orca status [--json]\n"
+      }
+    },
+    {
+      "name": "bench-unknown-flag",
+      "argv": [
+        "bench",
+        "--bogus"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: unknown flag: --bogus\n"
+      }
+    },
+    {
+      "name": "identity-arg",
+      "argv": [
+        "--pacer-identity",
+        "x"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer --pacer-identity\n"
+      }
+    },
+    {
+      "name": "native-transport-arg",
+      "argv": [
+        "--pacer-native-transport-test",
+        "x"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "Native transport smoke accepts no arguments\n"
+      }
+    }
+  ]
+}
