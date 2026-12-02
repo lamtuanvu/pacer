@@ -1,5 +1,6 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
+import { act } from "preact/test-utils";
 import { initialState, reduceStore } from "../../app/src/data/store";
 import { TaskContext } from "../../app/src/screens/task-shared";
 import { TerminalScreen } from "../../app/src/screens/terminal/Terminal";
@@ -26,7 +27,10 @@ const api = {
 
 function App() {
   const [, setRevision] = useState(0);
-  const apply = (next: any) => { state = next; setRevision(revision => revision + 1); };
+  const apply = (next: any) => act(() => {
+    state = next;
+    setRevision(revision => revision + 1);
+  });
   (window as any).terminalEmit = (type: string) => apply(reduceStore(state, {
     type: "event",
     event: type === "terminal"
