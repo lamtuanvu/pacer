@@ -35,6 +35,7 @@ import { pluginRegistry } from "../plugins";
 import { issueConfiguredHostReadFrom } from "../plugins/host-read-from-issuer";
 import { issueConfiguredHostAttemptPreflight } from "../plugins/host-attempt-preflight-issuer";
 import { headlessTurnPath, launchFor, launchModeFor, providerEnv, taskLaunchChoice, resumeHeadlessFor, resumeLaunchFor, type LaunchModeChoice } from "./launch";
+import { planOrchestratorLaunch } from "./orchestrator-launch";
 import { claimTurnMessages, renderReplayThread, renderTurnPrompt } from "../messaging/turns";
 import { liveTick } from "../messaging/live";
 import { heldOpenForHuman } from "../messaging/participants";
@@ -621,9 +622,11 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
     if (turn) prompt = renderTurnPrompt(ctx, task, turn.messages, { live: interactive });
     const instructions = interactive && !conversation ? `\n\nInteractive pacer session: completion requires running pacer report --task ${task.id} --outcome done --summary "<result>" (or --outcome failed). Run pacer report with the launch environment unchanged; do not override PACER_HOME or HOME for it. Before asking the user, run pacer report --status needs-input --summary "<question>"; when resuming use --status running. Do not infer completion from the terminal. PACER_RUN_DIR identifies this attempt. You may write a longer Markdown result to $PACER_TRANSCRIPT_REPORT.\n` : "";
     // The session captured when the turn started; the runner has already cleared task.run.
-    const priorSession = turn && !pendingTurn?.replay
+    const orchSession = !conversation && task.kind === "orchestrate" ? task.orchestratorSession : undefined;
+    const priorSession = !orchSession && turn && !pendingTurn?.replay
       ? (pendingTurn?.executor === cfg.id ? pendingTurn.session : undefined) ?? (task.run?.executor === cfg.id ? task.run.agentSession : undefined) : undefined;
-    if (!interactive && cfg.via !== "opencode") {
+    if (orchSession) agentSession = { id: orchSession.id, source: "assigned" };
+    else if (!interactive && cfg.via !== "opencode") {
       if (priorSession) agentSession = priorSession;
       else if (agent === "claude-code") agentSession = {id:crypto.randomUUID(),source:"assigned"};
       else if (agent === "cursor") {
@@ -634,7 +637,7 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
         } catch { /* best effort: launch unchanged */ }
       }
     }
-    if (turn && !pendingTurn?.replay && !agentSession && cfg.via === "opencode") {
+    if (!agentSession && cfg.via === "opencode" && !pendingTurn?.replay && (turn || task.kind === "orchestrate")) {
       if (priorSession) agentSession = priorSession;
       else {
         const list = await execProcess({argv:["opencode","session","list","--standalone","--format","json","-n","20"], cwd:workdir, env, timeoutMs:5000});
@@ -643,7 +646,11 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       }
     }
     // Only a stored or discovered session resumes; a freshly assigned one replays the brief.
-    resumeSession = turn && !interactive ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
+    // An orchestrator turn resumes its stored planner session on the same path.
+    resumeSession = orchSession
+      ? (orchSession.resume && !interactive ? agentSession : undefined)
+      : !interactive && (turn || task.kind === "orchestrate")
+        ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
     if (conversation) {
       const sessionAgent = cfg.via === "opencode" ? "opencode" : agent;
       const probe = await probeAgentSession(ctx, sessionAgent, env);
@@ -665,13 +672,18 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       materializeAgentReporting(rdir, launch, env);
     } else {
       let resumed: ReturnType<typeof resumeHeadlessFor> | undefined;
-      if (resumeSession && !interactive) {
-        // No headless resume for this agent: replay the thread in a fresh session instead.
-        try { resumed = resumeHeadlessFor(cfg, resumeSession.id, prompt, workdir, rdir, task.id); }
-        catch { if (agentSession === resumeSession) agentSession = undefined; resumeSession = undefined; }
+      if (orchSession) {
+        launch = planOrchestratorLaunch(cfg, { id: orchSession.id, resume: !!resumeSession }, prompt + (interactive ? instructions : ""),
+          workdir, rdir, task.id);
+      } else {
+        if (resumeSession && !interactive) {
+          // No headless resume for this agent: replay the thread in a fresh session instead.
+          try { resumed = resumeHeadlessFor(cfg, resumeSession.id, prompt, workdir, rdir, task.id); }
+          catch { if (agentSession === resumeSession) agentSession = undefined; resumeSession = undefined; }
+        }
+        launch = resumed ?? launchFor(cfg, turn ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n") : prompt + instructions,
+          workdir, rdir, task.id, agentSession?.id, "error" in git ? task.brief.repo : git.main);
       }
-      launch = resumed ?? launchFor(cfg, turn ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n") : prompt + instructions,
-        workdir, rdir, task.id, agentSession?.id, "error" in git ? task.brief.repo : git.main);
     }
     if(env.PACER_ENFORCEMENT_MODE==="strict"&&agent==="claude-code")launch={...launch,argv:strictClaudeLaunch(ctx,launch.argv,rdir)};
     if (interactive) {

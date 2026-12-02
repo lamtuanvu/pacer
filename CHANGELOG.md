@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- An orchestrator turn resumes the run's stored planner session through the runner's existing resume launch. The first turn starts a new session. Claude Code is given that id on the fresh launch; other planners keep the id their existing launch creates. When the runner cannot resume, or the session is gone, the turn starts a fresh session with the handover prompt and `pacer run show` records why. `run.set_planner` still starts a new session. A failed resume does not drop the wake-up, and the turn is still counted once.
+
 ## [0.20.2] - 2026-12-01
 
 ### Changed
