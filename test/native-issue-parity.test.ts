@@ -145,12 +145,36 @@ test("native issue.search matches TypeScript filtering, validation and caching",
   await compare([search({query: "delegate"})], home => join(home, "no-bin"));
 }, 600_000);
 
-test("registries that only TypeScript reads keep issue ops forwarded", () => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "native-issue-")));
-  mkdirSync(join(home, "state"));
-  writeFileSync(join(home, "state/repos.json"), JSON.stringify({"relative/path": {key: "github.com/a/b", path: "relative/path", lastUsed: 1}}));
-  const input = ["issue.import", "issue.search"].map(op => JSON.stringify({op, params: {repo: "github.com/a/b", issue: "1", query: "q"}, home})).join("\n") + "\n";
-  const lines = execFileSync(driver(), [], {input}).toString().trim().split("\n");
-  expect(lines).toEqual(['{"forwarded":true}', '{"forwarded":true}']);
-  rmSync(home, {recursive: true, force: true});
+/** Native-only golden cases: registries that used to forward are read by Rust (B8-4). */
+test("registries that only TypeScript read are now answered natively", () => {
+  const run = (home: string, op: string, params: unknown) =>
+    JSON.parse(execFileSync(driver(), [], {
+      input: JSON.stringify({op, params, home, now: NOW}) + "\n",
+    }).toString());
+  const seed = (repos?: string, aliases?: string) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "native-issue-")));
+    mkdirSync(join(home, "state"), {recursive: true});
+    if (repos !== undefined) writeFileSync(join(home, "state/repos.json"), repos);
+    if (aliases !== undefined) writeFileSync(join(home, "state/repo-paths.json"), aliases);
+    return home;
+  };
+  const unknown = (home: string) => {
+    expect(run(home, "issue.import", {repo: "github.com/a/b", issue: "1"}).error.data.reason).toBe("unknown_repo");
+    expect(run(home, "issue.search", {repo: "github.com/a/b", query: "q"}).error.data.reason).toBe("unknown_repo");
+  };
+  // A relative entry path (Q4) and a null entry are skipped by the native reader.
+  unknown(seed(JSON.stringify({"relative/path": {key: "github.com/a/b", path: "relative/path", lastUsed: 1}})));
+  unknown(seed(JSON.stringify({"/a": {key: "github.com/acme/other", path: "/a", lastUsed: 1}, "/b": null})));
+  // Lone surrogates are read with the quoted parser; the key is compared lossily.
+  unknown(seed('{"/a\\ud800":{"key":"github.com/acme/other","path":"/a","lastUsed":1}}'));
+  // Nesting past 128, a directory and a FIFO all read as an empty registry without blocking.
+  unknown(seed(`{"/a":{"key":"github.com/a/b","path":"/a","lastUsed":1,"d":${"[".repeat(129)}${"]".repeat(129)}}}`));
+  const dir = seed();
+  rmSync(join(dir, "state/repos.json"), {force: true});
+  mkdirSync(join(dir, "state/repos.json"));
+  unknown(dir);
+  const fifo = seed();
+  rmSync(join(fifo, "state/repos.json"), {force: true});
+  execFileSync("mkfifo", [join(fifo, "state/repos.json")]);
+  unknown(fifo);
 }, 600_000);

@@ -74,7 +74,13 @@ const running = (executor: string, n: number) => (ctx: Ctx) => {
   for (let i = 0; i < n; i++) task(ctx, null, row => { row.state = "running"; row.executor = executor; });
 };
 
-type Parts = { accounts: any[]; providers: ProviderStatus[] };
+type Parts = {
+  accounts: any[]; providers: ProviderStatus[];
+  /** Effects a native door receives through the broker: classifier answer and exclusions. */
+  classifierKind?: string; excluded?: Record<string, string>;
+  /** Strategy snapshot a bridge carries so Rust reads the same strategy TypeScript loaded. */
+  strategy?: { path: string; name: string; text: string };
+};
 async function parts(ctx: Ctx, mutate: (p: Parts) => void = () => {}): Promise<Parts> {
   const status = await computeStatus(ctx, loadStrategy(ctx));
   const out = structuredClone({ accounts: status.accounts, providers: status.providers }) as Parts;
@@ -89,13 +95,13 @@ const eligibleCodex = (p: Parts) => {
   } });
 };
 
-type Case = { name: string; op: string; params: unknown; ctx: Ctx; parts: Parts; forwarded?: boolean };
+type Case = { name: string; op: string; params: unknown; ctx: Ctx; parts: Parts; forwarded?: boolean; golden?: string };
 const FILES = ["state/mode-hold.json", "state/repos.json"];
 
 async function scenarios(): Promise<Case[]> {
   const cases: Case[] = [];
-  const add = async (name: string, ctx: Ctx, op: string, params: unknown, p?: Parts, forwarded = false) =>
-    cases.push({ name, op, params, ctx, parts: p ?? await parts(ctx), forwarded });
+  const add = async (name: string, ctx: Ctx, op: string, params: unknown, p?: Parts, forwarded = false, golden?: string) =>
+    cases.push({ name, op, params, ctx, parts: p ?? await parts(ctx), forwarded, golden });
 
   const local = seed({ strategy: LOCAL });
   await add("hold until the planner account resets", local, "mode.hold", { mode: "strict" }, await parts(local, p => {
@@ -114,14 +120,31 @@ async function scenarios(): Promise<Case[]> {
   for (const params of [{ mode: "strict", until: NOW + 30 }, { mode: "normal", until: 1_700_000_100 }, { mode: "relaxed", until: 1e16 }, { mode: "relaxed", until: 2 ** 53 + 2 }, { mode: "relaxed", until: 18446744073709549568 }, { mode: "x", until: "y" }, { mode: "normal", until: null }, [], null]) {
     await add(`hold params ${JSON.stringify(params)}`, local, "mode.hold", params);
   }
-  for (const until of [2 ** 64, 1e20, 1e21]) await add(`hold until ${until} forwards`, local, "mode.hold", { mode: "relaxed", until }, undefined, true);
+  // Values JS spells in full or as `1e+21` are native now: the file keeps JSON.stringify's bytes.
+  for (const until of [2 ** 64, 1e20, 1e21]) await add(`hold until ${until} stays native`, local, "mode.hold", { mode: "relaxed", until });
+
+  // Every former forward class is answered natively. TS-identical classes compare with TS;
+  // runtime-text classes (S0/Q1) compare code/hint and Rust's frozen golden message.
+  for (const [name, text, golden] of [
+    ["YAML syntax error", "planner: [\n", "YAML syntax error:"],
+    ["empty document", "", "empty strategy document"],
+    ["tabs", "\tplanner: claude-code\n", "accounts must be a non-empty mapping"],
+    ["merge key", "<<: {a: 1}\n", "accounts must be a non-empty mapping"],
+    ["anchor", "a: &k {b: 1}\nc: *k\n", "accounts must be a non-empty mapping"],
+    ["__proto__", "a:\n  __proto__: {}\n", "accounts must be a non-empty mapping"],
+  ] as const) await add(`hold with ${name}`, seed({ strategy: text }), "mode.hold", { mode: "normal" }, { accounts: [], providers: [] }, false, golden);
+  const dirHome = seed({ strategy: LOCAL });
+  rmSync(join(dirHome.pacerHome, "strategy.yaml"));
+  mkdirSync(join(dirHome.pacerHome, "strategy.yaml"));
+  await add("hold with a directory at the strategy path", dirHome, "mode.hold", { mode: "normal" }, { accounts: [], providers: [] }, false, "Is a directory");
+  await add("hold with active ..", seed({ strategy: LOCAL, setup: ctx => writeFileSync(join(ctx.pacerHome, "active"), "..\n") }), "mode.hold", { mode: "normal" }, { accounts: [], providers: [] }, false, "no strategy found at");
 
   const strict = seed({ strategy: LOCAL, policy: STRICT, registered: true });
   await add("route by repository alias", strict, "routing.route", { repo: KEY, kind: "tests" });
   await add("route by absolute checkout", strict, "routing.route", { repo: APP });
   await add("unregistered path without identity under a strict policy", strict, "routing.route", { repo: PLAIN });
-  await add("unknown repository key", strict, "routing.route", { repo: "github.com/acme/none/x" }, undefined, true);
-  await add("relative path forwards", strict, "routing.route", { repo: "app" }, undefined, true);
+  await add("unknown repository key", strict, "routing.route", { repo: "github.com/acme/none/x" });
+  await add("relative repo is refused like TypeScript", strict, "routing.route", { repo: "app" });
   await add("route params", strict, "routing.route", { kind: "nope", goal: 1, repo: "" });
   await add("null kind", strict, "routing.route", { kind: null, other: true });
   await add("excluded policy executor", strict, "routing.route", { repo: KEY }, await parts(strict, p => {
@@ -139,11 +162,39 @@ async function scenarios(): Promise<Case[]> {
   await add("least-loaded leaves uncertain fallbacks apart", least, "routing.route", {});
   const leastPolicy = seed({ strategy: LEAST, policy: STRICT, registered: true, setup: running("codex", 1) });
   await add("least-loaded within a project policy", leastPolicy, "routing.route", { repo: KEY }, await parts(leastPolicy, eligibleCodex));
-  await add("host runner forwards (F1)", seed({ strategy: REMOTE }), "routing.route", {}, undefined, true);
+  // B8-7: a host runner is excluded natively with TypeScript's reason.
+  const remote = seed({ strategy: REMOTE });
+  await add("host runner excluded natively (F1)", remote, "routing.route", {}, await parts(remote, p => {
+    p.excluded = { "codex@devbox": "devbox paused" };
+  }));
+
+  // B8-7: `goal` classifies only when `kind` is null, with the classifier's answer injected.
+  const goal = seed({ strategy: LOCAL });
+  await add("goal classifies when kind is null", goal, "routing.route", { goal: "write tests" }, await parts(goal, p => {
+    p.classifierKind = "tests";
+  }));
+  await add("goal does not override an explicit kind", goal, "routing.route", { kind: "docs", goal: "x" }, await parts(goal, p => {
+    p.classifierKind = "docs";
+  }));
+
+  // B8-7: a runner on a fake host is excluded with TypeScript's reachability reason.
+  const HOST_LOCAL = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex@fakehost: {}\nhosts:\n  fakehost: {ssh: fakehost, repos: {}}\n";
+  const fakeHost = seed({ strategy: HOST_LOCAL });
+  await add("fake host reachable", fakeHost, "routing.route", {}, await parts(fakeHost, p => { p.excluded = {}; }));
+  await add("fake host unreachable", fakeHost, "routing.route", {}, await parts(fakeHost, p => {
+    p.excluded = { "codex@fakehost": "host fakehost unreachable" };
+  }));
+
   for (const [label, name] of [["absolute active name", ABSOLUTE], ["active name only Node opens", DOTTED]] as const) {
     const ctx = seed({ strategy: LOCAL, setup: activeName(name) });
-    await add(`${label}: route forwards`, ctx, "routing.route", {}, undefined, true);
-    await add(`${label}: kind route forwards`, ctx, "routing.route", { kind: "tests" }, undefined, true);
+    // A bridge snapshot carries the strategy text the active name resolves to, so Rust and
+    // TypeScript rank the same strategy while `task.retry_options` still forwards.
+    const p = await parts(ctx, parts => {
+      parts.excluded = { "codex@devbox": "devbox paused" };
+      parts.strategy = { path: join(ctx.pacerHome, "strategies", `${name}.yaml`), name: "default", text: REMOTE };
+    });
+    await add(`${label}: route`, ctx, "routing.route", {}, p);
+    await add(`${label}: kind route`, ctx, "routing.route", { kind: "tests" }, p);
     await add(`${label}: retry options forward`, ctx, "task.retry_options", { id: task(ctx, "tests") }, undefined, true);
   }
 
@@ -175,6 +226,16 @@ const statusPath = ${JSON.stringify(join(root, "src/engine/status.ts"))};
 const actual = {...await import(statusPath)};
 let injected;
 mock.module(statusPath, () => ({...actual, computeStatus: async (...args) => ({...await actual.computeStatus(...args), ...injected})}));
+// The classifier adapter and host probe are plugin effects. The parity driver injects their
+// answers so both runtimes make the same routing decision from the same readings.
+const decidePath = ${JSON.stringify(join(root, "src/classify/decide.ts"))};
+const actualDecide = {...await import(decidePath)};
+mock.module(decidePath, () => ({...actualDecide, decide: async () => ({
+  answer: {value: injected.classifierKind ?? "default", confidence: 0.7, latencyMs: 0, costUsd: 0}, adapter: "rules", fallback: false,
+})}));
+const eligibilityPath = ${JSON.stringify(join(root, "src/remote/eligibility.ts"))};
+const actualEligibility = {...await import(eligibilityPath)};
+mock.module(eligibilityPath, () => ({...actualEligibility, remoteExclusion: async (_ctx, _s, id) => injected.excluded?.[id] ?? null}));
 const {callOp} = await import(${JSON.stringify(join(root, "src/api/ops.ts"))});
 const {toApiError} = await import(${JSON.stringify(join(root, "src/api/errors.ts"))});
 const {defaultRun} = await import(${JSON.stringify(join(root, "src/ctx.ts"))});
@@ -227,13 +288,20 @@ test("Rust answers held modes, repository and least-loaded routes and policy ret
       if (c.op === "routing.route" && c.name.includes("active name")) expect(`${c.name}: ${JSON.stringify(expected[i])}`).toContain("devbox paused");
       return;
     }
+    if (c.golden) {
+      const got = actual[i]!.error, want = expected[i]!.error;
+      expect(`${c.name}: code ${got?.code}`).toBe(`${c.name}: code ${want?.code}`);
+      expect(`${c.name}: hint ${JSON.stringify(got?.hint)}`).toBe(`${c.name}: hint ${JSON.stringify(want?.hint)}`);
+      expect(`${c.name}: message ${got?.message}`).toContain(c.golden);
+      return;
+    }
     expect(`${c.name}: ${JSON.stringify(actual[i])}`).toBe(`${c.name}: ${JSON.stringify(expected[i])}`);
     for (const file of FILES) expect(`${c.name}: ${file} ${read(join(rs, file))}`).toBe(`${c.name}: ${file} ${read(join(ts, file))}`);
   });
   // The matrix must reach every behavior it claims to.
   const text = JSON.stringify(expected);
   for (const fragment of [
-    `"until":${NOW + 7200}`, `"until":${NOW + 7 * 86400}`, '"until":1700007200}', '"until":1700000100}', '"until":10000000000000000}', '"until":18446744073709550000}', "mode hold until must be a future unix timestamp",
+    `"until":${NOW + 7200}`, `"until":${NOW + 7 * 86400}`, '"until":1700007200}', '"until":1700000100}', '"until":10000000000000000}', '"until":18446744073709550000}', '"until":18446744073709552000}', '"until":100000000000000000000}', '"until":1e+21}', "mode hold until must be a future unix timestamp",
     `"policy":{"source":"project","repoKey":"${KEY}","rev":3`, "Cannot establish repository identity for project routing",
     " · load 3/4", " · load 0/2", " · load 1/2", '"state":"down"', "Host offline", "Invalid option: expected one of",
   ]) expect(text).toContain(fragment);
@@ -245,9 +313,16 @@ const OPS = "mode.hold,routing.route,task.retry_options";
 type Step = { op: string; params: unknown; native: boolean };
 
 /** Twin homes differ in their paths and in the moment each one reads its status. */
+// Q3(a): replies spell numbers as serde_json does while stored files keep JSON.stringify's
+// spelling, so normalise `until` through a JS number on both sides before comparing bytes.
 const normalize = (text: string, dir: string) => text.replaceAll(dir, "<home>")
   .replace(/"(evaluatedAt|validUntil|checkedAt|at|updatedAt|fetchedAt)":[\d.e+-]+/g, '"$1":<t>')
-  .replace(/"until":\s*(\d+(\.\d+)?)/g, (_, n) => `"until":${Math.abs(Number(n) - (Date.now() / 1000 + 7 * 86400)) < 600 ? "<week>" : n}`);
+  .replace(/"until":\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g, (_, n) => {
+    const value = Number(n);
+    return Math.abs(value - (Date.now() / 1000 + 7 * 86400)) < 600
+      ? '"until":<week>'
+      : `"until":${JSON.stringify(value)}`;
+  });
 
 async function stdio(dir: string, steps: Step[], forward: boolean) {
   const child = Bun.spawn([front!, "api", "--stdio"], {
@@ -295,25 +370,22 @@ async function compare(transport: "stdio" | "http", s: Seed, steps: (ctx: Ctx) =
 }
 
 for (const transport of ["stdio", "http"] as const) {
-  test.skipIf(!front)(`${transport}: a host runner keeps routing.route forwarded (F1)`, async () => {
+  test.skipIf(!front)(`${transport}: a paused host runner excludes its route natively (F1)`, async () => {
     const replies = await compare(transport, { strategy: REMOTE }, () => [
-      { op: "routing.route", params: {}, native: false },
-      { op: "routing.route", params: { kind: "tests" }, native: false },
+      { op: "routing.route", params: {}, native: true },
+      { op: "routing.route", params: { kind: "tests" }, native: true },
     ]);
     expect(replies[0]).toContain("devbox paused");
   }, 180_000);
 
-  test.skipIf(!front)(`${transport}: an active strategy Rust resolves elsewhere keeps routes and retry options forwarded`, async () => {
+  test.skipIf(!front)(`${transport}: an active strategy Rust resolves elsewhere keeps retry options forwarded`, async () => {
     for (const name of [ABSOLUTE, DOTTED]) {
       const replies = await compare(transport, { strategy: LOCAL, setup: activeName(name) }, ctx => [
         { op: "strategy.use", params: { name }, native: false },
-        { op: "routing.route", params: {}, native: false },
-        { op: "routing.route", params: { kind: "tests" }, native: false },
         { op: "task.retry_options", params: { id: task(ctx, "tests") }, native: false },
       ]);
       expect(replies[0]).toContain(`unknown strategy \\"${name}\\"`);
       expect(replies[1]).toContain("devbox paused");
-      expect(replies[2]).toContain("devbox paused");
     }
   }, 180_000);
 
@@ -347,14 +419,18 @@ for (const transport of ["stdio", "http"] as const) {
     expect(replies[4]).toContain('"until":<week>');
   }, 180_000);
 
-  test.skipIf(!front)(`${transport}: integral holds are written as JSON.stringify writes them`, async () => {
+  // Q3(a): replies keep serde's number spelling (normalised above); the state file keeps
+  // JSON.stringify's spelling and is compared byte-for-byte by `compare`.
+  test.skipIf(!front)(`${transport}: integral holds keep JS spelling on disk`, async () => {
     const replies = await compare(transport, { strategy: LOCAL }, () => [
       { op: "mode.hold", params: { mode: "relaxed", until: 1e16 }, native: true },
       { op: "mode.hold", params: { mode: "relaxed", until: 18446744073709549568 }, native: true },
-      { op: "mode.hold", params: { mode: "relaxed", until: 1e20 }, native: false },
+      { op: "mode.hold", params: { mode: "relaxed", until: 1e20 }, native: true },
+      { op: "mode.hold", params: { mode: "relaxed", until: 1e21 }, native: true },
     ]);
     expect(replies[0]).toContain('"until":10000000000000000}');
     expect(replies[1]).toContain('"until":18446744073709550000}');
     expect(replies[2]).toContain('"until":100000000000000000000}');
+    expect(replies[3]).toContain('"until":1e+21}');
   }, 180_000);
 }

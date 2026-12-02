@@ -145,7 +145,8 @@ async fn authenticated_listener_dispatch_and_fallback() {
         (
             format!("/v3/tasks/{ID}/log"),
             Method::GET,
-            StatusCode::BAD_GATEWAY,
+            // B9-5: without follow=1 this is TS's unknown_op 404, not a forward.
+            StatusCode::NOT_FOUND,
         ),
         ("/v3/events?since=0".into(), Method::GET, StatusCode::OK),
         (path.clone(), Method::POST, StatusCode::METHOD_NOT_ALLOWED),

@@ -10,6 +10,9 @@ mod events_sse;
 #[cfg(test)]
 #[path = "tests/events_sse.rs"]
 mod events_sse_tests;
+#[cfg(test)]
+#[path = "tests/fallthrough.rs"]
+mod fallthrough_tests;
 pub mod heartbeat;
 mod js_trim;
 #[cfg(test)]
@@ -186,8 +189,6 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         // Changed-planner installs and Orca backend readiness remain on the TypeScript path.
         if (op.name == "config.set" && crate::native::config_set_stays_forwarded(&ctx, &params))
             || crate::native::status_residue_stays_forwarded(&ctx, op.name, &params)
-            || (op.name == "repo.remove"
-                && crate::native::repo_remove_stays_forwarded(&ctx, &params))
             || crate::native::project_messaging_stays_forwarded(&ctx, op.name, &params)
             || crate::native::msg_stays_forwarded(op.name, &ctx)
             || crate::native::workflow_hold_stays_forwarded(&ctx, op.name, &params)
@@ -204,7 +205,6 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             || crate::native::runner_attention_stays_forwarded(&ctx, op.name, &params)
             || crate::native::service_agent_stays_forwarded(&ctx, op.name, &params)
             || crate::native::account_stays_forwarded(&ctx, op.name, &params)
-            || crate::native::host_stays_forwarded(&ctx, op.name, &params)
             || crate::native::strategy_settings_stays_forwarded(&ctx, op.name, &params)
             || crate::native::dispatch_preview_stays_forwarded(&ctx, op.name, &params)
             || crate::native::dispatch_enforcement_stays_forwarded(&ctx, op.name, &params)
@@ -669,8 +669,31 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
                         as pacer_foundation::api::OpFuture<'_>
                 })
             } else if crate::native::needs_host_effects(op.name) {
-                let request =
-                    serde_json::json!({"request": {"kind": op.name, "params": params.clone()}});
+                // `host.check` and `host.repo.setup` still run the whole operation in Core.
+                // For `host.clean` and `host.terminal` Rust composes the reply and Core runs only
+                // the cleanup / opener effect, so the bridge carries a narrow effect request.
+                let inner = match op.name {
+                    "host.clean"
+                        if params.get("dry_run") != Some(&serde_json::Value::Bool(true)) =>
+                    {
+                        serde_json::json!({"kind": "host.clean.effect", "params": {"alias": params.get("alias").cloned().unwrap_or_default()}})
+                    }
+                    "host.terminal" => {
+                        // A refusal is produced by `admit` in `call()`, so an unbuildable
+                        // effect request falls back to the whole-op body and never changes
+                        // the published refusal text.
+                        pacer_config_ops::host_terminal::effect_request(
+                            &ctx,
+                            &params,
+                            auth == auth::AuthKind::Cookie,
+                        )
+                        .unwrap_or_else(|_| {
+                            serde_json::json!({"kind": "host.terminal", "params": params.clone()})
+                        })
+                    }
+                    _ => serde_json::json!({"kind": op.name, "params": params.clone()}),
+                };
+                let request = serde_json::json!({"request": inner});
                 Some(Box::pin(crate::native::core_bridge_sync::http(
                     state.core.target().await,
                     "host.effects",
@@ -854,17 +877,85 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
     if let Some(response) = app_assets::route(&req) {
         return response;
     }
-    let Some(target) = state.core.target().await else {
-        return proxy::unavailable(path.starts_with("/app/"));
-    };
+    // The front door answers every remaining path natively. Only the /v2
+    // compatibility family, Core-owned task/scoped grants, the documented
+    // PACER_FORWARD_OPS escape hatches, the assistant stream until B4 and
+    // session WebSockets until B5 still reach Core. The escape-hatch decisions
+    // stay with the native handlers above; this is only their final hop.
+    if path.starts_with("/v2/")
+        || is_assistant_stream(path)
+        || auth == auth::AuthKind::Task
+        || state.scoped_work
+        || forward_escape(&state, &req, path)
+    {
+        let Some(target) = state.core.target().await else {
+            return proxy::unavailable(path.starts_with("/app/"));
+        };
+        return proxy::forward(req, target, auth).await;
+    }
     if (path.starts_with("/v2/tasks/") || path.starts_with("/v3/tasks/"))
         && path.ends_with("/session")
         && header_value(req.headers(), "upgrade")
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
     {
+        let Some(target) = state.core.target().await else {
+            return proxy::unavailable(false);
+        };
         return ws::bridge(req, target, auth).await;
     }
-    proxy::forward(req, target, auth).await
+    if path.starts_with("/v3/") {
+        // src/api/http.ts final branch: errorResponse({ code: "unknown_op",
+        // message: "not found" }); src/serve/http.ts sets X-Pacer on every
+        // versioned reply, including its errors.
+        let mut response = native_json(
+            StatusCode::NOT_FOUND,
+            serde_json::json!({"error":{"code":"unknown_op","message":"not found"}}),
+        );
+        response
+            .headers_mut()
+            .insert("x-pacer", axum::http::HeaderValue::from_static("1"));
+        return response;
+    }
+    // src/serve/http.ts final fallback for paths outside the versioned families.
+    if path == "/state" || path.starts_with("/console/") {
+        return (StatusCode::NOT_FOUND, "not found\n").into_response();
+    }
+    if req.method() != axum::http::Method::GET {
+        return (StatusCode::METHOD_NOT_ALLOWED, "method not allowed\n").into_response();
+    }
+    (StatusCode::NOT_FOUND, "not found\n").into_response()
+}
+/// `/v2/assistant/turns/<id>/stream` (and its /v3 spelling) reaches Core until
+/// B4 ports the in-memory turn stream. This mirrors the TS regex after its
+/// `/v3/` → `/v2/` rewrite: `[A-Za-z0-9_-]{1,128}` for the turn id.
+fn is_assistant_stream(path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/v3/assistant/turns/")
+        .or_else(|| path.strip_prefix("/v2/assistant/turns/"));
+    rest.is_some_and(|rest| {
+        let Some((id, suffix)) = rest.split_once("/stream") else {
+            return false;
+        };
+        suffix.is_empty()
+            && (1..=128).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+/// The `PACER_FORWARD_OPS=http.events` and `http.task_log_follow` escapes skip
+/// their native handlers above; keep their final hop to Core intact.
+fn forward_escape(state: &Listener, req: &Request<Body>, path: &str) -> bool {
+    if state.forward_events && (path == "/v3/events" || path == "/v2/events") {
+        return true;
+    }
+    state.forward_log_follow
+        && (path.starts_with("/v3/tasks/") || path.starts_with("/v2/tasks/"))
+        && path.ends_with("/log")
+        && req.uri().query().is_some_and(|query| {
+            form_urlencoded::parse(query.as_bytes())
+                .any(|(key, value)| key == "follow" && value == "1")
+        })
 }
 fn native_error(error: CoreError) -> Response {
     let status =

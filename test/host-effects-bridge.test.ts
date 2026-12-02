@@ -357,3 +357,25 @@ test("host.clean removes and keeps the same worktrees as a direct call, and dry 
   }
   expect(b.sshCalls()).toBe(a.sshCalls());
 }, SSH_JOBS);
+
+test("narrow effects run only the cleanup and opener, not the whole operation", async () => {
+  const f = await fixture();
+  // The Rust front door performs the schema and unknown-host refusals before calling either effect.
+  await expect(hostEffectsBridge(f.ctx, { kind: "host.clean.effect", params: { alias: "nope" } }))
+    .rejects.toMatchObject({ message: "unknown host nope" });
+  let opened: Record<string, unknown> | undefined;
+  const deps = {
+    openInTerminal: async (_ctx: Ctx, o: Record<string, unknown>) => {
+      opened = o;
+      return { opened: true, target: "builtin", command: "ssh box-ssh" };
+    },
+  } as never;
+  const reply = await hostEffectsBridge(f.ctx, {
+    kind: "host.terminal.effect",
+    params: { argv: ["ssh", "-o", "BatchMode=yes", "--", "box-ssh"], title: "SSH box", target: "builtin" },
+  }, deps);
+  expect(reply).toEqual({ opened: true, target: "builtin", command: "ssh box-ssh" });
+  expect(opened).toMatchObject({ argv: ["ssh", "-o", "BatchMode=yes", "--", "box-ssh"], title: "SSH box", target: "builtin" });
+  expect(f.sshCalls()).toBe(0);
+  expect(stateFiles(f)).toEqual({ jobs: [], hostChecks: null, usage: {} });
+});

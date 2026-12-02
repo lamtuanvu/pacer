@@ -62,10 +62,11 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         ("HEAD", "/app/app.js", bearer, "200"),
         ("GET", "/app/app.js", bearer, "200"),
         ("GET", "/v3/hello", "", "401"),
-        ("GET", "/app/auth", bearer, "502"),
-        ("GET", "/app/missing.js", bearer, "502"),
-        ("GET", "/app/missing.js/", bearer, "502"),
-        ("GET", "/v3/attachments", bearer, "502"),
+        ("GET", "/app/auth", bearer, "404"),
+        ("GET", "/app/missing.js", bearer, "404"),
+        ("GET", "/app/missing.js/", bearer, "404"),
+        ("GET", "/v3/attachments", bearer, "404"),
+        ("GET", "/v2/hello", bearer, "502"),
         (
             "GET",
             "/v3/tasks/one/session",
@@ -185,13 +186,26 @@ async fn host_effects_bridge_to_core_over_http() {
         assert!(response.starts_with("HTTP/1.1 400"), "{response}");
         assert!(!response.contains("\"path\""), "{response}");
     }
+    // host.check still runs the whole operation in Core; host.clean and host.terminal send only
+    // the cleanup / opener effect and compose their reply natively.
+    let response = post("host.check", r#"{"alias":"dev"}"#).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response.contains(r#"{"path":"/_internal/host-effects","body":{"request":{"kind":"host.check","params":{"alias":"dev"}}}}"#),
+        "{response}"
+    );
+    let response = post("host.clean", r#"{"alias":"dev"}"#).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    // The fixture core echoes the effect; Rust settles the job and returns it.
+    assert!(response.contains(r#""kind":"host.clean""#), "{response}");
+    let response = post("host.terminal", r#"{"alias":"dev"}"#).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response.contains(r#"{"path":"/_internal/host-effects","body":{"request":{"kind":"host.terminal.effect","params":{"argv":["ssh","dev.example.invalid"],"title":"SSH dev"}}}}"#),
+        "{response}"
+    );
     for op in ["host.check", "host.clean", "host.terminal"] {
-        let response = post(op, r#"{"alias":"dev"}"#).await;
-        assert!(response.starts_with("HTTP/1.1 200"), "{op}: {response}");
-        let bridged = format!(
-            r#"{{"path":"/_internal/host-effects","body":{{"request":{{"kind":"{op}","params":{{"alias":"dev"}}}}}}}}"#
-        );
-        assert!(response.contains(&bridged), "{op}: {response}");
         let refused = post(op, r#"{"alias":"nosuchhost"}"#).await;
         assert!(
             refused.contains("unknown host nosuchhost"),
@@ -259,18 +273,13 @@ async fn public_listener_forwards_to_available_core() {
         .await
         .unwrap();
     });
-    for (path, status) in [
-        ("/app/auth", "200"),
-        ("/app/missing.js/", "404"),
-        ("/v3/attachments", "200"),
-    ] {
+    // B9-5: these paths are answered natively even with Core available; only
+    // the session WebSocket below still bridges to Core.
+    for path in ["/app/auth", "/app/missing.js/", "/v3/attachments"] {
         let response = request(port, "GET", path, "Authorization: Bearer token\r\n").await;
+        assert!(response.starts_with("HTTP/1.1 404"), "{path}: {response}");
         assert!(
-            response.starts_with(&format!("HTTP/1.1 {status}")),
-            "{path}: {response}"
-        );
-        assert!(
-            response.contains(&format!("core:{path}")),
+            !response.contains(&format!("core:{path}")),
             "{path}: {response}"
         );
     }

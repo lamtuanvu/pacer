@@ -2,7 +2,7 @@
 //! Expected bytes are what TypeScript `removeRepo` writes for the same files (Bun 1.4).
 
 use pacer_foundation::Ctx;
-use pacer_repos::{remove_needs_core, remove_repo};
+use pacer_repos::remove_repo;
 use serde_json::json;
 use std::{collections::HashMap, fs, path::Path};
 
@@ -36,19 +36,8 @@ fn removed(repos: Option<&str>, aliases: Option<&str>, key: &str) -> (String, St
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(&dir);
     let state = seed(&ctx, repos.map(str::as_bytes), aliases.map(str::as_bytes));
-    assert!(
-        !remove_needs_core(&ctx.pacer_home, key),
-        "{repos:?} {aliases:?}"
-    );
     assert_eq!(remove_repo(&ctx, key).unwrap(), json!({"removed": true}));
     (read(&state, "repos.json"), read(&state, "repo-paths.json"))
-}
-
-fn forwarded(repos: Option<&[u8]>, aliases: Option<&[u8]>, key: &str) -> bool {
-    let dir = tempfile::tempdir().unwrap();
-    let ctx = ctx(&dir);
-    seed(&ctx, repos, aliases);
-    remove_needs_core(&ctx.pacer_home, key)
 }
 
 const FIXTURE: &str =
@@ -205,7 +194,6 @@ fn unparsable_files_read_as_empty_objects() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = ctx(&dir);
         let state = seed(&ctx, Some(bytes), Some(bytes));
-        assert!(!remove_needs_core(&ctx.pacer_home, "zzz"));
         remove_repo(&ctx, "zzz").unwrap();
         assert_eq!(read(&state, "repos.json"), "{}");
         assert_eq!(read(&state, "repo-paths.json"), "{}");
@@ -224,52 +212,56 @@ fn unparsable_files_read_as_empty_objects() {
 }
 
 #[test]
-fn engine_errors_lone_surrogates_and_deep_files_forward() {
-    assert!(forwarded(Some(b"[null]"), None, "one"));
-    assert!(forwarded(Some(br#"{"/a":null}"#), None, "one"));
-    assert!(forwarded(
-        Some(br#"{"a":{"key":"one"}}"#),
-        Some(br#""ab""#),
-        "one"
-    ));
-    assert!(!forwarded(
-        Some(br#"{"a":{"key":"one"}}"#),
-        Some(br#""ab""#),
-        "two"
-    ));
-    assert!(forwarded(Some(br#""\ud800""#), None, "one"));
-    assert!(forwarded(Some(br#"{"/a":{"key":"\udc00"}}"#), None, "one"));
-    assert!(forwarded(None, Some(br#"{"/x\ud800":"/a"}"#), "one"));
-    let deep = |levels: usize| format!("{}{}", "[".repeat(levels), "]".repeat(levels)).into_bytes();
-    assert!(!forwarded(Some(&deep(129)), None, "one"));
-    assert!(forwarded(Some(&deep(130)), None, "one"));
-    assert!(forwarded(Some(&deep(600)), None, "one"));
+fn engine_error_shapes_are_removed_natively() {
+    let (repos, aliases) = removed(
+        Some(r#"{"a":{"key":"one"},"/b":null}"#),
+        Some(r#""a""#),
+        "one",
+    );
+    assert_eq!(repos, r#"{"/b":null}"#);
+    assert_eq!(aliases, "{}");
+    assert_eq!(removed(Some(r#"[null]"#), None, "one").0, r#"{"0":null}"#);
+    // Lone surrogates keep their UTF-16 units when the spread registry is rewritten.
+    assert_eq!(
+        removed(Some(r#""\ud800""#), None, "one").0,
+        r#"{"0":"\ud800"}"#
+    );
+    assert_eq!(
+        removed(Some(r#"{"/a":{"key":"\udc00"}}"#), None, "one").0,
+        r#"{"/a":{"key":"\udc00"}}"#
+    );
+    // Deep and unparsable files read as `{}` and are rewritten as objects.
+    let deep = |levels: usize| format!("{}{}", "[".repeat(levels), "]".repeat(levels));
+    assert_eq!(removed(Some(&deep(130)), None, "one").0, "{}");
+    assert_eq!(removed(Some(&deep(600)), None, "one").0, "{}");
 }
 
 #[test]
-fn directories_and_unusable_state_forward() {
+fn directories_and_unusable_state_are_write_errors() {
     for name in ["repos.json", "repo-paths.json"] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = ctx(&dir);
         let state = seed(&ctx, Some(FIXTURE.as_bytes()), Some(ALIASES.as_bytes()));
         fs::remove_file(state.join(name)).unwrap();
         fs::create_dir(state.join(name)).unwrap();
-        assert!(remove_needs_core(&ctx.pacer_home, "one"));
         assert_eq!(
             remove_repo(&ctx, "one").unwrap_err().message,
-            "repository registry changed during removal"
+            "repository registry is not a file"
         );
     }
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(&dir);
     fs::create_dir_all(&ctx.pacer_home).unwrap();
     fs::write(ctx.pacer_home.join("state"), "").unwrap();
-    assert!(remove_needs_core(&ctx.pacer_home, "one"));
+    assert_eq!(
+        remove_repo(&ctx, "one").unwrap_err().message,
+        "repository registry is not a file"
+    );
 }
 
 #[cfg(unix)]
 #[test]
-fn fifo_registries_forward_without_blocking() {
+fn fifo_registries_read_as_empty_without_blocking() {
     for name in ["repos.json", "repo-paths.json"] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = ctx(&dir);
@@ -279,8 +271,7 @@ fn fifo_registries_forward_without_blocking() {
             .status()
             .unwrap();
         assert!(status.success());
-        assert!(remove_needs_core(&ctx.pacer_home, "one"));
-        assert!(remove_repo(&ctx, "one").is_err());
+        assert!(pacer_repos::list_repos_read_only(&ctx.pacer_home).is_empty());
     }
 }
 
@@ -296,7 +287,6 @@ fn symlinked_files_are_read_through_and_replaced_by_regular_files() {
     symlink(&target, state.join("repos.json")).unwrap();
     let dangling = dir.path().join("nowhere.json");
     symlink(&dangling, state.join("repo-paths.json")).unwrap();
-    assert!(!remove_needs_core(&ctx.pacer_home, "one"));
     remove_repo(&ctx, "one").unwrap();
     for name in ["repos.json", "repo-paths.json"] {
         assert!(fs::symlink_metadata(state.join(name)).unwrap().is_file());
@@ -344,7 +334,6 @@ fn unreadable_registries_are_overwritten_as_empty() {
     if fs::read(state.join("repos.json")).is_ok() {
         return; // Running as root: permissions do not deny the read.
     }
-    assert!(!remove_needs_core(&ctx.pacer_home, "one"));
     remove_repo(&ctx, "one").unwrap();
     assert_eq!(read(&state, "repos.json"), "{}");
     assert_eq!(read(&state, "repo-paths.json"), ALIASES);
