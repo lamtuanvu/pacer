@@ -114,6 +114,10 @@ task, and its models. **Refresh** re-reads that agent's model listing
 (`executor.models.available` with `refresh: true`, once) and its usage
 (`limits.refresh`); **Refresh all** does the same for every agent.
 
+In **Who can run what**, use **+** beside a ready agent to add it to the list,
+then **Save lists**. An earlier failed test stays visible in the agent's
+details. **Fix** opens those details when the agent is off or cannot take work.
+
 The **Models** table lists the models the agent declares in
 `runners.<id>.models`: each row has a size (Small, Medium, Frontier, or none set:
 Unrated), a Default choice, an On switch and Remove. **Add a model** is a combobox:

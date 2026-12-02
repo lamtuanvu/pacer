@@ -254,6 +254,24 @@ test("executor snapshot supplies account status and unavailable pool recovery", 
   expect(html).not.toContain('aria-label="Add OpenCode"');
 });
 
+test.each([
+  ["eligible", "Ready to take work", "Add"],
+  ["uncertain", "Last test task failed", "Fix"],
+  ["ineligible", "Last test task failed", "Fix"],
+] as const)("a previous Codex test failure with %s eligibility shows the matching pool action", (eligibility, reason, action) => {
+  const snapshot = { tasks: [], accounts: [], executors: [{
+    id: "codex", account: "codex", enabled: true, state: "failing", recentFailures: 0,
+    lastCheck: { at: 1, passed: false, detail: "Test task failed" },
+    eligibility: { state: eligibility, reasons: [], evidenceAgeS: null },
+  }] };
+  const html = renderToString(<TaskContext.Provider value={{ state: { ...state, snapshot } } as any}>
+    <SetupEditor view={view} eligibility={{ kind: "global", rules: [{ executors: ["cursor"] }], available: ["cursor", "codex"] }} onSaved={() => {}} onDirtyChange={() => {}} />
+  </TaskContext.Provider>);
+  expect(html).toContain(reason);
+  expect(html).toContain(`aria-label="${action} Codex"`);
+  expect(html).not.toContain(`aria-label="${action === "Add" ? "Fix" : "Add"} Codex"`);
+});
+
 test("a full executor pool uses the board empty copy", () => {
   const html = wrap(<SetupEditor view={view} eligibility={{ kind: "global", rules: [{ executors: ["codex"] }], available: ["codex"] }} onSaved={() => {}} onDirtyChange={() => {}} />);
   expect(html).toContain("Every agent is in the list.");
