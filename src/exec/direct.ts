@@ -36,6 +36,7 @@ import { issueConfiguredHostReadFrom } from "../plugins/host-read-from-issuer";
 import { issueConfiguredHostAttemptPreflight } from "../plugins/host-attempt-preflight-issuer";
 import { headlessTurnPath, launchFor, launchModeFor, providerEnv, taskLaunchChoice, resumeHeadlessFor, resumeLaunchFor, type LaunchModeChoice } from "./launch";
 import { planOrchestratorLaunch } from "./orchestrator-launch";
+import { nativeResumeRejected } from "../workflow/planner-session";
 import { claimTurnMessages, renderReplayThread, renderTurnPrompt } from "../messaging/turns";
 import { liveTick } from "../messaging/live";
 import { heldOpenForHuman } from "../messaging/participants";
@@ -56,7 +57,7 @@ import { STRICT_INTERACTIVE_REASON, strictClaudeLaunch } from "../dispatch/enfor
 
 export const REPORT_CHARS = 4000;
 
-export interface AttemptOutcome { takeover?: boolean; attempt: Attempt; exec: ExecResult; report: string; backend?: string; worktree?: string; partial?: string }
+export interface AttemptOutcome { takeover?: boolean; attempt: Attempt; exec: ExecResult; report: string; backend?: string; worktree?: string; partial?: string; resumeRejected?: boolean }
 
 export function tail(s: string, n: number): string {
   return s.length > n ? s.slice(-n) : s;
@@ -408,6 +409,14 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
   if (end.kind === "limit" || (interactive && !conversation && !completed && exec.code !== 0 && !exec.timedOut && !run.host && detectSessionLimit(cfg.id, sessionLimitText(run.dir)))) result.attempt.limitHit = true;
   // A retry loop says nothing about the account's quota: the runner marks the executor broken and moves on.
   if (end.kind === "provider") { result.attempt.limitHit = false; result.attempt.brokenReason = providerRetryingReason(retryReason); }
+  if (end.kind !== "provider" && nativeResumeRejected({
+    resumed: task.kind === "orchestrate" && task.orchestratorSession?.resume === true && !interactive,
+    code: exec.code,
+    timedOut: exec.timedOut,
+    limitHit: result.attempt.limitHit,
+    stdout: exec.stdout,
+    stderr: exec.stderr,
+  })) result.resumeRejected = true;
   return {
     ...result,
     ...(run.mode === "new" ? { worktree: run.host ? `${run.host}:${run.remoteWorktree}` : run.workdir } : {}),
@@ -625,8 +634,9 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
     const orchSession = !conversation && task.kind === "orchestrate" ? task.orchestratorSession : undefined;
     const priorSession = !orchSession && turn && !pendingTurn?.replay
       ? (pendingTurn?.executor === cfg.id ? pendingTurn.session : undefined) ?? (task.run?.executor === cfg.id ? task.run.agentSession : undefined) : undefined;
-    if (orchSession) agentSession = { id: orchSession.id, source: "assigned" };
-    else if (!interactive && cfg.via !== "opencode") {
+    // Prefill only an id this launch mode will actually pass. Interactive launchFor ignores it.
+    if (orchSession?.id && !interactive) agentSession = { id: orchSession.id, source: "assigned" };
+    else if (!orchSession && !interactive && cfg.via !== "opencode") {
       if (priorSession) agentSession = priorSession;
       else if (agent === "claude-code") agentSession = {id:crypto.randomUUID(),source:"assigned"};
       else if (agent === "cursor") {
@@ -637,7 +647,8 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
         } catch { /* best effort: launch unchanged */ }
       }
     }
-    if (!agentSession && cfg.via === "opencode" && !pendingTurn?.replay && (turn || task.kind === "orchestrate")) {
+    // Orchestrator turns resume only the stored id. A title lookup would ignore a fresh launch or a retirement.
+    if (!agentSession && cfg.via === "opencode" && !pendingTurn?.replay && turn && task.kind !== "orchestrate") {
       if (priorSession) agentSession = priorSession;
       else {
         const list = await execProcess({argv:["opencode","session","list","--standalone","--format","json","-n","20"], cwd:workdir, env, timeoutMs:5000});
@@ -646,10 +657,10 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       }
     }
     // Only a stored or discovered session resumes; a freshly assigned one replays the brief.
-    // An orchestrator turn resumes its stored planner session on the same path.
+    // An orchestrator turn resumes its stored planner session on the same path, never a title match.
     resumeSession = orchSession
-      ? (orchSession.resume && !interactive ? agentSession : undefined)
-      : !interactive && (turn || task.kind === "orchestrate")
+      ? (orchSession.resume && !interactive && orchSession.id ? agentSession : undefined)
+      : !interactive && turn && task.kind !== "orchestrate"
         ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
     if (conversation) {
       const sessionAgent = cfg.via === "opencode" ? "opencode" : agent;

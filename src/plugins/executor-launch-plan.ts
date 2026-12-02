@@ -62,8 +62,10 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
     ? (pendingTurn?.executor === cfg.id ? pendingTurn.session : undefined) ??
       (task.run?.executor === cfg.id ? task.run.agentSession : undefined) : undefined;
   let agentSession: RunRef["agentSession"];
-  if (orchSession) agentSession = { id: orchSession.id, source: "assigned" };
-  else if (!interactive && cfg.via !== "opencode") {
+  // Prefill only an id this launch mode will actually pass. Interactive launchFor ignores it,
+  // and a prefilled id stops discovery from adopting the session the process really created.
+  if (orchSession?.id && !interactive) agentSession = { id: orchSession.id, source: "assigned" };
+  else if (!orchSession && !interactive && cfg.via !== "opencode") {
     if (priorSession) agentSession = priorSession;
     else if (agent === "claude-code") agentSession = { id: randomUUID(), source: "assigned" };
     else if (agent === "cursor") {
@@ -74,7 +76,9 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
       } catch { /* best effort: launch unchanged */ }
     }
   }
-  if (!agentSession && cfg.via === "opencode" && !pendingTurn?.replay && (turn || task.kind === "orchestrate")) {
+  // Orchestrator turns resume only the id the orchestrator stored. A title lookup would
+  // resume a retired or switched-away session that still carries this task's title.
+  if (!agentSession && cfg.via === "opencode" && !pendingTurn?.replay && turn && task.kind !== "orchestrate") {
     if (priorSession) agentSession = priorSession;
     else {
       const list = await execProcess({ argv: ["opencode", "session", "list", "--standalone", "--format", "json", "-n", "20"],
@@ -84,10 +88,10 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
     }
   }
   // Only a stored or discovered session resumes; a freshly assigned one replays the brief.
-  // An orchestrator turn resumes its stored planner session on the same path.
+  // An orchestrator turn resumes its stored planner session on the same path, never a title match.
   let resumeSession = orchSession
-    ? (orchSession.resume && !interactive ? agentSession : undefined)
-    : !interactive && (turn || task.kind === "orchestrate")
+    ? (orchSession.resume && !interactive && orchSession.id ? agentSession : undefined)
+    : !interactive && turn && task.kind !== "orchestrate"
       ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
   let launch: Launch | undefined;
   const files: ExecutorLaunchFile[] = [];

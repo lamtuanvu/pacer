@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseRunnerId } from "../config/runner-id";
 import { loadStrategy } from "../config/strategy";
@@ -20,16 +20,31 @@ export function plannerSessionPath(ctx: Ctx, sessionId: string): string | null {
   return join(ctx.pacerHome, "planner-sessions", sessionId);
 }
 
+/** Exclusive temp file, then rename. Failures are swallowed: marker bookkeeping must not block turn settlement. */
 export function markPlannerSession(ctx: Ctx, sessionId: string): void {
   const path = plannerSessionPath(ctx, sessionId);
   if (!path) return;
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, "resumable\n", { mode: 0o600 });
+  const temp = `${path}.${randomUUID()}.tmp`;
+  let fd: number | undefined;
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    chmodSync(dirname(path), 0o700);
+    fd = openSync(temp, "wx", 0o600);
+    writeFileSync(fd, "resumable\n");
+    closeSync(fd);
+    fd = undefined;
+    chmodSync(temp, 0o600);
+    renameSync(temp, path);
+  } catch {
+    if (fd !== undefined) { try { closeSync(fd); } catch { /* already closed */ } }
+    try { unlinkSync(temp); } catch { /* never created, or already renamed */ }
+  }
 }
 
 export function clearPlannerSession(ctx: Ctx, sessionId: string): void {
   const path = plannerSessionPath(ctx, sessionId);
-  if (path) rmSync(path, { force: true });
+  if (!path) return;
+  try { rmSync(path, { force: true }); } catch { /* settlement still proceeds */ }
 }
 
 export function plannerSessionMarked(ctx: Ctx, sessionId: string): boolean {
@@ -99,12 +114,33 @@ export function choosePlannerSession(input: {
   supportsResume: boolean;
   resumable: boolean;
   freshId: string;
+  /** A later turn whose native id was never stored is a fallback, not a first launch. */
+  hadPriorTurn?: boolean;
 }): PlannerSessionChoice {
-  const stored = input.stored && PLANNER_SESSION_ID.test(input.stored) ? input.stored : undefined;
+  const raw = input.stored?.trim() ?? "";
+  const stored = raw && PLANNER_SESSION_ID.test(raw) ? raw : undefined;
+  if (raw && !stored) {
+    return {
+      sessionId: input.freshId,
+      resume: false,
+      handover: true,
+      fallbackReason: "stored planner session id is not usable; started a fresh session",
+    };
+  }
   if (input.switching) {
     return { sessionId: input.freshId, resume: false, handover: true, retire: stored };
   }
-  if (!stored) return { sessionId: input.freshId, resume: false, handover: false };
+  if (!stored) {
+    if (input.hadPriorTurn) {
+      return {
+        sessionId: input.freshId,
+        resume: false,
+        handover: true,
+        fallbackReason: "no planner session id was stored after the previous turn; started a fresh session",
+      };
+    }
+    return { sessionId: input.freshId, resume: false, handover: false };
+  }
   if (input.supportsResume && input.resumable) {
     return { sessionId: stored, resume: true, handover: false };
   }
@@ -127,4 +163,21 @@ export function choosePlannerSession(input: {
  */
 export function resumeRejected(text: string): boolean {
   return /No conversation found|could not resume|no such session|session not found/i.test(text);
+}
+
+/**
+ * A native resume was refused. This reads the attempt's own stdout and stderr.
+ * The human report is lossy (stdout wins, and a last-message file can replace both),
+ * so settlement must use this flag rather than scanning that report.
+ */
+export function nativeResumeRejected(input: {
+  resumed: boolean;
+  code: number;
+  timedOut?: boolean;
+  limitHit?: boolean;
+  stdout: string;
+  stderr: string;
+}): boolean {
+  if (!input.resumed || input.limitHit || input.timedOut || input.code === 0) return false;
+  return resumeRejected(`${input.stdout}\n${input.stderr}`);
 }

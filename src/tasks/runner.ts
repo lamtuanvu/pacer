@@ -1037,7 +1037,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         // An owned launch failure settles here; an owned run stopped for a provider retry loop moves on like a limit.
         if (owned && !isProviderRetrying(out.attempt.brokenReason)) return finish(ctx, id, { status: "failed", executor: pick,
           model: cfg.model, files: "", report: `executor not working: ${out.attempt.brokenReason}`,
-          backend: attemptedBackend, ...lastBroken });
+          backend: attemptedBackend, ...lastBroken, ...(out.resumeRejected ? { resumeRejected: true } : {}) });
         if (owned) task = updateTask(ctx, id, current => {
           delete current.run; delete current.executorProvider; delete current.executor;
           delete current.attemptStartedAt;
@@ -1085,7 +1085,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
       const review = changed && !out.exec.timedOut && out.exec.code > 0 && out.exec.code < 126;
       const status = out.partial ? "partial" : !ok ? review ? "partial" : "failed" : v.acceptance && !v.acceptance.passed ? "partial" : "done";
       const report = requestedUnavailable ? `requested ${task.requestedExecutor} unavailable (${requestedUnavailable}); ran on ${pick}\n\n${out.report}` : out.report;
-      const result: TaskResult = { status, executor: pick, model: cfg.model, ...v, report, backend: out.backend ?? "direct", ...(out.worktree ? { worktree: out.worktree } : {}) };
+      const result: TaskResult = { status, executor: pick, model: cfg.model, ...v, report, backend: out.backend ?? "direct", ...(out.worktree ? { worktree: out.worktree } : {}), ...(out.resumeRejected ? { resumeRejected: true } : {}) };
       const check = await safe(() => hooks.resultCheck(ctx, task, result), undefined);
       return finish(ctx, id, check ? { ...result, check } : result);
     }

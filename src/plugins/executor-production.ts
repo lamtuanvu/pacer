@@ -22,6 +22,7 @@ import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { pluginRegistry } from "./index";
 import { executorAttemptOutcome } from "./executor-protocol";
+import { nativeResumeRejected } from "../workflow/planner-session";
 import { inspectOwnedExecutorRun } from "./executor-run-state";
 import { issueOwnedWorktreeGrant } from "./executor-worktree";
 import { admitOwnedRemotePrepare } from "./executor-remote-prepare";
@@ -257,6 +258,13 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
         startedAt: owned.run!.startedAt, exitCode: out.exec.code };
     });
   });
+  // The human report may be last-message text and omit stderr. The refusal signal
+  // stays on the attempt's own stdout and stderr, after the limit check.
+  if (!interactive && latest && nativeResumeRejected({
+    resumed: latest.kind === "orchestrate" && latest.orchestratorSession?.resume === true,
+    code: out.exec.code, timedOut: out.exec.timedOut, limitHit: out.attempt.limitHit,
+    stdout: out.exec.stdout, stderr: out.exec.stderr,
+  })) (out as AttemptOutcome).resumeRejected = true;
   return out as AttemptOutcome;
 }
 
@@ -468,6 +476,11 @@ async function observeOwned(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, run: N
         dir: run.dir, startedAt: run.startedAt, exitCode: out.exec.code };
     });
   });
+  if (run.session !== "interactive" && nativeResumeRejected({
+    resumed: task.kind === "orchestrate" && task.orchestratorSession?.resume === true,
+    code: out.exec.code, timedOut: out.exec.timedOut, limitHit: out.attempt.limitHit,
+    stdout: out.exec.stdout, stderr: out.exec.stderr,
+  })) (out as AttemptOutcome).resumeRejected = true;
   return out as AttemptOutcome;
 }
 

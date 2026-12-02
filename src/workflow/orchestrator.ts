@@ -6,7 +6,7 @@ import type { Ctx } from "../types";
 import type { SpawnRunner } from "../tasks/api";
 import { launchTaskRunner, spawnRunner } from "../tasks/api";
 import { createTask, readTask, TASK_DB_BUSY_TIMEOUT_MS, taskDatabase, updateTask } from "../tasks/store";
-import { TERMINAL_STATES } from "../tasks/types";
+import { TERMINAL_STATES, type TaskRecord } from "../tasks/types";
 import { stop as stopTaskCore } from "../core/tasks";
 import { appendActivity } from "../activity/log";
 import { isPlannerRunner, resolveRunner } from "../config/runner-id";
@@ -937,6 +937,14 @@ export function buildTurnPrompt(
   ]);
 }
 
+/** A switch queued during another planner's turn stays queued until the intended planner's turn succeeds. */
+function appliedPlannerSwitch(turn: TurnRow, current: RunRow | null | undefined): { planner: string; pendingPlanner: null } | Record<string, never> {
+  if (current?.pendingPlanner && turn.planner === current.pendingPlanner) {
+    return { planner: current.pendingPlanner, pendingPlanner: null };
+  }
+  return {};
+}
+
 function resolvePlanner(ctx: Ctx, run: RunRow): string {
   if (run.pendingPlanner) return run.pendingPlanner;
   if (run.planner) return run.planner;
@@ -1126,24 +1134,39 @@ export async function startTurn(ctx: Ctx, runId: string, opts: OrchestratorDeps 
       ? opts.runnerSupportsResume(ctx, planner)
       : plannerRunnerSupportsResume(ctx, planner);
     const storedSession = run.sessionId;
-    const resumable = !!storedSession && (opts.sessionResumable
+    const resumable = !!storedSession && PLANNER_SESSION_ID.test(storedSession) && (opts.sessionResumable
       ? opts.sessionResumable(ctx, planner, storedSession)
       : defaultSessionResumable(ctx, runId, storedSession));
-    const choice = choosePlannerSession({
+    const hadPriorTurn = !!workflowDatabase(ctx).query<{ id: string }, [string, string]>(
+      "SELECT id FROM workflow_turns WHERE run_id = ? AND id != ? LIMIT 1",
+    ).get(runId, turnId);
+    let choice = choosePlannerSession({
       switching,
       stored: storedSession,
       supportsResume,
       resumable,
       freshId: newPlannerSessionId(),
+      hadPriorTurn,
     });
-    // Claude can be given an id on a fresh launch. Other runners create the id
+    // Interactive launchFor does not take a session id. Continuing would persist an id
+    // the process never launched, and the next headless turn would resume that phantom.
+    // Hand the durable state over and adopt the session this launch actually creates.
+    if (interactive && choice.resume && storedSession) {
+      choice = {
+        sessionId: newPlannerSessionId(),
+        resume: false,
+        handover: true,
+        fallbackReason: "interactive turn starts a fresh session because this launch does not continue the native session",
+        retire: storedSession,
+      };
+    }
+    // Claude can be given an id on a fresh headless launch. Other runners create the id
     // themselves; storing one they never issued would make the next turn resume nothing.
-    const assign = opts.runnerAssignsSession
+    // An interactive launch does not accept an assigned id, so it is not stored here.
+    const assign = !interactive && (opts.runnerAssignsSession
       ? opts.runnerAssignsSession(ctx, planner)
-      : plannerAssignsFreshSession(ctx, planner);
+      : plannerAssignsFreshSession(ctx, planner));
     const bind = choice.resume || assign;
-    // Headless resume is the runner path. An interactive turn keeps the turn prompt
-    // and, when the runner accepts an id, the same id. A planner switch still hands over.
     const resume = choice.resume && !interactive;
     const prompt = choice.handover
       ? buildHandoverPrompt(ctx, run, wakeups, def, steps, reviews)
@@ -1185,16 +1208,16 @@ export async function startTurn(ctx: Ctx, runId: string, opts: OrchestratorDeps 
     // turn settles done so a failed first handover turn can retry with the same prompt.
     // A later turn resumes the stored id through the runner when it can; otherwise
     // this turn starts a fresh session with the handover and records why.
-    const sessionId = bind ? choice.sessionId : undefined;
+    const sessionId = bind && PLANNER_SESSION_ID.test(choice.sessionId) ? choice.sessionId : undefined;
     if (choice.retire) clearPlannerSession(ctx, choice.retire);
-    if (choice.fallbackReason && choice.retire) {
+    if (choice.fallbackReason) {
       recordDecision(ctx, {
         runId,
         stepId: "_planner",
         attempt: 0,
         actor: "engine",
         kind: "session_fallback",
-        choice: choice.retire,
+        choice: choice.retire ?? "missing",
         reason: choice.fallbackReason,
       });
     }
@@ -1329,9 +1352,7 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
         reason: "turn budget spent",
         nextWakeAt: null,
         spent: serializeSpent(spent),
-        ...(current.pendingPlanner
-          ? { planner: current.pendingPlanner, pendingPlanner: null }
-          : {}),
+        ...appliedPlannerSwitch(turn, current),
       });
       stampAttentionAt(ctx, turn.runId, "budget_spent");
     } else {
@@ -1340,10 +1361,8 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
         ...(alreadyBlocked
           ? {}
           : { orchestratorState: "idle", nextWakeAt: null, reason: null }),
-        // Apply a queued planner switch only after a successful turn.
-        ...(current?.pendingPlanner
-          ? { planner: current.pendingPlanner, pendingPlanner: null }
-          : {}),
+        // Apply a queued switch only when this turn is the one the new planner ran.
+        ...appliedPlannerSwitch(turn, current),
       });
       // A successful settle ends the failure episode so a later block gets a new since (N5-2).
       if (!alreadyBlocked) clearAttentionAt(ctx, turn.runId, "orchestrator_failed");
@@ -1583,6 +1602,75 @@ async function failOverdueTurn(ctx: Ctx, turn: TurnRow, deps: OrchestratorDeps):
   await settleTurn(ctx, turn.id, { outcome: "failed", reason: "deadline" });
 }
 
+/**
+ * The runner exited because the native resume was refused. Keep the claimed wake-up
+ * on this turn and launch a fresh handover once. The turn was already counted.
+ * Marker failures must not stop that launch.
+ */
+async function continueRejectedResume(ctx: Ctx, turn: TurnRow | null, task: TaskRecord, opts: OrchestratorDeps): Promise<void> {
+  if (!turn || (turn.status !== "starting" && turn.status !== "running")) return;
+  const run = getRun(ctx, turn.runId);
+  const retired = task.orchestratorSession?.id;
+  if (!run || !retired) {
+    await settleTurn(ctx, turn.id, { outcome: "failed", reason: "resume rejected" });
+    return;
+  }
+  clearPlannerSession(ctx, retired);
+  try {
+    recordDecision(ctx, {
+      runId: turn.runId,
+      stepId: "_planner",
+      attempt: 0,
+      actor: "engine",
+      kind: "session_fallback",
+      choice: retired,
+      reason: "planner session is gone; this turn continues with a fresh handover",
+    });
+    const wakeups = claimedWakeups(ctx, turn.id);
+    const def = getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow);
+    const steps = stepsOfRootTree(ctx, turn.runId);
+    const reviews = new Map<string, ReviewRef>();
+    for (const w of wakeups) {
+      const taskId = reviewRow(w, steps)?.taskId;
+      const ref = taskId ? await reviewRef(ctx, taskId) : null;
+      if (taskId && ref) reviews.set(taskId, ref);
+    }
+    const assign = opts.runnerAssignsSession
+      ? opts.runnerAssignsSession(ctx, turn.planner)
+      : plannerAssignsFreshSession(ctx, turn.planner);
+    const freshId = assign ? newPlannerSessionId() : undefined;
+    const prompt = buildHandoverPrompt(ctx, getRun(ctx, turn.runId) ?? run, wakeups, def, steps, reviews);
+    updateTask(ctx, task.id, t => {
+      t.brief = { goal: prompt, repo: run.repo };
+      t.state = "queued";
+      t.requestedExecutor = turn.planner;
+      t.kind = "orchestrate";
+      delete t.result;
+      delete t.settledAt;
+      delete t.runnerPid;
+      delete t.queue;
+      if (freshId) t.orchestratorSession = { id: freshId, resume: false };
+      else delete t.orchestratorSession;
+    });
+    if (freshId) markPlannerSession(ctx, freshId);
+    patchRunBestEffort(ctx, turn.runId, { sessionId: freshId ?? "" });
+    updateTurn(ctx, turn.id, { sessionId: freshId ?? null });
+    const launchEnv = { ...withoutPlannerSession(ctx.env) };
+    delete launchEnv.PACER_WORK_GRANT;
+    delete launchEnv.PACER_RUN_GRANT;
+    delete launchEnv.PACER_ROLE;
+    launchEnv.PACER_RUN_ID = turn.runId;
+    launchEnv.PACER_TURN_ID = turn.id;
+    launchEnv.PACER_TASK_ID = task.id;
+    launchTaskRunner({ ...ctx, env: launchEnv }, task.id, opts.spawn ?? spawnRunner);
+  } catch (err) {
+    await settleTurn(ctx, turn.id, {
+      outcome: "failed",
+      reason: `resume rejected; handover launch failed: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  }
+}
+
 /** Tick phase: recreate lost wake-ups, fail overdue turns, start due turns, settle terminal attempts. */
 export async function orchestrateRuns(ctx: Ctx, deps: OrchestratorDeps = {}): Promise<number> {
   let handled = 0;
@@ -1662,18 +1750,17 @@ export async function orchestrateRuns(ctx: Ctx, deps: OrchestratorDeps = {}): Pr
     ) {
       const budgetRefusal = task.state === "failed"
         && isRequestedExecutorBudgetRefusal(task.result?.report);
-      const report = task.result?.report ?? "";
-      if (task.orchestratorSession?.resume && resumeRejected(report)) {
-        clearPlannerSession(ctx, task.orchestratorSession.id);
-        recordDecision(ctx, {
-          runId: row.run_id,
-          stepId: "_planner",
-          attempt: 0,
-          actor: "engine",
-          kind: "session_fallback",
-          choice: task.orchestratorSession.id,
-          reason: "planner session is gone; the wake-up stays open for a fresh handover",
-        });
+      // The runner sets resumeRejected from the attempt's stdout and stderr. The
+      // human report can omit stderr or be overwritten by a last-message file, and
+      // the same words in an ordinary failure must not retire a live session.
+      const rejectedResume = (task.state === "failed" || task.state === "partial")
+        && task.orchestratorSession?.resume === true
+        && task.orchestratorSession.id
+        && task.result?.resumeRejected === true;
+      if (rejectedResume) {
+        await continueRejectedResume(ctx, getTurn(ctx, row.id), task, deps);
+        handled++;
+        continue;
       }
       adoptDiscoveredPlannerSession(ctx, row.run_id, row.id, task);
       // Limit outcomes and post-launch budget refusals share the planner-at-limit path.
