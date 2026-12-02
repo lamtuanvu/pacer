@@ -49,6 +49,14 @@ function stepDetailRows(ctx: ScreenCtx, detail: RunDetail, line: TreeLine | unde
     }),
   });
   if (step?.taskId) rows.push({ line: [span(`Task ${step.taskId}`, { fg: "muted" })] });
+  if (step?.routing) {
+    rows.push(blank());
+    rows.push({ line: heading(ctx.theme, "Routing") });
+    const chosen = step.routing.chosen || "none";
+    for (const w of wrap(`${chosen}. ${step.routing.why}`, ctx.wide ? 48 : ctx.width - MARK)) {
+      rows.push({ line: [span(w, { fg: step.routing.missing.length ? "bad" : "secondary" })] });
+    }
+  }
   const pending = detail.pendingApproval;
   if (pending && pending.stepId === line.stepId && pending.attempt === line.attempt) {
     rows.push(blank());

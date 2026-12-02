@@ -651,6 +651,54 @@ function plannerActing(ctx: Ctx, runId: string): boolean {
   return !claimed.length || claimed.some(wake => wake.cause !== "returned");
 }
 
+/** A step whose needs no executor advertises. Stays up while a step_failed wake is open,
+ *  which hides the ordinary failed-step item. */
+function missingToolItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): AttentionItem[] {
+  const root = run.parentRunId ? getRun(ctx, rootRunId(ctx, run.id)) ?? run : run;
+  const rows = stepsOfRun(ctx, run.id);
+  return rows.flatMap(row => {
+    if (row.status !== "running" && row.status !== "failed") return [];
+    const route = row.taskId ? readTask(ctx, row.taskId)?.toolRoute : undefined;
+    if (!route?.missing.length) return [];
+    const name = row.branch ? `${row.stepId}/${row.branch}` : row.stepId;
+    const at = row.endedAt ?? row.startedAt;
+    const subject = runDetailSubject(root);
+    const params = {
+      id: run.id, step: row.stepId, expect_rev: run.rev,
+      ...(row.branch !== undefined ? { branch: row.branch } : {}),
+    };
+    const actions: Action[] = [
+      { label: "Open run", op: "ui.open", params: { view: "run", id: root.id }, style: "primary" },
+    ];
+    if (row.status === "failed") {
+      const allowed = failedBranchActions(ctx, rows, row);
+      if (allowed.retry) actions.push({ label: "Retry step", op: "step.retry", params });
+      if (allowed.skip) {
+        actions.push({
+          label: "Skip step",
+          op: "step.skip",
+          params,
+          confirm: `Skip step "${name}" of ${subject}? The run continues as if it had finished.`,
+        });
+      }
+    }
+    return [{
+      id: `missing_tool:${run.id}:${row.stepId}#${row.attempt}${row.branch ? `/${row.branch}` : ""}`,
+      kind: "orchestrator_failed" as const,
+      severity: "blocked" as const,
+      repo: null,
+      title: clipCodePoints(`Step "${name}" is missing ${route.missing.join(", ")}`, QUESTION_TITLE_CLIP, true),
+      detail: `${subject}. ${route.why}`,
+      raisedAt: at,
+      since: at,
+      notify: notifyLevelForRun("orchestrator_failed", root, ctx.now, { since: at, unblocks: "run" }),
+      actions,
+      unblocks: "run" as const,
+      run: attentionRunRef(root, letters),
+    }];
+  });
+}
+
 /** One item per failed step that nobody is about to act on: the planner had its turn
  *  and left it, so the person can retry or skip it. A blocked or retrying planner has
  *  its own item (or retries by itself). */
@@ -660,6 +708,7 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
   const rows = stepsOfRun(ctx, run.id);
   return rows.flatMap(row => {
     if (row.status !== "failed") return [];
+    if (row.taskId && (readTask(ctx, row.taskId)?.toolRoute?.missing.length ?? 0) > 0) return [];
     const allowed = failedBranchActions(ctx, rows, row);
     if (!allowed.retry && !allowed.skip) return [];
     const ref = stepWakeRef(row.runId, row.stepId, row.attempt, row.branch);
@@ -732,7 +781,7 @@ export function deriveWorkflowAttention(ctx: Ctx): AttentionItem[] {
   for (const run of live) {
     items.push(
       ...reviewItems(ctx, run, letters), ...branchConflictItems(ctx, run, letters), ...adoptionItems(ctx, run, letters),
-      ...failedStepItems(ctx, run, letters),
+      ...failedStepItems(ctx, run, letters), ...missingToolItems(ctx, run, letters),
     );
     // Child runs share the root's orchestrator/budget attention.
     if (run.parentRunId) continue;

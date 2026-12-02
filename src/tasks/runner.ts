@@ -9,6 +9,7 @@ import { appendWorkEvent, dispatchDatabase, updateWorkDecision } from "../dispat
 import { extractAttemptTokens } from "../tokens/extract";
 import { attemptUsageText, recordAttemptUsage } from "../tokens/store";
 import { resolveTaskDispatch, reserveDispatch, releaseDispatch, selectedDispatchModel, selectedDispatchTier } from "../dispatch/runtime";
+import { routeByRunnerTools } from "../workflow/tool-route";
 import {dispatchSettingsHash} from "../dispatch/learning";
 import { dispatchConfigSchema, type Candidate, type DispatchPreview } from "../dispatch/types";
 import { buildModelInventory } from "../dispatch/inventory";
@@ -298,6 +299,8 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
     const tried = new Set<string>();
     const triedCandidates = new Set<string>();
     const policyExcluded = new Map<string,string>();
+    let toolExcluded = new Set<string>();
+    let toolRouteWhy: string | undefined;
     let excluded: Excluded[] = [];
     const remoteSkipped = new Map<string, string>();
     let lastLimitReport: string | undefined;
@@ -343,6 +346,29 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           return finish(ctx, id, { status: "stopped", executor: null, model: null, files: "", report: "stopped before an executor ran", backend: "direct" });
         }
         s = deps.loadStrategy(ctx);
+        const needs = task.toolRoute?.needs ?? [];
+        if (needs.length) {
+          const decision = routeByRunnerTools(needs, Object.values(s.runners).map(runner => ({
+            id: runner.id, enabled: runner.enabled, tools: runner.tools,
+          })));
+          if (decision.qualified.length === 0) {
+            const why = decision.why;
+            task = updateTask(ctx, id, t => {
+              t.state = "failed";
+              t.result = { status: "failed", executor: null, model: null, files: "", report: why, backend: "direct" };
+              if (t.toolRoute) t.toolRoute = { ...t.toolRoute, qualified: [], missing: decision.missing, chosen: null, why };
+              delete t.queue; delete t.runnerPid; delete t.executor; delete t.attemptStartedAt;
+            });
+            return task;
+          }
+          toolRouteWhy = decision.why;
+          toolExcluded = new Set(Object.values(s.runners)
+            .filter(runner => runner.enabled !== false && !decision.qualified.includes(runner.id))
+            .map(runner => runner.id));
+        } else {
+          toolRouteWhy = undefined;
+          toolExcluded = new Set();
+        }
         const repo = task.repo && !task.repo.identityUnverified ? task.repo : await resolvePolicyRepo(ctx, task.brief.repo);
         if (task.repo?.key !== repo.key) task = updateTask(ctx, id, t => { t.repo = repo; });
         const snapshot = projectSnapshot(ctx, s, repo.key);
@@ -383,7 +409,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         if (task.interactionMode === "conversation" && !selection) conversationFallback(ranking, kind, s, byId, task.requestedExecutor);
         routableCandidates = ranking.ranked.map(e => e.id);
         if (work) {
-          decision = await resolveTaskDispatch({...ctx,now},task,s,st,triedCandidates,new Set(policyExcluded.keys()));
+          decision = await resolveTaskDispatch({...ctx,now},task,s,st,triedCandidates,new Set([...policyExcluded.keys(), ...toolExcluded]));
           if (decision.proposal?.state === "ranked") {
             const ids = decision.proposal.choices.map(c=>c.id);
             dispatchCandidates = ids.flatMap(candidateId=>{const c=decision!.request.candidates.find(c=>c.id===candidateId);return c?[c]:[];});
@@ -415,6 +441,16 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         excluded = ranking.excluded;
         ranking.ranked=ranking.ranked.filter(candidate=>!policyExcluded.has(candidate.id));
         for(const [id,plugin] of policyExcluded) excluded.push({id,reason:`excluded by plugin ${plugin}`});
+        if (toolExcluded.size) {
+          const kept = [];
+          for (const candidate of ranking.ranked) {
+            if (!toolExcluded.has(candidate.id)) { kept.push(candidate); continue; }
+            const gap = needs.filter(need => !(s.runners[candidate.id]?.tools ?? []).includes(need));
+            excluded.push({ id: candidate.id, ...(candidate.account ? { account: candidate.account } : {}), reason: `does not advertise ${gap.join(", ")}` });
+          }
+          ranking.ranked = kept;
+          dispatchCandidates = dispatchCandidates.filter(candidate => !toolExcluded.has(candidate.runner));
+        }
         const rankedIds = ranking.ranked.map(e => e.id);
         const req = task.requestedExecutor;
         const requested = req && !tried.has(req) && rankedIds.includes(req);
@@ -561,6 +597,15 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
             routeAdmission!.revalidate();
             t.state = "running"; t.executor = pick; t.attemptStartedAt = now; delete t.queue; delete t.run;
             if (fallback) t.executorFallback = fallback;
+            if (t.toolRoute && toolRouteWhy) {
+              t.toolRoute = {
+                ...t.toolRoute,
+                chosen: pick!,
+                missing: [],
+                why: toolRouteWhy,
+                qualified: Object.values(s.runners).filter(runner => runner.enabled !== false && !toolExcluded.has(runner.id)).map(runner => runner.id),
+              };
+            }
           });
           if(pick) routeAdmission!.checkpoint(task);
         }));
@@ -576,11 +621,12 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         const skipped = new Map(excluded.map(e => [e.id, e.reason]));
         for (const [executor, reason] of remoteSkipped) if (!skipped.has(executor)) skipped.set(executor, reason);
         if (task.requestedExecutor && requestedUnavailable && !skipped.has(task.requestedExecutor)) skipped.set(task.requestedExecutor, requestedUnavailable);
+        const paceWhy = [pickReason ?? "available", ...new Set([...remoteSkipped.keys(), ...tried])].map((value, index) => index ? `${value} busy` : value).join("; ");
         routing = {
           ...(selection ? { policy: projectPolicy(selection) } : {}),
           kind, kindSource: initial.kind === null ? "classifier" : "brief",
           rule: selection ? "project order" : ruleFor(kind, s).kinds?.join(", ") ?? "everything else", chosen: pick,
-          why: [pickReason ?? "available", ...new Set([...remoteSkipped.keys(), ...tried])].map((value, index) => index ? `${value} busy` : value).join("; "),
+          why: toolRouteWhy ? `${toolRouteWhy}; ${paceWhy}` : paceWhy,
           skipped: [...skipped].map(([executor, reason]) => ({ executor, reason })),
         };
       }
@@ -739,7 +785,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           if (++policyChanges > 20) throw new CoreError("conflict", "Executor eligibility keeps changing; retry the task");
           i--; continue;
         }
-        const refreshedDispatch=work?await resolveTaskDispatch(launchCtx,task,currentStrategy,prepared.status,triedCandidates,new Set(policyExcluded.keys())):undefined;
+        const refreshedDispatch=work?await resolveTaskDispatch(launchCtx,task,currentStrategy,prepared.status,triedCandidates,new Set([...policyExcluded.keys(), ...toolExcluded])):undefined;
         const valid = await withLock(ctx, "slots", () => withLock(ctx, PROJECT_STRATEGIES_LOCK, async () => {
           routeAdmission!.revalidate();
           if (policySnapshot && projectRevision(readProjectStrategies(ctx), policySnapshot.repoKey) !== policySnapshot.rev) return false;
@@ -748,7 +794,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           if(work){
             const fresh=refreshedDispatch!;
             const original=dispatchCandidates.find(c=>c.runner===pick);
-            const selected=fresh.request.candidates.find(c=>!policyExcluded.has(c.runner)&&routeAdmission!.candidates.includes(c.runner)&&c.id===original?.id&&fresh.proposal?.state==="ranked"&&fresh.proposal.choices.some(choice=>choice.id===c.id));
+            const selected=fresh.request.candidates.find(c=>!policyExcluded.has(c.runner)&&!toolExcluded.has(c.runner)&&routeAdmission!.candidates.includes(c.runner)&&c.id===original?.id&&fresh.proposal?.state==="ranked"&&fresh.proposal.choices.some(choice=>choice.id===c.id));
             const stillEligible=!!selected;
             if(!selected||!stillEligible||!reserveDispatch(launchCtx,id,selected,fresh))return false;
           }
@@ -759,9 +805,10 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           if (++policyChanges > 20) throw new CoreError("conflict", "Executor evidence changed before dispatch; retry the task");
           i--; continue;
         }
+        const refreshedWhy = pickNote ?? candidate.reason;
         routing = { ...routing!, eligibility: prepared.decision,
           ...(prepared.decision.state === "uncertain" ? { fallback: "uncertain" as const } : {}),
-          why: pickNote ?? candidate.reason };
+          why: toolRouteWhy ? `${toolRouteWhy}; ${refreshedWhy}` : refreshedWhy };
         task = await withLock(ctx, "slots", () => withLock(ctx, PROJECT_STRATEGIES_LOCK, async () => {
           routeAdmission!.revalidate();
           if(policySnapshot && projectRevision(readProjectStrategies(ctx),policySnapshot.repoKey)!==policySnapshot.rev)

@@ -31,6 +31,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - Desktop stays signed in when the local service answers slowly under load: transient hello/snapshot/event-stream timeouts use the same consecutive-miss tolerance as heartbeats, log a distinct `stopped: …` reason when a session does end, and the task pane no longer shows a red alert for `Service is connecting` while reconnecting. A transient disconnect against the same service identity reopens the event stream with the existing cookie session instead of clearing it and running a full desktop sign-in. When session reuse itself fails (service identity changed, or reuse probes exhausted), the desktop falls back to full sign-in instead of re-probing forever.
 - Dispatcher now lets you add a ready agent to a routing list even if its last test task failed.
+||||||| parent of 966648066 (feat: route workflow steps by the runner tools list)
+### Added
+
+- A workflow step's `needs` now routes only to executors whose `runners.<id>.tools` list includes every need. When none does, the step is not launched on another executor: the prompt tells the agent to report those surfaces as unverified, and the run shows the missing tool.
 
 ## [0.20.2] - 2026-12-01
 

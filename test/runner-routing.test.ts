@@ -248,3 +248,95 @@ test("balance on: a retry after the first executor failed is not described as le
   expect(result.attempts[0].routing?.why.startsWith("least loaded")).toBe(false);
   expect(result.attempts[0].routing?.chosen).toBe("opencode#tse");
 });
+
+function withTools(lists: Record<string, Array<"browser" | "desktop" | "tui">>) {
+  const parsed = validateStrategy({
+    planner: "claude-code", providers: { "claude-code": {}, codex: {}, cursor: {} },
+    pacing: { policy: "priority" },
+    routing: [{ kinds: ["tests", "refactor"], executors: ["codex", "cursor"] }, { default: ["cursor"] }],
+  }, "/x");
+  for (const [id, tools] of Object.entries(lists)) parsed.runners[id] = { ...parsed.runners[id]!, tools };
+  return parsed;
+}
+
+test("a workflow step runs only on a runner that advertises every need", async () => {
+  const tools = withTools({ codex: ["browser"], cursor: ["desktop"] });
+  const { ctx, task, deps } = setup();
+  deps.loadStrategy = () => tools;
+  const status = deps.computeStatus!;
+  deps.computeStatus = async (...args) => {
+    const st = await status(...args);
+    return { ...st, providers: st.providers.map(p => ({ ...p, blockedReason: undefined, blockedUntil: undefined })) };
+  };
+  updateTask(ctx, task.id, t => {
+    t.toolRoute = { needs: ["desktop"], qualified: ["cursor"], missing: [], chosen: null, why: "advertises desktop" };
+  });
+  const result = await runTask(ctx, task.id, deps);
+  expect(result.state).toBe("done");
+  expect(result.attempts[0].executor).toBe("cursor");
+  expect(result.attempts[0].routing?.why.startsWith("advertises desktop")).toBe(true);
+  expect(result.toolRoute).toMatchObject({ chosen: "cursor", missing: [], why: "advertises desktop" });
+  const skipped = result.attempts[0].routing?.skipped.find(entry => entry.executor === "codex");
+  expect(skipped?.reason).toContain("does not advertise desktop");
+});
+
+test("a workflow step with no qualifying runner is not launched", async () => {
+  const tools = withTools({ codex: ["browser"], cursor: ["browser"] });
+  const { ctx, task, deps } = setup();
+  deps.loadStrategy = () => tools;
+  let launched = false;
+  deps.runAttempt = async () => { launched = true; throw new Error("must not launch"); };
+  updateTask(ctx, task.id, t => {
+    t.toolRoute = {
+      needs: ["tui"], qualified: [], missing: ["tui"], chosen: null,
+      why: "No executor advertises tui; report those surfaces as unverified.",
+    };
+  });
+  const result = await runTask(ctx, task.id, deps);
+  expect(launched).toBe(false);
+  expect(result.state).toBe("failed");
+  expect(result.attempts).toHaveLength(0);
+  expect(result.result?.report).toContain("No executor advertises tui");
+  expect(result.toolRoute?.chosen).toBeNull();
+});
+
+test("ordinary routing is unchanged when the task has no tool route", async () => {
+  const tools = withTools({ codex: ["browser"], cursor: ["desktop"] });
+  const { ctx, task, deps } = setup();
+  deps.loadStrategy = () => tools;
+  const result = await runTask(ctx, task.id, deps);
+  expect(result.attempts[0].routing).toMatchObject({ chosen: "cursor", why: "on pace" });
+  expect(result.toolRoute).toBeUndefined();
+});
+
+test("managed dispatch drops runners that lack a needed tool", async () => {
+  const ctx = fakeCtx();
+  mkdirSync(ctx.pacerHome, { recursive: true });
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), JSON.stringify({
+    planner: "claude-code",
+    accounts: {"claude-code": {kind: "claude"}, codex: {kind: "codex"}, tse: {kind: "endpoint", usage: "quota", quota_source: "arkcli"}},
+    runners: {
+      codex: {max_tasks: 3, tools: ["browser"], models: [{id: "provider/deep", tier: "medium"}]},
+      "opencode#tse": {model: "go/t", max_tasks: 3, tools: ["desktop"]},
+    },
+    pacing: {policy: "priority", order: ["codex", "opencode#tse"], balance: "least-loaded"},
+    routing: [{default: ["codex", "opencode#tse"]}],
+    dispatch: {steps: [{id: "fixture", capacity: "unknown"}]},
+  }));
+  const s = loadStrategy(ctx);
+  const deps = queueDeps(s);
+  const plain = queueTask(ctx, "plain");
+  registerWork(ctx, plain.id, {});
+  dispatchDatabase(ctx).run("UPDATE work_nodes SET options=json_set(options,'$.delegationEnforcement','cooperative') WHERE task_id=?", [plain.id]);
+  expect((await runTask(ctx, plain.id, deps)).attempts[0].executor).toBe("codex");
+  const task = queueTask(ctx, "needs desktop");
+  registerWork(ctx, task.id, {});
+  dispatchDatabase(ctx).run("UPDATE work_nodes SET options=json_set(options,'$.delegationEnforcement','cooperative') WHERE task_id=?", [task.id]);
+  updateTask(ctx, task.id, t => {
+    t.toolRoute = { needs: ["desktop"], qualified: ["opencode#tse"], missing: [], chosen: null, why: "advertises desktop" };
+  });
+  const result = await runTask(ctx, task.id, deps);
+  expect(result.attempts[0].executor).toBe("opencode#tse");
+  expect(result.attempts[0].routing?.why.startsWith("advertises desktop")).toBe(true);
+  expect(result.toolRoute?.chosen).toBe("opencode#tse");
+}, 15_000);

@@ -246,6 +246,12 @@ The pump, runner exits and API reads drain eligible queued work.
 Use `runner.set` to edit enabled, model, max_tasks or rank; `runner.reorder` takes
 a permutation of all non-planner executor ids. The planner cannot be disabled.
 
+`runners.<id>.tools` lists the evidence tools that executor can drive: `browser`, `desktop` and `tui`.
+A workflow step's `needs` is matched against this list, and this list is the only source for that match.
+The step runs only on an executor whose tools include every need. When no enabled executor does,
+the step is not run on another executor: its prompt tells the agent to report the missing surfaces
+as unverified, and the run shows which tool was missing.
+
 `PACER=off` disables planner pacing enforcement for a session (for example,
 `PACER=off claude`). `pacer pause <duration>` (for example, `pacer pause 1h`) or
 the tray menu's **Pause 1h** pauses new delegation; running tasks continue.

@@ -41,6 +41,7 @@ import {
 } from "../workflow/schema";
 import { requireStepWorker } from "../workflow/step-identity";
 import { spawnRunner, type SpawnRunner } from "../tasks/api";
+import { readTask } from "../tasks/store";
 import { orchestratorTaskIdForGrant, verifyRunGrant } from "../workflow/run-grant";
 import { PLANNERS } from "../config/strategy";
 import { callerParticipant, localHuman } from "../messaging/participants";
@@ -239,7 +240,7 @@ export const workflowOps: Record<string, OpDef> = {
     },
   }),
   "run.get": op({
-    description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).",
+    description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, or a live run grant for its own run (expect_rev for sync/publish).",
     params: z.object({ id: runId }),
     handler: (ctx, p) => {
       // R3-I2: grants may read their own run (CLI sync/publish fetch expect_rev via run.get).
@@ -254,7 +255,14 @@ export const workflowOps: Record<string, OpDef> = {
       }
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
-      const steps = stepsOfRun(ctx, p.id);
+      const steps = stepsOfRun(ctx, p.id).map(step => {
+        const route = step.taskId ? readTask(ctx, step.taskId)?.toolRoute : undefined;
+        if (!route) return step;
+        return {
+          ...step,
+          routing: { chosen: route.chosen, why: route.why, missing: route.missing, qualified: route.qualified },
+        };
+      });
       // Additive graph projection for clients (TUI tree): types + edges from the
       // exact stored definition only — never fall back to another version's graph
       // (clients render a flat startedAt order when the exact def is missing).

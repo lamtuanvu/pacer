@@ -189,6 +189,7 @@ test("replayOutbox counts publish_hold as workflow attention for v2 aggregates",
     { seq: 4, at: 1, envelope: counts(0) },
   ]);
   expect(isWorkflowAttentionId("publish_hold:r1")).toBe(true);
+  expect(isWorkflowAttentionId("missing_tool:r1:step#1")).toBe(true);
   const replay = replayOutbox(ctx, 0);
   expect(replay.workflowOpen.get(2)).toBe(1);
   expect(replay.workflowProblemsOpen.get(2)).toBe(1);
