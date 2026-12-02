@@ -37,6 +37,9 @@ pub fn params(name: &str, value: &Value) -> Result<Value, &'static str> {
             value,
             &["notifier", "notification_permission", "notification_alerts"],
         )),
+        "runner.add" if value["agent"] == "grok" && value["interactive"] != "runner-add" => {
+            Err("agent: \"grok\" requires protocol 3")
+        }
         // `update_channel` is a protocol 3 addition; the frozen 2.x config.set keys stay as documented.
         "config.set" if value.get("key").is_some_and(|key| key == "update_channel") => {
             Err("key: \"update_channel\" requires protocol 3")

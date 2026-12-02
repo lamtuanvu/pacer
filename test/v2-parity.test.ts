@@ -104,3 +104,8 @@ test('v2 hello and schemas retain the frozen operation surface and property orde
     });
   }
 });
+
+test("Grok runner creation uses protocol 3", () => {
+  expect(() => v2Params("runner.add", { agent: "grok" })).toThrow("requires protocol 3");
+  expect(v2Params("runner.add", { agent: "cursor" })).toEqual({ agent: "cursor" });
+});

@@ -260,7 +260,7 @@ test.skipIf(!front)("strategy.build writes the same intent files, prompt and ter
   const request = requests([["strategy.build", {agent: "cursor"}]]);
   const rejected = await exchange(bad, request, false);
   expect(rejected).toEqual(await exchange(bad, request, true));
-  expect(rejected[0].error).toMatchObject({data:{code:"invalid_input"}, message:"cursor-agent is not the Cursor CLI (found: grok 2.0.6). Repoint it to Cursor."});
+  expect(rejected[0].error).toMatchObject({data:{code:"invalid_input"}, message:"Grok Build authentication could not be verified. Run grok login for this account."});
   const logs = homes.map(dir => readFileSync(join(dir, "terminal.log"), "utf8").trim().split("\n").length);
   expect(logs[0]).toBe(logs[1]!);
   const enforced = requests([["strategy.build", {}], ["executor.setup.candidates", {}], ["setup.init", { planner: "codex" }]]);
