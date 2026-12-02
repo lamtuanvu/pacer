@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runAttempt } from "../src/exec/direct";
-import { adoptCreatedOpencodeSession, createdOpencodeSession } from "../src/exec/opencode-session";
+import { adoptCreatedOpencodeSession, createdOpencodeSession, observeOpencodeSessionList, OPENCODE_SESSIONS_BEFORE, snapshotOpencodeSessions } from "../src/exec/opencode-session";
 import { startRunMonitor } from "../src/plugins/executor-run-monitor";
 import { fakeCtx, tmpDir } from "./helpers";
 import type { Ctx } from "../src/types";
@@ -27,7 +27,7 @@ import {
 import { addWakeup, claimedWakeups, getTurn, liveTurn, stepWakeRef } from "../src/workflow/wakeups";
 import { recordStepResult, startRun } from "../src/workflow/engine";
 import { advanceRuns } from "../src/workflow/tick";
-import { adoptDiscoveredPlannerSession, orchestrateRuns, settleTurn, startTurn } from "../src/workflow/orchestrator";
+import { adoptDiscoveredPlannerSession, orchestrateRuns, readPlannerSessionLifecycle, settleTurn, startTurn } from "../src/workflow/orchestrator";
 import { COALESCE_WINDOW_S, parseSpent, serializeBudget } from "../src/workflow/budget";
 import type { WorkflowDef } from "../src/workflow/schema";
 import type { ProviderCfg } from "../src/config/strategy";
@@ -522,7 +522,7 @@ exit 0
     expect(listDecisions(interactive, run.id).some(d => d.kind === "session_fallback" && /interactive/i.test(d.reason))).toBe(true);
     updateTask(interactive, task.id, t => {
       t.run = {
-        dir: tmpDir(), attempt: 1, executor: "claude-code", startedAt: READY, mode: "current",
+        dir: tmpDir(), attempt: 1, executor: "claude-code", startedAt: READY + 1, mode: "current",
         workdir: tmpDir(), logFile: tmpDir(), agentSession: { id: "from-interactive", source: "lookup" },
       };
     });
@@ -1036,7 +1036,134 @@ exit 0
     );
     expect(negative.exec.code).toBe(1);
     expect(negative.resumeRejected).toBeUndefined();
+    const quoted = await refusedResumeAttempt(
+      "Test assertion failed; expected error text No conversation found with session ID example-id but got a different message",
+      "unrelated process failure",
+    );
+    expect(quoted.resumeRejected).toBeUndefined();
+    const logged = await refusedResumeAttempt(
+      "Unexpected application log:\nSession not found: cache-entry",
+      "unrelated process failure",
+    );
+    expect(logged.resumeRejected).toBeUndefined();
   }, 30_000);
+
+  test("a diagnostic names the CLI line or Claude's result, not ordinary output", () => {
+    expect(resumeRejected("No conversation found with session ID")).toBe(true);
+    expect(resumeRejected("could not resume")).toBe(true);
+    expect(resumeRejected("No conversation found with session ID: wanted", "wanted")).toBe(true);
+    expect(resumeRejected("No conversation found with session ID: other", "wanted")).toBe(false);
+    expect(resumeRejected('{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: sid-1"]}')).toBe(true);
+    expect(resumeRejected('{"subtype":"error_during_execution","is_error":true}')).toBe(false);
+    expect(resumeRejected("Test assertion failed; expected error text No conversation found with session ID example-id but got a different message")).toBe(false);
+    expect(resumeRejected("Unexpected application log:\nSession not found: cache-entry")).toBe(false);
+    expect(resumeRejected("Session not found: cache-entry")).toBe(false);
+    expect(nativeResumeRejected({
+      resumed: true, code: 1,
+      stdout: "Test assertion failed; expected error text No conversation found with session ID example-id but got a different message",
+      stderr: "unrelated process failure",
+    })).toBe(false);
+    expect(nativeResumeRejected({
+      resumed: true, code: 1,
+      stdout: "Unexpected application log:\nSession not found: cache-entry",
+      stderr: "unrelated process failure",
+    })).toBe(false);
+    expect(nativeResumeRejected({
+      resumed: true, code: 1,
+      stdout: '{"type":"result","is_error":true,"errors":["No conversation found with session ID: dead-session-id"]}',
+      stderr: "unrelated process failure",
+      sessionId: "dead-session-id",
+    })).toBe(true);
+  });
+
+  test("an unreadable OpenCode list is unknown and is not an empty store", async () => {
+    const bin = tmpDir();
+    const ctx = fakeCtx({ now: NOW });
+    ctx.env = { ...ctx.env, PATH: `${bin}:/usr/bin:/bin`, HOME: ctx.home, PACER_LOGIN_ENV: "off" };
+    const task = createTask(ctx, { brief: { goal: "orch", repo: tmpDir() }, kind: "orchestrate", requestedExecutor: null, timeoutS: 30 });
+    const dir = tmpDir();
+    writeFileSync(join(bin, "opencode"), `#!/bin/sh
+if [ "$1" = session ]; then printf '%s\\n' 'not JSON'; exit 0; fi
+exit 0
+`);
+    chmodSync(join(bin, "opencode"), 0o755);
+    await snapshotOpencodeSessions(dir, task.id, task.brief.repo, { PATH: ctx.env.PATH, HOME: ctx.home });
+    const snap = JSON.parse(readFileSync(join(dir, OPENCODE_SESSIONS_BEFORE), "utf8")) as { ok: boolean; ids: string[]; complete: boolean };
+    expect(snap.ok).toBe(false);
+    expect(snap.complete).toBe(false);
+    updateTask(ctx, task.id, t => {
+      t.state = "running";
+      t.run = {
+        dir, attempt: 1, executor: "opencode", startedAt: NOW, mode: "current",
+        workdir: task.brief.repo, logFile: join(dir, "log"),
+      };
+    });
+    await adoptCreatedOpencodeSession(ctx, task.id, readTask(ctx, task.id)!.run!);
+    expect(readTask(ctx, task.id)!.run?.agentSession).toBeUndefined();
+    expect(observeOpencodeSessionList("not JSON", task.id)).toEqual({ ok: false });
+    expect(observeOpencodeSessionList("[]", task.id)).toEqual({ ok: true, ids: [], complete: true });
+    const page = JSON.stringify(Array.from({ length: 20 }, (_, i) => ({ id: `oc-${i}`, title: `pacer ${task.id}`, time: { created: i } })));
+    const full = observeOpencodeSessionList(page, task.id);
+    expect(full.ok).toBe(true);
+    if (full.ok) expect(full.complete).toBe(false);
+  });
+
+  test("OpenCode adoption uses the launch store and ignores an incomplete page", async () => {
+    const bin = tmpDir();
+    const storeA = tmpDir();
+    const storeB = tmpDir();
+    const ctx = fakeCtx({ now: NOW });
+    const repo = tmpDir();
+    const dir = tmpDir();
+    const task = createTask(ctx, { brief: { goal: "orch", repo }, kind: "orchestrate", requestedExecutor: null, timeoutS: 30 });
+    writeFileSync(join(bin, "opencode"), `#!/bin/sh
+dir="\${XDG_DATA_HOME:-/missing}"
+if [ "$1" = session ]; then cat "$dir/sessions.json"; exit 0; fi
+exit 0
+`);
+    chmodSync(join(bin, "opencode"), 0o755);
+    writeFileSync(join(storeA, "sessions.json"), "[]");
+    writeFileSync(join(storeB, "sessions.json"), JSON.stringify([
+      { id: "oc-unrelated", title: `pacer ${task.id}`, time: { created: 1 } },
+    ]));
+    ctx.env = {
+      ...ctx.env, PATH: `${bin}:/usr/bin:/bin`, HOME: ctx.home,
+      XDG_DATA_HOME: storeB, PACER_LOGIN_ENV: "off",
+    };
+    await snapshotOpencodeSessions(dir, task.id, repo, {
+      PATH: `${bin}:/usr/bin:/bin`, HOME: ctx.home, XDG_DATA_HOME: storeA,
+    });
+    const snap = JSON.parse(readFileSync(join(dir, OPENCODE_SESSIONS_BEFORE), "utf8")) as { env?: { XDG_DATA_HOME?: string } };
+    expect(snap.env?.XDG_DATA_HOME).toBe(storeA);
+    writeFileSync(join(storeA, "sessions.json"), JSON.stringify([
+      { id: "oc-new", title: `pacer ${task.id}`, time: { created: 2 } },
+    ]));
+    updateTask(ctx, task.id, t => {
+      t.state = "running";
+      t.run = {
+        dir, attempt: 1, executor: "opencode", startedAt: NOW, mode: "current",
+        workdir: repo, logFile: join(dir, "log"),
+      };
+    });
+    await adoptCreatedOpencodeSession(ctx, task.id, readTask(ctx, task.id)!.run!);
+    expect(readTask(ctx, task.id)!.run?.agentSession).toEqual({ id: "oc-new", source: "lookup" });
+
+    const truncated = tmpDir();
+    writeFileSync(join(truncated, OPENCODE_SESSIONS_BEFORE), JSON.stringify({
+      ok: true, ids: ["oc-old"], complete: false, path: `${bin}:/usr/bin:/bin`,
+      env: { PATH: `${bin}:/usr/bin:/bin`, XDG_DATA_HOME: storeA },
+    }));
+    const other = createTask(ctx, { brief: { goal: "orch", repo }, kind: "orchestrate", requestedExecutor: null, timeoutS: 30 });
+    updateTask(ctx, other.id, t => {
+      t.state = "running";
+      t.run = {
+        dir: truncated, attempt: 1, executor: "opencode", startedAt: NOW, mode: "current",
+        workdir: repo, logFile: join(truncated, "log"),
+      };
+    });
+    await adoptCreatedOpencodeSession(ctx, other.id, readTask(ctx, other.id)!.run!);
+    expect(readTask(ctx, other.id)!.run?.agentSession).toBeUndefined();
+  });
 });
 
 async function refusedResumeAttempt(stdout: string, stderr: string) {
@@ -1046,12 +1173,14 @@ async function refusedResumeAttempt(stdout: string, stderr: string) {
     ...ctx.env, PATH: `${bin}:/usr/bin:/bin`, HOME: ctx.home,
     PACER_HOME: ctx.pacerHome, PACER_LOGIN_ENV: "off",
   };
+  writeFileSync(join(bin, "stdout.txt"), stdout);
+  writeFileSync(join(bin, "stderr.txt"), stderr);
   writeFileSync(join(bin, "claude"), `#!/bin/sh
 found=0
 for arg in "$@"; do [ "$arg" = --resume ] && found=1; done
 if [ "$found" = 1 ]; then
-  printf '%s\\n' ${JSON.stringify(stdout)}
-  printf '%s\\n' ${JSON.stringify(stderr)} >&2
+  cat ${JSON.stringify(join(bin, "stdout.txt"))}
+  cat ${JSON.stringify(join(bin, "stderr.txt"))} >&2
   exit 1
 fi
 exit 0
@@ -1095,3 +1224,221 @@ async function ownedArgv(ctx: Ctx, task: TaskRecord, cfg: ProviderCfg): Promise<
   if (plan.refused !== undefined) throw new Error(plan.refused);
   return plan.launch.argv;
 }
+
+const RUNNERS = ["claude-code", "codex", "cursor", "opencode"] as const;
+
+function writeAllPlanners(ctx: Ctx, planner: string): void {
+  mkdirSync(ctx.pacerHome, { recursive: true });
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"),
+    `planner: ${planner}\nexecution: { backend: direct, launch_mode: headless, worktree: never }\nproviders:\n  claude-code: {}\n  codex: {}\n  cursor: {}\n  opencode: { via: opencode, model: ollama/q, usage: unmetered }\n`);
+}
+
+function otherPlanner(runner: string): string {
+  return runner === "claude-code" ? "codex" : "claude-code";
+}
+
+/** Put a session on the attempt the way a launched runner would, then adopt it if the run does not have one yet. */
+function ownSession(ctx: Ctx, runId: string, turn: { id: string; taskId?: string | null; startedAt: number; planner: string }, sessionId: string): void {
+  updateTask(ctx, turn.taskId!, t => {
+    t.run = {
+      dir: tmpDir(), attempt: 1, executor: turn.planner, startedAt: turn.startedAt, mode: "current",
+      workdir: tmpDir(), logFile: tmpDir(), agentSession: { id: sessionId, source: "header" },
+    };
+  });
+  adoptDiscoveredPlannerSession(ctx, runId, turn.id, readTask(ctx, turn.taskId!)!);
+}
+
+async function ownedFirstTurn(ctx: Ctx, planner: string) {
+  writeAllPlanners(ctx, planner);
+  addDefinition(ctx, chain, "source");
+  const run = insertRun(ctx, { workflow: "t/orch-chain", version: 1, repo: tmpDir(), brief: "secret brief" });
+  addWakeup(workflowDatabase(ctx), {
+    runId: run.id, cause: "step_failed", ref: "one#1", createdAt: NOW - COALESCE_WINDOW_S,
+  });
+  const turn = await startTurn(ctx, run.id, { spawn: () => 1, plannerEligible: () => true });
+  expect(turn).not.toBeNull();
+  const sessionId = turn!.sessionId ?? "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  ownSession(ctx, run.id, turn!, sessionId);
+  expect(getRun(ctx, run.id)!.sessionId).toBe(sessionId);
+  await settleTurn(ctx, turn!.id, { outcome: "done" });
+  return { runId: run.id, sessionId, taskId: turn!.taskId! };
+}
+
+describe("planner session lifecycle across runners", () => {
+  for (const runner of RUNNERS) {
+    test(`planner change × ${runner} does not resume the other planner's session`, async () => {
+      const ctx = fakeCtx({ now: NOW });
+      const prior = await ownedFirstTurn(ctx, otherPlanner(runner));
+      const rev = getRun(ctx, prior.runId)!.rev;
+      await callOp(ctx, "run.set_planner", { id: prior.runId, planner: runner, expect_rev: rev });
+      addWakeup(workflowDatabase(ctx), {
+        runId: prior.runId, cause: "step_failed", ref: "one#2", createdAt: NOW - COALESCE_WINDOW_S,
+      });
+      const turn = await startTurn({ ...ctx, now: READY }, prior.runId, { spawn: () => 1, plannerEligible: () => true });
+      expect(turn!.planner).toBe(runner);
+      adoptDiscoveredPlannerSession(ctx, prior.runId, turn!.id, readTask(ctx, turn!.taskId!)!);
+      const task = readTask(ctx, turn!.taskId!)!;
+      expect(task.brief.goal).toContain("planner handover");
+      expect(task.orchestratorSession?.resume).not.toBe(true);
+      expect(task.orchestratorSession?.id ?? "").not.toBe(prior.sessionId);
+      expect(getRun(ctx, prior.runId)!.sessionId ?? "").not.toBe(prior.sessionId);
+      const life = readPlannerSessionLifecycle(ctx, prior.runId, turn!.id);
+      if (life.state === "owned") {
+        expect(life.planner).toBe(runner);
+        expect(life.sessionId).not.toBe(prior.sessionId);
+      } else {
+        expect(life.state).toBe("pending-handover");
+      }
+    });
+
+    test(`launch failure × ${runner} does not adopt the previous planner's session`, async () => {
+      const ctx = fakeCtx({ now: NOW });
+      const prior = await ownedFirstTurn(ctx, otherPlanner(runner));
+      const rev = getRun(ctx, prior.runId)!.rev;
+      await callOp(ctx, "run.set_planner", { id: prior.runId, planner: runner, expect_rev: rev });
+      addWakeup(workflowDatabase(ctx), {
+        runId: prior.runId, cause: "step_failed", ref: "one#2", createdAt: NOW - COALESCE_WINDOW_S,
+      });
+      const failed = await startTurn({ ...ctx, now: READY }, prior.runId, {
+        spawn: () => { throw new Error("spawn failed before the runner started"); },
+        plannerEligible: () => true,
+      });
+      expect(failed!.status).toBe("failed");
+      expect(failed!.sessionId ?? "").not.toBe(prior.sessionId);
+      expect(getRun(ctx, prior.runId)!.sessionId ?? "").not.toBe(prior.sessionId);
+      const failedLife = readPlannerSessionLifecycle(ctx, prior.runId);
+      expect(failedLife.state === "owned" && failedLife.sessionId === prior.sessionId).toBe(false);
+      const retry = await startTurn({ ...ctx, now: READY + 120 }, prior.runId, { spawn: () => 1, plannerEligible: () => true });
+      expect(retry!.planner).toBe(runner);
+      const task = readTask(ctx, retry!.taskId!)!;
+      expect(task.orchestratorSession?.id ?? retry!.sessionId ?? "").not.toBe(prior.sessionId);
+      if (runner !== "claude-code") {
+        expect(task.orchestratorSession?.resume).not.toBe(true);
+        expect(task.brief.goal).toContain("planner handover");
+        expect(readPlannerSessionLifecycle(ctx, prior.runId, retry!.id).state).toBe("pending-handover");
+      }
+    });
+
+    test(`refusal timing × ${runner} keeps the step until the handover reports it`, async () => {
+      const ctx = fakeCtx({ now: NOW });
+      writeAllPlanners(ctx, runner);
+      const flow: WorkflowDef = {
+        id: `t/refuse-${runner}`,
+        version: 1,
+        entry: "plan",
+        steps: {
+          plan: { type: "agent", role: "orchestrator", prompt: "PLAN-PROMPT-UNIQUE" },
+          end: { type: "end" },
+        },
+        edges: [{ from: "plan", to: "end" }],
+      };
+      addDefinition(ctx, flow, "source");
+      const spawn: SpawnRunner = () => 1;
+      const orch = { spawn, plannerEligible: () => true };
+      const started = await startRun(ctx, { workflow: flow.id, repo: tmpDir(), brief: "Build it" }, spawn);
+      ctx.now = READY;
+      await advanceRuns(ctx, spawn, undefined, orch);
+      const first = liveTurn(ctx, started.id)!;
+      if (!first.sessionId) ownSession(ctx, started.id, first, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+      expect(getRun(ctx, started.id)!.sessionId).toBeTruthy();
+      await settleTurn(ctx, first.id, { outcome: "done" });
+      const plan = stepsOfRun(ctx, started.id).find(step => step.stepId === "plan")!;
+      addWakeup(workflowDatabase(ctx), {
+        runId: started.id, cause: "orchestrator_step",
+        ref: stepWakeRef(started.id, plan.stepId, plan.attempt), createdAt: NOW - COALESCE_WINDOW_S,
+      });
+      const again = await startTurn(ctx, started.id, orch);
+      expect(readTask(ctx, again!.taskId!)!.orchestratorSession?.resume).toBe(true);
+      const tick = advanceRuns(ctx, spawn, undefined, orch);
+      updateTask(ctx, again!.taskId!, t => {
+        t.state = "failed";
+        t.result = {
+          status: "failed", executor: runner, model: null, files: "", backend: "direct",
+          report: "ordinary stdout from the agent", resumeRejected: true,
+        };
+      });
+      await tick;
+      const step = stepsOfRun(ctx, started.id).find(row => row.stepId === "plan")!;
+      expect(step.status).toBe("running");
+      const task = readTask(ctx, again!.taskId!)!;
+      expect(task.state).toBe("queued");
+      expect(task.brief.goal).toContain("PLAN-PROMPT-UNIQUE");
+      expect(task.brief.goal).toContain("planner handover");
+      expect(getTurn(ctx, again!.id)!.status).toBe("running");
+      expect(claimedWakeups(ctx, again!.id).some(wake => wake.cause === "orchestrator_step")).toBe(true);
+      recordStepResult(ctx, again!.taskId!, { ok: true });
+      updateTask(ctx, again!.taskId!, t => { t.state = "done"; });
+      await advanceRuns(ctx, spawn, undefined, orch);
+      expect(stepsOfRun(ctx, started.id).find(row => row.stepId === "plan")!.status).toBe("done");
+      expect(getRun(ctx, started.id)!.status).toBe("done");
+    }, 20_000);
+
+    test(`fast settlement × ${runner} records the session and the next turn resumes it`, async () => {
+      const ctx = fakeCtx({ now: NOW });
+      writeAllPlanners(ctx, runner);
+      const bin = tmpDir();
+      ctx.env = {
+        ...ctx.env, PATH: `${bin}:/usr/bin:/bin`, HOME: ctx.home,
+        PACER_HOME: ctx.pacerHome, PACER_LOGIN_ENV: "off",
+      };
+      addDefinition(ctx, chain, "source");
+      const run = insertRun(ctx, { workflow: "t/orch-chain", version: 1, repo: tmpDir(), brief: "secret brief" });
+      addWakeup(workflowDatabase(ctx), {
+        runId: run.id, cause: "step_failed", ref: "one#1", createdAt: NOW - COALESCE_WINDOW_S,
+      });
+      const turn = await startTurn(ctx, run.id, { spawn: () => 1, plannerEligible: () => true });
+      const dir = tmpDir();
+      const repo = tmpDir();
+      const discovered = runner === "opencode"
+        ? "oc-new"
+        : runner === "claude-code"
+          ? turn!.sessionId!
+          : "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+      if (runner === "codex") {
+        writeFileSync(join(dir, "stderr"), `session id: ${discovered}\n`);
+      } else if (runner === "opencode") {
+        writeFileSync(join(bin, "opencode"), `#!/bin/sh
+if [ "$1" = session ]; then
+  printf '%s\\n' '[{"id":"oc-old","title":"pacer ${turn!.taskId}","time":{"created":1}},{"id":"oc-new","title":"pacer ${turn!.taskId}","time":{"created":2}}]'
+  exit 0
+fi
+exit 0
+`);
+        chmodSync(join(bin, "opencode"), 0o755);
+        writeFileSync(join(dir, OPENCODE_SESSIONS_BEFORE), JSON.stringify({
+          ok: true, ids: ["oc-old"], complete: true, path: `${bin}:/usr/bin:/bin`,
+          env: { PATH: `${bin}:/usr/bin:/bin` },
+        }));
+      } else {
+        writeFileSync(join(dir, "agent-session-id"), discovered);
+      }
+      writeFileSync(join(dir, "exit"), "0");
+      updateTask(ctx, turn!.taskId!, t => {
+        t.state = "running";
+        t.run = {
+          dir, attempt: 1, executor: runner, startedAt: turn!.startedAt, mode: "current",
+          workdir: repo, logFile: join(dir, "log"),
+        };
+      });
+      const monitor = startRunMonitor(ctx, turn!.taskId!, dir, { pollMs: 20 });
+      try {
+        for (let i = 0; i < 40 && readTask(ctx, turn!.taskId!)?.run?.agentSession?.id !== discovered; i++) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+      } finally {
+        await monitor.stop();
+      }
+      expect(readTask(ctx, turn!.taskId!)!.run?.agentSession?.id).toBe(discovered);
+      updateTask(ctx, turn!.taskId!, t => { t.state = "done"; });
+      await orchestrateRuns(ctx, { spawn: () => 1, plannerEligible: () => true });
+      expect(getRun(ctx, run.id)!.sessionId).toBe(discovered);
+      addWakeup(workflowDatabase(ctx), {
+        runId: run.id, cause: "step_failed", ref: "one#2", createdAt: NOW - COALESCE_WINDOW_S,
+      });
+      const next = await startTurn({ ...ctx, now: READY }, run.id, { spawn: () => 1, plannerEligible: () => true });
+      expect(next!.sessionId).toBe(discovered);
+      expect(readTask(ctx, next!.taskId!)!.orchestratorSession).toEqual({ id: discovered, resume: true });
+      expect(readTask(ctx, next!.taskId!)!.brief.goal).not.toContain("planner handover");
+    }, 20_000);
+  }
+});

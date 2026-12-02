@@ -11,7 +11,7 @@ import { parseRunnerId, resolveRunner } from "../config/runner-id";
 import { IDLE_FAIL_S, validateExecution } from "../config/execution";
 import { providerRetryingReason } from "../exec/broken";
 import { launchModeFor } from "../exec/launch";
-import { loadExec, outcome } from "../exec/direct";
+import { discoverAttemptSessionForDir, loadExec, outcome } from "../exec/direct";
 import { buildPrompt } from "../exec/prompt";
 import { resolveWorktreeBase, taskWorktreePath } from "../supervisor/worktree";
 import { readRun, stopRun } from "../supervisor/run";
@@ -30,7 +30,7 @@ import type { CallResources } from "./authority";
 import { checkoutOccupied } from "./executor-checkout";
 import { planOwnedLaunch } from "./executor-launch-plan";
 import { type RunMonitor, startRunMonitor } from "./executor-run-monitor";
-import { adoptCreatedOpencodeSessionForDir, snapshotOpencodeSessions } from "../exec/opencode-session";
+import { snapshotOpencodeSessions } from "../exec/opencode-session";
 
 interface ExecutorCaller {
   call(ctx: Ctx, pluginId: string, method: "executor.run", params: unknown,
@@ -210,7 +210,7 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
     } finally {
       if (!renewed) {
         await monitor.stop();
-        await adoptCreatedOpencodeSessionForDir(ctx, task.id, dir);
+        await discoverAttemptSessionForDir(ctx, task.id, dir);
       }
     }
     if (!renewed) throw error;
@@ -218,7 +218,7 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
     try { return await resumeOwned(ctx, cfg, readTask(ctx, task.id)!, caller, monitor); } finally { await monitor.stop(); }
   }
   await monitor.stop();
-  await adoptCreatedOpencodeSessionForDir(ctx, task.id, dir);
+  await discoverAttemptSessionForDir(ctx, task.id, dir);
   const parsed = executorAttemptOutcome.safeParse(raw);
   if (!parsed.success) throw new CoreError("plugin_refused", "direct executor returned an invalid attempt outcome");
   const out = parsed.data;
@@ -274,6 +274,7 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
     resumed: latest.kind === "orchestrate" && latest.orchestratorSession?.resume === true,
     code: out.exec.code, timedOut: out.exec.timedOut, limitHit: out.attempt.limitHit,
     stdout: out.exec.stdout, stderr: out.exec.stderr,
+    sessionId: latest.orchestratorSession?.id,
   })) (out as AttemptOutcome).resumeRejected = true;
   return out as AttemptOutcome;
 }
@@ -490,6 +491,7 @@ async function observeOwned(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, run: N
     resumed: task.kind === "orchestrate" && task.orchestratorSession?.resume === true,
     code: out.exec.code, timedOut: out.exec.timedOut, limitHit: out.attempt.limitHit,
     stdout: out.exec.stdout, stderr: out.exec.stderr,
+    sessionId: task.orchestratorSession?.id,
   })) (out as AttemptOutcome).resumeRejected = true;
   return out as AttemptOutcome;
 }

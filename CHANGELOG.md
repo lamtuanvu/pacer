@@ -20,6 +20,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - The session an interactive or other non-assigning planner actually created is stored when the engine settles the turn, so the following headless step continues it.
 - A refused resume is replaced before the claimed orchestrator step is failed, including on the last budgeted turn, so the fresh handover can still report that step.
 - A refused resume is the agent CLI's own diagnostic line, or Claude's "No conversation found with session ID" error. The same words inside ordinary output do not retire the session.
+- A planner session is adopted only from the attempt that created it. A handover that fails before the runner starts does not take the previous planner's session. An OpenCode list that is unreadable, or only the newest page, does not reuse an older session, and both list calls use the launch's session store. A fast Codex, hook, or OpenCode exit still records the id the process wrote. A resume refusal that arrives during a tick does not fail the claimed step. Ordinary log lines that mention a missing session do not retire it.
 
 ## [0.20.2] - 2026-12-01
 

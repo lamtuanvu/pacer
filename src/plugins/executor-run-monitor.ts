@@ -1,5 +1,4 @@
-import { progressPoller, rememberRetry, retryWatch } from "../exec/direct";
-import { adoptCreatedOpencodeSessionForDir } from "../exec/opencode-session";
+import { discoverAttemptSessionForDir, progressPoller, rememberRetry, retryWatch } from "../exec/direct";
 import { sessionLimitExcerpt, sessionLimitText } from "../exec/limits";
 import { inputWaitStartedAt } from "../supervisor/active-time";
 import { localRunIO, stopRun, type RunState } from "../supervisor/run";
@@ -37,7 +36,7 @@ export function startRunMonitor(ctx: Ctx, taskId: string, run: RunRef | string,
     // A fast run can exit before the first poll. Discover before returning so the
     // session this process created is still recorded.
     if (s.exit !== null) {
-      await adoptCreatedOpencodeSessionForDir(ctx, taskId, dir);
+      await discoverAttemptSessionForDir(ctx, taskId, dir);
       return true;
     }
     watched ??= startedRun(ctx, taskId, dir);

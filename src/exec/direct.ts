@@ -85,10 +85,11 @@ export function loadExec(ctx: Ctx): ExecutionCfg {
 export function parseSessionHeader(header: string): string | undefined {
   return /(?:^|\n)\s*session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=\s|$)/i.exec(header)?.[1];
 }
-async function discoverSession(ctx: Ctx, task: TaskRecord, run: RunRef) {
+/** Identity hook, Codex header, then an OpenCode id this attempt added. One path for headless, interactive, and owned runs. */
+export async function discoverAttemptSession(ctx: Ctx, task: TaskRecord, run: RunRef) {
   if (run.host || run.agentSession) return;
   try {
-    const id = readFileSync(join(run.dir, "agent-session-id"), "utf8");
+    const id = readFileSync(join(run.dir, "agent-session-id"), "utf8").trim();
     if (/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
       run.agentSession = {id, source: "lookup"};
       updateTask(ctx, task.id, t => {if (t.run?.dir === run.dir) {t.run.agentSession = run.agentSession; if (t.conversation) t.conversation.agentSessionId = id;}});
@@ -110,6 +111,13 @@ async function discoverSession(ctx: Ctx, task: TaskRecord, run: RunRef) {
   }
   // OpenCode has no identity hook. Adopt only an id this attempt added after the pre-launch snapshot.
   await adoptCreatedOpencodeSession(ctx, task.id, run);
+}
+
+export async function discoverAttemptSessionForDir(ctx: Ctx, taskId: string, dir: string): Promise<void> {
+  const task = readTask(ctx, taskId);
+  const run = task?.run;
+  if (!task || !run || run.dir !== dir) return;
+  await discoverAttemptSession(ctx, task, run);
 }
 
 /** Seconds between replays of a run's recording while its output hints at a provider retry banner. */
@@ -204,7 +212,7 @@ export function progressPoller(ctx: Ctx, task: TaskRecord, run: RunRef, watch: R
   };
   return async (s: import("../supervisor/run").RunState): Promise<"continue" | "idle" | "asked" | "limit" | "provider"> => {
     const now = Date.now() / 1000;
-    await discoverSession(ctx, task, run);
+    await discoverAttemptSession(ctx, task, run);
     const driving = humanDriving(s, now * 1000);
     const watching = !!s.interactive && !driving && !run.host && !run.takeover && run.interactionMode !== "conversation";
     // An interactive agent that hits its plan limit prints the error and waits; nothing ends the run on its own.
@@ -316,8 +324,7 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
     });
   } finally { if (eligible) withdrawHandover(ctx, task.id); }
   // A run that exits before the first poll still records its session for the next message turn.
-  if (onPoll) await discoverSession(ctx, task, run);
-  else await adoptCreatedOpencodeSession(ctx, task.id, run);
+  await discoverAttemptSession(ctx, task, run);
   if (!run.host && !run.takeover && cfg.session !== "interactive" && (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code") {
     const path = join(run.dir, "stdout");
     try {
@@ -422,6 +429,7 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
     limitHit: result.attempt.limitHit,
     stdout: exec.stdout,
     stderr: exec.stderr,
+    sessionId: task.orchestratorSession?.id,
   })) result.resumeRejected = true;
   return {
     ...result,

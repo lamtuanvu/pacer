@@ -59,7 +59,8 @@ import { budgetForDefinition, serializeBudget, serializeSpent } from "./budget";
 import { canAutoDecide, orchestratorMayApprove } from "./auto";
 import { sanitizeAnswerNote } from "./question-schema";
 import { questionEntityValue, raiseHumanStepQuestion, resolveHumanStepQuestion } from "./questions";
-import { settleOrchestratorTaskForEndedRun, settleTurn, stopLiveTurnsForRun } from "./orchestrator";
+import { recoverRejectedResumes, settleOrchestratorTaskForEndedRun, settleTurn, stopLiveTurnsForRun } from "./orchestrator";
+import { rejectedResumePending } from "./planner-session";
 import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
 import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, taskWorkMerged } from "./branch";
@@ -1733,6 +1734,13 @@ export async function onTaskSettled(ctx: Ctx, taskId: string, spawn?: SpawnRunne
   }
   if (!SETTLE_STATES.includes(task.state)) return;
   if (step.status !== "running") return;
+  // A refused resume can land after the tick's recovery scan and before this
+  // settlement. Failing the step here drops the claimed work; replace the attempt
+  // and leave the step running so the handover can still report it.
+  if (rejectedResumePending(task)) {
+    await recoverRejectedResumes(ctx, spawn ? { spawn } : {});
+    return;
+  }
   // One yield before the claim: a concurrent settlement (the request thread's
   // attach path and the tick, say) can then read the row as still running too, and
   // it is the claim below — not the luck of synchronous execution — that makes the

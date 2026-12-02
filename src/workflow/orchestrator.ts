@@ -9,7 +9,7 @@ import { createTask, readTask, TASK_DB_BUSY_TIMEOUT_MS, taskDatabase, updateTask
 import { TERMINAL_STATES, type TaskRecord } from "../tasks/types";
 import { stop as stopTaskCore } from "../core/tasks";
 import { appendActivity } from "../activity/log";
-import { isPlannerRunner, resolveRunner } from "../config/runner-id";
+import { isPlannerRunner, parseRunnerId, resolveRunner } from "../config/runner-id";
 import { loadStrategy } from "../config/strategy";
 import { withoutPlannerSession } from "../exec/process";
 import { dataPreamble, renderPrompt, STEP_RESULT_INSTRUCTION } from "./template";
@@ -53,8 +53,9 @@ import {
 } from "./pacing";
 import {
   choosePlannerSession, clearPlannerSession, defaultSessionResumable, markPlannerSession,
-  newPlannerSessionId, PLANNER_SESSION_ID, plannerAssignsFreshSession, plannerRunnerSupportsResume,
-  plannerSessionRetired, resumeRejected,
+  mayAdoptDiscoveredSession, newPlannerSessionId, PLANNER_SESSION_ID, plannerAssignsFreshSession,
+  plannerRunnerSupportsResume, plannerSessionLifecycle, plannerSessionRetired, rejectedResumePending,
+  resumeRejected, type PlannerSessionLifecycle,
 } from "./planner-session";
 
 export { getBudgetAttention, getOrchestratorAttention };
@@ -515,12 +516,56 @@ function raiseOrchestratorFailed(ctx: Ctx, run: RunRow): void {
   stampAttentionAt(ctx, run.id, "orchestrator_failed");
 }
 
-/** Store a session the runner actually created, once, so the next turn can resume it. */
-export function adoptDiscoveredPlannerSession(ctx: Ctx, runId: string, turnId: string, task: { run?: { agentSession?: { id: string } } }): void {
+function sameRunner(executor: string, planner: string): boolean {
+  if (executor === planner) return true;
+  const execAgent = parseRunnerId(executor)?.agent ?? executor;
+  const planAgent = parseRunnerId(planner)?.agent ?? planner;
+  return execAgent === planAgent;
+}
+
+/** The run's session state. Discovery may enter `owned` only through adoptDiscoveredPlannerSession. */
+export function readPlannerSessionLifecycle(ctx: Ctx, runId: string, turnId?: string): PlannerSessionLifecycle {
+  const run = getRun(ctx, runId);
+  if (!run) return { state: "none" };
+  const sessionId = run.sessionId?.trim() || undefined;
+  const live = liveTurn(ctx, runId);
+  const planner = live?.planner || run.pendingPlanner || run.planner || "";
+  const owner = sessionId ? sessionOwnerPlanner(ctx, runId, sessionId, turnId ?? live?.id ?? "") : undefined;
+  const switching = !!run.pendingPlanner && run.pendingPlanner !== run.planner;
+  return plannerSessionLifecycle({
+    planner,
+    sessionId,
+    owner,
+    retired: !!sessionId && plannerSessionRetired(ctx, runId, sessionId),
+    handoverPending: !sessionId && (switching || (!!live && !live.sessionId)),
+  });
+}
+
+/**
+ * Store a session this turn's attempt actually created.
+ * A launch that failed before the runner started still holds the previous
+ * planner's RunRef; that id stays with its owner and this turn does not take it.
+ */
+export function adoptDiscoveredPlannerSession(ctx: Ctx, runId: string, turnId: string, task: { run?: { agentSession?: { id: string }; startedAt?: number; executor?: string } }): void {
   const id = task.run?.agentSession?.id?.trim();
   if (!id || !PLANNER_SESSION_ID.test(id)) return;
   const run = getRun(ctx, runId);
   if (!run || run.sessionId || plannerSessionRetired(ctx, runId, id)) return;
+  const turn = getTurn(ctx, turnId);
+  if (!turn) return;
+  const launched = !!task.run
+    && typeof task.run.startedAt === "number"
+    && task.run.startedAt >= turn.startedAt
+    && !!task.run.executor
+    && sameRunner(task.run.executor, turn.planner);
+  if (!mayAdoptDiscoveredSession({
+    lifecycle: readPlannerSessionLifecycle(ctx, runId, turnId),
+    turnPlanner: turn.planner,
+    attemptLaunched: launched,
+    discoveredId: id,
+    discoveredOwner: sessionOwnerPlanner(ctx, runId, id, turnId),
+    retired: plannerSessionRetired(ctx, runId, id),
+  })) return;
   markPlannerSession(ctx, id);
   patchRunBestEffort(ctx, runId, { sessionId: id });
   try { updateTurn(ctx, turnId, { sessionId: id }); } catch { /* the turn row is already gone */ }
@@ -1703,12 +1748,7 @@ export async function recoverRejectedResumes(ctx: Ctx, deps: OrchestratorDeps = 
   let handled = 0;
   for (const row of live) {
     const task = readTask(ctx, row.task_id);
-    if (!task) continue;
-    const rejected = (task.state === "failed" || task.state === "partial")
-      && task.orchestratorSession?.resume === true
-      && !!task.orchestratorSession.id
-      && task.result?.resumeRejected === true;
-    if (!rejected) continue;
+    if (!task || !rejectedResumePending(task)) continue;
     await continueRejectedResume(ctx, getTurn(ctx, row.id), task, deps);
     handled++;
   }
@@ -1800,10 +1840,7 @@ export async function orchestrateRuns(ctx: Ctx, deps: OrchestratorDeps = {}): Pr
       // The runner sets resumeRejected from the attempt's stdout and stderr. The
       // human report can omit stderr or be overwritten by a last-message file, and
       // the same words in an ordinary failure must not retire a live session.
-      const rejectedResume = (task.state === "failed" || task.state === "partial")
-        && task.orchestratorSession?.resume === true
-        && task.orchestratorSession.id
-        && task.result?.resumeRejected === true;
+      const rejectedResume = rejectedResumePending(task);
       if (rejectedResume) {
         await continueRejectedResume(ctx, getTurn(ctx, row.id), task, deps);
         handled++;
