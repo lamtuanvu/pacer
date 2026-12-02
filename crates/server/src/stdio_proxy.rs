@@ -1,12 +1,13 @@
 use crate::core_secrets::{self, CoreSecrets};
 use crate::native::{call_native, service_registry};
+use crate::stdio_events::{StdioEvents, snapshot as native_snapshot};
 use crate::stdio_plugins::{self, Done, Line, Ownership, PluginLink};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, Registry},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, io, process::Stdio};
+use std::{collections::HashMap, io, process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::Command,
@@ -193,6 +194,8 @@ async fn forward_input<
     sync: (&str, &str, &mut tokio::sync::mpsc::UnboundedReceiver<Value>),
     core_build: &CoreBuild<'_>,
     plugins: &mut Plugins,
+    events: &StdioEvents,
+    scoped_work: bool,
 ) -> io::Result<()> {
     let mut line = Vec::new();
     let mut protocol = 2;
@@ -236,6 +239,8 @@ async fn forward_input<
                     else => break,
                 }
             }
+            // As in TypeScript, EOF clears the event timer before requests drain.
+            events.clear();
             return core.shutdown().await;
         }
         let request = serde_json::from_slice::<Value>(&line).ok();
@@ -258,6 +263,9 @@ async fn forward_input<
         {
             if core_build.forward_hello || !native_id {
                 if let Ok(version) = hello_version(request.get("params")) {
+                    if protocol != version {
+                        events.clear();
+                    }
                     protocol = version;
                 }
                 core.write_all(&line).await?;
@@ -273,6 +281,9 @@ async fn forward_input<
                     bytes.push(b'\n');
                     core.write_all(&bytes).await?;
                     core.flush().await?;
+                    if protocol != version {
+                        events.clear();
+                    }
                     protocol = version;
                     if let Some(id) = request.get("id") {
                         if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
@@ -335,8 +346,6 @@ async fn forward_input<
             if !(op.name == "config.set"
                 && crate::native::config_set_stays_forwarded(&ctx.at_now(), &params))
                 && !crate::native::status_residue_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !(op.name == "repo.remove"
-                    && crate::native::repo_remove_stays_forwarded(&ctx.at_now(), &params))
                 && !crate::native::project_messaging_stays_forwarded(
                     &ctx.at_now(),
                     op.name,
@@ -365,7 +374,6 @@ async fn forward_input<
                 && !crate::native::runner_attention_stays_forwarded(&ctx.at_now(), op.name, &params)
                 && !crate::native::service_agent_stays_forwarded(&ctx.at_now(), op.name, &params)
                 && !crate::native::account_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::host_stays_forwarded(&ctx.at_now(), op.name, &params)
                 && !crate::native::strategy_settings_stays_forwarded(
                     &ctx.at_now(),
                     op.name,
@@ -687,7 +695,10 @@ async fn forward_input<
                     use pacer_config_ops::host_check_clean_setup_ops::{Admission, admit};
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     let result = match admit(&request_ctx, op.name, &params) {
-                        Ok(Admission::Core) => {
+                        // Whole-op forwarding stays until B5 lands the terminal opener and B8-2
+                        // lands the plugin door; the HTTP front door already composes these two
+                        // replies natively.
+                        Ok(Admission::Core | Admission::CleanJob | Admission::Terminal) => {
                             core.write_all(&line).await?;
                             core.flush().await?;
                             continue;
@@ -1251,6 +1262,40 @@ async fn forward_input<
                 continue;
             }
         }
+        // `snapshot` and `subscribe` are not operations, so they never reach the
+        // registry. Answer them in the front door instead of mirroring them to
+        // Core (which would make it emit a second stream of event notifications).
+        if !scoped_work
+            && valid
+            && native_id
+            && let Some(request) = request.as_ref()
+            && let Some(method) = method
+        {
+            let id = request.get("id");
+            match method {
+                "snapshot" => {
+                    let result = native_snapshot(
+                        &mut core,
+                        &ctx.at_now(),
+                        protocol,
+                        (sync.0, sync.1, &mut *sync.2),
+                    )
+                    .await;
+                    if let Some(id) = id {
+                        write_line(out, &rpc_line(id, result)?).await?;
+                    }
+                    continue;
+                }
+                "subscribe" => {
+                    let result = events.subscribe(&ctx, protocol, request.get("params"));
+                    if let Some(id) = id {
+                        write_line(out, &rpc_line(id, result)?).await?;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
         core.write_all(&line).await?;
         core.flush().await?;
     }
@@ -1363,6 +1408,10 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
     let (ownership, host_socket) = Ownership::start(&env, &ctx.pacer_home, scoped_work).await?;
     crate::core_process::record_stdio(&env, &host_socket);
     let (link, frames) = PluginLink::new(&sync_id, &sync_key);
+    // B8-8: native `limits.refresh` reads usage through this process-wide broker.
+    pacer_config_ops::limits_refresh_ops::install_usage(pacer_status::usage::NativeUsage::new(
+        std::sync::Arc::new(crate::native::extension_calls::DoorPlugins::stdio(link.clone())),
+    ));
     if let Some((reports, requests)) = ownership.crash_reports().zip(ownership.door_requests()) {
         let ipc: std::sync::Arc<dyn pacer_plugin_ops::ipc::CoreIpc> = link.clone();
         let core = move || {
@@ -1389,6 +1438,9 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
         owner_key: host_socket.owner_key(),
         native_config_sync_key: Some(sync_key.clone()),
     };
+    // One stdout lock serializes request replies, forwarded lines and notifications.
+    let out = Arc::new(Mutex::new(tokio::io::stdout()));
+    let events = StdioEvents::start(Arc::clone(&out), ctx.clone());
     let session = async {
         let mut command = Command::new(program);
         host_socket
@@ -1408,7 +1460,6 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("missing core stdout"))?;
-        let out = Mutex::new(tokio::io::stdout());
         let link = std::sync::Arc::clone(&plugins.link);
         let incoming = forward_input(
             BufReader::new(tokio::io::stdin()),
@@ -1419,6 +1470,8 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
             (&sync_id, &sync_key, &mut sync_rx),
             &core_build,
             &mut plugins,
+            &events,
+            scoped_work,
         );
         let outgoing = forward_output(BufReader::new(output), &out, &sync_id, sync_tx, &link);
         tokio::pin!(incoming, outgoing);
@@ -1454,6 +1507,7 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
     } else {
         session.await
     };
+    events.stop().await;
     ownership.finish().await;
     code
 }

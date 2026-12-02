@@ -1,0 +1,183 @@
+{
+  "strategy": "planner: claude-code\naccounts:\n  codex: {kind: codex, usage: quota, usage_source: native}\n  plan: {kind: endpoint, name: plan, usage: quota, quota_source: arkcli}\n  claude: {kind: claude, usage: quota, usage_source: native}\n  cursor: {kind: cursor, usage: reactive}\nrouting:\n  - default: [claude-code]\n",
+  "steps": [
+    {
+      "op": "limits.refresh",
+      "params": {}
+    },
+    {
+      "op": "limits.refresh",
+      "params": {
+        "account": "codex"
+      }
+    },
+    {
+      "op": "limits.refresh",
+      "params": {
+        "account": "plan"
+      }
+    },
+    {
+      "op": "limits.refresh",
+      "params": {
+        "account": "claude"
+      }
+    },
+    {
+      "op": "limits.refresh",
+      "params": {
+        "account": "cursor"
+      }
+    },
+    {
+      "op": "limits.refresh",
+      "params": {
+        "account": "constructor"
+      }
+    }
+  ],
+  "usageReplies": {
+    "codex": {
+      "account": "codex",
+      "capability": "provider-command",
+      "outcome": "failed",
+      "capturedAt": null,
+      "source": null,
+      "error": "Codex usage request failed"
+    },
+    "plan": {
+      "account": "plan",
+      "capability": "provider-command",
+      "outcome": "failed",
+      "capturedAt": null,
+      "source": null,
+      "error": "arkcli exited 127: arkcli not found"
+    },
+    "claude": {
+      "account": "claude",
+      "capability": "passive-log",
+      "outcome": "unchanged",
+      "capturedAt": null,
+      "source": null,
+      "error": "no Claude rate-limit data yet (the Claude Code status line writes it)"
+    },
+    "cursor": {
+      "account": "cursor",
+      "capability": "unavailable",
+      "outcome": "unsupported",
+      "capturedAt": null,
+      "source": null,
+      "error": null
+    }
+  },
+  "expected": [
+    {
+      "result": {
+        "accounts": [
+          {
+            "account": "codex",
+            "capability": "provider-command",
+            "outcome": "failed",
+            "capturedAt": null,
+            "source": null,
+            "error": "Codex usage request failed"
+          },
+          {
+            "account": "plan",
+            "capability": "provider-command",
+            "outcome": "failed",
+            "capturedAt": null,
+            "source": null,
+            "error": "arkcli exited 127: arkcli not found"
+          },
+          {
+            "account": "claude",
+            "capability": "passive-log",
+            "outcome": "unchanged",
+            "capturedAt": null,
+            "source": null,
+            "error": "no Claude rate-limit data yet (the Claude Code status line writes it)"
+          },
+          {
+            "account": "cursor",
+            "capability": "unavailable",
+            "outcome": "unsupported",
+            "capturedAt": null,
+            "source": null,
+            "error": null
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "accounts": [
+          {
+            "account": "codex",
+            "capability": "provider-command",
+            "outcome": "failed",
+            "capturedAt": null,
+            "source": null,
+            "error": "Codex usage request failed"
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "accounts": [
+          {
+            "account": "plan",
+            "capability": "provider-command",
+            "outcome": "failed",
+            "capturedAt": null,
+            "source": null,
+            "error": "arkcli exited 127: arkcli not found"
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "accounts": [
+          {
+            "account": "claude",
+            "capability": "passive-log",
+            "outcome": "unchanged",
+            "capturedAt": null,
+            "source": null,
+            "error": "no Claude rate-limit data yet (the Claude Code status line writes it)"
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "accounts": [
+          {
+            "account": "cursor",
+            "capability": "unavailable",
+            "outcome": "unsupported",
+            "capturedAt": null,
+            "source": null,
+            "error": null
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "accounts": [
+          {
+            "account": "constructor",
+            "capability": "unavailable",
+            "outcome": "unsupported",
+            "capturedAt": null,
+            "source": null,
+            "error": null
+          }
+        ]
+      }
+    }
+  ]
+}

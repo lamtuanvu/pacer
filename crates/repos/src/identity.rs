@@ -121,7 +121,8 @@ fn identify(path: &str) -> Result<Identity, CoreError> {
 /// `registerRepo(ctx, path, strict)`: identity, then the registry entry (and a linked
 /// checkout's alias) stamped `ctx.now`, returning `repoFor` of the shared checkout. Without
 /// identity a strict caller fails and others get `repoFor(path)` marked `identityUnverified`.
-/// A registry that needs the core by the time it is re-read here is a `conflict`.
+/// Every registry shape is read natively; a directory at either registry path is an `internal`
+/// write error.
 pub fn register_repo(ctx: &Ctx, path: &str, strict: bool) -> Result<Value, CoreError> {
     register(ctx, path, strict, true)
 }
@@ -156,14 +157,7 @@ fn register(ctx: &Ctx, path: &str, strict: bool, persist: bool) -> Result<Value,
     let Registry {
         mut reg,
         mut aliases,
-        needs_core,
-    } = Registry::read(&ctx.pacer_home, persist);
-    if needs_core {
-        return Err(CoreError::new(
-            Code::Conflict,
-            "repository registry changed during registration",
-        ));
-    }
+    } = Registry::read(&ctx.pacer_home);
     let key = key
         .or_else(|| reg.get(&quote(&main))?.get("key")?.as_str().map(text))
         .unwrap_or_else(|| local_key(&main));
@@ -186,6 +180,9 @@ fn register(ctx: &Ctx, path: &str, strict: bool, persist: bool) -> Result<Value,
 }
 
 fn write_json(file: &Path, value: &Value) -> Result<(), CoreError> {
+    if file.is_dir() {
+        return Err(internal("repository registry is not a file"));
+    }
     write_private(file, quoted::stringify(value).as_bytes()).map_err(internal)
 }
 

@@ -2,28 +2,16 @@
 //! without `until` reads the planner account's reset from the usage-broker parts.
 //! P5c/P5d broker-backed status ops live in `status_ops`.
 #![allow(clippy::result_large_err)]
-use crate::strategy_load;
 use pacer_config::{config_writes, strategy::load_strategy};
 use pacer_engine::{exhausted, mode_hold, pause, status};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
+    fsutil::write_private,
 };
 use serde_json::{Value, json};
 
 const MODES: [&str; 4] = ["strict", "normal", "relaxed", "emergency"];
-
-/// `mode.hold` without `until` loads the strategy; one Rust does not load the way
-/// TypeScript does keeps `loadStrategy`'s error text. An `until` Rust cannot write as
-/// `JSON.stringify` does also forwards.
-pub fn mode_hold_stays_forwarded(ctx: &Ctx, params: &Value) -> bool {
-    match params.get("until") {
-        None => !matches!(strategy_load::native_load(&ctx.pacer_home), Some(Ok(_))),
-        Some(until) => until
-            .as_f64()
-            .is_some_and(|until| until >= mode_hold::UNTIL_WRITTEN_IN_FULL),
-    }
-}
 
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(Code::InvalidInput, message)
@@ -179,7 +167,8 @@ pub async fn mode_hold(
     let until = match until {
         Some(until) => until,
         None => {
-            let strategy = load_strategy(&ctx.pacer_home)
+            let strategy = crate::strategy_load::native_load(&ctx.pacer_home)
+                .ok_or_else(|| CoreError::new(Code::Internal, "strategy could not be loaded"))?
                 .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
             let parts = parts
                 .ok_or_else(|| {
@@ -190,7 +179,15 @@ pub async fn mode_hold(
             status::default_mode_hold_until(&parts, planner, ctx.now)
         }
     };
-    mode_hold::hold(ctx, mode, until).map_err(map_io)
+    let held = mode_hold::hold(ctx, mode, until).map_err(map_io)?;
+    // `mode_hold::hold` writes a serde number; rewrite so integral values keep the JS
+    // spelling `JSON.stringify` uses in the on-disk state (S0/Q3), even past 2^53.
+    write_private(
+        &ctx.pacer_home.join("state/mode-hold.json"),
+        pacer_js_json::stringify(&held).as_bytes(),
+    )
+    .map_err(|error| map_io(error.to_string()))?;
+    Ok(held)
 }
 
 pub fn mode_hold_op(ctx: &Ctx, params: Value) -> OpFuture<'_> {
@@ -329,10 +326,19 @@ mod tests {
     #[tokio::test]
     async fn mode_hold_with_until_and_release_clears() {
         let (_dir, ctx) = ctx(100.0);
-        assert!(!mode_hold_stays_forwarded(&ctx, &json!({"mode":"normal"})));
-        for (until, forwarded) in [(18_446_744_073_709_549_568.0, false), (2f64.powi(64), true)] {
-            let params = json!({"mode":"normal","until":until});
-            assert_eq!(mode_hold_stays_forwarded(&ctx, &params), forwarded);
+        // Large integrals stay native and keep `JSON.stringify`'s spelling on disk (S0/Q3).
+        for (until, written) in [
+            (1e20, r#"{"mode":"relaxed","until":100000000000000000000}"#),
+            (2f64.powi(64), r#"{"mode":"relaxed","until":18446744073709552000}"#),
+        ] {
+            let held = mode_hold_op(&ctx, json!({"mode":"relaxed","until":until}))
+                .await
+                .unwrap();
+            assert_eq!(held["until"], json!(until));
+            assert_eq!(
+                std::fs::read_to_string(ctx.pacer_home.join("state/mode-hold.json")).unwrap(),
+                written
+            );
         }
         let held = mode_hold_op(&ctx, json!({"mode":"emergency","until":160.0}))
             .await
@@ -377,12 +383,27 @@ mod tests {
             bad.message,
             "mode: Invalid option: expected one of \"strict\"|\"normal\"|\"relaxed\"|\"emergency\"; until: Invalid input: expected number, received string"
         );
+        // A strategy Rust cannot read is still answered natively, with Rust's own text.
         std::fs::write(ctx.pacer_home.join("strategy.yaml"), "planner: [\n").unwrap();
-        assert!(mode_hold_stays_forwarded(&ctx, &json!({"mode":"normal"})));
-        assert!(!mode_hold_stays_forwarded(
-            &ctx,
-            &json!({"mode":"normal","until":200.0})
-        ));
+        let error = hold(None).await.unwrap_err();
+        assert_eq!(error.code, Code::Internal);
+        assert!(error.message.contains("invalid strategy "));
+        // An absolute active name is joined under the home the way Node's path.join does.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let absolute = elsewhere.path().join("work");
+        std::fs::write(ctx.pacer_home.join("active"), absolute.to_str().unwrap()).unwrap();
+        let node_path = ctx
+            .pacer_home
+            .join("strategies")
+            .join(format!(
+                "{}.yaml",
+                absolute.to_str().unwrap().trim_start_matches('/')
+            ));
+        let error = hold(None).await.unwrap_err();
+        assert_eq!(
+            error.message,
+            format!("no strategy found at {}", node_path.display())
+        );
     }
 
     #[tokio::test]

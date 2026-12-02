@@ -3,7 +3,9 @@
 //! both files with `writeJsonAtomic`. Both files are read as `readJson` does (`JSON.parse` of
 //! the lossy UTF-8 text, `null` on any read or parse failure); the registry also goes through
 //! the object spread of `registry()`, while the aliases are written back without spreading.
-use crate::read::{NeedsCore, read_json, spread};
+//! Every shape is answered natively (maintainer decision Q3): `null` entries are skipped and
+//! a string alias file reads as `{}` and is rewritten as an object.
+use crate::read::{directory_at, read_json, spread};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
@@ -14,21 +16,24 @@ use pacer_js_json::quoted;
 use serde_json::{Map, Value, json};
 use std::{collections::HashSet, fs, io::ErrorKind, path::Path};
 
-/// The registry and aliases `removeRepo` writes. Besides unreadable inputs, a state path that
-/// is not a usable directory and the engine `TypeError`s of a `null` registry entry or a
-/// deletion from a string alias file need the core.
-fn plan(home: &Path, key: &str) -> Result<(Map<String, Value>, Value), NeedsCore> {
+fn internal(error: impl std::fmt::Display) -> CoreError {
+    CoreError::new(Code::Internal, error.to_string())
+}
+
+/// The registry and aliases `removeRepo` writes. A state path that is not a usable
+/// directory, or a directory at either registry file, is a write error.
+fn plan(home: &Path, key: &str) -> Result<(Map<String, Value>, Value), CoreError> {
     let state = home.join("state");
     match fs::metadata(&state) {
         Ok(metadata) if metadata.is_dir() => {}
         Err(error)
             if error.kind() == ErrorKind::NotFound && fs::symlink_metadata(&state).is_err() => {}
-        _ => return Err(NeedsCore),
+        _ => return Err(internal("repository registry is not a file")),
     }
-    let mut registry = spread(read_json(&state.join("repos.json"), false)?);
-    if registry.values().any(Value::is_null) {
-        return Err(NeedsCore);
+    if directory_at(home) {
+        return Err(internal("repository registry is not a file"));
     }
+    let mut registry = spread(read_json(&state.join("repos.json")));
     let key = quoted::from_utf8(Value::String(key.to_owned()));
     let removed: HashSet<String> = registry
         .iter()
@@ -36,12 +41,19 @@ fn plan(home: &Path, key: &str) -> Result<(Map<String, Value>, Value), NeedsCore
         .map(|(path, _)| path.clone())
         .collect();
     registry.retain(|path, _| !removed.contains(path));
-    let mut aliases = match read_json(&state.join("repo-paths.json"), false)? {
+    let mut aliases = match read_json(&state.join("repo-paths.json")) {
         None | Some(Value::Null) => Value::Object(Map::new()),
         Some(value) => value,
     };
     let gone = |main: &Value| main.as_str().is_some_and(|main| removed.contains(main));
-    let infinite = quoted::nonfinite(&aliases);
+    // A deletion from a string alias file is an engine TypeError in TypeScript; natively the
+    // whole file reads as `{}` and is rewritten as an object. Strings with nothing to delete
+    // are written back unchanged.
+    let delete_from_string = matches!(&aliases, Value::String(text)
+        if !quoted::nonfinite(&aliases)
+            && quoted::utf16(text)
+                .into_iter()
+                .any(|unit| removed.contains(&quoted::from_units(&[unit]))));
     match &mut aliases {
         Value::Object(map) => map.retain(|_, main| !gone(main)),
         // `delete` leaves holes, which JSON.stringify writes as null.
@@ -50,35 +62,19 @@ fn plan(home: &Path, key: &str) -> Result<(Map<String, Value>, Value), NeedsCore
                 *item = Value::Null;
             }
         }
-        Value::String(text)
-            if !infinite
-                && quoted::utf16(text)
-                    .into_iter()
-                    .any(|unit| removed.contains(&quoted::from_units(&[unit]))) =>
-        {
-            return Err(NeedsCore);
-        }
         _ => {}
     }
+    if delete_from_string {
+        aliases = Value::Object(Map::new());
+    }
     Ok((registry, aliases))
-}
-
-/// Whether `repo.remove` of `key` must run in TypeScript; see `plan`.
-pub fn remove_needs_core(pacer_home: &Path, key: &str) -> bool {
-    plan(pacer_home, key).is_err()
-}
-
-fn internal(error: impl std::fmt::Display) -> CoreError {
-    CoreError::new(Code::Internal, error.to_string())
 }
 
 /// `removeRepo(ctx, key)`. Writes replace a symlinked registry file with a regular file and
 /// leave its target untouched; a symlinked state directory is written through.
 pub fn remove_repo(ctx: &Ctx, key: &str) -> Result<Value, CoreError> {
     with_lock(ctx, "repos", LockOptions::default(), || {
-        let (registry, aliases) = plan(&ctx.pacer_home, key).map_err(|NeedsCore| {
-            CoreError::new(Code::Conflict, "repository registry changed during removal")
-        })?;
+        let (registry, aliases) = plan(&ctx.pacer_home, key)?;
         let state = ctx.pacer_home.join("state");
         let registry = quoted::stringify(&Value::Object(registry));
         write_private(&state.join("repos.json"), registry.as_bytes()).map_err(internal)?;

@@ -1,4 +1,5 @@
 pub(crate) mod agent_apply_sync;
+pub(crate) mod extension_calls;
 use pacer_assistant_ops::assistant_ops;
 use pacer_config_ops::config_get_ops;
 use pacer_foundation::{
@@ -106,7 +107,7 @@ pub use dependency_writes::dependencies_waive_stays_forwarded;
 pub use desktop_reconcile_ops::desktop_reconcile_stays_forwarded;
 pub use discovery_ops::discovery_stays_forwarded;
 pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
-pub(crate) use host_check_clean_setup_ops::{host_stays_forwarded, needs_host_effects};
+pub(crate) use host_check_clean_setup_ops::needs_host_effects;
 pub(crate) use host_read_ops::{needs_host_read_bridge, needs_host_read_injection};
 pub use insights_ops::insights_stays_forwarded;
 #[doc(hidden)]
@@ -121,24 +122,21 @@ use pacer_config_ops::{project_strategy_ops, repo_registry_ops, strategy_preview
 pub use pacer_discovery_ops::network::set_probe_outputs_for_tests;
 pub use planning_ops::planning_stays_forwarded;
 pub(crate) use project_messaging_ops::project_messaging_stays_forwarded;
-pub(crate) use repo_ops::repo_remove_stays_forwarded;
 
 /// `terminal.*` inputs whose registry files only TypeScript reads faithfully.
 pub fn terminal_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     terminal_ops::stays_forwarded(ctx, op, params)
 }
 
-/// `repo.list`, `repo.add`, `issue.*` and `project.strategy.*` inputs that only the TypeScript repository reader handles.
+/// `project.strategy.*` inputs that only the TypeScript reader handles. The `repo.*` and
+/// `issue.*` registry shapes are all answered natively since B8-4.
 pub fn repo_registry_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    repo_registry_ops::repo_list_stays_forwarded(ctx, op)
-        || pacer_issues::issue_stays_forwarded(ctx, op)
-        || project_strategy_ops::project_strategy_stays_forwarded(ctx, op, params)
+    project_strategy_ops::project_strategy_stays_forwarded(ctx, op, params)
 }
 
-/// `job.*`, `strategy.preview` and `executor.setup.models` inputs that only TypeScript reproduces.
+/// `job.*`, `executor.setup.models` and `setup.*` inputs that only TypeScript reproduces.
 pub fn job_strategy_setup_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
-        "strategy.preview" => strategy_preview_ops::strategy_preview_stays_forwarded(ctx, params),
         "executor.setup.models" => {
             executor_setup_ops::executor_setup_models_stays_forwarded(ctx, params)
         }
@@ -150,15 +148,14 @@ pub fn job_strategy_setup_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -
 }
 
 /// `service.status`, `service.install`, `update.check`, `update.apply`, `agent.detect`,
-/// `agent.preview`, `agent.connect`, `agent.undo`, `agent.disconnect` and `limits.refresh`
-/// inputs only TypeScript answers.
+/// `agent.preview`, `agent.connect`, `agent.undo` and `agent.disconnect` inputs only
+/// TypeScript answers. `limits.refresh` is fully native since B8-8.
 pub fn service_agent_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
         "agent.detect" => pacer_install::agent_detect_stays_forwarded(ctx, params),
         "agent.preview" | "agent.connect" | "agent.undo" | "agent.disconnect" => {
             agent_apply_sync::stays_forwarded(ctx, op)
         }
-        "limits.refresh" => limits_refresh_ops::limits_refresh_stays_forwarded(ctx, params),
         "service.install" | "update.apply" => install_apply_sync::stays_forwarded(ctx, op),
         "service.handover" | "service.work" => handover_sync::stays_forwarded(ctx),
         _ => pacer_update::service_update_stays_forwarded(ctx, op),
@@ -202,11 +199,10 @@ pub(crate) fn usage_broker_params(op: &str, params: &Value) -> Value {
     }
 }
 
-/// `mode.hold`, `routing.route` and `task.retry_options` inputs only TypeScript answers.
-pub fn status_residue_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
+/// `task.retry_options` inputs only TypeScript answers. `routing.route` is fully native
+/// since B8-7: `status_residue` keeps only B3's retry arm.
+pub fn status_residue_stays_forwarded(ctx: &Ctx, op: &str, _params: &Value) -> bool {
     match op {
-        "mode.hold" => engine_ops::mode_hold_stays_forwarded(ctx, params),
-        "routing.route" => status_ops::routing_route_stays_forwarded(ctx, params),
         "task.retry_options" => status_ops::task_retry_options_stays_forwarded(ctx),
         _ => false,
     }

@@ -3,21 +3,17 @@
 use crate::native::{dispatch_parts_sync, preview_ops::Bridge, status_sync};
 use pacer_config_ops::strategy_load::native_load;
 use pacer_foundation::{Ctx, api::OpFuture};
-use serde_json::{Value, json};
+use serde_json::Value;
 
-/// Inputs only TypeScript answers: a strategy `strategy_load` leaves to TypeScript, a
-/// `strategyDraft` whose YAML Bun may read differently, then [`preview_ops::stays_forwarded`].
+/// Inputs only TypeScript answers: a strategy Rust cannot load at all, then
+/// [`preview_ops::stays_forwarded`]. Since B8-5 drafts are answered natively.
 ///
 /// [`preview_ops::stays_forwarded`]: crate::native::preview_ops::stays_forwarded
 pub fn dispatch_preview_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    use pacer_config_ops::strategy_preview_ops::strategy_preview_stays_forwarded;
     if !crate::native::preview_ops::needs_dispatch_parts(op) {
         return false;
     }
-    let draft = params.get("strategyDraft");
     !matches!(native_load(&ctx.pacer_home), Some(Ok(_)))
-        || draft
-            .is_some_and(|draft| strategy_preview_stays_forwarded(ctx, &json!({"draft": draft})))
         || crate::native::preview_ops::stays_forwarded(ctx, op, params)
 }
 

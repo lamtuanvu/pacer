@@ -2,98 +2,69 @@
 use super::*;
 
 #[test]
-fn node_join_matches_path_join() {
-    for (parts, joined) in [
-        (
-            &["/h", "strategies", "work.yaml"][..],
-            "/h/strategies/work.yaml",
-        ),
-        (
-            &["/h", "strategies", "/etc/x.yaml"],
-            "/h/strategies/etc/x.yaml",
-        ),
-        (
-            &["/h", "strategies", "x/../work.yaml"],
-            "/h/strategies/work.yaml",
-        ),
-        (&["/h", "strategies", "../../../../x.yaml"], "/x.yaml"),
-        (&["/h/./a//", "strategy.yaml"], "/h/a/strategy.yaml"),
-        (&["h", "..", "..", "x.yaml"], "../x.yaml"),
-        (&["h", "..", ""], "."),
-        (&["/", "strategy.yaml"], "/strategy.yaml"),
+fn node_path_join_matches_node_path_join() {
+    for (name, joined) in [
+        ("a/../b", "/h/b"),
+        (".", "/h"),
+        ("/abs", "/h/abs"),
+        ("a//b/", "/h/a/b/"),
+        ("strategies/work.yaml", "/h/strategies/work.yaml"),
+        ("strategies/x/../work.yaml", "/h/strategies/work.yaml"),
+        ("strategies/../../../../x.yaml", "/x.yaml"),
     ] {
-        assert_eq!(node_join(parts), joined, "{parts:?}");
+        assert_eq!(
+            node_path_join(Path::new("/h"), name),
+            Path::new(joined),
+            "{name:?}"
+        );
     }
 }
 
 #[test]
-fn forwards_runtime_text_other_paths_and_bun_yaml_shapes() {
+fn native_load_answers_every_former_forward_class() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
-    let load = || native_load(home);
-    assert!(matches!(load(), Some(Err(StrategyError::Missing(_)))));
-    fs::write(home.join("strategy.yaml"), "planner: nobody\n").unwrap();
-    assert!(matches!(load(), Some(Err(StrategyError::Invalid { .. }))));
+    let path = home.join("strategy.yaml");
+    // A missing file and schema problems were always native.
+    assert!(matches!(native_load(home), Some(Err(StrategyError::Missing(_)))));
+    fs::write(&path, "planner: nobody\n").unwrap();
+    assert!(matches!(native_load(home), Some(Err(StrategyError::Invalid { .. }))));
+    // Runtime-only text is answered with Rust's message (S0/Q1).
     for text in [
         "planner: [\n",
         "",
         "\tplanner: nobody\n",
         "a: 1\n---\nb: 2\n",
+        "<<: {a: 1}\n",
+        "a: &k {b: 1}\nc: *k\n",
+        "a:\n  __proto__: {}\n",
     ] {
-        fs::write(home.join("strategy.yaml"), text).unwrap();
-        assert!(load().is_none(), "{text:?}");
+        fs::write(&path, text).unwrap();
+        assert!(native_load(home).is_some(), "{text:?}");
     }
     fs::write(
-        home.join("strategy.yaml"),
+        &path,
         "planner: claude-code\nproviders: {claude-code: {}}\nterminal: {open: \"x {cmd} '\"}\n",
     )
     .unwrap();
-    assert!(matches!(load(), Some(Err(StrategyError::Other(_)))));
-    fs::remove_file(home.join("strategy.yaml")).unwrap();
-    fs::create_dir(home.join("strategy.yaml")).unwrap();
-    assert!(load().is_none());
-    // `path.join` resolves these active names elsewhere than `Path::join`.
-    let outside = tempfile::tempdir().unwrap();
-    fs::write(outside.path().join("work.yaml"), "planner: nobody\n").unwrap();
-    let absolute = outside.path().join("work");
-    for active in [absolute.to_str().unwrap(), "x/../work", ".//work"] {
+    assert!(matches!(native_load(home), Some(Err(StrategyError::Other(_)))));
+    // A directory at the strategy path is an I/O answer, not a forward.
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert!(native_load(home).is_some_and(|load| load.is_err()));
+    fs::remove_dir(&path).unwrap();
+    // `path.join` resolves these active names where `Path::join` differed; Rust now reads
+    // the same file Node would instead of forwarding.
+    fs::write(&path, "planner: claude-code\nproviders: {claude-code: {}}\n").unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::write(elsewhere.path().join("work.yaml"), "planner: nobody\n").unwrap();
+    let absolute = elsewhere.path().join("work");
+    for active in [absolute.to_str().unwrap(), "x/../work", ".//work", ".."] {
         fs::write(home.join("active"), active).unwrap();
-        assert!(load().is_none(), "{active:?}");
+        assert!(native_load(home).is_some(), "{active:?}");
     }
     fs::write(home.join("active"), "work\n").unwrap();
-    assert!(matches!(load(), Some(Err(StrategyError::Missing(_)))));
-    assert!(native_load(&home.join("x/../y")).is_none());
-}
-
-#[test]
-fn yaml_shapes_bun_reads_differently() {
-    for text in [
-        "\tplanner: x\n",
-        "planner: \"a\tb\"\n",
-        "a: 1\n---\nb: 2\n",
-        "a: 1\r---\rb: 2\r",
-        "a: 1\n...\n",
-        "---\n---\na: 1\n",
-        "%YAML 1.2\n---\na: 1\n",
-        "<<: {a: 1}\n",
-        "\"<<\": {a: 1}\n",
-        "a:\n  __proto__: {}\n",
-        "{a: |}\n",
-        "a: [>]\n",
-        "{a: !}\n",
-        "a: &k {b: 1}\nc: *k\n",
-    ] {
-        assert!(yaml_may_differ(text), "{text:?}");
-    }
-    for text in [
-        "planner: x\n",
-        "---\nplanner: x\n",
-        "--- # c\nplanner: x\n",
-        "---x: 1\n",
-        "a: |\n  x\n",
-        "a: {k: v}\nb: [c]\n",
-        "a: |\n  ---\n",
-    ] {
-        assert!(!yaml_may_differ(text), "{text:?}");
-    }
+    assert!(matches!(native_load(home), Some(Err(StrategyError::Missing(_)))));
+    // A home with `..` is normalised the way Node normalises it.
+    assert!(native_load(&home.join("x/../y")).is_some());
 }
