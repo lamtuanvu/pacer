@@ -79,6 +79,11 @@ command under Sign out; run it in a terminal.
 
 ## Read freshness
 
+When the desktop loses contact with the local service, the open terminal and
+loaded changes stay visible. After contact returns, the desktop can reuse its
+signed-in session with the same service. If the service restarted and the
+session expired, the desktop signs in again.
+
 Returning to a screen within two seconds can reuse its last successful read.
 Screens sharing the same service connection also share identical in-flight reads.
 Changed task/configuration events, reconnects and explicit refreshes request new

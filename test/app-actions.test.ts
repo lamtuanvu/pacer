@@ -70,6 +70,14 @@ test("no event within the timeout still leaves the action accepted without a glo
   expect(refetches()).toBe(0);
 });
 
+test("a reconnect during a service action releases the item for retry", async () => {
+  const { d } = deps({ call: async () => { throw new ApiError("connecting", "Service is connecting", undefined, 503); } });
+  const runner = createActionRunner(d);
+  const result = await runner.run("item:retry", retry, () => false);
+  expect(result).toEqual({ status: "error", message: "Reconnecting… Service actions are available when pacer reconnects." });
+  expect(runner.settling("item")).toBe(false);
+});
+
 test("a conflict means another client acted first and is not a failure", async () => {
   const { d } = deps({ call: async () => { throw new ApiError("conflict", "task changed", undefined, 409); } });
   const runner = createActionRunner(d);

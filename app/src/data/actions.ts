@@ -105,7 +105,7 @@ export function createActionRunner(deps: ActionDeps) {
       catch (error) {
         if (key.startsWith('service:')) errors.set(key, error);
         // Reconnect mid-action: same copy as the connected() guard, not a red "Service is connecting".
-        if (isConnectingError(error)) return set(key, { status: "error", message: "Reconnecting… Service actions are available when pacer reconnects." });
+        if (isConnectingError(error)) return end({ status: "error", message: "Reconnecting… Service actions are available when pacer reconnects." });
         // The service's conflict says the state moved on (another client acted first); it names no client.
         if (error instanceof ApiError && error.code === "conflict" && action.op !== "mode.hold" && action.op !== "mode.release" && action.op !== "task.takeover" && action.op !== "agent.connect" && action.op !== "runner.settings.save" && !action.op.startsWith("desktop.update.") && !action.op.startsWith("project.strategy.")) {
           // A workflow conflict means the page is behind: read it again, until the refused row leaves if there is one.
