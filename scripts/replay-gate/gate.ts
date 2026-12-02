@@ -137,7 +137,7 @@ export async function runGate(options: GateOptions): Promise<Report> {
   const unverified = Object.values(hard).some(check => check.pass === null);
   return {
     schema: 2, verdict: failed ? "FAIL" : unverified ? "UNVERIFIED" : "PASS",
-    engine: { name: output.engine, version: output.version }, corpusSha256: corpus.sha256, streams: corpus.streams.length - fuzz, fuzz,
+    engine: { name: output.engine, version: output.version }, corpusSha256: corpus.sha256, streams: corpus.streams.filter(stream => !isFuzz(stream)).length, fuzz: corpus.streams.filter(isFuzz).length,
     browser: browserVersion ? { version: browserVersion } : null, browserError, hard, oracleCrashes,
     manual: ["H12 governance (license, crates.io pin, RUST-1, CRATE-5/9) and soft scores S1-S6 are recorded by hand in the decision report"],
   };

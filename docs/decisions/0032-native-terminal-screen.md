@@ -14,7 +14,7 @@ M2 recorded that no vt100-based export passes (README of `scripts/replay-gate`):
 
 ## Evidence (B5-1 gate, `scripts/replay-gate`)
 
-- **Widths.** xterm UnicodeV6 and `unicode-width` 0.2 (used by `vt100` and `alacritty_terminal`) disagree on 15,883 code points (for example U+00AD, U+0600-0603, U+0487). Any engine built on a published crate needs its own width table generated from the oracle (`xterm-unicode-v6-widths.json`, 158 ranges), which means patching the crate.
+- **Widths.** xterm UnicodeV6 and `unicode-width` 0.2.3 disagree on 15,883 code points (14,858 on 0.2.2, which `vt100` 0.18.1 pins) (for example U+00AD, U+0600-0603, U+0487). Any engine built on a published crate needs its own width table generated from the oracle (`xterm-unicode-v6-widths.json`, 158 ranges), which means patching the crate.
 - **The TS checkpoint is lossy.** Against the extended corpus, `SerializeAddon` plus the `Screen` patches lose the scroll region unless origin mode is on (`reverse-index-region`) and the background of erased rows (`bce-erase`). On 1,960 seeded fuzz streams the TS checkpoint fails state parity on about 80 percent of them, almost all for those two causes. A native engine therefore has to serialize margins and erased-cell backgrounds to pass; matching the TS checkpoint is not the bar.
 - **xterm is not chunk independent.** ZWJ sequences split across writes change xterm's state (`emoji` at chunk size 1), and xterm.js 6.0.0 throws from its write timer on about 2 percent of fuzz streams. The gate compares each engine with xterm at the same chunking and excludes crashing streams.
 - **`wezterm-term` is not on crates.io** (checked 2026-12-03), so it fails the governance rule against git dependencies.
