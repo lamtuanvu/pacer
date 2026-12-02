@@ -778,24 +778,47 @@ async fn pump_session_output(
 }
 
 /// Write queued client input to the session socket. `queued` tracks the bytes
-/// not yet written, like Node's `socket.writableLength`.
+/// not yet written, like Node's `socket.writableLength`. Returns false when a
+/// write failed (the TS socket `error` event).
 async fn pump_session_input(
     mut writer: tokio::net::unix::OwnedWriteHalf,
     mut input: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
     queued: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) {
+) -> bool {
     use std::sync::atomic::Ordering;
     while let Some(frame) = input.recv().await {
         let len = frame.len();
         let written = writer.write_all(&frame).await;
         queued.fetch_sub(len, Ordering::SeqCst);
         if written.is_err() {
-            return;
+            return false;
+        }
+    }
+    true
+}
+
+/// Aborts the relay's tasks when dropped, so no path leaves the session socket
+/// (or a bridged viewer slot) open (`socket.destroy()` in the TS `close`).
+struct AbortOnDrop(Vec<tokio::task::AbortHandle>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        for handle in &self.0 {
+            handle.abort();
         }
     }
 }
 
+/// How long a queued close frame may take to reach a client that stopped reading.
+const CLOSE_FLUSH: Duration = Duration::from_secs(5);
+
 /// Relay a live session socket to the WebSocket client in both directions.
+///
+/// Three tasks do the blocking work so this one only reads the client: the
+/// output pump (session socket to a bounded outbox), the input pump (queued client
+/// input to the session socket) and the sender (outbox and control messages to
+/// the client). Control messages (pongs, read-only answers, closes) use an
+/// unbounded channel so reading the client never waits on a stalled outbox.
 async fn relay(
     socket: WebSocket,
     stream: UnixStream,
@@ -808,11 +831,18 @@ async fn relay(
     let (mut sink, mut source) = socket.split();
     let (reader, writer) = stream.into_split();
     let (outbox, mut outbox_rx) = mpsc::channel::<Message>(OUTBOX);
+    let (control, mut control_rx) = mpsc::unbounded_channel::<Message>();
     let (input_tx, input_rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let queued = Arc::new(AtomicUsize::new(0));
 
     let mut sender = tokio::spawn(async move {
-        while let Some(message) = outbox_rx.recv().await {
+        loop {
+            let message = tokio::select! {
+                biased;
+                Some(message) = control_rx.recv() => message,
+                Some(message) = outbox_rx.recv() => message,
+                else => break,
+            };
             let last = matches!(message, Message::Close(_));
             if sink.send(message).await.is_err() || last {
                 break;
@@ -821,19 +851,31 @@ async fn relay(
     });
     let mut output = tokio::spawn(pump_session_output(reader, surplus, outbox.clone()));
     let mut input = tokio::spawn(pump_session_input(writer, input_rx, queued.clone()));
+    let _guard = AbortOnDrop(vec![
+        sender.abort_handle(),
+        output.abort_handle(),
+        input.abort_handle(),
+    ]);
+    let mut sender_done = false;
 
     'relay: loop {
         let received = tokio::select! {
             received = source.next() => received,
-            _ = &mut sender => break,
+            _ = &mut sender => { sender_done = true; break }
+            // The output pump queues its own terminal close (1000, 1002 or 1011).
             _ = &mut output => break,
-            _ = &mut input => break,
+            wrote = &mut input => {
+                if !matches!(wrote, Ok(true)) {
+                    let _ = control.send(close_with(1011, "Session socket closed"));
+                }
+                break;
+            }
         };
         let message = match received {
             Some(Ok(message)) => message,
             Some(Err(error)) => {
                 if let Some(close) = receive_error_close(&error) {
-                    let _ = outbox.send(close).await;
+                    let _ = control.send(close);
                 }
                 break;
             }
@@ -842,7 +884,7 @@ async fn relay(
         match &message {
             Message::Close(_) => break,
             Message::Ping(payload) => {
-                let _ = outbox.send(Message::Pong(payload.clone())).await;
+                let _ = control.send(Message::Pong(payload.clone()));
                 continue;
             }
             Message::Pong(_) => continue,
@@ -854,7 +896,7 @@ async fn relay(
         let frames = match viewer_message_frames(&bytes, is_text, from, bridged) {
             Ok(frames) => frames,
             Err(_) => {
-                let _ = outbox.send(close_with(1002, "Invalid session frame")).await;
+                let _ = control.send(close_with(1002, "Invalid session frame"));
                 break;
             }
         };
@@ -868,21 +910,13 @@ async fn relay(
                     .and_then(|f| f.first().map(|f| f.kind))
                     .unwrap_or(0);
                 if kind != HELLO {
-                    if outbox
-                        .send(Message::Text(read_only_control().to_string().into()))
-                        .await
-                        .is_err()
-                    {
-                        break 'relay;
-                    }
+                    let _ = control.send(Message::Text(read_only_control().to_string().into()));
                     continue;
                 }
             }
             // `socket.writableLength + bytes.length > 1 MiB`.
             if queued.load(Ordering::SeqCst) + frame.len() > INPUT_QUEUE_LIMIT {
-                let _ = outbox
-                    .send(close_with(1009, "Session input queue exceeded"))
-                    .await;
+                let _ = control.send(close_with(1009, "Session input queue exceeded"));
                 break 'relay;
             }
             queued.fetch_add(frame.len(), Ordering::SeqCst);
@@ -892,13 +926,18 @@ async fn relay(
         }
     }
 
-    // Stop reading and writing the session socket at once (`socket.destroy()`),
-    // then let the sender flush any queued close frame.
-    output.abort();
+    // Destroy the session socket first (`socket.destroy()`): the input pump goes
+    // at once, the output pump too unless it already queued its own close, which
+    // the sender must still flush.
     input.abort();
+    if !output.is_finished() {
+        output.abort();
+    }
+    drop(control);
     drop(outbox);
-    let _ = tokio::time::timeout(Duration::from_secs(2), &mut sender).await;
-    sender.abort();
+    if !sender_done {
+        let _ = tokio::time::timeout(CLOSE_FLUSH, &mut sender).await;
+    }
 }
 
 #[cfg(test)]

@@ -898,3 +898,76 @@ async fn host_failures_close_with_the_ts_codes() {
         1002
     );
 }
+
+#[tokio::test]
+async fn host_that_closes_mid_input_still_gets_a_close_frame() {
+    let home = tempfile::tempdir().unwrap();
+    let id = task_id();
+    let dir = run_dir(home.path(), &id);
+    install_task(home.path(), &id, &dir);
+    let sock = short_socket(&dir, "host-gone");
+    let host = tokio::spawn(async move {
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        drop(stream);
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (port, server) = listener(home.path(), HashMap::new()).await;
+    let (mut sink, mut source) = connect_ws(port, &format!("/v3/tasks/{id}/session")).await;
+    let _ = sink.send(Message::binary(wire(INPUT, b"x").unwrap())).await;
+    // Either the host EOF (1000) or the failed write (1011) closes the socket,
+    // never an abrupt drop (1006).
+    let code = loop {
+        match tokio::time::timeout(Duration::from_secs(3), source.next())
+            .await
+            .unwrap()
+        {
+            Some(Ok(Message::Close(Some(close)))) => break close_number(close.code),
+            Some(Ok(_)) => continue,
+            other => panic!("expected a close frame, got {other:?}"),
+        }
+    };
+    assert!(code == 1000 || code == 1011, "{code}");
+    server.abort();
+    host.abort();
+}
+
+#[tokio::test]
+async fn client_close_releases_the_session_socket_even_with_a_stalled_outbox() {
+    let home = tempfile::tempdir().unwrap();
+    let id = task_id();
+    let dir = run_dir(home.path(), &id);
+    install_task(home.path(), &id, &dir);
+    let sock = short_socket(&dir, "stalled-outbox");
+    let (released_tx, released_rx) = tokio::sync::oneshot::channel::<()>();
+    let host = tokio::spawn(async move {
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut read, mut write) = stream.into_split();
+        // Flood output the client never reads, so the relay's outbox fills.
+        let flood = tokio::spawn(async move {
+            let frame = wire(OUTPUT, &vec![b'x'; 16 * 1024]).unwrap();
+            loop {
+                if write.write_all(&frame).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let mut buf = [0u8; 64];
+        while !matches!(read.read(&mut buf).await, Ok(0) | Err(_)) {}
+        let _ = released_tx.send(());
+        flood.abort();
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (port, server) = listener(home.path(), HashMap::new()).await;
+    let (sink, source) = connect_ws(port, &format!("/v3/tasks/{id}/session")).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(sink);
+    drop(source);
+    tokio::time::timeout(Duration::from_secs(5), released_rx)
+        .await
+        .expect("the relay must close the session socket when the client goes away")
+        .unwrap();
+    server.abort();
+    host.abort();
+}
