@@ -51,8 +51,36 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, Registry},
 };
+use pacer_service::Supervise;
 use serde_json::Value;
-use std::{collections::HashMap, io, sync::Arc};
+use std::{
+    collections::HashMap,
+    future::Future,
+    io,
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
+
+/// CoreEffects for the serve-owned loops. Each call asks the core child for its
+/// current generation's `(port, token)`, so a core restart cannot leave the
+/// loops talking to a stale listener.
+struct CoreChildEffects {
+    core: Arc<crate::serve::core_child::CoreChild>,
+}
+
+impl pacer_service::CoreEffects for CoreChildEffects {
+    fn call<'a>(
+        &'a self,
+        request: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, CoreError>> + Send + 'a>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            let target = core.target().await;
+            pacer_core_bridge::loop_effects_sync::http(target, &request).await
+        })
+    }
+}
 // Bun's HTTP listener joins Cookie fields with semicolon-space; Fetch joins
 // other repeated fields with comma-space, in arrival order.
 fn header_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
@@ -900,7 +928,7 @@ pub async fn run_serve(
     mut env: HashMap<String, String>,
     port: u16,
     _version: &str,
-    _argv: Vec<String>,
+    argv: Vec<String>,
 ) -> io::Result<()> {
     let mut ctx = Ctx::from_env();
     let scoped_work = env.contains_key("PACER_WORK_GRANT");
@@ -940,7 +968,7 @@ pub async fn run_serve(
     let owner_key = native_host.as_ref().map(native_host::Guard::owner_key);
     #[cfg(target_os = "macos")]
     let native =
-        native_context::NativeContext::prepare(&ctx.pacer_home, port, &core, _version, &_argv)?;
+        native_context::NativeContext::prepare(&ctx.pacer_home, port, &core, _version, &argv)?;
     #[cfg(target_os = "macos")]
     let _native_socket_watch = native.as_ref().map(|native| native.spawn_socket_watch());
     if std::env::var("PACER_SERVE_ANNOUNCE").as_deref() == Ok("1") {
@@ -969,6 +997,17 @@ pub async fn run_serve(
             link,
         ));
     }
+    // One scheduler per home: it starts after the core child and stops before
+    // it shuts down, so a tick never outlives the Core it sends effects to.
+    let loops = pacer_service::ServiceLoops::start(
+        ctx.home.clone(),
+        ctx.pacer_home.clone(),
+        ctx.env.clone(),
+        vec![Arc::new(Supervise::new(
+            Arc::new(CoreChildEffects { core: core.clone() }),
+            argv,
+        ))],
+    );
     let beats = Arc::new(heartbeat::Heartbeat::new());
     let probe = tokio::spawn(heartbeat::run(core.clone(), beats.clone()));
     let radio = discovery::Radio::spawn(
@@ -1018,6 +1057,7 @@ pub async fn run_serve(
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
     radio.stop().await;
+    loops.stop(Duration::from_secs(5)).await;
     state.core.shutdown().await;
     if let Some(native_host) = native_host {
         native_host.shutdown().await;

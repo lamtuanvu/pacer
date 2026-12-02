@@ -19,7 +19,7 @@ import { recoverOrphanTurns } from "../workflow/orchestrator";
  * them can stall the request thread. The main thread keeps HTTP, SSE, session
  * WebSockets, snapshot-cache refresh and the /_internal/* bridges.
  *
- * The pattern follows src/tasks/supervision-worker.ts: the parent posts `init`,
+ * The pattern follows the service worker convention: the parent posts `init`,
  * the worker builds its own context from pacerHome/env and reports heartbeats. It
  * adds `{type:"outbox"}` after any publish so SSE on the parent wakes without
  * polling, and `{type:"loop"}` after each loop so the parent can report health.

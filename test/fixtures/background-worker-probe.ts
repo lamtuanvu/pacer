@@ -1,9 +1,8 @@
-import { backgroundWorkerEntryURL, supervisionWorkerEntryURL } from "../../src/serve/worker-location";
+import { backgroundWorkerEntryURL } from "../../src/serve/worker-location";
 
 const timer = setTimeout(() => { console.error("WORKER_TIMEOUT"); process.exit(1); }, 20000);
 const workers = [
   ["BACKGROUND", backgroundWorkerEntryURL(import.meta.url)],
-  ["SUPERVISION", supervisionWorkerEntryURL(import.meta.url)],
 ] as const;
 await Promise.all(workers.map(([name, url]) => new Promise<void>((resolve, reject) => {
   const worker = new Worker(url, { type: "module" });

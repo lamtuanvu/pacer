@@ -195,6 +195,17 @@ export async function runDoctor(ctx: Ctx, deps: { status?: (ctx: Ctx) => Promise
     }
   } catch { /* no background worker reported yet */ }
 
+  // The Rust service loop writes state/service-loops.json while the TypeScript
+  // background worker still writes its own file (until B1.4). Surface both.
+  try {
+    const svc = readJson<{ state?: string; restarts?: number; lastError?: string | null; managed?: string[] }>(join(ctx.pacerHome, "state", "service-loops.json"));
+    if (svc && typeof svc.state === "string") {
+      const healthy = svc.state === "running";
+      const detail = `state: ${svc.state}; restarts: ${svc.restarts ?? 0}; last error: ${svc.lastError ?? "none"}; managed: ${(svc.managed ?? []).join(", ") || "none"}`;
+      checks.push({ name: "Service loops", level: healthy ? "ok" : "warn", detail });
+    }
+  } catch { /* no Rust service loop reported yet */ }
+
   const profile = readJson<ActivityProfile>(join(ctx.pacerHome, "activity.json"));
   const usableProfile = profile && Array.isArray(profile.active) && Array.isArray(profile.bins)
     && profile.bins.length === 168 && !isCalendar(profile);
