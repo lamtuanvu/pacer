@@ -72,11 +72,10 @@ function OrderWithPool({ label, title, items, onChange, pool, empty, disabled }:
         <div ref={group} className="pc-executor-pool" role="group" aria-label={`Add to ${label}`} tabIndex={-1} data-executor-pool="">
           {pool.length ? pool.map((item, index) => {
             const { runner, status } = metadata(item.id ?? item.key);
-            const unavailable = runner && (runner.eligibility?.state === "ineligible" || ["disabled", "blocked", "down", "failing", "exhausted"].includes(runner.state));
-            return <div key={item.key} className={`pc-executor-pool__row${unavailable ? " pc-executor-pool__row--unavailable" : ""}`}>
+            return <div key={item.key} className={`pc-executor-pool__row${status?.needsFix ? " pc-executor-pool__row--unavailable" : ""}`}>
               <AgentMark agent={agentKey(markAgent(runner?.id ?? item.id ?? item.key, runner?.account)) ?? "opencode"} size={20} labelled={false} />
               <span className="pc-executor-pool__identity"><strong>{item.label}</strong><span onKeyDown={containTooltipEscape}>{status ? <Tooltip text={status.tooltip}><span className="pc-executor-caption" tabIndex={0}>{status.reason}</span></Tooltip> : <span className="pc-executor-caption">Refresh to confirm availability</span>}</span></span>
-              {unavailable ? <TextAction href={scoped(hrefFor(routes.agents(runner!.id)))} aria-label={`Fix ${item.label}`}>Fix</TextAction> : <IconButton geometry="board" size="sm" disabled={disabled} aria-label={`Add ${item.label}`} onClick={() => add(item.key, index)}><span aria-hidden="true">+</span></IconButton>}
+              {status?.needsFix ? <TextAction href={scoped(hrefFor(routes.agents(item.id ?? item.key)))} aria-label={`Fix ${item.label}`}>Fix</TextAction> : <IconButton geometry="board" size="sm" disabled={disabled} aria-label={`Add ${item.label}`} onClick={() => add(item.key, index)}><span aria-hidden="true">+</span></IconButton>}
             </div>;
           }) : <p className="pc-executor-caption pc-executor-pool__empty">Every agent is in the list.</p>}
           <ButtonLink size="sm" variant="quiet" className="pc-executor-pool__setup" href={scoped(hrefFor(routes.addExecutor()))}>+ Add an agent</ButtonLink>
