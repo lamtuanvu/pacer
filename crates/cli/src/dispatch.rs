@@ -107,6 +107,10 @@ pub fn main(argv: Vec<String>) -> i32 {
             let _ = crate::self_repair::is_current(&core, version, &env);
         }
     }
+    // Native commands answer before any core is resolved; unknown names fall through.
+    if let Some(code) = crate::router::run(args, &env) {
+        return code;
+    }
     match resolve_core(&env, &exe) {
         Ok(core) => {
             let mut child = child_env(&env, &exe);
