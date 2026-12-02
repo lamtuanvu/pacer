@@ -62,10 +62,11 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         ("HEAD", "/app/app.js", bearer, "200"),
         ("GET", "/app/app.js", bearer, "200"),
         ("GET", "/v3/hello", "", "401"),
-        ("GET", "/app/auth", bearer, "502"),
-        ("GET", "/app/missing.js", bearer, "502"),
-        ("GET", "/app/missing.js/", bearer, "502"),
-        ("GET", "/v3/attachments", bearer, "502"),
+        ("GET", "/app/auth", bearer, "404"),
+        ("GET", "/app/missing.js", bearer, "404"),
+        ("GET", "/app/missing.js/", bearer, "404"),
+        ("GET", "/v3/attachments", bearer, "404"),
+        ("GET", "/v2/hello", bearer, "502"),
         (
             "GET",
             "/v3/tasks/one/session",
@@ -259,18 +260,13 @@ async fn public_listener_forwards_to_available_core() {
         .await
         .unwrap();
     });
-    for (path, status) in [
-        ("/app/auth", "200"),
-        ("/app/missing.js/", "404"),
-        ("/v3/attachments", "200"),
-    ] {
+    // B9-5: these paths are answered natively even with Core available; only
+    // the session WebSocket below still bridges to Core.
+    for path in ["/app/auth", "/app/missing.js/", "/v3/attachments"] {
         let response = request(port, "GET", path, "Authorization: Bearer token\r\n").await;
+        assert!(response.starts_with("HTTP/1.1 404"), "{path}: {response}");
         assert!(
-            response.starts_with(&format!("HTTP/1.1 {status}")),
-            "{path}: {response}"
-        );
-        assert!(
-            response.contains(&format!("core:{path}")),
+            !response.contains(&format!("core:{path}")),
             "{path}: {response}"
         );
     }
