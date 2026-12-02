@@ -14,7 +14,7 @@ import { admissionLifetime } from "../tasks/creation-admission";
 import { getWork,pendingChildren,requireWorkScope } from "../dispatch/work";
 import { readProjectStrategies } from "../config/project-strategies";
 import { loadStrategy,KINDS,MissingStrategyError } from "../config/strategy";
-import { routeByRunnerTools } from "../workflow/tool-route";
+import { goalForToolDecision, routeByRunnerTools } from "../workflow/tool-route";
 import { boundedGitRead } from "./git";
 import { restoreTaskWorktree } from "../supervisor/worktree";
 import { readRun } from "../supervisor/run";
@@ -527,10 +527,11 @@ async function retryTask(
         // Run-branch retries never reuse the previous worktree (spec: tip of the run branch).
         const reuseWorktree = runBranchBase || missingBranch ? undefined : restored ?? (!answering ? [task.result?.worktree, task.worktree, !task.run?.host ? task.run?.workdir : undefined].find(p => p?.startsWith("/")) : undefined);
         const briefBase = answerBase ?? runBranchBase ?? undefined;
+        const toolRoute = task.toolRoute?.needs.length ? retryToolRoute(ctx, task.toolRoute) : undefined;
         const input: DelegateInput = {
           difficulty: task.difficulty, difficultySource: task.difficultySource, model: task.model,
           ...(reuseWorktree ? { reuseWorktree, baseBranch: task.baseBranch, baseSha: task.baseSha } : {}),
-          admissionLease: lease, repoValidated: true, title: taskTitle(task), source: task.source, brief: { ...task.brief, ...(briefBase ? {base:briefBase} : {}), ...(answering ? {qa:[...(task.brief.qa ?? []),{q:task.question!.text,a:o.answerText!}]} : {}), ...(o.feedback?.trim() ? { feedback: [task.brief.feedback, o.feedback].filter(Boolean).join("\n\n") } : {}) }, repoRef, kind: task.kind, timeoutMin: task.timeoutS / 60, retryOf: task.id,
+          admissionLease: lease, repoValidated: true, title: taskTitle(task), source: task.source, brief: { ...task.brief, ...(briefBase ? {base:briefBase} : {}), ...(answering ? {qa:[...(task.brief.qa ?? []),{q:task.question!.text,a:o.answerText!}]} : {}), ...(o.feedback?.trim() ? { feedback: [task.brief.feedback, o.feedback].filter(Boolean).join("\n\n") } : {}), ...(toolRoute ? { goal: goalForToolDecision(task.brief.goal, toolRoute) } : {}) }, repoRef, kind: task.kind, timeoutMin: task.timeoutS / 60, retryOf: task.id,
           ...(task.placement?.requested === "current" || task.placement?.requested === "new" ? { worktree: task.placement.requested } : {}),
           ...(missingBranch || runBranchBase ? {worktree: "new" as const} : {}),
           ...(answering && (task.placement?.mode === "new" || task.run?.mode === "new") ? {worktree:"new" as const} : {}),
@@ -542,7 +543,7 @@ async function retryTask(
           // A retry of a workflow's executor task stays headless, also when the original predates the mark.
           ...(isWorkflowExecutorTask(ctx, task.id) ? { interactive: false, workflowStep: true }
             : task.interactive !== undefined ? { interactive: task.interactive } : {}),
-          ...(task.toolRoute?.needs.length ? { toolRoute: retryToolRoute(ctx, task.toolRoute) } : {}),
+          ...(toolRoute ? { toolRoute } : {}),
           ...(task.group ? { group: task.group } : {}),
           // The retry belongs to whoever the original belongs to, not to whoever retried it.
           ...(origin ? { origin } : {}),

@@ -30,7 +30,7 @@ import { spawnRunner, launchTaskRunner, type SpawnRunner } from "./api";
 import { listTasksWhere, readTask, updateTask } from "./store";
 import { resolvePlacement } from "./types";
 import { pinTurnPlanner, plannerWaitDetail, rankTurnPlanner } from "../workflow/turn-planner";
-import { routeByRunnerTools } from "../workflow/tool-route";
+import { goalForToolDecision, routeByRunnerTools, type ToolRouteDecision } from "../workflow/tool-route";
 
 export interface DrainDeps {
   now?: () => number;
@@ -87,10 +87,39 @@ function settleMissingTools(ctx: Ctx, id: string, why: string, missing: readonly
     t.state = "failed";
     t.result = { status: "failed", executor: null, model: null, files: "", report: why, backend: "direct" };
     t.toolRoute = { ...t.toolRoute, qualified: [], missing: [...missing] as typeof t.toolRoute.missing, chosen: null, why };
+    t.brief = { ...t.brief, goal: goalForToolDecision(t.brief.goal, { missing, why }) };
     delete t.queue;
     delete t.executor;
     delete t.runnerPid;
     delete t.attemptStartedAt;
+  });
+}
+
+function toolSources(s: Strategy) {
+  return Object.values(s.runners).map(runner => ({ id: runner.id, enabled: runner.enabled, tools: runner.tools }));
+}
+
+/** What admission compared: runner id, whether it is enabled, and its tool set. */
+function toolsFingerprint(s: Strategy): string {
+  return JSON.stringify(toolSources(s).map(runner => ({
+    id: runner.id,
+    enabled: runner.enabled !== false,
+    tools: [...(runner.tools ?? [])].sort(),
+  })).sort((a, b) => a.id.localeCompare(b.id)));
+}
+
+/** A capacity wait records the decision it waited on and drops a stale host note. */
+function rememberToolDecision(ctx: Ctx, id: string, decision: ToolRouteDecision): void {
+  updateTask(ctx, id, t => {
+    if (t.state !== "queued" || !t.queue || !t.toolRoute) return;
+    t.toolRoute = {
+      ...t.toolRoute,
+      qualified: [...decision.qualified],
+      missing: [...decision.missing] as typeof t.toolRoute.missing,
+      chosen: null,
+      why: decision.why,
+    };
+    t.brief = { ...t.brief, goal: goalForToolDecision(t.brief.goal, decision) };
   });
 }
 
@@ -127,9 +156,11 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
     const spawned: string[] = [], hooks = deps.hooks ?? activeHooks;
     let st: Status | undefined;
     let policyChanges = 0;
+    let toolRereads = 0;
     for (let index = 0; index < waiting.length; index++) {
       if(budgeted&&policyBudget<=0)break;
       let task = waiting[index];
+      let toolsStale = false;
       const s = deps.loadStrategy(ctx);
       const work=getWork(ctx,task.id);
       if(work?.options.expiresAt!==undefined&&work.options.expiresAt<=Date.now()/1000){
@@ -178,17 +209,31 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
       const ranking = orchTurn ? rankTurnPlanner(req!, s, statuses) : rankExecutors(kind, s, statuses, selection && { executors: selection.executors, order: "configured" }, {includePlanner:getWork(ctx,task.id)?.options.allowDelegation,
         targetTier: fallbackTier(task.difficulty, (s.dispatch ?? dispatchConfigSchema.parse({})).tierTargets)});
       let candidates = ranking.ranked.map(e => e.id);
-      const needs = orchTurn ? [] : task.toolRoute?.needs ?? [];
+      const live = readTask(ctx, task.id) ?? task;
+      const needs = orchTurn ? [] : live.toolRoute?.needs ?? [];
+      const basisRev = live.rev;
+      const basisTools = toolsFingerprint(s);
+      // `s` was read before the status await. Commit only when tools, needs and the task revision still match it.
+      const admissionFresh = () => {
+        const current = readTask(ctx, task.id);
+        if (!current || current.rev !== basisRev || current.state !== "queued" || !current.queue) return false;
+        const currentNeeds = current.toolRoute?.needs ?? [];
+        if (JSON.stringify(currentNeeds) !== JSON.stringify(needs)) return false;
+        return toolsFingerprint(deps.loadStrategy(ctx)) === basisTools;
+      };
+      let toolDecision: ToolRouteDecision | undefined;
       let qualified: ReadonlySet<string> | undefined;
       if (needs.length) {
-        const decision = routeByRunnerTools(needs, Object.values(s.runners).map(runner => ({
-          id: runner.id, enabled: runner.enabled, tools: runner.tools,
-        })));
-        if (decision.qualified.length === 0) {
-          settleMissingTools(ctx, task.id, decision.why, decision.missing);
+        toolDecision = routeByRunnerTools(needs, toolSources(s));
+        if (toolDecision.qualified.length === 0) {
+          if (!admissionFresh()) {
+            if (++toolRereads <= 20) index--;
+            continue;
+          }
+          settleMissingTools(ctx, task.id, toolDecision.why, toolDecision.missing);
           continue;
         }
-        qualified = new Set(decision.qualified);
+        qualified = new Set(toolDecision.qualified);
         candidates = candidates.filter(id => qualified!.has(id));
         ranking.ranked = ranking.ranked.filter(entry => qualified!.has(entry.id));
       }
@@ -264,15 +309,40 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         if (tierHead) slotCandidates = [tierHead];
         const executor = slotCandidates.find(id => !executorExclusion(ctx, s, id) && !slotBlock(s, id, use, {guard: true}));
         if (!executor) {
+          if (needs.length && toolDecision) {
+            if (!admissionFresh()) { toolsStale = true; return; }
+            rememberToolDecision(ctx, task.id, toolDecision);
+          }
           if (orchTurn) {
             const why = ranking.excluded.find(e => e.id === req)?.reason ?? executorExclusion(ctx, s, req!);
             holdForPlanner(ctx, task.id, s, req!, why !== undefined || !permitted.includes(req!) ? {reason: why} : undefined, use);
           } else refreshCapacityWait(ctx, task.id, s, tierHead ?? permitted.find(id => !executorExclusion(ctx, s, id)), use);
           return;
         }
+        if (needs.length && !admissionFresh()) { toolsStale = true; return; }
         // A running reservation is claimed by the spawned process before its first attempt.
-        const selected=updateTask(ctx, task.id, t => {routeAdmission.revalidate();t.state = "running"; t.executor = executor; delete t.queue; delete t.runnerPid;});
+        const selected=updateTask(ctx, task.id, t => {
+          routeAdmission.revalidate();
+          if (toolDecision && t.toolRoute) {
+            t.toolRoute = {
+              ...t.toolRoute,
+              qualified: [...toolDecision.qualified],
+              missing: [],
+              chosen: executor,
+              why: toolDecision.why,
+            };
+          }
+          t.state = "running"; t.executor = executor; delete t.queue; delete t.runnerPid;
+        });
         routeAdmission.checkpoint(selected);
+        // The route receipt binds the brief, so the host note is rewritten only after that commit.
+        if (toolDecision) {
+          const why = toolDecision.why;
+          updateTask(ctx, task.id, t => {
+            const goal = goalForToolDecision(t.brief.goal, { missing: [], why });
+            if (t.brief.goal !== goal) t.brief = { ...t.brief, goal };
+          });
+        }
         return current;
         });
         if (!reserved) return;
@@ -288,6 +358,10 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         // A policy context change while reserving leaves the task queued for the next drain.
         if (error instanceof CoreError && error.code === "conflict") continue;
         throw error;
+      }
+      if (toolsStale) {
+        if (++toolRereads <= 20) { index--; st = undefined; }
+        continue;
       }
       if (policyChanged && ++policyChanges <= 20) { index--; st = undefined; }
     }

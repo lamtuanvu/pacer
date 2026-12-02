@@ -434,6 +434,77 @@ test("an incompatible free runner is not launched after the strategy drops the n
   expect(readTask(ctx, task.id)?.toolRoute?.missing).toEqual(["desktop"]);
 });
 
+/** The first status read still sees `before`; every later strategy read sees `after`. */
+function strategyFlipDuringStatus(before: ReturnType<typeof admissionStrategy>, after: ReturnType<typeof admissionStrategy>) {
+  let strategy = before;
+  const deps = queueDeps(before);
+  const compute = deps.computeStatus!;
+  deps.loadStrategy = () => strategy;
+  deps.computeStatus = async (...args) => {
+    const status = await compute(...args);
+    strategy = after;
+    return status;
+  };
+  return deps;
+}
+
+test("a tool lost during the status read is not reserved from the earlier strategy", async () => {
+  const ctx = fakeCtx();
+  const deps = strategyFlipDuringStatus(admissionStrategy(true), admissionStrategy(false));
+  const task = queuedNeed(ctx);
+  const spawned: string[] = [];
+  expect(await drainQueue(ctx, (_c, id) => { spawned.push(id); return process.pid; }, deps)).toEqual([]);
+  expect(spawned).toEqual([]);
+  const settled = readTask(ctx, task.id)!;
+  expect(settled.state).toBe("failed");
+  expect(settled.executor).toBeUndefined();
+  expect(settled.toolRoute?.missing).toEqual(["desktop"]);
+  expect(settled.result?.report).toContain("desktop");
+});
+
+test("a tool gained during the status read is reserved instead of failing the earlier snapshot", async () => {
+  const ctx = fakeCtx();
+  const deps = strategyFlipDuringStatus(admissionStrategy(false), admissionStrategy(true));
+  const task = queueTask(ctx, "needs desktop");
+  const why = "No executor advertises desktop; report those surfaces as unverified.";
+  updateTask(ctx, task.id, t => {
+    t.queue = { reason: "no_slot", since: 10, position: 1 };
+    t.brief = { ...t.brief, goal: `Look\n\n${why}` };
+    t.toolRoute = { needs: ["desktop"], qualified: [], missing: ["desktop"], chosen: null, why };
+  });
+  const spawned: string[] = [];
+  expect(await drainQueue(ctx, (_c, id) => { spawned.push(id); return process.pid; }, deps)).toEqual([task.id]);
+  expect(spawned).toEqual([task.id]);
+  const running = readTask(ctx, task.id)!;
+  expect(running.state).toBe("running");
+  expect(running.executor).toBe("cursor");
+  expect(running.toolRoute).toMatchObject({ qualified: ["cursor"], missing: [], chosen: "cursor", why: "advertises desktop" });
+  expect(running.brief.goal).toBe("Look");
+});
+
+test("a busy capable runner refreshes a queued step instead of leaving it missing that tool", async () => {
+  const ctx = fakeCtx();
+  const deps = queueDeps(admissionStrategy(true));
+  const busy = queueTask(ctx, "busy");
+  updateTask(ctx, busy.id, t => { t.state = "running"; t.executor = "cursor"; });
+  const task = queueTask(ctx, "needs desktop");
+  const why = "No executor advertises desktop; report those surfaces as unverified.";
+  updateTask(ctx, task.id, t => {
+    t.queue = { reason: "no_slot", since: 10, position: 1 };
+    t.brief = { ...t.brief, goal: `Look\n\n${why}` };
+    t.toolRoute = { needs: ["desktop"], qualified: [], missing: ["desktop"], chosen: null, why };
+  });
+  const spawned: string[] = [];
+  expect(await drainQueue(ctx, (_c, id) => { spawned.push(id); return process.pid; }, deps)).toEqual([]);
+  expect(spawned).toEqual([]);
+  const waiting = readTask(ctx, task.id)!;
+  expect(waiting.state).toBe("queued");
+  expect(waiting.executor).toBeUndefined();
+  expect(waiting.queue?.since).toBe(10);
+  expect(waiting.toolRoute).toMatchObject({ qualified: ["cursor"], missing: [], chosen: null, why: "advertises desktop" });
+  expect(waiting.brief.goal).toBe("Look");
+});
+
 test("a paused queue does not reserve a tool-matched runner", async () => {
   const ctx = fakeCtx();
   pause(ctx, { for: "1h", reason: "test", by: "planner" });

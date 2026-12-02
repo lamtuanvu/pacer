@@ -651,6 +651,36 @@ function plannerActing(ctx: Ctx, runId: string): boolean {
   return !claimed.length || claimed.some(wake => wake.cause !== "returned");
 }
 
+/** Skip or dismiss copy shared with an ordinary failed step, including the join consequence. */
+function recoverySkip(
+  row: StepRow,
+  subject: string,
+  params: Action["params"],
+  def: WorkflowDef | null,
+  owingPublish: boolean,
+): Action {
+  const name = row.branch ? `${row.stepId}/${row.branch}` : row.stepId;
+  const dismissOnly = isOrdinaryFanoutDismiss(row);
+  const joinNote = dismissOnly ? dismissJoinConsequence(def, row.stepId) : "";
+  const confirm = dismissOnly
+    ? `Dismiss failed step "${name}" of ${subject}? The branch stays failed and can no longer be retried.${joinNote}`
+    : owingPublish
+      ? `Skip step "${name}" of ${subject}? Skipping does not publish; you will be asked to approve publishing again.`
+      : `Skip step "${name}" of ${subject}? The run continues as if it had finished.`;
+  return { label: dismissOnly ? "Dismiss failure" : "Skip step", op: "step.skip", params, confirm };
+}
+
+function recoveryDetail(row: StepRow, subject: string, reason: string, allowed: { retry: boolean; skip: boolean }): string {
+  const dismissOnly = isOrdinaryFanoutDismiss(row);
+  if (allowed.retry && allowed.skip) {
+    return dismissOnly
+      ? `${subject}. ${reason} Retry it, or dismiss it. If dismissed, the branch stays failed and can no longer be retried.`
+      : `${subject}. ${reason} Retry it, or skip it to continue.`;
+  }
+  if (allowed.skip) return `${subject}. ${reason} ${dismissOnly ? "Dismiss it" : "Skip it"}; retries are spent.`;
+  return `${subject}. ${reason} Retry it.`;
+}
+
 /** A step whose needs no executor advertises. Same current-row lifetime as a failed step
  *  (superseded, dismissed and join-closed rows stay in history and do not ask again).
  *  An open planner wake does not hide it: the wake is why the ordinary failed-step item is absent. */
@@ -676,22 +706,18 @@ function missingToolItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): 
     ];
     if (allowed) {
       if (allowed.retry) actions.push({ label: "Retry step", op: "step.retry", params });
-      if (allowed.skip) {
-        actions.push({
-          label: "Skip step",
-          op: "step.skip",
-          params,
-          confirm: `Skip step "${name}" of ${subject}? The run continues as if it had finished.`,
-        });
-      }
+      if (allowed.skip) actions.push(recoverySkip(row, subject, params, definitionOf(ctx, run), unpublishedApproval(ctx, run.id) !== null));
     }
+    const detail = allowed && isOrdinaryFanoutDismiss(row)
+      ? recoveryDetail(row, subject, failedStepReason(route.why), allowed)
+      : `${subject}. ${route.why}`;
     return [{
       id: `missing_tool:${run.id}:${row.stepId}#${row.attempt}${row.branch ? `/${row.branch}` : ""}`,
       kind: "orchestrator_failed" as const,
       severity: "blocked" as const,
       repo: null,
       title: clipCodePoints(`Step "${name}" is missing ${route.missing.join(", ")}`, QUESTION_TITLE_CLIP, true),
-      detail: `${subject}. ${route.why}`,
+      detail,
       raisedAt: at,
       since: at,
       notify: notifyLevelForRun("orchestrator_failed", root, ctx.now, { since: at, unblocks: "run" }),
@@ -725,33 +751,14 @@ function failedStepItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): A
       ...(row.branch !== undefined ? { branch: row.branch } : {}),
     };
     const subject = runDetailSubject(root);
-    const dismissOnly = isOrdinaryFanoutDismiss(row);
-    const joinNote = dismissOnly ? dismissJoinConsequence(definitionOf(ctx, run), row.stepId) : "";
-    const owingPublish = unpublishedApproval(ctx, run.id) !== null;
-    const skipConfirm = dismissOnly
-      ? `Dismiss failed step "${name}" of ${subject}? The branch stays failed and can no longer be retried.${joinNote}`
-      : owingPublish
-        ? `Skip step "${name}" of ${subject}? Skipping does not publish; you will be asked to approve publishing again.`
-        : `Skip step "${name}" of ${subject}? The run continues as if it had finished.`;
-    const skip: Action = {
-      label: dismissOnly ? "Dismiss failure" : "Skip step",
-      op: "step.skip", params,
-      confirm: skipConfirm,
-    };
+    const skip = recoverySkip(row, subject, params, definitionOf(ctx, run), unpublishedApproval(ctx, run.id) !== null);
     const retry: Action = { label: "Retry step", op: "step.retry", params, style: "primary" as const };
     const actions = [
       ...(allowed.retry ? [retry] : []),
       ...(allowed.skip ? [skip] : []),
     ];
     if (actions.length === 0) return [];
-    const reason = failedStepReason(row.error);
-    const detail = allowed.retry && allowed.skip
-      ? (dismissOnly
-        ? `${subject}. ${reason} Retry it, or dismiss it. If dismissed, the branch stays failed and can no longer be retried.`
-        : `${subject}. ${reason} Retry it, or skip it to continue.`)
-      : allowed.skip
-        ? `${subject}. ${reason} ${dismissOnly ? "Dismiss it" : "Skip it"}; retries are spent.`
-        : `${subject}. ${reason} Retry it.`;
+    const detail = recoveryDetail(row, subject, failedStepReason(row.error), allowed);
     return [{
       id: `step_failed:${run.id}:${row.stepId}#${row.attempt}${row.branch ? `/${row.branch}` : ""}`,
       kind: "orchestrator_failed" as const,

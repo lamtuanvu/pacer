@@ -317,6 +317,47 @@ test("task.retry keeps the step's needs and does not run an executor that lacks 
   expect(inputs[0]?.toolRoute?.needs).toEqual(["desktop"]);
 });
 
+test("a retry drops the unverified host note once a runner advertises the tool", async () => {
+  const ctx = fakeCtx();
+  writeTools(ctx, `planner: codex
+accounts:
+  codex: {kind: codex}
+runners:
+  codex:
+    tools: [browser]
+`);
+  addDefinition(ctx, agent(["desktop"]), "source");
+  const { deps } = recordingDeps();
+  const run = await startRun(ctx, { workflow: "t/needs", repo: tmpDir(), brief: "B" }, undefined, deps);
+  const original = stepsOfRun(ctx, run.id)[0]!;
+  const why = "No executor advertises desktop; report those surfaces as unverified.";
+  const withNote = readTask(ctx, original.taskId!)?.brief.goal ?? "";
+  expect(withNote.endsWith(`\n\n${why}`)).toBe(true);
+  const withoutNote = withNote.slice(0, -(`\n\n${why}`).length);
+  const failed = await runTask(ctx, original.taskId!, routeRunner(competingStrategy(false)));
+  expect(failed.state).toBe("failed");
+  expect(failed.attempts).toHaveLength(0);
+  writeTools(ctx);
+  const seen: DelegateInput[] = [];
+  const { retry: next } = await retry(ctx, original.taskId!, { executor: "cursor" }, { delegate: committingDelegate(seen) });
+  expect(seen[0]?.brief.goal).toBe(withoutNote);
+  expect(seen[0]?.toolRoute).toMatchObject({ needs: ["desktop"], missing: [], chosen: null, why: "advertises desktop" });
+  expect(seen[0]?.toolRoute?.qualified).toContain("cursor");
+  let goalAtAttempt = "";
+  const runner = routeRunner(competingStrategy(true));
+  runner.runAttempt = async (attemptCtx, cfg) => {
+    goalAtAttempt = readTask(attemptCtx, next.id)?.brief.goal ?? "";
+    return {
+      exec: { code: 0, stdout: "", stderr: "", timedOut: false }, report: "done",
+      attempt: { executor: cfg.id, model: null, startedAt: 1, endedAt: 2, exitCode: 0, timedOut: false, limitHit: false, log: "" },
+    };
+  };
+  const result = await runTask(ctx, next.id, runner);
+  expect(goalAtAttempt).toBe(withoutNote);
+  expect(result.state).toBe("done");
+  expect(result.toolRoute).toMatchObject({ chosen: "cursor", missing: [], why: "advertises desktop" });
+});
+
 test("a retry with no qualifying runner is not launched", async () => {
   const ctx = fakeCtx();
   writeTools(ctx, `planner: codex
@@ -410,8 +451,16 @@ runners:
   updateTask(ctx, branch.taskId!, t => { t.state = "failed"; });
   await onTaskSettled(ctx, branch.taskId!, undefined, deps);
   const id = `missing_tool:${run.id}:check#1/a`;
-  expect(deriveWorkflowAttention(ctx).some(item => item.id === id)).toBe(true);
+  const item = deriveWorkflowAttention(ctx).find(entry => entry.id === id);
+  const skip = item?.actions.find(action => action.op === "step.skip");
+  expect(skip?.label).toBe("Dismiss failure");
+  expect(skip?.confirm).toContain("The branch stays failed and can no longer be retried.");
+  expect(skip?.confirm).toContain("If no other branch succeeds, the run fails.");
+  expect(item?.detail).toContain("If dismissed, the branch stays failed and can no longer be retried.");
   await skipFailedStep(ctx, { runId: run.id, stepId: "check", branch: "a", expectRev: getRun(ctx, run.id)!.rev }, undefined, deps);
+  const dismissed = stepsOfRun(ctx, run.id).find(row => row.branch === "a");
+  expect(dismissed?.status).toBe("failed");
+  expect(dismissed?.advancedAt).toEqual(expect.any(Number));
   expect(deriveWorkflowAttention(ctx).some(item => item.id === id)).toBe(false);
   expect(stepsOfRun(ctx, run.id).find(row => row.branch === "b")?.status).toBe("running");
 });

@@ -9,7 +9,7 @@ import { appendWorkEvent, dispatchDatabase, updateWorkDecision } from "../dispat
 import { extractAttemptTokens } from "../tokens/extract";
 import { attemptUsageText, recordAttemptUsage } from "../tokens/store";
 import { resolveTaskDispatch, reserveDispatch, releaseDispatch, selectedDispatchModel, selectedDispatchTier } from "../dispatch/runtime";
-import { routeByRunnerTools } from "../workflow/tool-route";
+import { goalForToolDecision, routeByRunnerTools } from "../workflow/tool-route";
 import {dispatchSettingsHash} from "../dispatch/learning";
 import { dispatchConfigSchema, type Candidate, type DispatchPreview } from "../dispatch/types";
 import { buildModelInventory } from "../dispatch/inventory";
@@ -357,6 +357,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
               t.state = "failed";
               t.result = { status: "failed", executor: null, model: null, files: "", report: why, backend: "direct" };
               if (t.toolRoute) t.toolRoute = { ...t.toolRoute, qualified: [], missing: decision.missing, chosen: null, why };
+              t.brief = { ...t.brief, goal: goalForToolDecision(t.brief.goal, decision) };
               delete t.queue; delete t.runnerPid; delete t.executor; delete t.attemptStartedAt;
             });
             return task;
@@ -608,6 +609,13 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
             }
           });
           if(pick) routeAdmission!.checkpoint(task);
+          if (pick && toolRouteWhy) {
+            const why = toolRouteWhy;
+            task = updateTask(ctx, id, t => {
+              const goal = goalForToolDecision(t.brief.goal, { missing: [], why });
+              if (t.brief.goal !== goal) t.brief = { ...t.brief, goal };
+            });
+          }
         }));
         if (unmanaged) { task = readTask(ctx, id)!; i--; continue; }
         if (policyChanged) {

@@ -71,7 +71,7 @@ import { branchReportFor, settleRunGitOnTerminal } from "./cleanup";
 import { isCodeStep, isPlainObject, type AgentStep, type ChooseWorkflowStep, type FanoutStep, type GenerateStep, type HumanStep, type JsonSchemaLite, type StepResultSchema, type WorkflowDef } from "./schema";
 import { loadStrategy, StrategyError, workflowRouterId } from "../config/strategy";
 import { validateEvidenceResult } from "./evidence";
-import { routeByRunnerTools } from "./tool-route";
+import { goalForToolDecision, routeByRunnerTools } from "./tool-route";
 import { assertNoOpenBlockingAsk, heldByQuestion, liveTurn } from "./wakeups";
 import { MAX_STEP_RETRIES, stepRetriesSpent } from "./retries";
 
@@ -1695,8 +1695,7 @@ function applyToolRoute(ctx: Ctx, prompt: string, needs: AgentStep["needs"]): { 
     chosen: null,
     why: decision.why,
   };
-  if (decision.missing.length > 0) prompt = `${prompt}\n\n${decision.why}`;
-  return { prompt, toolRoute };
+  return { prompt: goalForToolDecision(prompt, decision), toolRoute };
 }
 
 /** Records an agent step's structured result before settlement. Validated at once

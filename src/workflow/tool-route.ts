@@ -3,6 +3,15 @@
 import type { EvidenceNeed } from "./schema";
 import { unverifiedToolsPrompt } from "./evidence";
 
+/** Trailing host sentence. It is not part of the person's prompt and is rewritten when the route changes. */
+const HOST_TOOL_NOTE = /\n\nNo executor advertises [^;\n]+; report those surfaces as unverified\.$/;
+
+/** Stored goal: the person's prompt, plus the unverified sentence only while some need is missing. */
+export function goalForToolDecision(goal: string, decision: { missing: readonly string[]; why: string }): string {
+  const base = goal.replace(HOST_TOOL_NOTE, "");
+  return decision.missing.length > 0 ? `${base}\n\n${decision.why}` : base;
+}
+
 export interface RunnerToolSource {
   id: string;
   enabled?: boolean;
