@@ -236,20 +236,31 @@ test.skipIf(!front)("strategy.build writes the same intent files, prompt and ter
     ["strategy.build", null],
   ];
   const homes = [home(), home()];
+  for (const dir of homes) bin(dir, "cursor-agent", '[ "$1" = --version ] && { echo 2026.11.30-6facbbb; exit 0; }; exit 1');
   const native = await exchange(homes[0]!, requests(cases), false);
   const forwarded = await exchange(homes[1]!, requests(cases), true);
   // The prompt embeds the live status clock; compare everything else exactly.
   const stable = (text: string) => text.replace(/Current status:\n[\s\S]*?\n\nUse the pacer MCP/g, "Current status:\n<status>\n\nUse the pacer MCP");
-  const normalize = (value: unknown) => JSON.parse(stable(JSON.stringify(value)).replace(/Current status:\\n[\s\S]*?\\n\\nUse the pacer MCP/g, "Current status:\\n<status>\\n\\nUse the pacer MCP")
+  const normalize = (value: unknown, home: string) => JSON.parse(stable(JSON.stringify(value))
+    .replaceAll(join(home, "bin/cursor-agent"), "$CURSOR_CLI")
+    .replace(/Current status:\\n[\s\S]*?\\n\\nUse the pacer MCP/g, "Current status:\\n<status>\\n\\nUse the pacer MCP")
     .replace(/[0-9a-f-]{36}\.sh/g, "<script>.sh"));
-  expect(normalize(native)).toEqual(normalize(forwarded));
+  expect(normalize(native, homes[0]!)).toEqual(normalize(forwarded, homes[1]!));
   const sessions = homes.map(dir => Object.fromEntries(Object.entries(files(dir, "link/sessions")).map(([name, text]) => [name.replace(/^\d{13}-[0-9a-f]{4}/, "<generated>"), stable(text)])));
-  expect(normalize(sessions[0])).toEqual(normalize(sessions[1]));
+  expect(normalize(sessions[0], homes[0]!)).toEqual(normalize(sessions[1], homes[1]!));
   expect(Object.keys(sessions[0]!)).toEqual([`${request_id}.json`, `${request_id}.md`, "<generated>.md"]);
   expect(events(homes[0]!)).toEqual(events(homes[1]!));
   expect(native[0].result).toMatchObject({ opened: true, target: "terminal" });
-  expect(native[0].result.command).toStartWith("cursor-agent --force --trust --sandbox disabled -- ");
+  for (const [i,replies] of [native,forwarded].entries()) {
+    expect(replies[0].result.command).toStartWith(join(homes[i]!, "bin/cursor-agent") + " --force --trust --sandbox disabled -- ");
+  }
   expect(native[1]).toEqual({ ...native[0], id: 3 });
+  const bad = home();
+  bin(bad, "cursor-agent", 'echo "grok 2.0.6"');
+  const request = requests([["strategy.build", {agent: "cursor"}]]);
+  const rejected = await exchange(bad, request, false);
+  expect(rejected).toEqual(await exchange(bad, request, true));
+  expect(rejected[0].error).toMatchObject({data:{code:"invalid_input"}, message:"cursor-agent is not the Cursor CLI (found: grok 2.0.6). Repoint it to Cursor."});
   const logs = homes.map(dir => readFileSync(join(dir, "terminal.log"), "utf8").trim().split("\n").length);
   expect(logs[0]).toBe(logs[1]!);
   const enforced = requests([["strategy.build", {}], ["executor.setup.candidates", {}], ["setup.init", { planner: "codex" }]]);

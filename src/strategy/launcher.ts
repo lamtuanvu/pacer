@@ -8,6 +8,7 @@ import { renderText } from "../render/text";
 import { show } from "./service";
 import type { Ctx } from "../types";
 import { withWork } from "../update/desktop/admission";
+import { CoreError } from "../core/errors";
 import { withLock } from "../core/lock";
 import { cursorCliReason } from "../exec/cursor-cli";
 function writeAtomic(path:string,contents:string) {
@@ -22,7 +23,7 @@ export async function strategyArgv(ctx:Ctx,agent:string,prompt:string):Promise<s
   if (agent === "cursor") {
     const path = ctx.which("cursor-agent");
     const reason = await cursorCliReason(ctx, path, ctx.env.PATH);
-    if (reason) throw new Error(reason);
+    if (reason) throw new CoreError("invalid_input", reason);
     return [path!,"--force","--trust","--sandbox","disabled","--",prompt];
   }
   return agent==='opencode'?['opencode','run','--standalone','--auto',prompt]

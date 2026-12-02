@@ -27,6 +27,10 @@ test("ranking observes replacement and repair immediately, including in previews
   const { ctx, strategy, install, calls } = fixture();
   const status = (cacheOnly = false, readOnly = false) => computeStatus({...ctx, readOnly}, strategy, {cacheOnly});
   install(valid);
+  const cold = await status(true, true);
+  expect(cold.providers.find(p=>p.id==="cursor")?.brokenReason).toBe("Cursor CLI identity has not been verified.");
+  expect(cold.executors.ranked.map(r=>r.id)).not.toContain("cursor");
+  expect(existsSync(calls)).toBe(false);
   expect((await status()).providers.find(p=>p.id==="cursor")?.brokenReason).toBeUndefined();
   install("grok 2.0.6 (build details)");
   const preview = await status(false, true);
