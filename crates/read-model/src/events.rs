@@ -128,10 +128,11 @@ pub fn events_since(
         }
     }
     let index = tasks::load_run_step_index(store)?;
+    let active = tasks::active_counts_from_store(store)?;
     let enriched = if records.is_empty() {
         Vec::new()
     } else {
-        tasks::api_tasks(ctx, &crate::ActiveCounts::default(), &records, store, alive)?
+        tasks::api_tasks(ctx, &active, &records, store, alive)?
     };
     let mut raw = Vec::new();
     if reset {
@@ -157,10 +158,35 @@ pub fn events_since(
             };
         }
         if kind == "task" {
+            let record = records.iter().find(|record| record["id"] == data["id"]);
+            let visibility = record.map(|record| {
+                tasks::ordinary_visibility(
+                    text(&record["kind"]),
+                    tasks::is_run_step_task(record, &index),
+                )
+            });
+            // Engine-owned publications stay out of the ordinary snapshot stream.
+            if visibility == Some("engine-owned") {
+                continue;
+            }
             if let Some(t) = enriched.iter().find(|t| t["id"] == data["id"]) {
-                for k in ["repo", "kind", "host", "title", "fullTitle", "messages"] {
-                    if let Some(v) = t.get(k) {
+                for k in [
+                    "repo",
+                    "kind",
+                    "host",
+                    "title",
+                    "fullTitle",
+                    "messages",
+                    "liveness",
+                    "activeAgentSessions",
+                ] {
+                    if let Some(v) = t.get(k).filter(|v| !v.is_null()) {
                         data[k] = v.clone();
+                    } else if k == "liveness" || k == "activeAgentSessions" {
+                        // Absence is the clear: a stall or session pin that ended must not linger.
+                        if let Some(map) = data.as_object_mut() {
+                            map.remove(k);
+                        }
                     }
                 }
             } else {
@@ -174,10 +200,7 @@ pub fn events_since(
                 }
                 data["fullTitle"] = json!(tasks::full_title(&fake));
             }
-            if records
-                .iter()
-                .any(|record| record["id"] == data["id"] && tasks::is_run_step_task(record, &index))
-            {
+            if visibility == Some("run-step") {
                 data["runStep"] = json!(true);
             }
         }

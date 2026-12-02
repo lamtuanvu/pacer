@@ -1,5 +1,6 @@
 import { taskDatabase } from "../tasks/store";
 import type { Ctx } from "../types";
+import { ordinaryVisibility, type OrdinaryVisibility } from "./ordinary-visibility";
 
 /**
  * A run's step task: the `workflowStep` mark, a `workflow_steps` row, a retry of
@@ -80,4 +81,12 @@ export function isRunStepRecord(
     if (parent) stack.push({ id: parent });
   }
   return false;
+}
+
+/** Project a stored record into {@link ordinaryVisibility}. Not a second decision. */
+export function ordinaryVisibilityOfRecord(
+  task: { id: string; kind?: string | null; workflowStep?: boolean; retryOf?: string },
+  index: RunStepIndex,
+): OrdinaryVisibility {
+  return ordinaryVisibility({ kind: task.kind, runStep: isRunStepRecord(task, index) });
 }

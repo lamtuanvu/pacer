@@ -10,6 +10,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- Stopping or reviewing an orchestrate or workflow-root task no longer puts that task back on the Tasks screen or the Dispatch ledger. A task event keeps a run step's stalled state and an open agent session, and clears them when they are over. The Dispatch inspector and repository counts follow the same ordinary-task rule as the ledger. The web client's 200-row window counts pinned rows inside the cap, including when a pinned row settles, so it matches the service.
 - The Tasks screen and the Dispatch running ledger no longer list the workflow engine root or a run step. `dispatch.list` with `exclude_run_steps` skips both before the page limit; an unfiltered list and dispatch by id still return them. An engine-owned row carries `engineOwned: true`.
 - A full page of newer queued run steps no longer drops an ordinary task or a still-running step from the snapshot, and no longer zeroes machine or host capacity. Ordinary tasks and run steps each keep their own 200-row window. Running tasks and unanswered questions stay beyond that cap. Capacity counts the running records themselves. The web client keeps the same rows when it applies a task event.
 

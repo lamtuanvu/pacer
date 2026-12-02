@@ -482,7 +482,7 @@ test.skipIf(!process.env.PACER_TEST_BROWSER)("DispatchHome gates explain, aligns
       // Allow all effects to run, including a query that would incorrectly be gated off.
       await page.waitForTimeout(100);
       const calls = await page.evaluate(() => (window as any).calls as { op: string; params: unknown }[]);
-      expect(calls).toContainEqual({ op: "dispatch.list", params: { relation: "all", limit: 100, ...(item.repo ? { repo: item.repo } : {}) } });
+      expect(calls).toContainEqual({ op: "dispatch.list", params: { relation: "all", limit: 100, exclude_run_steps: true, ...(item.repo ? { repo: item.repo } : {}) } });
       expect(calls.filter(call => call.op === "dispatch.explain")).toEqual(item.expected ? [{ op: "dispatch.explain", params: { repo: item.expected, goal: "New task" } }] : []);
       if (item.expected) expect(calls).toContainEqual({ op: "routing.route", params: { repo: item.expected } });
     }
@@ -511,7 +511,7 @@ test.skipIf(!process.env.PACER_TEST_BROWSER)("DispatchHome gates explain, aligns
     await page.waitForFunction(() => document.querySelector(".pc-dispatch-decision__tokens")?.textContent === "12k");
     expect(await page.locator(".pc-dispatch-decision").count()).toBe(1);
     expect(await page.locator(".pc-dispatch-decision__repo").textContent()).toContain("· 2 subtasks");
-    expect(await page.evaluate(() => (window as any).calls.some((call: any) => call.op === "dispatch.list" && call.params.before === "older" && call.params.repo === "repo"))).toBe(true);
+    expect(await page.evaluate(() => (window as any).calls.some((call: any) => call.op === "dispatch.list" && call.params.before === "older" && call.params.repo === "repo" && call.params.exclude_run_steps === true))).toBe(true);
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
 }, 30000);

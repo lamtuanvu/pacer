@@ -11,7 +11,7 @@ import { listDispatchModels, refreshObservations } from "../dispatch/refresh";
 import { insightsInputSchema, insightsSummary } from "../insights/summary";
 import { dispatchAnalytics, resetLearning, recordWorkReview } from "../dispatch/learning";
 import { getWork } from "../dispatch/work";
-import { isRunStepRecord, loadRunStepIndex } from "../workflow/ordinary-list";
+import { loadRunStepIndex, ordinaryVisibilityOfRecord } from "../workflow/ordinary-list";
 import { pageVisibleTasks } from "../workflow/task-page";
 import { dispatchConfigSchema, modelDeclarationSchema, previewInputSchema, tierTargetsSchema } from "../dispatch/types";
 import { explainDispatch } from "../core/dispatch-explain";
@@ -473,7 +473,7 @@ export const OPS: Record<string, OpDef> = {
     const limit=p.limit??20, {q,include_run_steps:includeRunSteps,...rest}=p;
     const selected=pageVisibleTasks(ctx,{...rest,query:q,limit,includeRunSteps:includeRunSteps===true});
     const index=includeRunSteps?loadRunStepIndex(ctx):null;
-    const tasks=apiTaskPage(ctx,selected.tasks).map(t=>index&&isRunStepRecord({id:t.id},index)?{...t,runStep:true as const}:t);
+    const tasks=apiTaskPage(ctx,selected.tasks).map(t=>index&&ordinaryVisibilityOfRecord({id:t.id,kind:t.kind},index)==="run-step"?{...t,runStep:true as const}:t);
     const page={tasks,next:selected.next};
     if([p.before,p.repo,p.states,p.executor,p.since,p.q].every(v=>v===undefined))Object.defineProperty(page,LEGACY_TASK_LIST,{value:selected.tasks.map(summarizeTask)});
     return page;

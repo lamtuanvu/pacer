@@ -14,6 +14,7 @@ import { requirementsSchema, preferencesSchema } from "./types";
 import { appendWorkEvent, boundedJson, dispatchDatabase } from "./store";
 import { pidAlive } from "../link/pid";
 import { isEngineOwnedKind } from "../tasks/engine-owned";
+import { visibleOnOrdinarySurface } from "../workflow/ordinary-visibility";
 import { isRunStepRecord, loadRunStepIndex } from "../workflow/ordinary-list";
 
 export const workOptionsSchema = z.object({
@@ -230,7 +231,7 @@ export function listWork(ctx:Ctx,filter:{relation?:"roots"|"children"|"all";stat
   if(cursor===last)break;
   for(const r of batch){
    const row=rowOf(r);
-   if(!row||row.runStep||row.engineOwned)continue;
+   if(!row||!visibleOnOrdinarySurface(row))continue;
    visible.push(row);
    if(visible.length>limit)break;
   }

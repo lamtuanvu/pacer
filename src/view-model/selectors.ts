@@ -1,5 +1,6 @@
 /** Pure selectors over the 2.1 snapshot, shared by every surface. They filter and order what the service derived; they decide nothing. */
 import type { AttentionItem, Counts, ExecutorRow, PlannerMeter, RepoRef } from "../api/read-model/types";
+import { visibleOnOrdinarySurface } from "../workflow/ordinary-visibility";
 import type { ClientSnapshot as SnapshotV2, ClientTask as TaskDataV2 } from "./snapshot";
 
 export interface Scope { repo: string | null }
@@ -42,12 +43,12 @@ export const needsYou = (s: SnapshotV2, scope: Scope): AttentionItem[] => cached
 export const otherReposNeedingYou = (s: SnapshotV2, scope: Scope): number => scope.repo === null ? 0 :
   needsYou(s, { repo: null }).length - needsYou(s, scope).length;
 export const running = (s: SnapshotV2, scope: Scope): TaskDataV2[] => cached(s, `running:${scope.repo}`, () =>
-  s.tasks.filter(t => !t.runStep && (active(t.state)||!!t.activeAgentSessions) && !t.dismissed && inScope(scope, t.repo)));
+  s.tasks.filter(t => visibleOnOrdinarySurface(t) && (active(t.state)||!!t.activeAgentSessions) && !t.dismissed && inScope(scope, t.repo)));
 export const capacity = (s: SnapshotV2): ExecutorRow[] => s.executors ?? [];
 export const doneToday = (s: SnapshotV2, scope: Scope): TaskDataV2[] => cached(s, `doneToday:${scope.repo}`, () => {
   const since = s.today?.since;
   if (since === undefined) return [];
-  return s.tasks.filter(t => !t.runStep && t.source !== "onboarding" && !active(t.state) && !t.activeAgentSessions && t.updatedAt >= since && inScope(scope, t.repo)).sort((a, b) => b.updatedAt - a.updatedAt);
+  return s.tasks.filter(t => visibleOnOrdinarySurface(t) && t.source !== "onboarding" && !active(t.state) && !t.activeAgentSessions && t.updatedAt >= since && inScope(scope, t.repo)).sort((a, b) => b.updatedAt - a.updatedAt);
 });
 /** The review queue is the review items, newest last. */
 export const reviewQueue = (s: SnapshotV2): AttentionItem[] => cached(s, "reviewQueue", () =>

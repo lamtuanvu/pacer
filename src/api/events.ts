@@ -9,7 +9,8 @@ import { currentSnapshot } from "../link/store";
 import { replayOutbox } from "../link/outbox-index";
 import { toBudget } from "../link/budget";
 import { apiTasks, snapshotTaskViews } from "./read-model/tasks";
-import { isRunStepRecord, loadRunStepIndex } from "../workflow/ordinary-list";
+import { loadRunStepIndex, ordinaryVisibilityOfRecord } from "../workflow/ordinary-list";
+import { ordinaryVisibility } from "../workflow/ordinary-visibility";
 import { buildReadModel, readModelContext } from "./read-model";
 import type { ApiTask } from "./read-model/types";
 import { listTasksWhere, readTask, taskStoreVersion } from "../tasks/store";
@@ -89,19 +90,28 @@ function legacyEventsSince(ctx: Ctx, since: number): {
   const runSteps = loadRunStepIndex(ctx);
   const events: ApiEvent[] = [
     ...(reset ? [{ seq: oldest! - 1, at: ctx.now, type: "reset" as const, data: { reason: "events were dropped; fetch the snapshot again" } }] : []),
-    ...after.map((e): ApiEvent => {
+    ...after.flatMap((e): ApiEvent[] => {
       const env=e.envelope;
       let data:unknown=env.data;
       if(env.type==="entity")data=env.data.removed?{id:env.data.id,removed:true}:env.data.value;
       if(env.type==="task"){
+        const record=records.find(row=>row.id===env.data.id);
+        const payload=env.data as unknown as {kind?:unknown};
+        const payloadKind=typeof payload.kind==="string"?payload.kind:null;
+        const visibility=record?ordinaryVisibilityOfRecord(record,runSteps):ordinaryVisibility({kind:payloadKind});
+        // Engine-owned publications stay out of the ordinary snapshot stream.
+        if(visibility==="engine-owned") return [];
         data={...env.data,title:env.data.title || shortTitle(env.data.goal),fullTitle:fullTaskTitle({title:env.data.title,brief:{goal:env.data.goal}})};
         const task=enriched.get(env.data.id);
-        const record=records.find(row=>row.id===env.data.id);
-        const runStep=record?isRunStepRecord(record,runSteps):false;
-        if(task){const {repo,kind,host,title,fullTitle,messages}=task;data={...env.data,repo,kind,host,title,fullTitle,...(messages?{messages}:{}),...(runStep?{runStep:true}:{})};}
-        else if(runStep && data && typeof data==="object") data={...data, runStep:true};
+        if(task){
+          const next:Record<string,unknown>={...env.data,repo:task.repo,kind:task.kind,host:task.host,title:task.title,fullTitle:task.fullTitle,...(task.messages?{messages:task.messages}:{}),...(visibility==="run-step"?{runStep:true}:{})};
+          // Authoritative facts replace the row. Absence clears a stall or a session pin.
+          if(task.liveness) next.liveness=task.liveness; else delete next.liveness;
+          if(task.activeAgentSessions) next.activeAgentSessions=task.activeAgentSessions; else delete next.activeAgentSessions;
+          data=next;
+        } else if(visibility==="run-step" && data && typeof data==="object") data={...data, runStep:true};
       }
-      return {seq:e.seq,at:e.at??ctx.now,type:env.type==="entity"?env.data.kind:env.type,data};
+      return [{seq:e.seq,at:e.at??ctx.now,type:env.type==="entity"?env.data.kind:env.type,data}];
     }),
   ];
   return { events, last: after.at(-1)?.seq ?? since, reset, discoveryOpen, workflowOpen, workflowProblemsOpen };

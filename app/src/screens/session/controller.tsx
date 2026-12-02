@@ -8,6 +8,7 @@ import type { TaskDetail } from '../../../../src/core/task-detail';
 import type { ClientTask } from '../../../../src/view-model/snapshot';
 import { markAgent } from "../../../../src/view-model/agents";
 import { clock } from "../../../../src/view-model/time";
+import { visibleOnOrdinarySurface } from "../../../../src/workflow/ordinary-visibility";
 import { tasksScreenTree, taskTree, type WorkRow } from "../../../../src/view-model/task-tree";
 import { withQuery, type RouteQuery } from "../../router";
 import { useQuery, useTaskContext } from "../task-shared";
@@ -17,7 +18,7 @@ import type { TaskDiff } from "./SessionPanel";
 import type { SessionData } from './types';
 /** Before the first snapshot arrives, history alone still renders, with the same descriptor. */
 function scopedHistory(history:ApiTask[],repo:string|null){
- return taskTree({tasks:history.filter(t=>!t.runStep&&(!repo||t.repo?.key===repo))},{now:Date.now()/1000}).filter(node=>!node.active);
+ return taskTree({tasks:history.filter(t=>visibleOnOrdinarySurface(t)&&(!repo||t.repo?.key===repo))},{now:Date.now()/1000}).filter(node=>!node.active);
 }
 export function sessionRow(task:ClientTask):SessionData {
  return {id:task.id,title:task.fullTitle ?? task.title,goal:task.goal,state:task.state,reviewRequest:task.reviewRequest,review:task.review,resolved:task.resolved,dismissed:task.dismissed,retriedBy:task.retriedBy,executor:task.executor,agent:markAgent(task.executor??'unknown'),repo:task.repo?.label??'Repository unknown',machine:task.host,

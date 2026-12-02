@@ -7,8 +7,8 @@ import { taskData } from "../../link/pump";
 import type { TaskData } from "../../link/envelope";
 import type { TaskRecord } from "../../tasks/types";
 import { awaitsAnswer } from "../../tasks/types";
-import { isEngineOwnedKind } from "../../tasks/engine-owned";
-import { isRunStepRecord, loadRunStepIndex } from "../../workflow/ordinary-list";
+import { loadRunStepIndex, ordinaryVisibilityOfRecord } from "../../workflow/ordinary-list";
+import { ordinaryVisibility } from "../../workflow/ordinary-visibility";
 import type { Ctx } from "../../types";
 import { unreadCounts } from "../../messaging/store";
 import { getLiveness, listLiveness, type LivenessRow } from "../../messaging/liveness-store";
@@ -101,11 +101,10 @@ function mergeWindows(listed: readonly ApiTask[], steps: readonly ApiTask[]): Ap
  */
 export function snapshotTaskViews(ctx: Ctx, records: TaskRecord[]): { listed: ApiTask[]; includingRunSteps: ApiTask[] } {
  const index = loadRunStepIndex(ctx);
- const base = records.filter(t => !t.archived && !isEngineOwnedKind(t.kind));
-  const hidden = new Set(base.filter(t => isRunStepRecord(t, index)).map(t => t.id));
-  const rows = apiTasks(ctx, base).map(t => hidden.has(t.id) ? { ...t, runStep: true as const } : t);
-  const listed = windowTasks(rows.filter(t => !t.runStep), ctx.now);
-  const steps = windowTasks(rows.filter(t => t.runStep), ctx.now);
+ const base = records.filter(t => !t.archived && ordinaryVisibilityOfRecord(t, index) !== "engine-owned");
+  const rows = apiTasks(ctx, base).map(t => ordinaryVisibilityOfRecord(t, index) === "run-step" ? { ...t, runStep: true as const } : t);
+  const listed = windowTasks(rows.filter(t => ordinaryVisibility(t) === "ordinary"), ctx.now);
+  const steps = windowTasks(rows.filter(t => ordinaryVisibility(t) === "run-step"), ctx.now);
   return { listed, includingRunSteps: mergeWindows(listed, steps) };
 }
 /** Ordinary snapshot task list. Pass `includeRunSteps` for attention and capacity. */

@@ -1,8 +1,8 @@
 import { list as listTaskRecords, type ListOptions } from "../core/tasks";
-import { isEngineOwnedKind } from "../tasks/engine-owned";
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
-import { isRunStepRecord, loadRunStepIndex } from "./ordinary-list";
+import { ordinaryVisibilityOfRecord, loadRunStepIndex } from "./ordinary-list";
+import { ordinaryVisibility } from "./ordinary-visibility";
 
 /**
  * Newest-first task page with engine-owned and, unless opted in, run-step rows
@@ -12,7 +12,10 @@ export function pageVisibleTasks(ctx: Ctx, options: ListOptions & { includeRunSt
   const requested = options.limit ?? 20;
   const { includeRunSteps, ...rest } = options;
   const index = includeRunSteps ? null : loadRunStepIndex(ctx);
-  const keep = (task: TaskRecord) => !isEngineOwnedKind(task.kind) && (!index || !isRunStepRecord(task, index));
+  const keep = (task: TaskRecord) => {
+    if (ordinaryVisibility({ kind: task.kind }) === "engine-owned") return false;
+    return !index || ordinaryVisibilityOfRecord(task, index) === "ordinary";
+  };
   if (!Number.isFinite(requested)) {
     return { tasks: listTaskRecords(ctx, { ...rest, limit: Infinity }).filter(keep), next: null };
   }

@@ -1,7 +1,7 @@
 //! Task selection and message/liveness enrichment. SQLite is authoritative; the
 //! shared store imports old-release JSON using the existing revision protocol.
 mod title_regex;
-use crate::snapshot::ActiveCounts;
+use crate::snapshot::{ActiveCounts, ActiveSession};
 use crate::{Error, js::*, read};
 use pacer_foundation::Ctx;
 use pacer_store::{TaskFilter, TaskStore, awaits_answer};
@@ -533,6 +533,41 @@ fn enrich_tables(db: &Connection) -> Result<EnrichTables, Error> {
         work_nodes: has_table(db, "work_nodes")?,
     })
 }
+/// Starting agent sessions, the pin that does not depend on a live process.
+/// Replay copies `activeAgentSessions` from this count; a cleared row omits it.
+pub(crate) fn active_counts_from_store(store: &mut TaskStore) -> Result<ActiveCounts, Error> {
+    let db = store.connection()?;
+    if !has_table(db, "agent_sessions")? {
+        return Ok(ActiveCounts::default());
+    }
+    let has_record = {
+        let mut info = db.prepare("PRAGMA table_info(agent_sessions)")?;
+        let columns = info
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        columns.iter().any(|name| name == "record")
+    };
+    if !has_record {
+        return Ok(ActiveCounts::default());
+    }
+    let mut stmt = db.prepare("SELECT record FROM agent_sessions")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    let mut active = Vec::new();
+    for row in rows {
+        let Ok(record) = serde_json::from_str::<Value>(&row?) else {
+            continue;
+        };
+        if text(&record["state"]) != "starting" {
+            continue;
+        }
+        active.push(ActiveSession {
+            task_id: text(&record["task_id"]).to_string(),
+            executor: text(&record["executor"]).to_string(),
+        });
+    }
+    Ok(ActiveCounts::from_sessions(&active))
+}
+
 fn enrich_api_task(
     t: &Value,
     repo: Value,
@@ -823,6 +858,18 @@ pub(crate) fn load_run_step_index(store: &mut TaskStore) -> Result<RunStepIndex,
     })
 }
 
+/// Ordinary-list visibility shared by the task list, snapshot windows and event replay.
+/// Engine-owned kinds win over a run-step mark. A direct read by id is not this decision.
+pub fn ordinary_visibility(kind: &str, run_step: bool) -> &'static str {
+    if kind == "orchestrate" || kind == "workflow-root" {
+        "engine-owned"
+    } else if run_step {
+        "run-step"
+    } else {
+        "ordinary"
+    }
+}
+
 pub(crate) fn is_run_step_task(task: &Value, index: &RunStepIndex) -> bool {
     let id = text(&task["id"]);
     if id.is_empty() {
@@ -942,11 +989,8 @@ pub fn task_list_page(
             break;
         }
         for t in batch {
-            let kind = text(&t["kind"]);
-            if kind == "orchestrate" || kind == "workflow-root" {
-                continue;
-            }
-            if hide_steps && is_run_step_task(&t, &index) {
+            let visibility = ordinary_visibility(text(&t["kind"]), is_run_step_task(&t, &index));
+            if visibility == "engine-owned" || (hide_steps && visibility == "run-step") {
                 continue;
             }
             collected.push(t);
@@ -966,7 +1010,7 @@ pub fn task_list_page(
     };
     let mut tasks = api_task_page(ctx, active, page, store, alive)?;
     for task in &mut tasks {
-        if is_run_step_task(task, &index) {
+        if ordinary_visibility(text(&task["kind"]), is_run_step_task(task, &index)) == "run-step" {
             task["runStep"] = json!(true);
         }
     }
@@ -1032,15 +1076,15 @@ pub fn snapshot_task_views(
     let selected: Vec<_> = records
         .iter()
         .filter(|t| {
-            !truth(&t["archived"])
-                && text(&t["kind"]) != "orchestrate"
-                && text(&t["kind"]) != "workflow-root"
+            !truth(&t["archived"]) && ordinary_visibility(text(&t["kind"]), false) != "engine-owned"
         })
         .cloned()
         .collect();
     let hidden: HashSet<String> = selected
         .iter()
-        .filter(|t| is_run_step_task(t, &index))
+        .filter(|t| {
+            ordinary_visibility(text(&t["kind"]), is_run_step_task(t, &index)) == "run-step"
+        })
         .map(|t| text(&t["id"]).to_string())
         .collect();
     let mut rows = api_tasks(ctx, active, &selected, store, alive)?;
@@ -1053,7 +1097,7 @@ pub fn snapshot_task_views(
         ctx,
         active,
         rows.iter()
-            .filter(|t| !truth(&t["runStep"]))
+            .filter(|t| ordinary_visibility(text(&t["kind"]), truth(&t["runStep"])) == "ordinary")
             .cloned()
             .collect(),
     );
@@ -1061,7 +1105,7 @@ pub fn snapshot_task_views(
         ctx,
         active,
         rows.iter()
-            .filter(|t| truth(&t["runStep"]))
+            .filter(|t| ordinary_visibility(text(&t["kind"]), truth(&t["runStep"])) == "run-step")
             .cloned()
             .collect(),
     );

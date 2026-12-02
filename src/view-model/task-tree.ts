@@ -4,6 +4,7 @@ import type { AttentionItem } from "../attention/types";
 import type { TokenRollup } from "../tokens/rollup";
 import type { ClientSnapshot, ClientTask } from "./snapshot";
 import { markAgent, agentInfo, runnerAccount } from "./agents";
+import { visibleOnOrdinarySurface } from "../workflow/ordinary-visibility";
 import { needsYou, type Scope } from "./selectors";
 
 import { sessionTime } from "./copy";
@@ -191,8 +192,8 @@ export function taskTree(snapshot: TreeSnapshot, opts: { now: number; extra?: Tr
 
 /** Ordinary Tasks screen: snapshot rows and merged work rows, with run steps removed. */
 export function tasksScreenTree(snapshot: ClientSnapshot, workRows: WorkRow[], history: TreeTask[], scope: Scope, now: number): TaskNodeView[] {
-  const tasks = snapshot.tasks.filter(task => !task.runStep);
-  const extra = [...workTasks(workRows.filter(row => !row.runStep && !row.engineOwned)), ...history.filter(task => !task.runStep)];
+  const tasks = snapshot.tasks.filter(task => visibleOnOrdinarySurface(task));
+  const extra = [...workTasks(workRows.filter(row => visibleOnOrdinarySurface(row))), ...history.filter(task => visibleOnOrdinarySurface(task))];
   return scopedTaskTree({ ...snapshot, tasks }, scope, { now, extra });
 }
 

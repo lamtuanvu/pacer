@@ -12,6 +12,7 @@ import { executorPace } from "../../../../src/view-model/capacity";
 import { eligibilityPresentation } from "../../../../src/view-model/eligibility";
 import { capacity, needsYou, otherReposNeedingYou, plannerMeter, type Scope } from "../../../../src/view-model/selectors";
 import type { ClientSnapshot } from "../../../../src/view-model/snapshot";
+import { visibleOnOrdinarySurface } from "../../../../src/workflow/ordinary-visibility";
 import { scopedTaskTree, workTasks, type WorkRow } from "../../../../src/view-model/task-tree";
 import { ago, clock, elapsed } from "../../../../src/view-model/time";
 import { attentionStatus, executorLabel, modeWords, paceStatus, policyCaption } from "../../../../src/view-model/words";
@@ -123,8 +124,8 @@ export function NeedsYouList({ snapshot, scope, runner, now, query, narrow, stan
 function LiveDispatch({ snapshot, scope, now, query, workRows, workLoading, workUpdating, workError, onWorkReload, narrow = false }: { narrow?: boolean; snapshot: ClientSnapshot; scope: Scope; now: number; runner: ActionRunner; query: RouteQuery; workRows: WorkRow[]; workLoading?: boolean; workUpdating?: boolean; workError?: unknown; onWorkReload?: () => void }) {
   const busy = useDelayedBusy(!!workUpdating);
   // Ordinary work only. Run steps and the engine root stay on the run view.
-  const boardTasks = snapshot.tasks.filter(task => !task.runStep);
-  const boardRows = workRows.filter(row => !row.runStep && !row.engineOwned);
+  const boardTasks = snapshot.tasks.filter(task => visibleOnOrdinarySurface(task));
+  const boardRows = workRows.filter(row => visibleOnOrdinarySurface(row));
   const nodes = scopedTaskTree({ ...snapshot, tasks: boardTasks }, scope, { now, extra: workTasks(boardRows) });
   // A missing parent never turns a known subtask into a Dispatch row.
   const subtasks = new Set(boardRows.filter(row => row.parentId).map(row => row.id));
