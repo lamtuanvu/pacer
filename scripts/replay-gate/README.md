@@ -1,4 +1,4 @@
-# vt100 session replay spike
+# Replay gate and the vt100 spike
 
 Preparation for M2-07 Task 1 only. Sessions remain forwarded. This harness does not activate a Rust session implementation, change production dependencies, or satisfy the session cutover gate.
 
@@ -121,3 +121,20 @@ force while proposed amendments remain proposals), CT-1–4/11, REPO-1/3–5,
 ARCH-1/9/12 and RUST-7. This is test-only preparation, exempt from CT-11 runtime
 validation; all live session, CLI/API, web/tray and desktop cutover behavior remains
 UNVERIFIED. M2-07 Task 1 and M3-02 stay blocked.
+
+## The schema 2 gate (B5-1)
+
+`gate.ts` replaces the vt100-only comparison for new engines. Any executable that speaks `protocol.ts` (one JSON document on stdin, one on stdout) is a driver; `drivers/xterm-reference.ts` is the identity driver and the control for the gate itself.
+
+```sh
+bun scripts/replay-gate/gate.ts --driver '["bun","scripts/replay-gate/drivers/xterm-reference.ts"]' --out .work/fixtures/replay-gate/results --fuzz-count 2000
+```
+
+It checks H1-H11 of the B5-1 plan: source-state parity, replay restored in xterm, Chromium pixels, restore compatibility with TS checkpoints, continuation after restore, chunk independence, query replies, the xterm UnicodeV6 width table, resize, differential fuzz and plain text. H12 (governance) and the soft scores are recorded by hand in the decision report. Exit codes: 0 PASS, 1 FAIL, 2 UNVERIFIED (no browser).
+
+- Corpus: the 24 synthetic streams (`vt100-synthetic.json`), 15 extended streams (`replay-extended.json`, from `extended.ts`: continuation, resize, query, region, erase and edge cases) and seeded fuzz streams (`fuzz.ts`, seeds 1..N: 40x12 for the first half, 120x40 for the rest).
+- Oracle: `test/fixtures/sessions/replay-oracle.json` and `xterm-unicode-v6-widths.json`, produced by `oracle.ts --write` from `@xterm/headless` 6.0.0 and the production `Screen`. `test/session-replay-oracle.test.ts` fails when they go stale. Fuzz streams get their oracle at run time.
+- xterm.js 6.0.0 throws from its write timer on about 2% of fuzz streams. Those are excluded and listed as `oracleCrashes`.
+- xterm itself depends on chunking for some ZWJ streams (`emoji`), so H6 compares the native state at each chunking with xterm's at the same chunking.
+- The TS checkpoint loses the scroll region unless origin mode is on and the background of erased rows. `test/session-replay-gate.test.ts` records those two defects; `oracle.ts` records `restoredState`, what xterm makes of the TS checkpoint, which H4 holds a native restore of an old recording to.
+- A browser is taken from `VT100_SPIKE_CHROMIUM` or `PACER_TEST_BROWSER`; otherwise Playwright's cache. Pixel parity covers the default renderer only.

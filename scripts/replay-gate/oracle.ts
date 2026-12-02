@@ -17,10 +17,21 @@ export interface OracleEntry {
 }
 const write = (term: Terminal, bytes: Uint8Array) => new Promise<void>(resolve => term.write(bytes, resolve));
 
+/** xterm.js 6.0.0 throws from its write timer on some inputs; that must fail the stream, not hang the gate. */
+export class OracleCrash extends Error {}
+export async function guarded<T>(run: () => Promise<T>): Promise<T> {
+  let crash!: (error: unknown) => void;
+  const crashed = new Promise<never>((_, reject) => { crash = reject; });
+  const handler = (error: unknown) => crash(new OracleCrash(String(error).split("\n")[0]));
+  process.on("uncaughtException", handler);
+  try { return await Promise.race([run(), crashed]); } finally { process.off("uncaughtException", handler); }
+}
+
 /** A fresh headless terminal configured like the host's and the app's. */
 export function freshTerminal(cols: number, rows: number) { return new Terminal({ cols, rows, scrollback: 5000, allowProposedApi: true }); }
 
-export async function xtermReference(stream: GateStream): Promise<OracleEntry & { finalCols: number; finalRows: number }> {
+export function xtermReference(stream: GateStream, chunks?: number[]) { return guarded(() => xtermReferenceUnguarded(stream, chunks)); }
+async function xtermReferenceUnguarded(stream: GateStream, chunks?: number[]): Promise<OracleEntry & { finalCols: number; finalRows: number }> {
   const screen = new Screen(stream.cols, stream.rows);
   const replies: string[] = [];
   screen.term.onData(reply => replies.push(reply));
@@ -29,22 +40,26 @@ export async function xtermReference(stream: GateStream): Promise<OracleEntry & 
     replies.push(oscReply(code)); return true;
   });
   try {
-    for (const part of segments(stream)) {
-      if (part.bytes.length) await screen.output(part.bytes);
-      if (part.resize) screen.resize(part.resize.cols, part.resize.rows);
+    // Queue every chunk and wait once: awaiting each write costs a timer tick per chunk. A resize must see all prior output.
+    let pending: Promise<void> = Promise.resolve();
+    for (const part of segments(chunks ? { ...stream, chunkSizes: chunks } : stream)) {
+      if (part.bytes.length) pending = write(screen.term, part.bytes);
+      if (part.resize) { await pending; screen.resize(part.resize.cols, part.resize.rows); }
     }
+    await pending;
     const state = gateState(screen.term);
     const replay = screen.snapshot().screenAnsi;
     const plainCursor = screen.plain(false), plainViewport = screen.plain(true);
     let continuationState: GateState | null = null;
-    if (stream.continuation) { await screen.output(stream.continuation); continuationState = gateState(screen.term); }
+    if (stream.continuation) { await write(screen.term, stream.continuation); continuationState = gateState(screen.term); }
     return { id: stream.id, state, replayBase64: Buffer.from(replay).toString("base64"), repliesBase64: replies.map(r => Buffer.from(r).toString("base64")),
       plainCursor, plainViewport, continuationState, restoredState: await xtermRestore(screen.term.cols, screen.term.rows, Buffer.from(replay)), finalCols: screen.term.cols, finalRows: screen.term.rows };
   } finally { screen.dispose(); }
 }
 
 /** Restore `replay` into a fresh xterm, then write `continuation`. */
-export async function xtermRestore(cols: number, rows: number, replay: Uint8Array, continuation?: Uint8Array | null): Promise<GateState> {
+export function xtermRestore(cols: number, rows: number, replay: Uint8Array, continuation?: Uint8Array | null): Promise<GateState> { return guarded(() => restoreUnguarded(cols, rows, replay, continuation)); }
+async function restoreUnguarded(cols: number, rows: number, replay: Uint8Array, continuation?: Uint8Array | null): Promise<GateState> {
   const term = freshTerminal(cols, rows);
   try {
     await write(term, replay);
