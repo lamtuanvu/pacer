@@ -50,7 +50,7 @@ test('failed starts remain discoverable and executor contexts cannot create sess
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRun } from '../src/supervisor/run';
-import { startServer } from '../src/serve/http';
+import { door, startSessionDoor } from './session-door';
 import { FrameType, wire, WireDecoder } from '../src/session/framing';
 import { runningWork, stopRunningWork } from '../src/service/running-work';
 import { agentWorkspaceBusy, activeAgentSessions } from '../src/session/agents-state';
@@ -78,10 +78,10 @@ async function connect(url:string,token:string,label:string){
  return {ws,messages,output};
 }
 
-test('real PTY sessions isolate controllers/input, reconnect, retain old attempts, reserve checkout, and stop independently',async()=>{
+test.skipIf(!door)('real PTY sessions isolate controllers/input, reconnect, retain old attempts, reserve checkout, and stop independently',async()=>{
  const {ctx,task,input,deps}=liveFixture();
  const sessions:Awaited<ReturnType<typeof createAgentSession>>[]=[],sockets:WebSocket[]=[];
- let http=startServer(()=>ctx,{port:0,pumpMs:3600000});
+ let http=await startSessionDoor(ctx);
  try{
   for(const request_id of ['real-one','real-two'])sessions.push(await createAgentSession(ctx,{...input,request_id},deps));
   const [a,b]=sessions as [typeof sessions[number],typeof sessions[number]];
@@ -102,7 +102,7 @@ test('real PTY sessions isolate controllers/input, reconnect, retain old attempt
   first.ws.send(new Uint8Array(wire(FrameType.input,Buffer.from('ONLY_A\r'))));
   await until(()=>Buffer.concat(first.output).toString().includes('RECEIVED:ONLY_A'));
   expect(Buffer.concat(second.output).toString()).not.toContain('ONLY_A');
-  http.stop();http=startServer(()=>({...ctx}),{port:0,pumpMs:3600000});base=`ws://127.0.0.1:${http.port}`;
+  await http.stop();http=await startSessionDoor({...ctx});base=`ws://127.0.0.1:${http.port}`;
   const reconnected=await connect(base+a.attach.ws,http.token,'Restored A');sockets.push(reconnected.ws);
   expect(reconnected.messages.find(m=>m.type==='snapshot').screenAnsi).toContain('ONLY_A');
   expect(getAgentSession({...ctx},task.id,b.id).live).toBe(true);
@@ -122,7 +122,7 @@ test('real PTY sessions isolate controllers/input, reconnect, retain old attempt
  }finally{
   for(const socket of sockets)socket.close();
   for(const s of sessions){try{const current=getAgentSession(ctx,task.id,s.id);await changeAgentSession(ctx,{task_id:task.id,id:s.id,expect_rev:current.rev},'end',deps);}catch{}}
-  http.stop();await settleLiveReleases();
+  await http.stop();await settleLiveReleases();
  }
 },25000);
 
