@@ -7,7 +7,9 @@
 #![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 
 pub mod agent_ops;
+pub mod guard;
 pub mod install_ops;
+pub mod role;
 
 use pacer_foundation::{
     Ctx,
