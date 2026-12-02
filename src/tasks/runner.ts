@@ -9,7 +9,8 @@ import { appendWorkEvent, dispatchDatabase, updateWorkDecision } from "../dispat
 import { extractAttemptTokens } from "../tokens/extract";
 import { attemptUsageText, recordAttemptUsage } from "../tokens/store";
 import { resolveTaskDispatch, reserveDispatch, releaseDispatch, selectedDispatchModel, selectedDispatchTier } from "../dispatch/runtime";
-import { goalForToolDecision, routeByRunnerTools } from "../workflow/tool-route";
+import { goalForToolDecision } from "../workflow/tool-route";
+import { applyRouteDecision, captureRouteAdmission, routeAdmissionCurrent, type RouteAdmissionBasis } from "./route-admission";
 import {dispatchSettingsHash} from "../dispatch/learning";
 import { dispatchConfigSchema, type Candidate, type DispatchPreview } from "../dispatch/types";
 import { buildModelInventory } from "../dispatch/inventory";
@@ -336,6 +337,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
       let decision: DispatchPreview | undefined;
       let dispatchCandidates: Candidate[] = [];
       let routeAdmission: Awaited<ReturnType<typeof authorizeRoute>> | undefined;
+      let basis: RouteAdmissionBasis | undefined;
       let routableCandidates: string[] = [];
       const work = getWork(ctx,id);
       let byId: Record<string, Status["providers"][number]> = {};
@@ -346,38 +348,10 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           return finish(ctx, id, { status: "stopped", executor: null, model: null, files: "", report: "stopped before an executor ran", backend: "direct" });
         }
         s = deps.loadStrategy(ctx);
-        const needs = task.toolRoute?.needs ?? [];
-        if (needs.length) {
-          const decision = routeByRunnerTools(needs, Object.values(s.runners).map(runner => ({
-            id: runner.id, enabled: runner.enabled, tools: runner.tools,
-          })));
-          if (decision.qualified.length === 0) {
-            const why = decision.why;
-            task = updateTask(ctx, id, t => {
-              t.state = "failed";
-              t.result = { status: "failed", executor: null, model: null, files: "", report: why, backend: "direct" };
-              if (t.toolRoute) t.toolRoute = { ...t.toolRoute, qualified: [], missing: decision.missing, chosen: null, why };
-              t.brief = { ...t.brief, goal: goalForToolDecision(t.brief.goal, decision) };
-              delete t.queue; delete t.runnerPid; delete t.executor; delete t.attemptStartedAt;
-            });
-            return task;
-          }
-          toolRouteWhy = decision.why;
-          toolExcluded = new Set(Object.values(s.runners)
-            .filter(runner => runner.enabled !== false && !decision.qualified.includes(runner.id))
-            .map(runner => runner.id));
-        } else {
-          toolRouteWhy = undefined;
-          toolExcluded = new Set();
-        }
         const repo = task.repo && !task.repo.identityUnverified ? task.repo : await resolvePolicyRepo(ctx, task.brief.repo);
         if (task.repo?.key !== repo.key) task = updateTask(ctx, id, t => { t.repo = repo; });
-        const snapshot = projectSnapshot(ctx, s, repo.key);
-        policySnapshot = snapshot;
-        selection = snapshot.selection;
         const orchTurn = task.kind === "orchestrate";
         if (orchTurn) task = pinTurnPlanner(ctx, s, task);
-        if (!tried.has(task.requestedExecutor ?? "")) requireProjectExecutor(selection, task.requestedExecutor);
         const now = Date.now() / 1000;
         // The installed check uses the PATH the attempt will: strict work runs with the service's environment;
         // other work reads the login environment first.
@@ -396,6 +370,30 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           if (reason === "Blocked by you") p.blockedReason = reason;
           if (reason === "exhausted") { p.verdict = "EXHAUSTED"; p.eligibility = restrictEligibility(p.eligibility, "budget_exhausted"); }
         }
+        // Status is the in-flight window. Qualify tools and resolve the project allowlist
+        // from the strategy it left behind, then commit only while that basis still holds.
+        s = deps.loadStrategy(ctx);
+        const needs = orchTurn ? [] : task.toolRoute?.needs ?? [];
+        const admission = captureRouteAdmission(ctx, s, repo.key, needs);
+        basis = admission;
+        policySnapshot = { repoKey: admission.repoKey, rev: admission.projectRev, selection: admission.selection };
+        selection = admission.selection;
+        toolExcluded = new Set(admission.toolExcluded);
+        toolRouteWhy = admission.decision?.why;
+        if (admission.decision && admission.decision.qualified.length === 0) {
+          if (!routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), admission)) {
+            if (++policyChanges > 20) throw new Error("Project policy keeps changing; retry once editing is complete");
+            i--; continue;
+          }
+          task = updateTask(ctx, id, t => {
+            t.state = "failed";
+            t.result = { status: "failed", executor: null, model: null, files: "", report: admission.decision!.why, backend: "direct" };
+            applyRouteDecision(t, admission, null);
+            delete t.queue; delete t.runnerPid; delete t.executor; delete t.attemptStartedAt;
+          });
+          return task;
+        }
+        if (!tried.has(task.requestedExecutor ?? "")) requireProjectExecutor(selection, task.requestedExecutor);
         // A conversation's requested executor is a preference the ranked list still validates and can
         // fall back from (the `req`/`full` handling below), exactly like a delegated task's requestedExecutor;
         // it is never a narrower candidate set, so an explicit request is excluded (and explained) by the
@@ -461,6 +459,10 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         // (another model or account), as on main; plain tasks never retry a tried executor.
         const untried=(runner:string)=>work?dispatchCandidates.some(c=>c.runner===runner&&!triedCandidates.has(c.id)):!tried.has(runner);
         const admitting = routable.filter(untried);
+        if (!routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), admission)) {
+          if (++policyChanges > 20) throw new Error("Project policy keeps changing; retry once editing is complete");
+          i--; continue;
+        }
         // The host note is not the requested work. Bind the receipt to the goal the attempt will
         // see; rewriting it after checkpoint changes the revision and cancels this admission.
         if (toolRouteWhy && admitting.length > 0) {
@@ -489,9 +491,9 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         if(work&&Object.keys(routeAdmission.excludedBy).length) {i--;continue;}
         let policyChanged = false, unmanaged = false;
         await withLock(ctx, "slots", () => withLock(ctx, PROJECT_STRATEGIES_LOCK, async () => {
+          if (!routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), admission)) { policyChanged = true; return; }
           routeAdmission!.revalidate();
           requirePolicyIdentity(ctx, repo);
-          if (projectRevision(readProjectStrategies(ctx), repo.key) !== snapshot.rev) { policyChanged = true; return; }
           if (stopped(ctx, id)) return;
           const use = slotUse(listTasksWhere(ctx, { states: SLOT_STATES }).filter(t => t.id !== id),ctx);
           const full = new Set<string>();
@@ -532,6 +534,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           if (task.interactionMode === "conversation" && req && !tried.has(req) && !ids.includes(req) && !full.has(req)) {
             task = updateTask(ctx, id, t => {
               routeAdmission!.revalidate();
+              applyRouteDecision(t, admission, null);
               t.state = "queued";
               t.queue = {reason: "waiting_retry", detail: excluded.find(e => e.id === req)?.reason ?? "Selected executor is unavailable", since: initial.queue?.since ?? now, position: 1};
               delete t.runnerPid; delete t.executor; delete t.attemptStartedAt;
@@ -545,6 +548,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           if (refused) {
             task = updateTask(ctx, id, t => {
               t.state = "failed"; t.result = {status: "failed", executor: null, model: null, files: "", report: `${refused}: ${STRICT_INTERACTIVE_REASON}`, backend: "direct"};
+              applyRouteDecision(t, admission, null);
               delete t.queue; delete t.runnerPid; delete t.executor; delete t.attemptStartedAt;
             });
             return;
@@ -578,6 +582,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
               ??decision?.excluded[0];
             task=updateTask(ctx,id,t=>{
               routeAdmission!.revalidate();
+              applyRouteDecision(t, admission, null);
               if(expired||decision?.recommendedAction==="fail"){t.state="failed";t.result={status:"failed",executor:null,model:null,files:"",report:expired?"Work expired in queue":"No dispatch candidate satisfies policy",backend:"direct"};delete t.queue;}
               else {t.state="queued";t.queue={reason:"waiting_retry",detail:exclusion?`${exclusion.id}: ${exclusion.reason}`:"Waiting for dispatch capacity or dependencies",since:initial.queue?.since??now,position:1,nextAt:now+30};}
               delete t.runnerPid;delete t.executor;delete t.attemptStartedAt;
@@ -590,6 +595,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
           if (paused || (req && !tried.has(req) && full.has(req)) || (!pick && [...full].some(e => !tried.has(e)))) {
             task = updateTask(ctx, id, t => {
               routeAdmission!.revalidate();
+              applyRouteDecision(t, admission, null);
               const waiting = listTasksWhere(ctx, { states: ["queued"] }).filter(x => x.id !== id && x.queue && x.createdAt <= t.createdAt);
               t.state = "queued";
               const blockedExecutor = req && full.has(req) ? req : [...full].find(e => !tried.has(e));
@@ -609,15 +615,7 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
             routeAdmission!.revalidate();
             t.state = "running"; t.executor = pick; t.attemptStartedAt = now; delete t.queue; delete t.run;
             if (fallback) t.executorFallback = fallback;
-            if (t.toolRoute && toolRouteWhy) {
-              t.toolRoute = {
-                ...t.toolRoute,
-                chosen: pick!,
-                missing: [],
-                why: toolRouteWhy,
-                qualified: Object.values(s.runners).filter(runner => runner.enabled !== false && !toolExcluded.has(runner.id)).map(runner => runner.id),
-              };
-            }
+            applyRouteDecision(t, admission, pick!);
           });
           if(pick) routeAdmission!.checkpoint(task);
         }));
@@ -628,7 +626,14 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         }
         if (task.queue || task.state === "failed") return task;
       }
-      if (!pick) break;
+      if (!pick) {
+        if (basis && !routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), basis)) {
+          if (++policyChanges > 20) throw new Error("Project policy keeps changing; retry once editing is complete");
+          i--; continue;
+        }
+        if (basis?.decision) task = updateTask(ctx, id, t => { applyRouteDecision(t, basis!, null); });
+        break;
+      }
       if (!resuming) {
         const skipped = new Map(excluded.map(e => [e.id, e.reason]));
         for (const [executor, reason] of remoteSkipped) if (!skipped.has(executor)) skipped.set(executor, reason);

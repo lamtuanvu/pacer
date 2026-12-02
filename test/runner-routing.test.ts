@@ -616,9 +616,10 @@ const flightRows: FlightRow[] = [
     surface: "drain",
     before: { codex: ["browser"], cursor: ["desktop"] },
     after: { codex: ["browser", "desktop"], cursor: ["desktop"] },
-    allowlist: ["codex"],
+    // Stale allowlist would launch cursor. The later allowlist plus the gained tool launches codex.
+    allowlist: ["cursor"],
     goal: NOTED_GOAL,
-    during: { tools: true, goal: "revised work" },
+    during: { tools: true, allowlist: ["codex"], goal: "revised work" },
     expect: { state: "running", executor: "codex", goal: "revised work", spawned: true },
   },
   {
@@ -655,6 +656,45 @@ const flightRows: FlightRow[] = [
     goal: NOTED_GOAL,
     during: { goal: "revised work" },
     expect: { state: "done", executor: "cursor", goal: "revised work", spawned: true },
+  },
+  {
+    name: "a direct runner launches an allowlisted executor that gains the tool during status",
+    surface: "runner",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    after: { codex: ["browser", "desktop"], cursor: ["desktop"] },
+    allowlist: ["codex"],
+    goal: "work",
+    during: { tools: true },
+    expect: { state: "done", executor: "codex", goal: "work", spawned: true },
+  },
+  {
+    name: "a direct runner does not fail before status when the only capable executor gains the tool then",
+    surface: "runner",
+    before: { codex: ["browser"], cursor: ["browser"] },
+    after: { codex: ["desktop"], cursor: ["browser"] },
+    allowlist: ["codex"],
+    goal: "work",
+    during: { tools: true },
+    expect: { state: "done", executor: "codex", goal: "work", spawned: true },
+  },
+  {
+    name: "a direct runner does not launch an executor that loses the tool during status",
+    surface: "runner",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    after: { codex: ["browser"], cursor: ["browser"] },
+    allowlist: null,
+    goal: "work",
+    during: { tools: true },
+    expect: { state: "failed", goal: NOTED_GOAL, spawned: false },
+  },
+  {
+    name: "a direct runner does not launch an executor removed from the allowlist during status",
+    surface: "runner",
+    before: { codex: ["browser"], cursor: ["desktop"] },
+    allowlist: ["cursor"],
+    goal: "work",
+    during: { allowlist: ["codex"] },
+    expect: { state: "failed", spawned: false },
   },
 ];
 
@@ -720,6 +760,11 @@ for (const row of flightRows) {
     if (row.expect.goal !== undefined) expect(settled.brief.goal).toBe(row.expect.goal);
     if (row.expect.executor) expect(settled.executor ?? settled.attempts.at(-1)?.executor).toBe(row.expect.executor);
     else expect(settled.executor).toBeUndefined();
+    if (row.expect.spawned && row.expect.executor && settled.toolRoute) {
+      expect(settled.toolRoute.chosen).toBe(row.expect.executor);
+      expect(settled.toolRoute.missing).toEqual([]);
+      expect(settled.toolRoute.qualified).toContain(row.expect.executor);
+    }
     if (row.surface === "drain") expect(spawned).toEqual(row.expect.spawned ? [task.id] : []);
     else {
       expect(launched).toEqual(row.expect.spawned && row.expect.executor ? [row.expect.executor] : []);
@@ -727,3 +772,86 @@ for (const row of flightRows) {
     }
   }, 20_000);
 }
+
+test("an account change during status does not reserve the old project selection", async () => {
+  const before = toolsStrategy({ codex: ["desktop"], cursor: ["browser"] });
+  const after = structuredClone(before);
+  const previous = before.runners.codex!.account;
+  after.accounts.new = structuredClone(before.accounts[previous]!);
+  after.runners.codex = { ...after.runners.codex!, account: "new" };
+  const ctx = fakeCtx({ home: gitRepo(), run: realRun });
+  const repo = await resolveRepo(ctx, ctx.home);
+  await writeProjectStrategy(ctx, repo.key, projectReferences(before, ["codex"]), 0);
+  const task = queueTask(ctx, "work");
+  updateTask(ctx, task.id, t => {
+    t.queue = { reason: "no_slot", since: 10, position: 1 };
+    t.toolRoute = { needs: ["desktop"], qualified: ["codex"], missing: [], chosen: null, why: "advertises desktop" };
+  });
+  let strategy = before;
+  const deps = queueDeps(before);
+  deps.loadStrategy = () => strategy;
+  const compute = deps.computeStatus!;
+  deps.computeStatus = async (...args) => {
+    const status = await compute(...args);
+    strategy = after;
+    return status;
+  };
+  const spawned: string[] = [];
+  await drainQueue(ctx, (_c, id) => { spawned.push(id); return process.pid; }, deps);
+  const settled = readTask(ctx, task.id)!;
+  expect(spawned).toEqual([]);
+  expect(settled.state).toBe("limit");
+  expect(settled.executor).toBeUndefined();
+});
+
+test("managed dispatch admits a runner that gains the needed tool during status", async () => {
+  const ctx = fakeCtx();
+  mkdirSync(ctx.pacerHome, { recursive: true });
+  const document = (desktop: boolean) => JSON.stringify({
+    planner: "claude-code",
+    accounts: { "claude-code": { kind: "claude" }, codex: { kind: "codex" }, tse: { kind: "endpoint", usage: "quota", quota_source: "arkcli" } },
+    runners: {
+      codex: { max_tasks: 3, tools: ["browser"], models: [{ id: "provider/deep", tier: "medium" }] },
+      "opencode#tse": { model: "go/t", max_tasks: 3, tools: desktop ? ["desktop"] : ["browser"] },
+    },
+    pacing: { policy: "priority", order: ["codex", "opencode#tse"], balance: "least-loaded" },
+    routing: [{ default: ["codex", "opencode#tse"] }],
+    dispatch: { steps: [{ id: "fixture", capacity: "unknown" }] },
+  });
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), document(false));
+  let strategy = loadStrategy(ctx);
+  const deps = queueDeps(strategy);
+  deps.loadStrategy = () => strategy;
+  const compute = deps.computeStatus!;
+  let flipped = false;
+  deps.computeStatus = async (...args) => {
+    const status = await compute(...args);
+    if (!flipped) {
+      flipped = true;
+      writeFileSync(join(ctx.pacerHome, "strategy.yaml"), document(true));
+      strategy = loadStrategy(ctx);
+    }
+    return status;
+  };
+  const task = queueTask(ctx, "needs desktop");
+  registerWork(ctx, task.id, {});
+  dispatchDatabase(ctx).run("UPDATE work_nodes SET options=json_set(options,'$.delegationEnforcement','cooperative') WHERE task_id=?", [task.id]);
+  const why = "No executor advertises desktop; report those surfaces as unverified.";
+  updateTask(ctx, task.id, t => {
+    t.brief = { ...t.brief, goal: `needs desktop\n\n${why}` };
+    t.toolRoute = { needs: ["desktop"], qualified: [], missing: ["desktop"], chosen: null, why };
+  });
+  const launched: string[] = [];
+  deps.runAttempt = async (_ctx, cfg) => {
+    launched.push(cfg.id);
+    return {
+      exec: { code: 0, stdout: "", stderr: "", timedOut: false }, report: "done",
+      attempt: { executor: cfg.id, model: null, startedAt: 1, endedAt: 2, exitCode: 0, timedOut: false, limitHit: false, log: "" },
+    };
+  };
+  const result = await runTask(ctx, task.id, deps);
+  expect(launched).toEqual(["opencode#tse"]);
+  expect(result.state).toBe("done");
+  expect(result.toolRoute?.missing).toEqual([]);
+  expect(result.toolRoute?.chosen).toBe("opencode#tse");
+}, 15_000);

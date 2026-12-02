@@ -6,8 +6,8 @@ import { CoreError } from "../core/errors";
 import { getWork, pendingDependencies } from "../dispatch/work";
 import { beginWorkSync, finishWorkSync, finishUnlaunchedWorkSync } from "../update/desktop/admission";
 import { executorExclusion } from "../executors/availability";
-import { PROJECT_STRATEGIES_LOCK, projectRevision, readProjectStrategies } from "../config/project-strategies";
-import { projectSnapshot, requireProjectExecutor } from "../core/project-policy";
+import { PROJECT_STRATEGIES_LOCK } from "../config/project-strategies";
+import { requireProjectExecutor } from "../core/project-policy";
 import { resolvePolicyRepo, requirePolicyIdentity } from "../core/project-policy";
 import { loadStrategy, type Strategy } from "../config/strategy";
 import { resolveRunner } from "../config/runner-id";
@@ -30,7 +30,8 @@ import { spawnRunner, launchTaskRunner, type SpawnRunner } from "./api";
 import { listTasksWhere, readTask, updateTask } from "./store";
 import { resolvePlacement } from "./types";
 import { pinTurnPlanner, plannerWaitDetail, rankTurnPlanner } from "../workflow/turn-planner";
-import { goalForToolDecision, routeByRunnerTools, type ToolRouteDecision } from "../workflow/tool-route";
+import { goalForToolDecision } from "../workflow/tool-route";
+import { applyRouteDecision, captureRouteAdmission, routeAdmissionCurrent, type RouteAdmissionBasis } from "./route-admission";
 
 export interface DrainDeps {
   now?: () => number;
@@ -81,13 +82,13 @@ function holdForPlanner(ctx: Ctx, id: string, s: Strategy, planner: string, unav
 }
 
 /** No enabled runner advertises every need. Settle here, without waiting for a free slot or spawning a runner. */
-function settleMissingTools(ctx: Ctx, id: string, why: string, missing: readonly string[]): void {
+function settleMissingTools(ctx: Ctx, id: string, basis: RouteAdmissionBasis): void {
+  const why = basis.decision?.why ?? "no executor available";
   updateTask(ctx, id, t => {
     if (t.state !== "queued" || !t.queue || !t.toolRoute) return;
     t.state = "failed";
     t.result = { status: "failed", executor: null, model: null, files: "", report: why, backend: "direct" };
-    t.toolRoute = { ...t.toolRoute, qualified: [], missing: [...missing] as typeof t.toolRoute.missing, chosen: null, why };
-    t.brief = { ...t.brief, goal: goalForToolDecision(t.brief.goal, { missing, why }) };
+    applyRouteDecision(t, basis, null);
     delete t.queue;
     delete t.executor;
     delete t.runnerPid;
@@ -95,31 +96,11 @@ function settleMissingTools(ctx: Ctx, id: string, why: string, missing: readonly
   });
 }
 
-function toolSources(s: Strategy) {
-  return Object.values(s.runners).map(runner => ({ id: runner.id, enabled: runner.enabled, tools: runner.tools }));
-}
-
-/** What admission compared: runner id, whether it is enabled, and its tool set. */
-function toolsFingerprint(s: Strategy): string {
-  return JSON.stringify(toolSources(s).map(runner => ({
-    id: runner.id,
-    enabled: runner.enabled !== false,
-    tools: [...(runner.tools ?? [])].sort(),
-  })).sort((a, b) => a.id.localeCompare(b.id)));
-}
-
-/** A capacity wait records the decision it waited on and drops a stale host note. */
-function rememberToolDecision(ctx: Ctx, id: string, decision: ToolRouteDecision): void {
+/** A capacity wait records the same decision it waited on. */
+function rememberToolDecision(ctx: Ctx, id: string, basis: RouteAdmissionBasis): void {
   updateTask(ctx, id, t => {
     if (t.state !== "queued" || !t.queue || !t.toolRoute) return;
-    t.toolRoute = {
-      ...t.toolRoute,
-      qualified: [...decision.qualified],
-      missing: [...decision.missing] as typeof t.toolRoute.missing,
-      chosen: null,
-      why: decision.why,
-    };
-    t.brief = { ...t.brief, goal: goalForToolDecision(t.brief.goal, decision) };
+    applyRouteDecision(t, basis, null);
   });
 }
 
@@ -155,7 +136,6 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
     const budgeted=summary.plugins>0;
     const spawned: string[] = [], hooks = deps.hooks ?? activeHooks;
     let st: Status | undefined;
-    let policyChanges = 0;
     let toolRereads = 0;
     for (let index = 0; index < waiting.length; index++) {
       if(budgeted&&policyBudget<=0)break;
@@ -171,12 +151,9 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
       if(work&&pendingDependencies(ctx,task.id).length)continue;
       const orchTurn = task.kind === "orchestrate";
       if (orchTurn) task = pinTurnPlanner(ctx, s, task);
-      let snapshot: ReturnType<typeof projectSnapshot>;
       let repo: import("../api/read-model/types").RepoRef;
       try {
         repo = task.repo && !task.repo.identityUnverified ? task.repo : await resolvePolicyRepo(ctx, task.brief.repo);
-        snapshot = projectSnapshot(ctx, s, repo.key);
-        requireProjectExecutor(snapshot.selection, task.requestedExecutor);
         if (task.repo?.key !== repo.key) updateTask(ctx, task.id, t => { t.repo = repo; });
       } catch (error) {
         updateTask(ctx, task.id, t => {
@@ -186,8 +163,31 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         });
         continue;
       }
-      const selection = snapshot.selection;
       const req = task.requestedExecutor;
+      if (readPause(ctx)) continue;
+      st = await deps.computeStatus({ ...ctx, now: Date.now() / 1000 }, s, {includePlannerSignIn: orchTurn});
+      const blocked = readBlocked(ctx), broken = readBroken(ctx);
+      const statuses = Object.fromEntries(st.providers.map(p => [p.id, {...p,
+        ...(blocked[p.id] ? {blockedReason: blocked[p.id].reason} : {}),
+        ...(broken[p.id] ? {brokenReason: broken[p.id].reason} : {}),
+      }]));
+      const kind = await Promise.resolve().then(() => hooks.taskKind(ctx, task)).catch(() => task.kind);
+      // Status and kind hooks are the in-flight window. One snapshot of the strategy
+      // they left behind resolves tools and the project allowlist together.
+      s = deps.loadStrategy(ctx);
+      const live = readTask(ctx, task.id) ?? task;
+      const needs = orchTurn ? [] : live.toolRoute?.needs ?? [];
+      const basis = captureRouteAdmission(ctx, s, repo.key, needs);
+      const selection = basis.selection;
+      try { requireProjectExecutor(selection, req); }
+      catch (error) {
+        updateTask(ctx, task.id, t => {
+          if (t.state !== "queued" || !t.queue) return;
+          t.state = "failed"; delete t.queue;
+          t.result = { status: "failed", executor: null, model: null, files: "", report: String(error), backend: "direct" };
+        });
+        continue;
+      }
       // A planner missing from the strategy keeps its turn waiting below.
       if (req && !orchTurn && !resolveRunner(s, req)) {
         updateTask(ctx, task.id, t => {
@@ -198,42 +198,27 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         });
         continue;
       }
-      if (readPause(ctx)) continue;
-      st = await deps.computeStatus({ ...ctx, now: Date.now() / 1000 }, s, {includePlannerSignIn: orchTurn});
-      const blocked = readBlocked(ctx), broken = readBroken(ctx);
-      const statuses = Object.fromEntries(st.providers.map(p => [p.id, {...p,
-        ...(blocked[p.id] ? {blockedReason: blocked[p.id].reason} : {}),
-        ...(broken[p.id] ? {brokenReason: broken[p.id].reason} : {}),
-      }]));
-      const kind = await Promise.resolve().then(() => hooks.taskKind(ctx, task)).catch(() => task.kind);
-      // Status and kind hooks are the in-flight window. Rank from the strategy they left behind,
-      // then commit only if that same snapshot still holds.
-      s = deps.loadStrategy(ctx);
-      const ranking = orchTurn ? rankTurnPlanner(req!, s, statuses) : rankExecutors(kind, s, statuses, selection && { executors: selection.executors, order: "configured" }, {includePlanner:getWork(ctx,task.id)?.options.allowDelegation,
-        targetTier: fallbackTier(task.difficulty, (s.dispatch ?? dispatchConfigSchema.parse({})).tierTargets)});
-      let candidates = ranking.ranked.map(e => e.id);
-      const live = readTask(ctx, task.id) ?? task;
-      const needs = orchTurn ? [] : live.toolRoute?.needs ?? [];
       let basisRev = live.rev;
-      const basisTools = toolsFingerprint(s);
-      // Commit only when the task and the tool snapshot this decision used are still current.
+      // Commit only when the task and this admission basis are still current.
       const admissionFresh = () => {
         const current = readTask(ctx, task.id);
         if (!current || current.rev !== basisRev || current.state !== "queued" || !current.queue) return false;
         const currentNeeds = current.toolRoute?.needs ?? [];
         if (JSON.stringify(currentNeeds) !== JSON.stringify(needs)) return false;
-        return toolsFingerprint(deps.loadStrategy(ctx)) === basisTools;
+        return routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), basis);
       };
-      let toolDecision: ToolRouteDecision | undefined;
+      const ranking = orchTurn ? rankTurnPlanner(req!, s, statuses) : rankExecutors(kind, s, statuses, selection && { executors: selection.executors, order: "configured" }, {includePlanner:getWork(ctx,task.id)?.options.allowDelegation,
+        targetTier: fallbackTier(task.difficulty, (s.dispatch ?? dispatchConfigSchema.parse({})).tierTargets)});
+      let candidates = ranking.ranked.map(e => e.id);
+      const toolDecision = basis.decision;
       let qualified: ReadonlySet<string> | undefined;
       if (needs.length) {
-        toolDecision = routeByRunnerTools(needs, toolSources(s));
-        if (toolDecision.qualified.length === 0) {
+        if (!toolDecision || toolDecision.qualified.length === 0) {
           if (!admissionFresh()) {
             if (++toolRereads <= 20) index--;
             continue;
           }
-          settleMissingTools(ctx, task.id, toolDecision.why, toolDecision.missing);
+          settleMissingTools(ctx, task.id, basis);
           continue;
         }
         qualified = new Set(toolDecision.qualified);
@@ -272,7 +257,7 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
       const policyStarted=budgetNow();
       try {
         routeAdmission=await authorizeRoute({...ctx,now:Date.now()/1000},task.id,eligible,{
-          strategy:current=>deps.loadStrategy(current),contextFingerprint:()=>JSON.stringify({repo:snapshot.repoKey,projectRevision:snapshot.rev}),
+          strategy:current=>deps.loadStrategy(current),contextFingerprint:()=>JSON.stringify({repo:basis.repoKey,projectRevision:basis.projectRev}),
         });
       } catch (error) {
         // Route admission concerns this task only: hold it with the reason and keep draining.
@@ -283,20 +268,22 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
       }
       for(const [id,plugin] of Object.entries(routeAdmission.excludedBy)) ranking.excluded.push({id,reason:`excluded by plugin ${plugin}`});
       const permitted=routeAdmission.candidates;
-      let policyChanged = false;
       try { await withLock(ctx, "slots", async () => {
         const reserved = await withLock(ctx, PROJECT_STRATEGIES_LOCK, async () => {
+        // A strategy or allowlist edit after the snapshot retries this decision. Checked
+        // before revalidate so that edit is not reported as a policy conflict.
+        if (!routeAdmissionCurrent(ctx, deps.loadStrategy(ctx), basis)) { toolsStale = true; return; }
         routeAdmission.revalidate();
         requirePolicyIdentity(ctx, repo);
-        if (projectRevision(readProjectStrategies(ctx), snapshot.repoKey) !== snapshot.rev) { policyChanged = true; return; }
         const current = readTask(ctx, task.id);
         if (current?.state !== "queued" || !current.queue || readPause(ctx)) return;
-        // Tools, the project allowlist and the reservation commit together. A stale snapshot
-        // retries the whole decision, including project exhaustion.
-        if (needs.length && !admissionFresh()) { toolsStale = true; return; }
+        // Tools, runner identity and the project allowlist commit with the reservation.
+        // A stale snapshot retries the whole decision, including project exhaustion.
+        if (!admissionFresh()) { toolsStale = true; return; }
         if (selection && !permitted.length && task.interactionMode !== "conversation" && !orchTurn) {
           updateTask(ctx, task.id, t => {
             routeAdmission.revalidate();
+            applyRouteDecision(t, basis, null);
             t.state = "limit"; delete t.queue;
             const reasons = ranking.excluded.map(e => `${e.id}: ${e.reason}`).join(", ") || "no choices passed the routing filter";
             t.result = {status:"limit",executor:null,model:null,files:"",report:`no project executor available (${reasons})`,backend:"direct"};
@@ -326,7 +313,7 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         if (tierHead) slotCandidates = [tierHead];
         const executor = slotCandidates.find(id => !executorExclusion(ctx, s, id) && !slotBlock(s, id, use, {guard: true}));
         if (!executor) {
-          if (needs.length && toolDecision) rememberToolDecision(ctx, task.id, toolDecision);
+          if (needs.length && toolDecision) rememberToolDecision(ctx, task.id, basis);
           if (orchTurn) {
             const why = ranking.excluded.find(e => e.id === req)?.reason ?? executorExclusion(ctx, s, req!);
             holdForPlanner(ctx, task.id, s, req!, why !== undefined || !permitted.includes(req!) ? {reason: why} : undefined, use);
@@ -336,15 +323,7 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         // A running reservation is claimed by the spawned process before its first attempt.
         const selected=updateTask(ctx, task.id, t => {
           routeAdmission.revalidate();
-          if (toolDecision && t.toolRoute) {
-            t.toolRoute = {
-              ...t.toolRoute,
-              qualified: [...toolDecision.qualified],
-              missing: [],
-              chosen: executor,
-              why: toolDecision.why,
-            };
-          }
+          applyRouteDecision(t, basis, executor);
           t.state = "running"; t.executor = executor; delete t.queue; delete t.runnerPid;
         });
         routeAdmission.checkpoint(selected);
@@ -368,7 +347,6 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
         if (++toolRereads <= 20) { index--; st = undefined; }
         continue;
       }
-      if (policyChanged && ++policyChanges <= 20) { index--; st = undefined; }
     }
     // Positions are presentation metadata; preserve the age of each wait.
     listTasksWhere(ctx, { states: ["queued"] }).filter(t => t.queue)

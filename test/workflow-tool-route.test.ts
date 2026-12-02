@@ -11,6 +11,7 @@ import { pause } from "../src/core/pause";
 import { retry } from "../src/core/tasks";
 import { validateStrategy } from "../src/config/strategy";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
+import { drainQueue } from "../src/tasks/drain";
 import { runTask, type RunnerDeps } from "../src/tasks/runner";
 import type { TaskRecord } from "../src/tasks/types";
 import { addDefinition, getRun, stepsOfRun } from "../src/workflow/store";
@@ -394,6 +395,70 @@ runners:
   expect(result.attempts).toHaveLength(1);
   expect(result.attempts[0]?.executor).toBe("cursor");
   expect(result.toolRoute).toMatchObject({ chosen: "cursor", missing: [], why: "advertises desktop" });
+});
+
+test("a direct runner capacity wait records the restored tool and drops missing-tool attention", async () => {
+  const ctx = fakeCtx();
+  writeTools(ctx, `planner: codex
+accounts:
+  codex: {kind: codex}
+  cursor: {kind: cursor}
+runners:
+  codex:
+    tools: [browser]
+  cursor:
+    tools: [browser]
+`);
+  addDefinition(ctx, agent(["desktop"]), "source");
+  const { deps } = recordingDeps();
+  const run = await startRun(ctx, { workflow: "t/needs", repo: tmpDir(), brief: "B" }, undefined, deps);
+  const step = stepsOfRun(ctx, run.id)[0]!;
+  expect(deriveWorkflowAttention(ctx).some(item => item.id.startsWith("missing_tool:"))).toBe(true);
+  const busy = createTask(ctx, { brief: { goal: "busy", repo: ctx.home, acceptance: "true" }, kind: "research", requestedExecutor: null, timeoutS: 60 });
+  updateTask(ctx, busy.id, t => { t.state = "running"; t.executor = "cursor"; });
+  const launched: string[] = [];
+  const runner = routeRunner(competingStrategy(true));
+  runner.runAttempt = async () => { launched.push("ran"); throw new Error("must not launch"); };
+  const result = await runTask(ctx, step.taskId!, runner);
+  expect(launched).toEqual([]);
+  expect(result.state).toBe("queued");
+  expect(result.queue?.reason).toBe("no_slot");
+  expect(result.brief.goal).not.toContain("unverified");
+  expect(result.toolRoute).toMatchObject({ missing: [], chosen: null, why: "advertises desktop" });
+  expect(result.toolRoute?.qualified).toContain("cursor");
+  expect(deriveWorkflowAttention(ctx).some(item => item.id.startsWith("missing_tool:"))).toBe(false);
+});
+
+test("a queue capacity wait records the restored tool and drops missing-tool attention", async () => {
+  const ctx = fakeCtx();
+  writeTools(ctx, `planner: codex
+accounts:
+  codex: {kind: codex}
+  cursor: {kind: cursor}
+runners:
+  codex:
+    tools: [browser]
+  cursor:
+    tools: [browser]
+`);
+  addDefinition(ctx, agent(["desktop"]), "source");
+  const { deps } = recordingDeps();
+  const run = await startRun(ctx, { workflow: "t/needs", repo: tmpDir(), brief: "B" }, undefined, deps);
+  const step = stepsOfRun(ctx, run.id)[0]!;
+  updateTask(ctx, step.taskId!, t => { t.queue = { reason: "no_slot", since: 10, position: 1 }; });
+  expect(deriveWorkflowAttention(ctx).some(item => item.id.startsWith("missing_tool:"))).toBe(true);
+  const busy = createTask(ctx, { brief: { goal: "busy", repo: ctx.home, acceptance: "true" }, kind: "research", requestedExecutor: null, timeoutS: 60 });
+  updateTask(ctx, busy.id, t => { t.state = "running"; t.executor = "cursor"; });
+  const spawned: string[] = [];
+  await drainQueue(ctx, (_c, id) => { spawned.push(id); return process.pid; }, routeRunner(competingStrategy(true)));
+  expect(spawned).toEqual([]);
+  const waiting = readTask(ctx, step.taskId!)!;
+  expect(waiting.state).toBe("queued");
+  expect(waiting.queue?.reason).toBe("no_slot");
+  expect(waiting.brief.goal).not.toContain("unverified");
+  expect(waiting.toolRoute).toMatchObject({ missing: [], chosen: null, why: "advertises desktop" });
+  expect(waiting.toolRoute?.qualified).toContain("cursor");
+  expect(deriveWorkflowAttention(ctx).some(item => item.id.startsWith("missing_tool:"))).toBe(false);
 });
 
 test("a retry with no qualifying runner is not launched", async () => {
