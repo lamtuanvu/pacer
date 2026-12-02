@@ -1,0 +1,2076 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "dashboard-once",
+      "argv": [
+        "dashboard",
+        "--once"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "snapshot",
+          "params": {},
+          "path": "/v3/snapshot",
+          "result": {
+            "protocol": "3.0.0",
+            "seq": 120,
+            "snapshot": {
+              "v": 1,
+              "seq": 120,
+              "at": 1800000000,
+              "budget": null,
+              "mode": {
+                "mode": "normal",
+                "previous": null,
+                "strategy": "default",
+                "at": 1799992800
+              },
+              "tasks": [
+                {
+                  "id": "t-0420",
+                  "goal": "Add SSH keepalive to remote runs",
+                  "state": "running",
+                  "executor": "codex#team@devbox",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/api/.worktrees/t-0420",
+                  "updatedAt": 1799999992,
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": "devbox",
+                  "rev": 3,
+                  "progress": {
+                    "phase": "working",
+                    "lastOutputAt": 1799999992,
+                    "files": 6,
+                    "commits": 2,
+                    "logBytes": 40960
+                  },
+                  "attemptStartedAt": 1799999160,
+                  "runnerAlive": true
+                },
+                {
+                  "id": "t-0421",
+                  "goal": "Split the settings page into sections",
+                  "state": "running",
+                  "executor": "claude-code",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/web/.worktrees/t-0421",
+                  "updatedAt": 1799999640,
+                  "repo": {
+                    "key": "github.com/acme/web",
+                    "label": "acme/web",
+                    "path": "/tmp/fixture/web"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "progress": {
+                    "phase": "idle",
+                    "lastOutputAt": 1799999640,
+                    "files": 3,
+                    "commits": 0,
+                    "logBytes": 8192
+                  },
+                  "idleS": 360,
+                  "attemptStartedAt": 1799997600,
+                  "runnerAlive": true
+                },
+                {
+                  "id": "t-0422",
+                  "goal": "Document the token sync",
+                  "state": "queued",
+                  "executor": "agy",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/pacer/.worktrees/t-0422",
+                  "updatedAt": 1799999940,
+                  "repo": {
+                    "key": "github.com/lamtuanvu/pacer",
+                    "label": "pacer",
+                    "path": "/tmp/fixture/pacer"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "queue": {
+                    "reason": "no_slot",
+                    "position": 1,
+                    "limit": "executor",
+                    "capacity": {
+                      "used": 1,
+                      "max": 1
+                    },
+                    "since": 1799999970
+                  }
+                },
+                {
+                  "id": "t-0412",
+                  "goal": "Fix flaky retry test in the payments client",
+                  "state": "done",
+                  "executor": "codex#team@devbox",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/api/.worktrees/t-0412",
+                  "updatedAt": 1799998200,
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "acceptance": {
+                    "cmd": "bun test test/retry.test.ts",
+                    "state": "passed",
+                    "durationS": 41,
+                    "summary": "38 passed",
+                    "machine": "devbox"
+                  },
+                  "diffstat": {
+                    "files": 4,
+                    "added": 120,
+                    "removed": 31
+                  },
+                  "reviewRequest": {
+                    "note": "Please review these changes before integrating.",
+                    "at": 1799998200
+                  }
+                },
+                {
+                  "id": "t-0415",
+                  "goal": "Add dark mode to the web header",
+                  "state": "done",
+                  "executor": "cursor",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/web/.worktrees/t-0415",
+                  "updatedAt": 1799999100,
+                  "repo": {
+                    "key": "github.com/acme/web",
+                    "label": "acme/web",
+                    "path": "/tmp/fixture/web"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "acceptance": {
+                    "cmd": "bun test",
+                    "state": "passed",
+                    "durationS": 12,
+                    "summary": "112 passed",
+                    "machine": null
+                  },
+                  "diffstat": {
+                    "files": 2,
+                    "added": 40,
+                    "removed": 8
+                  },
+                  "reviewRequest": {
+                    "note": "Please review these changes before integrating.",
+                    "at": 1799999100
+                  }
+                },
+                {
+                  "id": "t-0409",
+                  "goal": "Retry budget refresh on 429",
+                  "state": "failed",
+                  "executor": "agy",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/api/.worktrees/t-0409",
+                  "updatedAt": 1799999400,
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "retryOf": "t-0408"
+                },
+                {
+                  "id": "t-0405",
+                  "goal": "Rename runner ids in docs",
+                  "state": "done",
+                  "executor": "codex#team@devbox",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/pacer/.worktrees/t-0405",
+                  "updatedAt": 1799982000,
+                  "repo": {
+                    "key": "github.com/lamtuanvu/pacer",
+                    "label": "pacer",
+                    "path": "/tmp/fixture/pacer"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "review": {
+                    "accepted": true,
+                    "kind": "docs",
+                    "note": null,
+                    "at": 1799985600
+                  }
+                },
+                {
+                  "id": "t-0403",
+                  "goal": "Bump yaml to 2.8.2",
+                  "state": "done",
+                  "executor": "local",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/pacer/.worktrees/t-0403",
+                  "updatedAt": 1799978400,
+                  "repo": {
+                    "key": "github.com/lamtuanvu/pacer",
+                    "label": "pacer",
+                    "path": "/tmp/fixture/pacer"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "review": {
+                    "accepted": false,
+                    "kind": "boilerplate",
+                    "note": "wrong lockfile",
+                    "at": 1799982000
+                  }
+                }
+              ],
+              "alerts": [],
+              "console": null,
+              "service": {
+                "version": "0.3.0",
+                "protocol": "2.1.0",
+                "startedAt": 1799913600,
+                "pid": 4242,
+                "notifier": null
+              },
+              "planner": {
+                "runner": "claude-code",
+                "agent": "claude-code",
+                "usedPct": 63,
+                "pacePct": 77,
+                "deltaPts": -14,
+                "verdict": "behind",
+                "activeHoursLeft": 10,
+                "resetsAt": 1800259200,
+                "window": "weekly",
+                "stale": false,
+                "advice": "14 pts under pace — spend it.",
+                "mode": "normal"
+              },
+              "counts": {
+                "attention": 4,
+                "review": 2,
+                "problems": 2,
+                "running": 2,
+                "queued": 1,
+                "ready": 2,
+                "executors": 4,
+                "setupOpen": 0,
+                "hostsWithProblems": 1,
+                "byRepo": {
+                  "github.com/acme/api": {
+                    "review": 1,
+                    "attention": 2,
+                    "running": 1
+                  },
+                  "github.com/acme/web": {
+                    "review": 1,
+                    "attention": 1,
+                    "running": 1
+                  },
+                  "github.com/lamtuanvu/pacer": {
+                    "review": 0,
+                    "attention": 0,
+                    "running": 0
+                  }
+                }
+              },
+              "attention": [
+                {
+                  "id": "host_down:buildbox",
+                  "kind": "host_down",
+                  "severity": "problem",
+                  "repo": null,
+                  "title": "buildbox is not answering",
+                  "detail": "ssh failed twice · last answered 40m ago",
+                  "raisedAt": 1799998800,
+                  "actions": [
+                    {
+                      "label": "Run checks",
+                      "op": "host.check",
+                      "params": {
+                        "alias": "buildbox"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "Pause host",
+                      "op": "host.set",
+                      "params": {
+                        "alias": "buildbox",
+                        "paused": true
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799998800,
+                  "host": "buildbox"
+                },
+                {
+                  "id": "failed:t-0409",
+                  "kind": "failed",
+                  "severity": "problem",
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "title": "Retry budget refresh on 429",
+                  "detail": "Failed twice on Antigravity · test timed out after 120 s",
+                  "raisedAt": 1799999400,
+                  "actions": [
+                    {
+                      "label": "Retry on Codex",
+                      "op": "task.retry",
+                      "params": {
+                        "id": "t-0409",
+                        "executor": "codex#team@devbox"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "See error",
+                      "op": "ui.open",
+                      "params": {
+                        "view": "task",
+                        "id": "t-0409"
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799999400,
+                  "taskId": "t-0409",
+                  "executor": "agy"
+                },
+                {
+                  "id": "review:t-0412",
+                  "kind": "review",
+                  "severity": "decide",
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "title": "Fix flaky retry test in the payments client",
+                  "detail": "Tests passed · 11:58",
+                  "raisedAt": 1799998200,
+                  "actions": [
+                    {
+                      "label": "Review",
+                      "op": "ui.open",
+                      "params": {
+                        "view": "review",
+                        "id": "t-0412"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "Accept",
+                      "op": "task.review",
+                      "params": {
+                        "id": "t-0412",
+                        "verdict": "accept"
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799998200,
+                  "taskId": "t-0412",
+                  "executor": "codex#team@devbox"
+                },
+                {
+                  "id": "review:t-0415",
+                  "kind": "review",
+                  "severity": "decide",
+                  "repo": {
+                    "key": "github.com/acme/web",
+                    "label": "acme/web",
+                    "path": "/tmp/fixture/web"
+                  },
+                  "title": "Add dark mode to the web header",
+                  "detail": "Tests passed · 12:13",
+                  "raisedAt": 1799999100,
+                  "actions": [
+                    {
+                      "label": "Review",
+                      "op": "ui.open",
+                      "params": {
+                        "view": "review",
+                        "id": "t-0415"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "Accept",
+                      "op": "task.review",
+                      "params": {
+                        "id": "t-0415",
+                        "verdict": "accept"
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799999100,
+                  "taskId": "t-0415",
+                  "executor": "cursor"
+                }
+              ],
+              "executors": [
+                {
+                  "id": "claude-code",
+                  "agent": "claude-code",
+                  "account": "claude-code",
+                  "host": null,
+                  "model": null,
+                  "rank": "planner",
+                  "enabled": true,
+                  "state": "busy",
+                  "tone": "good",
+                  "sub": "planner · on pace",
+                  "usedPct": 63,
+                  "pacePct": 77,
+                  "slots": {
+                    "used": 1,
+                    "max": 1
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 0,
+                  "next": false
+                },
+                {
+                  "id": "codex#team@devbox",
+                  "agent": "codex",
+                  "account": "team",
+                  "host": "devbox",
+                  "model": null,
+                  "rank": 1,
+                  "enabled": true,
+                  "state": "ready",
+                  "tone": "good",
+                  "sub": "on pace · this Mac + devbox",
+                  "usedPct": 3,
+                  "pacePct": 14,
+                  "slots": {
+                    "used": 1,
+                    "max": 3
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 0,
+                  "next": true
+                },
+                {
+                  "id": "cursor",
+                  "agent": "cursor",
+                  "account": "cursor",
+                  "host": null,
+                  "model": null,
+                  "rank": 2,
+                  "enabled": true,
+                  "state": "ready",
+                  "tone": "good",
+                  "sub": "no limit reported",
+                  "usedPct": null,
+                  "pacePct": null,
+                  "slots": {
+                    "used": 0,
+                    "max": 3
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 0,
+                  "next": false,
+                  "paceReason": "no limit reported",
+                  "limitedBy": "machine"
+                },
+                {
+                  "id": "agy",
+                  "agent": "agy",
+                  "account": "agy",
+                  "host": null,
+                  "model": null,
+                  "rank": 3,
+                  "enabled": true,
+                  "state": "failing",
+                  "tone": "warn",
+                  "sub": "2 recent failures",
+                  "usedPct": 0,
+                  "pacePct": null,
+                  "slots": {
+                    "used": 0,
+                    "max": 1
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 2,
+                  "next": false,
+                  "reason": "2 recent failures",
+                  "paceReason": "no limit reported"
+                },
+                {
+                  "id": "local",
+                  "agent": "local",
+                  "account": "local",
+                  "host": null,
+                  "model": null,
+                  "rank": 4,
+                  "enabled": true,
+                  "state": "down",
+                  "tone": "bad",
+                  "sub": "LM Studio is not running",
+                  "usedPct": null,
+                  "pacePct": null,
+                  "slots": {
+                    "used": 0,
+                    "max": 1
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": false
+                  },
+                  "recentFailures": 0,
+                  "next": false,
+                  "reason": "LM Studio is not running",
+                  "paceReason": "unmetered"
+                }
+              ],
+              "accounts": [
+                {
+                  "name": "team",
+                  "agent": "codex",
+                  "source": "folder",
+                  "usedPct": 3,
+                  "pacePct": 14,
+                  "window": "weekly",
+                  "resetsAt": 1800432000,
+                  "verdict": "BEHIND",
+                  "signedIn": true,
+                  "executors": [
+                    "codex#team@devbox"
+                  ],
+                  "spendUsdWeek": null,
+                  "capUsdWeek": null
+                }
+              ],
+              "hosts": [
+                {
+                  "alias": "devbox",
+                  "ssh": "devbox",
+                  "state": "ready",
+                  "running": 1,
+                  "maxTasks": 3,
+                  "executors": [
+                    "codex#team@devbox"
+                  ],
+                  "repos": 1
+                },
+                {
+                  "alias": "buildbox",
+                  "ssh": "buildbox",
+                  "state": "down",
+                  "running": 0,
+                  "maxTasks": 2,
+                  "executors": [],
+                  "repos": 0
+                }
+              ],
+              "repos": [
+                {
+                  "key": "github.com/acme/api",
+                  "label": "acme/api",
+                  "path": "/tmp/fixture/api"
+                },
+                {
+                  "key": "github.com/acme/web",
+                  "label": "acme/web",
+                  "path": "/tmp/fixture/web"
+                },
+                {
+                  "key": "github.com/lamtuanvu/pacer",
+                  "label": "pacer",
+                  "path": "/tmp/fixture/pacer"
+                }
+              ],
+              "today": {
+                "since": 1799971200,
+                "done": 7,
+                "accepted": 6,
+                "rejected": 1,
+                "failed": 1,
+                "byRepo": {
+                  "github.com/acme/api": 3,
+                  "github.com/acme/web": 2,
+                  "github.com/lamtuanvu/pacer": 2
+                }
+              },
+              "setup": {
+                "complete": true,
+                "onboarded": true,
+                "open": 0,
+                "items": []
+              },
+              "pause": null,
+              "machine": {
+                "used": 1,
+                "max": 2
+              }
+            }
+          }
+        }
+      ],
+      "normalize": [
+        [
+          "(?:\\u25CF|\\u25CB) (?:live|local) \\d{1,2}:\\d{2}",
+          "LIVENESS"
+        ],
+        [
+          "[ ]*LIVENESS",
+          ""
+        ],
+        [
+          "resets \\d+ \\w+ \\d+ \\d\\u2026",
+          "resets DATE…"
+        ]
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": " ▬┃ pacer   [ Home ]  Needs you 4  Tasks 2  Runs  Settings\n Claude Code  ━━━━━━━━─┃──  63% used · pace 77%  ↓ Behind pace  10 active-h · resets DATE…\n ──────────────────────────────────────────────────────────────────────────────────────────────────\n   14 pts under pace — spend it.\n\n   NEEDS YOU  4\n › ✕ Unavailable         buildbox is not answering             ssh failed twice · last answered 40…\n   ✕ Failed              Retry budget refresh on 429           Failed twice on Antigravity · test…\n   ◐ Review requested    Fix flaky retry test in the payment…  Tests passed · 11:58\n   ◐ Review requested    Add dark mode to the web header       Tests passed · 12:13\n\n   RUNNING  2 · 1 queued\n   ▶ Editing         Add SSH keepalive to remote runs                            Codex · team on d…\n                     running 0m · 6 files · 2 commits · output 0s ago\n   … Idle            Split the settings page into sections                       Claude Code\n                     running 0m · 3 files · 0 commits · idle 0m\n   … Queued          Document the token sync                                     Antigravity\n                     Waiting: this executor is running 1 of 1\n\n   CAPACITY  2/4 executors ready\n   #   EXECUTOR                                                 STATUS                  USED  TASKS\n   P   Claude Code                                              ▶ Busy                   63%    1/1\n   1   Codex · team on devbox                                   ? Eligibility unknown     3%    1/3\n   2   Cursor                                                   ? Eligibility unknown      —    0/3\n   3   Antigravity                                              ! Recent task failures    0%    0/1\n   4   Local model                                              ✕ Unavailable              —    0/1\n\n   DONE TODAY  7 · 6 accepted\n   15 J…  ✕ Failed              Retry budget refresh on 429\n   15 J…  ✓ Completed           Add dark mode to the web header\n   15 J…  ✓ Completed           Fix flaky retry test in the payments client\n   15 J…  ✓ Completed           Rename runner ids in docs\n   ✓ Accepted\n   15 J…  ✓ Completed           Bump yaml to 2.8.2\n   ✕ Rejected\n ──────────────────────────────────────────────────────────────────────────────────────────────────\n\n ⏎ Run checks  x dismiss  . actions (3)  f repo scope  d delegate  ? help           policy: unknown\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dashboard-once-review",
+      "argv": [
+        "dashboard",
+        "--once",
+        "--screen",
+        "review",
+        "--width",
+        "80"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "snapshot",
+          "params": {},
+          "path": "/v3/snapshot",
+          "result": {
+            "protocol": "3.0.0",
+            "seq": 120,
+            "snapshot": {
+              "v": 1,
+              "seq": 120,
+              "at": 1800000000,
+              "budget": null,
+              "mode": {
+                "mode": "normal",
+                "previous": null,
+                "strategy": "default",
+                "at": 1799992800
+              },
+              "tasks": [
+                {
+                  "id": "t-0420",
+                  "goal": "Add SSH keepalive to remote runs",
+                  "state": "running",
+                  "executor": "codex#team@devbox",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/api/.worktrees/t-0420",
+                  "updatedAt": 1799999992,
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": "devbox",
+                  "rev": 3,
+                  "progress": {
+                    "phase": "working",
+                    "lastOutputAt": 1799999992,
+                    "files": 6,
+                    "commits": 2,
+                    "logBytes": 40960
+                  },
+                  "attemptStartedAt": 1799999160,
+                  "runnerAlive": true
+                },
+                {
+                  "id": "t-0421",
+                  "goal": "Split the settings page into sections",
+                  "state": "running",
+                  "executor": "claude-code",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/web/.worktrees/t-0421",
+                  "updatedAt": 1799999640,
+                  "repo": {
+                    "key": "github.com/acme/web",
+                    "label": "acme/web",
+                    "path": "/tmp/fixture/web"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "progress": {
+                    "phase": "idle",
+                    "lastOutputAt": 1799999640,
+                    "files": 3,
+                    "commits": 0,
+                    "logBytes": 8192
+                  },
+                  "idleS": 360,
+                  "attemptStartedAt": 1799997600,
+                  "runnerAlive": true
+                },
+                {
+                  "id": "t-0422",
+                  "goal": "Document the token sync",
+                  "state": "queued",
+                  "executor": "agy",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/pacer/.worktrees/t-0422",
+                  "updatedAt": 1799999940,
+                  "repo": {
+                    "key": "github.com/lamtuanvu/pacer",
+                    "label": "pacer",
+                    "path": "/tmp/fixture/pacer"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "queue": {
+                    "reason": "no_slot",
+                    "position": 1,
+                    "limit": "executor",
+                    "capacity": {
+                      "used": 1,
+                      "max": 1
+                    },
+                    "since": 1799999970
+                  }
+                },
+                {
+                  "id": "t-0412",
+                  "goal": "Fix flaky retry test in the payments client",
+                  "state": "done",
+                  "executor": "codex#team@devbox",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/api/.worktrees/t-0412",
+                  "updatedAt": 1799998200,
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "acceptance": {
+                    "cmd": "bun test test/retry.test.ts",
+                    "state": "passed",
+                    "durationS": 41,
+                    "summary": "38 passed",
+                    "machine": "devbox"
+                  },
+                  "diffstat": {
+                    "files": 4,
+                    "added": 120,
+                    "removed": 31
+                  },
+                  "reviewRequest": {
+                    "note": "Please review these changes before integrating.",
+                    "at": 1799998200
+                  }
+                },
+                {
+                  "id": "t-0415",
+                  "goal": "Add dark mode to the web header",
+                  "state": "done",
+                  "executor": "cursor",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/web/.worktrees/t-0415",
+                  "updatedAt": 1799999100,
+                  "repo": {
+                    "key": "github.com/acme/web",
+                    "label": "acme/web",
+                    "path": "/tmp/fixture/web"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "acceptance": {
+                    "cmd": "bun test",
+                    "state": "passed",
+                    "durationS": 12,
+                    "summary": "112 passed",
+                    "machine": null
+                  },
+                  "diffstat": {
+                    "files": 2,
+                    "added": 40,
+                    "removed": 8
+                  },
+                  "reviewRequest": {
+                    "note": "Please review these changes before integrating.",
+                    "at": 1799999100
+                  }
+                },
+                {
+                  "id": "t-0409",
+                  "goal": "Retry budget refresh on 429",
+                  "state": "failed",
+                  "executor": "agy",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/api/.worktrees/t-0409",
+                  "updatedAt": 1799999400,
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "retryOf": "t-0408"
+                },
+                {
+                  "id": "t-0405",
+                  "goal": "Rename runner ids in docs",
+                  "state": "done",
+                  "executor": "codex#team@devbox",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/pacer/.worktrees/t-0405",
+                  "updatedAt": 1799982000,
+                  "repo": {
+                    "key": "github.com/lamtuanvu/pacer",
+                    "label": "pacer",
+                    "path": "/tmp/fixture/pacer"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "review": {
+                    "accepted": true,
+                    "kind": "docs",
+                    "note": null,
+                    "at": 1799985600
+                  }
+                },
+                {
+                  "id": "t-0403",
+                  "goal": "Bump yaml to 2.8.2",
+                  "state": "done",
+                  "executor": "local",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/pacer/.worktrees/t-0403",
+                  "updatedAt": 1799978400,
+                  "repo": {
+                    "key": "github.com/lamtuanvu/pacer",
+                    "label": "pacer",
+                    "path": "/tmp/fixture/pacer"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "review": {
+                    "accepted": false,
+                    "kind": "boilerplate",
+                    "note": "wrong lockfile",
+                    "at": 1799982000
+                  }
+                }
+              ],
+              "alerts": [],
+              "console": null,
+              "service": {
+                "version": "0.3.0",
+                "protocol": "2.1.0",
+                "startedAt": 1799913600,
+                "pid": 4242,
+                "notifier": null
+              },
+              "planner": {
+                "runner": "claude-code",
+                "agent": "claude-code",
+                "usedPct": 63,
+                "pacePct": 77,
+                "deltaPts": -14,
+                "verdict": "behind",
+                "activeHoursLeft": 10,
+                "resetsAt": 1800259200,
+                "window": "weekly",
+                "stale": false,
+                "advice": "14 pts under pace — spend it.",
+                "mode": "normal"
+              },
+              "counts": {
+                "attention": 4,
+                "review": 2,
+                "problems": 2,
+                "running": 2,
+                "queued": 1,
+                "ready": 2,
+                "executors": 4,
+                "setupOpen": 0,
+                "hostsWithProblems": 1,
+                "byRepo": {
+                  "github.com/acme/api": {
+                    "review": 1,
+                    "attention": 2,
+                    "running": 1
+                  },
+                  "github.com/acme/web": {
+                    "review": 1,
+                    "attention": 1,
+                    "running": 1
+                  },
+                  "github.com/lamtuanvu/pacer": {
+                    "review": 0,
+                    "attention": 0,
+                    "running": 0
+                  }
+                }
+              },
+              "attention": [
+                {
+                  "id": "host_down:buildbox",
+                  "kind": "host_down",
+                  "severity": "problem",
+                  "repo": null,
+                  "title": "buildbox is not answering",
+                  "detail": "ssh failed twice · last answered 40m ago",
+                  "raisedAt": 1799998800,
+                  "actions": [
+                    {
+                      "label": "Run checks",
+                      "op": "host.check",
+                      "params": {
+                        "alias": "buildbox"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "Pause host",
+                      "op": "host.set",
+                      "params": {
+                        "alias": "buildbox",
+                        "paused": true
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799998800,
+                  "host": "buildbox"
+                },
+                {
+                  "id": "failed:t-0409",
+                  "kind": "failed",
+                  "severity": "problem",
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "title": "Retry budget refresh on 429",
+                  "detail": "Failed twice on Antigravity · test timed out after 120 s",
+                  "raisedAt": 1799999400,
+                  "actions": [
+                    {
+                      "label": "Retry on Codex",
+                      "op": "task.retry",
+                      "params": {
+                        "id": "t-0409",
+                        "executor": "codex#team@devbox"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "See error",
+                      "op": "ui.open",
+                      "params": {
+                        "view": "task",
+                        "id": "t-0409"
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799999400,
+                  "taskId": "t-0409",
+                  "executor": "agy"
+                },
+                {
+                  "id": "review:t-0412",
+                  "kind": "review",
+                  "severity": "decide",
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "title": "Fix flaky retry test in the payments client",
+                  "detail": "Tests passed · 11:58",
+                  "raisedAt": 1799998200,
+                  "actions": [
+                    {
+                      "label": "Review",
+                      "op": "ui.open",
+                      "params": {
+                        "view": "review",
+                        "id": "t-0412"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "Accept",
+                      "op": "task.review",
+                      "params": {
+                        "id": "t-0412",
+                        "verdict": "accept"
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799998200,
+                  "taskId": "t-0412",
+                  "executor": "codex#team@devbox"
+                },
+                {
+                  "id": "review:t-0415",
+                  "kind": "review",
+                  "severity": "decide",
+                  "repo": {
+                    "key": "github.com/acme/web",
+                    "label": "acme/web",
+                    "path": "/tmp/fixture/web"
+                  },
+                  "title": "Add dark mode to the web header",
+                  "detail": "Tests passed · 12:13",
+                  "raisedAt": 1799999100,
+                  "actions": [
+                    {
+                      "label": "Review",
+                      "op": "ui.open",
+                      "params": {
+                        "view": "review",
+                        "id": "t-0415"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "Accept",
+                      "op": "task.review",
+                      "params": {
+                        "id": "t-0415",
+                        "verdict": "accept"
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799999100,
+                  "taskId": "t-0415",
+                  "executor": "cursor"
+                }
+              ],
+              "executors": [
+                {
+                  "id": "claude-code",
+                  "agent": "claude-code",
+                  "account": "claude-code",
+                  "host": null,
+                  "model": null,
+                  "rank": "planner",
+                  "enabled": true,
+                  "state": "busy",
+                  "tone": "good",
+                  "sub": "planner · on pace",
+                  "usedPct": 63,
+                  "pacePct": 77,
+                  "slots": {
+                    "used": 1,
+                    "max": 1
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 0,
+                  "next": false
+                },
+                {
+                  "id": "codex#team@devbox",
+                  "agent": "codex",
+                  "account": "team",
+                  "host": "devbox",
+                  "model": null,
+                  "rank": 1,
+                  "enabled": true,
+                  "state": "ready",
+                  "tone": "good",
+                  "sub": "on pace · this Mac + devbox",
+                  "usedPct": 3,
+                  "pacePct": 14,
+                  "slots": {
+                    "used": 1,
+                    "max": 3
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 0,
+                  "next": true
+                },
+                {
+                  "id": "cursor",
+                  "agent": "cursor",
+                  "account": "cursor",
+                  "host": null,
+                  "model": null,
+                  "rank": 2,
+                  "enabled": true,
+                  "state": "ready",
+                  "tone": "good",
+                  "sub": "no limit reported",
+                  "usedPct": null,
+                  "pacePct": null,
+                  "slots": {
+                    "used": 0,
+                    "max": 3
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 0,
+                  "next": false,
+                  "paceReason": "no limit reported",
+                  "limitedBy": "machine"
+                },
+                {
+                  "id": "agy",
+                  "agent": "agy",
+                  "account": "agy",
+                  "host": null,
+                  "model": null,
+                  "rank": 3,
+                  "enabled": true,
+                  "state": "failing",
+                  "tone": "warn",
+                  "sub": "2 recent failures",
+                  "usedPct": 0,
+                  "pacePct": null,
+                  "slots": {
+                    "used": 0,
+                    "max": 1
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 2,
+                  "next": false,
+                  "reason": "2 recent failures",
+                  "paceReason": "no limit reported"
+                },
+                {
+                  "id": "local",
+                  "agent": "local",
+                  "account": "local",
+                  "host": null,
+                  "model": null,
+                  "rank": 4,
+                  "enabled": true,
+                  "state": "down",
+                  "tone": "bad",
+                  "sub": "LM Studio is not running",
+                  "usedPct": null,
+                  "pacePct": null,
+                  "slots": {
+                    "used": 0,
+                    "max": 1
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": false
+                  },
+                  "recentFailures": 0,
+                  "next": false,
+                  "reason": "LM Studio is not running",
+                  "paceReason": "unmetered"
+                }
+              ],
+              "accounts": [
+                {
+                  "name": "team",
+                  "agent": "codex",
+                  "source": "folder",
+                  "usedPct": 3,
+                  "pacePct": 14,
+                  "window": "weekly",
+                  "resetsAt": 1800432000,
+                  "verdict": "BEHIND",
+                  "signedIn": true,
+                  "executors": [
+                    "codex#team@devbox"
+                  ],
+                  "spendUsdWeek": null,
+                  "capUsdWeek": null
+                }
+              ],
+              "hosts": [
+                {
+                  "alias": "devbox",
+                  "ssh": "devbox",
+                  "state": "ready",
+                  "running": 1,
+                  "maxTasks": 3,
+                  "executors": [
+                    "codex#team@devbox"
+                  ],
+                  "repos": 1
+                },
+                {
+                  "alias": "buildbox",
+                  "ssh": "buildbox",
+                  "state": "down",
+                  "running": 0,
+                  "maxTasks": 2,
+                  "executors": [],
+                  "repos": 0
+                }
+              ],
+              "repos": [
+                {
+                  "key": "github.com/acme/api",
+                  "label": "acme/api",
+                  "path": "/tmp/fixture/api"
+                },
+                {
+                  "key": "github.com/acme/web",
+                  "label": "acme/web",
+                  "path": "/tmp/fixture/web"
+                },
+                {
+                  "key": "github.com/lamtuanvu/pacer",
+                  "label": "pacer",
+                  "path": "/tmp/fixture/pacer"
+                }
+              ],
+              "today": {
+                "since": 1799971200,
+                "done": 7,
+                "accepted": 6,
+                "rejected": 1,
+                "failed": 1,
+                "byRepo": {
+                  "github.com/acme/api": 3,
+                  "github.com/acme/web": 2,
+                  "github.com/lamtuanvu/pacer": 2
+                }
+              },
+              "setup": {
+                "complete": true,
+                "onboarded": true,
+                "open": 0,
+                "items": []
+              },
+              "pause": null,
+              "machine": {
+                "used": 1,
+                "max": 2
+              }
+            }
+          }
+        }
+      ],
+      "normalize": [
+        [
+          "(?:\\u25CF|\\u25CB) (?:live|local) \\d{1,2}:\\d{2}",
+          "LIVENESS"
+        ],
+        [
+          "[ ]*LIVENESS",
+          ""
+        ],
+        [
+          "resets \\d+ \\w+ \\d+ \\d\\u2026",
+          "resets DATE…"
+        ]
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": " ▬┃ pacer   Home  [ Needs you ]  Tasks 2  Runs  Settings\n Claude Code  ━━━━━━━━─┃──  63% used · pace 77%  ↓ Behind pace  10 active-h ·…\n ──────────────────────────────────────────────────────────────────────────────\n   DECISIONS AND PROBLEMS\n › ✕ Unavailable        buildbox is not answering\n   ssh failed twice · last answered 40m ago\n\n   ✕ Failed             Retry budget refresh on 429\n   Failed twice on Antigravity · test timed out after 120 s\n\n   ◐ Review requested   Fix flaky retry test in the payments client\n   Tests passed · 11:58\n\n   ◐ Review requested   Add dark mode to the web header\n   Tests passed · 12:13\n ──────────────────────────────────────────────────────────────────────────────\n\n ⏎ Run checks  . actions (2)  ? help             policy: unknown · pacer 0.19.0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dashboard-once-settings",
+      "argv": [
+        "dashboard",
+        "--once",
+        "--screen",
+        "settings"
+      ],
+      "home": "basic",
+      "service": "fake",
+      "replies": [
+        {
+          "op": "snapshot",
+          "params": {},
+          "path": "/v3/snapshot",
+          "result": {
+            "protocol": "3.0.0",
+            "seq": 120,
+            "snapshot": {
+              "v": 1,
+              "seq": 120,
+              "at": 1800000000,
+              "budget": null,
+              "mode": {
+                "mode": "normal",
+                "previous": null,
+                "strategy": "default",
+                "at": 1799992800
+              },
+              "tasks": [
+                {
+                  "id": "t-0420",
+                  "goal": "Add SSH keepalive to remote runs",
+                  "state": "running",
+                  "executor": "codex#team@devbox",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/api/.worktrees/t-0420",
+                  "updatedAt": 1799999992,
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": "devbox",
+                  "rev": 3,
+                  "progress": {
+                    "phase": "working",
+                    "lastOutputAt": 1799999992,
+                    "files": 6,
+                    "commits": 2,
+                    "logBytes": 40960
+                  },
+                  "attemptStartedAt": 1799999160,
+                  "runnerAlive": true
+                },
+                {
+                  "id": "t-0421",
+                  "goal": "Split the settings page into sections",
+                  "state": "running",
+                  "executor": "claude-code",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/web/.worktrees/t-0421",
+                  "updatedAt": 1799999640,
+                  "repo": {
+                    "key": "github.com/acme/web",
+                    "label": "acme/web",
+                    "path": "/tmp/fixture/web"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "progress": {
+                    "phase": "idle",
+                    "lastOutputAt": 1799999640,
+                    "files": 3,
+                    "commits": 0,
+                    "logBytes": 8192
+                  },
+                  "idleS": 360,
+                  "attemptStartedAt": 1799997600,
+                  "runnerAlive": true
+                },
+                {
+                  "id": "t-0422",
+                  "goal": "Document the token sync",
+                  "state": "queued",
+                  "executor": "agy",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/pacer/.worktrees/t-0422",
+                  "updatedAt": 1799999940,
+                  "repo": {
+                    "key": "github.com/lamtuanvu/pacer",
+                    "label": "pacer",
+                    "path": "/tmp/fixture/pacer"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "queue": {
+                    "reason": "no_slot",
+                    "position": 1,
+                    "limit": "executor",
+                    "capacity": {
+                      "used": 1,
+                      "max": 1
+                    },
+                    "since": 1799999970
+                  }
+                },
+                {
+                  "id": "t-0412",
+                  "goal": "Fix flaky retry test in the payments client",
+                  "state": "done",
+                  "executor": "codex#team@devbox",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/api/.worktrees/t-0412",
+                  "updatedAt": 1799998200,
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "acceptance": {
+                    "cmd": "bun test test/retry.test.ts",
+                    "state": "passed",
+                    "durationS": 41,
+                    "summary": "38 passed",
+                    "machine": "devbox"
+                  },
+                  "diffstat": {
+                    "files": 4,
+                    "added": 120,
+                    "removed": 31
+                  },
+                  "reviewRequest": {
+                    "note": "Please review these changes before integrating.",
+                    "at": 1799998200
+                  }
+                },
+                {
+                  "id": "t-0415",
+                  "goal": "Add dark mode to the web header",
+                  "state": "done",
+                  "executor": "cursor",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/web/.worktrees/t-0415",
+                  "updatedAt": 1799999100,
+                  "repo": {
+                    "key": "github.com/acme/web",
+                    "label": "acme/web",
+                    "path": "/tmp/fixture/web"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "acceptance": {
+                    "cmd": "bun test",
+                    "state": "passed",
+                    "durationS": 12,
+                    "summary": "112 passed",
+                    "machine": null
+                  },
+                  "diffstat": {
+                    "files": 2,
+                    "added": 40,
+                    "removed": 8
+                  },
+                  "reviewRequest": {
+                    "note": "Please review these changes before integrating.",
+                    "at": 1799999100
+                  }
+                },
+                {
+                  "id": "t-0409",
+                  "goal": "Retry budget refresh on 429",
+                  "state": "failed",
+                  "executor": "agy",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/api/.worktrees/t-0409",
+                  "updatedAt": 1799999400,
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "retryOf": "t-0408"
+                },
+                {
+                  "id": "t-0405",
+                  "goal": "Rename runner ids in docs",
+                  "state": "done",
+                  "executor": "codex#team@devbox",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/pacer/.worktrees/t-0405",
+                  "updatedAt": 1799982000,
+                  "repo": {
+                    "key": "github.com/lamtuanvu/pacer",
+                    "label": "pacer",
+                    "path": "/tmp/fixture/pacer"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "review": {
+                    "accepted": true,
+                    "kind": "docs",
+                    "note": null,
+                    "at": 1799985600
+                  }
+                },
+                {
+                  "id": "t-0403",
+                  "goal": "Bump yaml to 2.8.2",
+                  "state": "done",
+                  "executor": "local",
+                  "backend": "headless",
+                  "worktree": "/tmp/fixture/pacer/.worktrees/t-0403",
+                  "updatedAt": 1799978400,
+                  "repo": {
+                    "key": "github.com/lamtuanvu/pacer",
+                    "label": "pacer",
+                    "path": "/tmp/fixture/pacer"
+                  },
+                  "kind": "feature",
+                  "kindSource": "classifier",
+                  "host": null,
+                  "rev": 3,
+                  "review": {
+                    "accepted": false,
+                    "kind": "boilerplate",
+                    "note": "wrong lockfile",
+                    "at": 1799982000
+                  }
+                }
+              ],
+              "alerts": [],
+              "console": null,
+              "service": {
+                "version": "0.3.0",
+                "protocol": "2.1.0",
+                "startedAt": 1799913600,
+                "pid": 4242,
+                "notifier": null
+              },
+              "planner": {
+                "runner": "claude-code",
+                "agent": "claude-code",
+                "usedPct": 63,
+                "pacePct": 77,
+                "deltaPts": -14,
+                "verdict": "behind",
+                "activeHoursLeft": 10,
+                "resetsAt": 1800259200,
+                "window": "weekly",
+                "stale": false,
+                "advice": "14 pts under pace — spend it.",
+                "mode": "normal"
+              },
+              "counts": {
+                "attention": 4,
+                "review": 2,
+                "problems": 2,
+                "running": 2,
+                "queued": 1,
+                "ready": 2,
+                "executors": 4,
+                "setupOpen": 0,
+                "hostsWithProblems": 1,
+                "byRepo": {
+                  "github.com/acme/api": {
+                    "review": 1,
+                    "attention": 2,
+                    "running": 1
+                  },
+                  "github.com/acme/web": {
+                    "review": 1,
+                    "attention": 1,
+                    "running": 1
+                  },
+                  "github.com/lamtuanvu/pacer": {
+                    "review": 0,
+                    "attention": 0,
+                    "running": 0
+                  }
+                }
+              },
+              "attention": [
+                {
+                  "id": "host_down:buildbox",
+                  "kind": "host_down",
+                  "severity": "problem",
+                  "repo": null,
+                  "title": "buildbox is not answering",
+                  "detail": "ssh failed twice · last answered 40m ago",
+                  "raisedAt": 1799998800,
+                  "actions": [
+                    {
+                      "label": "Run checks",
+                      "op": "host.check",
+                      "params": {
+                        "alias": "buildbox"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "Pause host",
+                      "op": "host.set",
+                      "params": {
+                        "alias": "buildbox",
+                        "paused": true
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799998800,
+                  "host": "buildbox"
+                },
+                {
+                  "id": "failed:t-0409",
+                  "kind": "failed",
+                  "severity": "problem",
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "title": "Retry budget refresh on 429",
+                  "detail": "Failed twice on Antigravity · test timed out after 120 s",
+                  "raisedAt": 1799999400,
+                  "actions": [
+                    {
+                      "label": "Retry on Codex",
+                      "op": "task.retry",
+                      "params": {
+                        "id": "t-0409",
+                        "executor": "codex#team@devbox"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "See error",
+                      "op": "ui.open",
+                      "params": {
+                        "view": "task",
+                        "id": "t-0409"
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799999400,
+                  "taskId": "t-0409",
+                  "executor": "agy"
+                },
+                {
+                  "id": "review:t-0412",
+                  "kind": "review",
+                  "severity": "decide",
+                  "repo": {
+                    "key": "github.com/acme/api",
+                    "label": "acme/api",
+                    "path": "/tmp/fixture/api"
+                  },
+                  "title": "Fix flaky retry test in the payments client",
+                  "detail": "Tests passed · 11:58",
+                  "raisedAt": 1799998200,
+                  "actions": [
+                    {
+                      "label": "Review",
+                      "op": "ui.open",
+                      "params": {
+                        "view": "review",
+                        "id": "t-0412"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "Accept",
+                      "op": "task.review",
+                      "params": {
+                        "id": "t-0412",
+                        "verdict": "accept"
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799998200,
+                  "taskId": "t-0412",
+                  "executor": "codex#team@devbox"
+                },
+                {
+                  "id": "review:t-0415",
+                  "kind": "review",
+                  "severity": "decide",
+                  "repo": {
+                    "key": "github.com/acme/web",
+                    "label": "acme/web",
+                    "path": "/tmp/fixture/web"
+                  },
+                  "title": "Add dark mode to the web header",
+                  "detail": "Tests passed · 12:13",
+                  "raisedAt": 1799999100,
+                  "actions": [
+                    {
+                      "label": "Review",
+                      "op": "ui.open",
+                      "params": {
+                        "view": "review",
+                        "id": "t-0415"
+                      },
+                      "style": "primary"
+                    },
+                    {
+                      "label": "Accept",
+                      "op": "task.review",
+                      "params": {
+                        "id": "t-0415",
+                        "verdict": "accept"
+                      }
+                    }
+                  ],
+                  "notify": "important",
+                  "since": 1799999100,
+                  "taskId": "t-0415",
+                  "executor": "cursor"
+                }
+              ],
+              "executors": [
+                {
+                  "id": "claude-code",
+                  "agent": "claude-code",
+                  "account": "claude-code",
+                  "host": null,
+                  "model": null,
+                  "rank": "planner",
+                  "enabled": true,
+                  "state": "busy",
+                  "tone": "good",
+                  "sub": "planner · on pace",
+                  "usedPct": 63,
+                  "pacePct": 77,
+                  "slots": {
+                    "used": 1,
+                    "max": 1
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 0,
+                  "next": false
+                },
+                {
+                  "id": "codex#team@devbox",
+                  "agent": "codex",
+                  "account": "team",
+                  "host": "devbox",
+                  "model": null,
+                  "rank": 1,
+                  "enabled": true,
+                  "state": "ready",
+                  "tone": "good",
+                  "sub": "on pace · this Mac + devbox",
+                  "usedPct": 3,
+                  "pacePct": 14,
+                  "slots": {
+                    "used": 1,
+                    "max": 3
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 0,
+                  "next": true
+                },
+                {
+                  "id": "cursor",
+                  "agent": "cursor",
+                  "account": "cursor",
+                  "host": null,
+                  "model": null,
+                  "rank": 2,
+                  "enabled": true,
+                  "state": "ready",
+                  "tone": "good",
+                  "sub": "no limit reported",
+                  "usedPct": null,
+                  "pacePct": null,
+                  "slots": {
+                    "used": 0,
+                    "max": 3
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 0,
+                  "next": false,
+                  "paceReason": "no limit reported",
+                  "limitedBy": "machine"
+                },
+                {
+                  "id": "agy",
+                  "agent": "agy",
+                  "account": "agy",
+                  "host": null,
+                  "model": null,
+                  "rank": 3,
+                  "enabled": true,
+                  "state": "failing",
+                  "tone": "warn",
+                  "sub": "2 recent failures",
+                  "usedPct": 0,
+                  "pacePct": null,
+                  "slots": {
+                    "used": 0,
+                    "max": 1
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": true
+                  },
+                  "recentFailures": 2,
+                  "next": false,
+                  "reason": "2 recent failures",
+                  "paceReason": "no limit reported"
+                },
+                {
+                  "id": "local",
+                  "agent": "local",
+                  "account": "local",
+                  "host": null,
+                  "model": null,
+                  "rank": 4,
+                  "enabled": true,
+                  "state": "down",
+                  "tone": "bad",
+                  "sub": "LM Studio is not running",
+                  "usedPct": null,
+                  "pacePct": null,
+                  "slots": {
+                    "used": 0,
+                    "max": 1
+                  },
+                  "lastCheck": {
+                    "at": 1799996400,
+                    "passed": false
+                  },
+                  "recentFailures": 0,
+                  "next": false,
+                  "reason": "LM Studio is not running",
+                  "paceReason": "unmetered"
+                }
+              ],
+              "accounts": [
+                {
+                  "name": "team",
+                  "agent": "codex",
+                  "source": "folder",
+                  "usedPct": 3,
+                  "pacePct": 14,
+                  "window": "weekly",
+                  "resetsAt": 1800432000,
+                  "verdict": "BEHIND",
+                  "signedIn": true,
+                  "executors": [
+                    "codex#team@devbox"
+                  ],
+                  "spendUsdWeek": null,
+                  "capUsdWeek": null
+                }
+              ],
+              "hosts": [
+                {
+                  "alias": "devbox",
+                  "ssh": "devbox",
+                  "state": "ready",
+                  "running": 1,
+                  "maxTasks": 3,
+                  "executors": [
+                    "codex#team@devbox"
+                  ],
+                  "repos": 1
+                },
+                {
+                  "alias": "buildbox",
+                  "ssh": "buildbox",
+                  "state": "down",
+                  "running": 0,
+                  "maxTasks": 2,
+                  "executors": [],
+                  "repos": 0
+                }
+              ],
+              "repos": [
+                {
+                  "key": "github.com/acme/api",
+                  "label": "acme/api",
+                  "path": "/tmp/fixture/api"
+                },
+                {
+                  "key": "github.com/acme/web",
+                  "label": "acme/web",
+                  "path": "/tmp/fixture/web"
+                },
+                {
+                  "key": "github.com/lamtuanvu/pacer",
+                  "label": "pacer",
+                  "path": "/tmp/fixture/pacer"
+                }
+              ],
+              "today": {
+                "since": 1799971200,
+                "done": 7,
+                "accepted": 6,
+                "rejected": 1,
+                "failed": 1,
+                "byRepo": {
+                  "github.com/acme/api": 3,
+                  "github.com/acme/web": 2,
+                  "github.com/lamtuanvu/pacer": 2
+                }
+              },
+              "setup": {
+                "complete": true,
+                "onboarded": true,
+                "open": 0,
+                "items": []
+              },
+              "pause": null,
+              "machine": {
+                "used": 1,
+                "max": 2
+              }
+            }
+          }
+        },
+        {
+          "op": "config.get",
+          "params": {},
+          "result": {
+            "client_id": "golden",
+            "lease_s": 45
+          }
+        }
+      ],
+      "normalize": [
+        [
+          "(?:\\u25CF|\\u25CB) (?:live|local) \\d{1,2}:\\d{2}",
+          "LIVENESS"
+        ],
+        [
+          "[ ]*LIVENESS",
+          ""
+        ],
+        [
+          "resets \\d+ \\w+ \\d+ \\d\\u2026",
+          "resets DATE…"
+        ]
+      ],
+      "expect": {
+        "code": 0,
+        "stdout": " ▬┃ pacer   Home  Needs you 4  Tasks 2  Runs  [ Settings ]\n Claude Code  ━━━━━━━━─┃──  63% used · pace 77%  ↓ Behind pace  10 active-h · resets DATE…\n ──────────────────────────────────────────────────────────────────────────────────────────────────\n › Planner & pacing\n   Accounts\n   Executors 2 down\n   This machine\n   Remote hosts 1 needs setup\n   Routing\n   Project strategies\n   Strategies\n   Updates\n   Notifications\n   Appearance\n ──────────────────────────────────────────────────────────────────────────────────────────────────\n\n ⏎ open section  j k sections  ? help                                policy: unknown · pacer 0.19.0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "dashboard-once-width-39",
+      "argv": [
+        "dashboard",
+        "--once",
+        "--width",
+        "39"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer dashboard [--plain] [--once [--screen home|review|sessions|settings] [--width N]]\n"
+      }
+    },
+    {
+      "name": "dashboard-screen-without-once",
+      "argv": [
+        "dashboard",
+        "--screen",
+        "review"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer dashboard [--plain] [--once [--screen home|review|sessions|settings] [--width N]]\n"
+      }
+    },
+    {
+      "name": "dashboard-no-tty",
+      "argv": [
+        "dashboard"
+      ],
+      "home": "basic",
+      "service": "none",
+      "replies": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer dashboard needs an interactive terminal; use --once to print one frame\n"
+      }
+    }
+  ]
+}

@@ -108,6 +108,8 @@ heavy = ["axum", "hyper"]
 [crates.pacer-server]
 layer = 9
 heavy = ["axum", "hyper"]
+[crates.pacer-cli-render]
+layer = 8
 [crates.pacer-cli]
 layer = 10
 heavy = ["clap"]
@@ -158,7 +160,7 @@ layer = 8
 
 [crates.pacer-tui]
 layer = 8
-heavy = ["ratatui"]
+heavy = ["ratatui", "crossterm"]
 
 [crates.pacer-plugin-ops]
 layer = 5

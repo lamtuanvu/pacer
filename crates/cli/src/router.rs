@@ -1,0 +1,214 @@
+//! clap is the router only: one subcommand per name, each with a raw argv.
+//! No clap-generated help or error text is ever shown; the core's text is.
+
+use super::{
+    commands::{self, Env},
+    output::{CmdResult, emit},
+};
+use crate::core_exec::resolve_core;
+use pacer_cli_render::usage;
+use std::{path::Path, sync::LazyLock};
+
+/// Every top-level command name from `src/commands/index.ts` and `src/cli.ts`.
+/// clap only classifies; `--`-prefixed names are matched before it in `run`.
+pub const NAMES: &[&str] = &[
+    "dashboard",
+    "status",
+    "pause",
+    "resume",
+    "route",
+    "project",
+    "delegate",
+    "wait",
+    "review",
+    "task",
+    "tasks",
+    "executor",
+    "report",
+    "takeover",
+    "attach",
+    "stop",
+    "answer",
+    "send",
+    "retry",
+    "clean",
+    "host",
+    "limits",
+    "mcp",
+    "api",
+    "serve",
+    "use",
+    "account",
+    "runner",
+    "config",
+    "setup",
+    "init",
+    "help",
+    "dispatch",
+    "attachment",
+    "orca",
+    "integrations",
+    "install",
+    "uninstall",
+    "doctor",
+    "guard",
+    "statusline",
+    "session-start",
+    "_activity",
+    "bench",
+    "version",
+    "update",
+    "strategy",
+    "service",
+    "open",
+    "desktop-update",
+    "plugin",
+    "session",
+    "machine",
+    "discovery",
+    "msg",
+    "tree",
+    "watch",
+    "ask",
+    "report-limit",
+    "dashboard-update",
+    "_task-history",
+    "_session",
+    "_session-hook",
+    "_run",
+    "step",
+    "run",
+    "question",
+    "self-repair",
+    "plugin-sdk",
+    "completion",
+];
+
+static ROUTER: LazyLock<clap::Command> = LazyLock::new(|| {
+    let mut command = clap::Command::new("pacer")
+        .disable_help_flag(true)
+        .disable_help_subcommand(true)
+        .disable_version_flag(true)
+        .allow_external_subcommands(true)
+        .arg(
+            clap::Arg::new("args")
+                .trailing_var_arg(true)
+                .allow_hyphen_values(true)
+                .num_args(0..),
+        );
+    for name in NAMES {
+        command = command.subcommand(
+            clap::Command::new(*name).arg(
+                clap::Arg::new("raw")
+                    .trailing_var_arg(true)
+                    .allow_hyphen_values(true)
+                    .num_args(0..),
+            ),
+        );
+    }
+    command
+});
+
+fn is_known(name: &str) -> bool {
+    ROUTER.find_subcommand(name).is_some()
+}
+
+fn version() -> String {
+    option_env!("PACER_BUILD_VERSION")
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+        .to_owned()
+}
+
+/// The core's grant preamble (`src/cli.ts:528-533`), except `status`, which
+/// keeps the shipped front-door refusal in `dispatch.rs`.
+fn grant_refusal(cmd: &str, args: &[String], env: &Env) -> Option<i32> {
+    let hook = cmd == "status"
+        && args.len() == 2
+        && args[0] == "--hook"
+        && matches!(
+            args[1].as_str(),
+            "claude-code" | "codex" | "cursor" | "opencode"
+        );
+    let strict_guard = cmd == "guard"
+        && args.first().map(String::as_str) == Some("--planner")
+        && env.get("PACER_ENFORCEMENT_MODE").map(String::as_str) == Some("strict");
+    if env.contains_key("PACER_WORK_GRANT")
+        && !hook
+        && !strict_guard
+        && !matches!(cmd, "dispatch" | "mcp" | "api" | "review")
+    {
+        return Some(emit(&CmdResult::fail(
+            2,
+            "pacer: work grants only allow scoped dispatch commands",
+        )));
+    }
+    if env.contains_key("PACER_ASSISTANT_GRANT") && cmd != "mcp" {
+        return Some(emit(&CmdResult::fail(
+            2,
+            "pacer: an assistant grant only allows the MCP server",
+        )));
+    }
+    None
+}
+
+/// Returns `Some(exit code)` when the command is native here; `None` means
+/// fall through to `exec_core` so each PR shrinks independently.
+pub fn run(args: &[String], env: &Env) -> Option<i32> {
+    let cmd = args.first().map(String::as_str).unwrap_or("status");
+    if let Some(code) = grant_refusal(cmd, args, env) {
+        return Some(code);
+    }
+    match cmd {
+        "help" | "--help" | "-h" => return Some(emit(&CmdResult::ok(usage::help()))),
+        "--pacer-component-descriptor" if args.len() > 1 => {
+            return Some(emit(&CmdResult::fail(
+                2,
+                "usage: pacer --pacer-component-descriptor",
+            )));
+        }
+        "version" | "--version" if args.len() > 1 => {
+            return Some(emit(&CmdResult::ok(format!("pacer {}", version()))));
+        }
+        "pause" => return Some(emit(&commands::delegation::pause(&args[1..], env))),
+        "resume" => return Some(emit(&commands::delegation::resume(&args[1..], env))),
+        "dashboard" => return Some(crate::dashboard::run(&args[1..], env)),
+        "api" => {
+            let rest = &args[1..];
+            if rest.first().map(String::as_str) == Some("--stdio") {
+                return commands::transport::api_stdio(rest);
+            }
+            return Some(emit(&commands::api::api(rest, env)));
+        }
+        "serve" => {
+            let exe = std::env::current_exe().ok()?;
+            let exe = exe.canonicalize().unwrap_or(exe);
+            let core = match resolve_core(env, &exe) {
+                Ok(core) => core,
+                Err(_) => return None,
+            };
+            return commands::transport::serve(args, env, &core, Path::new(&exe), &version());
+        }
+        _ => {}
+    }
+    if !is_known(cmd) {
+        return Some(emit(&CmdResult::fail(2, usage::unknown(cmd))));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clap_router_knows_every_command_without_generating_messages() {
+        for name in NAMES {
+            assert!(is_known(name), "{name}");
+        }
+        assert!(!is_known("frobnicate"));
+        let command = &*ROUTER;
+        assert!(command.is_disable_help_flag_set());
+        assert!(command.is_disable_help_subcommand_set());
+        assert!(command.is_disable_version_flag_set());
+    }
+}

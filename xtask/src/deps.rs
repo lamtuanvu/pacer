@@ -90,10 +90,11 @@ pub fn check(policy: &Policy, edges: &[Edge]) -> Vec<String> {
                 errors.push(format!("CRATE-4: unknown workspace crate {}", edge.to));
                 continue;
             };
-            // The M1 composition chain is explicitly required by Task 1 and its tests.
+            // The M1 composition chain and the B11-2 dashboard edge are the only
+            // crates allowed to depend on a composition crate (CRATE-4, amendment 0.28.0).
             let composition = matches!(
                 (edge.from.as_str(), edge.to.as_str()),
-                ("pacer", "pacer-cli") | ("pacer-cli", "pacer-server")
+                ("pacer", "pacer-cli") | ("pacer-cli", "pacer-server") | ("pacer-cli", "pacer-tui")
             );
             if matches!(
                 edge.to.as_str(),
@@ -247,4 +248,30 @@ fn default_features(features: &BTreeMap<String, Vec<String>>) -> BTreeSet<String
         }
     }
     visited
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy() -> Policy {
+        Policy::from_toml(include_str!("../crates.toml")).expect("crates.toml is valid")
+    }
+
+    #[test]
+    fn pacer_cli_may_compose_pacer_tui_but_pacer_server_may_not() {
+        let policy = policy();
+        // pacer-cli (layer 10) → pacer-tui (layer 8) is the B11-2 dashboard edge.
+        assert!(
+            check(&policy, &[Edge::internal("pacer-cli", "pacer-tui")]).is_empty(),
+            "pacer-cli → pacer-tui must be accepted (CRATE-4 amendment 0.28.0)"
+        );
+        let errors = check(&policy, &[Edge::internal("pacer-server", "pacer-tui")]);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains("pacer-server depends on composition crate pacer-tui")),
+            "pacer-server → pacer-tui must be rejected: {errors:?}"
+        );
+    }
 }
