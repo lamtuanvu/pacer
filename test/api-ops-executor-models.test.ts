@@ -40,7 +40,7 @@ test("executor.models.available lists Cursor from cursor-agent models; runner.se
   writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: codex\naccounts:\n  codex: {kind: codex}\n  cursor: {kind: cursor}\nrunners:\n  cursor: {}\n");
   const body = await callOp(ctx, "executor.models.available", {runner: "cursor"});
   expect(body).toEqual({runner: "cursor", source: "cursor", models: [{id: "auto", name: "Auto"}, {id: "gpt-5.3-codex", name: "Codex 5.3"}], fetchedAt: ctx.now, provider: "cursor"});
-  expect(argvs).toEqual([[ctx.which("cursor-agent"), "models"]]);
+  expect(argvs).toEqual([[join(import.meta.dir, "fixtures/agent-bin/cursor-agent"), "models"]]);
   // A model the list does not show is still accepted: the agent's list only feeds the pick list.
   expect(await callOp(ctx, "runner.set", {id: "cursor", model: "not-listed"})).not.toHaveProperty("warnings", expect.arrayContaining([expect.stringContaining("not-listed")]));
   expect(argvs).toHaveLength(1);
