@@ -14,6 +14,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- The Workspace task list can be searched, grouped by status or project and filtered to Needs you, Running or Stopped. Sections collapse, retries fold into one card with a try count, and one task, a section or a selection can be dismissed with 8 seconds to undo. The card's Dismiss button moved into its More actions menu.
+
+### Changed
+
 - Native subagent control is inspected, probed and renewed for the headless launch, the only one that can be certified, whatever launch mode the runner is configured with. A runner on the interactive default (or set to `session: interactive`) no longer reads as unsupported in Dispatcher or `pacer dispatch enforcement`.
 - Scheduled certification probing now applies including with the default launch mode, so it can spend the planner account's quota where it spent none before: with `pacing.planner_probe: auto`, or `ask` once you have consented. Set it to `off` to stop scheduled probes. Strict work outside workflows on an interactive runner is still refused.
 
