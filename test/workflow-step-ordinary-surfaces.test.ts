@@ -12,7 +12,7 @@ import { taskMessageEvents } from "../src/messaging/publish";
 import { upsertLiveness } from "../src/messaging/liveness-store";
 import { createTask, updateTask } from "../src/tasks/store";
 import { executionWaves } from "../src/view-model/run-board";
-import { running } from "../src/view-model/selectors";
+import { needsYou, running } from "../src/view-model/selectors";
 import { tasksScreenTree } from "../src/view-model/task-tree";
 import { executorName, executorOf } from "../app/src/screens/runs/live-board-model";
 import { queryRevision } from "../app/src/screens/task-shared";
@@ -70,6 +70,37 @@ describe("ordinary surfaces hide run steps; snapshot keeps them marked", () => {
     const ids = nodes.flatMap(node => [node.id, ...node.children.map(child => child.id)]);
     expect(ids).toContain(ordinary.id);
     expect(ids).not.toContain(step.id);
+  });
+
+  test("Tasks screen drops the workflow engine root and its step child, and keeps an ordinary child", async () => {
+    const ctx = fakeCtx();
+    writeStrategy(ctx);
+    const ordinary = task(ctx, "ordinary root");
+    const child = task(ctx, "ordinary child");
+    const root = createTask(ctx, { brief: { goal: "workflow engine root", repo: tmpDir() }, kind: "workflow-root", requestedExecutor: null, timeoutS: 60 });
+    const step = task(ctx, "run step", true);
+    const link = (id: string, parent: string | null, rootId: string, depth: number) => {
+      dispatchDatabase(ctx).query(
+        "INSERT INTO work_nodes(task_id, parent_id, root_id, depth, options, dependencies) VALUES (?, ?, ?, ?, '{}', '[]')",
+      ).run(id, parent, rootId, depth);
+    };
+    link(ordinary.id, null, ordinary.id, 0);
+    link(child.id, ordinary.id, ordinary.id, 1);
+    link(root.id, null, root.id, 0);
+    link(step.id, root.id, root.id, 1);
+    updateTask(ctx, ordinary.id, t => { t.state = "running"; t.executor = "codex"; });
+    const page = listWork(ctx, { relation: "all", limit: 20, excludeRunSteps: true });
+    expect(page.tasks.map(row => row.id).sort()).toEqual([ordinary.id, child.id].sort());
+    expect(page.tasks.every(row => !row.runStep && !row.engineOwned)).toBe(true);
+    const open = listWork(ctx, { relation: "all", limit: 20 });
+    expect(open.tasks.map(row => row.id)).toContain(root.id);
+    expect(open.tasks.find(row => row.id === root.id)?.engineOwned).toBe(true);
+    const snap = (await liveSnapshot(ctx)).snapshot;
+    const nodes = tasksScreenTree(clientOf(snap), page.tasks, [], { repo: null }, ctx.now);
+    expect(nodes.map(node => node.id)).toEqual([ordinary.id]);
+    expect(nodes[0]?.children.map(node => node.id)).toEqual([child.id]);
+    expect(nodes.flatMap(node => [node.id, ...node.children.map(childNode => childNode.id)])).not.toContain(root.id);
+    expect(nodes.flatMap(node => [node.id, ...node.children.map(childNode => childNode.id)])).not.toContain(step.id);
   });
 
   test("dispatch.list exclude_run_steps pages past a full page of step rows", () => {
@@ -141,8 +172,7 @@ describe("ordinary surfaces hide run steps; snapshot keeps them marked", () => {
     }
     const opted = await main(["tasks", "--json", "--include-run-steps"], ctx2);
     const optedIds = (JSON.parse(opted.out) as { task_id: string }[]).map(row => row.task_id);
-    expect(optedIds).toContain(kept.id);
-    expect(optedIds.every(id => id !== "")).toBe(true);
+    expect(optedIds).toEqual([kept.id]);
   });
 
   test("replayed task events keep the run-step marker and refresh an open step", async () => {
@@ -163,14 +193,70 @@ describe("ordinary surfaces hide run steps; snapshot keeps them marked", () => {
     state = reduceStore(state, { type: "snapshot", snapshot: snap.snapshot as never });
     const before = queryRevision(state, "task.get", { id: step.id });
     updateTask(ctx, step.id, t => { t.state = "needs_input"; t.question = { text: "Which name?", at: ctx.now }; });
-    const next = await liveSnapshot(ctx);
-    state = reduceStore(state, { type: "snapshot", snapshot: next.snapshot as never });
+    await publish(ctx, [{ type: "task", data: { id: step.id, state: "needs_input", goal: "plain step", executor: null, backend: null, worktree: null, updatedAt: ctx.now } }]);
+    const replay = eventsSince(ctx, 0, 3);
+    const changed = replay.events.filter(item => item.type === "task" && (item.data as { id?: string }).id === step.id).at(-1);
+    expect((changed!.data as { runStep?: boolean; state?: string }).runStep).toBe(true);
+    expect((changed!.data as { state?: string }).state).toBe("needs_input");
+    state = reduceStore(state, { type: "event", event: changed! });
     expect(queryRevision(state, "task.get", { id: step.id })).not.toBe(before);
-    const visible = next.snapshot.tasks.find(t => t.id === step.id);
-    expect(visible?.runStep).toBe(true);
-    expect(visible?.state).toBe("needs_input");
+    const reduced = state.snapshot!.tasks.find(t => t.id === step.id);
+    expect(reduced?.runStep).toBe(true);
+    expect(reduced?.state).toBe("needs_input");
+    const next = await liveSnapshot(ctx);
+    expect(needsYou(clientOf(next.snapshot), { repo: null }).some(item => item.id === `question:${step.id}`)).toBe(true);
+    const tree = tasksScreenTree(clientOf(next.snapshot), [], [], { repo: null }, ctx.now);
+    expect(tree.flatMap(node => [node.id, ...node.children.map(child => child.id)])).not.toContain(step.id);
     const listed = clientOf(next.snapshot);
     expect(running({ ...listed, tasks: listed.tasks.map(t => t.id === step.id ? { ...t, state: "running" } : t) }, { repo: null }).some(t => t.id === step.id)).toBe(false);
+  });
+
+  test("a full page of newer queued steps does not drop the ordinary task, the live step, or capacity", async () => {
+    const ctx = fakeCtx();
+    writeStrategy(ctx, "hosts:\n  box:\n    ssh: box-ssh\n    max_tasks: 1\n");
+    const ordinary = task(ctx, "ordinary local");
+    updateTask(ctx, ordinary.id, t => { t.state = "running"; t.executor = "codex"; });
+    const step = task(ctx, "live remote step", true);
+    updateTask(ctx, step.id, t => {
+      t.state = "running";
+      t.executor = "codex";
+      t.attemptStartedAt = ctx.now;
+      t.run = { host: "box", dir: "/tmp/run", attempt: 1, executor: "codex", startedAt: ctx.now, mode: "new", workdir: "/tmp/run", logFile: "/tmp/run/log" };
+    });
+    for (let i = 0; i < 201; i++) {
+      ctx.now += 1;
+      const queued = task(ctx, `queued step ${i}`, true);
+      updateTask(ctx, queued.id, t => { t.state = "queued"; });
+    }
+    const snap = await liveSnapshot(ctx);
+    const tasks = snap.snapshot.tasks;
+    expect(tasks.some(t => t.id === ordinary.id && !t.runStep)).toBe(true);
+    const live = tasks.find(t => t.id === step.id);
+    expect(live?.runStep).toBe(true);
+    expect(live?.executor).toBe("codex");
+    expect(live?.host).toBe("box");
+    expect(tasks.filter(t => t.runStep && t.state === "queued")).toHaveLength(200);
+    expect(snap.snapshot.counts.running).toBe(1);
+    expect(snap.snapshot.machine.used).toBe(1);
+    expect(snap.snapshot.hosts.find(host => host.alias === "box")?.running).toBe(1);
+    expect(executorOf(step.id, tasks)).toBe("codex");
+    expect(executorName(executorOf(step.id, tasks))).not.toBe("An executor");
+    expect(running(clientOf(snap.snapshot), { repo: null }).map(t => t.id)).toEqual([ordinary.id]);
+
+    const queuedRows = Array.from({ length: 200 }, (_, i) => ({ id: `q-${i}`, state: "queued", runStep: true as const, updatedAt: 500 + i, goal: "q", executor: null, backend: null, worktree: null }));
+    const seed = [
+      ...queuedRows,
+      { id: step.id, state: "running", runStep: true as const, executor: "codex", host: "box", updatedAt: 2, goal: "live", backend: null, worktree: null },
+      { id: ordinary.id, state: "running", executor: "codex", updatedAt: 1, goal: "ordinary", backend: null, worktree: null },
+    ];
+    let state = reduceStore(initialState(), { type: "hello", hello: { protocol: "3.0.0", pacer: "0", ops: [], events: ["attention", "task"] } as never });
+    state = reduceStore(state, { type: "snapshot", snapshot: { tasks: seed, seq: 1, at: 1 } as never });
+    state = reduceStore(state, { type: "event", event: { seq: 2, at: 2, type: "task", data: { id: "q-new", state: "queued", runStep: true, updatedAt: 900, goal: "newer", executor: null, backend: null, worktree: null } } });
+    const kept = state.snapshot!.tasks.map(t => t.id);
+    expect(kept).toContain(ordinary.id);
+    expect(kept).toContain(step.id);
+    expect(kept).toContain("q-new");
+    expect(kept.filter(id => id.startsWith("q-"))).toHaveLength(200);
   });
 
   test("host slot counts include a remote step while ordinary running counts do not", async () => {

@@ -344,3 +344,89 @@ fn runner_ids_and_rollup_order() {
     assert_eq!(rollup["total"], 19);
     assert_eq!(rollup["lowerBound"], false);
 }
+
+#[test]
+fn exclude_run_steps_drops_the_engine_root_before_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = AdmissionState::open(dir.path()).unwrap();
+    let db = state.tasks.connection().unwrap();
+    let ordinary = "t-20261202-000001-aaa1";
+    let child = "t-20261202-000002-aaa2";
+    let root = "t-20261202-000003-aaa3";
+    let step = "t-20261202-000004-aaa4";
+    insert_task(
+        db,
+        &task(
+            ordinary,
+            "running",
+            json!({"title": "ordinary", "kind": "research"}),
+        ),
+    );
+    insert_task(
+        db,
+        &task(
+            child,
+            "queued",
+            json!({"title": "ordinary child", "kind": "research"}),
+        ),
+    );
+    insert_task(
+        db,
+        &task(
+            root,
+            "queued",
+            json!({"title": "engine root", "kind": "workflow-root"}),
+        ),
+    );
+    insert_task(
+        db,
+        &task(
+            step,
+            "running",
+            json!({"title": "run step", "kind": "research", "workflowStep": true}),
+        ),
+    );
+    insert_node(db, ordinary, None, ordinary, 0, &json!({}));
+    insert_node(db, child, Some(ordinary), ordinary, 1, &json!({}));
+    insert_node(db, root, None, root, 0, &json!({}));
+    insert_node(db, step, Some(root), root, 1, &json!({}));
+    let never = |_: &Value| false;
+    let filter = |exclude| WorkListFilter {
+        relation: "all",
+        state: "",
+        repo: "",
+        before: "",
+        limit: 2,
+        exclude_run_steps: exclude,
+    };
+    let hidden = reads(db, &never).list(&filter(true)).unwrap();
+    let ids: Vec<_> = hidden["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![child, ordinary]);
+    assert!(
+        hidden["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("runStep").is_none() && row.get("engineOwned").is_none())
+    );
+    assert_eq!(hidden["next"], Value::Null);
+    let open = reads(db, &never).list(&filter(false)).unwrap();
+    let root_row = open["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == root)
+        .unwrap();
+    assert_eq!(root_row["engineOwned"], json!(true));
+    let step_row = open["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == step);
+    assert_eq!(step_row.unwrap()["runStep"], json!(true));
+}

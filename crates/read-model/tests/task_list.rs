@@ -575,3 +575,62 @@ fn snapshot_views_skip_workflow_steps_that_have_no_task_id_column() {
     assert!(views.listed.is_empty());
     assert!(views.including_run_steps.is_empty());
 }
+
+#[test]
+fn snapshot_windows_keep_ordinary_and_running_steps_past_queued_steps() {
+    let (_dir, ctx) = home();
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    let mut ordinary = task(
+        "t-20261202-000001-a001",
+        "running",
+        10.0,
+        "repo-a",
+        "/repo-a",
+    );
+    ordinary["updatedAt"] = json!(10.0);
+    ordinary["executor"] = json!("codex");
+    let mut live = task(
+        "t-20261202-000001-a002",
+        "running",
+        11.0,
+        "repo-a",
+        "/repo-a",
+    );
+    live["updatedAt"] = json!(11.0);
+    live["workflowStep"] = json!(true);
+    live["executor"] = json!("codex");
+    live["run"] = json!({"host": "box"});
+    let mut records = vec![ordinary, live];
+    for n in 0..201 {
+        let id = format!("t-20261202-000200-{n:04x}");
+        let mut step = task(&id, "queued", 100.0 + n as f64, "repo-a", "/repo-a");
+        step["updatedAt"] = json!(100.0 + n as f64);
+        step["workflowStep"] = json!(true);
+        records.push(step);
+    }
+    let views =
+        snapshot_task_views(&ctx, &ActiveCounts::default(), &records, &mut store, &alive).unwrap();
+    let ids = |rows: &[Value]| {
+        rows.iter()
+            .map(|t| t["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert!(ids(&views.listed).contains(&"t-20261202-000001-a001".into()));
+    let shown = ids(&views.including_run_steps);
+    assert!(shown.contains(&"t-20261202-000001-a001".into()));
+    assert!(shown.contains(&"t-20261202-000001-a002".into()));
+    let queued = views
+        .including_run_steps
+        .iter()
+        .filter(|t| t["runStep"] == true && t["state"] == "queued")
+        .count();
+    assert_eq!(queued, 200);
+    let live_row = views
+        .including_run_steps
+        .iter()
+        .find(|t| t["id"] == "t-20261202-000001-a002")
+        .unwrap();
+    assert_eq!(live_row["runStep"], json!(true));
+    assert_eq!(live_row["executor"], json!("codex"));
+    assert_eq!(live_row["host"], json!("box"));
+}

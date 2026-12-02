@@ -76,31 +76,37 @@ export function apiTaskPage(ctx: Ctx, records: TaskRecord[]): ApiTask[] {
  * Recent window shared by the published task list and the attention input.
  * Needs-input tasks (stored, and running with an open question via `visibleTaskState`)
  * never age out. One that was answered, retried or dismissed is not kept for its state.
- * Tasks that still await an answer are kept in addition to the newest 200.
+ * Tasks that still await an answer, and tasks that are still running, are kept
+ * in addition to the newest 200. Running rows are live executor and host facts.
  */
 function windowTasks(rows: readonly ApiTask[], now: number): ApiTask[] {
  const active = rows.filter(t => (!!t.activeAgentSessions || ["queued","running"].includes(t.state) || awaitsAnswer(t))
    || (!t.dismissed && t.updatedAt>=now-86400));
  const sorted = active.sort((a,b)=>b.updatedAt-a.updatedAt);
  const kept = new Map(sorted.slice(0,200).map(t=>[t.id,t]));
- for (const t of sorted) if (awaitsAnswer(t)) kept.set(t.id,t);
+ for (const t of sorted) if (awaitsAnswer(t) || t.state === "running" || !!t.activeAgentSessions) kept.set(t.id, t);
  return [...kept.values()].sort((a,b)=>b.updatedAt-a.updatedAt);
+}
+function mergeWindows(listed: readonly ApiTask[], steps: readonly ApiTask[]): ApiTask[] {
+ const kept = new Map<string, ApiTask>();
+ for (const task of listed) kept.set(task.id, task);
+ for (const task of steps) if (!kept.has(task.id)) kept.set(task.id, task);
+ return [...kept.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 /**
  * `listed` is the ordinary task list (no engine-owned kinds, no run step tasks).
- * `includingRunSteps` keeps those steps, each marked `runStep`, for the snapshot,
- * needs-you and capacity. Both windows are capped on their own, so step tasks
- * do not crowd ordinary tasks out of the ordinary list.
+ * `includingRunSteps` is that ordinary window plus a separate step window, each
+ * capped at 200, so step rows cannot crowd an ordinary task out. Running steps
+ * stay in the step window past that cap. Capacity is not read from either window.
  */
 export function snapshotTaskViews(ctx: Ctx, records: TaskRecord[]): { listed: ApiTask[]; includingRunSteps: ApiTask[] } {
  const index = loadRunStepIndex(ctx);
  const base = records.filter(t => !t.archived && !isEngineOwnedKind(t.kind));
   const hidden = new Set(base.filter(t => isRunStepRecord(t, index)).map(t => t.id));
   const rows = apiTasks(ctx, base).map(t => hidden.has(t.id) ? { ...t, runStep: true as const } : t);
-  return {
-    includingRunSteps: windowTasks(rows, ctx.now),
-    listed: windowTasks(rows.filter(t => !t.runStep), ctx.now),
-  };
+  const listed = windowTasks(rows.filter(t => !t.runStep), ctx.now);
+  const steps = windowTasks(rows.filter(t => t.runStep), ctx.now);
+  return { listed, includingRunSteps: mergeWindows(listed, steps) };
 }
 /** Ordinary snapshot task list. Pass `includeRunSteps` for attention and capacity. */
 export function snapshotTasks(ctx: Ctx, records: TaskRecord[], opts?: { includeRunSteps?: boolean }): ApiTask[] {

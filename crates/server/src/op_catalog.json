@@ -2982,7 +2982,7 @@
     }
   },
   "dispatch.list": {
-    "description": "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`. A run step row carries runStep: true. exclude_run_steps omits those rows before the page limit, for the ordinary Tasks screen; dispatch by id still returns them.",
+    "description": "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`. A run step row carries runStep: true. An orchestrate or workflow-root row carries engineOwned: true. exclude_run_steps omits run steps and those engine-owned rows before the page limit, for the ordinary Tasks screen and the Dispatch ledger. An unfiltered list and dispatch by id still return them.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

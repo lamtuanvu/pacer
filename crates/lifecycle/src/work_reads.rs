@@ -284,6 +284,10 @@ impl WorkReads<'_> {
             if is_step(&task, &index) {
                 item.insert("runStep".into(), json!(true));
             }
+            let kind = task.get("kind").and_then(Value::as_str).unwrap_or("");
+            if kind == "orchestrate" || kind == "workflow-root" {
+                item.insert("engineOwned".into(), json!(true));
+            }
             Ok(Some(item))
         };
         let (tasks, next) = if !filter.exclude_run_steps {
@@ -321,7 +325,9 @@ impl WorkReads<'_> {
                 }
                 for row in &batch {
                     let Some(item) = build(row)? else { continue };
-                    if item.get("runStep").is_some_and(|v| v == &json!(true)) {
+                    if item.get("runStep").is_some_and(|v| v == &json!(true))
+                        || item.get("engineOwned").is_some_and(|v| v == &json!(true))
+                    {
                         continue;
                     }
                     visible.push(item);

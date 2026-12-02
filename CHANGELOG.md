@@ -8,6 +8,11 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - Ordinary task lists, the Tasks screen, and running and queued counts omit workflow run step tasks. The snapshot keeps those tasks, marked `runStep`, so a run, the Live board, an open step and host capacity still see the executor and whether it has stalled. `task.list` and `pacer tasks` skip hidden rows before the page limit. `pacer tasks --include-run-steps` and `task.list` with `include_run_steps: true` show them. Opening one by id still works, and Needs you still lists their questions. Orchestrate and workflow-root tasks stay omitted.
 
+### Fixed
+
+- The Tasks screen and the Dispatch running ledger no longer list the workflow engine root or a run step. `dispatch.list` with `exclude_run_steps` skips both before the page limit; an unfiltered list and dispatch by id still return them. An engine-owned row carries `engineOwned: true`.
+- A full page of newer queued run steps no longer drops an ordinary task or a still-running step from the snapshot, and no longer zeroes machine or host capacity. Ordinary tasks and run steps each keep their own 200-row window. Running tasks and unanswered questions stay beyond that cap. Capacity counts the running records themselves. The web client keeps the same rows when it applies a task event.
+
 ## [0.20.2] - 2026-12-01
 
 ### Changed

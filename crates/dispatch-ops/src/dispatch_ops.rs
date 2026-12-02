@@ -314,7 +314,7 @@ pub fn dispatch_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             && !flag.is_boolean()
         {
             issues.push(format!(
-                "exclude_run_steps: expected boolean, got {}",
+                "exclude_run_steps: Invalid input: expected boolean, received {}",
                 type_name(flag)
             ));
         }

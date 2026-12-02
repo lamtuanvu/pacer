@@ -2,10 +2,12 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
-import { liveSnapshot } from "../src/api/events";
+import { eventsSince, liveSnapshot } from "../src/api/events";
+import { publish } from "../src/link/publish";
 import { computeStatus } from "../src/engine/status";
 import { createTask, updateTask } from "../src/tasks/store";
-import { addDefinition, getRun, stepsOfRun } from "../src/workflow/store";
+import { dispatchDatabase } from "../src/dispatch/store";
+import { addDefinition, getRun, insertStep, stepsOfRun } from "../src/workflow/store";
 import { defaultEngineDeps, startRun } from "../src/workflow/engine";
 import type { SpawnRunner } from "../src/tasks/api";
 import type { WorkflowDef } from "../src/workflow/schema";
@@ -15,7 +17,7 @@ import { tmpDir } from "./helpers";
 beforeAll(buildRustProbe, 600_000);
 afterAll(closeRustProbe);
 
-function writeStrategy(ctx: ReturnType<typeof readModelCtx>) {
+function writeStrategy(ctx: ReturnType<typeof readModelCtx>, extra = "") {
   mkdirSync(ctx.pacerHome, { recursive: true });
   writeFileSync(join(ctx.pacerHome, "strategy.yaml"), [
     "planner: claude-code",
@@ -24,6 +26,7 @@ function writeStrategy(ctx: ReturnType<typeof readModelCtx>) {
     "  codex: {}",
     "execution:",
     "  local_max_tasks: 4",
+    extra,
     "",
   ].join("\n"));
 }
@@ -137,5 +140,80 @@ describe("I10: TS-vs-Rust parity with workflow-root + orchestrate", () => {
     expect(rustOpted.tasks.map(t => t.id)).toEqual(opted.tasks.map(t => t.id));
     expect(rustOpted.next).toBe(opted.next);
     expect(opted.tasks.every(t => t.runStep)).toBe(true);
+  });
+
+  test("mixed step kinds, an open step question and a crowded window match", async () => {
+    const ctx = readModelCtx();
+    writeStrategy(ctx, "hosts:\n  box:\n    ssh: box-ssh\n    max_tasks: 1\n");
+    const ordinary = createTask(ctx, { brief: { goal: "ordinary", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60 });
+    updateTask(ctx, ordinary.id, t => { t.state = "running"; t.executor = "codex"; });
+    const marked = createTask(ctx, { brief: { goal: "marked", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60, workflowStep: true });
+    const asking = createTask(ctx, { brief: { goal: "step question", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60, workflowStep: true });
+    updateTask(ctx, asking.id, t => {
+      t.state = "needs_input";
+      t.question = { text: "Which name?", at: ctx.now };
+    });
+    const stepped = createTask(ctx, { brief: { goal: "step row", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60 });
+    insertStep(ctx, { runId: "run_mix", stepId: "one", attempt: 1, taskId: stepped.id, status: "running" });
+    const child = createTask(ctx, { brief: { goal: "descendant", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60 });
+    dispatchDatabase(ctx).query(
+      "INSERT INTO work_nodes(task_id, parent_id, root_id, depth, options, dependencies) VALUES (?, ?, ?, 1, '{}', '[]')",
+    ).run(child.id, marked.id, marked.id);
+    const retry = createTask(ctx, { brief: { goal: "retry", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60 });
+    updateTask(ctx, retry.id, t => { t.retryOf = marked.id; t.state = "done"; });
+    const live = createTask(ctx, { brief: { goal: "live step", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60, workflowStep: true });
+    updateTask(ctx, live.id, t => {
+      t.state = "running";
+      t.executor = "codex";
+      t.attemptStartedAt = ctx.now;
+      t.run = { host: "box", dir: "/tmp/run", attempt: 1, executor: "codex", startedAt: ctx.now, mode: "new", workdir: "/tmp/run", logFile: "/tmp/run/log" };
+    });
+    const { loadStrategy } = await import("../src/config/strategy");
+    const statusFn = async (c: typeof ctx) => computeStatus(c, loadStrategy(c));
+    const before = await liveSnapshot(ctx, { status: statusFn });
+    const beforeRust = await rustSnapshot(ctx, before, { status: statusFn }, 3) as { snapshot: typeof before.snapshot };
+    const stepIds = [marked.id, asking.id, stepped.id, child.id, retry.id, live.id];
+    for (const id of stepIds) {
+      expect(before.snapshot.tasks.find(t => t.id === id)?.runStep).toBe(true);
+      expect(beforeRust.snapshot.tasks.find(t => t.id === id)?.runStep).toBe(true);
+    }
+    expect(before.snapshot.attention.some(item => item.id === `question:${asking.id}`)).toBe(true);
+    expect(beforeRust.snapshot.attention.map(item => item.id).sort()).toEqual(before.snapshot.attention.map(item => item.id).sort());
+    const listed = await callOp(ctx, "task.list", {}) as { tasks: { id: string }[] };
+    const rustListed = await rustRequest(ctx, { op: "task_list" }) as { tasks: { id: string }[] };
+    expect(rustListed.tasks.map(t => t.id)).toEqual(listed.tasks.map(t => t.id));
+    expect(listed.tasks.map(t => t.id)).toEqual([ordinary.id]);
+    for (let i = 0; i < 201; i++) {
+      ctx.now += 1;
+      const queued = createTask(ctx, { brief: { goal: `queued ${i}`, repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60, workflowStep: true });
+      updateTask(ctx, queued.id, t => { t.state = "queued"; });
+    }
+    const ts = await liveSnapshot(ctx, { status: statusFn });
+    const rust = await rustSnapshot(ctx, ts, { status: statusFn }, 3) as { snapshot: typeof ts.snapshot };
+    expect(ts.snapshot.tasks.find(t => t.id === asking.id)?.runStep).toBe(true);
+    expect(ts.snapshot.tasks.find(t => t.id === live.id)?.runStep).toBe(true);
+    expect(rust.snapshot.tasks.find(t => t.id === live.id)?.runStep).toBe(true);
+    expect(ts.snapshot.tasks.some(t => t.id === ordinary.id && !t.runStep)).toBe(true);
+    expect(rust.snapshot.tasks.map(t => t.id).sort()).toEqual(ts.snapshot.tasks.map(t => t.id).sort());
+    expect(ts.snapshot.attention.some(item => item.id === `question:${asking.id}`)).toBe(true);
+    expect(rust.snapshot.attention.map(item => item.id).sort()).toEqual(ts.snapshot.attention.map(item => item.id).sort());
+    expect(ts.snapshot.machine.used).toBe(1);
+    expect(rust.snapshot.machine.used).toBe(ts.snapshot.machine.used);
+    expect(ts.snapshot.hosts.find(host => host.alias === "box")?.running).toBe(1);
+    expect(rust.snapshot.hosts.find(host => host.alias === "box")?.running).toBe(1);
+    expect(ts.snapshot.counts.running).toBe(1);
+    expect(rust.snapshot.counts.running).toBe(1);
+
+    const toStop = createTask(ctx, { brief: { goal: "stop me", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60, workflowStep: true });
+    updateTask(ctx, toStop.id, t => { t.state = "queued"; });
+    const { readTask } = await import("../src/tasks/store");
+    await callOp(ctx, "task.stop", { id: toStop.id, expect_rev: readTask(ctx, toStop.id)!.rev });
+    await publish(ctx, [{ type: "task", data: { id: toStop.id, state: "stopped", goal: "stop me", executor: null, backend: null, worktree: null, updatedAt: ctx.now } }]);
+    const tsEvents = eventsSince(ctx, 0, 3).events.filter(event => event.type === "task" && (event.data as { id?: string }).id === toStop.id);
+    const rustEvents = await rustRequest(ctx, { op: "events", since: 0, protocol: 3 }) as { events: { type: string; data: { id?: string; runStep?: boolean; state?: string } }[] };
+    const rustStop = rustEvents.events.filter(event => event.type === "task" && event.data.id === toStop.id);
+    expect(tsEvents.at(-1) && (tsEvents.at(-1)!.data as { runStep?: boolean }).runStep).toBe(true);
+    expect(rustStop.at(-1)?.data.runStep).toBe(true);
+    expect((tsEvents.at(-1)!.data as { state?: string }).state).toBe(rustStop.at(-1)?.data.state);
   });
 });

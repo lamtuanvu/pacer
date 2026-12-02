@@ -27,6 +27,18 @@ type EventType = ApiEvent["type"] | EntityEventType;
 export type StoreAction = { type: "waiting"; waiting: NonNullable<SnapshotV2["service"]>["waiting"] } | { type: "snapshot"; snapshot: LinkSnapshot | SnapshotV2 } | { type: "event"; event: Omit<ApiEvent, "type"> & { type: EventType } } | { type: "disconnected" | "connected" | "reconnected" | "session-ended" } | { type: "hello"; hello: Hello };
 const V1_EVENTS = ["budget", "task", "mode", "alert", "config", "reset"] as const;
 const TASK_CAP = 200, ACTIVITY_CAP = 200;
+/** Running rows and unanswered questions stay. Ordinary rows and other step rows each keep their own newest 200, so a burst of step events cannot drop a live task. */
+function retainTasks<T extends { runStep?: boolean; state?: string; activeAgentSessions?: number; question?: { answer?: unknown } | null; retriedBy?: unknown; dismissed?: boolean }>(items: T[]): T[] {
+  const pinned = (task: T) => task.state === "running" || !!task.activeAgentSessions || (task.state === "needs_input" && !!task.question && task.question.answer === undefined && !task.retriedBy && !task.dismissed);
+  const ordinary: T[] = [], steps: T[] = [], kept: T[] = [];
+  for (const item of items) {
+    if (pinned(item)) kept.push(item);
+    else if (item.runStep) steps.push(item);
+    else ordinary.push(item);
+  }
+  const selected = new Set<T>([...kept, ...ordinary.slice(0, TASK_CAP), ...steps.slice(0, TASK_CAP)]);
+  return items.filter(item => selected.has(item));
+}
 export function initialState(): StoreState {
   return { snapshot: null, connectionRevision: 0, connected: false, sessionEnded: false, needsSnapshot: true, invalidations: {}, version: null, desktopBuildDiagnostic: 'unknown', features: { readModel: false, terminalEvents: false, ops: new Set() }, jobs: {}, activity: [], pluginStates: {} };
 }
@@ -57,7 +69,7 @@ function reduceReadModel(state: StoreState, snapshot: SnapshotV2, type: EventTyp
     return next ? patch({ [field]: next } as Partial<SnapshotV2>) : state;
   };
   switch (type) {
-    case "task": return list("tasks", "id", items => [items.at(-1)!, ...items.slice(0, -1)].slice(0, TASK_CAP));
+    case "task": return list("tasks", "id", items => retainTasks([items.at(-1)!, ...items.slice(0, -1)] as SnapshotV2["tasks"]));
     case "attention": {
       // Re-sort on update too: a changed severity or raisedAt moves the item.
       const next = upsert(snapshot.attention, data, "id", "end");

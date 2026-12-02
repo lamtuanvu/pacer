@@ -281,8 +281,11 @@ and compatibility JSON move into
 The month is the task's creation month in UTC.
 
 Default task lists and snapshots exclude archives. `pacer tasks --all` includes
-all archived and current records, and `pacer tasks <id>` still shows the
-record and archive location. `pacer tasks restore <id>` restores the artifacts,
+archived and current ordinary records. Workflow run step tasks stay omitted
+unless `pacer tasks --include-run-steps` is also set. Engine-owned `orchestrate`
+and `workflow-root` tasks stay omitted from lists either way. `pacer tasks <id>`
+still shows any record, including a step, an engine-owned task, and its archive
+location. `pacer tasks restore <id>` restores the artifacts,
 including decompressed logs, and returns the task to default lists. Conflicting
 files are never overwritten. Older binaries omit archived tasks because their
 JSON compatibility files move into the archive; restore before rolling back if

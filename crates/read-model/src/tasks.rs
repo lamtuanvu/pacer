@@ -989,16 +989,32 @@ fn window_tasks(ctx: &Ctx, active: &ActiveCounts, mut rows: Vec<Value>) -> Vec<V
             || (!truth(&t["dismissed"]) && num(&t["updatedAt"]) >= ctx.now - 86400.0)
     });
     rows.sort_by(|a, b| num(&b["updatedAt"]).total_cmp(&num(&a["updatedAt"])));
-    // Tasks that still await an answer must never be dropped by the recent-window
-    // cap: keep them in addition to the newest 200.
+    // Tasks that still await an answer, and tasks that are still running, must
+    // never be dropped by the recent-window cap: keep them in addition to the
+    // newest 200. Running rows carry live executor and host facts.
     let mut kept: Vec<Value> = rows.drain(..rows.len().min(200)).collect();
-    kept.extend(rows.into_iter().filter(awaits_answer));
+    kept.extend(rows.into_iter().filter(|t| {
+        awaits_answer(t) || text(&t["state"]) == "running" || active.task(text(&t["id"])) > 0
+    }));
     kept.sort_by(|a, b| num(&b["updatedAt"]).total_cmp(&num(&a["updatedAt"])));
     kept
 }
 
-/// `listed` is the ordinary task list. `including_run_steps` keeps run step
-/// tasks for attention and local capacity. Each window has its own cap.
+fn merge_windows(mut listed: Vec<Value>, steps: Vec<Value>) -> Vec<Value> {
+    let mut seen: HashSet<String> = listed.iter().map(|t| text(&t["id"]).to_string()).collect();
+    for step in steps {
+        if seen.insert(text(&step["id"]).to_string()) {
+            listed.push(step);
+        }
+    }
+    listed.sort_by(|a, b| num(&b["updatedAt"]).total_cmp(&num(&a["updatedAt"])));
+    listed
+}
+
+/// `listed` is the ordinary task list. `including_run_steps` is that window
+/// plus a separate step window. Each cap is 200, so step rows cannot crowd an
+/// ordinary task out. Running steps stay past the step cap. Capacity is not
+/// read from either window.
 pub struct SnapshotTaskViews {
     pub listed: Vec<Value>,
     pub including_run_steps: Vec<Value>,
@@ -1033,11 +1049,25 @@ pub fn snapshot_task_views(
             task["runStep"] = json!(true);
         }
     }
-    let including_run_steps = window_tasks(ctx, active, rows.clone());
-    let listed_rows = rows.into_iter().filter(|t| !truth(&t["runStep"])).collect();
+    let listed = window_tasks(
+        ctx,
+        active,
+        rows.iter()
+            .filter(|t| !truth(&t["runStep"]))
+            .cloned()
+            .collect(),
+    );
+    let steps = window_tasks(
+        ctx,
+        active,
+        rows.iter()
+            .filter(|t| truth(&t["runStep"]))
+            .cloned()
+            .collect(),
+    );
     Ok(SnapshotTaskViews {
-        listed: window_tasks(ctx, active, listed_rows),
-        including_run_steps,
+        listed: listed.clone(),
+        including_run_steps: merge_windows(listed, steps),
     })
 }
 
