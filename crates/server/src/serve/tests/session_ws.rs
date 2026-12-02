@@ -17,6 +17,7 @@ use hyper_util::rt::TokioExecutor;
 use pacer_sessions::framing::{LogHeader, WireDecoder, encode_header, encode_record, wire};
 use serde_json::json;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
@@ -405,24 +406,21 @@ async fn replay_ends_with_exit_then_normal_close() {
 #[test]
 fn route_matches_only_the_ts_id_classes() {
     use crate::serve::session_ws::{Route, route};
-    let mut headers = axum::http::HeaderMap::new();
-    headers.insert("upgrade", "websocket".parse().unwrap());
-    headers.insert("connection", "Upgrade".parse().unwrap());
     let u = "12345678-1234-1234-1234-123456789abc";
     assert!(matches!(
-        route("/v3/tasks/a_b-9/session", &headers),
+        route("/v3/tasks/a_b-9/session"),
         Some(Route::Task { .. })
     ));
     assert!(matches!(
-        route("/v2/tasks/a_b-9/session", &headers),
+        route("/v2/tasks/a_b-9/session"),
         Some(Route::Task { .. })
     ));
     assert!(matches!(
-        route(&format!("/v3/terminals/{u}/session"), &headers),
+        route(&format!("/v3/terminals/{u}/session")),
         Some(Route::Terminal { .. })
     ));
     assert!(matches!(
-        route(&format!("/v3/tasks/t/agent-sessions/{u}/session"), &headers),
+        route(&format!("/v3/tasks/t/agent-sessions/{u}/session")),
         Some(Route::Agent { .. })
     ));
     for bad in [
@@ -437,9 +435,8 @@ fn route_matches_only_the_ts_id_classes() {
         "/v3/terminals/short/session",
         "/v2/terminals/12345678-1234-1234-1234-123456789abc/session",
     ] {
-        assert!(route(bad, &headers).is_none(), "{bad}");
+        assert!(route(bad).is_none(), "{bad}");
     }
-    assert!(route("/v3/tasks/a/session", &axum::http::HeaderMap::new()).is_none());
 }
 
 #[tokio::test]
@@ -608,32 +605,296 @@ async fn agent_session_live_relay_after_admission() {
     host.abort();
 }
 
-#[tokio::test]
-async fn large_input_queue_closes_1009() {
-    let home = tempfile::tempdir().unwrap();
+/// Start a host that accepts the session socket and never reads from it.
+async fn stalled_host_listener(
+    home: &Path,
+) -> (
+    String,
+    u16,
+    tokio::task::JoinHandle<()>,
+    tokio::task::JoinHandle<()>,
+) {
     let id = task_id();
-    let dir = run_dir(home.path(), &id);
-    install_task(home.path(), &id, &dir);
-    let _host = tokio::spawn({
+    let dir = run_dir(home, &id);
+    install_task(home, &id, &dir);
+    let host = tokio::spawn({
         let dir = dir.clone();
         async move {
             let listener = UnixListener::bind(dir.join("session.sock")).unwrap();
             let (_stream, _) = listener.accept().await.unwrap();
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(Duration::from_secs(10)).await;
         }
     });
-    let (port, server) = listener(home.path(), HashMap::new()).await;
+    let (port, server) = listener(home, HashMap::new()).await;
+    (id, port, server, host)
+}
+
+#[tokio::test]
+async fn queued_input_over_one_mib_closes_1009() {
+    let home = tempfile::tempdir().unwrap();
+    let (id, port, server, host) = stalled_host_listener(home.path()).await;
     let (mut sink, mut source) = connect_ws(port, &format!("/v3/tasks/{id}/session")).await;
-    // A single INPUT frame whose payload alone exceeds the 1 MiB queue budget.
-    let big = vec![0u8; 1024 * 1024 + 8];
-    let frame = wire(INPUT, &big).unwrap();
-    sink.send(Message::binary(frame)).await.unwrap();
-    let reply = next_msg(&mut source).await;
-    let Message::Close(close) = reply else {
-        panic!("expected close, got {reply:?}")
+    // Many frames under the limit that the session never reads: the queue grows
+    // past 1 MiB (`socket.writableLength + bytes.length > 1 MiB`).
+    let frame = wire(INPUT, &vec![0u8; 64 * 1024]).unwrap();
+    for _ in 0..64 {
+        if sink.send(Message::binary(frame.clone())).await.is_err() {
+            break;
+        }
+    }
+    let close = loop {
+        match next_msg(&mut source).await {
+            Message::Close(Some(close)) => break close,
+            Message::Close(None) => panic!("close must carry a code"),
+            _ => continue,
+        }
     };
-    let close = close.expect("close frame must carry a code");
     assert_eq!(close_number(close.code), 1009);
     assert_eq!(close.reason, "Session input queue exceeded");
     server.abort();
+    host.abort();
+}
+
+#[tokio::test]
+async fn message_over_max_payload_closes_1009() {
+    let home = tempfile::tempdir().unwrap();
+    let (id, port, server, host) = stalled_host_listener(home.path()).await;
+    let (mut sink, mut source) = connect_ws(port, &format!("/v3/tasks/{id}/session")).await;
+    let big = wire(INPUT, &vec![0u8; 1024 * 1024 + 8]).unwrap();
+    let _ = sink.send(Message::binary(big)).await;
+    let close = loop {
+        match next_msg(&mut source).await {
+            Message::Close(Some(close)) => break close,
+            Message::Close(None) => panic!("close must carry a code"),
+            _ => continue,
+        }
+    };
+    assert_eq!(close_number(close.code), 1009);
+    server.abort();
+    host.abort();
+}
+
+// ---------------------------------------------------------------------------
+// Non-upgrade requests, agent attempts, exit times and host failures
+// ---------------------------------------------------------------------------
+
+/// Plain HTTP round trip with no WebSocket headers.
+async fn http_status(port: u16, method: Method, path: &str) -> StatusCode {
+    let client = hyper_util::client::legacy::Client::builder(TokioExecutor::new()).build_http();
+    let request = hyper::Request::builder()
+        .method(method)
+        .uri(format!("http://127.0.0.1:{port}{path}"))
+        .header("host", format!("127.0.0.1:{port}"))
+        .header("authorization", "Bearer test-token")
+        .body(String::new())
+        .unwrap();
+    client.request(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn requests_without_upgrade_headers_keep_the_ts_statuses() {
+    let home = tempfile::tempdir().unwrap();
+    let id = task_id();
+    let (port, server) = listener(home.path(), HashMap::new()).await;
+    let path = format!("/v3/tasks/{id}/session");
+    assert_eq!(
+        http_status(port, Method::GET, &path).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        http_status(port, Method::POST, &path).await,
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert_eq!(
+        http_status(port, Method::GET, &format!("{path}?attempt=0")).await,
+        StatusCode::BAD_REQUEST
+    );
+    let dir = run_dir(home.path(), &id);
+    install_task(home.path(), &id, &dir);
+    assert_eq!(
+        http_status(port, Method::GET, &path).await,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        http_status(port, Method::GET, &format!("{path}?from=-1")).await,
+        StatusCode::BAD_REQUEST
+    );
+    let sock = short_socket(&dir, "plain");
+    let _host = tokio::spawn(async move {
+        let listener = UnixListener::bind(&sock).unwrap();
+        let _held = listener.accept().await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        http_status(port, Method::GET, &path).await,
+        StatusCode::UPGRADE_REQUIRED
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn executor_is_refused_on_terminal_routes_before_the_method_check() {
+    let home = tempfile::tempdir().unwrap();
+    let mut env = HashMap::new();
+    env.insert("PACER_ROLE".to_string(), "executor".to_string());
+    let (port, server) = listener(home.path(), env).await;
+    let path = format!("/v3/terminals/{}/session", uuid());
+    for method in [Method::GET, Method::POST] {
+        assert_eq!(
+            http_status(port, method, &path).await,
+            StatusCode::FORBIDDEN
+        );
+    }
+    server.abort();
+}
+
+/// Register an agent session row and return its attempt directory.
+fn install_agent(home: &std::path::Path, task: &str, agent: &str, attempt: u32) -> PathBuf {
+    let task_dir = run_dir(home, task);
+    install_task(home, task, &task_dir);
+    let mut store = pacer_store::TaskStore::open(home).unwrap();
+    let conn = store.connection().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS agent_sessions(id TEXT PRIMARY KEY, task TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL, record TEXT NOT NULL)",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO agent_sessions(id, task, request_id, payload, record) VALUES(?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            agent,
+            task,
+            "req-attempt",
+            "{}",
+            json!({"id": agent, "task": task, "state": "running", "attempt": attempt}).to_string()
+        ],
+    )
+    .unwrap();
+    let dir = home
+        .join("agent-sessions")
+        .join(agent)
+        .join(attempt.to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn agent_attempt_selects_that_attempt_or_answers_404() {
+    let home = tempfile::tempdir().unwrap();
+    let (task, agent) = (task_id(), uuid());
+    let current = install_agent(home.path(), &task, &agent, 2);
+    // Attempt 1 is a recorded earlier run; the current attempt has a live socket.
+    let earlier = home.path().join("agent-sessions").join(&agent).join("1");
+    std::fs::create_dir_all(&earlier).unwrap();
+    write_recording(&earlier, &[b"first"]);
+    let sock = short_socket(&current, "agent-attempt");
+    let _host = tokio::spawn(async move {
+        let listener = UnixListener::bind(&sock).unwrap();
+        loop {
+            let Ok((_s, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (port, server) = listener(home.path(), HashMap::new()).await;
+    let base = format!("/v3/tasks/{task}/agent-sessions/{agent}/session");
+    for bad in ["nope", "0", "3", "1.5", ""] {
+        let status = ws_status(port, &format!("{base}?attempt={bad}"), true).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "attempt={bad:?}");
+    }
+    // `?attempt=1` replays the recording instead of opening the live socket.
+    let (mut sink, mut source) = connect_ws(port, &format!("{base}?attempt=1")).await;
+    sink.send(Message::binary(wire(HELLO, b"{}").unwrap()))
+        .await
+        .unwrap();
+    let (mut saw_snapshot, mut saw_exit) = (false, false);
+    loop {
+        match next_msg(&mut source).await {
+            Message::Binary(b) => {
+                let _ = b;
+            }
+            Message::Close(_) => break,
+            Message::Text(t) => {
+                // The recorded attempt, not the live run, answers.
+                saw_snapshot |= t.contains("\"outputOffset\":5");
+                saw_exit |= t.contains("\"code\":0,");
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_snapshot, "attempt 1 must replay its recording");
+    assert!(saw_exit, "the exit code prints as an integer");
+    server.abort();
+}
+
+#[tokio::test]
+async fn replay_exit_time_is_rounded_and_the_socket_closes_1000() {
+    let home = tempfile::tempdir().unwrap();
+    let id = task_id();
+    let dir = run_dir(home.path(), &id);
+    install_task(home.path(), &id, &dir);
+    write_recording(&dir, &[b"x"]);
+    std::fs::write(dir.join("session.ended"), "1796204261.6\n").unwrap();
+    let (port, server) = listener(home.path(), HashMap::new()).await;
+    let (mut sink, mut source) = connect_ws(port, &format!("/v3/tasks/{id}/session")).await;
+    sink.send(Message::binary(wire(HELLO, b"{}").unwrap()))
+        .await
+        .unwrap();
+    let mut at = None;
+    let close = loop {
+        match next_msg(&mut source).await {
+            Message::Text(t) if t.contains("\"type\":\"exit\"") => {
+                at = serde_json::from_str::<serde_json::Value>(&t).unwrap()["at"].as_i64();
+            }
+            Message::Close(close) => break close,
+            _ => {}
+        }
+    };
+    assert_eq!(at, Some(1796204262), "exit `at` must be Math.round'ed");
+    assert_eq!(close_number(close.expect("close code").code), 1000);
+    server.abort();
+}
+
+/// Serve `reply` as raw bytes from a host that then closes or errors.
+async fn host_close_code(reply: Vec<u8>) -> u16 {
+    let home = tempfile::tempdir().unwrap();
+    let id = task_id();
+    let dir = run_dir(home.path(), &id);
+    install_task(home.path(), &id, &dir);
+    let sock = short_socket(&dir, "host-close");
+    let host = tokio::spawn(async move {
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.write_all(&reply).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (port, server) = listener(home.path(), HashMap::new()).await;
+    let (_sink, mut source) = connect_ws(port, &format!("/v3/tasks/{id}/session")).await;
+    let code = loop {
+        if let Message::Close(close) = next_msg(&mut source).await {
+            break close_number(close.expect("close code").code);
+        }
+    };
+    server.abort();
+    host.abort();
+    code
+}
+
+#[tokio::test]
+async fn host_failures_close_with_the_ts_codes() {
+    // A clean host close is 1000.
+    assert_eq!(host_close_code(Vec::new()).await, 1000);
+    // A frame whose JSON body is invalid closes 1002.
+    assert_eq!(
+        host_close_code(wire(SNAPSHOT, b"not json").unwrap()).await,
+        1002
+    );
+    // A frame header announcing an oversize payload closes 1002.
+    assert_eq!(
+        host_close_code(vec![SNAPSHOT, 0xff, 0xff, 0xff, 0xff]).await,
+        1002
+    );
 }

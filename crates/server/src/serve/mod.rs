@@ -858,7 +858,7 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         return response;
     }
     let route_path = req.uri().path().to_owned();
-    if let Some(route) = session_ws::route(&route_path, req.headers()) {
+    if let Some(route) = session_ws::route(&route_path) {
         return session_ws::upgrade(ctx, req, auth, route).await;
     }
     let Some(target) = state.core.target().await else {

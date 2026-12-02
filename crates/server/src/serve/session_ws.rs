@@ -10,9 +10,9 @@ use axum::{
     body::Body,
     extract::{
         FromRequestParts,
-        ws::{CloseFrame, Message, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
-    http::{HeaderMap, Method, Request, StatusCode},
+    http::{Method, Request, StatusCode},
     response::Response,
 };
 use futures_util::{sink::SinkExt, stream::StreamExt};
@@ -22,7 +22,7 @@ use pacer_sessions::{dirs, offset, recording, viewer_admission};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
 // FrameType from `src/session/framing.ts`.
@@ -47,27 +47,8 @@ pub(super) enum Route<'a> {
     Terminal { id: &'a str },
 }
 
-/// `ws.isSessionUpgrade` (`crates/server/src/serve/ws.rs`, B5-0): the request must
-/// carry a WebSocket `Upgrade` header before any session route matches.
-fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
-    let upgrade = headers
-        .get("upgrade")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let connection = headers
-        .get("connection")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    upgrade.contains("websocket") && connection.split(',').any(|c| c.trim() == "upgrade")
-}
-
 /// Match the TS session WebSocket route regexes (`src/serve/http.ts:162-164`).
-pub(super) fn route<'a>(path: &'a str, headers: &HeaderMap) -> Option<Route<'a>> {
-    if !is_websocket_upgrade(headers) {
-        return None;
-    }
+pub(super) fn route(path: &str) -> Option<Route<'_>> {
     // Exact segments, no empty-segment collapsing, with the TS id classes:
     // `[A-Za-z0-9_-]+` for task ids and `[0-9a-f-]{36}` for agent and terminal ids.
     let segs: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
@@ -145,16 +126,29 @@ fn text(status: StatusCode, body: &str) -> Response {
     response
 }
 
-/// `isExecutorSession` (`src/serve/http.ts:772`) plus the grant gate: terminal and
-/// agent-session routes refuse `AuthKind::Task` and executor calls with 403.
+/// `workGrant || isExecutorSession(ctx)` (`src/serve/http.ts`): terminal and
+/// agent-session routes refuse work grants and executor sessions with 403.
 fn refused_by_auth(auth: AuthKind, ctx: &Ctx) -> bool {
     if auth == AuthKind::Task {
         return true;
     }
+    // `isOrchestratorSession` is never an executor.
+    if ctx.env.get("PACER_ROLE").map(String::as_str) == Some("orchestrator") {
+        return false;
+    }
     pacer_lifecycle::files_search::executor_session(
         ctx,
         &std::env::current_dir().unwrap_or_default(),
-        Vec::<String>::new,
+        || {
+            pacer_config::strategy::load_strategy(&ctx.pacer_home)
+                .ok()
+                .and_then(|s| {
+                    s.get("providers")?
+                        .as_object()
+                        .map(|m| m.keys().cloned().collect())
+                })
+                .unwrap_or_default()
+        },
     )
 }
 
@@ -170,36 +164,28 @@ enum Service {
     Terminal,
 }
 
-/// Resolve the session directory, applying the auth and status rules.
+/// Resolve the session directory (`sessionDirectory` and friends). `Err(None)` is
+/// the 409 "Live session unavailable" answer; every lookup failure is a 404 like
+/// the TS `catch`.
 fn resolve(
     ctx: &Ctx,
     service: &Service,
     id: &str,
     task: &str,
     attempt: Option<u64>,
-    auth: AuthKind,
+    agent_attempt: Option<f64>,
 ) -> Result<PathBuf, Option<Response>> {
-    if (matches!(service, Service::Terminal | Service::Agent)) && refused_by_auth(auth, ctx) {
-        return Err(Some(text(StatusCode::FORBIDDEN, "forbidden\n")));
-    }
     let dir = match service {
         Service::Task => match attempt {
             Some(a) => dirs::session_attempt_directory(ctx, id, a),
             None => dirs::session_directory(ctx, id),
         },
-        Service::Agent => {
-            dirs::agent_session_directory(ctx, task, id, attempt.map(|a| a as f64)).map(Some)
-        }
+        Service::Agent => dirs::agent_session_directory(ctx, task, id, agent_attempt).map(Some),
         Service::Terminal => dirs::terminal_directory(ctx, id).map(Some),
     };
     match dir {
         Ok(Some(dir)) => Ok(dir),
-        // "Live session unavailable" answers are applied by the caller so the
-        // `?attempt` route keeps its exact 409, independent of task errors.
         Ok(None) => Err(None),
-        // The TS handlers wrap directory resolution in `catch { 404 }`, whatever the
-        // error: a missing or closed terminal and any task or agent lookup failure
-        // answer a plain 404.
         Err(_) => Err(Some(text(
             StatusCode::NOT_FOUND,
             if matches!(service, Service::Terminal) {
@@ -213,18 +199,18 @@ fn resolve(
 
 /// Where a live session socket could be reached.
 enum Live {
-    /// Admitted; the reader is wired to the client and `surplus` holds any bytes
-    /// read past the admission reply line that must precede the live relay's
-    /// first frame (`src/serve/viewer-admission.ts` `socket.unshift`).
+    /// Admitted; `surplus` holds any bytes read past the admission reply line that
+    /// must precede the live relay's first frame (`socket.unshift`).
     Admitted {
-        reader: BufReader<UnixStream>,
+        stream: UnixStream,
         surplus: Vec<u8>,
     },
     Refused {
         reason: String,
         capacity: bool,
     },
-    Error(&'static str),
+    /// An admission failure, answered 503 with `String(error)` as the body.
+    Error(String),
 }
 
 /// Connect to the live session socket, running viewer admission for bridged
@@ -235,42 +221,36 @@ async fn connect_live(dir: &Path) -> Option<Live> {
     if !socket_path.exists() || dir.join("exit").exists() {
         return None;
     }
-    let stream =
+    let mut stream =
         match tokio::time::timeout(CONNECT_TIMEOUT, UnixStream::connect(&socket_path)).await {
             Ok(Ok(stream)) => stream,
             _ => return None,
         };
-    let mut reader = BufReader::new(stream);
     if !is_bridged(dir) {
         return Some(Live::Admitted {
-            reader,
+            stream,
             surplus: Vec::new(),
         });
     }
     // A bridged session must first earn admission (`src/remote/viewer-admission.ts`).
     let mut admission = viewer_admission::ViewerAdmission::new();
     let outcome = tokio::time::timeout(CONNECT_TIMEOUT, async {
-        if reader
-            .get_mut()
-            .write_all(b"PACER-VIEWER/1\n")
-            .await
-            .is_err()
-        {
-            return Some((
+        if stream.write_all(b"PACER-VIEWER/1\n").await.is_err() {
+            return (
                 Some(Err(viewer_admission::AdmissionError::Closed)),
                 Vec::new(),
-            ));
+            );
         }
         let mut buf = [0u8; 1024];
         loop {
-            let n = match reader.read(&mut buf).await {
-                Ok(0) => return Some((admission.push(&[]), Vec::new())),
+            let n = match stream.read(&mut buf).await {
+                Ok(0) => return (admission.push(&[]), Vec::new()),
                 Ok(n) => n,
                 Err(_) => {
-                    return Some((
+                    return (
                         Some(Err(viewer_admission::AdmissionError::Closed)),
                         Vec::new(),
-                    ));
+                    );
                 }
             };
             if let complete @ Some(_) = admission.push(&buf[..n]) {
@@ -279,23 +259,24 @@ async fn connect_live(dir: &Path) -> Option<Live> {
                     Some(end) if end + 1 < n => buf[end + 1..n].to_vec(),
                     _ => Vec::new(),
                 };
-                return Some((complete, surplus));
+                return (complete, surplus);
             }
         }
     })
     .await;
-    match outcome {
-        // A readiness answers with the live relay, a refusal preserves its reason.
-        Ok(Some((Some(Ok(reason)), surplus))) => match reason {
-            None => Some(Live::Admitted { reader, surplus }),
-            Some(reason) => Some(Live::Refused {
+    Some(match outcome {
+        // `if (reason)`: an empty refusal reason admits, like the TS handler.
+        Ok((Some(Ok(reason)), surplus)) => match reason.filter(|r| !r.is_empty()) {
+            None => Live::Admitted { stream, surplus },
+            Some(reason) => Live::Refused {
                 capacity: reason.contains("capacity"),
                 reason,
-            }),
+            },
         },
-        // Malformed, oversized, closed or timed-out introductions answer 503.
-        _ => Some(Live::Error("remote viewer admission")),
-    }
+        Ok((Some(Err(error)), _)) => Live::Error(format!("Error: {error}")),
+        Ok((None, _)) => Live::Error("Error: remote viewer socket closed".into()),
+        Err(_) => Live::Error("Error: remote viewer admission timed out".into()),
+    })
 }
 
 /// Whether the session is bridged to a remote (`src/serve/session-ws.ts:143`):
@@ -399,19 +380,14 @@ fn read_exit(dir: &Path) -> Vec<u8> {
         at = Some(secs.round());
     }
     let mut body = Map::new();
+    // The code is a safe integer, so it prints as `0` like `JSON.stringify`.
     body.insert(
         "code".into(),
-        code.and_then(serde_json::Number::from_f64)
-            .map(Value::Number)
-            .unwrap_or(Value::Null),
+        code.map(|n| Value::from(n as i64)).unwrap_or(Value::Null),
     );
     if let Some(at) = at {
-        body.insert(
-            "at".into(),
-            serde_json::Number::from_f64(at)
-                .map(Value::Number)
-                .unwrap_or(Value::Null),
-        );
+        // `Math.round`: the host writes a fractional `Date.now() / 1000`.
+        body.insert("at".into(), Value::from(at.round() as i64));
     }
     serde_json::to_vec(&Value::Object(body)).unwrap_or_default()
 }
@@ -429,10 +405,12 @@ fn socket_frame_message(frame: &Frame) -> Result<Outgoing, &'static str> {
             .map(Outgoing::Binary)
             .map_err(|_| "session frame too large");
     }
-    let name = frame_name(frame.kind).ok_or("unknown session frame")?;
     let body: Value = serde_json::from_slice(&frame.data).map_err(|_| "invalid session frame")?;
     let mut obj = Map::new();
-    obj.insert("type".into(), Value::String(name.to_string()));
+    // `names.get` is undefined for an unknown frame type, which JSON drops.
+    if let Some(name) = frame_name(frame.kind) {
+        obj.insert("type".into(), Value::String(name.to_string()));
+    }
     if let Some(fields) = body.as_object() {
         for (key, value) in fields {
             obj.insert(key.clone(), value.clone());
@@ -529,35 +507,45 @@ fn viewer_message_frames(
     Ok(out)
 }
 
+/// Bun's `maxPayloadLength` for session sockets.
+const MAX_PAYLOAD: usize = 1024 * 1024;
+/// Outgoing messages buffered per socket before the producer waits (the pause
+/// that stands in for Bun's `backpressureLimit`).
+const OUTBOX: usize = 32;
+
 /// Serve the session upstream for `req`. The caller routes matches of
-/// [`route`] here before consulting the core target.
+/// [`route`] here before consulting the core target. The order of checks
+/// follows `src/serve/http.ts` and `upgradeSession|AgentSession|Terminal`.
 pub(super) async fn upgrade(
     ctx: Ctx,
     req: Request<Body>,
     auth: AuthKind,
     route: Route<'_>,
 ) -> Response {
+    // Terminal and agent routes refuse work grants and executors before the method check.
+    if !matches!(route, Route::Task { .. }) && refused_by_auth(auth, &ctx) {
+        return text(StatusCode::FORBIDDEN, "forbidden\n");
+    }
     if req.method() != Method::GET {
         return text(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
     }
     let query = req.uri().query().map(|q| q.to_string());
+    let param = |key: &str| query.as_deref().and_then(|q| query_param(q, key));
 
-    let raw_from = query.as_deref().and_then(|q| query_param(q, "from"));
-    let from = match offset::parse_from(raw_from.as_deref()) {
-        Ok(value) => value,
-        Err(_) => return text(StatusCode::BAD_REQUEST, "invalid from offset"),
-    };
-
+    // `?attempt` on a task route is validated up front (400); on an agent route
+    // it is only handed to the directory lookup (404 when unusable).
     let mut attempt: Option<u64> = None;
-    if matches!(route, Route::Task { .. }) {
-        let raw = query.as_deref().and_then(|q| query_param(q, "attempt"));
-        attempt = match raw {
-            None => None,
-            Some(_) => match offset::parse_attempt(raw.as_deref()) {
+    let mut agent_attempt: Option<f64> = None;
+    match route {
+        Route::Task { .. } => {
+            let raw = param("attempt");
+            attempt = match offset::parse_attempt(raw.as_deref()) {
                 Ok(value) => value,
                 Err(_) => return text(StatusCode::BAD_REQUEST, "invalid session attempt"),
-            },
-        };
+            };
+        }
+        Route::Agent { .. } => agent_attempt = offset::agent_attempt(param("attempt").as_deref()),
+        Route::Terminal { .. } => {}
     }
 
     let (service, id, task): (Service, String, String) = match route {
@@ -565,10 +553,16 @@ pub(super) async fn upgrade(
         Route::Agent { task, id } => (Service::Agent, id.to_string(), task.to_string()),
         Route::Terminal { id } => (Service::Terminal, id.to_string(), String::new()),
     };
-    let dir = match resolve(&ctx, &service, &id, &task, attempt, auth) {
+    let dir = match resolve(&ctx, &service, &id, &task, attempt, agent_attempt) {
         Ok(dir) => dir,
         Err(Some(response)) => return response,
         Err(None) => return text(StatusCode::CONFLICT, "Live session unavailable"),
+    };
+
+    // `?from` is checked once the directory resolves (`upgradeDirectory`).
+    let from = match offset::parse_from(param("from").as_deref()) {
+        Ok(value) => value,
+        Err(_) => return text(StatusCode::BAD_REQUEST, "invalid from offset"),
     };
 
     // A requested attempt always replays read-only even while it is the live run.
@@ -581,69 +575,109 @@ pub(super) async fn upgrade(
         connect_live(&dir).await
     };
 
+    let (mut parts, _) = req.into_parts();
+    let upgrade = WebSocketUpgrade::from_request_parts(&mut parts, &())
+        .await
+        .map(|upgrade| {
+            upgrade
+                .max_message_size(MAX_PAYLOAD)
+                .max_frame_size(MAX_PAYLOAD)
+        });
+    let upgrade_required = || text(StatusCode::UPGRADE_REQUIRED, "WebSocket upgrade required");
+
     match live {
         Some(Live::Refused { reason, capacity }) => {
-            if capacity {
-                return text(StatusCode::SERVICE_UNAVAILABLE, &reason);
-            }
-            return text(StatusCode::CONFLICT, &reason);
+            return text(
+                if capacity {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::CONFLICT
+                },
+                &reason,
+            );
         }
-        Some(Live::Error(message)) => return text(StatusCode::SERVICE_UNAVAILABLE, message),
-        Some(Live::Admitted { reader, surplus }) => {
-            let (mut parts, _) = req.into_parts();
-            return match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Some(Live::Error(message)) => return text(StatusCode::SERVICE_UNAVAILABLE, &message),
+        Some(Live::Admitted { stream, surplus }) => {
+            return match upgrade {
                 Ok(upgrade) => {
                     let bridged = is_bridged(&dir);
-                    upgrade.on_upgrade(move |socket| relay(socket, reader, surplus, from, bridged))
+                    upgrade.on_upgrade(move |socket| relay(socket, stream, surplus, from, bridged))
                 }
-                Err(_) => text(StatusCode::UPGRADE_REQUIRED, "WebSocket upgrade required"),
+                Err(_) => upgrade_required(),
             };
         }
         None => {}
     }
 
     match offline(&dir, from) {
-        Offline::Ready(frames) => {
-            let (mut parts, _) = req.into_parts();
-            match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-                Ok(upgrade) => {
-                    upgrade.on_upgrade(move |socket| replay_socket(socket, frames, from))
-                }
-                Err(_) => text(StatusCode::UPGRADE_REQUIRED, "WebSocket upgrade required"),
-            }
-        }
+        Offline::Ready(frames) => match upgrade {
+            Ok(upgrade) => upgrade.on_upgrade(move |socket| replay_socket(socket, frames, from)),
+            Err(_) => upgrade_required(),
+        },
         Offline::NoRecording => text(StatusCode::CONFLICT, "Live session unavailable"),
-        Offline::Error => text(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "session replay unavailable",
-        ),
+        // A corrupt recording throws inside the TS `try`, which answers 404.
+        Offline::Error => text(StatusCode::NOT_FOUND, "Session not found"),
     }
 }
 
+type Sink = futures_util::stream::SplitSink<WebSocket, Message>;
+
+/// Encode one session frame as a WebSocket message.
+fn outgoing_message(frame: &Frame) -> Result<Message, &'static str> {
+    Ok(match socket_frame_message(frame)? {
+        Outgoing::Text(bytes) => text_message(&bytes),
+        Outgoing::Binary(bytes) => binary_message(bytes),
+    })
+}
+
+/// Classify a client message into bytes and whether it was text; `None` for
+/// control messages the caller handles itself.
+fn client_bytes(message: &Message) -> Option<(Vec<u8>, bool)> {
+    match message {
+        Message::Text(v) => Some((v.as_bytes().to_vec(), true)),
+        Message::Binary(v) => Some((v.to_vec(), false)),
+        _ => None,
+    }
+}
+
+/// A receive error from the client side: a message over `maxPayloadLength`
+/// closes 1009 in Bun; anything else just ends the socket.
+fn receive_error_close(error: &axum::Error) -> Option<Message> {
+    let text = error.to_string();
+    (text.contains("too long") || text.contains("limit exceeded") || text.contains("Space limit"))
+        .then(|| close_with(1009, "Message too big"))
+}
+
 /// Replay a recording to the client, honoring the TS hello/read-only protocol.
-async fn replay_socket(
-    socket: axum::extract::ws::WebSocket,
-    frames: Vec<Frame>,
-    from: Option<u64>,
-) {
+async fn replay_socket(socket: WebSocket, frames: Vec<Frame>, from: Option<u64>) {
     let (mut sink, mut source) = socket.split();
-    let mut started = false;
-    while let Some(Ok(message)) = source.next().await {
-        let (bytes, is_text) = match message {
-            Message::Text(v) => (v.as_bytes().to_vec(), true),
-            Message::Binary(v) => (v.to_vec(), false),
-            Message::Close(_) => break,
+    while let Some(received) = source.next().await {
+        let message = match received {
+            Ok(message) => message,
+            Err(error) => {
+                if let Some(close) = receive_error_close(&error) {
+                    let _ = sink.send(close).await;
+                }
+                return;
+            }
+        };
+        match &message {
+            Message::Close(_) => return,
             Message::Ping(payload) => {
-                let _ = sink.send(Message::Pong(payload)).await;
+                let _ = sink.send(Message::Pong(payload.clone())).await;
                 continue;
             }
             Message::Pong(_) => continue,
+            _ => {}
+        }
+        let Some((bytes, is_text)) = client_bytes(&message) else {
+            continue;
         };
         let parsed = match viewer_message_frames(&bytes, is_text, from, false) {
             Ok(frames) => frames,
             Err(_) => {
                 let _ = sink.send(close_with(1002, "Invalid session frame")).await;
-                break;
+                return;
             }
         };
         for wire in parsed {
@@ -658,26 +692,10 @@ async fn replay_socket(
                 continue;
             };
             match frame.kind {
+                // Replay starts on the first hello and ends the socket.
                 HELLO => {
-                    if !started {
-                        started = true;
-                        for frame in &frames {
-                            match socket_frame_message(frame) {
-                                Ok(Outgoing::Text(bytes)) => {
-                                    if sink.send(text_message(&bytes)).await.is_err() {
-                                        return;
-                                    }
-                                }
-                                Ok(Outgoing::Binary(bytes)) => {
-                                    if sink.send(binary_message(bytes)).await.is_err() {
-                                        return;
-                                    }
-                                }
-                                Err(_) => {}
-                            }
-                        }
-                        let _ = sink.send(Message::Close(None)).await;
-                    }
+                    send_replay(&mut sink, &frames).await;
+                    return;
                 }
                 TAKE | INPUT | SIZE | RELEASE => {
                     let _ = sink
@@ -690,171 +708,203 @@ async fn replay_socket(
     }
 }
 
+/// Send the replay frames, then close 1000. A frame that cannot be encoded
+/// closes 1002 (it throws inside the TS `message` handler).
+async fn send_replay(sink: &mut Sink, frames: &[Frame]) {
+    for frame in frames {
+        match outgoing_message(frame) {
+            Ok(message) => {
+                if sink.send(message).await.is_err() {
+                    return;
+                }
+            }
+            Err(_) => {
+                let _ = sink.send(close_with(1002, "Invalid session frame")).await;
+                return;
+            }
+        }
+    }
+    let _ = sink.send(close_with(1000, "")).await;
+}
+
+/// Read frames from the session socket and queue them for the client. Ends by
+/// queueing the close the TS handler would send: 1002 for a bad frame, 1011 for
+/// a socket error and 1000 for a clean close.
+async fn pump_session_output(
+    mut reader: tokio::net::unix::OwnedReadHalf,
+    surplus: Vec<u8>,
+    outbox: tokio::sync::mpsc::Sender<Message>,
+) {
+    let mut decoder = WireDecoder::default();
+    let mut chunk = surplus;
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        if !chunk.is_empty() {
+            let frames = match decoder.push(&chunk) {
+                Ok(frames) => frames,
+                Err(_) => {
+                    let _ = outbox.send(close_with(1002, "Invalid session frame")).await;
+                    return;
+                }
+            };
+            for frame in &frames {
+                match outgoing_message(frame) {
+                    // A full outbox waits here, which stops reading the session
+                    // socket (the TS `socket.pause()` on backpressure).
+                    Ok(message) => {
+                        if outbox.send(message).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(_) => {
+                        let _ = outbox.send(close_with(1002, "Invalid session frame")).await;
+                        return;
+                    }
+                }
+            }
+        }
+        match reader.read(&mut buf).await {
+            Ok(0) => {
+                let _ = outbox.send(close_with(1000, "")).await;
+                return;
+            }
+            Ok(n) => chunk = buf[..n].to_vec(),
+            Err(_) => {
+                let _ = outbox.send(close_with(1011, "Session socket closed")).await;
+                return;
+            }
+        }
+    }
+}
+
+/// Write queued client input to the session socket. `queued` tracks the bytes
+/// not yet written, like Node's `socket.writableLength`.
+async fn pump_session_input(
+    mut writer: tokio::net::unix::OwnedWriteHalf,
+    mut input: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+    queued: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::atomic::Ordering;
+    while let Some(frame) = input.recv().await {
+        let len = frame.len();
+        let written = writer.write_all(&frame).await;
+        queued.fetch_sub(len, Ordering::SeqCst);
+        if written.is_err() {
+            return;
+        }
+    }
+}
+
 /// Relay a live session socket to the WebSocket client in both directions.
 async fn relay(
-    socket: axum::extract::ws::WebSocket,
-    mut reader: BufReader<UnixStream>,
+    socket: WebSocket,
+    stream: UnixStream,
     surplus: Vec<u8>,
     from: Option<u64>,
     bridged: bool,
 ) {
+    use std::sync::{Arc, atomic::AtomicUsize, atomic::Ordering};
+    use tokio::sync::mpsc;
     let (mut sink, mut source) = socket.split();
-    let mut decoder = WireDecoder::default();
-    let mut pending = 0usize;
-    if !surplus.is_empty()
-        && let Ok(frames) = decoder.push(&surplus)
-    {
+    let (reader, writer) = stream.into_split();
+    let (outbox, mut outbox_rx) = mpsc::channel::<Message>(OUTBOX);
+    let (input_tx, input_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let queued = Arc::new(AtomicUsize::new(0));
+
+    let mut sender = tokio::spawn(async move {
+        while let Some(message) = outbox_rx.recv().await {
+            let last = matches!(message, Message::Close(_));
+            if sink.send(message).await.is_err() || last {
+                break;
+            }
+        }
+    });
+    let mut output = tokio::spawn(pump_session_output(reader, surplus, outbox.clone()));
+    let mut input = tokio::spawn(pump_session_input(writer, input_rx, queued.clone()));
+
+    'relay: loop {
+        let received = tokio::select! {
+            received = source.next() => received,
+            _ = &mut sender => break,
+            _ = &mut output => break,
+            _ = &mut input => break,
+        };
+        let message = match received {
+            Some(Ok(message)) => message,
+            Some(Err(error)) => {
+                if let Some(close) = receive_error_close(&error) {
+                    let _ = outbox.send(close).await;
+                }
+                break;
+            }
+            None => break,
+        };
+        match &message {
+            Message::Close(_) => break,
+            Message::Ping(payload) => {
+                let _ = outbox.send(Message::Pong(payload.clone())).await;
+                continue;
+            }
+            Message::Pong(_) => continue,
+            _ => {}
+        }
+        let Some((bytes, is_text)) = client_bytes(&message) else {
+            continue;
+        };
+        let frames = match viewer_message_frames(&bytes, is_text, from, bridged) {
+            Ok(frames) => frames,
+            Err(_) => {
+                let _ = outbox.send(close_with(1002, "Invalid session frame")).await;
+                break;
+            }
+        };
         for frame in frames {
-            match socket_frame_message(&frame) {
-                Ok(Outgoing::Text(bytes)) => {
-                    if sink.send(text_message(&bytes)).await.is_err() {
-                        return;
+            // A bridged viewer is read-only: only its hello reaches the remote
+            // session; everything else is answered read-only (ADR 0023).
+            if bridged {
+                let kind = WireDecoder::default()
+                    .push(&frame)
+                    .ok()
+                    .and_then(|f| f.first().map(|f| f.kind))
+                    .unwrap_or(0);
+                if kind != HELLO {
+                    if outbox
+                        .send(Message::Text(read_only_control().to_string().into()))
+                        .await
+                        .is_err()
+                    {
+                        break 'relay;
                     }
+                    continue;
                 }
-                Ok(Outgoing::Binary(bytes)) => {
-                    if sink.send(binary_message(bytes)).await.is_err() {
-                        return;
-                    }
-                }
-                Err(_) => {}
+            }
+            // `socket.writableLength + bytes.length > 1 MiB`.
+            if queued.load(Ordering::SeqCst) + frame.len() > INPUT_QUEUE_LIMIT {
+                let _ = outbox
+                    .send(close_with(1009, "Session input queue exceeded"))
+                    .await;
+                break 'relay;
+            }
+            queued.fetch_add(frame.len(), Ordering::SeqCst);
+            if input_tx.send(frame).is_err() {
+                break 'relay;
             }
         }
     }
-    loop {
-        tokio::select! {
-            filled = reader.fill_buf() => {
-                let buf = match filled {
-                    Ok(buf) if !buf.is_empty() => buf,
-                    _ => break,
-                };
-                let len = buf.len();
-                let frames = match decoder.push(buf) {
-                    Ok(frames) => frames,
-                    Err(_) => break,
-                };
-                reader.consume(len);
-                for frame in frames {
-                    match socket_frame_message(&frame) {
-                        Ok(Outgoing::Text(bytes)) => {
-                            if sink.send(text_message(&bytes)).await.is_err() {
-                                return;
-                            }
-                        }
-                        Ok(Outgoing::Binary(bytes)) => {
-                            if sink.send(binary_message(bytes)).await.is_err() {
-                                return;
-                            }
-                        }
-                        Err(_) => {}
-                    }
-                }
-            }
-            message = source.next() => {
-                let Some(Ok(message)) = message else { break };
-                let (bytes, is_text) = match message {
-                    Message::Text(v) => (v.as_bytes().to_vec(), true),
-                    Message::Binary(v) => (v.to_vec(), false),
-                    Message::Ping(payload) => {
-                        let _ = sink.send(Message::Pong(payload)).await;
-                        continue;
-                    }
-                    Message::Pong(_) => continue,
-                    Message::Close(_) => break,
-                };
-                let frames = match viewer_message_frames(&bytes, is_text, from, bridged) {
-                    Ok(frames) => frames,
-                    Err(_) => {
-                        let _ = sink.send(close_with(1002, "Invalid session frame")).await;
-                        break;
-                    }
-                };
-                for frame in frames {
-                    // A bridged session only lets the hello reach the remote;
-                    // every other frame is answered read-only (session-ws.ts:74-78).
-                    if bridged {
-                        let mut probe = WireDecoder::default();
-                        let kind = probe
-                            .push(&frame)
-                            .ok()
-                            .and_then(|mut f| {
-                                if f.is_empty() {
-                                    None
-                                } else {
-                                    Some(f.remove(0).kind)
-                                }
-                            })
-                            .unwrap_or(0);
-                        if kind != HELLO {
-                            let _ = sink
-                                .send(Message::Text(read_only_control().to_string().into()))
-                                .await;
-                            continue;
-                        }
-                    }
-                    // Input queue guard (session-ws.ts:79): the write limit is the
-                    // pending socket bytes plus this frame.
-                    pending += frame.len();
-                    if pending > INPUT_QUEUE_LIMIT {
-                        let _ = sink
-                            .send(close_with(1009, "Session input queue exceeded"))
-                            .await;
-                        break;
-                    }
-                    if reader.get_mut().write_all(&frame).await.is_err() {
-                        break;
-                    }
-                    pending = pending.saturating_sub(frame.len());
-                }
-            }
-        }
-    }
+
+    // Stop reading and writing the session socket at once (`socket.destroy()`),
+    // then let the sender flush any queued close frame.
+    output.abort();
+    input.abort();
+    drop(outbox);
+    let _ = tokio::time::timeout(Duration::from_secs(2), &mut sender).await;
+    sender.abort();
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use axum::http::{HeaderMap, HeaderValue};
-
-    fn ws_header() -> HeaderMap {
-        let mut h = HeaderMap::new();
-        h.insert("upgrade", HeaderValue::from_static("WebSocket"));
-        h.insert("connection", HeaderValue::from_static("upgrade"));
-        h
-    }
-
-    #[test]
-    fn session_paths_match_the_ts_routes() {
-        let uuid = "12345678-1234-1234-1234-123456789abc";
-        let headers = ws_header();
-        assert!(matches!(
-            route("/v2/tasks/t1/session", &headers),
-            Some(Route::Task { .. })
-        ));
-        assert!(matches!(
-            route("/v3/tasks/t1/session", &headers),
-            Some(Route::Task { .. })
-        ));
-        assert!(matches!(
-            route(
-                &format!("/v3/tasks/p1/agent-sessions/{uuid}/session"),
-                &headers
-            ),
-            Some(Route::Agent { .. })
-        ));
-        assert!(matches!(
-            route(&format!("/v3/terminals/{uuid}/session"), &headers),
-            Some(Route::Terminal { .. })
-        ));
-        for path in [
-            &format!("/v3/terminals/{uuid}"),
-            "/v2/terminals/t1/session",
-            "/v3/ops/task.session",
-            "/v3/tasks/a/b/session",
-        ] {
-            assert!(route(path, &headers).is_none(), "{path}");
-        }
-    }
 
     #[test]
     fn binary_output_is_wire_and_snapshot_is_json() {

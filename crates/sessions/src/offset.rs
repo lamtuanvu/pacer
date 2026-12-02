@@ -69,6 +69,14 @@ fn number(raw: &str) -> Result<f64, ()> {
     Ok(n)
 }
 
+/// `?attempt=` on an agent-session route: `Number(raw)` handed straight to
+/// `agentSessionDirectory`, which rejects anything but a safe integer in range
+/// with a 404. A coercion that is not a safe integer becomes `NaN` here, which
+/// that check rejects the same way.
+pub fn agent_attempt(raw: Option<&str>) -> Option<f64> {
+    raw.map(|raw| number(raw).unwrap_or(f64::NAN))
+}
+
 /// `?from=` semantics (`src/serve/session-ws.ts:119`): a missing query is `None`; a
 /// present value must coerce to a safe integer `>= 0`.
 pub fn parse_from(raw: Option<&str>) -> Result<Option<u64>, InvalidOffset> {

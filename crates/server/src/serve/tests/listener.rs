@@ -69,7 +69,7 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
             "GET",
             "/v3/tasks/one/session",
             "Authorization: Bearer token\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n",
-            "502",
+            "404",
         ),
     ] {
         let response = request(port, method, path, headers).await;
