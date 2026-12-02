@@ -1,5 +1,28 @@
 import type { SessionSocket } from '../term/client';
+import { CONNECTING_ERROR_CODE } from '../data/api';
 import type { ConnectionStatus } from './types';
+
+/** Tauri invoke error while the shell has no session yet or is mid-reconnect. */
+export function connectingInvokeError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  try {
+    const parsed = JSON.parse(message) as { code?: unknown };
+    if (parsed?.code === CONNECTING_ERROR_CODE) return true;
+  } catch {
+    /* plain-string fallback for older shells */
+  }
+  return message === 'Service is connecting' || message.endsWith(': Service is connecting');
+}
+function connectingReply(): Response {
+  return new Response(JSON.stringify({ error: { code: CONNECTING_ERROR_CODE, message: 'Service is connecting' } }), {
+    status: 503,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+/** Plain Error for stream/EventSource paths that cannot return an HTTP connecting reply. */
+function connectingStreamError(): Error {
+  return Object.assign(new Error('Service is connecting'), { code: CONNECTING_ERROR_CODE });
+}
 
 export interface IpcChannel { onmessage: (message: IpcMessage) => void }
 export interface IpcCore {
@@ -102,7 +125,12 @@ export function createIpcTransport(core: IpcCore | undefined) {
           if (message.size) void call('stream_ack',{streamId,size:message.size}).catch(()=>{});
         };
         signal?.addEventListener('abort', () => { stop(); controller.error(new DOMException('Aborted','AbortError')); }, {once:true});
-        pending = call(command,{...args,channel:pipe,streamId}).catch(error => { if (!finished) { finished = true; controller.error(error); } });
+        pending = call(command,{...args,channel:pipe,streamId}).catch(error => {
+          if (!finished) {
+            finished = true;
+            controller.error(connectingInvokeError(error) ? connectingStreamError() : error);
+          }
+        });
       }, cancel: stop,
     }, {highWaterMark:1024*1024,size:chunk=>chunk?.byteLength ?? 0});
     return new Response(body,{headers:{'content-type':'text/event-stream'}});
@@ -132,7 +160,13 @@ export function createIpcTransport(core: IpcCore | undefined) {
         }
       } else throw Error('Unsupported desktop route');
       const beforeRequest = delivery;
-      const reply = await call(command,{...args,instance:identity}) as Reply;
+      let reply: Reply;
+      try {
+        reply = await call(command,{...args,instance:identity}) as Reply;
+      } catch (error) {
+        if (connectingInvokeError(error)) return connectingReply();
+        throw error;
+      }
       if (command === 'service_snapshot' && reply.status >= 200 && reply.status < 300) {
         snapshotDelivery = Math.max(snapshotDelivery, beforeRequest);
       }

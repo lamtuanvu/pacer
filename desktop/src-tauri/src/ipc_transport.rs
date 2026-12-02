@@ -338,6 +338,17 @@ fn cancel_stream(
     }
 }
 
+/// Stable IPC error code when Shell.session is absent (signing in or mid-reconnect).
+pub const CONNECTING_ERROR_CODE: &str = "connecting";
+/// Structured Tauri invoke error: JSON `{"code":"connecting","message":…}` for the web transport.
+pub fn connecting_error() -> String {
+    serde_json::json!({
+        "code": CONNECTING_ERROR_CODE,
+        "message": "Service is connecting",
+    })
+    .to_string()
+}
+
 fn session(
     window: &WebviewWindow,
     app: &AppHandle,
@@ -351,7 +362,7 @@ fn session(
         .lock()
         .unwrap()
         .clone()
-        .ok_or("Service is connecting")?;
+        .ok_or_else(connecting_error)?;
     app_headers(&session.origin, instance)?;
     Ok(session)
 }
@@ -1474,6 +1485,17 @@ mod recovery_tests {
         drop(cancel);
         assert!(!waiter.await.unwrap());
         assert_eq!(*pending.lock().unwrap(), 1024 * 1024);
+    }
+}
+
+#[cfg(test)]
+mod connecting_error_tests {
+    use super::*;
+    #[test]
+    fn connecting_error_carries_a_typed_code() {
+        let value: Value = serde_json::from_str(&connecting_error()).unwrap();
+        assert_eq!(value["code"], CONNECTING_ERROR_CODE);
+        assert_eq!(value["message"], "Service is connecting");
     }
 }
 

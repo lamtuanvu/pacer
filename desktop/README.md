@@ -199,8 +199,10 @@ One Rust task owns the native `/v3/events` stream, including while the window
 is hidden. It parses incremental SSE, resumes by sequence, refreshes snapshots,
 and reconnects with delay. A concurrent heartbeat renews the `client.register`
 notifier lease every 30 seconds, including during snapshot reads and stream
-reconnection. Failure returns to recovery, obtains fresh sessions, and registers
-again. The lease lapses after exit, allowing the service to resume its fallback
+reconnection. After consecutive transient failures, the desktop probes the service
+with its existing cookies. If the service identity matches, it keeps the session
+and client ID and reopens the stream. An expired session, a changed service or
+exhausted recovery attempts trigger a fresh sign-in. The lease lapses after exit, allowing the service to resume its fallback
 notifications. A 401 from either webview reports `session_expired` through origin-scoped IPC.
 Navigation decisions use the target URL and cached completed page loads; they
 never query the webview URL during navigation, when WebKit may have no current URL.

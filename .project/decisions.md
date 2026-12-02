@@ -95,6 +95,30 @@ Draft-readiness clarification in the same proposed amendment: require current re
 
 ## Exceptions
 
+### UI24-1427 — desktop reconnect session reuse, merge before VoiceOver and desktop live checks
+
+Granted by @lamtuanvu on 2026-12-01. The maintainer told the planner to merge PR #1427 ("merge it") after its evidence reported manual VoiceOver and the desktop CT-11 rows as UNVERIFIED.
+
+Scope: PR #1427 only. Two checks may be outstanding at merge:
+- the manual VoiceOver/spoken-output check of the "Reconnecting to pacer…" status. VO-TEMP-2026-10 expired on 2026-11-22.
+- the desktop CT-11 observations: the desktop app keeps its signed-in session across a service stall (no new sign-in, the terminal stays, no red alert), and does a full sign-in after a service restart. The live harness cannot run them: its OTA fixture apps are synthetic 0.2.4 builds that the 0.20.1 sandbox service refuses, and a same-version build collides with the installed app.
+
+What was verified instead:
+- a sandbox service paused for about 20 s, with health recovering and the TUI staying attached;
+- at probe level, a same-identity probe reuses the session and a restart gets a 401 and a full sign-in;
+- desktop unit and stub-server tests (`cargo test`, 296 pass);
+- app and browser tests, and before/after screenshots at 1440 px in light and dark;
+- contrast and keyboard/focus checks, and the accessibility tree showing the polite `role="status"` region.
+
+Independent correctness and UI/accessibility reviews passed on the code. This entry does not turn the outstanding checks into a tested PASS, and it waives nothing else: later edits, failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains #1427, the maintainer confirms that:
+- a slow-service period logs `reusing signed-in session`, with no new sign-in and no red alert;
+- a service restart signs in again;
+- VoiceOver announces the reconnect status.
+
+Expiry: that first installed build, or 2026-12-31, whichever comes first. It cannot authorize other changes.
+
 ### CT11-1092 — nightly channel, live checks deferred to the first nightly
 
 Granted by @lamtuanvu on 2026-11-18. The maintainer told the planner to complete and merge the nightly update channel PRs (#1089, #1092, #1093).
