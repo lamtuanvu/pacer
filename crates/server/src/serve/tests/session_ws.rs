@@ -962,6 +962,10 @@ async fn client_close_releases_the_session_socket_even_with_a_stalled_outbox() {
     let (port, server) = listener(home.path(), HashMap::new()).await;
     let (sink, source) = connect_ws(port, &format!("/v3/tasks/{id}/session")).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
+    // A ping answered with a pong used to wait on the full outbox and hide the close.
+    let mut sink = sink;
+    sink.send(Message::Ping(vec![1].into())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
     drop(sink);
     drop(source);
     tokio::time::timeout(Duration::from_secs(5), released_rx)

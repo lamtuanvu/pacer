@@ -859,8 +859,10 @@ async fn relay(
     let mut sender_done = false;
 
     'relay: loop {
+        // Biased: a finished pump or sender is handled before the next client frame,
+        // so a failed session socket cannot be mistaken for a client error.
         let received = tokio::select! {
-            received = source.next() => received,
+            biased;
             _ = &mut sender => { sender_done = true; break }
             // The output pump queues its own terminal close (1000, 1002 or 1011).
             _ = &mut output => break,
@@ -870,6 +872,7 @@ async fn relay(
                 }
                 break;
             }
+            received = source.next() => received,
         };
         let message = match received {
             Some(Ok(message)) => message,
@@ -921,6 +924,8 @@ async fn relay(
             }
             queued.fetch_add(frame.len(), Ordering::SeqCst);
             if input_tx.send(frame).is_err() {
+                // The input pump already ended: its write failed (`socket` error).
+                let _ = control.send(close_with(1011, "Session socket closed"));
                 break 'relay;
             }
         }
