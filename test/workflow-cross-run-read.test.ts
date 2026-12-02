@@ -11,14 +11,18 @@ import { callOp } from "../src/api/ops";
 import { runCmd } from "../src/commands/run";
 import { stepCmd } from "../src/commands/run";
 import { main } from "../src/cli";
+import { startServer } from "../src/serve/http";
 import { createTask, updateTask } from "../src/tasks/store";
-import { issueWorkGrant, registerWork } from "../src/dispatch/work";
-import { issueRunGrant } from "../src/workflow/run-grant";
+import { issueWorkGrant, registerWork, revokeWorkGrants } from "../src/dispatch/work";
+import { issueRunGrant, revokeRunGrant } from "../src/workflow/run-grant";
 import { insertTurn } from "../src/workflow/wakeups";
+import { parseWorkflow } from "../src/workflow/parse";
 import {
-  insertRun, insertStep, recordDecision, type RunRow,
+  addDefinition, getRun, insertRun, insertStep, recordDecision, stepsOfRun, type RunRow,
 } from "../src/workflow/store";
 import type { Ctx } from "../src/types";
+
+const VALID = "id: t/ok\nversion: 1\nsteps:\n  work: { type: agent, kind: research, prompt: W }\n  done: { type: end }\nedges:\n  - [work, done]\n";
 
 const READS = ["run.get", "run.list", "workflow.list", "workflow.validate"] as const;
 const WRITES = ["run.decide", "step.skip", "step.retry", "step.result"] as const;
@@ -71,26 +75,43 @@ interface World {
   secret: string;
 }
 
-function world(narrow: boolean): World {
+function installWorkflow(ctx: Ctx, id: string) {
+  const source = `id: ${id}\nversion: 1\nsteps:\n  work: { type: agent, kind: research, prompt: W }\n  done: { type: end }\nedges:\n  - [work, done]\n`;
+  const parsed = parseWorkflow(source);
+  if (!parsed.def || parsed.errors.length > 0) {
+    throw new Error(parsed.errors.map(error => `${error.path}: ${error.message}`).join("; "));
+  }
+  addDefinition(ctx, parsed.def, source);
+}
+
+function world(narrow: boolean, stepStatus: "running" | "failed" = "running"): World {
   const ctx = fakeCtx();
   writeStrategy(ctx, narrow
     ? "messaging:\n  rules:\n    - {effect: deny, relation: [run_peer]}\n"
     : "");
+  installWorkflow(ctx, "t/a");
+  installWorkflow(ctx, "t/b");
   const repo = tmpDir();
-  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo, brief: "run A", title: "A" });
-  const other = insertRun(ctx, { workflow: "t/b", version: 1, repo, brief: "run B", title: "B" });
+  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo, brief: "run A", title: "A", stepMode: "plain" });
+  const other = insertRun(ctx, { workflow: "t/b", version: 1, repo, brief: "run B", title: "B", stepMode: "plain" });
   const stepTask = createTask(ctx, {
     brief: { goal: "step", repo }, kind: "research", requestedExecutor: null, timeoutS: 600,
   });
   const plain = createTask(ctx, {
     brief: { goal: "plain", repo }, kind: "research", requestedExecutor: null, timeoutS: 600,
   });
+  const otherStep = createTask(ctx, {
+    brief: { goal: "other step", repo }, kind: "research", requestedExecutor: null, timeoutS: 600,
+  });
   const orch = createTask(ctx, {
     brief: { goal: "orch", repo }, kind: "orchestrate", requestedExecutor: null, timeoutS: 600,
   });
   updateTask(ctx, orch.id, t => { t.state = "running"; });
   insertStep(ctx, {
-    runId: own.id, stepId: "work", attempt: 1, branch: "", taskId: stepTask.id, status: "running",
+    runId: own.id, stepId: "work", attempt: 1, branch: "", taskId: stepTask.id, status: stepStatus,
+  });
+  insertStep(ctx, {
+    runId: other.id, stepId: "work", attempt: 1, branch: "", taskId: otherStep.id, status: stepStatus,
   });
   insertTurn(ctx, {
     id: narrow ? "turn_narrow" : "turn_open", runId: own.id, planner: "claude-code", status: "running",
@@ -128,10 +149,10 @@ function params(w: World, op: Op, scope: Scope): Record<string, unknown> {
   if (op === "run.get") return { id };
   if (op === "run.list") return {};
   if (op === "workflow.list") return {};
-  if (op === "workflow.validate") return { source: "id: t\nversion: 1\n" };
-  if (op === "run.decide") return { id, step: "work", choice: "yes", reason: "because" };
+  if (op === "workflow.validate") return { source: VALID };
+  if (op === "run.decide") return { id, kind: "summary", summary: "since you looked" };
   if (op === "step.skip" || op === "step.retry") return { id, step: "work", expect_rev: 1 };
-  return { result: { ok: true } };
+  return { result: { marker: "caller-step" } };
 }
 
 function codeOf(error: unknown): string {
@@ -140,52 +161,106 @@ function codeOf(error: unknown): string {
   return "";
 }
 
-async function verdict(ctx: Ctx, op: Op, params: Record<string, unknown>, w: World, scope: Scope): Promise<"allow" | "deny"> {
+function workStep(ctx: Ctx, runId: string) {
+  return stepsOfRun(ctx, runId).find(step => step.stepId === "work" && step.attempt === 1);
+}
+
+async function verdict(ctx: Ctx, op: Op, opParams: Record<string, unknown>, w: World, scope: Scope): Promise<"allow" | "deny"> {
+  const target = scope === "own" ? w.own.id : w.other.id;
+  const otherId = scope === "own" ? w.other.id : w.own.id;
+  const before = JSON.stringify({
+    own: stepsOfRun(w.ctx, w.own.id),
+    other: stepsOfRun(w.ctx, w.other.id),
+    ownSummary: getRun(w.ctx, w.own.id)?.summary,
+    otherSummary: getRun(w.ctx, w.other.id)?.summary,
+  });
+  const unchanged = () => {
+    const after = JSON.stringify({
+      own: stepsOfRun(w.ctx, w.own.id),
+      other: stepsOfRun(w.ctx, w.other.id),
+      ownSummary: getRun(w.ctx, w.own.id)?.summary,
+      otherSummary: getRun(w.ctx, w.other.id)?.summary,
+    });
+    expect(after).toBe(before);
+  };
   try {
-    assertCallerCanInvoke(ctx, op, params);
+    assertCallerCanInvoke(ctx, op, opParams);
   } catch (error) {
-    if (codeOf(error) === "not_allowed") return "deny";
-    throw error;
+    expect(codeOf(error)).toBe("not_allowed");
+    unchanged();
+    return "deny";
   }
+  const deps = op === "step.retry" ? {
+    delegate: async (c: Ctx, input: { brief: { goal: string; repo?: string }; kind?: string | null; title?: string; requestId?: string }) => createTask(c, {
+      brief: { goal: input.brief.goal, repo: input.brief.repo ?? "" }, kind: input.kind ?? null, requestedExecutor: null, timeoutS: 60,
+      ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+    }),
+  } : undefined;
   try {
-    const result = await callOp(ctx, op, params) as { run?: { id: string }; decisions?: unknown } | { id: string }[];
+    const result = await callOp(ctx, op, opParams, deps);
     if (op === "run.list") {
       const ids = (result as { id: string }[]).map(row => row.id);
-      const want = scope === "own" ? w.own.id : w.other.id;
-      return ids.includes(want) ? "allow" : "deny";
-    }
-    if (op === "run.get") {
+      if (!ids.includes(target)) return "deny";
+    } else if (op === "run.get") {
       const got = result as { run: { id: string }; decisions?: { reason: string }[] };
-      if (got.run.id !== (scope === "own" ? w.own.id : w.other.id)) return "deny";
-      const person = !ctx.env.PACER_ROLE && !ctx.env.PACER_RUN_GRANT;
-      if (person) {
-        if (!got.decisions?.some(d => d.reason === w.secret)) return "deny";
-      } else if (got.decisions !== undefined) {
-        return "deny";
-      }
+      expect(got.run.id).toBe(target);
+      const person = !ctx.env.PACER_ROLE && !ctx.env.PACER_RUN_GRANT && !ctx.env.PACER_WORK_GRANT;
+      if (person) expect(got.decisions?.some(d => d.reason === w.secret)).toBe(true);
+      else expect(got.decisions).toBeUndefined();
+    } else if (op === "workflow.list") {
+      expect((result as { id: string }[]).some(row => row.id === "t/a")).toBe(true);
+    } else if (op === "workflow.validate") {
+      expect(result).toEqual({ ok: true, errors: [] });
+    } else if (op === "run.decide") {
+      expect(getRun(w.ctx, target)?.summary).toBe("since you looked");
+      expect(getRun(w.ctx, otherId)?.summary).toBeUndefined();
+    } else if (op === "step.skip") {
+      expect(workStep(w.ctx, target)?.status).toBe("done");
+      expect(workStep(w.ctx, target)?.result).toMatchObject({ skipped: true });
+      expect(workStep(w.ctx, otherId)?.status).toBe("failed");
+    } else if (op === "step.retry") {
+      const rows = stepsOfRun(w.ctx, target).filter(step => step.stepId === "work");
+      expect(rows.length).toBeGreaterThan(1);
+      expect(stepsOfRun(w.ctx, otherId).filter(step => step.stepId === "work")).toHaveLength(1);
+      expect(workStep(w.ctx, otherId)?.status).toBe("failed");
+    } else if (op === "step.result") {
+      expect(workStep(w.ctx, w.own.id)?.result).toEqual({ marker: "caller-step" });
+      expect(workStep(w.ctx, w.other.id)?.result).toBeUndefined();
     }
     return "allow";
   } catch (error) {
     const code = codeOf(error);
-    if (code === "not_allowed" || code === "not_found") return "deny";
-    return "allow";
+    expect(["not_allowed", "not_found"]).toContain(code);
+    unchanged();
+    return "deny";
   }
 }
 
 describe("caller × op × run", () => {
-  const open = world(false);
-  const narrowed = world(true);
   const cases = CALLERS.flatMap(caller =>
-    OPS.flatMap(op => (["own", "other"] as const).map(scope => ({ caller, op, scope }))));
+    OPS.flatMap(op => (["own", "other"] as const).map(scope => ({ caller, op, scope }))))
+    // step.result has no run id. A second "other" call would write the caller's own step again.
+    .filter(row => !(row.op === "step.result" && row.scope === "other"));
 
   for (const row of cases) {
     test(`${row.caller} ${row.op} ${row.scope} → ${expectVerdict(row.caller, row.op, row.scope)}`, async () => {
-      const w = row.caller === "step-narrowed" ? narrowed : open;
+      const failed = row.op === "step.skip" || row.op === "step.retry";
+      const w = world(row.caller === "step-narrowed", failed ? "failed" : "running");
       const ctx = callerCtx(w, row.caller);
       expect(await verdict(ctx, row.op, params(w, row.op, row.scope), w, row.scope))
         .toBe(expectVerdict(row.caller, row.op, row.scope));
     });
   }
+});
+
+test("step.result changes only the caller's step row", async () => {
+  const w = world(false);
+  const ctx = callerCtx(w, "step");
+  const beforeOther = workStep(w.ctx, w.other.id);
+  await callOp(ctx, "step.result", { result: { marker: "caller-step" } });
+  expect(workStep(w.ctx, w.own.id)?.result).toEqual({ marker: "caller-step" });
+  expect(workStep(w.ctx, w.other.id)).toEqual(beforeOther);
+  expect(JSON.stringify(workStep(w.ctx, w.other.id)?.result ?? null)).not.toContain("caller-step");
 });
 
 test("run show --json is run.get and omits the other run's decision log", async () => {
@@ -349,4 +424,195 @@ test("a project rule denying run_peer hides the other run", async () => {
   await expect(callOp(exec, "run.get", { id: other.id })).rejects.toThrow(`unknown run ${other.id}`);
   const listed = await callOp(exec, "run.list", {}) as { id: string }[];
   expect(listed.map(row => row.id)).not.toContain(other.id);
+});
+
+test("run show without --json still prints a foreign run when question.list is outside the grant", async () => {
+  const w = world(false);
+  updateTask(w.ctx, w.stepTaskId, t => { t.state = "running"; });
+  registerWork(w.ctx, w.stepTaskId, { allowDelegation: true });
+  const grant = issueWorkGrant(w.ctx, w.stepTaskId, 1);
+  const step = {
+    ...w.ctx,
+    env: {
+      ...w.ctx.env,
+      PACER_API: "inprocess",
+      PACER_ROLE: "executor",
+      PACER_TASK_ID: w.stepTaskId,
+      PACER_WORK_GRANT: grant,
+    },
+  };
+  const shown = await main(["run", "show", w.other.id], step);
+  expect(shown.code).toBe(0);
+  expect(shown.out).toContain(w.other.id);
+  expect(shown.out).not.toContain(w.secret);
+  const orch = await main(["run", "show", w.other.id], callerCtx(w, "orchestrator"));
+  expect(orch.code).toBe(0);
+  expect(orch.out).toContain(w.other.id);
+  expect(orch.out).not.toContain(w.secret);
+});
+
+test("a plain-mode step uses the CLI read path without a work grant and without person privileges", async () => {
+  const w = world(false);
+  const env: Ctx["env"] = { ...w.ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: w.stepTaskId };
+  delete env.PACER_API;
+  const ctx: Ctx = { ...w.ctx, env };
+  expect(ctx.env.PACER_WORK_GRANT).toBeUndefined();
+  expect(ctx.env.PACER_API).toBeUndefined();
+  const shown = await main(["run", "show", w.other.id], ctx);
+  expect(shown.code).toBe(0);
+  expect(shown.out).toContain(w.other.id);
+  expect(shown.out).not.toContain(w.secret);
+  const listed = await main(["run", "list"], ctx);
+  expect(listed.code).toBe(0);
+  expect(listed.out).toContain(w.own.id);
+  expect(listed.out).toContain(w.other.id);
+  const file = join(w.ctx.home, "wf.yaml");
+  writeFileSync(file, VALID);
+  const validated = await main(["workflow", "validate", file], ctx);
+  expect(validated.code).toBe(0);
+  expect(validated.out).toContain("ok");
+  const defs = await main(["workflow", "list"], ctx);
+  expect(defs.code).toBe(0);
+  expect(defs.out).toContain("t/a@1");
+  const json = await main(["run", "show", w.other.id, "--json"], ctx);
+  expect(json.code).toBe(0);
+  expect(json.out).toContain(w.other.id);
+  expect(json.out).not.toContain(w.secret);
+  const skipped = await main(["step", "skip", w.other.id, "work"], ctx);
+  expect(skipped.code).toBe(2);
+  expect(workStep(w.ctx, w.other.id)?.status).toBe("running");
+});
+
+test("list and get agree for a destination whose tree or project denies run_peer", async () => {
+  const ctx = fakeCtx();
+  writeStrategy(ctx);
+  const repoA = tmpDir();
+  const repoB = tmpDir();
+  const repoC = tmpDir();
+  const keyB = "github.com/example/dest-deny";
+  const keyC = "github.com/example/dest-allow";
+  const readerTop = createTask(ctx, { brief: { goal: "reader", repo: repoA }, kind: "feature", requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, readerTop.id, t => { t.state = "running"; t.origin = "external:claude-code"; });
+  registerWork(ctx, readerTop.id, { allowDelegation: true });
+  const step = createTask(ctx, { brief: { goal: "step", repo: repoA }, kind: "research", requestedExecutor: null, timeoutS: 600 });
+  registerWork(ctx, step.id, {}, readerTop.id);
+  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo: repoA, brief: "own" });
+  insertStep(ctx, { runId: own.id, stepId: "work", attempt: 1, branch: "", taskId: step.id, status: "running" });
+
+  const denyRoot = createTask(ctx, { brief: { goal: "deny root", repo: repoB }, kind: "feature", requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, denyRoot.id, t => {
+    t.state = "running";
+    t.origin = "external:claude-code";
+    t.repo = { key: keyB, label: "deny", path: repoB, source: "local" } as typeof t.repo;
+    t.messaging = { rules: [{ effect: "deny", relation: ["run_peer"] }] };
+  });
+  const denied = insertRun(ctx, { workflow: "t/b", version: 1, repo: repoB, brief: "denied", rootTaskId: denyRoot.id });
+
+  const allowRoot = createTask(ctx, { brief: { goal: "allow root", repo: repoC }, kind: "feature", requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, allowRoot.id, t => {
+    t.state = "running";
+    t.origin = "external:claude-code";
+    t.repo = { key: keyC, label: "allow", path: repoC, source: "local" } as typeof t.repo;
+  });
+  const allowed = insertRun(ctx, { workflow: "t/c", version: 1, repo: repoC, brief: "allowed", rootTaskId: allowRoot.id });
+
+  const exec = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: step.id } };
+  const gotAllowed = await callOp(exec, "run.get", { id: allowed.id }) as { run: { id: string }; decisions?: unknown };
+  expect(gotAllowed.run.id).toBe(allowed.id);
+  expect(gotAllowed.decisions).toBeUndefined();
+  await expect(callOp(exec, "run.get", { id: denied.id })).rejects.toThrow(`unknown run ${denied.id}`);
+  const listed = await callOp(exec, "run.list", {}) as { id: string }[];
+  const ids = listed.map(row => row.id);
+  expect(ids).toContain(own.id);
+  expect(ids).toContain(allowed.id);
+  expect(ids).not.toContain(denied.id);
+
+  await callOp(ctx, "project.messaging.set", {
+    repo: keyC, expect_rev: 0,
+    rules: [{ effect: "deny", relation: ["run_peer"] }],
+  });
+  await expect(callOp(exec, "run.get", { id: allowed.id })).rejects.toThrow(`unknown run ${allowed.id}`);
+  const narrowed = await callOp(exec, "run.list", {}) as { id: string }[];
+  expect(narrowed.map(row => row.id)).not.toContain(allowed.id);
+  expect(narrowed.map(row => row.id)).toContain(own.id);
+});
+
+test("a credential is the principal for authorization and redaction on every transport", async () => {
+  const w = world(false);
+  updateTask(w.ctx, w.stepTaskId, t => { t.state = "running"; });
+  registerWork(w.ctx, w.stepTaskId, { allowDelegation: true });
+  const grant = issueWorkGrant(w.ctx, w.stepTaskId, 1);
+  const noRole = {
+    ...w.ctx,
+    env: { ...w.ctx.env, PACER_WORK_GRANT: grant, PACER_TASK_ID: undefined, PACER_ROLE: undefined },
+  };
+  const local = await callOp(noRole, "run.get", { id: w.other.id }) as { run: { id: string }; decisions?: unknown };
+  expect(local.run.id).toBe(w.other.id);
+  expect(local.decisions).toBeUndefined();
+
+  const mismatched = {
+    ...w.ctx,
+    env: { ...w.ctx.env, PACER_ROLE: "executor", PACER_WORK_GRANT: grant, PACER_TASK_ID: w.plainTaskId },
+  };
+  await expect(callOp(mismatched, "run.get", { id: w.other.id })).rejects.toThrow(/Credential does not match the task identity/);
+
+  revokeWorkGrants(w.ctx, w.stepTaskId);
+  const stale = {
+    ...w.ctx,
+    env: { ...w.ctx.env, PACER_ROLE: "executor", PACER_WORK_GRANT: grant, PACER_TASK_ID: w.stepTaskId },
+  };
+  await expect(callOp(stale, "run.get", { id: w.other.id })).rejects.toThrow(/Expired or revoked work grant/);
+
+  const server = startServer(() => w.ctx, { port: 0, pumpMs: 0 });
+  try {
+    const live = issueWorkGrant(w.ctx, w.stepTaskId, 1);
+    updateTask(w.ctx, w.stepTaskId, t => { t.state = "running"; });
+    const httpGet = await fetch(`http://127.0.0.1:${server.port}/v3/ops/run.get`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${live}` },
+      body: JSON.stringify({ id: w.other.id }),
+    });
+    expect(httpGet.status).toBe(200);
+    const body = await httpGet.json() as { result: { run: { id: string }; decisions?: unknown } };
+    expect(body.result.run.id).toBe(w.other.id);
+    expect(body.result.decisions).toBeUndefined();
+    expect(body.result.decisions).toBe(local.decisions);
+
+    revokeWorkGrants(w.ctx, w.stepTaskId);
+    const httpStale = await fetch(`http://127.0.0.1:${server.port}/v3/ops/run.get`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${live}` },
+      body: JSON.stringify({ id: w.other.id }),
+    });
+    expect(httpStale.status).toBe(403);
+
+    const runGrantCtx = callerCtx(w, "orchestrator");
+    const httpList = await fetch(`http://127.0.0.1:${server.port}/v3/ops/run.list`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${runGrantCtx.env.PACER_RUN_GRANT}` },
+      body: "{}",
+    });
+    expect(httpList.status).toBe(200);
+    const listed = await httpList.json() as { result: { id: string }[] };
+    expect(listed.result.map(row => row.id)).toContain(w.other.id);
+    revokeRunGrant(w.ctx, "turn_open");
+    const httpRevoked = await fetch(`http://127.0.0.1:${server.port}/v3/ops/run.get`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${runGrantCtx.env.PACER_RUN_GRANT}` },
+      body: JSON.stringify({ id: w.own.id }),
+    });
+    expect(httpRevoked.status).toBe(403);
+    const ambient = {
+      ...w.ctx,
+      env: {
+        ...w.ctx.env,
+        PACER_ROLE: "executor",
+        PACER_RUN_GRANT: runGrantCtx.env.PACER_RUN_GRANT,
+        PACER_TASK_ID: w.stepTaskId,
+      },
+    };
+    await expect(callOp(ambient, "run.get", { id: w.other.id })).rejects.toThrow(/Expired or revoked run grant/);
+  } finally {
+    await server.stop();
+  }
 });

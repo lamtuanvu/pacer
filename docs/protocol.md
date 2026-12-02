@@ -7102,7 +7102,7 @@ Params JSON Schema:
 
 ### `run.get`
 
-One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, a live run grant (own tree), or a resolved run participant (another run too, unless a messaging rule denies run_peer). The decision log is included only for the person.
+One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The decision log is included only for the person.
 
 Params JSON Schema:
 
@@ -7125,7 +7125,7 @@ Params JSON Schema:
 
 ### `run.list`
 
-Runs, oldest first, optionally filtered by status. A resolved run participant sees every run, or only its own tree when a messaging rule denies run_peer.
+Runs, oldest first, optionally filtered by status. A resolved run participant sees runs in their own tree, and a foreign run only when both their messaging policy and that run's tree or project policy allow run_peer. List and get use the same decision.
 
 Params JSON Schema:
 

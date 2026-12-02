@@ -41,8 +41,7 @@ import {
 } from "../workflow/schema";
 import { requireStepWorker } from "../workflow/step-identity";
 import { spawnRunner, type SpawnRunner } from "../tasks/api";
-import { callerRunParticipant, canReadRun, orchestratorTaskIdForGrant, verifyRunGrant } from "../workflow/run-grant";
-import { crossRunReadsOpen } from "../workflow/run-read";
+import { callerRunParticipant, canReadRun, includeRunDecisions, orchestratorTaskIdForGrant, verifyRunGrant } from "../workflow/run-grant";
 import { PLANNERS } from "../config/strategy";
 import { callerParticipant, localHuman } from "../messaging/participants";
 import { publish } from "../link/publish";
@@ -73,9 +72,9 @@ function assertPersonCaller(ctx: Ctx): void {
   if (isExecutorSession(ctx)) throw new CoreError("not_allowed", WORKFLOW_OPS_REFUSAL);
 }
 
-/** Decision reasons stay with the person. Grants and run participants get the same omission. */
+/** Decision reasons stay with the person. The same verified principal that authorized the read. */
 function includeDecisions(ctx: Ctx): boolean {
-  return !ctx.env.PACER_RUN_GRANT && !isOrchestratorSession(ctx) && !isExecutorSession(ctx);
+  return includeRunDecisions(ctx);
 }
 
 /** Person, or a live grant / resolved participant. Ordinary executors keep the person-only refusal. */
@@ -257,7 +256,7 @@ export const workflowOps: Record<string, OpDef> = {
     },
   }),
   "run.get": op({
-    description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, a live run grant (own tree), or a resolved run participant (another run too, unless a messaging rule denies run_peer). The decision log is included only for the person.",
+    description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The decision log is included only for the person.",
     params: z.object({ id: runId }),
     handler: (ctx, p) => {
       // Own-tree grants and resolved participants may read. A run they may not
@@ -330,17 +329,13 @@ export const workflowOps: Record<string, OpDef> = {
     },
   }),
   "run.list": op({
-    description: "Runs, oldest first, optionally filtered by status. A resolved run participant sees every run, or only its own tree when a messaging rule denies run_peer.",
+    description: "Runs, oldest first, optionally filtered by status. A resolved run participant sees runs in their own tree, and a foreign run only when both their messaging policy and that run's tree or project policy allow run_peer. List and get use the same decision.",
     params: z.object({ status: status.optional() }),
     handler: (ctx, p) => {
       assertRunReader(ctx);
       const rows = listRuns(ctx, p.status as RunStatus | undefined);
-      const reader = callerRunParticipant(ctx);
-      if (!reader && !ctx.env.PACER_RUN_GRANT) return rows;
-      if (reader && crossRunReadsOpen(ctx, reader.taskId)) return rows;
-      const root = reader ? rootRunId(ctx, reader.runId) : verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT!)?.runId;
-      if (!root) return [];
-      return rows.filter(run => rootRunId(ctx, run.id) === root);
+      if (!ctx.env.PACER_RUN_GRANT && !ctx.env.PACER_WORK_GRANT && !callerRunParticipant(ctx)) return rows;
+      return rows.filter(run => canReadRun(ctx, run.id));
     },
   }),
   "run.answer": op({

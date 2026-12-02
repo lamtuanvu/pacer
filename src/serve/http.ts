@@ -4,6 +4,7 @@ import { startTaskHistory } from "../tasks/history";
 import { refreshConnectedIntegrations } from "../core/integrations";
 import { authorizeWorkGrant, authorizeAssistantGrant } from "../dispatch/work";
 import { RUN_GRANT_OPS, verifyRunGrant } from "../workflow/run-grant";
+import { isRunReadOp } from "../workflow/run-read";
 import { recoverOrphanTurns } from "../workflow/orchestrator";
 import { dispatchDatabase } from "../dispatch/store";
 import { workflowDatabase } from "../workflow/store";
@@ -771,7 +772,10 @@ export function startServer(
       if (runGrant) {
         if (!verifyRunGrant(requestCtx(), runGrant)) return new Response("forbidden\n", { status: 403 });
         const opName = pathname.startsWith("/v3/ops/") ? pathname.slice("/v3/ops/".length) : "";
-        if (!opName || !(RUN_GRANT_OPS as readonly string[]).includes(opName)) {
+        // Writes stay on RUN_GRANT_OPS. The Phase 6 reads (run.list, workflow.list,
+        // workflow.validate) are not in that list; the core applies the same gate
+        // the Rust front door reaches by forwarding the post.
+        if (!opName || !((RUN_GRANT_OPS as readonly string[]).includes(opName) || isRunReadOp(opName))) {
           return new Response("forbidden\n", { status: 403 });
         }
       }

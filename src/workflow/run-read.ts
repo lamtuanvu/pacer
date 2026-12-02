@@ -1,7 +1,9 @@
 // Cross-run reads for a resolved run participant (ADR 0011 amendment / ADR 0029).
-// Participation comes from stored rows only. Tree, project and global messaging
-// rules that deny the run_peer route narrow the read the same way they narrow
-// the message route. Writes stay on the run grant and the person.
+// Participation comes from stored rows only. A foreign run is readable only when
+// run_peer is allowed by the reader's messaging policy and by the policy
+// messaging would select for the destination: its tree, otherwise the project
+// of that tree's root task, then global rules and the default. Writes stay on
+// the run grant and the person.
 import type { Ctx } from "../types";
 import { taskDatabase } from "../tasks/store";
 import { effectivePolicy } from "../messaging/policy";
@@ -12,6 +14,7 @@ import {
   rootRunId,
   runByOrchestratorTaskIfPresent,
   stepByTaskIfPresent,
+  stepsOfRun,
   workflowSchemaPresent,
 } from "./store";
 
@@ -67,13 +70,13 @@ export function runParticipant(ctx: Ctx, taskId: string): RunParticipant | null 
 }
 
 /**
- * Whether the run_peer route is open for this task. First matching messaging
- * rule wins, in tree → project → global → default order. Rules that only
- * constrain a message (kind, repo, executor, grant) do not decide reads.
+ * Whether run_peer is allowed under one messaging policy. First matching rule
+ * wins, in tree → project → global → default order. Rules that only constrain
+ * a message (kind, repo, executor, grant) do not decide reads.
  */
-export function crossRunReadsOpen(ctx: Ctx, taskId: string): boolean {
+function runPeerAllowed(ctx: Ctx, taskId: string, scope: { root?: string }): boolean {
   const from = `task:${taskId}`;
-  const { rules } = effectivePolicy(ctx, { root: rootOf(ctx, from) });
+  const { rules } = effectivePolicy(ctx, scope.root ? { root: scope.root } : {});
   const position = isTop(ctx, from) ? "top" : "child";
   const matches = (rule: Rule): boolean => {
     if (rule.kinds || rule.repo || rule.executor || rule.grant) return false;
@@ -87,9 +90,30 @@ export function crossRunReadsOpen(ctx: Ctx, taskId: string): boolean {
   return !!rule && rule.effect === "allow";
 }
 
+/** Whether the reader's own tree, project and global rules leave run_peer open. */
+export function crossRunReadsOpen(ctx: Ctx, taskId: string): boolean {
+  return runPeerAllowed(ctx, taskId, { root: rootOf(ctx, `task:${taskId}`) });
+}
+
+/**
+ * The destination run's policy root: its recorded root task, otherwise its
+ * orchestrator task, otherwise a step task. Messaging selects a cross-tree
+ * policy from the recipient tree the same way.
+ */
+function destinationPolicyRoot(ctx: Ctx, runId: string): string | undefined {
+  const run = getRun(ctx, runId);
+  if (!run) return undefined;
+  const taskId = run.rootTaskId
+    ?? run.orchestratorTaskId
+    ?? stepsOfRun(ctx, runId).find(step => step.taskId)?.taskId;
+  if (!taskId) return undefined;
+  return rootOf(ctx, `task:${taskId}`);
+}
+
 /** True when `targetRunId` exists and this participant may read it. */
 export function mayReadRun(ctx: Ctx, reader: RunParticipant, targetRunId: string): boolean {
   if (!getRun(ctx, targetRunId)) return false;
   if (rootRunId(ctx, targetRunId) === rootRunId(ctx, reader.runId)) return true;
-  return crossRunReadsOpen(ctx, reader.taskId);
+  if (!crossRunReadsOpen(ctx, reader.taskId)) return false;
+  return runPeerAllowed(ctx, reader.taskId, { root: destinationPolicyRoot(ctx, targetRunId) });
 }

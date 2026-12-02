@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { connectClient } from "../api/client";
 import { assertCallerCanInvoke } from "../api/caller-policy";
 import { callOp, type OpDeps } from "../api/ops";
+import { plainParticipantRead } from "../workflow/run-grant";
 import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
 import type { Ctx } from "../types";
@@ -14,6 +15,9 @@ const USAGE = "usage: pacer workflow validate <file> | add <file> | list [--json
 
 async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps: OpDeps): Promise<unknown> {
   assertCallerCanInvoke(ctx, op, params);
+  // A plain-mode step has no bearer. The read stays on this participant ctx
+  // and never falls through to the operator token.
+  if (ctx.env.PACER_API === "inprocess" || plainParticipantRead(ctx, op)) return callOp(ctx, op, params, deps);
   const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
   try {
     return client.kind === "inprocess" ? await callOp(ctx, op, params, deps) : await client.call(op, params);

@@ -28,6 +28,7 @@ import {boundedGitRead} from "./git";
 import { withLock, withLockSync } from "./lock";
 import { isExecutorSession } from "../install/role";
 import { authorizeAssistantGrant, getWork, registerWork, requireWorkScope, authorizeWorkGrant, workOptionsSchema, workTree, workTotals, workWaitTotals, workEvents, pendingChildren, pendingDependencies, syncDependentWaits, beginChildWait, endChildWait, type WorkOptions } from "../dispatch/work";
+import { authorizeEnforcementToken } from "../dispatch/enforcement-token";
 import { appendWorkEvent, dispatchDatabase, boundedJson } from "../dispatch/store";
 import { recordWorkReview } from "../dispatch/learning";
 import { pidAlive } from "../link/store";
@@ -343,8 +344,23 @@ export function authorizeWorkOperation(ctx:Ctx,name:string,params:unknown):void{
  if(ctx.env.PACER_ROLE==="orchestrator"){
   throw new CoreError("not_allowed","PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT");
  }
+ // A presented work grant is checked before any run read. Ambient PACER_TASK_ID
+ // cannot authorize a read, or stand in for an expired or mismatched grant.
+ if(ctx.env.PACER_WORK_GRANT){
+  const caller=authorizeWorkGrant(ctx,ctx.env.PACER_WORK_GRANT);
+  const envId=ctx.env.PACER_TASK_ID;
+  if(typeof envId==="string"&&envId&&envId!==caller.taskId)throw new CoreError("not_allowed","Credential does not match the task identity");
+ }
+ // An enforcement credential is verified before a run read. It is not a bypass
+ // for a stale task id, and it does not widen the step-self operations below.
+ if(isRunReadOp(name)&&ctx.env.PACER_ENFORCEMENT_TOKEN){
+  const enf=authorizeEnforcementToken(ctx,ctx.env.PACER_ENFORCEMENT_TOKEN);
+  const envId=ctx.env.PACER_TASK_ID;
+  if(typeof envId==="string"&&envId&&envId!==enf.taskId)throw new CoreError("not_allowed","Credential does not match the task identity");
+ }
  // Resolved run participants may read run state even when a work grant would
  // otherwise refuse the operation. The handler checks the target and redacts.
+ // The principal is the verified credential when one is present (callerRunParticipant).
  if(isRunReadOp(name)&&callerRunParticipant(ctx))return;
  // A step worker reports on its own step with its attempt credential (ADR 0029 decision 10). Anything
  // that does not verify falls through to the refusals below.
