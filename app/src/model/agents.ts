@@ -5,7 +5,7 @@ import { suggestTier, tierLabels } from "./executor-models";
 import { formatContext, MATRIX_DIFFICULTIES, type MatrixDifficulty, type MatrixDraft, type MatrixRow, type MatrixTier } from "./model-matrix";
 
 /** Listings an agent reads from its own model list (Codex's saved list, `cursor-agent models`, `agy models`). */
-export const AGENT_LISTINGS: readonly string[] = ["codex", "cursor", "agy"];
+export const AGENT_LISTINGS: readonly string[] = ["codex", "cursor", "grok", "agy"];
 
 /** A rated size; "unknown" (unrated) is never suggested. */
 export type ModelSize = Exclude<MatrixTier, "unknown">;

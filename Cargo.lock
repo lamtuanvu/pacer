@@ -1801,6 +1801,7 @@ dependencies = [
  "pacer-config",
  "pacer-js-json",
  "rand 0.9.5",
+ "regex",
  "rustix",
  "serde_json",
  "sha2",

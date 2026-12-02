@@ -52,6 +52,14 @@ export function accountSignIn(ctx: Ctx, account: AccountCfg, scope: EvidenceScop
   if (!login) return { signedIn: null };
   const fix = fixText(login.fix);
   if (!login.loggedIn) return { signedIn: false, reason: `signed out — ${fix}`, fix };
+  return verifiedSignIn(ctx, scope, fix, () => {
+    try { return statSync(login.file).mtimeMs / 1000; }
+    catch { return 0; }
+  });
+}
+
+/** A later, positively observed login can retire authentication failures only at the scope where each occurred. */
+export function verifiedSignIn(ctx: Ctx, scope: EvidenceScope, fix: string, observedAt: () => number): SignInState {
   // A name-only or differently scoped failure cannot describe this account identity.
   const snapshot = readEvidence(ctx, scope), observation = authObservation(ctx, scope);
   const facts = [...snapshot.evidence.facts.availability];
@@ -65,8 +73,7 @@ export function accountSignIn(ctx: Ctx, account: AccountCfg, scope: EvidenceScop
       && (["account", "identity", "runner", "model", "host"] as const).every(key => recovery.scope[key] === f.scope[key])));
   if (failures.length) {
     const failedAt = Math.max(...failures.map(f => f.observedAt!));
-    let changedAt = 0;
-    try { changedAt = statSync(login.file).mtimeMs / 1000; } catch { /* The indicator came from the environment. */ }
+    const changedAt = observedAt();
     if (changedAt <= failedAt || changedAt > ctx.now) return { signedIn: false, reason: `signed out — authentication failed; ${fix}`, fix };
     return { signedIn: true, recoveredAt: changedAt, recoveredScopes: failures.map(f => f.scope) };
   }

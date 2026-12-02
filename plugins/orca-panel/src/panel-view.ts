@@ -357,7 +357,7 @@ export function executorShortLabel(id: string | null | undefined, _executors: an
   if (!id) return null
   const agent = id.split('@')[0]!.split('#')[0]!
   const map: Record<string, string> = {
-    'claude-code': 'Claude', claude: 'Claude', codex: 'Codex', cursor: 'Cursor',
+    'claude-code': 'Claude', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build',
     opencode: 'OpenCode', agy: 'Antigravity', antigravity: 'Antigravity', local: 'Local model',
   }
   return map[agent.toLowerCase()] ?? agent
@@ -367,7 +367,7 @@ export function plannerAgentDisplay(agent: string | null | undefined): string {
   if (!agent) return 'Planner'
   const key = agent.toLowerCase()
   const map: Record<string, string> = {
-    'claude-code': 'Claude', claude: 'Claude', codex: 'Codex', cursor: 'Cursor',
+    'claude-code': 'Claude', claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build',
     opencode: 'OpenCode', agy: 'Antigravity', antigravity: 'Antigravity', local: 'Local model',
   }
   return map[key] ?? agent

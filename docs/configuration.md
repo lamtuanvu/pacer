@@ -21,16 +21,16 @@ Legacy `providers:` settings are automatically migrated to the current `accounts
 
 ## Providers
 
-Native IDs are `claude-code`, `codex`, `cursor` and `agy`. Other provider IDs need `via: opencode` and a `model` such as `provider/model`. See [executors](executors.md).
+Native IDs are `claude-code`, `codex`, `cursor`, `grok` and `agy`. Other provider IDs need `via: opencode` and a `model` such as `provider/model`. See [executors](executors.md).
 
 | Usage | Meaning and required fields |
 | --- | --- |
 | quota | Local Claude/Codex rate-limit readings; OpenCode-routed quota requires `quota_source: arkcli`. |
-| reactive | Available until a recorded/detected limit expires; default `cooldown: 6h`. Cursor and agy use this by default. |
+| reactive | Available until a recorded/detected limit expires; default `cooldown: 6h`. Cursor, Grok Build and agy use this by default. |
 | metered | OpenCode token totals against `budget: {weekly_tokens: 20M}`; this budget is required. |
 | unmetered | No usage quota measurement; suitable for local models. |
 
-Confirmed exhausted budgets exclude providers when `allow_paid` is false. `allow_paid` permits execution beyond a measured budget, but never overrides a user block or confirmed unavailability, purchases credits or configures billing. Durations support `s`, `m`, `h` and `d`. Native providers may set `model`; Cursor and agy cannot use `quota`.
+Confirmed exhausted budgets exclude providers when `allow_paid` is false. `allow_paid` permits execution beyond a measured budget, but never overrides a user block or confirmed unavailability, purchases credits or configures billing. Durations support `s`, `m`, `h` and `d`. Native providers may set `model`; Cursor, Grok Build and agy cannot use `quota`.
 
 Use `pacer account set <name> --allow-paid true|false` to change the `allow_paid` setting for an account. When enabling paid overflow, pacer displays a warning that it may launch the account after its included quota is used up, which can spend paid credits. The account list shows `· paid overflow on` for accounts with `allow_paid` enabled. Like other `pacer account` changes, it first converts a legacy `providers:` strategy to accounts and runners and keeps the original as `strategy.yaml.pre-accounts.bak`.
 
@@ -129,7 +129,7 @@ plugins:
   policy: {mode: closed}
 ```
 
-Policies are `priority` (default), `even`, `burn-before-reset` and `cheapest-first`. Priority follows `order`, whose default is `[codex, cursor, agy, opencode]` filtered to configured providers; `opencode` expands to OpenCode-routed candidates. Expiring capacity moves forward, ahead-of-pace usage moves back and unknown usage moves down one place. Other policies score pace, remaining capacity or usage tiers. The planner, unavailable CLIs and blocked/broken executors are excluded from routing.
+Policies are `priority` (default), `even`, `burn-before-reset` and `cheapest-first`. Priority follows `order`, whose default is `[codex, cursor, grok, agy, opencode]` filtered to configured providers; `opencode` expands to OpenCode-routed candidates. Expiring capacity moves forward, ahead-of-pace usage moves back and unknown usage moves down one place. Other policies score pace, remaining capacity or usage tiers. The planner, unavailable CLIs and blocked/broken executors are excluded from routing.
 
 `pacing.balance` defaults to `off`. `least-loaded` keeps the budget order but starts each task on the least-loaded executor within a band of equally acceptable candidates, sorting by tasks running over `max_tasks` (host limit or 1 when unset). Bands follow the policy order: uncertain fallbacks stay last, verdict tiers never mix (near-limit capacity ranks behind headroom), `accounts: fill` still uses one account before the next, and under `cheapest-first` metered executors never pass cheaper ones. A runner's `requestedExecutor` and a drain reservation always win over the reorder. `pacer route` and `dispatch.explain` show the same order the runner picks.
 

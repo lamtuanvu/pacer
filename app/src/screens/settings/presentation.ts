@@ -7,7 +7,7 @@ export function settingsText(value: string): string {
   if (/--help.*failed/i.test(value)) return "The agent could not be checked. Review its setup in Agents and run Diagnostics again.";
   if (/pacer uninstall\b/i.test(value)) return "Disconnect the planner from Budget & pacing to undo these changes.";
   if (/\b\w+: (?:true|false)(?:;|$)|\/v[23]\//.test(value)) return "Review the connection in Diagnostics, then try again.";
-  return value.replace(/\/(?:Users|Volumes|home)\/[^\s,;]+/g, path => displayPath(path)).replace(/(?<![\w./-])(?:claude-code|codex|opencode|antigravity|cursor)(?:#[\w.-]*\w)?(?:@[\w.-]*\w)?(?![\w/-]|\.\w)/g, id => id.startsWith("opencode#") ? `OpenCode · ${id.slice(9).replace("@", " on ")}` : executorLabel(id));
+  return value.replace(/\/(?:Users|Volumes|home)\/[^\s,;]+/g, path => displayPath(path)).replace(/(?<![\w./-])(?:claude-code|codex|opencode|antigravity|cursor|grok)(?:#[\w.-]*\w)?(?:@[\w.-]*\w)?(?![\w/-]|\.\w)/g, id => id.startsWith("opencode#") ? `OpenCode · ${id.slice(9).replace("@", " on ")}` : executorLabel(id));
 }
 
 /** The service may return another machine's home; do not expose that absolute path. */

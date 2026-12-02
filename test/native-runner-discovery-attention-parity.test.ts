@@ -113,6 +113,7 @@ test("runner.add declares runners and routing like TypeScript; check jobs and te
   const block = strategy(`${STRATEGY}routing:\n  - kinds: [tests]\n    executors: [codex]\n  - default: [codex]\n`);
   const hosts = strategy(`${STRATEGY}hosts:\n  box: {ssh: box}\n`);
   for (const [params, setup] of [
+    [{agent: "grok", test: false}, strategy()],
     [{agent: "cursor", test: false}, strategy()],
     [{agent: "cursor", test: false, kinds: ["docs"], max_tasks: 2}, strategy()],
     [{agent: "cursor", test: false, kinds: ["docs"], rank: 0, model: "m"}, block],

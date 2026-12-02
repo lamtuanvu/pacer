@@ -14,7 +14,7 @@ pub fn resolve_runner<'a>(s: &'a Value, id: &str) -> Option<&'a Value> {
         return Some(runner);
     }
     let (agent, account, host) = if s["accounts"][id]["kind"] == "endpoint"
-        && !["claude-code", "codex", "cursor", "agy", "opencode"].contains(&id)
+        && !["claude-code", "codex", "cursor", "grok", "agy", "opencode"].contains(&id)
     {
         ("opencode", Some(id), None)
     } else {
@@ -30,7 +30,7 @@ pub fn resolve_runner<'a>(s: &'a Value, id: &str) -> Option<&'a Value> {
         if accounts.next().is_some() {
             return None;
         }
-        if !["claude-code", "codex", "cursor", "agy", "opencode"].contains(&agent)
+        if !["claude-code", "codex", "cursor", "grok", "agy", "opencode"].contains(&agent)
             || !segment(agent)
             || account.is_some_and(|a| !segment(a))
             || host.is_some_and(|h| !segment(h))
@@ -43,6 +43,7 @@ pub fn resolve_runner<'a>(s: &'a Value, id: &str) -> Option<&'a Value> {
         "claude-code" => "claude",
         "codex" => "codex",
         "cursor" => "cursor",
+        "grok" => "grok",
         "agy" => "agy",
         _ => "endpoint",
     };

@@ -18,14 +18,19 @@ async function change(ctx: Ctx, verb: "add" | "rm", reference: string, options: 
     // Remote rules (agents, account homes) are enforced when the edited strategy is validated.
     if(parsed.host && !Object.hasOwn(s.hosts,parsed.host)) throw Error(`unknown host ${parsed.host} (hosts: ${Object.keys(s.hosts).join(', ') || 'none'})`);
     const defaults=runnerDefaults(s.accounts); delete defaults.opencode;
-    const name=parsed.account ?? defaults[parsed.agent],a=s.accounts[name ?? ''];
-    if(!a || !allowedPair(parsed.agent,a.kind)) throw Error('agent/account pairing not allowed or account not found');
-    const id=formatRunnerId({...parsed,account:a.name},defaults);
+    // Adding the local Grok executor also creates its default reactive account on existing installations.
+    const createGrok = verb === "add" && reference === "grok" && !defaults.grok && !Object.hasOwn(s.accounts, "grok");
+    if (createGrok) defaults.grok = "grok";
+    const name = parsed.account ?? defaults[parsed.agent];
+    const account = name ? s.accounts[name] : undefined;
+    if (!createGrok && (!account || !allowedPair(parsed.agent, account.kind))) throw Error('agent/account pairing not allowed or account not found');
+    const id = formatRunnerId({ ...parsed, account: name ?? null }, defaults);
     if(verb==='add') {
       if(s.runners[id]) throw Error(`runner ${id} already exists`);
-      const providerModel=missingProviderModel(a,options.model);
+      const providerModel = account && missingProviderModel(account, options.model);
       if(providerModel) throw new CoreError("invalid_input",`${id} needs a model: ${providerModel}`,"Choose a model, then add the agent again.");
       const diff=await edit(doc=>{
+        if (createGrok) doc.addMappingEntry("accounts", "grok", { kind: "grok", usage: "reactive" });
         const settings = {...(options.model ? {model:options.model} : {}), ...(options.max_tasks !== undefined ? {max_tasks:options.max_tasks}:{}), ...(options.test !== undefined ? {test:options.test}:{})};
         if(Object.keys(settings).length) doc.addMappingEntry('runners',id,settings);
         // Materialize the effective routing before adding a runner, preserving every rule.

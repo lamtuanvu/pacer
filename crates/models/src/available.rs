@@ -38,6 +38,8 @@ pub enum ModelSource {
     Codex,
     /// `cursor-agent models`, for the pick list only.
     Cursor,
+    /// Grok Build listing, for the pick list only.
+    Grok,
     /// `agy models`, for the pick list only.
     Agy,
     Discovery,
@@ -51,6 +53,7 @@ impl ModelSource {
             Self::Connection => "connection",
             Self::Codex => "codex",
             Self::Cursor => "cursor",
+            Self::Grok => "grok",
             Self::Agy => "agy",
             Self::Discovery => "discovery",
             Self::None => "none",
@@ -221,7 +224,7 @@ pub(crate) fn read_cache(path: &Path, now: f64, agents: bool) -> Cached {
     // model checks read only OpenCode listings.
     match v.get("source").and_then(Value::as_str) {
         Some("opencode") => {}
-        Some("cursor" | "agy") if agents => {}
+        Some("cursor" | "grok" | "agy") if agents => {}
         _ => return Cached::Miss,
     }
     if !matches!(v.get("models"), Some(Value::Null | Value::Array(_))) {
