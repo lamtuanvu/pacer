@@ -17,7 +17,7 @@ pub use branches::read_branches;
 pub use git::{git_read_unmarked, git_read_within};
 pub use identity::{add_repo, canonical, register_repo, resolve_repo_read_only};
 pub use probe::{Probe, cached_canonical, cached_path, mark_unreachable, schedule_refresh};
-pub use remove::{remove_needs_core, remove_repo};
+pub use remove::remove_repo;
 
 use pacer_foundation::{
     Ctx,
@@ -61,15 +61,10 @@ fn state_file(home: &Path, name: &str) -> PathBuf {
     home.join("state").join(name)
 }
 
-/// Registries TypeScript reads in ways this crate does not reproduce: lone surrogates, nesting
-/// deeper than 128 levels, a FIFO or other special file, entries `listRepos` fails on with
-/// engine `TypeError` text (not an object, a non-string `key` or `path`, a `lastUsed` without a
-/// primitive value), relative entry paths and alias texts (maintainer decision Q4), sort keys
-/// whose NaN comparisons make the order engine-specific, aliases that throw on conversion to a
-/// property key or name an inherited `Object.prototype` property, and, for a caller that
-/// `writes` the registry, a directory at either path.
-pub fn registry_needs_core(home: &Path, writes: bool) -> bool {
-    Registry::read(home, writes).needs_core
+/// Retained for predicates in other slices: since B8-4 (maintainer decision Q3/Q4) every
+/// registry shape is answered by this crate, so no registry input needs the TypeScript reader.
+pub fn registry_needs_core(_home: &Path, _writes: bool) -> bool {
+    false
 }
 
 /// Node `path.basename` without an extension argument.
@@ -125,7 +120,7 @@ fn pairs<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec<(String, Strin
 /// `repoFor(ctx, path)` in its wire key order: the registered entry with its label, else the
 /// `fallback` reference of the cached canonical path.
 pub fn repo_for(pacer_home: &Path, path: &str) -> Value {
-    let registry = Registry::read(pacer_home, false);
+    let registry = Registry::read(pacer_home);
     let real = cached_canonical(path);
     if let Some(entry) = registry.registered(&real) {
         let labels = labels_for(&pairs(&registry.entries()));
@@ -136,7 +131,7 @@ pub fn repo_for(pacer_home: &Path, path: &str) -> Value {
 
 /// `registeredRepo(ctx, path)`: `repoFor` of a path inside a registered checkout.
 pub fn registered_repo(pacer_home: &Path, path: &str) -> Option<Value> {
-    Registry::read(pacer_home, false).registered(&cached_canonical(path))?;
+    Registry::read(pacer_home).registered(&cached_canonical(path))?;
     Some(repo_for(pacer_home, path))
 }
 
@@ -236,7 +231,7 @@ fn list(registry: &Registry, keys: &HashSet<String>) -> (Vec<RepoRef>, Vec<Strin
 
 /// `listRepos(ctx, [])`: no task keys and nothing pruned or written.
 pub fn list_repos_read_only(pacer_home: &Path) -> Vec<RepoRef> {
-    list(&Registry::read(pacer_home, false), &HashSet::new()).0
+    list(&Registry::read(pacer_home), &HashSet::new()).0
 }
 
 static LAST_PRUNED: LazyLock<Mutex<HashMap<PathBuf, f64>>> = LazyLock::new(Mutex::default);
@@ -259,12 +254,8 @@ fn prune(ctx: &Ctx, stale: &[String]) -> Result<(), CoreError> {
         return Ok(());
     }
     with_lock(ctx, "repos", LockOptions::default(), || {
-        let Registry {
-            mut reg,
-            needs_core,
-            ..
-        } = Registry::read(&ctx.pacer_home, false);
-        if needs_core || file.is_dir() {
+        let mut reg = Registry::read(&ctx.pacer_home).reg;
+        if file.is_dir() {
             return Ok(());
         }
         reg.retain(|name, _| !stale.contains(name));
@@ -278,7 +269,7 @@ fn prune(ctx: &Ctx, stale: &[String]) -> Result<(), CoreError> {
 /// active or recent tasks still use. A caller that is not read-only also prunes the rest.
 pub fn list_repos(ctx: &Ctx, read_only: bool) -> Result<Vec<RepoRef>, CoreError> {
     let keys = recent_keys(ctx)?;
-    let (repos, stale) = list(&Registry::read(&ctx.pacer_home, false), &keys);
+    let (repos, stale) = list(&Registry::read(&ctx.pacer_home), &keys);
     if !read_only {
         prune(ctx, &stale)?;
     }

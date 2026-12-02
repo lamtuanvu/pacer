@@ -35,7 +35,7 @@ pub fn project_strategy_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> 
         .as_str()
         .is_some_and(|repo| Path::new(repo).is_absolute());
     repo_registry::registry_needs_core(&ctx.pacer_home, registers)
-        || strategy_load::native_load(&ctx.pacer_home).is_none()
+        || strategy_load::strategy_forward_class(&ctx.pacer_home)
         || policy_file_needs_core(&ctx.pacer_home)
 }
 

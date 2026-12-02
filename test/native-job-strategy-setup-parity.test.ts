@@ -219,14 +219,49 @@ test.skipIf(!front)("strategy.preview without a loadable current strategy matche
     expect(native, String(text)).toEqual(await exchange(dir, cases, true));
     expect(JSON.parse(native[0]!).error.data).toEqual({ code: "invalid_input", hint: "Use strategy.list to choose a strategy and strategy.preview to validate a draft." });
   }
-  // YAML syntax and read errors carry the runtime's own text.
-  for (const text of ["planner: [\n", ""]) {
+  // S0/Q1: YAML syntax and read errors answer natively with Rust's own text. Compare the
+  // code and hint with TypeScript and freeze the message in a golden fragment.
+  const assertS0 = (native: string[], forwarded: string[], fragment: string) => {
+    native.forEach((line, i) => {
+      const got = JSON.parse(line).error, want = JSON.parse(forwarded[i]!).error;
+      expect(`${i}: code ${got.data?.code}`).toBe(`${i}: code ${want.data?.code}`);
+      expect(`${i}: hint ${JSON.stringify(got.data?.hint)}`).toBe(`${i}: hint ${JSON.stringify(want.data?.hint)}`);
+      expect(`${i}: message ${got.message}`).toContain(fragment);
+    });
+  };
+  for (const [text, fragment] of [["planner: [\n", "YAML syntax error:"], ["", "empty strategy document"]] as const) {
     current(text);
-    expect(await exchange(dir, cases, false, {}, false), text).toEqual(await exchange(dir, cases, true));
+    assertS0(await exchange(dir, cases, false), await exchange(dir, cases, true), fragment);
   }
   current(null);
   mkdirSync(path);
-  expect(await exchange(dir, cases, false, {}, false)).toEqual(await exchange(dir, cases, true));
+  assertS0(await exchange(dir, cases, false), await exchange(dir, cases, true), "Is a directory");
+  rmSync(path, { recursive: true, force: true });
+}, 120000);
+
+test.skipIf(!front)("strategy.preview answers the YAML and active-name forward classes natively", async () => {
+  const dir = home(), path = join(dir, ".pacer", "strategy.yaml");
+  const cases = requests([["strategy.preview", { draft: { from: "default", set: { "pacing.order": ["codex"] } } }]]);
+  const assertGolden = async (fragment: string) => {
+    const [native, forwarded] = await Promise.all([exchange(dir, cases, false), exchange(dir, cases, true)]);
+    const got = JSON.parse(native[0]!).error, want = JSON.parse(forwarded[0]!).error;
+    expect(got.code).toBe(want.code);
+    expect(got.data?.code).toBe(want.data?.code);
+    expect(got.data?.hint).toBe(want.data?.hint);
+    expect(got.message).toContain(fragment);
+  };
+  for (const [text, fragment] of [
+    ["\tplanner: claude-code\n", "accounts must be a non-empty mapping"],
+    ["<<: {a: 1}\n", "accounts must be a non-empty mapping"],
+    ["a: &k {b: 1}\nc: *k\n", "accounts must be a non-empty mapping"],
+    ["a:\n  __proto__: {}\n", "accounts must be a non-empty mapping"],
+  ] as const) {
+    writeFileSync(path, text);
+    await assertGolden(fragment);
+  }
+  writeFileSync(path, STRATEGY);
+  writeFileSync(join(dir, ".pacer", "active"), "..\n");
+  await assertGolden("no strategy found at");
 }, 120000);
 
 test.skipIf(!front)("executor.setup.models from a fresh catalog and executor.setup.connect match forced forwarding", async () => {

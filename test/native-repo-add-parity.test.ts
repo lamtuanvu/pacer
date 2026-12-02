@@ -124,6 +124,51 @@ for (const transport of ["stdio", "http"] as const) {
   }, 180_000);
 }
 
+/** Native-only golden cases: registries that used to forward are registered by Rust (B8-4). */
+test("native repo.add registers on registries that used to forward", () => {
+  const home = mkdtempSync(join(tmpdir(), "native-ra-golden-"));
+  repos(home);
+  const state = join(home, "state");
+  const run = (reposText?: string, aliasesText?: string) => {
+    mkdirSync(state, {recursive: true});
+    for (const [file, text] of [["repos.json", reposText], ["repo-paths.json", aliasesText]] as const) {
+      if (text === undefined) continue;
+      const path = join(state, file);
+      rmSync(path, {force: true});
+      writeFileSync(path, text);
+    }
+    const input = JSON.stringify({op: "repo.add", params: {path: join(home, "app")}, home, now: NOW}) + "\n";
+    return JSON.parse(execFileSync(driver(), [], {input}).toString());
+  };
+
+  // A null entry is skipped; a string alias file is treated as {} and rewritten as an object.
+  let out = run('{"/x":null}', '"abc"');
+  expect(out).not.toHaveProperty("forwarded");
+  expect(out.result.key).toBe("github.com/acme/app");
+  // repo.add only rewrites the alias file for a linked checkout, so the string stays.
+  expect(read(home, "state/repo-paths.json")).toBe('"abc"');
+
+  // A lone surrogate in a string keeps its UTF-16 units on rewrite.
+  const surrogate = '{"/a":{"key":"k\\ud800","path":"/a","lastUsed":1}}';
+  out = run(surrogate);
+  expect(out).not.toHaveProperty("forwarded");
+  expect(read(home, "state/repos.json")).toContain("\\ud800");
+
+  // Nesting past 128 reads as {} and is rewritten with only the new registration.
+  const deep = `{"/a":{"key":"k","path":"/a","lastUsed":1,"d":${"[".repeat(129)}${"]".repeat(129)}}}`;
+  out = run(deep);
+  expect(out).not.toHaveProperty("forwarded");
+  expect(read(home, "state/repos.json")).not.toContain('"d":');
+
+  // A directory at either registry path is an internal write error.
+  for (const name of ["repos.json", "repo-paths.json"]) {
+    const path = join(state, name);
+    rmSync(path, {recursive: true, force: true});
+    mkdirSync(path, {recursive: true});
+    expect(run().error).toEqual({code: "internal", message: "repository registry is not a file"});
+  }
+}, 180_000);
+
 test("native project.strategy resolves absolute checkout paths like TypeScript", async () => {
   const get = (repo: string): Step => ({op: "project.strategy.get", params: {repo}});
   const cases: [Step[], Setup?][] = [

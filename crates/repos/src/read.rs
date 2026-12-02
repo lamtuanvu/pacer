@@ -1,46 +1,25 @@
 //! The registry files as `src/core/repos.ts` reads them: `readJson` (`JSON.parse` of the lossy
 //! UTF-8 text, `null` on any read or parse failure) and the object spread of `registry()` and
-//! `aliases()`, kept in the quoted representation of `pacer-js-json`. `Registry::read` also
-//! decides which registries TypeScript reads in ways this crate does not reproduce.
+//! `aliases()`, kept in the quoted representation of `pacer-js-json`. Unusual registries are
+//! answered natively (maintainer decision Q3/Q4): malformed entries and relative aliases are
+//! ignored, throwing or NaN `lastUsed` values sort last, lone surrogates keep their UTF-16
+//! units, and files that are too deep, special or unreadable read as `{}`.
 #[cfg(unix)]
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use pacer_js_json::quoted;
 use serde_json::{Map, Value};
-use std::{
-    fs,
-    io::{ErrorKind, Read},
-    path::Path,
-};
+use std::{fs, io::Read, path::Path};
 
 /// Deepest node (root 0) a native registry read accepts.
 const DEPTH: usize = 128;
 
-/// Own properties of `Object.prototype` in Bun, which a missing registry key inherits.
-const PROTOTYPE: [&str; 12] = [
-    "toString",
-    "toLocaleString",
-    "valueOf",
-    "hasOwnProperty",
-    "propertyIsEnumerable",
-    "isPrototypeOf",
-    "__defineGetter__",
-    "__defineSetter__",
-    "__lookupGetter__",
-    "__lookupSetter__",
-    "__proto__",
-    "constructor",
-];
-
-/// Inputs whose TypeScript outcome is not reproduced: a lone UTF-16 surrogate, nesting deeper
-/// than `DEPTH`, or a registry path that is not a regular file (reading a FIFO blocks) or whose
-/// reads cannot be made blocking.
-pub(crate) struct NeedsCore;
-
-/// The regular file at `path`, open for blocking reads. It is opened `O_NONBLOCK` so a FIFO
-/// cannot block the open, and the flag is cleared once `fstat` confirms a regular file, so a
-/// filesystem that honors it cannot fail the read with `EAGAIN` and turn a readable registry
-/// into `null`. `Ok(None)` is an open or `fstat` failure, which `readJson` reads as `null`.
-fn open_regular(path: &Path) -> Result<Option<fs::File>, NeedsCore> {
+/// The regular file at `path`, or `None`. The metadata check keeps FIFOs and other special
+/// files from being opened at all; `O_NONBLOCK` also covers a file replaced after that check,
+/// and is cleared once `fstat` confirms a regular file.
+fn open_regular(path: &Path) -> Option<fs::File> {
+    if !fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return None;
+    }
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -49,40 +28,35 @@ fn open_regular(path: &Path) -> Result<Option<fs::File>, NeedsCore> {
         options.custom_flags(OFlag::O_NONBLOCK.bits());
     }
     let Ok(file) = options.open(path) else {
-        return Ok(None);
+        return None;
     };
     match file.metadata() {
         Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Err(NeedsCore),
-        Err(_) => return Ok(None),
+        _ => return None,
     }
     #[cfg(unix)]
     {
-        let flags = fcntl(&file, FcntlArg::F_GETFL).map_err(|_| NeedsCore)?;
+        let Ok(flags) = fcntl(&file, FcntlArg::F_GETFL) else {
+            return None;
+        };
         let flags = OFlag::from_bits_retain(flags).difference(OFlag::O_NONBLOCK);
-        fcntl(&file, FcntlArg::F_SETFL(flags)).map_err(|_| NeedsCore)?;
+        if fcntl(&file, FcntlArg::F_SETFL(flags)).is_err() {
+            return None;
+        }
     }
-    Ok(Some(file))
+    Some(file)
 }
 
-fn plain(value: &Value) -> bool {
-    let lone = |text: &str| char::decode_utf16(quoted::utf16(text)).any(|c| c.is_err());
+/// Whether the quoted value nests no deeper than `DEPTH`.
+fn within_depth(value: &Value) -> bool {
     let mut stack = vec![(value, 0)];
     while let Some((value, depth)) = stack.pop() {
         if depth > DEPTH {
             return false;
         }
         match value {
-            Value::String(text) if lone(text) => return false,
             Value::Array(items) => stack.extend(items.iter().map(|item| (item, depth + 1))),
-            Value::Object(map) => {
-                for (key, item) in map {
-                    if lone(key) {
-                        return false;
-                    }
-                    stack.push((item, depth + 1));
-                }
-            }
+            Value::Object(map) => stack.extend(map.values().map(|item| (item, depth + 1))),
             _ => {}
         }
     }
@@ -90,31 +64,24 @@ fn plain(value: &Value) -> bool {
 }
 
 /// `readJson(path)` in the quoted representation; `None` stands for its `null`. Symlinks are
-/// followed, and an unreadable regular file reads as `null`, as does a directory when
-/// `directory_reads_null` (a read-only caller; a write onto it fails with runtime text).
-pub(crate) fn read_json(
-    path: &Path,
-    directory_reads_null: bool,
-) -> Result<Option<Value>, NeedsCore> {
-    match fs::metadata(path) {
-        Ok(metadata) if metadata.is_file() => {}
-        Ok(metadata) if metadata.is_dir() && directory_reads_null => return Ok(None),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        _ => return Err(NeedsCore),
-    }
-    let Some(mut file) = open_regular(path)? else {
-        return Ok(None);
-    };
+/// followed; directories, special files, unreadable files, unparsable text and registries
+/// nested past `DEPTH` all read as `null`. Lone surrogates survive as quoted UTF-16 units.
+pub(crate) fn read_json(path: &Path) -> Option<Value> {
+    let mut file = open_regular(path)?;
     let mut bytes = Vec::new();
     if file.read_to_end(&mut bytes).is_err() {
-        return Ok(None);
+        return None;
     }
     match quoted::parse_file(&bytes) {
-        Ok(value) if plain(&value) => Ok(Some(value)),
-        Ok(_) => Err(NeedsCore),
-        Err(error) if error == quoted::NESTING_FALLBACK => Err(NeedsCore),
-        Err(_) => Ok(None),
+        Ok(value) if within_depth(&value) => Some(value),
+        _ => None,
     }
+}
+
+/// A write would target a directory at either registry path.
+pub(crate) fn directory_at(home: &Path) -> bool {
+    let state = home.join("state");
+    state.join("repos.json").is_dir() || state.join("repo-paths.json").is_dir()
 }
 
 /// Integer-index keys, which JavaScript objects enumerate first.
@@ -145,7 +112,7 @@ pub(crate) fn spread(value: Option<Value>) -> Map<String, Value> {
     pairs.into_iter().collect()
 }
 
-/// The text of a quoted string; lone surrogates never get here.
+/// The text of a quoted string; lone surrogates read as the replacement character.
 pub(crate) fn text(quoted: &str) -> String {
     String::from_utf16_lossy(&quoted::utf16(quoted))
 }
@@ -153,6 +120,12 @@ pub(crate) fn text(quoted: &str) -> String {
 /// The quoted form of Unicode text.
 pub(crate) fn quote(text: &str) -> String {
     quoted::from_units(&text.encode_utf16().collect::<Vec<_>>())
+}
+
+/// A string that looks like a relative checkout path (Q4), as opposed to an ordinary key.
+fn relative(key: &str) -> bool {
+    let key = text(key);
+    key.contains('/') && !key.starts_with('/')
 }
 
 /// A registry entry as `listRepos` and `labelsFor` read it.
@@ -166,14 +139,13 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    /// `None` for entries TypeScript fails on with engine `TypeError` text (not an object, a
-    /// `key` or `path` that is not a string, a `lastUsed` without a primitive value) and for
-    /// relative paths, which it resolves against its own working directory.
+    /// `None` for entries `listRepos` skips: not an object, a `key` or `path` that is not a
+    /// string, and relative paths (Q4). A `lastUsed` whose conversion throws reads as NaN.
     fn read(name: &str, value: &Value) -> Option<Self> {
         let field = |name: &str| value.get(name).and_then(Value::as_str);
         let path = field("path").filter(|path| path.starts_with('/'))?;
         let last_used = match value.get("lastUsed") {
-            Some(last_used) => quoted::js_number(last_used)?,
+            Some(last_used) => quoted::js_number(last_used).unwrap_or(f64::NAN),
             None => f64::NAN,
         };
         Some(Self {
@@ -185,83 +157,35 @@ impl Entry {
     }
 }
 
-/// Whether `entries.sort((a, b) => b.lastUsed - a.lastUsed)` has one outcome. A NaN
-/// difference compares as equal, which is consistent only when every other key is equal too.
-fn sorts_alike(entries: &[Entry]) -> bool {
-    let mut numbers = entries.iter().map(|e| e.last_used).filter(|n| !n.is_nan());
-    let first = numbers.next();
-    entries.iter().all(|e| !e.last_used.is_nan()) || numbers.all(|n| Some(n) == first)
-}
-
-/// Sorts newest first like `b.lastUsed - a.lastUsed`, keeping the order where a NaN makes
-/// every comparison equal.
+/// Sorts newest first like `b.lastUsed - a.lastUsed`. A NaN (missing, throwing or
+/// non-numeric) key sorts after every finite value; ties keep registry file order.
 pub(crate) fn newest_first(entries: &mut [&Entry]) {
-    if entries.iter().all(|e| !e.last_used.is_nan()) {
-        entries.sort_by(|a, b| {
-            b.last_used
-                .partial_cmp(&a.last_used)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-    }
+    use std::cmp::Ordering;
+    entries.sort_by(|a, b| match (a.last_used.is_nan(), b.last_used.is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => b
+            .last_used
+            .partial_cmp(&a.last_used)
+            .unwrap_or(Ordering::Equal),
+    });
 }
 
 /// The spread registry and aliases.
 pub(crate) struct Registry {
     pub(crate) reg: Map<String, Value>,
     pub(crate) aliases: Map<String, Value>,
-    /// TypeScript reads these files in a way this crate does not reproduce.
-    pub(crate) needs_core: bool,
 }
 
 impl Registry {
-    /// Both files; a caller that `writes` the registry cannot reproduce a write onto a
-    /// directory. Unreproduced content reads as `{}` with `needs_core` set.
-    pub(crate) fn read(home: &Path, writes: bool) -> Self {
+    /// Both spread files; directories, special files and unreadable text read as `{}`.
+    pub(crate) fn read(home: &Path) -> Self {
         let state = home.join("state");
-        let mut needs_core = false;
-        let mut file = |name: &str| match read_json(&state.join(name), !writes) {
-            Ok(value) => spread(value),
-            Err(NeedsCore) => {
-                needs_core = true;
-                Map::new()
-            }
-        };
-        let reg = file("repos.json");
-        let aliases = file("repo-paths.json");
-        let mut registry = Self {
-            reg,
-            aliases,
-            needs_core,
-        };
-        registry.needs_core |= !registry.reproduced();
-        registry
-    }
-
-    fn reproduced(&self) -> bool {
-        let entries: Option<Vec<Entry>> = self
-            .reg
-            .iter()
-            .map(|(name, value)| Entry::read(name, value))
-            .collect();
-        let Some(entries) = entries else {
-            return false;
-        };
-        // Only roots that can match an absolute path are looked up. A relative alias text
-        // stays with TypeScript under maintainer decision Q4.
-        sorts_alike(&entries)
-            && self
-                .aliases
-                .iter()
-                .filter(|(root, _)| root.starts_with('/'))
-                .all(|(_, main)| match main {
-                    Value::Null => true,
-                    Value::String(text) if !text.starts_with('/') && !quoted::nonfinite(main) => {
-                        false
-                    }
-                    main => quoted::js_string(main).is_some_and(|key| {
-                        self.reg.contains_key(&key) || !PROTOTYPE.contains(&key.as_str())
-                    }),
-                })
+        Self {
+            reg: spread(read_json(&state.join("repos.json"))),
+            aliases: spread(read_json(&state.join("repo-paths.json"))),
+        }
     }
 
     /// The entries `listRepos` can read, in registry order; others are skipped.
@@ -272,12 +196,16 @@ impl Registry {
             .collect()
     }
 
-    /// `reg[aliases[root] ?? root]`, where a non-string alias names the registry key it
-    /// converts to.
+    /// `reg[aliases[root] ?? root]`. A relative path alias (Q4) or a value whose conversion
+    /// throws is treated as absent; every other converted key is read as an ordinary own key,
+    /// including the names of `Object.prototype` properties.
     fn lookup(&self, root: &str) -> Option<Entry> {
         let name = match self.aliases.get(root) {
             None | Some(Value::Null) => root.to_owned(),
-            Some(main) => quoted::js_string(main)?,
+            Some(main) => match quoted::js_string(main) {
+                Some(key) if !relative(&key) => key,
+                _ => root.to_owned(),
+            },
         };
         Entry::read(&name, self.reg.get(&name)?)
     }
@@ -309,9 +237,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("repos.json");
         fs::write(&path, "{}").unwrap();
-        let Ok(Some(file)) = open_regular(&path) else {
-            panic!("{path:?} did not open as a regular file");
-        };
+        let file = open_regular(&path).expect("did not open as a regular file");
         let flags = OFlag::from_bits_retain(fcntl(&file, FcntlArg::F_GETFL).unwrap());
         assert!(!flags.contains(OFlag::O_NONBLOCK));
     }

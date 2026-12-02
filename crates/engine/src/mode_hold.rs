@@ -8,10 +8,6 @@ use std::fs;
 
 const MODES: &[&str] = &["strict", "normal", "relaxed", "emergency"];
 
-/// 2^64: a `Value` holds no larger integer, so serde_json writes a larger `until` in exponent
-/// form where `JSON.stringify` writes digits and zeros below 1e21. Callers forward from here on.
-pub const UNTIL_WRITTEN_IN_FULL: f64 = 18_446_744_073_709_551_616.0;
-
 fn path(ctx: &Ctx) -> std::path::PathBuf {
     ctx.pacer_home.join("state/mode-hold.json")
 }

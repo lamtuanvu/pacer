@@ -74,11 +74,11 @@ fn sort_keys_convert_like_javascript_numbers() {
         keys(&format!("{{{}}}", arrays.join(","))),
         expect(&["c", "a", "d", "b"])
     );
-    // One NaN among equal keys compares equal to everything: registry order stays.
+    // NaN (and a throwing conversion) sorts after every finite value; ties keep file order.
     let nan = [entry("a", "1"), entry("b", r#""x""#), entry("c", "1")];
     assert_eq!(
         keys(&format!("{{{}}}", nan.join(","))),
-        expect(&["a", "b", "c"])
+        expect(&["a", "c", "b"])
     );
 }
 
@@ -254,10 +254,10 @@ fn registration_rewrites_spread_registries_like_json_stringify() {
     }
 }
 
-/// A registry that turns into a forwarded shape while `repo.add` waits for the `repos` lock
-/// is left untouched for the caller to retry, as `repo.remove` does.
+/// A registry that changes while `repo.add` waits for the `repos` lock is read natively after
+/// the wait: every shape is registered rather than refused (B8-4).
 #[test]
-fn registration_refuses_a_registry_that_changed_under_the_lock() {
+fn registration_rewrites_a_registry_that_changed_under_the_lock() {
     let root = tempfile::tempdir().unwrap();
     let (_, wt) = checkout(root.path());
     let reg = r#"{"/usr":{"key":"github.com/a/u","path":"/usr","lastUsed":1}}"#;
@@ -299,18 +299,9 @@ fn registration_refuses_a_registry_that_changed_under_the_lock() {
                 fs::write(state.join("repo-paths.json"), aliases).unwrap();
             }
             fs::remove_file(&lock).unwrap();
-            assert_eq!(
-                add.join().unwrap().unwrap_err(),
-                "repository registry changed during registration",
-                "{repos}"
-            );
+            assert!(add.join().unwrap().is_ok(), "{repos}");
         });
-        assert_eq!(fs::read_to_string(state.join("repos.json")).unwrap(), repos);
-        assert_eq!(
-            fs::read_to_string(state.join("repo-paths.json"))
-                .ok()
-                .as_deref(),
-            aliases
-        );
+        // The re-read registry was rewritten with the new registration added.
+        assert_ne!(fs::read_to_string(state.join("repos.json")).unwrap(), repos);
     }
 }

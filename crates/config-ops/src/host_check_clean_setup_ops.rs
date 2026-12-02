@@ -43,8 +43,12 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(10);
 pub enum Admission {
     /// The reply, computed without Core.
     Native(Value),
-    /// The reference operation must run in Core.
+    /// The whole reference operation still runs in Core (`host.check`, `host.repo.setup`).
     Core,
+    /// Rust owns the job; Core runs only the SSH cleanup effect (`host.clean`).
+    CleanJob,
+    /// Rust owns the argv/title; Core runs only the opener effect (`host.terminal`).
+    Terminal,
 }
 
 /// Ops a front door answers through [`admit`] and, for admitted requests, Core.
@@ -63,15 +67,6 @@ pub fn host_effects_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
             "host effects bridge unavailable",
         ))
     })
-}
-
-/// Work-grant callers, whose scope Core checks.
-pub fn host_stays_forwarded(ctx: &Ctx, op: &str, _params: &Value) -> bool {
-    needs_host_effects(op)
-        && ctx
-            .env
-            .get("PACER_WORK_GRANT")
-            .is_some_and(|grant| !grant.is_empty())
 }
 
 /// `parseOpParams` and the reference operation up to its first Core effect. A strategy or
@@ -113,6 +108,12 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
         "host.clean" if params.get("dry_run") == Some(&Value::Bool(true)) => {
             Ok(clean_preview(ctx, alias, host).map_or(Admission::Core, Admission::Native))
         }
+        "host.clean" => Ok(Admission::CleanJob),
+        "host.terminal" => {
+            // Validate the host's ssh target before the effect; `terminal_ssh` owns argv/title.
+            crate::host_terminal::open_request(alias, host, false)?;
+            Ok(Admission::Terminal)
+        }
         _ => Ok(Admission::Core),
     }
 }
@@ -124,15 +125,32 @@ pub async fn call(
     params: Value,
     core: Option<OpFuture<'_>>,
 ) -> Result<Value, CoreError> {
+    let unavailable = || {
+        CoreError::new(
+            Code::Unavailable,
+            "host effects bridge unavailable",
+        )
+    };
     match admit(ctx, op, &params)? {
         Admission::Native(reply) => Ok(reply),
-        Admission::Core => match core {
+        Admission::Core | Admission::Terminal => match core {
             Some(bridge) => bridge.await,
-            None => Err(CoreError::new(
-                Code::Unavailable,
-                "host effects bridge unavailable",
-            )),
+            None => Err(unavailable()),
         },
+        Admission::CleanJob => {
+            let alias = params
+                .get("alias")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let bridge = core.ok_or_else(unavailable)?;
+            let running = crate::host_clean::start(ctx, &alias)?;
+            let job = match bridge.await {
+                Ok(effect) => crate::host_clean::settle(ctx, &running, &effect)?,
+                Err(error) => crate::host_clean::fail(ctx, &running, &error)?,
+            };
+            Ok(json!({ "job": job }))
+        }
     }
 }
 
