@@ -68,17 +68,25 @@ pub(super) fn route<'a>(path: &'a str, headers: &HeaderMap) -> Option<Route<'a>>
     if !is_websocket_upgrade(headers) {
         return None;
     }
-    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    // Exact segments, no empty-segment collapsing, with the TS id classes:
+    // `[A-Za-z0-9_-]+` for task ids and `[0-9a-f-]{36}` for agent and terminal ids.
+    let segs: Vec<&str> = path.strip_prefix('/')?.split('/').collect();
+    let task_id = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    let uuid_id = |s: &str| {
+        s.len() == 36
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b) || b == b'-')
+    };
     match segs.as_slice() {
-        ["v2", "tasks", id, "session"] | ["v3", "tasks", id, "session"] if !id.is_empty() => {
-            Some(Route::Task { id })
-        }
-        ["v3", "tasks", task, "agent-sessions", id, "session"]
-            if !task.is_empty() && !id.is_empty() =>
-        {
+        ["v2" | "v3", "tasks", id, "session"] if task_id(id) => Some(Route::Task { id }),
+        ["v3", "tasks", task, "agent-sessions", id, "session"] if task_id(task) && uuid_id(id) => {
             Some(Route::Agent { task, id })
         }
-        ["v3", "terminals", id, "session"] if !id.is_empty() => Some(Route::Terminal { id }),
+        ["v3", "terminals", id, "session"] if uuid_id(id) => Some(Route::Terminal { id }),
         _ => None,
     }
 }

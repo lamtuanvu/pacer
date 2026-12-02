@@ -402,6 +402,46 @@ async fn replay_ends_with_exit_then_normal_close() {
 // Status matrix
 // ---------------------------------------------------------------------------
 
+#[test]
+fn route_matches_only_the_ts_id_classes() {
+    use crate::serve::session_ws::{Route, route};
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert("upgrade", "websocket".parse().unwrap());
+    headers.insert("connection", "Upgrade".parse().unwrap());
+    let u = "12345678-1234-1234-1234-123456789abc";
+    assert!(matches!(
+        route("/v3/tasks/a_b-9/session", &headers),
+        Some(Route::Task { .. })
+    ));
+    assert!(matches!(
+        route("/v2/tasks/a_b-9/session", &headers),
+        Some(Route::Task { .. })
+    ));
+    assert!(matches!(
+        route(&format!("/v3/terminals/{u}/session"), &headers),
+        Some(Route::Terminal { .. })
+    ));
+    assert!(matches!(
+        route(&format!("/v3/tasks/t/agent-sessions/{u}/session"), &headers),
+        Some(Route::Agent { .. })
+    ));
+    for bad in [
+        "/v3/tasks/../session",
+        "/v3/tasks/a.b/session",
+        "/v3/tasks/a%2Fb/session",
+        "/v3/tasks//session",
+        "/v3/tasks/a//session",
+        "/v3/tasks/a/session/",
+        "//v3/tasks/a/session",
+        "/v3/terminals/ABCDEF78-1234-1234-1234-123456789abc/session",
+        "/v3/terminals/short/session",
+        "/v2/terminals/12345678-1234-1234-1234-123456789abc/session",
+    ] {
+        assert!(route(bad, &headers).is_none(), "{bad}");
+    }
+    assert!(route("/v3/tasks/a/session", &axum::http::HeaderMap::new()).is_none());
+}
+
 #[tokio::test]
 async fn unauthenticated_session_answers_401() {
     let home = tempfile::tempdir().unwrap();
