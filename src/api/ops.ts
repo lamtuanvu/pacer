@@ -52,7 +52,7 @@ import { checkAccountUsage, type AccountUsageCheckDeps } from "../core/account-u
 import { checkRunner, type RunnerCheckDeps } from "../core/runner-check";
 import { sessionOps } from "./ops-session";
 import { msgOps } from "./ops-msg";
-import { workflowOps } from "./ops-workflow";
+import { warmRunReadProjects, workflowOps } from "./ops-workflow";
 import { terminalOps } from "./ops-terminal";
 import { assistantOps } from "./ops-assistant";
 import { discoveryOps } from "./ops-discovery";
@@ -748,6 +748,7 @@ export function parseOpParams(ctx: Ctx, name: string, params: unknown): unknown 
 }
 
 export async function callOp(ctx: Ctx, name: string, params: unknown, deps: OpDeps = {}): Promise<unknown> {
+  if (name === "run.get" || name === "run.list") await warmRunReadProjects(ctx, name, params);
   const parsed = parseOpParams(ctx, name, params);
   return await OPS[name].handler(ctx, parsed, deps);
 }

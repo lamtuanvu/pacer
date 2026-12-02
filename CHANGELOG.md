@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- A cross-run read now selects the run's project with the same repository identity `project.messaging.set` stores. A nested repository keeps its own project instead of the registered parent, and a linked worktree uses the main checkout's origin. The read reuses that stored identity and does not walk the repository while deciding.
+
 ### Added
 
 - A strict workflow step that holds only its enforcement credential can read with `run show`, `run list`, `workflow list` and `workflow validate`. Those reads stay on that credential and do not become a work grant or the person. A write still needs the run's orchestrator or the person. Destination and reader project policy for a cross-run read follow the run's repository when an engine-created workflow root has no resolved repo field, including a run that has no root or step yet.

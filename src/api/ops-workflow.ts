@@ -42,6 +42,8 @@ import {
 import { requireStepWorker } from "../workflow/step-identity";
 import { spawnRunner, type SpawnRunner } from "../tasks/api";
 import { callerRunParticipant, canReadRun, includeRunDecisions, orchestratorTaskIdForGrant, verifyRunGrant } from "../workflow/run-grant";
+import { projectPathsForRun } from "../workflow/run-read";
+import { ensureProjectMessagingRepo } from "../messaging/project-policy";
 import { PLANNERS } from "../config/strategy";
 import { callerParticipant, localHuman } from "../messaging/participants";
 import { publish } from "../link/publish";
@@ -54,6 +56,27 @@ import {
 import { markRunSeen, storeRunSummary, SUMMARY_MAX_BYTES } from "../workflow/summary";
 
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
+
+/**
+ * Resolve project identity for a cross-run read before the synchronous gate.
+ * Uses the project messaging resolver and then reuses the key it stored, so
+ * the request itself does not walk the checkout.
+ */
+export async function warmRunReadProjects(ctx: Ctx, opName: string, params: unknown): Promise<void> {
+  if (opName !== "run.get" && opName !== "run.list") return;
+  if (!ctx.env.PACER_RUN_GRANT && !ctx.env.PACER_WORK_GRANT && !callerRunParticipant(ctx)) return;
+  const ids = new Set<string>();
+  const reader = callerRunParticipant(ctx);
+  if (reader) ids.add(reader.runId);
+  if (opName === "run.get") {
+    const id = (params as { id?: unknown } | null)?.id;
+    if (typeof id === "string") ids.add(id);
+  } else {
+    for (const run of listRuns(ctx)) ids.add(run.id);
+  }
+  const paths = [...new Set([...ids].flatMap(id => projectPathsForRun(ctx, id)))];
+  await Promise.all(paths.map(path => ensureProjectMessagingRepo(ctx, path)));
+}
 
 const runId = z.string().regex(/^run_[a-z2-7]{10}$/);
 const questionId = z.string().regex(/^q_[a-z2-7]{10}$/);

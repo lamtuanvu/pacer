@@ -1,10 +1,13 @@
 // Cross-run reads for a resolved run participant (ADR 0011 amendment).
 // Rust has no caller-policy crate for these ops: the front door forwards prg_
 // and work-grant posts to this core (crates/server/src/serve/auth.rs).
-import { expect, test, describe } from "bun:test";
+import { expect, spyOn, test, describe } from "bun:test";
+import * as fs from "node:fs";
+import * as cp from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
+import { resolveRepo } from "../src/core/repos";
 import { CoreError } from "../src/core/errors";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
 import { callOp } from "../src/api/ops";
@@ -733,4 +736,138 @@ test("an engine-created root follows project policy for the repository origin", 
   const ids = listed.map(row => row.id);
   expect(ids).toContain(reader.id);
   expect(ids).not.toContain(dest.id);
+});
+
+async function setRules(ctx: Ctx, repo: string, effect: "allow" | "deny"): Promise<{ repo: string }> {
+  return await callOp(ctx, "project.messaging.set", {
+    repo, expect_rev: 0, rules: [{ effect, relation: ["run_peer"] }],
+  }) as { repo: string };
+}
+
+/** Sync filesystem and process calls whose arguments name `root` or a path inside it. */
+async function withoutSyncRepoIO(roots: string[], body: () => Promise<void>): Promise<void> {
+  const calls: { api: string; args: unknown[] }[] = [];
+  const spies: { mockRestore(): void }[] = [];
+  const watch = (object: object, name: string) => {
+    const original = (object as Record<string, (...args: unknown[]) => unknown>)[name];
+    if (typeof original !== "function") return;
+    spies.push(spyOn(object, name as never).mockImplementation(((...args: unknown[]) => {
+      calls.push({ api: name, args });
+      return original.apply(object, args);
+    }) as never));
+  };
+  try {
+    watch(fs.realpathSync, "native");
+    for (const name of ["existsSync", "statSync", "lstatSync", "realpathSync", "readFileSync", "openSync", "readdirSync", "accessSync"]) {
+      watch(fs, name);
+    }
+    for (const name of ["execFileSync", "spawnSync"]) watch(cp, name);
+    watch(Bun, "spawnSync");
+    await body();
+    const touches = (value: unknown): boolean => {
+      if (typeof value === "string") {
+        const path = resolve(value);
+        return roots.some(root => path === root || path.startsWith(root + sep));
+      }
+      if (value instanceof URL) return touches(value.pathname);
+      if (Buffer.isBuffer(value)) return touches(value.toString());
+      if (Array.isArray(value)) return value.some(touches);
+      if (value && typeof value === "object") return Object.values(value).some(touches);
+      return false;
+    };
+    expect(calls.filter(call => call.args.some(touches))).toEqual([]);
+  } finally {
+    for (const spy of spies.reverse()) spy.mockRestore();
+  }
+}
+
+test("a nested repository keeps its own project policy when the parent is registered", async () => {
+  const ctx = fakeCtx({ run: realRun });
+  writeStrategy(ctx);
+  installWorkflow(ctx, "t/nest");
+  const deps = engineDeps();
+  const parent = gitRepo();
+  expect(Bun.spawnSync(["git", "-C", parent, "remote", "add", "origin", "https://github.com/example/parent.git"]).exitCode).toBe(0);
+  const parentRef = await resolveRepo(ctx, parent);
+  const nested = join(parent, "nested");
+  mkdirSync(nested);
+  expect(Bun.spawnSync(["git", "-C", nested, "init", "-q", "-b", "main"]).exitCode).toBe(0);
+  expect(Bun.spawnSync(["git", "-C", nested, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"]).exitCode).toBe(0);
+  expect(Bun.spawnSync(["git", "-C", nested, "remote", "add", "origin", "https://github.com/example/nested.git"]).exitCode).toBe(0);
+  const readerRepo = gitRepo();
+  const reader = await startRun(ctx, { workflow: "t/nest", repo: readerRepo, brief: "reader" }, undefined, deps);
+  const parentRun = await startRun(ctx, { workflow: "t/nest", repo: parent, brief: "parent" }, undefined, deps);
+  const nestedRun = await startRun(ctx, { workflow: "t/nest", repo: nested, brief: "nested" }, undefined, deps);
+  const bareNested = insertRun(ctx, {
+    workflow: "t/nest", version: 1, repo: nested, brief: "bare nested", stepMode: "work_node",
+  });
+  expect(readTask(ctx, nestedRun.rootTaskId!)?.repo).toBeUndefined();
+  expect(bareNested.rootTaskId).toBeUndefined();
+  const parentPolicy = await setRules(ctx, parent, "deny");
+  const nestedPolicy = await setRules(ctx, nested, "allow");
+  // Remember the reader path too, so the later read can reuse stored identity.
+  await callOp(ctx, "project.messaging.get", { repo: readerRepo });
+  expect(parentPolicy.repo).toBe(parentRef.key);
+  expect(parentPolicy.repo).toBe("github.com/example/parent");
+  expect(nestedPolicy.repo).toBe("github.com/example/nested");
+  expect(nestedPolicy.repo).not.toBe(parentRef.key);
+  const exec = readerOf(ctx, reader.id);
+  const gitCalls: string[][] = [];
+  const inner = ctx.run;
+  ctx.run = (argv, timeoutMs, o) => {
+    gitCalls.push(argv);
+    return inner(argv, timeoutMs, o);
+  };
+  await withoutSyncRepoIO([parent, nested, readerRepo], async () => {
+    await expect(callOp(exec, "run.get", { id: parentRun.id })).rejects.toThrow(`unknown run ${parentRun.id}`);
+    const got = await callOp(exec, "run.get", { id: nestedRun.id }) as { run: { id: string } };
+    expect(got.run.id).toBe(nestedRun.id);
+    const gotBare = await callOp(exec, "run.get", { id: bareNested.id }) as { run: { id: string } };
+    expect(gotBare.run.id).toBe(bareNested.id);
+    const listed = await callOp(exec, "run.list", {}) as { id: string }[];
+    const ids = listed.map(row => row.id);
+    expect(ids).toContain(reader.id);
+    expect(ids).toContain(nestedRun.id);
+    expect(ids).toContain(bareNested.id);
+    expect(ids).not.toContain(parentRun.id);
+  });
+  expect(gitCalls).toEqual([]);
+});
+
+test("a linked checkout uses the main repository project policy", async () => {
+  const ctx = fakeCtx({ run: realRun });
+  writeStrategy(ctx);
+  installWorkflow(ctx, "t/link");
+  const deps = engineDeps();
+  const main = gitRepo();
+  expect(Bun.spawnSync(["git", "-C", main, "remote", "add", "origin", "https://github.com/example/linked.git"]).exitCode).toBe(0);
+  const mainRef = await resolveRepo(ctx, main);
+  const wt = join(tmpDir(), "linked");
+  expect(Bun.spawnSync(["git", "-C", main, "worktree", "add", "-b", "feature", wt]).exitCode).toBe(0);
+  const readerRepo = gitRepo();
+  const otherRepo = gitRepo();
+  const reader = await startRun(ctx, { workflow: "t/link", repo: readerRepo, brief: "reader" }, undefined, deps);
+  const linked = await startRun(ctx, { workflow: "t/link", repo: wt, brief: "linked" }, undefined, deps);
+  const other = await startRun(ctx, { workflow: "t/link", repo: otherRepo, brief: "other" }, undefined, deps);
+  expect(readTask(ctx, linked.rootTaskId!)?.repo).toBeUndefined();
+  // Saved against the main checkout. The worktree path itself was never stored,
+  // so the read has to resolve it with the same identity the policy API uses.
+  const savedOnMain = await setRules(ctx, main, "deny");
+  expect(savedOnMain.repo).toBe(mainRef.key);
+  expect(savedOnMain.repo).toBe("github.com/example/linked");
+  await callOp(ctx, "project.messaging.get", { repo: readerRepo });
+  await callOp(ctx, "project.messaging.get", { repo: otherRepo });
+  const exec = readerOf(ctx, reader.id);
+  await withoutSyncRepoIO([main, wt, readerRepo, otherRepo], async () => {
+    await expect(callOp(exec, "run.get", { id: linked.id })).rejects.toThrow(`unknown run ${linked.id}`);
+    const got = await callOp(exec, "run.get", { id: other.id }) as { run: { id: string } };
+    expect(got.run.id).toBe(other.id);
+    const listed = await callOp(exec, "run.list", {}) as { id: string }[];
+    const ids = listed.map(row => row.id);
+    expect(ids).toContain(reader.id);
+    expect(ids).toContain(other.id);
+    expect(ids).not.toContain(linked.id);
+    const viaWorktree = await callOp(ctx, "project.messaging.get", { repo: wt }) as { repo: string };
+    expect(viaWorktree.repo).toBe(savedOnMain.repo);
+  });
 });

@@ -4,14 +4,10 @@
 // messaging would select for the destination: its tree, otherwise the project
 // of that tree's root task, then global rules and the default. Writes stay on
 // the run grant and the person.
-import { readFileSync, statSync } from "node:fs";
-import { dirname, resolve } from "node:path";
 import type { Ctx } from "../types";
-import { repoKey } from "../config/hosts";
-import { projectKey } from "../config/project-strategies";
-import { registeredRepo, repoFor } from "../core/repos";
 import { readTask, taskDatabase } from "../tasks/store";
 import { effectivePolicy } from "../messaging/policy";
+import { notedProjectMessagingRepo } from "../messaging/project-policy";
 import { isTop, rootOf, taskOf } from "../messaging/participants";
 import type { Rule } from "../messaging/types";
 import {
@@ -98,69 +94,31 @@ function runPeerAllowed(ctx: Ctx, taskId: string, scope: { root?: string; repo?:
   return !!rule && rule.effect === "allow";
 }
 
-function readText(path: string): string | undefined {
-  try {
-    const info = statSync(path);
-    if (!info.isFile() || info.size > 1_000_000) return undefined;
-    return readFileSync(path, "utf8");
-  } catch { return undefined; }
-}
-
-/** `.git` directory for `path`, walking up as `git rev-parse` does, or undefined. */
-function gitDirOf(path: string): string | undefined {
-  let dir = path;
-  for (let i = 0; i < 32; i++) {
-    const dot = resolve(dir, ".git");
-    try {
-      const info = statSync(dot);
-      if (info.isDirectory()) return dot;
-      if (info.isFile()) {
-        const text = readText(dot);
-        const match = /^gitdir:\s*(.+)\s*$/m.exec(text ?? "");
-        if (!match?.[1]) return undefined;
-        return resolve(dir, match[1].trim());
-      }
-    } catch { /* Not this directory. */ }
-    const parent = dirname(dir);
-    if (parent === dir) return undefined;
-    dir = parent;
-  }
-  return undefined;
-}
-
-function commonGitDir(gitDir: string): string {
-  const text = readText(resolve(gitDir, "commondir"));
-  if (!text?.trim()) return gitDir;
-  return resolve(gitDir, text.trim());
-}
-
-function originUrl(gitDir: string): string | undefined {
-  const config = readText(resolve(gitDir, "config"));
-  if (!config) return undefined;
-  const section = /\[remote "origin"\]([\s\S]*?)(?:\n\[|$)/.exec(config);
-  const url = /^\s*url\s*=\s*(\S+)/m.exec(section?.[1] ?? "");
-  return url?.[1];
+/**
+ * Project key already stored for this path by the project messaging resolver.
+ * The request path does not walk the checkout; `warmRunReadProjects` resolves
+ * a missing path with that same resolver before the read decides.
+ */
+function projectKeyForPath(ctx: Ctx, path: string | undefined): string | undefined {
+  return notedProjectMessagingRepo(ctx, path);
 }
 
 /**
- * Project-policy key for a repository path. A stored task `repo.key` wins
- * elsewhere. Otherwise this is the origin key `project.messaging.set` stores
- * for the path, or the local key when the path has no supported origin.
+ * Checkouts whose project key is not already on the root task. The caller
+ * resolves these with `ensureProjectMessagingRepo` before `policyScope`.
  */
-function projectKeyForPath(ctx: Ctx, path: string | undefined): string | undefined {
-  if (!path) return undefined;
-  const registered = registeredRepo(ctx, path);
-  if (registered && projectKey(registered.key)) return registered.key;
-  const gitDir = gitDirOf(path);
-  if (gitDir) {
-    const common = commonGitDir(gitDir);
-    const key = repoKey(originUrl(common) ?? "");
-    if (key && projectKey(key)) return key;
-    const local = repoFor(ctx, dirname(common)).key;
-    if (projectKey(local)) return local;
-  }
-  const local = repoFor(ctx, path).key;
-  return projectKey(local) ? local : undefined;
+export function projectPathsForRun(ctx: Ctx, runId: string): string[] {
+  const run = getRun(ctx, runId);
+  if (!run) return [];
+  const taskId = run.rootTaskId
+    ?? run.orchestratorTaskId
+    ?? stepsOfRun(ctx, runId).find(step => step.taskId)?.taskId;
+  const root = taskId ? rootOf(ctx, `task:${taskId}`) : undefined;
+  const rootId = root ? taskOf(root) : null;
+  const rootTask = rootId ? readTask(ctx, rootId) : null;
+  if (rootTask?.repo?.key) return [];
+  const paths = [run.repo, rootTask?.brief.repo].filter((path): path is string => !!path);
+  return [...new Set(paths)];
 }
 
 /**
