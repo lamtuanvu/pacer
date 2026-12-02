@@ -51,12 +51,6 @@ fn internal(error: impl std::fmt::Display) -> CoreError {
     CoreError::new(Code::Internal, error.to_string())
 }
 
-/// Inputs only the TypeScript repository reader handles, as for `repo.list`.
-pub fn issue_stays_forwarded(ctx: &Ctx, op: &str) -> bool {
-    matches!(op, "issue.import" | "issue.search")
-        && pacer_repos::registry_needs_core(&ctx.pacer_home, false)
-}
-
 /// `authorizeWorkOperation` for callers without a work grant (the front doors forward those).
 fn authorize(ctx: &Ctx) -> Result<(), CoreError> {
     if ctx
