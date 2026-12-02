@@ -4,6 +4,12 @@ import { TerminalActionRequests } from "./terminal-action-request";
 export class ApiError extends Error {
   constructor(readonly code: string, message: string, readonly hint?: string, readonly status?: number, readonly data?: unknown) { super(message); this.name = "ApiError"; }
 }
+/** Desktop IPC while the shell is reconnecting (session may still be held for reuse). */
+export const CONNECTING_ERROR_CODE = "connecting";
+/** True when a failure is only the desktop reconnecting; not a task/pane failure to alert on. */
+export function isConnectingError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === CONNECTING_ERROR_CODE;
+}
 /** Only the desktop shell exposes this bridge; browsers keep their sign-in guidance. */
 export function reportSessionEnded(): void {
   platform.reportSessionEnded();

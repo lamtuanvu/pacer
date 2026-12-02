@@ -24,6 +24,7 @@ import type { Action } from './types';
 import { LazyThread } from "./LazyThread";
 import { livenessNotice, type LivenessInput } from "../../model/thread";
 import { messageQuestion } from '../../model/task-answer';
+import { isConnectingError } from '../../data/api';
 import { takesMessages } from '../../../../src/view-model/words';
 
 /** A task's session: the terminal in the page, its facts and End session in the title bar, Changes and Details in the right panel. */
@@ -79,9 +80,9 @@ export function SessionRoute({id, result, work, tab}:{id:string; result?:Compone
  const actions=state.snapshot?.attention?.filter(a=>a.taskId===id).flatMap(a=>a.actions)??[];
  const active=!!task.data&&['running','queued'].includes(task.data.state);
  const stop=active?(actions.find(a=>a.op==='task.stop')??(task.data?{label:'Stop',op:'task.stop',params:{id,expect_rev:task.data.rev},style:'danger' as const,confirm:'Stop this session and its executor?'}:undefined)):undefined;
- const data=task.data?{...sessionDetail(task.data),session:session.data,sessionLoading:session.loading,sessionError:message(session.error),stop,
+ const data=task.data?{...sessionDetail(task.data),session:session.data,sessionLoading:session.loading,sessionError:session.error,stop,
  retryOptions:task.data.retryOptions.map(option=>({id:option.id,agent:markAgent(option.id),label:option.id,available:option.state==='ready',reason:reasonCopy(option.reason),action:actions.find(a=>a.op==='task.retry'&&a.params.executor===option.id)??{label:active?'Stop and retry':'Retry',op:'task.retry',params:{id,executor:option.id,expect_rev:task.data!.rev},confirm:active?`Stop and retry on ${option.id}?`:undefined}})),
- changes:{data:diff.data?sessionChangeText(diff.data):undefined,loading:diff.loading,error:message(diff.error)}}:undefined;
+ changes:{data:diff.data?sessionChangeText(diff.data):undefined,loading:diff.loading,error:diff.error}}:undefined;
  const handler=useRef(()=>{});handler.current=()=>{if(stop)void invoke(stop).catch(error=>setShortcutError(message(error)??'Action failed'));};
  useEffect(()=>visible&&stop?keys.register({keys:'s',label:'Stop session',scope:'sessions',run:()=>handler.current()}):undefined,[!!stop,visible]);
  const openPanel=(tab:SessionPanelTab)=>{setPanelTab(tab);if(frame?.details&&!frame.details.open)frame.details.toggle();};
@@ -97,8 +98,8 @@ export function SessionRoute({id, result, work, tab}:{id:string; result?:Compone
    messages={<LazyThread id={id} noMessages={!takesMessages(task.data)} closed={!!task.data?.review||!!task.data?.dismissed||task.data?.state==='stopped'} notice={livenessNotice(task.data as LivenessInput)}/>}
    count={!diff.error && diff.data && !diff.data.note ? (diff.data.files ?? parseDiff(diff.data.patch)).length + diff.data.untracked.length : null}
    readFile={session.data?.attempt != null ? reference=>api.call('session.file.read',{id,attempt:session.data!.attempt!,reference}) : undefined}
-   changes={<>{diff.error ? <p role="alert">Could not load changes. The worktree may have been removed.</p> : <SessionFiles id={id} diff={diff.data} onOpen={session.data?.attempt != null}/>}{files}</>}
-   details={<div className="pc-session-details"><SessionWorkspace task={task.data!}/><SessionInsights task={task.data!} executor={state.snapshot?.accounts?.find(row=>row.executors.includes(task.data!.executor ?? ""))}/>{diff.error ? <p role="alert">Could not load changes. The worktree may have been removed.</p> : <SessionFiles id={id} diff={diff.data} onOpen={session.data?.attempt != null}/>}
+   changes={<>{diff.error && !isConnectingError(diff.error) ? <p role="alert">Could not load changes. The worktree may have been removed.</p> : <SessionFiles id={id} diff={diff.data} onOpen={session.data?.attempt != null}/>}{files}</>}
+   details={<div className="pc-session-details"><SessionWorkspace task={task.data!}/><SessionInsights task={task.data!} executor={state.snapshot?.accounts?.find(row=>row.executors.includes(task.data!.executor ?? ""))}/>{diff.error && !isConnectingError(diff.error) ? <p role="alert">Could not load changes. The worktree may have been removed.</p> : <SessionFiles id={id} diff={diff.data} onOpen={session.data?.attempt != null}/>}
     <section><SectionHeading as="h3">Acceptance</SectionHeading>{task.data!.acceptance.cmd ? <><code className="pc-session-acceptance">{task.data!.acceptance.cmd}</code><p className="muted">{task.data!.acceptance.state === 'pending' ? 'Runs when the session ends' : task.data!.acceptance.state === 'none' ? 'No checks recorded' : task.data!.acceptance.state === 'passed' ? 'Checks passed' : task.data!.acceptance.state === 'failed' ? 'Checks failed' : 'Checks running'}</p></> : <p className="muted">No acceptance command.</p>}</section>
     {/* A running task's result slot holds only its question composer, so an answer link lands on it (UI-13). */}
     <div className="pc-session-detail-group">{result}{!active && details}</div>{access}</div>}/>,
@@ -120,6 +121,6 @@ export function SessionRoute({id, result, work, tab}:{id:string; result?:Compone
  }}>{next.label}</Button>;
  const header=task.data&&<SessionHeader task={task.data} onEnd={endSession} busy={endBusy} actions={nextAction}/>;
  if(task.data?.interactionMode==='conversation')return <>{dialogs.dialog}{header}{shortcutError&&<p role="alert">{shortcutError}</p>}<Conversation key={id} task={task.data} session={session.data} slots={slots} onSessionLive={onSessionLive} onReload={()=>{task.reload();session.reload();}}/></>;
- return <>{dialogs.dialog}{header}{shortcutError&&<p role="status">{shortcutError}</p>}<Session embedded view="terminal" slots={slots} key={id} onSessionLive={onSessionLive} onTakeSent={()=>setTakeRequested(false)} onHandBack={async()=>{await handBackSession({id,call:api.call.bind(api)});task.reload();session.reload();}} onTakeover={()=>void takeOver()} takeoverBusy={takeoverBusy} takeoverStarting={takeoverStarting} takeoverError={takeoverError} takeRequested={takeRequested} data={data} loading={task.loading} error={message(task.error)} onAction={invoke} onReadFile={request=>api.call('session.file.read',request)} onAttach={async(_,target)=>{const key=`attach:${id}:${target}`;const outcome=await runner.run(key,{label:'Open viewer',op:'task.attach',params:{id,target}});if(outcome.status==='error'||outcome.status==='handled')throw new Error(outcome.message);return runner.result(key) as {opened:boolean;command?:string};}} onReload={task.reload}/></>;
+ return <>{dialogs.dialog}{header}{shortcutError&&<p role="status">{shortcutError}</p>}<Session embedded view="terminal" slots={slots} key={id} onSessionLive={onSessionLive} onTakeSent={()=>setTakeRequested(false)} onHandBack={async()=>{await handBackSession({id,call:api.call.bind(api)});task.reload();session.reload();}} onTakeover={()=>void takeOver()} takeoverBusy={takeoverBusy} takeoverStarting={takeoverStarting} takeoverError={takeoverError} takeRequested={takeRequested} data={data} loading={task.loading} error={task.error} onAction={invoke} onReadFile={request=>api.call('session.file.read',request)} onAttach={async(_,target)=>{const key=`attach:${id}:${target}`;const outcome=await runner.run(key,{label:'Open viewer',op:'task.attach',params:{id,target}});if(outcome.status==='error'||outcome.status==='handled')throw new Error(outcome.message);return runner.result(key) as {opened:boolean;command?:string};}} onReload={task.reload}/></>;
 }
 const message=(error:unknown)=>error instanceof Error?error.message:error?String(error):undefined;
