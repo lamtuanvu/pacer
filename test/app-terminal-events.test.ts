@@ -24,13 +24,10 @@ browserTest("a terminal event refetches once, an unrelated event and 60 s idle d
     await page.clock.runFor(60_000);
     expect(await calls()).toHaveLength(1);
     await page.evaluate(() => (window as any).terminalEmit("config"));
-    await page.waitForTimeout(50);
     expect(await calls()).toHaveLength(1);
     await page.evaluate(() => (window as any).terminalEmit("terminal"));
-    await page.waitForTimeout(50);
     expect(await calls()).toHaveLength(2);
     await page.evaluate(() => (window as any).terminalReconnect());
-    await page.waitForTimeout(50);
     expect(await calls()).toHaveLength(3);
   } finally { await browser.close(); }
 });
