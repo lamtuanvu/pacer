@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { OPS } from '../src/api/ops';
 import {
   toV2Event,
   toV2OpResult,
@@ -108,4 +109,11 @@ test('v2 hello and schemas retain the frozen operation surface and property orde
 test("Grok runner creation uses protocol 3", () => {
   expect(() => v2Params("runner.add", { agent: "grok" })).toThrow("requires protocol 3");
   expect(v2Params("runner.add", { agent: "cursor" })).toEqual({ agent: "cursor" });
+  const schema = OPS["runner.add"].params;
+  expect(schema.parse({ agent: "grok" })).toEqual({ agent: "grok" });
+  const form = { interactive: "runner-add", agent: "grok" };
+  expect(schema.parse(v2Params("runner.add", form))).toEqual({ interactive: "runner-add" });
+  for (const invalid of [{ worktree: "" }, { request_id: "invalid" }]) {
+    expect(schema.safeParse(v2Params("runner.add", { ...form, ...invalid })).success).toBe(false);
+  }
 });

@@ -128,9 +128,15 @@ export function v2Params(name:string,params:unknown):unknown {
  // (additionalProperties: false) and rejects it like any unrecognized key.
  if(name==='task.list'&&params&&typeof params==='object'&&!Array.isArray(params)&&'q' in params)
   throw new CoreError('invalid_input','params: Unrecognized key: "q"');
- if(name==='runner.add' && params && typeof params==='object' && 'agent' in params && params.agent==='grok'
-    && !('interactive' in params && params.interactive==='runner-add'))
+ if(name==='runner.add' && params && typeof params==='object' && 'agent' in params && params.agent==='grok'){
+  if('interactive' in params && params.interactive==='runner-add'){
+   // This extra field was ignored by the interactive form. Removing it also
+   // prevents a malformed interactive request from matching the v3 direct form.
+   const {agent:_,...interactive}=params;
+   return interactive;
+  }
   throw new CoreError('invalid_input','agent: "grok" requires protocol 3');
+ }
  // `update_channel` is a protocol 3 addition; the frozen 2.x config.set keys stay as documented.
  if(name==='config.set'&&params&&typeof params==='object'&&!Array.isArray(params)&&(params as {key?:unknown}).key==='update_channel')
   throw new CoreError('invalid_input','key: "update_channel" requires protocol 3');
