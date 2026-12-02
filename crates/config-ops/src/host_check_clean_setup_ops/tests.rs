@@ -126,11 +126,7 @@ fn refusals_come_before_any_core_effect() {
 fn admitted_effects_go_to_core_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(dir.path(), &[]);
-    for (op, params) in [
-        ("host.check", json!({"alias": "dev", "repo": "/r"})),
-        ("host.clean", json!({"alias": "dev"})),
-        ("host.clean", json!({"alias": "dev", "dry_run": false})),
-    ] {
+    for (op, params) in [("host.check", json!({"alias": "dev", "repo": "/r"}))] {
         assert_eq!(admit(&ctx, op, &params).unwrap(), Admission::Core);
         let core: OpFuture<'_> = Box::pin(async { Ok(json!({"job": {"id": "j"}})) });
         assert_eq!(
@@ -152,11 +148,11 @@ fn admitted_effects_go_to_core_unchanged() {
 }
 
 #[test]
-fn work_grants_stay_forwarded() {
+fn a_work_grant_no_longer_selects_a_forwarding_predicate() {
     let dir = tempfile::tempdir().unwrap();
     let plain = ctx(dir.path(), &[]);
     let granted = ctx(dir.path(), &[("PACER_WORK_GRANT", "pwg_x")]);
-    let params = json!({"alias": "dev"});
+    let params = json!({"alias": "dev", "dry_run": true, "consent": true});
     for op in [
         "host.check",
         "host.clean",
@@ -164,11 +160,10 @@ fn work_grants_stay_forwarded() {
         "host.terminal",
     ] {
         assert!(needs_host_effects(op), "{op}");
-        assert!(!host_stays_forwarded(&plain, op, &params), "{op}");
-        assert!(host_stays_forwarded(&granted, op, &params), "{op}");
+        // The work grant no longer changes admission: every caller follows the same rules.
+        assert_eq!(admit(&plain, op, &params), admit(&granted, op, &params), "{op}");
     }
     assert!(!needs_host_effects("host.list"));
-    assert!(!host_stays_forwarded(&granted, "host.list", &params));
 }
 
 #[test]
@@ -199,8 +194,8 @@ fn terminal_refuses_bad_request_before_opening_shell() {
         message(&ctx, "host.terminal", json!({"alias": "nope"})),
         "unknown host nope"
     );
-    // A valid request (with or without request_id; nil and max UUIDs are accepted), admits to Core;
-    // the terminal opening itself is Core's job.
+    // A valid request (with or without request_id; nil and max UUIDs are accepted) is admitted
+    // natively: Rust composes the argv/title and Core runs only the opener effect.
     for params in [
         json!({"alias": "dev"}),
         json!({"alias": "dev", "request_id": "00000000-0000-0000-0000-000000000000"}),
@@ -209,7 +204,7 @@ fn terminal_refuses_bad_request_before_opening_shell() {
     ] {
         assert_eq!(
             admit(&ctx, "host.terminal", &params).unwrap(),
-            Admission::Core,
+            Admission::Terminal,
             "{params}"
         );
         let core: OpFuture<'_> = Box::pin(async { Ok(json!({"ok": true})) });
@@ -229,6 +224,25 @@ fn terminal_refuses_bad_request_before_opening_shell() {
         admit(&ctx, "host.terminal", &json!({"alias": "dev"})).unwrap(),
         Admission::Core
     );
+}
+
+#[test]
+fn a_non_dry_run_clean_is_a_native_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(dir.path(), &[]);
+    assert_eq!(
+        admit(&ctx, "host.clean", &json!({"alias": "dev"})).unwrap(),
+        Admission::CleanJob
+    );
+    assert_eq!(
+        admit(&ctx, "host.clean", &json!({"alias": "dev", "dry_run": false})).unwrap(),
+        Admission::CleanJob
+    );
+    // A dry run still settles in Rust without any effect.
+    assert!(matches!(
+        admit(&ctx, "host.clean", &json!({"alias": "dev", "dry_run": true})).unwrap(),
+        Admission::Native(_) | Admission::Core
+    ));
 }
 
 #[test]
