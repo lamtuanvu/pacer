@@ -1192,5 +1192,13 @@ export function p6eCases(): any[] {
       local: { origin },
       probe: { ok: false },
     });
+  cases.push({
+    op: "runner.check",
+    runner: { id: "grok", agent: "grok", host: null },
+    account: { name: "grok", kind: "grok", usage: "reactive" },
+    found: { found: true },
+    buildCli: { kind: "grok", signedIn: true },
+    status: { signedIn: true },
+  });
   return cases;
 }
