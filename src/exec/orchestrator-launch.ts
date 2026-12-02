@@ -1,10 +1,17 @@
 import type { ProviderCfg } from "../config/strategy";
+import { parseRunnerId } from "../config/runner-id";
 import { headlessTurnPath, launchFor, resumeHeadlessFor, type Launch } from "./launch";
+
+/** Claude Code headless is the only orchestrator resume this launch will issue. */
+function provenOrchestratorResume(cfg: ProviderCfg): boolean {
+  if (cfg.via === "opencode") return false;
+  return (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code";
+}
 
 /**
  * Launch an orchestrator turn on the planner runner's existing path.
- * A resumed session uses the headless resume argv (`--resume` / `exec resume`);
- * a fresh session assigns the stored id (`--session-id` where that runner has one).
+ * A resumed Claude Code session uses `--resume`. A fresh Claude session is given
+ * `--session-id`. Every other runner starts with no session id.
  */
 export function planOrchestratorLaunch(
   cfg: ProviderCfg,
@@ -14,6 +21,7 @@ export function planOrchestratorLaunch(
   dir: string,
   taskId: string,
 ): Launch {
+  if (!provenOrchestratorResume(cfg)) return launchFor(cfg, prompt, workdir, dir, taskId);
   if (session.resume && headlessTurnPath(cfg) === "resume") {
     try {
       return resumeHeadlessFor(cfg, session.id, prompt, workdir, dir, taskId);

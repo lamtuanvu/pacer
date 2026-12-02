@@ -41,7 +41,6 @@ import { claimTurnMessages, renderReplayThread, renderTurnPrompt } from "../mess
 import { liveTick } from "../messaging/live";
 import { heldOpenForHuman } from "../messaging/participants";
 import { parseOpencodeSessions } from "../session/takeover";
-import { adoptCreatedOpencodeSession, snapshotOpencodeSessions } from "./opencode-session";
 import { claudeConfigFile, grantClaudeFolderTrust, projectMcpChoices, type McpChoices } from "./claude-trust";
 import { providerRetryingReason } from "./broken";
 import { LIMIT_QUIET_S, type RetryBanner, detectLimit, detectSessionLimit, renderedScreen, retryBanner, retryBannerHint, sessionLimitExcerpt, sessionLimitText, tailText } from "./limits";
@@ -109,8 +108,6 @@ export async function discoverAttemptSession(ctx: Ctx, task: TaskRecord, run: Ru
       }
     } catch { /* header may not have been written yet */ }
   }
-  // OpenCode has no identity hook. Adopt only an id this attempt added after the pre-launch snapshot.
-  await adoptCreatedOpencodeSession(ctx, task.id, run);
 }
 
 export async function discoverAttemptSessionForDir(ctx: Ctx, taskId: string, dir: string): Promise<void> {
@@ -648,8 +645,11 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
     const orchSession = !conversation && task.kind === "orchestrate" ? task.orchestratorSession : undefined;
     const priorSession = !orchSession && turn && !pendingTurn?.replay
       ? (pendingTurn?.executor === cfg.id ? pendingTurn.session : undefined) ?? (task.run?.executor === cfg.id ? task.run.agentSession : undefined) : undefined;
-    // Prefill only an id this launch mode will actually pass. Interactive launchFor ignores it.
-    if (orchSession?.id && !interactive) agentSession = { id: orchSession.id, source: "assigned" };
+    // Prefill only an id Claude Code headless will actually pass. Other orchestrator
+    // runners are not given a session id, and interactive launchFor ignores one.
+    const orchProven = !!orchSession && !interactive && cfg.via !== "opencode"
+      && (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code";
+    if (orchSession?.id && orchProven) agentSession = { id: orchSession.id, source: "assigned" };
     else if (!orchSession && !interactive && cfg.via !== "opencode") {
       if (priorSession) agentSession = priorSession;
       else if (agent === "claude-code") agentSession = {id:crypto.randomUUID(),source:"assigned"};
@@ -673,7 +673,7 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
     // Only a stored or discovered session resumes; a freshly assigned one replays the brief.
     // An orchestrator turn resumes its stored planner session on the same path, never a title match.
     resumeSession = orchSession
-      ? (orchSession.resume && !interactive && orchSession.id ? agentSession : undefined)
+      ? (orchProven && orchSession.resume && orchSession.id ? agentSession : undefined)
       : !interactive && turn && task.kind !== "orchestrate"
         ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
     if (conversation) {
@@ -733,10 +733,6 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
     return outcome(cfg, startedAt, exec, log, note + exec.stderr);
   }
   mkdirSync(rdir, { recursive: true });
-  // Fresh OpenCode: remember title matches so the exit can tell this attempt's session from an older one.
-  if (cfg.via === "opencode" && !agentSession && cfg.session !== "interactive") {
-    await snapshotOpencodeSessions(rdir, task.id, workdir, env);
-  }
   writeFileSync(join(rdir, "argv"), launch.argv.join(" "));
   if (base) recordEnvironment(rdir, base);
   if (cfg.via !== "opencode") recordRunFolder(rdir, ctx, parseRunnerId(cfg.id)?.agent ?? cfg.id, env);

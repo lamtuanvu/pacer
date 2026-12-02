@@ -30,7 +30,6 @@ import type { CallResources } from "./authority";
 import { checkoutOccupied } from "./executor-checkout";
 import { planOwnedLaunch } from "./executor-launch-plan";
 import { type RunMonitor, startRunMonitor } from "./executor-run-monitor";
-import { snapshotOpencodeSessions } from "../exec/opencode-session";
 
 interface ExecutorCaller {
   call(ctx: Ctx, pluginId: string, method: "executor.run", params: unknown,
@@ -161,9 +160,6 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
     return outcome(cfg, Date.now() / 1000, { code: 1, stdout: "", stderr: plan.refused, timedOut: false }, log, plan.refused);
   }
   const { interactive, launch } = plan;
-  if (cfg.via === "opencode" && !plan.agentSession && !interactive) {
-    await snapshotOpencodeSessions(dir, task.id, workdir, plan.env);
-  }
   if (launch.argv.length < 1 || launch.argv.length > 32 ||
     launch.argv.some(arg => !arg || Buffer.byteLength(arg, "utf8") > EXECUTOR_ARGV_BYTES || arg.includes("\0")) ||
     launch.stdin !== undefined && Buffer.byteLength(launch.stdin, "utf8") > 262144 ||

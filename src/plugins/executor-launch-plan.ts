@@ -62,9 +62,11 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
     ? (pendingTurn?.executor === cfg.id ? pendingTurn.session : undefined) ??
       (task.run?.executor === cfg.id ? task.run.agentSession : undefined) : undefined;
   let agentSession: RunRef["agentSession"];
-  // Prefill only an id this launch mode will actually pass. Interactive launchFor ignores it,
-  // and a prefilled id stops discovery from adopting the session the process really created.
-  if (orchSession?.id && !interactive) agentSession = { id: orchSession.id, source: "assigned" };
+  // Prefill only an id Claude Code headless will actually pass. A prefilled id stops
+  // discovery from adopting some other session, so unproven runners get none.
+  const orchProven = !!orchSession && !interactive && cfg.via !== "opencode"
+    && (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code";
+  if (orchSession?.id && orchProven) agentSession = { id: orchSession.id, source: "assigned" };
   else if (!orchSession && !interactive && cfg.via !== "opencode") {
     if (priorSession) agentSession = priorSession;
     else if (agent === "claude-code") agentSession = { id: randomUUID(), source: "assigned" };
@@ -90,7 +92,7 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
   // Only a stored or discovered session resumes; a freshly assigned one replays the brief.
   // An orchestrator turn resumes its stored planner session on the same path, never a title match.
   let resumeSession = orchSession
-    ? (orchSession.resume && !interactive && orchSession.id ? agentSession : undefined)
+    ? (orchProven && orchSession.resume && orchSession.id ? agentSession : undefined)
     : !interactive && turn && task.kind !== "orchestrate"
       ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
   let launch: Launch | undefined;

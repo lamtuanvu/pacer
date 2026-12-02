@@ -60,7 +60,7 @@ import { canAutoDecide, orchestratorMayApprove } from "./auto";
 import { sanitizeAnswerNote } from "./question-schema";
 import { questionEntityValue, raiseHumanStepQuestion, resolveHumanStepQuestion } from "./questions";
 import { recoverRejectedResumes, settleOrchestratorTaskForEndedRun, settleTurn, stopLiveTurnsForRun } from "./orchestrator";
-import { rejectedResumePending } from "./planner-session";
+import { rejectedResumeOwed } from "./planner-session";
 import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
 import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, taskWorkMerged } from "./branch";
@@ -1737,7 +1737,7 @@ export async function onTaskSettled(ctx: Ctx, taskId: string, spawn?: SpawnRunne
   // A refused resume can land after the tick's recovery scan and before this
   // settlement. Failing the step here drops the claimed work; replace the attempt
   // and leave the step running so the handover can still report it.
-  if (rejectedResumePending(task)) {
+  if (rejectedResumeOwed(task)) {
     await recoverRejectedResumes(ctx, spawn ? { spawn } : {});
     return;
   }

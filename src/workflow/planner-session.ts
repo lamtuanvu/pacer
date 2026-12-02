@@ -3,7 +3,6 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, rmSy
 import { dirname, join } from "node:path";
 import { parseRunnerId } from "../config/runner-id";
 import { loadStrategy } from "../config/strategy";
-import { headlessTurnPath } from "../exec/launch";
 import type { Ctx } from "../types";
 import { listDecisions } from "./store";
 
@@ -59,9 +58,8 @@ export function plannerSessionRetired(ctx: Ctx, runId: string, sessionId: string
 }
 
 /**
- * A fresh launch can be told its session id (`claude --session-id`).
- * Cursor creates a chat first, and Codex and OpenCode report the id the process
- * actually started. Those ids are stored after the launch, not invented here.
+ * Claude Code headless is given `--session-id` on a fresh launch.
+ * Resume for every other runner is a follow-up: those turns do not assign an id.
  */
 export function plannerAssignsFreshSession(ctx: Ctx, planner: string): boolean {
   try {
@@ -76,13 +74,13 @@ function freshLaunchAssignsSession(cfg: { id: string; via: string | null }): boo
   return (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code";
 }
 
-/** The runner's headless turn path is resume (claude, codex, cursor, opencode). Replay-only runners are not. */
+/**
+ * Proven resume is Claude Code headless only: the same runner that can be given
+ * an id, and the only one whose CLI reports a structured refusal. Codex, Cursor,
+ * OpenCode and interactive launches are follow-ups and do not resume.
+ */
 export function plannerRunnerSupportsResume(ctx: Ctx, planner: string): boolean {
-  try {
-    const cfg = loadStrategy(ctx).providers[planner];
-    if (cfg) return headlessTurnPath(cfg) === "resume";
-  } catch { /* missing strategy: judge the planner id itself */ }
-  return headlessTurnPath({ id: planner, via: null }) === "resume";
+  return plannerAssignsFreshSession(ctx, planner);
 }
 
 /** A stored session is resumable while its marker remains and no decision has retired it. */
@@ -116,6 +114,8 @@ export function choosePlannerSession(input: {
   freshId: string;
   /** A later turn whose native id was never stored is a fallback, not a first launch. */
   hadPriorTurn?: boolean;
+  /** Interactive launches do not continue a native session. */
+  interactive?: boolean;
 }): PlannerSessionChoice {
   const raw = input.stored?.trim() ?? "";
   const stored = raw && PLANNER_SESSION_ID.test(raw) ? raw : undefined;
@@ -125,6 +125,18 @@ export function choosePlannerSession(input: {
       resume: false,
       handover: true,
       fallbackReason: "stored planner session id is not usable; started a fresh session",
+    };
+  }
+  // Unproven runners never resume, including on the first turn. Leave any stored
+  // id in place: this turn does not own it and must not retire it.
+  if (!input.supportsResume) {
+    return {
+      sessionId: input.freshId,
+      resume: false,
+      handover: true,
+      fallbackReason: input.interactive
+        ? "interactive turn starts a fresh session because this launch does not continue the native session"
+        : "planner runner cannot resume a native session; started a fresh session",
     };
   }
   if (input.switching) {
@@ -141,12 +153,10 @@ export function choosePlannerSession(input: {
     }
     return { sessionId: input.freshId, resume: false, handover: false };
   }
-  if (input.supportsResume && input.resumable) {
+  if (input.resumable) {
     return { sessionId: stored, resume: true, handover: false };
   }
-  const fallbackReason = input.supportsResume
-    ? "planner session is not resumable; started a fresh session"
-    : "planner runner cannot resume a native session; started a fresh session";
+  const fallbackReason = "planner session is not resumable; started a fresh session";
   return {
     sessionId: input.freshId,
     resume: false,
@@ -157,36 +167,19 @@ export function choosePlannerSession(input: {
 }
 
 /**
- * The agent CLI rejected a resume because that session is gone.
- * A generic `error_during_execution` abort is not enough: that subtype is also
- * an ordinary failure, and retiring the session on it would drop a live resume.
+ * Claude's stream-json result is the refusal signal. The errors[] entry must name
+ * the session this attempt asked to resume. A bare line, a launcher exception, or
+ * the same words inside ordinary output are not a refusal.
  */
-/**
- * A CLI diagnostic is a whole line, or Claude's structured result error, naming this resume.
- * The same words inside ordinary stdout, a test assertion, or an application log are not a refusal.
- */
-const BARE_DIAGNOSTIC = /^(?:Error:\s*)?(?:No conversation found|could not resume|no such session|session not found)\.?$/i;
-const CLAUDE_DIAGNOSTIC = /^(?:Error:\s*)?No conversation found with session ID(?::?\s+(\S+))?\.?$/i;
-const NAMED_DIAGNOSTIC = /^(?:Error:\s*)?(?:could not resume|no such session|session not found):\s+(\S+?)\.?$/i;
-const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CLAUDE_DIAGNOSTIC = /^(?:Error:\s*)?No conversation found with session ID:?\s+(\S+?)\.?$/i;
 
-/** One physical line that is the CLI's own refusal, not a sentence that quotes it. */
-export function resumeDiagnosticLine(line: string, sessionId?: string): boolean {
-  const trimmed = line.trim();
-  if (BARE_DIAGNOSTIC.test(trimmed)) return true;
-  const claude = CLAUDE_DIAGNOSTIC.exec(trimmed);
-  if (claude) {
-    const named = claude[1]?.replace(/\.$/, "");
-    return !sessionId || !named || named === sessionId;
-  }
-  const named = NAMED_DIAGNOSTIC.exec(trimmed);
-  if (!named) return false;
-  if (sessionId) return named[1] === sessionId;
-  return SESSION_UUID.test(named[1]);
+function claudeNamesRequestedSession(line: string, sessionId: string): boolean {
+  const named = CLAUDE_DIAGNOSTIC.exec(line.trim())?.[1]?.replace(/\.$/, "");
+  return named === sessionId;
 }
 
-/** Claude's stream-json result, when its errors[] entry is the conversation diagnostic. */
-function claudeStructuredRefusal(text: string, sessionId?: string): boolean {
+/** Claude's stream-json result, when its errors[] entry names this resume. */
+function claudeStructuredRefusal(text: string, sessionId: string): boolean {
   const seen = new Set<string>();
   for (const chunk of [text.trim(), ...text.split(/\r?\n/).map(line => line.trim())]) {
     if (!chunk.startsWith("{") || !chunk.endsWith("}") || seen.has(chunk)) continue;
@@ -196,14 +189,14 @@ function claudeStructuredRefusal(text: string, sessionId?: string): boolean {
     if (!value || typeof value !== "object") continue;
     const row = value as { type?: unknown; is_error?: unknown; errors?: unknown };
     if (row.type !== "result" || row.is_error !== true || !Array.isArray(row.errors)) continue;
-    if (row.errors.some(error => typeof error === "string" && resumeDiagnosticLine(error, sessionId))) return true;
+    if (row.errors.some(error => typeof error === "string" && claudeNamesRequestedSession(error, sessionId))) return true;
   }
   return false;
 }
 
 export function resumeRejected(text: string, sessionId?: string): boolean {
-  if (claudeStructuredRefusal(text, sessionId)) return true;
-  return text.split(/\r?\n/).some(line => resumeDiagnosticLine(line, sessionId));
+  if (!sessionId) return false;
+  return claudeStructuredRefusal(text, sessionId);
 }
 
 /**
@@ -221,10 +214,8 @@ export function nativeResumeRejected(input: {
   /** The id this attempt asked to resume. A diagnostic that names a different id is not this refusal. */
   sessionId?: string;
 }): boolean {
-  if (!input.resumed || input.limitHit || input.timedOut || input.code === 0) return false;
-  // Bare lines are the CLI's stderr. Stdout is model output unless it is Claude's result document.
-  if (resumeRejected(input.stderr, input.sessionId)) return true;
-  return claudeStructuredRefusal(input.stdout, input.sessionId);
+  if (!input.resumed || input.limitHit || input.timedOut || input.code === 0 || !input.sessionId) return false;
+  return resumeRejected(input.stdout, input.sessionId) || resumeRejected(input.stderr, input.sessionId);
 }
 
 /**
@@ -258,34 +249,40 @@ export function plannerSessionLifecycle(input: {
 }
 
 /**
- * The only way a discovered id becomes the run's session: the attempt launched
- * for this turn, and the id is not a previous planner's leftover RunRef.
- * A handover that has not launched stays pending and does not take ownership.
+ * Ownership is the id this turn assigned, recorded by the attempt that actually
+ * launched. A discovered id, an unlaunched assignment, and any non-Claude runner
+ * stay unowned.
  */
 export function mayAdoptDiscoveredSession(input: {
-  lifecycle: PlannerSessionLifecycle;
-  turnPlanner: string;
+  proven: boolean;
+  interactive: boolean;
+  assignedId?: string;
+  assignedResume: boolean;
+  recordedId?: string;
   attemptLaunched: boolean;
-  discoveredId: string;
-  discoveredOwner?: string;
   retired: boolean;
 }): boolean {
+  if (!input.proven || input.interactive || input.assignedResume) return false;
   if (!input.attemptLaunched || input.retired) return false;
-  if (!PLANNER_SESSION_ID.test(input.discoveredId)) return false;
-  if (input.discoveredOwner && input.discoveredOwner !== input.turnPlanner) return false;
-  if (input.lifecycle.state === "refused" && input.lifecycle.sessionId === input.discoveredId) return false;
-  if (input.lifecycle.state === "owned" && input.lifecycle.planner !== input.turnPlanner) return false;
-  return true;
+  if (!input.assignedId || !input.recordedId || input.assignedId !== input.recordedId) return false;
+  return PLANNER_SESSION_ID.test(input.assignedId);
 }
 
-/** The runner refused this resume. Step settlement must wait until the attempt is replaced. */
-export function rejectedResumePending(task: {
+type ResumeTask = {
   state?: string;
   orchestratorSession?: { id?: string; resume?: boolean };
-  result?: { resumeRejected?: boolean };
-} | null | undefined): boolean {
+  result?: { resumeRejected?: boolean; resumeClaim?: string };
+} | null | undefined;
+
+/** The runner refused this resume. The same-turn handover still owes a launch. */
+export function rejectedResumeOwed(task: ResumeTask): boolean {
   return (task?.state === "failed" || task?.state === "partial")
     && task?.orchestratorSession?.resume === true
     && !!task.orchestratorSession.id
     && task.result?.resumeRejected === true;
+}
+
+/** The runner refused this resume and no caller has claimed the handover yet. */
+export function rejectedResumePending(task: ResumeTask): boolean {
+  return rejectedResumeOwed(task) && !task?.result?.resumeClaim;
 }

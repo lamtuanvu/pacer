@@ -6,21 +6,16 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Added
 
-- An orchestrator turn resumes the run's stored planner session through the runner's existing resume launch. The first turn starts a new session. Claude Code is given that id on the fresh launch; other planners keep the id their existing launch creates. When the runner cannot resume, or the session is gone, the turn starts a fresh session with the handover prompt and `pacer run show` records why. `run.set_planner` still starts a new session. A failed resume does not drop the wake-up, and the turn is still counted once.
+- An orchestrator turn resumes a Claude Code headless session only when that same planner assigned the id and the attempt recorded it. The first Claude turn is given the id on the fresh launch; it is not resumed until that attempt has started. Every other runner, including Codex, Cursor, OpenCode and interactive launches, starts a fresh session with the handover prompt on each turn and `pacer run show` records why. Resume for those runners is a follow-up. `run.set_planner` still starts a new session. A refused Claude resume does not drop the wake-up, and the turn is still counted once.
 
 ### Fixed
 
 - A planner switch queued during a live turn stays queued until a turn that planner actually runs has succeeded, so the new planner does not resume the previous planner's session. Switching again while that handover is still running keeps the latest request queued.
-- An OpenCode orchestrator turn resumes only the session id the orchestrator stored. A fresh launch, a planner switch, or a fallback does not look up an older session by the task's title.
-- An interactive orchestrator turn does not store a native session id that its launch does not use. A headless session is handed over rather than reused as that unused id, and the id the interactive launch actually creates is what a later headless turn resumes.
-- A refused native resume is a runner signal taken from that attempt's stdout and stderr, including when the owned executor report is replaced by the last message. The wake-up stays on the same turn, which continues once as a fresh handover and is still counted once. A usage limit or an ordinary failure does not retire the session, even when the human report mentions a missing session.
-- A later turn with no stored session id, or with an id that cannot be resumed, records a fallback and uses the handover prompt. The session marker is written by an exclusive temp file and rename, and a marker failure does not block settling the turn.
-- A native session stays with the planner that created it. Switching back to the original planner while a handover is still running does not resume the other planner's id, and a failed handover keeps that id for the planner that started it.
-- A fresh OpenCode turn records the session id that attempt created. An older session that still carries the task title is not reused, and the next turn resumes the new id.
-- The session an interactive or other non-assigning planner actually created is stored when the engine settles the turn, so the following headless step continues it.
-- A refused resume is replaced before the claimed orchestrator step is failed, including on the last budgeted turn, so the fresh handover can still report that step.
-- A refused resume is the agent CLI's own diagnostic line, or Claude's "No conversation found with session ID" error. The same words inside ordinary output do not retire the session.
-- A planner session is adopted only from the attempt that created it. A handover that fails before the runner starts does not take the previous planner's session. An OpenCode list that is unreadable, or only the newest page, does not reuse an older session, and both list calls use the launch's session store. A fast Codex, hook, or OpenCode exit still records the id the process wrote. A resume refusal that arrives during a tick does not fail the claimed step. Ordinary log lines that mention a missing session do not retire it.
+- An interactive or non-Claude orchestrator turn does not resume or store a native session id. It starts with the handover prompt and records why. A later Claude Code headless turn can still resume the id Claude itself recorded.
+- A refused Claude resume is Claude's structured result naming the session id this attempt asked to resume, including when the owned executor report is replaced by the last message. The wake-up stays on the same turn, which continues once as a fresh handover and is still counted once. A launcher exception, a bare log line, a usage limit or an ordinary failure does not retire the session.
+- A later Claude turn with no recorded session id, or with an id that cannot be resumed, records a fallback and uses the handover prompt. The session marker is written by an exclusive temp file and rename, and a marker failure does not block settling the turn.
+- A Claude session stays with the planner that recorded it, including when that attempt is the turn that ends the run. Another planner does not resume that id. An assigned id that the attempt never recorded is not resumed.
+- A refused resume is replaced before the claimed orchestrator step is failed, including on the last budgeted turn and when startup finds the refused attempt, so the fresh handover can still report that step. One refusal launches one handover.
 
 ## [0.20.2] - 2026-12-01
 

@@ -146,6 +146,8 @@ export interface TaskResult extends Verification {
    * was refused. Settlement must not infer that from `report`, which can drop stderr.
    */
   resumeRejected?: boolean;
+  /** Set when one caller has claimed the same-turn handover for this refusal. */
+  resumeClaim?: string;
   backend: string;
   worktree?: string;
   brokenExecutor?: string;
