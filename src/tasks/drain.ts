@@ -30,6 +30,7 @@ import { spawnRunner, launchTaskRunner, type SpawnRunner } from "./api";
 import { listTasksWhere, readTask, updateTask } from "./store";
 import { resolvePlacement } from "./types";
 import { pinTurnPlanner, plannerWaitDetail, rankTurnPlanner } from "../workflow/turn-planner";
+import { routeByRunnerTools } from "../workflow/tool-route";
 
 export interface DrainDeps {
   now?: () => number;
@@ -76,6 +77,20 @@ function holdForPlanner(ctx: Ctx, id: string, s: Strategy, planner: string, unav
     if (t.state !== "queued" || !t.queue) return;
     const {since, position} = t.queue;
     t.queue = {...wait, since, position};
+  });
+}
+
+/** No enabled runner advertises every need. Settle here, without waiting for a free slot or spawning a runner. */
+function settleMissingTools(ctx: Ctx, id: string, why: string, missing: readonly string[]): void {
+  updateTask(ctx, id, t => {
+    if (t.state !== "queued" || !t.queue || !t.toolRoute) return;
+    t.state = "failed";
+    t.result = { status: "failed", executor: null, model: null, files: "", report: why, backend: "direct" };
+    t.toolRoute = { ...t.toolRoute, qualified: [], missing: [...missing] as typeof t.toolRoute.missing, chosen: null, why };
+    delete t.queue;
+    delete t.executor;
+    delete t.runnerPid;
+    delete t.attemptStartedAt;
   });
 }
 
@@ -163,7 +178,23 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
       const ranking = orchTurn ? rankTurnPlanner(req!, s, statuses) : rankExecutors(kind, s, statuses, selection && { executors: selection.executors, order: "configured" }, {includePlanner:getWork(ctx,task.id)?.options.allowDelegation,
         targetTier: fallbackTier(task.difficulty, (s.dispatch ?? dispatchConfigSchema.parse({})).tierTargets)});
       let candidates = ranking.ranked.map(e => e.id);
-      if (req) candidates = candidates.filter(id => id === req);
+      const needs = orchTurn ? [] : task.toolRoute?.needs ?? [];
+      let qualified: ReadonlySet<string> | undefined;
+      if (needs.length) {
+        const decision = routeByRunnerTools(needs, Object.values(s.runners).map(runner => ({
+          id: runner.id, enabled: runner.enabled, tools: runner.tools,
+        })));
+        if (decision.qualified.length === 0) {
+          settleMissingTools(ctx, task.id, decision.why, decision.missing);
+          continue;
+        }
+        qualified = new Set(decision.qualified);
+        candidates = candidates.filter(id => qualified!.has(id));
+        ranking.ranked = ranking.ranked.filter(entry => qualified!.has(entry.id));
+      }
+      // An explicit request that does not advertise the step's needs is not a reservation.
+      const pinRequest = !!req && (!qualified || qualified.has(req));
+      if (pinRequest) candidates = candidates.filter(id => id === req);
       else {
         const filtered = await Promise.resolve().then(() => hooks.filterExecutors(ctx, task, candidates, s)).catch(() => candidates);
         if (Array.isArray(filtered)) candidates = candidates.filter(id => filtered.includes(id));

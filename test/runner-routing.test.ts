@@ -12,6 +12,7 @@ import { registerWork } from "../src/dispatch/work";
 import { dispatchDatabase } from "../src/dispatch/store";
 import { drainQueue } from "../src/tasks/drain";
 import { queueDeps, queueTask } from "./queue-helpers";
+import { pause } from "../src/core/pause";
 import { fakeCtx } from "./helpers";
 import { pairStrategy } from "./fixtures/balance-pair";
 
@@ -340,3 +341,118 @@ test("managed dispatch drops runners that lack a needed tool", async () => {
   expect(result.attempts[0].routing?.why.startsWith("advertises desktop")).toBe(true);
   expect(result.toolRoute?.chosen).toBe("opencode#tse");
 }, 15_000);
+
+/** codex and cursor are both ordinary candidates. Desktop lives only on cursor when asked. */
+function admissionStrategy(desktop: boolean) {
+  const parsed = validateStrategy({
+    planner: "claude-code", providers: { "claude-code": {}, codex: {}, cursor: {} },
+    pacing: { policy: "priority" },
+    routing: [{ default: ["codex", "cursor"] }],
+  }, "test");
+  parsed.runners.codex = { ...parsed.runners.codex!, tools: ["browser"] };
+  parsed.runners.cursor = { ...parsed.runners.cursor!, tools: desktop ? ["desktop"] : ["browser"] };
+  return parsed;
+}
+
+function queuedNeed(ctx: ReturnType<typeof fakeCtx>, since = 10) {
+  const task = queueTask(ctx, "needs desktop");
+  updateTask(ctx, task.id, t => {
+    t.queue = { reason: "no_slot", since, position: 1 };
+    t.toolRoute = { needs: ["desktop"], qualified: ["cursor"], missing: [], chosen: null, why: "advertises desktop" };
+  });
+  return task;
+}
+
+test("queue admission reserves only a runner that advertises every need", async () => {
+  const ctx = fakeCtx();
+  const strategy = admissionStrategy(true);
+  const deps = queueDeps(strategy);
+  const task = queuedNeed(ctx);
+  const spawned: string[] = [];
+  expect(await drainQueue(ctx, (_c, id) => { spawned.push(id); return process.pid; }, deps)).toEqual([task.id]);
+  expect(spawned).toEqual([task.id]);
+  expect(readTask(ctx, task.id)).toMatchObject({ state: "running", executor: "cursor" });
+});
+
+test("a saturated capable runner is not replaced by a free incompatible one", async () => {
+  const ctx = fakeCtx();
+  const strategy = admissionStrategy(true);
+  const deps = queueDeps(strategy);
+  const busy = queueTask(ctx, "busy");
+  updateTask(ctx, busy.id, t => { t.state = "running"; t.executor = "cursor"; });
+  const task = queuedNeed(ctx, 10);
+  const spawned: string[] = [];
+  const spawn = (_c: unknown, id: string) => { spawned.push(id); return process.pid; };
+  expect(await drainQueue(ctx, spawn, deps)).toEqual([]);
+  expect(spawned).toEqual([]);
+  const waiting = readTask(ctx, task.id)!;
+  expect(waiting.state).toBe("queued");
+  expect(waiting.executor).toBeUndefined();
+  expect(waiting.queue?.since).toBe(10);
+  expect(await drainQueue(ctx, spawn, deps)).toEqual([]);
+  expect(readTask(ctx, task.id)?.queue?.since).toBe(10);
+  expect(spawned).toEqual([]);
+});
+
+test("a queued step fails closed when its capable runner loses the tool, even with no free slot", async () => {
+  const ctx = fakeCtx();
+  let strategy = admissionStrategy(true);
+  const deps = queueDeps(strategy);
+  deps.loadStrategy = () => strategy;
+  for (const id of ["codex", "cursor"]) {
+    const busy = queueTask(ctx, id);
+    updateTask(ctx, busy.id, t => { t.state = "running"; t.executor = id; });
+  }
+  const task = queuedNeed(ctx);
+  strategy = admissionStrategy(false);
+  const spawned: string[] = [];
+  expect(await drainQueue(ctx, (_c, id) => { spawned.push(id); return process.pid; }, deps)).toEqual([]);
+  expect(spawned).toEqual([]);
+  const settled = readTask(ctx, task.id)!;
+  expect(settled.state).toBe("failed");
+  expect(settled.queue).toBeUndefined();
+  expect(settled.toolRoute?.missing).toEqual(["desktop"]);
+  expect(settled.result?.report).toContain("desktop");
+});
+
+test("an incompatible free runner is not launched after the strategy drops the needed tool", async () => {
+  const ctx = fakeCtx();
+  let strategy = admissionStrategy(true);
+  const deps = queueDeps(strategy);
+  deps.loadStrategy = () => strategy;
+  const busy = queueTask(ctx, "busy");
+  updateTask(ctx, busy.id, t => { t.state = "running"; t.executor = "cursor"; });
+  const task = queuedNeed(ctx, 4);
+  const spawned: string[] = [];
+  const spawn = (_c: unknown, id: string) => { spawned.push(id); return process.pid; };
+  expect(await drainQueue(ctx, spawn, deps)).toEqual([]);
+  expect(readTask(ctx, task.id)?.queue?.since).toBe(4);
+  strategy = admissionStrategy(false);
+  expect(await drainQueue(ctx, spawn, deps)).toEqual([]);
+  expect(spawned).toEqual([]);
+  expect(readTask(ctx, task.id)?.state).toBe("failed");
+  expect(readTask(ctx, task.id)?.toolRoute?.missing).toEqual(["desktop"]);
+});
+
+test("a paused queue does not reserve a tool-matched runner", async () => {
+  const ctx = fakeCtx();
+  pause(ctx, { for: "1h", reason: "test", by: "planner" });
+  const deps = queueDeps(admissionStrategy(true));
+  const task = queuedNeed(ctx, 7);
+  const spawned: string[] = [];
+  expect(await drainQueue(ctx, (_c, id) => { spawned.push(id); return process.pid; }, deps)).toEqual([]);
+  expect(spawned).toEqual([]);
+  expect(readTask(ctx, task.id)).toMatchObject({ state: "queued" });
+  expect(readTask(ctx, task.id)?.queue?.since).toBe(7);
+  expect(readTask(ctx, task.id)?.executor).toBeUndefined();
+});
+
+test("a queued task with no tool route still reserves an ordinary runner", async () => {
+  const ctx = fakeCtx();
+  const deps = queueDeps(admissionStrategy(true));
+  const task = queueTask(ctx, "ordinary");
+  updateTask(ctx, task.id, t => { t.queue = { reason: "no_slot", since: 3, position: 1 }; });
+  expect(await drainQueue(ctx, () => process.pid, deps)).toEqual([task.id]);
+  const executor = readTask(ctx, task.id)?.executor;
+  expect(executor === "codex" || executor === "cursor").toBe(true);
+});

@@ -1,20 +1,27 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { fakeCtx, tmpDir } from "./helpers";
 import type { Ctx } from "../src/types";
 import type { DelegateInput } from "../src/tasks/api";
-import { delegate } from "../src/tasks/api";
+import { delegate, delegateSchema, parseDelegateBrief } from "../src/tasks/api";
+import { OPS } from "../src/api/ops";
 import { pause } from "../src/core/pause";
+import { retry } from "../src/core/tasks";
 import { validateStrategy } from "../src/config/strategy";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
+import { runTask, type RunnerDeps } from "../src/tasks/runner";
 import type { TaskRecord } from "../src/tasks/types";
-import { addDefinition, stepsOfRun } from "../src/workflow/store";
-import { onTaskSettled, startRun, type EngineDeps } from "../src/workflow/engine";
+import { addDefinition, getRun, stepsOfRun } from "../src/workflow/store";
+import { onTaskSettled, retryFailedStep, skipFailedStep, startRun, type EngineDeps } from "../src/workflow/engine";
 import type { WorkflowDef } from "../src/workflow/schema";
 import { routeByRunnerTools } from "../src/workflow/tool-route";
 import { deriveWorkflowAttention } from "../src/workflow/attention";
+import { enqueueWakeup, stepWakeRef } from "../src/workflow/wakeups";
 import { runCmd } from "../src/commands/run";
+import { eligibility } from "./fixtures/eligibility";
+import { defaultHooks } from "../src/classify/hooks";
 
 const runners = [
   { id: "codex", tools: ["browser", "tui"] },
@@ -208,4 +215,203 @@ test("delegate stores the host tool route and the API schema does not", async ()
   }, () => { throw new Error("spawned"); }, strategy);
   expect(readTask(ctx, task.id)?.toolRoute).toEqual(toolRoute);
   expect(readTask(ctx, task.id)?.workflowStep).toBe(true);
+
+  expect(delegateSchema).not.toHaveProperty("toolRoute");
+  const supplied = {
+    goal: "g", repo: ctx.home,
+    toolRoute: { needs: ["desktop"], qualified: ["codex"], missing: [], chosen: "codex", why: "bypass" },
+  };
+  expect(parseDelegateBrief(supplied, ctx.home)).not.toHaveProperty("toolRoute");
+  const parsed = OPS["task.delegate"].params.safeParse(supplied);
+  if (parsed.success) expect(parsed.data).not.toHaveProperty("toolRoute");
+  else expect(parsed.error.issues.some(issue => issue.path.includes("toolRoute") || /unrecognized|unrecognized_keys/i.test(issue.code))).toBe(true);
+  const json = z.toJSONSchema(OPS["task.delegate"].params) as { properties?: Record<string, unknown> };
+  expect(json.properties ?? {}).not.toHaveProperty("toolRoute");
+});
+
+/** Both runners are ordinary candidates; only cursor advertises desktop. */
+function competingStrategy(desktop: boolean) {
+  const parsed = validateStrategy({
+    planner: "claude-code", providers: { "claude-code": {}, codex: {}, cursor: {} },
+    pacing: { policy: "priority" },
+    routing: [{ default: ["codex", "cursor"] }],
+  }, "test");
+  parsed.runners.codex = { ...parsed.runners.codex!, tools: ["browser"] };
+  parsed.runners.cursor = { ...parsed.runners.cursor!, tools: desktop ? ["desktop"] : ["browser"] };
+  return parsed;
+}
+
+function routeRunner(strategy: ReturnType<typeof competingStrategy>): RunnerDeps {
+  return {
+    loadStrategy: () => strategy,
+    hooks: { ...defaultHooks, taskKind: async () => "research" },
+    computeStatus: async () => ({
+      generatedAt: 0, strategy: "test", planner: "claude-code", mode: "normal", disabled: false, calendarPace: true,
+      accounts: [], executors: { ranked: [], excluded: [] },
+      providers: Object.keys(strategy.providers).map(id => ({
+        id, eligibility: eligibility(), usage: "quota" as const, windows: [], binding: null,
+        verdict: "ON_PACE" as const, installed: true, stale: false,
+      })),
+    }),
+    runAttempt: async (_ctx, cfg) => ({
+      exec: { code: 0, stdout: "", stderr: "", timedOut: false }, report: "done",
+      attempt: { executor: cfg.id, model: null, startedAt: 1, endedAt: 2, exitCode: 0, timedOut: false, limitHit: false, log: "" },
+    }),
+    verifyRepo: async () => ({ files: "" }),
+  };
+}
+
+/** The retry's commit must run, or the step is never adopted. */
+function committingDelegate(seen: DelegateInput[]): EngineDeps["delegate"] {
+  return async (ctx, input) => {
+    seen.push(input);
+    if (!input.commitWith) {
+      const task = createTask(ctx, {
+        brief: input.brief, kind: input.kind ?? null, requestedExecutor: input.executor ?? null, timeoutS: 600,
+      });
+      if (input.toolRoute) updateTask(ctx, task.id, t => { t.toolRoute = input.toolRoute; });
+      return readTask(ctx, task.id)!;
+    }
+    return input.commitWith(() => {
+      const task = createTask(ctx, {
+        brief: input.brief, kind: input.kind ?? null, requestedExecutor: input.executor ?? null, timeoutS: 600,
+      });
+      if (input.toolRoute) updateTask(ctx, task.id, t => { t.toolRoute = input.toolRoute; });
+      return readTask(ctx, task.id)!;
+    });
+  };
+}
+
+test("task.retry keeps the step's needs and does not run an executor that lacks them", async () => {
+  const ctx = fakeCtx();
+  writeTools(ctx);
+  addDefinition(ctx, agent(["desktop"]), "source");
+  const { deps, inputs } = recordingDeps();
+  const run = await startRun(ctx, { workflow: "t/needs", repo: tmpDir(), brief: "B" }, undefined, deps);
+  const original = stepsOfRun(ctx, run.id)[0]!;
+  updateTask(ctx, original.taskId!, t => {
+    t.toolRoute = { needs: ["desktop"], qualified: ["codex"], missing: ["tui"], chosen: "codex", why: "stale" };
+  });
+  const seen: DelegateInput[] = [];
+  const { retry: next } = await retry(ctx, original.taskId!, { executor: "codex" }, { delegate: committingDelegate(seen) });
+  expect(seen[0]?.toolRoute?.needs).toEqual(["desktop"]);
+  expect(seen[0]?.toolRoute?.chosen).toBeNull();
+  expect(seen[0]?.toolRoute?.why).not.toBe("stale");
+  expect(seen[0]?.toolRoute?.missing).not.toEqual(["tui"]);
+  expect(stepsOfRun(ctx, run.id).some(row => row.taskId === next.id && row.status === "running")).toBe(true);
+  const launched: string[] = [];
+  const strategy = competingStrategy(true);
+  const runner = routeRunner(strategy);
+  runner.runAttempt = async (_ctx, cfg) => {
+    launched.push(cfg.id);
+    return {
+      exec: { code: 0, stdout: "", stderr: "", timedOut: false }, report: "done",
+      attempt: { executor: cfg.id, model: null, startedAt: 1, endedAt: 2, exitCode: 0, timedOut: false, limitHit: false, log: "" },
+    };
+  };
+  const result = await runTask(ctx, next.id, runner);
+  expect(launched).toEqual(["cursor"]);
+  expect(result.state).toBe("done");
+  expect(result.attempts[0]?.executor).toBe("cursor");
+  expect(result.toolRoute?.needs).toEqual(["desktop"]);
+  expect(inputs[0]?.toolRoute?.needs).toEqual(["desktop"]);
+});
+
+test("a retry with no qualifying runner is not launched", async () => {
+  const ctx = fakeCtx();
+  writeTools(ctx, `planner: codex
+accounts:
+  codex: {kind: codex}
+runners:
+  codex:
+    tools: [browser]
+`);
+  addDefinition(ctx, agent(["desktop"]), "source");
+  const { deps } = recordingDeps();
+  const run = await startRun(ctx, { workflow: "t/needs", repo: tmpDir(), brief: "B" }, undefined, deps);
+  const original = stepsOfRun(ctx, run.id)[0]!;
+  const seen: DelegateInput[] = [];
+  const { retry: next } = await retry(ctx, original.taskId!, { executor: "codex" }, { delegate: committingDelegate(seen) });
+  expect(seen[0]?.toolRoute?.needs).toEqual(["desktop"]);
+  let launched = false;
+  const runner = routeRunner(competingStrategy(false));
+  runner.runAttempt = async () => { launched = true; throw new Error("must not launch"); };
+  const result = await runTask(ctx, next.id, runner);
+  expect(launched).toBe(false);
+  expect(result.state).toBe("failed");
+  expect(result.attempts).toHaveLength(0);
+  expect(result.result?.report).toContain("desktop");
+  expect(result.toolRoute?.chosen).toBeNull();
+});
+
+test("missing-tool attention follows the actionable row, including an open planner wake", async () => {
+  const ctx = fakeCtx();
+  writeTools(ctx, `planner: codex
+accounts:
+  codex: {kind: codex}
+runners:
+  codex:
+    tools: [browser]
+`);
+  addDefinition(ctx, agent(["desktop"]), "source");
+  const { deps } = recordingDeps();
+  const run = await startRun(ctx, { workflow: "t/needs", repo: tmpDir(), brief: "B" }, undefined, deps);
+  const step = stepsOfRun(ctx, run.id)[0]!;
+  updateTask(ctx, step.taskId!, t => { t.state = "failed"; });
+  await onTaskSettled(ctx, step.taskId!, undefined, deps);
+  const failed = stepsOfRun(ctx, run.id)[0]!;
+  enqueueWakeup(ctx, {
+    runId: run.id, cause: "step_failed",
+    ref: stepWakeRef(failed.runId, failed.stepId, failed.attempt, failed.branch),
+  });
+  const open = deriveWorkflowAttention(ctx).filter(item => item.id.startsWith("missing_tool:"));
+  expect(open.map(item => item.id)).toEqual([`missing_tool:${run.id}:check#1`]);
+  expect(open[0]?.actions.some(action => action.op === "step.retry")).toBe(true);
+  expect(deriveWorkflowAttention(ctx).some(item => item.id.startsWith("step_failed:"))).toBe(false);
+
+  writeTools(ctx);
+  await retryFailedStep(ctx, { runId: run.id, stepId: "check", expectRev: getRun(ctx, run.id)!.rev }, undefined, deps);
+  const after = deriveWorkflowAttention(ctx).filter(item => item.id.startsWith("missing_tool:"));
+  expect(after.some(item => item.id === `missing_tool:${run.id}:check#1`)).toBe(false);
+  expect(after.some(item => item.title.includes("desktop"))).toBe(false);
+  const current = stepsOfRun(ctx, run.id).find(row => row.attempt === 2);
+  expect(current?.status).toBe("running");
+  expect(readTask(ctx, current!.taskId!)?.toolRoute?.missing).toEqual([]);
+});
+
+test("dismissing a failed fan-out branch drops its missing-tool attention", async () => {
+  const ctx = fakeCtx();
+  writeTools(ctx, `planner: codex
+accounts:
+  codex: {kind: codex}
+runners:
+  codex:
+    tools: [browser]
+`);
+  const def: WorkflowDef = {
+    id: "t/fan-dismiss",
+    version: 1,
+    entry: "check",
+    steps: {
+      check: {
+        type: "fanout",
+        branches: ["a", "b"],
+        join: "any",
+        each: { type: "agent", kind: "review", prompt: "Check {{branch}}", needs: ["desktop"] },
+      },
+      done: { type: "end" },
+    },
+    edges: [{ from: "check", to: "done" }],
+  };
+  addDefinition(ctx, def, "source");
+  const { deps } = recordingDeps();
+  const run = await startRun(ctx, { workflow: def.id, repo: tmpDir(), brief: "B" }, undefined, deps);
+  const branch = stepsOfRun(ctx, run.id).find(row => row.branch === "a")!;
+  updateTask(ctx, branch.taskId!, t => { t.state = "failed"; });
+  await onTaskSettled(ctx, branch.taskId!, undefined, deps);
+  const id = `missing_tool:${run.id}:check#1/a`;
+  expect(deriveWorkflowAttention(ctx).some(item => item.id === id)).toBe(true);
+  await skipFailedStep(ctx, { runId: run.id, stepId: "check", branch: "a", expectRev: getRun(ctx, run.id)!.rev }, undefined, deps);
+  expect(deriveWorkflowAttention(ctx).some(item => item.id === id)).toBe(false);
+  expect(stepsOfRun(ctx, run.id).find(row => row.branch === "b")?.status).toBe("running");
 });

@@ -651,13 +651,17 @@ function plannerActing(ctx: Ctx, runId: string): boolean {
   return !claimed.length || claimed.some(wake => wake.cause !== "returned");
 }
 
-/** A step whose needs no executor advertises. Stays up while a step_failed wake is open,
- *  which hides the ordinary failed-step item. */
+/** A step whose needs no executor advertises. Same current-row lifetime as a failed step
+ *  (superseded, dismissed and join-closed rows stay in history and do not ask again).
+ *  An open planner wake does not hide it: the wake is why the ordinary failed-step item is absent. */
 function missingToolItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): AttentionItem[] {
   const root = run.parentRunId ? getRun(ctx, rootRunId(ctx, run.id)) ?? run : run;
   const rows = stepsOfRun(ctx, run.id);
   return rows.flatMap(row => {
     if (row.status !== "running" && row.status !== "failed") return [];
+    if (rows.some(other => other.stepId === row.stepId && other.branch === row.branch && other.attempt > row.attempt)) return [];
+    const allowed = row.status === "failed" ? failedBranchActions(ctx, rows, row) : undefined;
+    if (allowed && !allowed.retry && !allowed.skip) return [];
     const route = row.taskId ? readTask(ctx, row.taskId)?.toolRoute : undefined;
     if (!route?.missing.length) return [];
     const name = row.branch ? `${row.stepId}/${row.branch}` : row.stepId;
@@ -670,8 +674,7 @@ function missingToolItems(ctx: Ctx, run: RunRow, letters: Map<string, string>): 
     const actions: Action[] = [
       { label: "Open run", op: "ui.open", params: { view: "run", id: root.id }, style: "primary" },
     ];
-    if (row.status === "failed") {
-      const allowed = failedBranchActions(ctx, rows, row);
+    if (allowed) {
       if (allowed.retry) actions.push({ label: "Retry step", op: "step.retry", params });
       if (allowed.skip) {
         actions.push({

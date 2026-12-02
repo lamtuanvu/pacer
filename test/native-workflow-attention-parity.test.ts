@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { childEnv, closedPort, fakeServiceManager } from "./child-env";
 import { fakeCtx, tmpDir } from "./helpers";
 import { spawnPinned } from "./port-isolation";
-import { startRun, type EngineDeps } from "../src/workflow/engine";
+import { onTaskSettled, startRun, type EngineDeps } from "../src/workflow/engine";
 import { deriveWorkflowAttention } from "../src/workflow/attention";
-import { addDefinition, getRun, recordDecision, updateRun, workflowDatabase } from "../src/workflow/store";
+import { addDefinition, getRun, recordDecision, stepsOfRun, updateRun, workflowDatabase } from "../src/workflow/store";
+import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { WorkflowDef } from "../src/workflow/schema";
 import { REVIEW_GATE_STAYS } from "../src/view-model/run-gate";
 import type { Ctx } from "../src/types";
@@ -67,6 +68,34 @@ async function fixture(): Promise<{ ctx: Ctx; ids: string[]; runs: string[] }> {
   // Pause the hold root so a live HTTP service cannot start a planner turn between
   // the twin snapshot reads (expect_rev would otherwise drift).
   updateRun(ctx, root.id, getRun(ctx, root.id)!.rev, { pausedReason: "person" });
+  // A real missing-tool step, not only a prefix in the filter. Paused and already
+  // failed so a live service does not launch it or start a planner turn.
+  const needs: WorkflowDef = {
+    id: "n/needs", version: 1, entry: "check",
+    steps: {
+      check: { type: "agent", kind: "research", prompt: "Look", needs: ["desktop"] },
+      done: { type: "end" },
+    },
+    edges: [{ from: "check", to: "done" }],
+  };
+  addDefinition(ctx, needs, JSON.stringify(needs), { prompts: {} });
+  const needsDeps: EngineDeps = {
+    delegate: async (ctx, input) => {
+      const task = createTask(ctx, {
+        brief: input.brief, kind: input.kind ?? null, requestedExecutor: null, timeoutS: 600,
+        ...(input.title !== undefined ? { title: input.title } : {}),
+      });
+      if (input.toolRoute) updateTask(ctx, task.id, t => { t.toolRoute = input.toolRoute; });
+      return readTask(ctx, task.id)!;
+    },
+    stopTask: () => {},
+  };
+  const missingRun = await startRun(ctx, { workflow: needs.id, repo: ctx.home, brief: "needs" }, undefined, needsDeps);
+  runs.push(missingRun.id);
+  const missingStep = stepsOfRun(ctx, missingRun.id)[0]!;
+  updateTask(ctx, missingStep.taskId!, t => { t.state = "failed"; });
+  await onTaskSettled(ctx, missingStep.taskId!, undefined, needsDeps);
+  updateRun(ctx, missingRun.id, getRun(ctx, missingRun.id)!.rev, { pausedReason: "person" });
   const derived = deriveWorkflowAttention(ctx).map(item => item.id);
   const pick = (prefix: string) => {
     const id = derived.find(candidate => candidate.startsWith(prefix));
@@ -74,10 +103,11 @@ async function fixture(): Promise<{ ctx: Ctx; ids: string[]; runs: string[] }> {
     return id;
   };
   const questions = derived.filter(id => id.startsWith("question:q_"));
-  if (questions.length < runs.length - 1) throw new Error(`fixture raises ${questions.length} questions: ${derived}`);
+  // The router root and the missing-tool run do not raise a person question.
+  if (questions.length < runs.length - 2) throw new Error(`fixture raises ${questions.length} questions: ${derived}`);
   return {
     ctx,
-    ids: [pick("orchestrator_failed:"), pick("budget_spent:"), pick("publish_hold:"), ...questions.filter(id => !id.includes(root.id))],
+    ids: [pick("orchestrator_failed:"), pick("budget_spent:"), pick("publish_hold:"), pick("missing_tool:"), ...questions.filter(id => !id.includes(root.id))],
     runs,
   };
 }
@@ -201,6 +231,13 @@ async function http(home: string, forward: string, requests: Call[]) {
     if (child.exitCode === null) { child.kill("SIGKILL"); await child.exited; }
   }
 }
+
+test("the parity fixture raises the missing_tool item its ids snooze and dismiss", async () => {
+  const { ctx, ids } = await fixture();
+  const derived = deriveWorkflowAttention(ctx).map(item => item.id).filter(id => WORKFLOW.test(id));
+  expect(ids.some(id => id.startsWith("missing_tool:"))).toBe(true);
+  expect([...ids].sort()).toEqual([...derived].sort());
+});
 
 for (const [transport, run] of [["stdio", stdio], ["HTTP", http]] as const) {
   test.skipIf(!front)(`workflow snapshot, snooze and dismiss match forced forwarding over ${transport}`, async () => {

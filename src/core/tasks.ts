@@ -14,6 +14,7 @@ import { admissionLifetime } from "../tasks/creation-admission";
 import { getWork,pendingChildren,requireWorkScope } from "../dispatch/work";
 import { readProjectStrategies } from "../config/project-strategies";
 import { loadStrategy,KINDS,MissingStrategyError } from "../config/strategy";
+import { routeByRunnerTools } from "../workflow/tool-route";
 import { boundedGitRead } from "./git";
 import { restoreTaskWorktree } from "../supervisor/worktree";
 import { readRun } from "../supervisor/run";
@@ -437,6 +438,20 @@ export async function diff(ctx: Ctx, id: string, o: { path?: string; summaryOnly
   return taskDiff(ctx, task, o);
 }
 
+/** A retry keeps the step's needs and drops the previous attempt's choice. The runner recomputes who qualifies. */
+function retryToolRoute(ctx: Ctx, route: NonNullable<TaskRecord["toolRoute"]>): NonNullable<TaskRecord["toolRoute"]> {
+  const decision = routeByRunnerTools(route.needs, Object.values(loadStrategy(ctx).runners).map(runner => ({
+    id: runner.id, enabled: runner.enabled, tools: runner.tools,
+  })));
+  return {
+    needs: [...route.needs],
+    qualified: decision.qualified,
+    missing: decision.missing,
+    chosen: null,
+    why: decision.why,
+  };
+}
+
 /** Re-delegates a task's stored brief. One active retry per task: a second call gets `conflict`. */
 async function retryTask(
   ctx: Ctx, id: string, o: { executor?: string; fromPanel?: boolean; feedback?: string; expectRev?: number; answerText?: string; freshFromRunBranch?: boolean } = {},
@@ -527,6 +542,7 @@ async function retryTask(
           // A retry of a workflow's executor task stays headless, also when the original predates the mark.
           ...(isWorkflowExecutorTask(ctx, task.id) ? { interactive: false, workflowStep: true }
             : task.interactive !== undefined ? { interactive: task.interactive } : {}),
+          ...(task.toolRoute?.needs.length ? { toolRoute: retryToolRoute(ctx, task.toolRoute) } : {}),
           ...(task.group ? { group: task.group } : {}),
           // The retry belongs to whoever the original belongs to, not to whoever retried it.
           ...(origin ? { origin } : {}),

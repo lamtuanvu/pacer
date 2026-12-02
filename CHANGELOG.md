@@ -36,6 +36,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - A workflow step's `needs` now routes only to executors whose `runners.<id>.tools` list includes every need. When none does, the step is not launched on another executor: the prompt tells the agent to report those surfaces as unverified, and the run shows the missing tool.
 
+### Fixed
+
+- A retry of a workflow step keeps that step's tool needs, and the queue reserves only a runner that advertises every one of them. When none still does, the queued step fails instead of waiting on an incompatible runner. Missing-tool attention stays only while that attempt can be retried or skipped, including while a planner wake is open, and leaves after a retry or a dismissed fan-out branch. The terminal run view and the Live board offer Retry and Skip for that item and say a failed step is waiting.
+
 ## [0.20.2] - 2026-12-01
 
 ### Changed
