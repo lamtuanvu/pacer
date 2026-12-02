@@ -422,6 +422,23 @@ async fn unknown_task_answers_404() {
 }
 
 #[tokio::test]
+async fn unknown_or_closed_terminal_and_agent_session_answer_404() {
+    let home = tempfile::tempdir().unwrap();
+    let (port, server) = listener(home.path(), HashMap::new()).await;
+    // The TS handlers catch every directory lookup failure as a plain 404.
+    let terminal = ws_status(port, &format!("/v3/terminals/{}/session", uuid()), true).await;
+    assert_eq!(terminal, StatusCode::NOT_FOUND);
+    let agent = ws_status(
+        port,
+        &format!("/v3/tasks/{}/agent-sessions/{}/session", task_id(), uuid()),
+        true,
+    )
+    .await;
+    assert_eq!(agent, StatusCode::NOT_FOUND);
+    server.abort();
+}
+
+#[tokio::test]
 async fn task_without_socket_or_recording_answers_409() {
     let home = tempfile::tempdir().unwrap();
     let id = task_id();

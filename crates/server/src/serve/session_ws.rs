@@ -17,7 +17,6 @@ use axum::{
 };
 use futures_util::{sink::SinkExt, stream::StreamExt};
 use pacer_foundation::Ctx;
-use pacer_foundation::api::Code;
 use pacer_sessions::framing::{self, Frame, WireDecoder};
 use pacer_sessions::{dirs, offset, recording, viewer_admission};
 use serde_json::{Map, Value};
@@ -138,12 +137,6 @@ fn text(status: StatusCode, body: &str) -> Response {
     response
 }
 
-fn json_response(status: StatusCode, body: Value) -> Response {
-    let mut response = Response::new(Body::from(serde_json::to_vec(&body).unwrap_or_default()));
-    *response.status_mut() = status;
-    response
-}
-
 /// `isExecutorSession` (`src/serve/http.ts:772`) plus the grant gate: terminal and
 /// agent-session routes refuse `AuthKind::Task` and executor calls with 403.
 fn refused_by_auth(auth: AuthKind, ctx: &Ctx) -> bool {
@@ -196,14 +189,17 @@ fn resolve(
         // "Live session unavailable" answers are applied by the caller so the
         // `?attempt` route keeps its exact 409, independent of task errors.
         Ok(None) => Err(None),
-        Err(error) => match error.code {
-            Code::UnknownTask => Err(Some(text(StatusCode::NOT_FOUND, "Session not found"))),
-            _ => Err(Some(json_response(
-                StatusCode::from_u16(error.http_status())
-                    .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-                error.body(),
-            ))),
-        },
+        // The TS handlers wrap directory resolution in `catch { 404 }`, whatever the
+        // error: a missing or closed terminal and any task or agent lookup failure
+        // answer a plain 404.
+        Err(_) => Err(Some(text(
+            StatusCode::NOT_FOUND,
+            if matches!(service, Service::Terminal) {
+                "Terminal not found"
+            } else {
+                "Session not found"
+            },
+        ))),
     }
 }
 

@@ -281,7 +281,7 @@ async fn public_listener_forwards_to_available_core() {
         ),
         (
             "/v3/terminals/12345678-1234-1234-1234-123456789abc/session",
-            400,
+            404,
         ),
     ] {
         let mut upgrade = format!("ws://127.0.0.1:{port}{path}")
