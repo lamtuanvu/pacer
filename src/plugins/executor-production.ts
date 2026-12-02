@@ -30,6 +30,7 @@ import type { CallResources } from "./authority";
 import { checkoutOccupied } from "./executor-checkout";
 import { planOwnedLaunch } from "./executor-launch-plan";
 import { type RunMonitor, startRunMonitor } from "./executor-run-monitor";
+import { adoptCreatedOpencodeSessionForDir, snapshotOpencodeSessions } from "../exec/opencode-session";
 
 interface ExecutorCaller {
   call(ctx: Ctx, pluginId: string, method: "executor.run", params: unknown,
@@ -160,6 +161,9 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
     return outcome(cfg, Date.now() / 1000, { code: 1, stdout: "", stderr: plan.refused, timedOut: false }, log, plan.refused);
   }
   const { interactive, launch } = plan;
+  if (cfg.via === "opencode" && !plan.agentSession && !interactive) {
+    await snapshotOpencodeSessions(dir, task.id, workdir, plan.env);
+  }
   if (launch.argv.length < 1 || launch.argv.length > 32 ||
     launch.argv.some(arg => !arg || Buffer.byteLength(arg, "utf8") > EXECUTOR_ARGV_BYTES || arg.includes("\0")) ||
     launch.stdin !== undefined && Buffer.byteLength(launch.stdin, "utf8") > 262144 ||
@@ -203,12 +207,18 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
     try {
       if (interactive) await stopAtSessionLimit(ctx, task.id, error, {attempt, dir, executor: cfg.id});
       renewed = interactive && renewInteractive(ctx, task.id, error, {attempt, dir, executor: cfg.id});
-    } finally { if (!renewed) await monitor.stop(); }
+    } finally {
+      if (!renewed) {
+        await monitor.stop();
+        await adoptCreatedOpencodeSessionForDir(ctx, task.id, dir);
+      }
+    }
     if (!renewed) throw error;
     // The resumed observation keeps the same monitor, so one poller sees the whole run.
     try { return await resumeOwned(ctx, cfg, readTask(ctx, task.id)!, caller, monitor); } finally { await monitor.stop(); }
   }
   await monitor.stop();
+  await adoptCreatedOpencodeSessionForDir(ctx, task.id, dir);
   const parsed = executorAttemptOutcome.safeParse(raw);
   if (!parsed.success) throw new CoreError("plugin_refused", "direct executor returned an invalid attempt outcome");
   const out = parsed.data;

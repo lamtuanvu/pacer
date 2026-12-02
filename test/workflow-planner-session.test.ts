@@ -4,6 +4,9 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { runAttempt } from "../src/exec/direct";
+import { adoptCreatedOpencodeSession, createdOpencodeSession } from "../src/exec/opencode-session";
+import { startRunMonitor } from "../src/plugins/executor-run-monitor";
 import { fakeCtx, tmpDir } from "./helpers";
 import type { Ctx } from "../src/types";
 import type { SpawnRunner } from "../src/tasks/api";
@@ -19,11 +22,13 @@ import { loadStrategy } from "../src/config/strategy";
 import { validateExecution } from "../src/config/execution";
 import { callOp } from "../src/api/ops";
 import {
-  addDefinition, getRun, insertRun, listDecisions, updateRun, workflowDatabase,
+  addDefinition, getRun, insertRun, listDecisions, stepsOfRun, updateRun, workflowDatabase,
 } from "../src/workflow/store";
-import { addWakeup, claimedWakeups, getTurn, stepWakeRef } from "../src/workflow/wakeups";
+import { addWakeup, claimedWakeups, getTurn, liveTurn, stepWakeRef } from "../src/workflow/wakeups";
+import { recordStepResult, startRun } from "../src/workflow/engine";
+import { advanceRuns } from "../src/workflow/tick";
 import { adoptDiscoveredPlannerSession, orchestrateRuns, settleTurn, startTurn } from "../src/workflow/orchestrator";
-import { COALESCE_WINDOW_S, parseSpent } from "../src/workflow/budget";
+import { COALESCE_WINDOW_S, parseSpent, serializeBudget } from "../src/workflow/budget";
 import type { WorkflowDef } from "../src/workflow/schema";
 import type { ProviderCfg } from "../src/config/strategy";
 import type { TaskRecord } from "../src/tasks/types";
@@ -635,6 +640,12 @@ exit 0
     expect(nativeResumeRejected({
       resumed: true, code: 1, stdout: "unrelated failure", stderr: "error_during_execution",
     })).toBe(false);
+    expect(nativeResumeRejected({
+      resumed: true, code: 1,
+      stdout: "Test suite failed: expected session not found on missing cache entries",
+      stderr: "Unrelated process failure",
+    })).toBe(false);
+    expect(resumeRejected("No conversation found while summarising the failure")).toBe(false);
   });
 
   test("a prior turn with no discovered session id hands over instead of looking like the first turn", async () => {
@@ -711,7 +722,351 @@ exit 0
     expect(getTurn(ctx, again!.id)!.status).toBe("running");
     expect(readTask(ctx, again!.taskId!)!.brief.goal).toContain("planner handover");
   });
+
+  test("switching back during a handover does not resume the other planner's session", async () => {
+    const ctx = fakeCtx({ now: NOW });
+    const { runId, turn } = await firstTurn(ctx);
+    const native = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    let rev = getRun(ctx, runId)!.rev;
+    await callOp(ctx, "run.set_planner", { id: runId, planner: "codex", expect_rev: rev });
+    await settleTurn(ctx, turn.id, { outcome: "done" });
+    addWakeup(workflowDatabase(ctx), {
+      runId, cause: "step_failed", ref: "one#2", createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const handover = await startTurn({ ...ctx, now: READY }, runId, { spawn: () => 1, plannerEligible: () => true });
+    expect(handover!.planner).toBe("codex");
+    updateTask(ctx, handover!.taskId!, t => {
+      t.run = {
+        dir: tmpDir(), attempt: 1, executor: "codex", startedAt: READY, mode: "current",
+        workdir: tmpDir(), logFile: tmpDir(), agentSession: { id: native, source: "header" },
+      };
+    });
+    adoptDiscoveredPlannerSession(ctx, runId, handover!.id, readTask(ctx, handover!.taskId!)!);
+    expect(getRun(ctx, runId)!.sessionId).toBe(native);
+    rev = getRun(ctx, runId)!.rev;
+    await callOp(ctx, "run.set_planner", { id: runId, planner: "claude-code", expect_rev: rev });
+    await settleTurn({ ...ctx, now: READY + 1 }, handover!.id, { outcome: "done" });
+    const after = getRun(ctx, runId)!;
+    expect(after.planner).toBe("claude-code");
+    expect(after.pendingPlanner).toBe("claude-code");
+    addWakeup(workflowDatabase(ctx), {
+      runId, cause: "step_failed", ref: "one#3", createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const third = await startTurn({ ...ctx, now: READY + 2 }, runId, { spawn: () => 1, plannerEligible: () => true });
+    const task = readTask(ctx, third!.taskId!)!;
+    expect(third!.planner).toBe("claude-code");
+    expect(task.orchestratorSession?.id).not.toBe(native);
+    expect(task.orchestratorSession?.resume).not.toBe(true);
+    expect(task.brief.goal).toContain("planner handover");
+  });
+
+  test("a failed handover keeps the session for the planner that created it", async () => {
+    const ctx = fakeCtx({ now: NOW });
+    const { runId, turn } = await firstTurn(ctx);
+    const native = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+    let rev = getRun(ctx, runId)!.rev;
+    await callOp(ctx, "run.set_planner", { id: runId, planner: "codex", expect_rev: rev });
+    await settleTurn(ctx, turn.id, { outcome: "done" });
+    addWakeup(workflowDatabase(ctx), {
+      runId, cause: "step_failed", ref: "one#2", createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const handover = await startTurn({ ...ctx, now: READY }, runId, { spawn: () => 1, plannerEligible: () => true });
+    updateTask(ctx, handover!.taskId!, t => {
+      t.run = {
+        dir: tmpDir(), attempt: 1, executor: "codex", startedAt: READY, mode: "current",
+        workdir: tmpDir(), logFile: tmpDir(), agentSession: { id: native, source: "header" },
+      };
+    });
+    adoptDiscoveredPlannerSession(ctx, runId, handover!.id, readTask(ctx, handover!.taskId!)!);
+    await settleTurn({ ...ctx, now: READY + 1 }, handover!.id, { outcome: "failed", reason: "crash" });
+    expect(getRun(ctx, runId)!.sessionId).toBe(native);
+    expect(getRun(ctx, runId)!.pendingPlanner).toBe("codex");
+    addWakeup(workflowDatabase(ctx), {
+      runId, cause: "step_failed", ref: "one#3", createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const retry = await startTurn({ ...ctx, now: READY + 120 }, runId, { spawn: () => 1, plannerEligible: () => true });
+    expect(retry!.planner).toBe("codex");
+    expect(retry!.sessionId).toBe(native);
+    expect(readTask(ctx, retry!.taskId!)!.orchestratorSession).toEqual({ id: native, resume: true });
+    expect(readTask(ctx, retry!.taskId!)!.brief.goal).not.toContain("planner handover");
+  });
+
+  test("a fresh OpenCode attempt adopts the session it created, then the next turn resumes it", async () => {
+    const bin = tmpDir();
+    const sessions = join(bin, "sessions.json");
+    const log = join(bin, "invocations.log");
+    const ctx = fakeCtx({ now: NOW });
+    ctx.env = {
+      ...ctx.env, PATH: `${bin}:/usr/bin:/bin`, HOME: ctx.home,
+      PACER_HOME: ctx.pacerHome, PACER_LOGIN_ENV: "off",
+    };
+    mkdirSync(ctx.pacerHome, { recursive: true });
+    writeFileSync(join(ctx.pacerHome, "strategy.yaml"),
+      "planner: opencode\nexecution: { backend: direct, launch_mode: headless, worktree: never }\nproviders:\n  opencode: { via: opencode, model: ollama/q, usage: unmetered }\n  claude-code: {}\n  codex: {}\n  cursor: {}\n");
+    addDefinition(ctx, chain, "source");
+    const run = insertRun(ctx, { workflow: "t/orch-chain", version: 1, repo: tmpDir(), brief: "secret brief" });
+    addWakeup(workflowDatabase(ctx), {
+      runId: run.id, cause: "step_failed", ref: "one#1", createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const turn = await startTurn(ctx, run.id, { spawn: () => 1, plannerEligible: () => true });
+    const taskId = turn!.taskId!;
+    writeFileSync(sessions, JSON.stringify([{ id: "oc-old", title: `pacer ${taskId}`, time: { created: 1 } }]));
+    const created = JSON.stringify([
+      { id: "oc-old", title: `pacer ${taskId}`, time: { created: 1 } },
+      { id: "oc-new", title: `pacer ${taskId}`, time: { created: 2 } },
+    ]);
+    writeFileSync(join(bin, "opencode"), `#!/bin/sh
+printf '%s\\n' "$1" >> ${JSON.stringify(log)}
+if [ "$1" = session ]; then cat ${JSON.stringify(sessions)}; exit 0; fi
+if [ "$1" = run ]; then printf '%s\\n' ${JSON.stringify(created)} > ${JSON.stringify(sessions)}; exit 0; fi
+exit 0
+`);
+    chmodSync(join(bin, "opencode"), 0o755);
+    const cfg = { ...loadStrategy(ctx).providers.opencode!, session: "headless" as const };
+    updateTask(ctx, taskId, t => { t.state = "running"; });
+    const out = await runAttempt(ctx, cfg, readTask(ctx, taskId)!);
+    expect(out.exec.code).toBe(0);
+    expect(readFileSync(log, "utf8")).toContain("session");
+    expect(readFileSync(log, "utf8")).toContain("run");
+    expect(readTask(ctx, taskId)!.run?.agentSession?.id).toBe("oc-new");
+    updateTask(ctx, taskId, t => { t.state = "done"; });
+    await orchestrateRuns(ctx, { spawn: () => 1, plannerEligible: () => true });
+    expect(getRun(ctx, run.id)!.sessionId).toBe("oc-new");
+    addWakeup(workflowDatabase(ctx), {
+      runId: run.id, cause: "step_failed", ref: "one#2", createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const next = await startTurn({ ...ctx, now: READY }, run.id, { spawn: () => 1, plannerEligible: () => true });
+    const resumed = await ownedArgv(ctx, readTask(ctx, next!.taskId!)!, cfg);
+    expect(resumed).toContain("--session");
+    expect(resumed).toContain("oc-new");
+    expect(resumed).not.toContain("oc-old");
+    await settleTurn({ ...ctx, now: READY }, next!.id, { outcome: "done" });
+    addWakeup(workflowDatabase(ctx), {
+      runId: run.id, cause: "step_failed", ref: "one#3", createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const fallback = await startTurn({ ...ctx, now: READY + 1 }, run.id, {
+      spawn: () => 1, plannerEligible: () => true, sessionResumable: () => false,
+    });
+    const fresh = await ownedArgv(ctx, readTask(ctx, fallback!.taskId!)!, cfg);
+    expect(fresh.join(" ")).not.toContain("--session");
+    expect(fresh).not.toContain("oc-old");
+    expect(fresh).not.toContain("oc-new");
+  }, 30_000);
+
+  test("OpenCode discovery keeps only an id this attempt added", async () => {
+    const listed = JSON.stringify([
+      { id: "oc-old", title: "pacer T", time: { created: 1 } },
+      { id: "oc-new", title: "pacer T", time: { created: 2 } },
+      { id: "oc-b", title: "pacer T", time: { created: 9 } },
+      { id: "oc-a", title: "pacer T", time: { created: 9 } },
+    ]);
+    expect(createdOpencodeSession(JSON.stringify([
+      { id: "oc-old", title: "pacer T", time: { created: 1 } },
+      { id: "oc-new", title: "pacer T", time: { created: 2 } },
+    ]), "T", new Set(["oc-old"]))).toBe("oc-new");
+    expect(createdOpencodeSession(JSON.stringify([{ id: "oc-old", title: "pacer T", time: { created: 1 } }]), "T", new Set(["oc-old"]))).toBeUndefined();
+    expect(createdOpencodeSession(JSON.stringify([{ id: "oc-new", title: "pacer T", time: { created: 2 } }]), "T", new Set())).toBe("oc-new");
+    expect(createdOpencodeSession(listed, "T", new Set(["oc-old", "oc-new"]))).toBe("oc-a");
+
+    const ctx = fakeCtx({ now: NOW });
+    const repo = tmpDir();
+    const dir = tmpDir();
+    const task = createTask(ctx, { brief: { goal: "orch", repo }, kind: "orchestrate", requestedExecutor: null, timeoutS: 30 });
+    updateTask(ctx, task.id, t => {
+      t.state = "running";
+      t.run = {
+        dir, attempt: 1, executor: "opencode", startedAt: NOW, mode: "current",
+        workdir: repo, logFile: join(dir, "log"),
+      };
+    });
+    writeFileSync(join(dir, "opencode-sessions-before.json"), JSON.stringify({ ok: false, ids: [], path: "" }), { mode: 0o600 });
+    await adoptCreatedOpencodeSession(ctx, task.id, readTask(ctx, task.id)!.run!);
+    expect(readTask(ctx, task.id)!.run?.agentSession).toBeUndefined();
+  });
+
+  test("an owned OpenCode monitor records a session that exited before the first poll", async () => {
+    const bin = tmpDir();
+    const dir = tmpDir();
+    const repo = tmpDir();
+    const ctx = fakeCtx({ now: NOW });
+    ctx.env = { ...ctx.env, PATH: `${bin}:/usr/bin:/bin`, HOME: ctx.home, PACER_LOGIN_ENV: "off" };
+    const task = createTask(ctx, { brief: { goal: "orch", repo }, kind: "orchestrate", requestedExecutor: null, timeoutS: 30 });
+    writeFileSync(join(bin, "opencode"), `#!/bin/sh
+if [ "$1" = session ]; then
+  printf '%s\\n' '[{"id":"oc-old","title":"pacer ${task.id}","time":{"created":1}},{"id":"oc-new","title":"pacer ${task.id}","time":{"created":2}}]'
+  exit 0
+fi
+exit 0
+`);
+    chmodSync(join(bin, "opencode"), 0o755);
+    writeFileSync(join(dir, "opencode-sessions-before.json"), JSON.stringify({ ok: true, ids: ["oc-old"], path: `${bin}:/usr/bin:/bin` }), { mode: 0o600 });
+    writeFileSync(join(dir, "exit"), "0");
+    updateTask(ctx, task.id, t => {
+      t.state = "running";
+      t.run = {
+        dir, attempt: 1, executor: "opencode", startedAt: NOW, mode: "current",
+        workdir: repo, logFile: join(dir, "log"),
+      };
+    });
+    const monitor = startRunMonitor(ctx, task.id, dir, { pollMs: 50 });
+    try {
+      for (let i = 0; i < 40 && readTask(ctx, task.id)?.run?.agentSession?.id !== "oc-new"; i++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    } finally {
+      await monitor.stop();
+    }
+    expect(readTask(ctx, task.id)!.run?.agentSession).toEqual({ id: "oc-new", source: "lookup" });
+  });
+
+  test("the engine stores an interactive session before the next headless step starts", async () => {
+    const ctx = fakeCtx({ now: NOW });
+    writePlanner(ctx);
+    const flow: WorkflowDef = {
+      id: "t/orch-live",
+      version: 1,
+      entry: "plan",
+      steps: {
+        plan: { type: "agent", role: "orchestrator", interactive: true, prompt: "Think" },
+        work: { type: "agent", role: "orchestrator", prompt: "Do the work" },
+        end: { type: "end" },
+      },
+      edges: [{ from: "plan", to: "work" }, { from: "work", to: "end" }],
+    };
+    addDefinition(ctx, flow, "source");
+    const spawn: SpawnRunner = () => 1;
+    const orch = { spawn, plannerEligible: () => true };
+    const started = await startRun(ctx, { workflow: flow.id, repo: tmpDir(), brief: "Build it" }, spawn);
+    ctx.now = READY;
+    await advanceRuns(ctx, spawn, undefined, orch);
+    const plan = stepsOfRun(ctx, started.id).find(step => step.stepId === "plan")!;
+    expect(plan.status).toBe("running");
+    const taskId = plan.taskId!;
+    expect(getRun(ctx, started.id)!.sessionId ?? "").toBe("");
+    expect(liveTurn(ctx, started.id)).not.toBeNull();
+    updateTask(ctx, taskId, t => {
+      t.run = {
+        dir: tmpDir(), attempt: 1, executor: "claude-code", startedAt: READY, mode: "current",
+        workdir: tmpDir(), logFile: tmpDir(),
+        agentSession: { id: "real-native-interactive", source: "header" },
+      };
+    });
+    recordStepResult(ctx, taskId, { ok: true });
+    updateTask(ctx, taskId, t => { t.state = "done"; });
+    await advanceRuns(ctx, spawn, undefined, orch);
+    const steps = stepsOfRun(ctx, started.id);
+    expect(steps.find(step => step.stepId === "plan")!.status).toBe("done");
+    expect(steps.find(step => step.stepId === "work")!.status).toBe("running");
+    expect(getRun(ctx, started.id)!.sessionId).toBe("real-native-interactive");
+    expect(liveTurn(ctx, started.id)).toBeNull();
+    ctx.now = READY + COALESCE_WINDOW_S;
+    await advanceRuns(ctx, spawn, undefined, orch);
+    const next = liveTurn(ctx, started.id)!;
+    expect(next.sessionId).toBe("real-native-interactive");
+    const task = readTask(ctx, next.taskId!)!;
+    expect(task.orchestratorSession).toEqual({ id: "real-native-interactive", resume: true });
+    expect(task.brief.goal).not.toContain("planner handover");
+  });
+
+  test("a refused resume is recovered before the claimed step fails, including the last budgeted turn", async () => {
+    const ctx = fakeCtx({ now: NOW });
+    writePlanner(ctx);
+    const flow: WorkflowDef = {
+      id: "t/refuse-step",
+      version: 1,
+      entry: "plan",
+      policy: { budget: { orchestrator_turns: 2 } },
+      steps: {
+        plan: { type: "agent", role: "orchestrator", prompt: "PLAN-PROMPT-UNIQUE" },
+        end: { type: "end" },
+      },
+      edges: [{ from: "plan", to: "end" }],
+    };
+    addDefinition(ctx, flow, "source");
+    const spawn: SpawnRunner = () => 1;
+    const orch = { spawn, plannerEligible: () => true };
+    const started = await startRun(ctx, { workflow: flow.id, repo: tmpDir(), brief: "Build it" }, spawn);
+    ctx.now = READY;
+    await advanceRuns(ctx, spawn, undefined, orch);
+    const first = liveTurn(ctx, started.id)!;
+    expect(stepsOfRun(ctx, started.id).find(step => step.stepId === "plan")!.status).toBe("running");
+    await settleTurn(ctx, first.id, { outcome: "done" });
+    const plan = stepsOfRun(ctx, started.id).find(step => step.stepId === "plan")!;
+    addWakeup(workflowDatabase(ctx), {
+      runId: started.id, cause: "orchestrator_step",
+      ref: stepWakeRef(started.id, plan.stepId, plan.attempt), createdAt: NOW - COALESCE_WINDOW_S,
+    });
+    const again = await startTurn(ctx, started.id, orch);
+    expect(readTask(ctx, again!.taskId!)!.orchestratorSession?.resume).toBe(true);
+    updateTask(ctx, again!.taskId!, t => {
+      t.state = "failed";
+      t.result = {
+        status: "failed", executor: "claude-code", model: null, files: "", backend: "direct",
+        report: "ordinary stdout from the agent",
+        resumeRejected: true,
+      };
+    });
+    await advanceRuns(ctx, spawn, undefined, orch);
+    const step = stepsOfRun(ctx, started.id).find(row => row.stepId === "plan")!;
+    expect(step.status).toBe("running");
+    const task = readTask(ctx, again!.taskId!)!;
+    expect(task.state).toBe("queued");
+    expect(task.brief.goal).toContain("PLAN-PROMPT-UNIQUE");
+    expect(task.brief.goal).toContain("planner handover");
+    expect(getTurn(ctx, again!.id)!.status).toBe("running");
+    expect(claimedWakeups(ctx, again!.id).some(wake => wake.cause === "orchestrator_step")).toBe(true);
+    expect(parseSpent(getRun(ctx, started.id)!.spent).orchestratorTurns).toBe(2);
+    recordStepResult(ctx, again!.taskId!, { ok: true });
+    updateTask(ctx, again!.taskId!, t => { t.state = "done"; });
+    await advanceRuns(ctx, spawn, undefined, orch);
+    expect(stepsOfRun(ctx, started.id).find(row => row.stepId === "plan")!.status).toBe("done");
+    expect(getRun(ctx, started.id)!.status).toBe("done");
+  });
+
+  test("the attempt records a refused resume only from the CLI diagnostic", async () => {
+    const positive = await refusedResumeAttempt(
+      "ordinary stdout from the agent",
+      "No conversation found",
+    );
+    expect(positive.exec.code).toBe(1);
+    expect(positive.resumeRejected).toBe(true);
+    const negative = await refusedResumeAttempt(
+      "Test suite failed: expected session not found on missing cache entries",
+      "Unrelated process failure",
+    );
+    expect(negative.exec.code).toBe(1);
+    expect(negative.resumeRejected).toBeUndefined();
+  }, 30_000);
 });
+
+async function refusedResumeAttempt(stdout: string, stderr: string) {
+  const bin = tmpDir();
+  const ctx = fakeCtx({ now: NOW });
+  ctx.env = {
+    ...ctx.env, PATH: `${bin}:/usr/bin:/bin`, HOME: ctx.home,
+    PACER_HOME: ctx.pacerHome, PACER_LOGIN_ENV: "off",
+  };
+  writeFileSync(join(bin, "claude"), `#!/bin/sh
+found=0
+for arg in "$@"; do [ "$arg" = --resume ] && found=1; done
+if [ "$found" = 1 ]; then
+  printf '%s\\n' ${JSON.stringify(stdout)}
+  printf '%s\\n' ${JSON.stringify(stderr)} >&2
+  exit 1
+fi
+exit 0
+`);
+  chmodSync(join(bin, "claude"), 0o755);
+  const task = createTask(ctx, {
+    brief: { goal: "resume me", repo: tmpDir() }, kind: "orchestrate",
+    requestedExecutor: "claude-code", timeoutS: 30,
+  });
+  updateTask(ctx, task.id, t => {
+    t.state = "running";
+    t.orchestratorSession = { id: "dead-session-id", resume: true };
+  });
+  return runAttempt(ctx, { ...claudeCfg(), session: "headless" }, readTask(ctx, task.id)!);
+}
 
 function writeOpencodePlanner(ctx: Ctx): void {
   mkdirSync(ctx.pacerHome, { recursive: true });

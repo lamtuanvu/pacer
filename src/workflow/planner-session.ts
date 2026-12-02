@@ -161,8 +161,15 @@ export function choosePlannerSession(input: {
  * A generic `error_during_execution` abort is not enough: that subtype is also
  * an ordinary failure, and retiring the session on it would drop a live resume.
  */
+/**
+ * A whole CLI diagnostic line, or Claude's exact "No conversation found with session ID" error.
+ * The same words inside ordinary agent prose are not a refusal.
+ */
+const RESUME_DIAGNOSTIC_LINE = /^(?:Error:\s*)?(?:No conversation found(?: with session ID[:\s]+\S+)?|could not resume(?:[:\s]+\S+)?|no such session(?:[:\s]+\S+)?|session not found(?:[:\s]+\S+)?)\.?$/i;
+
 export function resumeRejected(text: string): boolean {
-  return /No conversation found|could not resume|no such session|session not found/i.test(text);
+  if (/No conversation found with session ID\b/i.test(text)) return true;
+  return text.split(/\r?\n/).some(line => RESUME_DIAGNOSTIC_LINE.test(line.trim()));
 }
 
 /**

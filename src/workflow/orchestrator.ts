@@ -937,6 +937,14 @@ export function buildTurnPrompt(
   ]);
 }
 
+/** The planner whose turn stored this native id. The turn being started is excluded: it copies the id before the choice. */
+function sessionOwnerPlanner(ctx: Ctx, runId: string, sessionId: string, exceptTurnId: string): string | undefined {
+  const row = workflowDatabase(ctx).query<{ planner: string }, [string, string, string]>(
+    "SELECT planner FROM workflow_turns WHERE run_id = ? AND session_id = ? AND id != ? ORDER BY started_at DESC, seq DESC LIMIT 1",
+  ).get(runId, sessionId, exceptTurnId);
+  return row?.planner;
+}
+
 /** A switch queued during another planner's turn stays queued until the intended planner's turn succeeds. */
 function appliedPlannerSwitch(turn: TurnRow, current: RunRow | null | undefined): { planner: string; pendingPlanner: null } | Record<string, never> {
   if (current?.pendingPlanner && turn.planner === current.pendingPlanner) {
@@ -1121,7 +1129,14 @@ export async function startTurn(ctx: Ctx, runId: string, opts: OrchestratorDeps 
     const deadlineS = interactive ? INTERACTIVE_DEADLINE_S : HEADLESS_DEADLINE_S;
     if (interactive) updateTurn(ctx, turnId, { deadline: ctx.now + deadlineS });
     const def = getDefinition(ctx, `${run.workflow}@${run.version}`) ?? getDefinition(ctx, run.workflow);
-    const switching = !!run.pendingPlanner && run.pendingPlanner !== run.planner;
+    const storedSession = run.sessionId?.trim() || undefined;
+    // The id belongs to the planner that created it. A queued switch back to the
+    // run's current planner must not resume a handover that another planner just started.
+    const sessionOwner = storedSession ? sessionOwnerPlanner(ctx, runId, storedSession, turnId) : undefined;
+    const ownsStored = !!storedSession && sessionOwner === planner;
+    const foreignSession = !!storedSession && !!sessionOwner && sessionOwner !== planner;
+    const plannerChanging = !!run.pendingPlanner && run.pendingPlanner !== run.planner;
+    const switching = foreignSession || (plannerChanging && !ownsStored);
     // Include choose_workflow child steps so the turn can name their owning runId (N4).
     const steps = stepsOfRootTree(ctx, runId);
     const reviews = new Map<string, ReviewRef>();
@@ -1133,7 +1148,6 @@ export async function startTurn(ctx: Ctx, runId: string, opts: OrchestratorDeps 
     const supportsResume = opts.runnerSupportsResume
       ? opts.runnerSupportsResume(ctx, planner)
       : plannerRunnerSupportsResume(ctx, planner);
-    const storedSession = run.sessionId;
     const resumable = !!storedSession && PLANNER_SESSION_ID.test(storedSession) && (opts.sessionResumable
       ? opts.sessionResumable(ctx, planner, storedSession)
       : defaultSessionResumable(ctx, runId, storedSession));
@@ -1308,6 +1322,13 @@ export async function settleTurn(ctx: Ctx, turnId: string, outcome: TurnOutcome)
   const turn = getTurn(ctx, turnId);
   if (!turn) return null;
   if (turn.status !== "starting" && turn.status !== "running") return turn;
+
+  // Engine re-entry settles a turn before orchestrateRuns. Keep the id the attempt
+  // actually discovered, or the next turn hands over a session that already exists.
+  if (turn.taskId) {
+    const discovered = readTask(ctx, turn.taskId);
+    if (discovered) adoptDiscoveredPlannerSession(ctx, turn.runId, turn.id, discovered);
+  }
 
   revokeRunGrant(ctx, turnId);
   const owning = getRun(ctx, turn.runId);
@@ -1671,9 +1692,35 @@ async function continueRejectedResume(ctx: Ctx, turn: TurnRow | null, task: Task
   }
 }
 
+/**
+ * A refused resume is replaced before any step settlement sees the failed task.
+ * The claimed orchestrator step stays running, and the same turn launches the handover.
+ */
+export async function recoverRejectedResumes(ctx: Ctx, deps: OrchestratorDeps = {}): Promise<number> {
+  const live = workflowDatabase(ctx).query<{ id: string; task_id: string }, []>(
+    "SELECT id, task_id FROM workflow_turns WHERE status IN ('starting', 'running') AND task_id IS NOT NULL",
+  ).all();
+  let handled = 0;
+  for (const row of live) {
+    const task = readTask(ctx, row.task_id);
+    if (!task) continue;
+    const rejected = (task.state === "failed" || task.state === "partial")
+      && task.orchestratorSession?.resume === true
+      && !!task.orchestratorSession.id
+      && task.result?.resumeRejected === true;
+    if (!rejected) continue;
+    await continueRejectedResume(ctx, getTurn(ctx, row.id), task, deps);
+    handled++;
+  }
+  return handled;
+}
+
 /** Tick phase: recreate lost wake-ups, fail overdue turns, start due turns, settle terminal attempts. */
 export async function orchestrateRuns(ctx: Ctx, deps: OrchestratorDeps = {}): Promise<number> {
   let handled = 0;
+  // Before this phase settles a failed attempt. advanceRuns also runs this first,
+  // ahead of step settlement, so a claimed step is not failed and then relaunched.
+  handled += await recoverRejectedResumes(ctx, deps);
 
   handled += reconcileStaleChooseClaims(ctx);
   handled += raiseMissingApprovalQuestions(ctx);

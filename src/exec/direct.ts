@@ -41,6 +41,7 @@ import { claimTurnMessages, renderReplayThread, renderTurnPrompt } from "../mess
 import { liveTick } from "../messaging/live";
 import { heldOpenForHuman } from "../messaging/participants";
 import { parseOpencodeSessions } from "../session/takeover";
+import { adoptCreatedOpencodeSession, snapshotOpencodeSessions } from "./opencode-session";
 import { claudeConfigFile, grantClaudeFolderTrust, projectMcpChoices, type McpChoices } from "./claude-trust";
 import { providerRetryingReason } from "./broken";
 import { LIMIT_QUIET_S, type RetryBanner, detectLimit, detectSessionLimit, renderedScreen, retryBanner, retryBannerHint, sessionLimitExcerpt, sessionLimitText, tailText } from "./limits";
@@ -84,7 +85,7 @@ export function loadExec(ctx: Ctx): ExecutionCfg {
 export function parseSessionHeader(header: string): string | undefined {
   return /(?:^|\n)\s*session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=\s|$)/i.exec(header)?.[1];
 }
-function discoverSession(ctx: Ctx, task: TaskRecord, run: RunRef) {
+async function discoverSession(ctx: Ctx, task: TaskRecord, run: RunRef) {
   if (run.host || run.agentSession) return;
   try {
     const id = readFileSync(join(run.dir, "agent-session-id"), "utf8");
@@ -94,17 +95,21 @@ function discoverSession(ctx: Ctx, task: TaskRecord, run: RunRef) {
       return;
     }
   } catch { /* no identity hook yet */ }
-  if ((parseRunnerId(run.executor)?.agent ?? run.executor) !== "codex") return;
-  try {
-    const fd = openSync(join(run.dir, existsSync(join(run.dir, "session.json")) && !(existsSync(join(run.dir,"session.host")) && readFileSync(join(run.dir,"session.host"),"utf8").trim() === "none") ? "stdout" : "stderr"), "r");
-    let header: string;
-    try { const bytes = Buffer.alloc(16 * 1024); header = bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0)).toString("utf8"); } finally { closeSync(fd); }
-    const id = parseSessionHeader(header);
-    if (id) {
-      run.agentSession = {id, source:"header"};
-      updateTask(ctx, task.id, t => { if (t.run?.dir === run.dir) t.run.agentSession = run.agentSession; });
-    }
-  } catch { /* header may not have been written yet */ }
+  if ((parseRunnerId(run.executor)?.agent ?? run.executor) === "codex") {
+    try {
+      const fd = openSync(join(run.dir, existsSync(join(run.dir, "session.json")) && !(existsSync(join(run.dir,"session.host")) && readFileSync(join(run.dir,"session.host"),"utf8").trim() === "none") ? "stdout" : "stderr"), "r");
+      let header: string;
+      try { const bytes = Buffer.alloc(16 * 1024); header = bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0)).toString("utf8"); } finally { closeSync(fd); }
+      const id = parseSessionHeader(header);
+      if (id) {
+        run.agentSession = {id, source:"header"};
+        updateTask(ctx, task.id, t => { if (t.run?.dir === run.dir) t.run.agentSession = run.agentSession; });
+        return;
+      }
+    } catch { /* header may not have been written yet */ }
+  }
+  // OpenCode has no identity hook. Adopt only an id this attempt added after the pre-launch snapshot.
+  await adoptCreatedOpencodeSession(ctx, task.id, run);
 }
 
 /** Seconds between replays of a run's recording while its output hints at a provider retry banner. */
@@ -199,7 +204,7 @@ export function progressPoller(ctx: Ctx, task: TaskRecord, run: RunRef, watch: R
   };
   return async (s: import("../supervisor/run").RunState): Promise<"continue" | "idle" | "asked" | "limit" | "provider"> => {
     const now = Date.now() / 1000;
-    discoverSession(ctx, task, run);
+    await discoverSession(ctx, task, run);
     const driving = humanDriving(s, now * 1000);
     const watching = !!s.interactive && !driving && !run.host && !run.takeover && run.interactionMode !== "conversation";
     // An interactive agent that hits its plan limit prints the error and waits; nothing ends the run on its own.
@@ -311,7 +316,8 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
     });
   } finally { if (eligible) withdrawHandover(ctx, task.id); }
   // A run that exits before the first poll still records its session for the next message turn.
-  if (onPoll) discoverSession(ctx, task, run);
+  if (onPoll) await discoverSession(ctx, task, run);
+  else await adoptCreatedOpencodeSession(ctx, task.id, run);
   if (!run.host && !run.takeover && cfg.session !== "interactive" && (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code") {
     const path = join(run.dir, "stdout");
     try {
@@ -719,6 +725,10 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
     return outcome(cfg, startedAt, exec, log, note + exec.stderr);
   }
   mkdirSync(rdir, { recursive: true });
+  // Fresh OpenCode: remember title matches so the exit can tell this attempt's session from an older one.
+  if (cfg.via === "opencode" && !agentSession && cfg.session !== "interactive") {
+    await snapshotOpencodeSessions(rdir, task.id, workdir, env);
+  }
   writeFileSync(join(rdir, "argv"), launch.argv.join(" "));
   if (base) recordEnvironment(rdir, base);
   if (cfg.via !== "opencode") recordRunFolder(rdir, ctx, parseRunnerId(cfg.id)?.agent ?? cfg.id, env);

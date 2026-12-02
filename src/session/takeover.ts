@@ -30,8 +30,8 @@ export function takeoverAvailability(task: TaskRecord): {available: boolean; rea
     : !run.agentSession && agent !== "opencode" ? missingSession(run.executor) : undefined;
   return reason ? {available: false, reason} : {available: true};
 }
-/** Different OpenCode versions return either the list or an object wrapping it. */
-export function parseOpencodeSessions(text: string, taskId: string): string | undefined {
+/** Sessions titled for this task, newest last is not guaranteed; callers sort. */
+export function opencodeSessionsForTask(text: string, taskId: string): { id: string; at: number }[] {
   try {
     const rows: Record<string, any>[] = [];
     const visit = (value: unknown, depth = 0) => {
@@ -46,8 +46,13 @@ export function parseOpencodeSessions(text: string, taskId: string): string | un
       const v = r.time?.updated ?? r.time?.created ?? r.updatedAt ?? r.updated ?? r.createdAt ?? r.created;
       return typeof v === "number" ? v : typeof v === "string" ? Number(v) || Date.parse(v) || 0 : 0;
     };
-    return rows.sort((a,b) => timestamp(b) - timestamp(a))[0]?.id;
-  } catch { return undefined; }
+    return rows.map(row => ({ id: String(row.id).trim(), at: timestamp(row) })).filter(row => row.id);
+  } catch { return []; }
+}
+
+/** Different OpenCode versions return either the list or an object wrapping it. The newest title match. */
+export function parseOpencodeSessions(text: string, taskId: string): string | undefined {
+  return opencodeSessionsForTask(text, taskId).sort((a, b) => b.at - a.at)[0]?.id;
 }
 /** Ends a takeover session with the same user report a 1.1 viewer's release writes; the runner then verifies the work. */
 export function handBackTask(ctx: Ctx, id: string, by: string) {

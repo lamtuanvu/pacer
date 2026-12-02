@@ -15,6 +15,11 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - An interactive orchestrator turn does not store a native session id that its launch does not use. A headless session is handed over rather than reused as that unused id, and the id the interactive launch actually creates is what a later headless turn resumes.
 - A refused native resume is a runner signal taken from that attempt's stdout and stderr, including when the owned executor report is replaced by the last message. The wake-up stays on the same turn, which continues once as a fresh handover and is still counted once. A usage limit or an ordinary failure does not retire the session, even when the human report mentions a missing session.
 - A later turn with no stored session id, or with an id that cannot be resumed, records a fallback and uses the handover prompt. The session marker is written by an exclusive temp file and rename, and a marker failure does not block settling the turn.
+- A native session stays with the planner that created it. Switching back to the original planner while a handover is still running does not resume the other planner's id, and a failed handover keeps that id for the planner that started it.
+- A fresh OpenCode turn records the session id that attempt created. An older session that still carries the task title is not reused, and the next turn resumes the new id.
+- The session an interactive or other non-assigning planner actually created is stored when the engine settles the turn, so the following headless step continues it.
+- A refused resume is replaced before the claimed orchestrator step is failed, including on the last budgeted turn, so the fresh handover can still report that step.
+- A refused resume is the agent CLI's own diagnostic line, or Claude's "No conversation found with session ID" error. The same words inside ordinary output do not retire the session.
 
 ## [0.20.2] - 2026-12-01
 
