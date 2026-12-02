@@ -1,6 +1,6 @@
 import { makeCtx } from "../ctx";
 import type { Ctx } from "../types";
-import { pumpOnce, pumpOnceOpts, defaultPumpDeps } from "../link/pump";
+import { defaultPumpDeps } from "../link/pump";
 import { brokerTick } from "../messaging/broker";
 import { callerWake } from "./caller-wake";
 import { autoCleanSweep } from "../core/tasks";
@@ -19,7 +19,7 @@ import { recoverOrphanTurns } from "../workflow/orchestrator";
  * them can stall the request thread. The main thread keeps HTTP, SSE, session
  * WebSockets, snapshot-cache refresh and the /_internal/* bridges.
  *
- * The pattern follows src/tasks/supervision-worker.ts: the parent posts `init`,
+ * The pattern follows the service worker convention: the parent posts `init`,
  * the worker builds its own context from pacerHome/env and reports heartbeats. It
  * adds `{type:"outbox"}` after any publish so SSE on the parent wakes without
  * polling, and `{type:"loop"}` after each loop so the parent can report health.
@@ -38,7 +38,7 @@ interface WorkerInit {
   env: Record<string, string>;
   /** The service's selfCommand(); the worker's own argv names the worker module. */
   selfCommand: string[];
-  /** Link pump cadence; <= 0 disables the periodic pump and observations loops. */
+  /** Legacy link cadence; the pump now runs in Rust. <= 0 disables observations. */
   pumpMs: number;
   /** Heartbeat cadence; default 5000ms. */
   heartbeatMs?: number;
@@ -48,8 +48,8 @@ interface WorkerInit {
   ownerKey?: string;
 }
 
-type LoopName = "pump" | "broker" | "sweep" | "certification" | "usage" | "observations" | "workflow";
-const MANAGED_LOOPS: LoopName[] = ["pump", "broker", "sweep", "certification", "usage", "observations", "workflow"];
+type LoopName = "broker" | "sweep" | "certification" | "usage" | "observations" | "workflow";
+const MANAGED_LOOPS: LoopName[] = ["broker", "sweep", "certification", "usage", "observations", "workflow"];
 
 let stopped = false;
 let init: { env: Record<string, string>; pacerHome: string } | null = null;
@@ -121,12 +121,9 @@ function runLoops(): void {
   if (!spawnRunner) throw new Error("missing service spawnRunner");
   const spawn = spawnRunner;
   report({ type: "loops", names: MANAGED_LOOPS });
-  // Poll changes/active tasks at 500ms; pumpOnce keeps status/entity/quota work at 15s.
-  // A shorter pumpMs remains useful for tests; 0 disables both paths.
-  if (pumpMs > 0) {
-    // Forward the service selfCommand unconditionally: drain must not use this Worker's argv.
-    loop("pump", Math.min(pumpMs, 500), 250, c => pumpOnce(c, defaultPumpDeps, pumpOnceOpts(spawn)));
-  }
+  // The link pump and queue drain are owned by the Rust service; this worker
+  // only runs the remaining loop families. Observations still follow the legacy
+  // pump cadence so a configuration that disables polling disables both.
   loop("broker", 15_000, 1000, c => brokerTick(c, { spawnRunner: spawn, mode: statusMode, callerWake }));
   loop("sweep", 60 * 60_000, 500, c => autoCleanSweep(c));
   loop("certification", 10 * 60_000, 2000, c => certificationTick(c));

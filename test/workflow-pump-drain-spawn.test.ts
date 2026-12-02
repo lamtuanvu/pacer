@@ -72,11 +72,13 @@ function pumpDeps(ctx: ReturnType<typeof fakeCtx>): PumpDeps {
 }
 
 describe("pump drain uses service selfCommand for queued fanout branches", () => {
-  test("background-worker.ts forwards pumpOnceOpts(spawn) in pump, broker and workflow loops", () => {
+  test("the Rust service owns the pump; the worker keeps broker and workflow loops", () => {
     const src = readFileSync(join(import.meta.dir, "../src/serve/background-worker.ts"), "utf8");
-    expect(src).toContain("pumpOnce(c, defaultPumpDeps, pumpOnceOpts(spawn))");
+    const server = readFileSync(join(import.meta.dir, "../crates/server/src/serve/mod.rs"), "utf8");
+    expect(src).not.toContain('"pump"');
     expect(src).toContain("brokerTick(c, { spawnRunner: spawn");
     expect(src).toContain("advanceRuns(c, spawn)");
+    expect(server).toContain("pacer_service::Pump::new");
   });
 
   test("selfCommand under background-worker argv is not the cli _run entry", () => {

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { startServer } from "../src/serve/http";
+import { publish } from "../src/link/publish";
 import { createTask, listTasks } from "../src/tasks/store";
 import { fakeCtx, tmpDir } from "./helpers";
 
@@ -43,13 +44,12 @@ test("periodic loops run in the background worker", async () => {
     // before the message naming the loops it manages, so wait for both.
     await waitFor(() => readDiag(ctx)?.state === "running" && !!readDiag(ctx)?.managed?.length);
     const diag = readDiag(ctx)!;
-    // All six periodic loops are managed (and run) in the worker.
-    for (const name of ["pump", "broker", "sweep", "certification", "usage", "observations"]) {
+    // The link pump and queue drain now run in the Rust service; the worker
+    // manages the other five loop families.
+    for (const name of ["broker", "sweep", "certification", "usage", "observations"]) {
       expect(diag.managed).toContain(name);
     }
-    // The pump actually executes off the request thread and publishes the new task.
-    await waitFor(() => !!readDiag(ctx)?.loops?.pump?.at);
-    await waitFor(() => outboxHasTask(ctx));
+    expect(diag.managed).not.toContain("pump");
     expect(server.backgroundWorker()).toBeDefined();
   } finally { await server.stop(); }
 });
@@ -163,7 +163,7 @@ test("the usage loop runs in the worker and the main thread stays healthy", asyn
   } finally { await server.stop(); }
 });
 
-test("SSE wakes on a worker publish", async () => {
+test("SSE wakes on an outbox publish", async () => {
   const ctx = fakeCtx({ which: () => null });
   withStrategy(ctx);
   const server = startServer(() => ctx, { bgStopGraceMs: 1000, port: 0, listener: false, backgroundWorker: true, pumpMs: 25 });
@@ -176,7 +176,12 @@ test("SSE wakes on a worker publish", async () => {
     expect(response.status).toBe(200);
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
-    createTask(ctx, { brief: { goal: "sse-target", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 60 });
+    // The Rust pump now owns task publication; publish the same envelope it
+    // would to verify the SSE wake on the request thread.
+    await publish(ctx, [{ type: "task", data: {
+      id: "t-20260101-000000-aaaa", state: "queued", goal: "sse-target", title: "sse-target",
+      updatedAt: ctx.now, executor: null, backend: null, worktree: null, acceptanceState: "none",
+    } } as never]);
     let buffer = "";
     const deadline = Date.now() + 8000;
     let sawTask = false;
@@ -220,12 +225,14 @@ test("server stop bounds an unresponsive worker by the grace period", async () =
   } finally { await server.stop(); }
 });
 
-test("default worker polling delivers a settled update within one second", async () => {
+test("SSE tail delivers a post-connect update within one second", async () => {
   const ctx = fakeCtx({ which: () => null });
   withStrategy(ctx);
-  const { updateTask } = await import("../src/tasks/store");
-  const task = createTask(ctx, { brief: { goal: "fast-event", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 60 });
-  updateTask(ctx, task.id, t => { t.state = "done"; });
+  const taskEvent = (title: string) => ({ type: "task", data: {
+    id: "t-20260101-000000-bbbb", state: "done", goal: "fast-event", title,
+    updatedAt: ctx.now, executor: null, backend: null, worktree: null, acceptanceState: "none",
+  } } as never);
+  await publish(ctx, [taskEvent("fast-event")]);
   const server = startServer(() => ({ ...ctx, now: Date.now() / 1000 }), {
     bgStopGraceMs: 1000, port: 0, listener: false, backgroundWorker: true, sseIntervalMs: 10_000,
   });
@@ -237,7 +244,7 @@ test("default worker polling delivers a settled update within one second", async
     });
     const reader = response.body!.getReader();
     const started = performance.now();
-    updateTask(ctx, task.id, t => { t.title = "fast-event-updated"; });
+    await publish(ctx, [taskEvent("fast-event-updated")]);
     const seen = (async () => {
       let text = "";
       const decoder = new TextDecoder();

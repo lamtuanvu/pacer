@@ -123,7 +123,7 @@ describe("I3: run-grant CLI security boundary (real HTTP)", () => {
     expect(mustQ.askerKind).toBe("human_step");
 
     const server = startServer(() => ({ ...ctx, now: NOW }), {
-      port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false,
+      port: 0, listener: false, pumpMs: 0, backgroundWorker: false,
     });
     try {
       await Bun.sleep(20);

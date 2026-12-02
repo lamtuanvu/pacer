@@ -154,7 +154,7 @@ describe("B2: generate turn prompt and submit-graph surfaces", () => {
     expect(turn).not.toBeNull();
 
     const server = startServer(() => ({ ...ctx, now: READY }), {
-      port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false,
+      port: 0, listener: false, pumpMs: 0, backgroundWorker: false,
       opDeps: { spawnRunner: spawn, delegate: deps.delegate },
     });
     try {
@@ -226,7 +226,7 @@ describe("B2: generate turn prompt and submit-graph surfaces", () => {
     expect(turn).not.toBeNull();
 
     const server = startServer(() => ({ ...ctx, now: READY }), {
-      port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false,
+      port: 0, listener: false, pumpMs: 0, backgroundWorker: false,
       opDeps: { spawnRunner: spawn, delegate: deps.delegate },
     });
     try {

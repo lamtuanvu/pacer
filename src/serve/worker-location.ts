@@ -6,8 +6,3 @@ export function backgroundWorkerEntryURL(metaURL: string): URL {
   if (metaURL.includes("/$bunfs/")) return new URL("./serve/background-worker.ts", metaURL);
   return new URL("./background-worker.ts", metaURL);
 }
-
-export function supervisionWorkerEntryURL(metaURL: string): URL {
-  if (metaURL.includes("/$bunfs/")) return new URL("./tasks/supervision-worker.ts", metaURL);
-  return new URL("../tasks/supervision-worker.ts", metaURL);
-}
