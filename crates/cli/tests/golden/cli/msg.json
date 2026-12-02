@@ -1,0 +1,654 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "msg-usage",
+      "argv": [
+        "msg"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer msg send|inbox|log|read|confirm|close|policy|hook\n"
+      }
+    },
+    {
+      "name": "msg-nope",
+      "argv": [
+        "msg",
+        "bogus"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer msg send|inbox|log|read|confirm|close|policy|hook\n"
+      }
+    },
+    {
+      "name": "msg-send-arity",
+      "argv": [
+        "msg",
+        "send"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer msg send <task|participant> | --to <participant> \"<text>\" [--question] [--answer <id>] [--request-id <k>] [--wait] [--json]\n"
+      }
+    },
+    {
+      "name": "msg-hook-usage",
+      "argv": [
+        "msg",
+        "hook"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer msg hook session|stop|prompt --planner <claude-code|codex>\n"
+      }
+    },
+    {
+      "name": "tree-usage",
+      "argv": [
+        "tree"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "usage: pacer tree <task> [--json]\n"
+      }
+    },
+    {
+      "name": "tree-json",
+      "argv": [
+        "tree",
+        "x",
+        "--json",
+        "--extra"
+      ],
+      "home": "tasks",
+      "service": "none",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: unknown option or missing value: --extra\n"
+      }
+    },
+    {
+      "name": "msg-send",
+      "argv": [
+        "msg",
+        "send",
+        "t-20261130-091103-abcd",
+        "hi"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "ops": [
+        [
+          "msg.send",
+          {
+            "to": "task:t-20261130-091103-abcd",
+            "body": "hi",
+            "kind": "message"
+          }
+        ]
+      ],
+      "replies": [
+        {
+          "op": "msg.send",
+          "params": {
+            "to": "task:t-20261130-091103-abcd",
+            "body": "hi",
+            "kind": "message"
+          },
+          "error": {
+            "code": "not_found",
+            "message": "Unknown task t-20261130-091103-abcd"
+          },
+          "status": 500
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: Unknown task t-20261130-091103-abcd\n"
+      }
+    },
+    {
+      "name": "msg-send-wait-no-reply",
+      "argv": [
+        "msg",
+        "send",
+        "t-20261130-091103-0001",
+        "hi",
+        "--wait"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "env": {
+        "CLAUDECODE": "1"
+      },
+      "seedFiles": {
+        "tasks/t-20261130-091103-0001.json": "{\"rev\":1,\"id\":\"t-20261130-091103-0001\",\"createdAt\":1800000000,\"brief\":{\"goal\":\"g\",\"repo\":\".\",\"scope\":\"cli\"},\"kind\":\"feature\",\"requestedExecutor\":\"codex\",\"timeoutS\":600,\"title\":\"ns\",\"state\":\"done\",\"origin\":\"external:claude-code\",\"attempts\":[],\"executor\":\"codex\"}"
+      },
+      "ops": [
+        [
+          "msg.send",
+          {
+            "to": "task:t-20261130-091103-0001",
+            "body": "hi",
+            "kind": "message"
+          }
+        ]
+      ],
+      "normalize": [
+        [
+          "m-\\d{14}-[0-9a-f]+",
+          "m-MESSAGE"
+        ],
+        [
+          "\"createdAt\":\\s*[\\d.]+",
+          "\"createdAt\": TIME"
+        ]
+      ],
+      "normalizeParams": [
+        [
+          "m-\\d{14}-[0-9a-f]+",
+          "m-MESSAGE"
+        ],
+        [
+          "\"createdAt\":\\s*[\\d.]+",
+          "\"createdAt\":\"TIME\""
+        ]
+      ],
+      "replies": [
+        {
+          "op": "msg.send",
+          "params": {
+            "to": "task:t-20261130-091103-0001",
+            "body": "hi",
+            "kind": "message"
+          },
+          "result": {
+            "message": {
+              "id": "m-MESSAGE",
+              "taskId": "t-20261130-091103-0001",
+              "rootId": "task:t-20261130-091103-0001",
+              "from": "external:claude-code",
+              "to": "task:t-20261130-091103-0001",
+              "kind": "message",
+              "body": "hi",
+              "replyTo": null,
+              "requestId": null,
+              "status": "pending",
+              "createdAt": "TIME",
+              "deliveredAt": null,
+              "readAt": null,
+              "turnId": null
+            },
+            "duplicate": false,
+            "delivery": "no_session"
+          }
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "sent m-MESSAGE (no_session); not waiting: the task has no session that a message turn can resume; the message stays pending\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-inbox",
+      "argv": [
+        "msg",
+        "inbox"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "ops": [
+        [
+          "msg.inbox",
+          {
+            "unread_only": true
+          }
+        ]
+      ],
+      "replies": [
+        {
+          "op": "msg.inbox",
+          "params": {
+            "unread_only": true
+          },
+          "result": {
+            "participant": "external:local",
+            "messages": []
+          }
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "inbox for external:local\n\n(no messages)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-inbox-all-json",
+      "argv": [
+        "msg",
+        "inbox",
+        "--all",
+        "--json"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "ops": [
+        [
+          "msg.inbox",
+          {
+            "unread_only": false
+          }
+        ]
+      ],
+      "replies": [
+        {
+          "op": "msg.inbox",
+          "params": {
+            "unread_only": false
+          },
+          "result": {
+            "participant": "external:local",
+            "messages": []
+          }
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"participant\": \"external:local\",\n  \"messages\": []\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-log",
+      "argv": [
+        "msg",
+        "log",
+        "t-20261130-091103-abcd"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "ops": [
+        [
+          "msg.log",
+          {
+            "task": "t-20261130-091103-abcd"
+          }
+        ]
+      ],
+      "replies": [
+        {
+          "op": "msg.log",
+          "params": {
+            "task": "t-20261130-091103-abcd"
+          },
+          "result": {
+            "messages": []
+          }
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "(no messages)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-read",
+      "argv": [
+        "msg",
+        "read",
+        "m1",
+        "m2"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "ops": [
+        [
+          "msg.read",
+          {
+            "ids": [
+              "m1",
+              "m2"
+            ]
+          }
+        ]
+      ],
+      "replies": [
+        {
+          "op": "msg.read",
+          "params": {
+            "ids": [
+              "m1",
+              "m2"
+            ]
+          },
+          "result": {
+            "read": 0
+          }
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "marked 0 read\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-confirm",
+      "argv": [
+        "msg",
+        "confirm",
+        "m1"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "ops": [
+        [
+          "msg.confirm",
+          {
+            "id": "m1"
+          }
+        ]
+      ],
+      "replies": [
+        {
+          "op": "msg.confirm",
+          "params": {
+            "id": "m1"
+          },
+          "error": {
+            "code": "not_allowed",
+            "message": "Only the human confirms held messages",
+            "reason": "msg_forbidden"
+          },
+          "status": 500
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: Only the human confirms held messages (msg_forbidden)\n"
+      }
+    },
+    {
+      "name": "msg-close",
+      "argv": [
+        "msg",
+        "close",
+        "t-20261130-091103-abcd"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "ops": [
+        [
+          "msg.close",
+          {
+            "task": "t-20261130-091103-abcd"
+          }
+        ]
+      ],
+      "replies": [
+        {
+          "op": "msg.close",
+          "params": {
+            "task": "t-20261130-091103-abcd"
+          },
+          "error": {
+            "code": "not_found",
+            "message": "Unknown participant task:t-20261130-091103-abcd"
+          },
+          "status": 500
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "pacer: Unknown participant task:t-20261130-091103-abcd\n"
+      }
+    },
+    {
+      "name": "msg-policy",
+      "argv": [
+        "msg",
+        "policy"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "ops": [
+        [
+          "msg.policy",
+          {}
+        ]
+      ],
+      "replies": [
+        {
+          "op": "msg.policy",
+          "params": {},
+          "result": {
+            "config": {
+              "defaults": true,
+              "rules": [],
+              "message": {
+                "max_bytes": 65536
+              },
+              "tree": {
+                "max_turns": 50
+              },
+              "liveness": {
+                "interval_s": 60,
+                "backoff_max_s": 900,
+                "max_nudges": 3,
+                "nudge_in_modes": [
+                  "relaxed",
+                  "normal",
+                  "strict",
+                  "emergency"
+                ],
+                "escalate_after_s": 900,
+                "caller_wake_after_s": 300,
+                "caller_wake_in_modes": [
+                  "relaxed",
+                  "normal"
+                ],
+                "retry_delivery": true
+              },
+              "hooks": {
+                "stop": "block",
+                "stop_release_after": 2
+              },
+              "grants": {
+                "user_started_tasks": "on"
+              },
+              "keep_worktree_days": 7
+            },
+            "rules": [
+              {
+                "effect": "allow",
+                "from_kind": "human",
+                "layer": "default"
+              },
+              {
+                "effect": "allow",
+                "to_kind": "human",
+                "layer": "default"
+              },
+              {
+                "effect": "allow",
+                "from_position": "top",
+                "relation": [
+                  "child",
+                  "top_peer"
+                ],
+                "layer": "default"
+              },
+              {
+                "effect": "allow",
+                "from_position": "child",
+                "relation": [
+                  "parent"
+                ],
+                "layer": "default"
+              },
+              {
+                "effect": "allow",
+                "from_position": "child",
+                "relation": [
+                  "sibling",
+                  "child"
+                ],
+                "grant": "required",
+                "layer": "default"
+              },
+              {
+                "effect": "allow",
+                "from_kind": "external",
+                "relation": [
+                  "child"
+                ],
+                "layer": "default"
+              },
+              {
+                "effect": "allow",
+                "relation": [
+                  "run_peer"
+                ],
+                "layer": "default"
+              }
+            ]
+          }
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "{\n  \"config\": {\n    \"defaults\": true,\n    \"rules\": [],\n    \"message\": {\n      \"max_bytes\": 65536\n    },\n    \"tree\": {\n      \"max_turns\": 50\n    },\n    \"liveness\": {\n      \"interval_s\": 60,\n      \"backoff_max_s\": 900,\n      \"max_nudges\": 3,\n      \"nudge_in_modes\": [\n        \"relaxed\",\n        \"normal\",\n        \"strict\",\n        \"emergency\"\n      ],\n      \"escalate_after_s\": 900,\n      \"caller_wake_after_s\": 300,\n      \"caller_wake_in_modes\": [\n        \"relaxed\",\n        \"normal\"\n      ],\n      \"retry_delivery\": true\n    },\n    \"hooks\": {\n      \"stop\": \"block\",\n      \"stop_release_after\": 2\n    },\n    \"grants\": {\n      \"user_started_tasks\": \"on\"\n    },\n    \"keep_worktree_days\": 7\n  },\n  \"rules\": [\n    {\n      \"effect\": \"allow\",\n      \"from_kind\": \"human\",\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"to_kind\": \"human\",\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"from_position\": \"top\",\n      \"relation\": [\n        \"child\",\n        \"top_peer\"\n      ],\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"from_position\": \"child\",\n      \"relation\": [\n        \"parent\"\n      ],\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"from_position\": \"child\",\n      \"relation\": [\n        \"sibling\",\n        \"child\"\n      ],\n      \"grant\": \"required\",\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"from_kind\": \"external\",\n      \"relation\": [\n        \"child\"\n      ],\n      \"layer\": \"default\"\n    },\n    {\n      \"effect\": \"allow\",\n      \"relation\": [\n        \"run_peer\"\n      ],\n      \"layer\": \"default\"\n    }\n  ]\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "msg-policy-remove",
+      "argv": [
+        "msg",
+        "policy",
+        "--project",
+        "r",
+        "--remove"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 2,
+        "stdout": "",
+        "stderr": "--expect-rev must be a nonnegative integer\n"
+      }
+    },
+    {
+      "name": "msg-hook-stop-codex",
+      "argv": [
+        "msg",
+        "hook",
+        "stop",
+        "--planner",
+        "codex"
+      ],
+      "home": "empty",
+      "service": "none",
+      "stdin": "{\"session_id\":\"sess-1\",\"cwd\":\"/repo\"}",
+      "replies": [],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "tree-status",
+      "argv": [
+        "tree",
+        "t-20261130-091103-abcd"
+      ],
+      "home": "tasks",
+      "service": "fake",
+      "ops": [
+        [
+          "tree.status",
+          {
+            "task": "t-20261130-091103-abcd"
+          }
+        ]
+      ],
+      "replies": [
+        {
+          "op": "tree.status",
+          "params": {
+            "task": "t-20261130-091103-abcd"
+          },
+          "result": {
+            "root": "task:t-20261130-091103-abcd",
+            "nodes": [
+              {
+                "id": "task:t-20261130-091103-abcd",
+                "state": "missing",
+                "closed": true,
+                "pendingTurn": null,
+                "pending": 0,
+                "executor": null
+              }
+            ],
+            "turns": 0
+          }
+        }
+      ],
+      "files": [],
+      "expect": {
+        "code": 0,
+        "stdout": "task:t-20261130-091103-abcd  missing (closed)  pending 0\n",
+        "stderr": ""
+      }
+    }
+  ]
+}
