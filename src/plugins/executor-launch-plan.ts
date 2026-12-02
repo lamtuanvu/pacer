@@ -9,9 +9,9 @@ import { mcpNotApproved, preapproveClaudeTrust, projectMcpAnswers } from "../exe
 import { EXECUTOR_ARGV_BYTES, INTERACTIVE_PROMPT_BYTES, launchFor, launchModeFor, taskLaunchChoice, promptFileInstruction,
   providerEnv, resumeHeadlessFor, type Launch, type LaunchModeChoice } from "../exec/launch";
 import { CoreError } from "../core/errors";
-import { cursorCliReason } from "../exec/cursor-cli";
+import { cursorCliReason, routedCursorCli } from "../exec/cursor-cli";
 import { executorEnv, execProcess } from "../exec/process";
-import { profileColor, profileKeys, strictServiceEnv, terminalEnv, terminalEnvNote, terminalUmask } from "../exec/login-env";
+import { cachedLoginPath, profileColor, profileKeys, strictServiceEnv, terminalEnv, terminalEnvNote, terminalUmask } from "../exec/login-env";
 import { recordDefaultFolder } from "../exec/account-folder";
 import type { McpChoices } from "../exec/claude-trust";
 import { claimTurnMessages, renderReplayThread, renderTurnPrompt } from "../messaging/turns";
@@ -60,10 +60,11 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
       ? { runGrant: ctx.env.PACER_RUN_GRANT } : undefined);
   const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
   if (cfg.via !== "opencode") recordDefaultFolder(ctx, agent, account, base);
-  // The provider grants a service-resolved executable; create-chat must use that same selection.
+  // Keep the executable grant and create-chat on the same host-selected PATH as routing.
   let cursorPin: ExecutablePin | undefined;
   if (agent === "cursor") {
-    try { cursorPin = pinOwnedExecutable(ctx.which("cursor-agent")); }
+    const loginPath = strict ? undefined : cachedLoginPath(ctx.env, ctx.home);
+    try { cursorPin = pinOwnedExecutable(routedCursorCli(ctx, loginPath)); }
     catch { /* Refuse a disappeared executable through the normal prelaunch settlement. */ }
     const mismatch = await cursorCliReason(ctx, cursorPin?.executable ?? null, env.PATH);
     if (mismatch) throw new CoreError("invalid_input", mismatch);

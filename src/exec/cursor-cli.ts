@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { readJson, writeJsonAtomic } from "../fsutil";
+import { onPath } from "./login-env";
 import type { Ctx } from "../types";
 
 const versionCommand = promisify(execFile);
@@ -14,6 +15,11 @@ type Cache = { at: number; identity: string; label: string };
 const unverified = "Could not verify the Cursor CLI with cursor-agent --version.";
 const missing = "cursor-agent was not found. Install the Cursor CLI.";
 export const isCursorCliRefusal = (reason: string) => reason.startsWith(prefix) || reason === unverified || reason === missing;
+
+/** The executable available to routing and the bundled provider, independent of repository PATH overrides. */
+export function routedCursorCli(ctx: Ctx, loginPath: string | undefined): string | null {
+  return loginPath === undefined ? ctx.which("cursor-agent") : onPath({ PATH: loginPath }, "cursor-agent");
+}
 
 /** Only validated build IDs, a known vendor/version, or a fixed fallback may reach disk or a task report. */
 export async function cursorCliReason(ctx: Ctx, path: string | null, pathEnv: string | undefined,

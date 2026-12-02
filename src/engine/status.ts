@@ -15,7 +15,7 @@ import { parseRunnerId, formatRunnerId, runnerDefaults, resolveRunner } from "..
 import type { AccountCfg, RunnerCfg } from "../config/accounts";
 import { readBlocked } from "../executors/blocked";
 import { readBroken } from "../exec/broken";
-import { cursorCliReason } from "../exec/cursor-cli";
+import { cursorCliReason, routedCursorCli } from "../exec/cursor-cli";
 import type { ProviderCfg, Strategy } from "../config/strategy";
 import { type ActivityProfile, loadActivity } from "../pace/activity";
 import { isCalendar } from "../pace/clock";
@@ -264,7 +264,7 @@ export async function computeStatus(
   const installed = (bin: string) => loginPath !== undefined ? onPath({PATH: loginPath}, bin) !== null : ctx.which(bin) !== null;
   let cursorReason: string | undefined;
   if (Object.values(s.runners).some(r => r.agent === "cursor" && r.host === null)) {
-    const path = loginPath === undefined ? ctx.which("cursor-agent") : onPath({ PATH: loginPath }, "cursor-agent");
+    const path = routedCursorCli(ctx, loginPath);
     if (path) cursorReason = await cursorCliReason(ctx, path, loginPath ?? ctx.env.PATH, opts.cacheOnly);
   }
   const broken = Object.fromEntries(Object.entries(readBroken(ctx)).map(([id, mark]) => [resolveRunner(s, id)?.id ?? id, mark]));

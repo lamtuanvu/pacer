@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadStrategy, validateStrategy } from "../src/config/strategy";
 import { defaultHooks } from "../src/classify/hooks";
 import { runTask } from "../src/tasks/runner";
 import { computeStatus } from "../src/engine/status";
 import { markBroken } from "../src/exec/broken";
 import { cursorCliReason } from "../src/exec/cursor-cli";
+import { terminalEnv } from "../src/exec/login-env";
 import { runAttempt } from "../src/exec/direct";
 import { createTask } from "../src/tasks/store";
-import { fakeCtx, tmpDir, withLoginIndicators } from "./helpers";
+import { fakeCtx, fakeLoginShell, gitRepo, realRun, tmpDir, withLoginIndicators } from "./helpers";
 
 const valid = "2026.11.30-6facbbb";
 const reason = "cursor-agent is not the Cursor CLI (found: grok 2.0.6). Repoint it to Cursor.";
@@ -85,3 +86,45 @@ test("a hanging version probe returns a bounded verification failure", async () 
   writeFileSync(path, "#!/bin/sh\nexec /bin/sleep 30\n", {mode:0o755});
   expect(await cursorCliReason(ctx, path, ctx.env.PATH)).toBe("Could not verify the Cursor CLI with cursor-agent --version.");
 }, 6000);
+
+test("routing and the bundled provider use the same login Cursor executable", async () => {
+  const home = tmpDir(), service = tmpDir(), login = tmpDir(), repo = gitRepo();
+  const serviceExe = join(service, "cursor-agent"), loginExe = join(login, "cursor-agent");
+  const writeAgent = (path: string, version: string) => writeFileSync(path, `#!/bin/sh
+echo "$1" >> '${path}.calls'
+case "$1" in
+  --version) echo '${version}';;
+  create-chat) echo fixture-chat;;
+  *) echo 'ran the login Cursor';;
+esac
+`, {mode:0o755});
+  writeAgent(serviceExe, "grok 2.0.6");
+  writeAgent(loginExe, valid);
+  writeFileSync(join(service, "codex"), "#!/bin/sh\nexit 0\n", {mode:0o755});
+  const env = {HOME: home, PATH: `${service}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    SHELL: fakeLoginShell(home, `export PATH='${login}':"$PATH"`), PACER_LOGIN_ENV:"on"};
+  const ctx = withLoginIndicators(fakeCtx({home, env, run:realRun,
+    which:name=>name==="cursor-agent"?serviceExe:Bun.which(name,{PATH:env.PATH})}));
+  mkdirSync(ctx.pacerHome,{recursive:true});
+  writeFileSync(join(ctx.pacerHome,"strategy.yaml"),
+    "planner: claude-code\nproviders: {claude-code: {}, cursor: {}, codex: {}}\nrouting: [{default: [cursor,codex]}]\nexecution: {worktree: current, launch_mode: headless}\n");
+  const strategy = loadStrategy(ctx);
+  await terminalEnv(ctx.env,{cwd:ctx.home});
+  expect((await computeStatus(ctx,strategy)).executors.ranked.map(r=>r.id)).toContain("cursor");
+  const task = createTask(ctx,{brief:{goal:"run once",repo},kind:null,requestedExecutor:"cursor",
+    placement:{requested:"current"},timeoutS:10});
+  const result = await runTask(ctx,task.id,{loadStrategy,computeStatus,
+    hooks:{...defaultHooks,taskKind:async()=>"research"},verifyRepo:async()=>({files:""})});
+  expect(result.result?.report).toContain("ran the login Cursor");
+  expect(result.executorProvider).toBe("pacer-exec-direct");
+  expect(result.state).toBe("done");
+  expect(result.attempts).toHaveLength(1);
+  expect(readFileSync(loginExe+".calls","utf8").split("\n")).toContain("create-chat");
+  expect(existsSync(serviceExe+".calls")).toBe(false);
+  writeAgent(serviceExe, valid);
+  writeAgent(loginExe, "grok 2.0.6");
+  const reversed = await computeStatus(ctx,strategy);
+  expect(reversed.providers.find(r=>r.id==="cursor")?.brokenReason).toBe(reason);
+  expect(reversed.executors.ranked.map(r=>r.id)).toEqual(["codex"]);
+  expect(existsSync(serviceExe+".calls")).toBe(false);
+}, 20_000);
