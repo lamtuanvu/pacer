@@ -37,6 +37,7 @@ async function seededGrantRun(ctx: Ctx) {
   const repo = gitRepo();
   const run = insertRun(ctx, {
     workflow: "t/feat", version: 1, repo, brief: "b", stepMode: "plain",
+    projectKey: "github.com/example/r3i2",
   });
   await ensureRunBranch(ctx, run);
   const { setPublishOptIn } = await import("../src/workflow/store");
@@ -63,7 +64,10 @@ test("R3-I2: run.get accepts a grant for its own run; a resolved orchestrator ma
   expect(own.run.rev).toBe(run.rev);
   expect(own.decisions).toBeUndefined();
 
-  const other = insertRun(ctx, { workflow: "t/other", version: 1, repo: tmpDir(), brief: "x" });
+  const other = insertRun(ctx, {
+    workflow: "t/other", version: 1, repo: tmpDir(), brief: "x",
+    projectKey: "github.com/example/r3i2",
+  });
   const foreign = await callOp(granted, "run.get", { id: other.id }) as { run: { id: string }; decisions?: unknown };
   expect(foreign.run.id).toBe(other.id);
   expect(foreign.decisions).toBeUndefined();

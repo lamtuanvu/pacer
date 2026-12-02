@@ -6,7 +6,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
-- A cross-run read now selects the run's project with the same repository identity `project.messaging.set` stores. A nested repository keeps its own project instead of the registered parent, and a linked worktree uses the main checkout's origin. The read reuses that stored identity and does not walk the repository while deciding.
+- A run records its project key once at creation, using the same repository identity `project.messaging.set` stores. A nested repository keeps its own project instead of the registered parent, and a linked worktree uses the main checkout's origin. Later cross-run reads use only that stored key: they do not probe the checkout, and they do not follow a later origin change. If the identity cannot be established, the run stores `unresolved`. A run with no stored key is treated as unresolved. Unresolved identity denies the cross-run read (fail closed) instead of the global messaging rules, with hint `Cross-run read denied: project identity is unresolved`. The run's own tree stays readable.
 
 ### Added
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { projectKey } from "../config/project-strategies";
 import { CoreError } from "../core/errors";
@@ -30,12 +30,8 @@ type ProjectMessagingFile = z.infer<typeof schema>;
 const path = (ctx: Ctx) => join(ctx.pacerHome, "project-messaging.json");
 const empty = (): ProjectMessagingFile => ({ version: 1, projects: {} });
 
-// Path to the key `resolveProjectMessagingRepo` last computed. Reads reuse it
-// instead of walking the checkout again. Policy writes still resolve every time
-// and replace the stored key, so a later save follows a changed origin.
-const messagingRepoKeys = new Map<string, string>();
-const messagingRepoPending = new Map<string, Promise<void>>();
-const messagingRepoCacheId = (ctx: Ctx, value: string) => `${ctx.pacerHome}\0${resolve(value)}`;
+/** Stored on a run when creation cannot record a verified project key. Not itself a project key. */
+export const UNRESOLVED_PROJECT_KEY = "unresolved";
 
 /**
  * Repository key `project.messaging.get` / `set` / `remove` store.
@@ -46,34 +42,23 @@ const messagingRepoCacheId = (ctx: Ctx, value: string) => `${ctx.pacerHome}\0${r
 export async function resolveProjectMessagingRepo(ctx: Ctx, value: string): Promise<string> {
   if (projectKey(value)) return value;
   if (!isAbsolute(value)) throw new CoreError("invalid_input", "repo must be an absolute path or a repository key");
-  const key = (await resolveRepoInputReadOnly(ctx, value)).key;
-  if (projectKey(key)) messagingRepoKeys.set(messagingRepoCacheId(ctx, value), key);
-  return key;
+  return (await resolveRepoInputReadOnly(ctx, value)).key;
 }
 
-/** Key last resolved for this path, when project messaging has already identified it. */
-export function notedProjectMessagingRepo(ctx: Ctx, value: string | undefined): string | undefined {
-  if (!value || !isAbsolute(value)) return undefined;
-  return messagingRepoKeys.get(messagingRepoCacheId(ctx, value));
-}
-
-/** Resolve a checkout once per process. A later read uses `notedProjectMessagingRepo`. */
-export async function ensureProjectMessagingRepo(ctx: Ctx, value: string | undefined): Promise<void> {
-  if (!value || projectKey(value) || !isAbsolute(value)) return;
-  const id = messagingRepoCacheId(ctx, value);
-  if (messagingRepoKeys.has(id)) return;
-  let pending = messagingRepoPending.get(id);
-  if (!pending) {
-    pending = resolveProjectMessagingRepo(ctx, value).then(() => undefined).finally(() => {
-      messagingRepoPending.delete(id);
-    });
-    messagingRepoPending.set(id, pending);
-  }
-  try { await pending; }
-  catch (error) {
-    // A checkout that cannot be identified has no project key. Other failures
-    // still surface; swallowing them would hide a broken read.
-    if (!(error instanceof CoreError)) throw error;
+/**
+ * Project key recorded once on a new run. Same identity as
+ * `resolveProjectMessagingRepo`. A failure or an unverified fallback is
+ * `unresolved`, and run creation still succeeds.
+ */
+export async function resolveRunProjectKey(ctx: Ctx, value: string): Promise<string> {
+  try {
+    if (projectKey(value)) return value;
+    if (!isAbsolute(value)) return UNRESOLVED_PROJECT_KEY;
+    const ref = await resolveRepoInputReadOnly(ctx, value);
+    if (ref.identityUnverified || !projectKey(ref.key)) return UNRESOLVED_PROJECT_KEY;
+    return ref.key;
+  } catch {
+    return UNRESOLVED_PROJECT_KEY;
   }
 }
 

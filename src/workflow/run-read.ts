@@ -1,14 +1,15 @@
 // Cross-run reads for a resolved run participant (ADR 0011 amendment / ADR 0029).
 // Participation comes from stored rows only. A foreign run is readable only when
-// run_peer is allowed by the reader's messaging policy and by the policy
-// messaging would select for the destination: its tree, otherwise the project
-// of that tree's root task, then global rules and the default. Writes stay on
-// the run grant and the person.
+// both runs have a project key recorded at creation and run_peer is allowed by
+// the reader's messaging policy and by the destination run's tree or that stored
+// project. Unresolved identity fails closed. The read does not probe a checkout.
+// Writes stay on the run grant and the person.
 import type { Ctx } from "../types";
-import { readTask, taskDatabase } from "../tasks/store";
+import { taskDatabase } from "../tasks/store";
+import { CoreError } from "../core/errors";
+import { projectKey } from "../config/project-strategies";
 import { effectivePolicy } from "../messaging/policy";
-import { notedProjectMessagingRepo } from "../messaging/project-policy";
-import { isTop, rootOf, taskOf } from "../messaging/participants";
+import { isTop, rootOf } from "../messaging/participants";
 import type { Rule } from "../messaging/types";
 import {
   getRun,
@@ -17,7 +18,11 @@ import {
   stepByTaskIfPresent,
   stepsOfRun,
   workflowSchemaPresent,
+  type RunRow,
 } from "./store";
+
+/** Hint on a cross-run denial when the reader or destination has no verified project key. */
+export const UNRESOLVED_PROJECT_REASON = "Cross-run read denied: project identity is unresolved";
 
 /** Read-only run and workflow operations. `run show` is `run.get`. */
 export const RUN_READ_OPS = ["run.get", "run.list", "workflow.list", "workflow.validate"] as const;
@@ -94,72 +99,58 @@ function runPeerAllowed(ctx: Ctx, taskId: string, scope: { root?: string; repo?:
   return !!rule && rule.effect === "allow";
 }
 
-/**
- * Project key already stored for this path by the project messaging resolver.
- * The request path does not walk the checkout; `warmRunReadProjects` resolves
- * a missing path with that same resolver before the read decides.
- */
-function projectKeyForPath(ctx: Ctx, path: string | undefined): string | undefined {
-  return notedProjectMessagingRepo(ctx, path);
+/** Verified project key stored on the run, or undefined when it is missing or unresolved. */
+export function usableProjectKey(run: RunRow | null | undefined): string | undefined {
+  const key = run?.projectKey;
+  if (!key || !projectKey(key)) return undefined;
+  return key;
 }
 
-/**
- * Checkouts whose project key is not already on the root task. The caller
- * resolves these with `ensureProjectMessagingRepo` before `policyScope`.
- */
-export function projectPathsForRun(ctx: Ctx, runId: string): string[] {
-  const run = getRun(ctx, runId);
-  if (!run) return [];
-  const taskId = run.rootTaskId
+function scopeOf(ctx: Ctx, taskId: string | undefined, repo: string): { root?: string; repo: string } {
+  const root = taskId ? rootOf(ctx, `task:${taskId}`) : undefined;
+  return { ...(root ? { root } : {}), repo };
+}
+
+function runTaskId(ctx: Ctx, run: RunRow): string | undefined {
+  return run.rootTaskId
     ?? run.orchestratorTaskId
-    ?? stepsOfRun(ctx, runId).find(step => step.taskId)?.taskId;
-  const root = taskId ? rootOf(ctx, `task:${taskId}`) : undefined;
-  const rootId = root ? taskOf(root) : null;
-  const rootTask = rootId ? readTask(ctx, rootId) : null;
-  if (rootTask?.repo?.key) return [];
-  const paths = [run.repo, rootTask?.brief.repo].filter((path): path is string => !!path);
-  return [...new Set(paths)];
+    ?? stepsOfRun(ctx, run.id).find(step => step.taskId)?.taskId;
 }
 
-/**
- * Tree root plus the project key. Engine-created workflow roots store the
- * repository on the run and on `brief.repo`, and leave `repo.key` unset.
- * A run with no root or step yet still has the repository on the run row.
- */
-function policyScope(ctx: Ctx, taskId: string | undefined, runRepo: string | undefined): { root?: string; repo?: string } {
-  const root = taskId ? rootOf(ctx, `task:${taskId}`) : undefined;
-  const rootId = root ? taskOf(root) : null;
-  const rootTask = rootId ? readTask(ctx, rootId) : null;
-  const repo = rootTask?.repo?.key
-    ?? projectKeyForPath(ctx, runRepo)
-    ?? projectKeyForPath(ctx, rootTask?.brief.repo);
-  return { ...(root ? { root } : {}), ...(repo ? { repo } : {}) };
-}
-
-/** Whether the reader's own tree, project and global rules leave run_peer open. */
+/** Whether the reader's stored project, tree and global rules leave run_peer open. */
 export function crossRunReadsOpen(ctx: Ctx, taskId: string): boolean {
   const own = runParticipant(ctx, taskId);
-  const runRepo = own ? getRun(ctx, own.runId)?.repo : undefined;
-  return runPeerAllowed(ctx, taskId, policyScope(ctx, taskId, runRepo));
+  if (!own) return false;
+  const key = usableProjectKey(getRun(ctx, own.runId));
+  if (!key) return false;
+  return runPeerAllowed(ctx, taskId, scopeOf(ctx, taskId, key));
 }
 
 /**
- * Policy scope for a destination run. The root task's tree rules still apply.
- * Its project key is the root's stored identity, otherwise the run's repository.
+ * Why this participant may not read `targetRunId`, or null when the read is allowed.
+ * A missing run and a policy denial share one not-found message. Unresolved project
+ * identity uses that same message and adds `UNRESOLVED_PROJECT_REASON`. Own-tree
+ * reads stay allowed when the stored key is missing.
  */
-function destinationPolicyScope(ctx: Ctx, runId: string): { root?: string; repo?: string } {
-  const run = getRun(ctx, runId);
-  if (!run) return {};
-  const taskId = run.rootTaskId
-    ?? run.orchestratorTaskId
-    ?? stepsOfRun(ctx, runId).find(step => step.taskId)?.taskId;
-  return policyScope(ctx, taskId, run.repo);
+export function crossRunReadError(ctx: Ctx, reader: RunParticipant, targetRunId: string): CoreError | null {
+  const target = getRun(ctx, targetRunId);
+  if (!target) return new CoreError("not_found", `unknown run ${targetRunId}`);
+  if (rootRunId(ctx, targetRunId) === rootRunId(ctx, reader.runId)) return null;
+  const readerKey = usableProjectKey(getRun(ctx, reader.runId));
+  const targetKey = usableProjectKey(target);
+  if (!readerKey || !targetKey) {
+    return new CoreError("not_found", `unknown run ${targetRunId}`, UNRESOLVED_PROJECT_REASON);
+  }
+  if (!runPeerAllowed(ctx, reader.taskId, scopeOf(ctx, reader.taskId, readerKey))) {
+    return new CoreError("not_found", `unknown run ${targetRunId}`);
+  }
+  if (!runPeerAllowed(ctx, reader.taskId, scopeOf(ctx, runTaskId(ctx, target), targetKey))) {
+    return new CoreError("not_found", `unknown run ${targetRunId}`);
+  }
+  return null;
 }
 
 /** True when `targetRunId` exists and this participant may read it. */
 export function mayReadRun(ctx: Ctx, reader: RunParticipant, targetRunId: string): boolean {
-  if (!getRun(ctx, targetRunId)) return false;
-  if (rootRunId(ctx, targetRunId) === rootRunId(ctx, reader.runId)) return true;
-  if (!crossRunReadsOpen(ctx, reader.taskId)) return false;
-  return runPeerAllowed(ctx, reader.taskId, destinationPolicyScope(ctx, targetRunId));
+  return crossRunReadError(ctx, reader, targetRunId) === null;
 }

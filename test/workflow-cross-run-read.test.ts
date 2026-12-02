@@ -8,6 +8,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
 import { resolveRepo } from "../src/core/repos";
+import { resolveProjectMessagingRepo, resolveRunProjectKey, UNRESOLVED_PROJECT_KEY } from "../src/messaging/project-policy";
+import { UNRESOLVED_PROJECT_REASON } from "../src/workflow/run-read";
 import { CoreError } from "../src/core/errors";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
 import { callOp } from "../src/api/ops";
@@ -22,7 +24,7 @@ import { insertTurn } from "../src/workflow/wakeups";
 import { parseWorkflow } from "../src/workflow/parse";
 import { startRun, type EngineDeps } from "../src/workflow/engine";
 import {
-  addDefinition, getRun, insertRun, insertStep, recordDecision, stepsOfRun, type RunRow,
+  addDefinition, getRun, insertRun, insertStep, recordDecision, stepsOfRun, updateRun, type RunRow,
 } from "../src/workflow/store";
 import type { TaskRecord } from "../src/tasks/types";
 import type { Ctx } from "../src/types";
@@ -97,8 +99,9 @@ function world(narrow: boolean, stepStatus: "running" | "failed" = "running"): W
   installWorkflow(ctx, "t/a");
   installWorkflow(ctx, "t/b");
   const repo = tmpDir();
-  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo, brief: "run A", title: "A", stepMode: "plain" });
-  const other = insertRun(ctx, { workflow: "t/b", version: 1, repo, brief: "run B", title: "B", stepMode: "plain" });
+  const projectKey = "github.com/example/cross-run";
+  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo, brief: "run A", title: "A", stepMode: "plain", projectKey });
+  const other = insertRun(ctx, { workflow: "t/b", version: 1, repo, brief: "run B", title: "B", stepMode: "plain", projectKey });
   const stepTask = createTask(ctx, {
     brief: { goal: "step", repo }, kind: "research", requestedExecutor: null, timeoutS: 600,
   });
@@ -389,8 +392,9 @@ test("a tree rule denying run_peer hides the other run from a step task", async 
   updateTask(ctx, top.id, t => {
     t.messaging = { rules: [{ effect: "deny", relation: ["run_peer"] }] };
   });
-  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo, brief: "a" });
-  const other = insertRun(ctx, { workflow: "t/b", version: 1, repo, brief: "b" });
+  const projectKey = "github.com/example/tree-reads";
+  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo, brief: "a", projectKey });
+  const other = insertRun(ctx, { workflow: "t/b", version: 1, repo, brief: "b", projectKey });
   const step = createTask(ctx, { brief: { goal: "step", repo }, kind: "research", requestedExecutor: null, timeoutS: 600 });
   registerWork(ctx, step.id, {}, top.id);
   insertStep(ctx, { runId: own.id, stepId: "work", attempt: 1, branch: "", taskId: step.id, status: "running" });
@@ -415,8 +419,8 @@ test("a project rule denying run_peer hides the other run", async () => {
   updateTask(ctx, top.id, t => { t.state = "running"; t.origin = "external:claude-code"; });
   stamp(top.id);
   registerWork(ctx, top.id, { allowDelegation: true });
-  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo, brief: "a" });
-  const other = insertRun(ctx, { workflow: "t/b", version: 1, repo, brief: "b" });
+  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo, brief: "a", projectKey: key });
+  const other = insertRun(ctx, { workflow: "t/b", version: 1, repo, brief: "b", projectKey: key });
   const step = createTask(ctx, { brief: { goal: "step", repo }, kind: "research", requestedExecutor: null, timeoutS: 600 });
   stamp(step.id);
   registerWork(ctx, step.id, {}, top.id);
@@ -501,7 +505,7 @@ test("list and get agree for a destination whose tree or project denies run_peer
   registerWork(ctx, readerTop.id, { allowDelegation: true });
   const step = createTask(ctx, { brief: { goal: "step", repo: repoA }, kind: "research", requestedExecutor: null, timeoutS: 600 });
   registerWork(ctx, step.id, {}, readerTop.id);
-  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo: repoA, brief: "own" });
+  const own = insertRun(ctx, { workflow: "t/a", version: 1, repo: repoA, brief: "own", projectKey: "github.com/example/reader" });
   insertStep(ctx, { runId: own.id, stepId: "work", attempt: 1, branch: "", taskId: step.id, status: "running" });
 
   const denyRoot = createTask(ctx, { brief: { goal: "deny root", repo: repoB }, kind: "feature", requestedExecutor: null, timeoutS: 600 });
@@ -511,7 +515,7 @@ test("list and get agree for a destination whose tree or project denies run_peer
     t.repo = { key: keyB, label: "deny", path: repoB, source: "local" } as typeof t.repo;
     t.messaging = { rules: [{ effect: "deny", relation: ["run_peer"] }] };
   });
-  const denied = insertRun(ctx, { workflow: "t/b", version: 1, repo: repoB, brief: "denied", rootTaskId: denyRoot.id });
+  const denied = insertRun(ctx, { workflow: "t/b", version: 1, repo: repoB, brief: "denied", rootTaskId: denyRoot.id, projectKey: keyB });
 
   const allowRoot = createTask(ctx, { brief: { goal: "allow root", repo: repoC }, kind: "feature", requestedExecutor: null, timeoutS: 600 });
   updateTask(ctx, allowRoot.id, t => {
@@ -519,7 +523,7 @@ test("list and get agree for a destination whose tree or project denies run_peer
     t.origin = "external:claude-code";
     t.repo = { key: keyC, label: "allow", path: repoC, source: "local" } as typeof t.repo;
   });
-  const allowed = insertRun(ctx, { workflow: "t/c", version: 1, repo: repoC, brief: "allowed", rootTaskId: allowRoot.id });
+  const allowed = insertRun(ctx, { workflow: "t/c", version: 1, repo: repoC, brief: "allowed", rootTaskId: allowRoot.id, projectKey: keyC });
 
   const exec = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: step.id } };
   const gotAllowed = await callOp(exec, "run.get", { id: allowed.id }) as { run: { id: string }; decisions?: unknown };
@@ -665,26 +669,33 @@ async function denyProject(ctx: Ctx, repo: string): Promise<void> {
 }
 
 test("engine-created roots and root-less runs use the run repository for project policy", async () => {
-  const ctx = fakeCtx();
+  const ctx = fakeCtx({ run: realRun });
   writeStrategy(ctx);
   installWorkflow(ctx, "t/eng");
   const deps = engineDeps();
-  const repoReader = tmpDir();
-  const repoDeny = tmpDir();
-  const repoAllow = tmpDir();
-  const repoBareDeny = tmpDir();
-  const repoBareAllow = tmpDir();
+  const repoReader = gitRepo();
+  const repoDeny = gitRepo();
+  const repoAllow = gitRepo();
+  const repoBareDeny = gitRepo();
+  const repoBareAllow = gitRepo();
   const readerRun = await startRun(ctx, { workflow: "t/eng", repo: repoReader, brief: "reader" }, undefined, deps);
   const deniedRun = await startRun(ctx, { workflow: "t/eng", repo: repoDeny, brief: "denied" }, undefined, deps);
   const allowedRun = await startRun(ctx, { workflow: "t/eng", repo: repoAllow, brief: "allowed" }, undefined, deps);
   assertUnstampedRoot(ctx, readerRun.id);
   assertUnstampedRoot(ctx, deniedRun.id);
   assertUnstampedRoot(ctx, allowedRun.id);
+  const bareDenyKey = await resolveRunProjectKey(ctx, repoBareDeny);
+  const bareAllowKey = await resolveRunProjectKey(ctx, repoBareAllow);
+  expect(bareDenyKey).not.toBe(UNRESOLVED_PROJECT_KEY);
+  expect(bareAllowKey).not.toBe(UNRESOLVED_PROJECT_KEY);
+  expect(readerRun.projectKey).toBe(await resolveRunProjectKey(ctx, repoReader));
   const bareDeny = insertRun(ctx, {
     workflow: "t/eng", version: 1, repo: repoBareDeny, brief: "bare deny", stepMode: "work_node",
+    projectKey: bareDenyKey,
   });
   const bareAllow = insertRun(ctx, {
     workflow: "t/eng", version: 1, repo: repoBareAllow, brief: "bare allow", stepMode: "work_node",
+    projectKey: bareAllowKey,
   });
   expect(bareDeny.rootTaskId).toBeUndefined();
   expect(stepsOfRun(ctx, bareDeny.id)).toEqual([]);
@@ -800,24 +811,30 @@ test("a nested repository keeps its own project policy when the parent is regist
   const nestedRun = await startRun(ctx, { workflow: "t/nest", repo: nested, brief: "nested" }, undefined, deps);
   const bareNested = insertRun(ctx, {
     workflow: "t/nest", version: 1, repo: nested, brief: "bare nested", stepMode: "work_node",
+    projectKey: nestedRun.projectKey,
   });
   expect(readTask(ctx, nestedRun.rootTaskId!)?.repo).toBeUndefined();
   expect(bareNested.rootTaskId).toBeUndefined();
   const parentPolicy = await setRules(ctx, parent, "deny");
   const nestedPolicy = await setRules(ctx, nested, "allow");
-  // Remember the reader path too, so the later read can reuse stored identity.
-  await callOp(ctx, "project.messaging.get", { repo: readerRepo });
   expect(parentPolicy.repo).toBe(parentRef.key);
   expect(parentPolicy.repo).toBe("github.com/example/parent");
   expect(nestedPolicy.repo).toBe("github.com/example/nested");
   expect(nestedPolicy.repo).not.toBe(parentRef.key);
-  const exec = readerOf(ctx, reader.id);
+  expect(nestedRun.projectKey).toBe(nestedPolicy.repo);
+  expect(parentRun.projectKey).toBe(parentPolicy.repo);
+  expect(reader.projectKey).not.toBe(UNRESOLVED_PROJECT_KEY);
   const gitCalls: string[][] = [];
-  const inner = ctx.run;
+  const inner = ctx.run.bind(ctx);
   ctx.run = (argv, timeoutMs, o) => {
     gitCalls.push(argv);
     return inner(argv, timeoutMs, o);
   };
+  const before = gitCalls.length;
+  await resolveProjectMessagingRepo(ctx, nested);
+  expect(gitCalls.length).toBeGreaterThan(before);
+  gitCalls.length = 0;
+  const exec = readerOf(ctx, reader.id);
   await withoutSyncRepoIO([parent, nested, readerRepo], async () => {
     await expect(callOp(exec, "run.get", { id: parentRun.id })).rejects.toThrow(`unknown run ${parentRun.id}`);
     const got = await callOp(exec, "run.get", { id: nestedRun.id }) as { run: { id: string } };
@@ -855,8 +872,7 @@ test("a linked checkout uses the main repository project policy", async () => {
   const savedOnMain = await setRules(ctx, main, "deny");
   expect(savedOnMain.repo).toBe(mainRef.key);
   expect(savedOnMain.repo).toBe("github.com/example/linked");
-  await callOp(ctx, "project.messaging.get", { repo: readerRepo });
-  await callOp(ctx, "project.messaging.get", { repo: otherRepo });
+  expect(linked.projectKey).toBe("github.com/example/linked");
   const exec = readerOf(ctx, reader.id);
   await withoutSyncRepoIO([main, wt, readerRepo, otherRepo], async () => {
     await expect(callOp(exec, "run.get", { id: linked.id })).rejects.toThrow(`unknown run ${linked.id}`);
@@ -870,4 +886,128 @@ test("a linked checkout uses the main repository project policy", async () => {
     const viaWorktree = await callOp(ctx, "project.messaging.get", { repo: wt }) as { repo: string };
     expect(viaWorktree.repo).toBe(savedOnMain.repo);
   });
+});
+
+async function deniedHint(ctx: Ctx, id: string): Promise<void> {
+  try {
+    await callOp(ctx, "run.get", { id });
+    throw new Error("expected the cross-run read to be denied");
+  } catch (error) {
+    expect(error).toBeInstanceOf(CoreError);
+    expect((error as CoreError).code).toBe("not_found");
+    expect((error as CoreError).message).toBe(`unknown run ${id}`);
+    expect((error as CoreError).hint).toBe(UNRESOLVED_PROJECT_REASON);
+  }
+}
+
+test("an unresolved project key denies a cross-run read and leaves the own tree readable", async () => {
+  const ctx = fakeCtx({ run: realRun });
+  writeStrategy(ctx);
+  installWorkflow(ctx, "t/unres");
+  const deps = engineDeps();
+  const readerRepo = gitRepo();
+  const foreignRepo = gitRepo();
+  const plainDir = tmpDir();
+  const reader = await startRun(ctx, { workflow: "t/unres", repo: readerRepo, brief: "reader" }, undefined, deps);
+  const foreign = await startRun(ctx, { workflow: "t/unres", repo: foreignRepo, brief: "foreign" }, undefined, deps);
+  expect(reader.projectKey).not.toBe(UNRESOLVED_PROJECT_KEY);
+  expect(foreign.projectKey).not.toBe(UNRESOLVED_PROJECT_KEY);
+  const unverified = await startRun(ctx, { workflow: "t/unres", repo: plainDir, brief: "not a git repo" }, undefined, deps);
+  expect(unverified.projectKey).toBe(UNRESOLVED_PROJECT_KEY);
+  const missing = join(tmpDir(), "missing-checkout");
+  const failed = await startRun(ctx, { workflow: "t/unres", repo: missing, brief: "missing" }, undefined, deps);
+  expect(failed.projectKey).toBe(UNRESOLVED_PROJECT_KEY);
+  const legacy = insertRun(ctx, {
+    workflow: "t/unres", version: 1, repo: foreignRepo, brief: "legacy", stepMode: "plain",
+  });
+  expect(legacy.projectKey).toBeUndefined();
+  const exec = readerOf(ctx, reader.id);
+  const own = await callOp(exec, "run.get", { id: reader.id }) as { run: { id: string; projectKey: string } };
+  expect(own.run.id).toBe(reader.id);
+  if (!reader.projectKey) throw new Error("reader project key missing");
+  expect(own.run.projectKey).toBe(reader.projectKey);
+  const allowed = await callOp(exec, "run.get", { id: foreign.id }) as { run: { id: string } };
+  expect(allowed.run.id).toBe(foreign.id);
+  await deniedHint(exec, unverified.id);
+  await deniedHint(exec, failed.id);
+  await deniedHint(exec, legacy.id);
+  const listed = await callOp(exec, "run.list", {}) as { id: string }[];
+  const ids = listed.map(row => row.id);
+  expect(ids).toContain(reader.id);
+  expect(ids).toContain(foreign.id);
+  expect(ids).not.toContain(unverified.id);
+  expect(ids).not.toContain(legacy.id);
+  const broken = { ...ctx, run: (() => { throw new Error("git down"); }) as Ctx["run"] };
+  const down = await startRun(broken, { workflow: "t/unres", repo: gitRepo(), brief: "git down" }, undefined, deps);
+  expect(down.projectKey).toBe(UNRESOLVED_PROJECT_KEY);
+  const readerUnresolved = insertRun(ctx, {
+    workflow: "t/unres", version: 1, repo: readerRepo, brief: "reader unresolved", stepMode: "plain",
+    projectKey: UNRESOLVED_PROJECT_KEY,
+  });
+  const step = createTask(ctx, {
+    brief: { goal: "unresolved step", repo: readerRepo }, kind: "research", requestedExecutor: null, timeoutS: 600,
+  });
+  insertStep(ctx, { runId: readerUnresolved.id, stepId: "work", attempt: 1, branch: "", taskId: step.id, status: "running" });
+  const closed = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: step.id } };
+  const stillOwn = await callOp(closed, "run.get", { id: readerUnresolved.id }) as { run: { projectKey: string } };
+  expect(stillOwn.run.projectKey).toBe(UNRESOLVED_PROJECT_KEY);
+  await deniedHint(closed, foreign.id);
+});
+
+test("a stored project key stays put when the origin changes", async () => {
+  const ctx = fakeCtx({ run: realRun });
+  writeStrategy(ctx);
+  installWorkflow(ctx, "t/rename");
+  const deps = engineDeps();
+  const main = gitRepo();
+  expect(Bun.spawnSync(["git", "-C", main, "remote", "add", "origin", "https://github.com/example/old-name.git"]).exitCode).toBe(0);
+  const wt = join(tmpDir(), "renamed");
+  expect(Bun.spawnSync(["git", "-C", main, "worktree", "add", "-b", "feature", wt]).exitCode).toBe(0);
+  const readerRepo = gitRepo();
+  const reader = await startRun(ctx, { workflow: "t/rename", repo: readerRepo, brief: "reader" }, undefined, deps);
+  const linked = await startRun(ctx, { workflow: "t/rename", repo: wt, brief: "linked" }, undefined, deps);
+  expect(linked.projectKey).toBe("github.com/example/old-name");
+  expect(Bun.spawnSync(["git", "-C", main, "remote", "set-url", "origin", "https://github.com/example/new-name.git"]).exitCode).toBe(0);
+  const fresh = await callOp(ctx, "project.messaging.get", { repo: wt }) as { repo: string };
+  expect(fresh.repo).toBe("github.com/example/new-name");
+  expect(getRun(ctx, linked.id)?.projectKey).toBe("github.com/example/old-name");
+  await setRules(ctx, "github.com/example/new-name", "deny");
+  const gitCalls: string[][] = [];
+  const inner = ctx.run.bind(ctx);
+  ctx.run = (argv, timeoutMs, o) => {
+    gitCalls.push(argv);
+    return inner(argv, timeoutMs, o);
+  };
+  const counted = readerOf(ctx, reader.id);
+  const still = await callOp(counted, "run.get", { id: linked.id }) as { run: { id: string; projectKey: string } };
+  expect(still.run.id).toBe(linked.id);
+  expect(still.run.projectKey).toBe("github.com/example/old-name");
+  expect(gitCalls).toEqual([]);
+  await setRules(ctx, "github.com/example/old-name", "deny");
+  await expect(callOp(counted, "run.get", { id: linked.id })).rejects.toThrow(`unknown run ${linked.id}`);
+});
+
+test("a status filter does not probe historical run repositories", async () => {
+  const ctx = fakeCtx({ run: realRun });
+  writeStrategy(ctx);
+  installWorkflow(ctx, "t/hist");
+  const deps = engineDeps();
+  const readerRepo = gitRepo();
+  const oldRepo = gitRepo();
+  const reader = await startRun(ctx, { workflow: "t/hist", repo: readerRepo, brief: "reader" }, undefined, deps);
+  const historical = await startRun(ctx, { workflow: "t/hist", repo: oldRepo, brief: "done" }, undefined, deps);
+  updateRun(ctx, historical.id, getRun(ctx, historical.id)!.rev, { status: "done" });
+  const gitCalls: string[][] = [];
+  const inner = ctx.run.bind(ctx);
+  ctx.run = (argv, timeoutMs, o) => {
+    gitCalls.push(argv);
+    return inner(argv, timeoutMs, o);
+  };
+  const exec = readerOf(ctx, reader.id);
+  const listed = await callOp(exec, "run.list", { status: "running" }) as { id: string }[];
+  expect(listed.map(row => row.id)).toEqual([reader.id]);
+  expect(gitCalls).toEqual([]);
+  const before = gitCalls.length;
+  await resolveRunProjectKey(ctx, oldRepo);
+  expect(gitCalls.length).toBeGreaterThan(before);
 });

@@ -22,6 +22,7 @@ import { getWork } from "../dispatch/work";
 import { createTask, readTask, updateTask } from "../tasks/store";
 import type { TaskState } from "../tasks/types";
 import { CoreError } from "../core/errors";
+import { resolveRunProjectKey } from "../messaging/project-policy";
 import { publish } from "../link/publish";
 import { appendActivity } from "../activity/log";
 import { backEdgeIndexes } from "./validate";
@@ -1446,6 +1447,7 @@ export async function startRun(
   }
   if (typeof input.brief !== "string" || !input.brief.trim()) throw new CoreError("invalid_input", "brief is required");
   if (typeof input.repo !== "string" || !input.repo) throw new CoreError("invalid_input", "repo is required");
+  const projectKey = await resolveRunProjectKey(ctx, input.repo);
   if (input.publish !== undefined && input.publish !== "draft") {
     throw new CoreError("invalid_input", "publish must be 'draft' when set");
   }
@@ -1472,6 +1474,7 @@ export async function startRun(
     workflow: def.id,
     version: def.version,
     repo: input.repo,
+    projectKey,
     brief: input.brief,
     title: input.title,
     priority,

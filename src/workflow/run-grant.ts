@@ -10,7 +10,7 @@ import { dispatchDatabase } from "../dispatch/store";
 import { getQuestion, getRun, rootRunId, stepByTask, workflowDatabase } from "./store";
 import { getTurn } from "./wakeups";
 import { awaitsReview } from "./review";
-import { isRunReadOp, mayReadRun, runParticipant } from "./run-read";
+import { crossRunReadError, isRunReadOp, runParticipant } from "./run-read";
 
 export const RUN_GRANT_KIND = "run";
 
@@ -308,19 +308,26 @@ export function enforcementParticipantRead(ctx: Ctx, op: string): boolean {
 }
 
 /**
- * A run.get target this caller may read. Own-tree grant targets stay allowed
- * even when the orchestrator task row cannot be resolved. Another run requires
- * a resolved participant and an open run_peer route. Missing and narrowed
- * targets share one not-found text.
+ * Denial for a run.get target, or null when this caller may read it. Own-tree
+ * grant targets stay allowed even when the orchestrator task row cannot be
+ * resolved. Another run requires a resolved participant, a project key stored
+ * at creation on both runs, and an open run_peer route. Missing and narrowed
+ * targets share one not-found text. Unresolved identity adds a hint.
  */
-export function canReadRun(ctx: Ctx, targetRunId: string): boolean {
+export function runReadDenial(ctx: Ctx, targetRunId: string): CoreError | null {
   const token = ctx.env.PACER_RUN_GRANT;
   if (token) {
     const grant = verifyRunGrant(ctx, token);
-    if (grant && runInGrant(ctx, grant, targetRunId)) return true;
+    if (grant && runInGrant(ctx, grant, targetRunId)) return null;
   }
   const reader = callerRunParticipant(ctx);
-  return !!reader && mayReadRun(ctx, reader, targetRunId);
+  if (!reader) return new CoreError("not_found", `unknown run ${targetRunId}`);
+  return crossRunReadError(ctx, reader, targetRunId);
+}
+
+/** Whether `runReadDenial` allows this caller to read the target. */
+export function canReadRun(ctx: Ctx, targetRunId: string): boolean {
+  return runReadDenial(ctx, targetRunId) === null;
 }
 
 /** Core gate for a `PACER_RUN_GRANT` caller: writes stay on this run; reads may cross. */
@@ -338,7 +345,8 @@ export function authorizeRunGrantOperation(ctx: Ctx, name: string, params: unkno
     if (name === "run.get") {
       const id = (params as { id?: unknown } | null)?.id;
       if (typeof id !== "string" || !id) throw new CoreError("invalid_input", "Run id is required");
-      if (!canReadRun(ctx, id)) throw new CoreError("not_found", `unknown run ${id}`);
+      const denial = runReadDenial(ctx, id);
+      if (denial) throw denial;
     }
     return;
   }

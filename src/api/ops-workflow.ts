@@ -41,9 +41,7 @@ import {
 } from "../workflow/schema";
 import { requireStepWorker } from "../workflow/step-identity";
 import { spawnRunner, type SpawnRunner } from "../tasks/api";
-import { callerRunParticipant, canReadRun, includeRunDecisions, orchestratorTaskIdForGrant, verifyRunGrant } from "../workflow/run-grant";
-import { projectPathsForRun } from "../workflow/run-read";
-import { ensureProjectMessagingRepo } from "../messaging/project-policy";
+import { callerRunParticipant, canReadRun, includeRunDecisions, orchestratorTaskIdForGrant, runReadDenial, verifyRunGrant } from "../workflow/run-grant";
 import { PLANNERS } from "../config/strategy";
 import { callerParticipant, localHuman } from "../messaging/participants";
 import { publish } from "../link/publish";
@@ -56,27 +54,6 @@ import {
 import { markRunSeen, storeRunSummary, SUMMARY_MAX_BYTES } from "../workflow/summary";
 
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
-
-/**
- * Resolve project identity for a cross-run read before the synchronous gate.
- * Uses the project messaging resolver and then reuses the key it stored, so
- * the request itself does not walk the checkout.
- */
-export async function warmRunReadProjects(ctx: Ctx, opName: string, params: unknown): Promise<void> {
-  if (opName !== "run.get" && opName !== "run.list") return;
-  if (!ctx.env.PACER_RUN_GRANT && !ctx.env.PACER_WORK_GRANT && !callerRunParticipant(ctx)) return;
-  const ids = new Set<string>();
-  const reader = callerRunParticipant(ctx);
-  if (reader) ids.add(reader.runId);
-  if (opName === "run.get") {
-    const id = (params as { id?: unknown } | null)?.id;
-    if (typeof id === "string") ids.add(id);
-  } else {
-    for (const run of listRuns(ctx)) ids.add(run.id);
-  }
-  const paths = [...new Set([...ids].flatMap(id => projectPathsForRun(ctx, id)))];
-  await Promise.all(paths.map(path => ensureProjectMessagingRepo(ctx, path)));
-}
 
 const runId = z.string().regex(/^run_[a-z2-7]{10}$/);
 const questionId = z.string().regex(/^q_[a-z2-7]{10}$/);
@@ -279,14 +256,14 @@ export const workflowOps: Record<string, OpDef> = {
     },
   }),
   "run.get": op({
-    description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The decision log is included only for the person.",
+    description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The project key is the one stored on the run at creation (`projectKey`, or `unresolved`). The read uses only that stored key and does not probe the checkout. An unresolved reader or destination, including a run with no stored key, is denied fail-closed instead of the global rules; the error stays `unknown run <id>` with hint `Cross-run read denied: project identity is unresolved`. The decision log is included only for the person.",
     params: z.object({ id: runId }),
     handler: (ctx, p) => {
       // Own-tree grants and resolved participants may read. A run they may not
       // read looks the same as an unknown id. Decisions stay person-only.
       assertRunReader(ctx);
       if (!canReadRun(ctx, p.id) && (ctx.env.PACER_RUN_GRANT || callerRunParticipant(ctx))) {
-        throw new CoreError("not_found", `unknown run ${p.id}`);
+        throw runReadDenial(ctx, p.id) ?? new CoreError("not_found", `unknown run ${p.id}`);
       }
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
@@ -352,7 +329,7 @@ export const workflowOps: Record<string, OpDef> = {
     },
   }),
   "run.list": op({
-    description: "Runs, oldest first, optionally filtered by status. A resolved run participant sees runs in their own tree, and a foreign run only when both their messaging policy and that run's tree or project policy allow run_peer. List and get use the same decision.",
+    description: "Runs, oldest first, optionally filtered by status. A resolved run participant sees runs in their own tree, and a foreign run only when both their messaging policy and that run's tree or project policy allow run_peer. The decision uses the project key stored at creation. An unresolved reader or destination is omitted (fail closed) instead of using global rules. List and get use the same decision, and neither probes a repository.",
     params: z.object({ status: status.optional() }),
     handler: (ctx, p) => {
       assertRunReader(ctx);
