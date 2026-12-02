@@ -20,8 +20,7 @@ import { callOp } from "./api/ops";
 import { recheckDiagnostic } from "./core/doctor-fix";
 import { doctor as setupDoctor } from "./core/setup";
 import { readTask } from "./tasks/store";
-import { isEngineOwnedKind } from "./tasks/engine-owned";
-import { isRunStepRecord, loadRunStepIndex } from "./workflow/ordinary-list";
+import { pageVisibleTasks } from "./workflow/task-page";
 import { connectClient } from "./api/client";
 import { reportCommand, reportDestination, agentHook } from "./session/reports";
 import { openSession, sessionInfo } from "./session/service";
@@ -395,10 +394,11 @@ async function tasksCmd(args: string[], ctx: Ctx): Promise<Result> {
       return { code: 0, out: opts.json ? JSON.stringify(summarizeTask(t), null, 1) : [renderTask(t),(await controlProgress(ctx,t))].filter(Boolean).join("\n"), err: "" };
     } catch (e) { return { code: 2, out: "", err: explain(e) }; }
   }
-  const includeRunSteps = opts["include-run-steps"] === true;
-  const runSteps = includeRunSteps ? null : loadRunStepIndex(ctx);
-  const list = core.tasks.list(ctx, { all: opts.all === true, ...(opts.all === true ? { limit: Infinity } : {}) })
-    .filter(t => !isEngineOwnedKind(t.kind) && (!runSteps || !isRunStepRecord(t, runSteps)));
+  const list = pageVisibleTasks(ctx, {
+    all: opts.all === true,
+    ...(opts.all === true ? { limit: Infinity } : {}),
+    includeRunSteps: opts["include-run-steps"] === true,
+  }).tasks;
   if (opts.json) return { code: 0, out: JSON.stringify(list.map(summarizeTask), null, 1), err: "" };
   if (!list.length) return { code: 0, out: "no tasks yet", err: "" };
   return {

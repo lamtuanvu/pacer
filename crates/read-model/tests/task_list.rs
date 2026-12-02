@@ -491,6 +491,72 @@ fn task_list_and_snapshot_hide_run_step_tasks_unless_requested() {
     assert_eq!(listed, vec!["t-20261101-000010-a10f"]);
     assert!(including.len() > listed.len());
     assert!(!including.iter().any(|id| id.ends_with("f60f")));
+    for id in [
+        "t-20261101-000009-b20f",
+        "t-20261101-000008-c30f",
+        "t-20261101-000007-d40f",
+        "t-20261101-000006-e50f",
+    ] {
+        let row = views
+            .including_run_steps
+            .iter()
+            .find(|t| t["id"] == id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        assert_eq!(row["runStep"], json!(true), "{id}");
+    }
+    assert!(views.listed.iter().all(|t| t.get("runStep").is_none()));
+}
+
+#[test]
+fn task_list_pages_past_a_full_page_of_hidden_steps() {
+    let (_dir, ctx) = home();
+    let ordinary = task(
+        "t-20261101-000001-a10f",
+        "queued",
+        10.0,
+        "repo-a",
+        "/repo-a",
+    );
+    write_task(&ctx, &ordinary);
+    for n in 0..21 {
+        let id = format!("t-20261101-000100-{n:04x}");
+        let mut step = task(&id, "queued", 20.0 + n as f64, "repo-a", "/repo-a");
+        step["workflowStep"] = json!(true);
+        write_task(&ctx, &step);
+    }
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    let page = task_list_page(
+        &ctx,
+        &ActiveCounts::default(),
+        &mut store,
+        &TaskListOptions {
+            limit: Some(20),
+            ..TaskListOptions::default()
+        },
+        &alive,
+    )
+    .unwrap();
+    let ids = page_ids(&page);
+    assert_eq!(ids, vec!["t-20261101-000001-a10f".to_string()]);
+    let opted = task_list_page(
+        &ctx,
+        &ActiveCounts::default(),
+        &mut store,
+        &TaskListOptions {
+            limit: Some(5),
+            include_run_steps: true,
+            ..TaskListOptions::default()
+        },
+        &alive,
+    )
+    .unwrap();
+    assert!(
+        opted["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["runStep"] == true)
+    );
 }
 
 #[test]

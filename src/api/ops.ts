@@ -11,8 +11,8 @@ import { listDispatchModels, refreshObservations } from "../dispatch/refresh";
 import { insightsInputSchema, insightsSummary } from "../insights/summary";
 import { dispatchAnalytics, resetLearning, recordWorkReview } from "../dispatch/learning";
 import { getWork } from "../dispatch/work";
-import { isEngineOwnedKind } from "../tasks/engine-owned";
 import { isRunStepRecord, loadRunStepIndex } from "../workflow/ordinary-list";
+import { pageVisibleTasks } from "../workflow/task-page";
 import { dispatchConfigSchema, modelDeclarationSchema, previewInputSchema, tierTargetsSchema } from "../dispatch/types";
 import { explainDispatch } from "../core/dispatch-explain";
 import { explainInputSchema } from "../dispatch/explain-input";
@@ -471,25 +471,11 @@ export const OPS: Record<string, OpDef> = {
     q:z.string().min(1).max(200).optional(), include_run_steps:z.boolean().optional(),
   }), handler: (ctx,p) => {
     const limit=p.limit??20, {q,include_run_steps:includeRunSteps,...rest}=p;
-    // Loop past hidden rows until the page is full (D2.12); a fixed +20
-    // over-fetch is not enough when many workflow-root/orchestrate or step rows sit first.
-    const runSteps = includeRunSteps ? null : loadRunStepIndex(ctx);
-    const visible: ReturnType<typeof core.tasks.list> = [];
-    let cursor = p.before;
-    while (visible.length <= limit) {
-      const batch = core.tasks.list(ctx, { ...rest, query: q, limit: Math.max(21, limit + 1 - visible.length + 20), before: cursor });
-      if (!batch.length) break;
-      const last = batch[batch.length - 1]!.id;
-      if (cursor === last) break;
-      for (const t of batch) {
-        if (!isEngineOwnedKind(t.kind) && (!runSteps || !isRunStepRecord(t, runSteps))) visible.push(t);
-        if (visible.length > limit) break;
-      }
-      cursor = last;
-      if (visible.length > limit) break;
-    }
-    const page={tasks:apiTaskPage(ctx,visible.slice(0,limit)),next:visible.length>limit?visible[limit-1]!.id:null};
-    if([p.before,p.repo,p.states,p.executor,p.since,p.q].every(v=>v===undefined))Object.defineProperty(page,LEGACY_TASK_LIST,{value:visible.slice(0,limit).map(summarizeTask)});
+    const selected=pageVisibleTasks(ctx,{...rest,query:q,limit,includeRunSteps:includeRunSteps===true});
+    const index=includeRunSteps?loadRunStepIndex(ctx):null;
+    const tasks=apiTaskPage(ctx,selected.tasks).map(t=>index&&isRunStepRecord({id:t.id},index)?{...t,runStep:true as const}:t);
+    const page={tasks,next:selected.next};
+    if([p.before,p.repo,p.states,p.executor,p.since,p.q].every(v=>v===undefined))Object.defineProperty(page,LEGACY_TASK_LIST,{value:selected.tasks.map(summarizeTask)});
     return page;
   } }),
   "task.delegate": op({
@@ -672,7 +658,7 @@ export const OPS: Record<string, OpDef> = {
   "dispatch.submit": op({ description: "Submit a root work item to the dispatcher.", params: z.object({goal:z.string().min(1).max(20000),repo:z.string().min(1).max(4096),title:z.string().max(500).optional(),kind:id.optional(),acceptance:z.string().max(20000).optional(),acceptance_timeout_min:z.number().int().min(1).max(120).optional(),context:z.string().max(20000).optional(),constraints:z.string().max(20000).optional(),executor:id.optional(),requestId:id.optional(),options:workOptionsSchema.partial().optional()}),handler:async(ctx,p,deps)=>{const {acceptance_timeout_min,...input}=p;return summarizeTask(await submitWork(ctx,{...input,acceptanceTimeoutMin:acceptance_timeout_min},deps.spawnRunner??spawnRunner));} }),
   "dispatch.child": op({ description: "Delegate a scoped child work item using the current attempt's grant and an idempotency key.", params: z.object({goal:z.string().min(1).max(20000),title:z.string().max(500).optional(),kind:id.optional(),acceptance:z.string().max(20000).optional(),acceptance_timeout_min:z.number().int().min(1).max(120).optional(),context:z.string().max(20000).optional(),constraints:z.string().max(20000).optional(),executor:id.optional(),difficulty:delegateSchema.difficulty,model:delegateSchema.model,requestId:id,options:workOptionsSchema.partial().optional()}),handler:async(ctx,p,deps)=>{const {acceptance_timeout_min,...input}=p;return summarizeTask(await delegateChild(ctx,{...input,acceptanceTimeoutMin:acceptance_timeout_min},deps.spawnRunner??spawnRunner));} }),
   "dispatch.tree": op({ description: "Scoped nested work tree, selected decisions, dependencies and aggregate execution time.", params:z.object({id}),handler:(ctx,p)=>scopedWorkTree(ctx,p.id) }),
-  "dispatch.list": op({ description: "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`.", params:z.object({relation:z.enum(["roots","children","all"]).optional(),state:z.enum(["queued","running","done","partial","failed","limit","stopped","needs_input"]).optional(),repo:z.string().min(1).optional(),before:id.optional(),limit:z.number().int().min(1).max(100).optional()}),handler:(ctx,p)=>listWork(ctx,p) }),
+  "dispatch.list": op({ description: "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`. A run step row carries runStep: true. exclude_run_steps omits those rows before the page limit, for the ordinary Tasks screen; dispatch by id still returns them.", params:z.object({relation:z.enum(["roots","children","all"]).optional(),state:z.enum(["queued","running","done","partial","failed","limit","stopped","needs_input"]).optional(),repo:z.string().min(1).optional(),before:id.optional(),limit:z.number().int().min(1).max(100).optional(),exclude_run_steps:z.boolean().optional()}),handler:(ctx,p)=>listWork(ctx,{...p,excludeRunSteps:p.exclude_run_steps}) }),
   "dispatch.events": op({ description: "Scoped work timeline after a monotonic cursor.", params:z.object({id,after:z.number().int().nonnegative().optional()}),handler:(ctx,p)=>scopedWorkEvents(ctx,p.id,p.after??0) }),
   "dispatch.wait": op({ description: "Wait for a work item to settle.", params:z.object({id,timeout_s:z.number().int().min(1).max(3000).optional()}),handler:async(ctx,p)=>summarizeTask(await waitWork(ctx,p.id,p.timeout_s??600)) }),
   "dispatch.review": op({ description: "Review a child work item after its required children are accepted.", params:z.object({id,accepted:z.boolean(),note:z.string().max(2000).optional(),expect_rev:z.number().int().positive()}),handler:(ctx,p)=>reviewWork(ctx,p.id,p.accepted,p.note,p.expect_rev) }),

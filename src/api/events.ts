@@ -9,6 +9,7 @@ import { currentSnapshot } from "../link/store";
 import { replayOutbox } from "../link/outbox-index";
 import { toBudget } from "../link/budget";
 import { apiTasks, snapshotTaskViews } from "./read-model/tasks";
+import { isRunStepRecord, loadRunStepIndex } from "../workflow/ordinary-list";
 import { buildReadModel, readModelContext } from "./read-model";
 import type { ApiTask } from "./read-model/types";
 import { listTasksWhere, readTask, taskStoreVersion } from "../tasks/store";
@@ -39,7 +40,7 @@ export async function liveSnapshot(
   // still require the user (an open unanswered question) which stay regardless of age.
   const recent = (t: TaskRecord) => awaitsAnswer(t) || !TERMINAL_STATES.includes(t.state) || Math.max(t.createdAt, t.attemptStartedAt ?? 0, ...t.attempts.map(a => a.endedAt ?? 0)) >= ctx.now - 86400;
   const views = snapshotTaskViews(ctx, records.filter(recent));
-  snapshot.tasks = views.listed.map(t=>({...snapshot.tasks.find(old=>old.id===t.id),...t}));
+  snapshot.tasks = views.includingRunSteps.map(t=>({...snapshot.tasks.find(old=>old.id===t.id),...t}));
   let strategy;
   try{strategy=loadStrategy(ctx);}catch{
     strategy=validateStrategy({planner:"claude-code",providers:{"claude-code":{}}},"snapshot");
@@ -85,6 +86,7 @@ function legacyEventsSince(ctx: Ctx, since: number): {
   const ids = [...new Set(after.flatMap(e => e.envelope.type === "task" ? [e.envelope.data.id] : []))];
   const records = ids.map(id => readTask(ctx, id)).filter((t): t is TaskRecord => t !== null);
   const enriched = new Map((records.length ? apiTasks(ctx, records) : []).map(t => [t.id, t]));
+  const runSteps = loadRunStepIndex(ctx);
   const events: ApiEvent[] = [
     ...(reset ? [{ seq: oldest! - 1, at: ctx.now, type: "reset" as const, data: { reason: "events were dropped; fetch the snapshot again" } }] : []),
     ...after.map((e): ApiEvent => {
@@ -94,7 +96,10 @@ function legacyEventsSince(ctx: Ctx, since: number): {
       if(env.type==="task"){
         data={...env.data,title:env.data.title || shortTitle(env.data.goal),fullTitle:fullTaskTitle({title:env.data.title,brief:{goal:env.data.goal}})};
         const task=enriched.get(env.data.id);
-        if(task){const {repo,kind,host,title,fullTitle,messages}=task;data={...env.data,repo,kind,host,title,fullTitle,...(messages?{messages}:{})};}
+        const record=records.find(row=>row.id===env.data.id);
+        const runStep=record?isRunStepRecord(record,runSteps):false;
+        if(task){const {repo,kind,host,title,fullTitle,messages}=task;data={...env.data,repo,kind,host,title,fullTitle,...(messages?{messages}:{}),...(runStep?{runStep:true}:{})};}
+        else if(runStep && data && typeof data==="object") data={...data, runStep:true};
       }
       return {seq:e.seq,at:e.at??ctx.now,type:env.type==="entity"?env.data.kind:env.type,data};
     }),

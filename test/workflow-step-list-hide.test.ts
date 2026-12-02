@@ -102,14 +102,14 @@ describe("run step tasks stay out of ordinary lists", () => {
     expect(JSON.parse(cliOne.out).task_id).toBe(marked.id);
 
     const messages = taskMessageEvents(ctx, marked.id);
-    expect(messages.some(event => event.type === "task")).toBe(false);
+    expect(messages.some(event => event.type === "task")).toBe(true);
     expect(messages.some(event => event.type === "entity")).toBe(true);
 
     updateTask(ctx, ordinaryRunning.id, t => { t.state = "running"; t.executor = "codex"; });
     updateTask(ctx, marked.id, t => { t.state = "running"; t.executor = "claude-code"; });
     const snap = await callOp(ctx, "snapshot.get", {}) as {
       snapshot: {
-        tasks: { id: string }[];
+        tasks: { id: string; runStep?: boolean }[];
         counts: { running: number; queued: number };
         machine: { used: number };
         attention: { id: string }[];
@@ -118,9 +118,12 @@ describe("run step tasks stay out of ordinary lists", () => {
     const snapIds = snap.snapshot.tasks.map(t => t.id);
     expect(snapIds).toContain(ordinaryRunning.id);
     expect(snapIds).toContain(ordinaryQueued.id);
-    for (const hidden of [marked, stepped, child, retry, asking, orchestrate, root]) {
-      expect(snapIds).not.toContain(hidden.id);
+    for (const shown of [marked, stepped, child, retry, asking]) {
+      expect(snapIds).toContain(shown.id);
+      expect(snap.snapshot.tasks.find(t => t.id === shown.id)?.runStep).toBe(true);
     }
+    expect(snapIds).not.toContain(orchestrate.id);
+    expect(snapIds).not.toContain(root.id);
     expect(snap.snapshot.counts.running).toBe(1);
     expect(snap.snapshot.counts.queued).toBe(1);
     expect(snap.snapshot.machine.used).toBe(2);

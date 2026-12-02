@@ -88,19 +88,19 @@ function windowTasks(rows: readonly ApiTask[], now: number): ApiTask[] {
 }
 /**
  * `listed` is the ordinary task list (no engine-owned kinds, no run step tasks).
- * `includingRunSteps` is that window with run step tasks kept, so needs-you and
- * local capacity still see them. Both windows are capped on their own, so hidden
- * step tasks do not crowd ordinary tasks out of the list.
+ * `includingRunSteps` keeps those steps, each marked `runStep`, for the snapshot,
+ * needs-you and capacity. Both windows are capped on their own, so step tasks
+ * do not crowd ordinary tasks out of the ordinary list.
  */
 export function snapshotTaskViews(ctx: Ctx, records: TaskRecord[]): { listed: ApiTask[]; includingRunSteps: ApiTask[] } {
  const index = loadRunStepIndex(ctx);
  const base = records.filter(t => !t.archived && !isEngineOwnedKind(t.kind));
- const hidden = new Set(base.filter(t => isRunStepRecord(t, index)).map(t => t.id));
- const rows = apiTasks(ctx, base);
- return {
-  includingRunSteps: windowTasks(rows, ctx.now),
-  listed: windowTasks(rows.filter(t => !hidden.has(t.id)), ctx.now),
- };
+  const hidden = new Set(base.filter(t => isRunStepRecord(t, index)).map(t => t.id));
+  const rows = apiTasks(ctx, base).map(t => hidden.has(t.id) ? { ...t, runStep: true as const } : t);
+  return {
+    includingRunSteps: windowTasks(rows, ctx.now),
+    listed: windowTasks(rows.filter(t => !t.runStep), ctx.now),
+  };
 }
 /** Ordinary snapshot task list. Pass `includeRunSteps` for attention and capacity. */
 export function snapshotTasks(ctx: Ctx, records: TaskRecord[], opts?: { includeRunSteps?: boolean }): ApiTask[] {

@@ -12,7 +12,6 @@ import { dispatchNotifications } from "../notify/decide";
 import { repoFor, backfillRepos } from "../core/repos";
 import { buildReadModel, readModelContext, retryTargetFor } from "../api/read-model";
 import { apiTasks, snapshotTaskViews } from "../api/read-model/tasks";
-import { isRunStepRecord, loadRunStepIndex } from "../workflow/ordinary-list";
 import type { Strategy } from "../config/strategy";
 import type { SetupChecklist } from "../setup/checklist";
 import type { EntityData } from "./envelope";
@@ -356,7 +355,6 @@ export async function pumpOnce(ctx:Ctx,deps:PumpDeps=defaultPumpDeps,opts:PumpOp
   // 100 tasks keeps each stretch short without changing any result (PUMP_YIELD_EVERY tasks is
   // an arbitrary batch size, not a behavior change).
   const nextData:Record<string,TaskData>={};
-  const runSteps = loadRunStepIndex(ctx);
   const keepSessions=new Set<string>(),dropSessions=new Set<string>();
   let settledThisTick=false;
   for(const [index,t] of records.entries()){
@@ -370,9 +368,9 @@ export async function pumpOnce(ctx:Ctx,deps:PumpDeps=defaultPumpDeps,opts:PumpOp
     if(prev && Object.keys({...prev,...d}).every(k=>JSON.stringify(prev[k as keyof TaskData])===JSON.stringify(d[k as keyof TaskData])))continue;
     // Coalesce progress-only changes; state transitions always publish immediately.
     if(prev && prev.state===d.state && Object.keys({...prev,...d}).filter(k=>k!=="progress").every(k=>JSON.stringify(prev[k as keyof TaskData])===JSON.stringify(d[k as keyof TaskData])) && ctx.now-(times[d.id]??-Infinity)<1)continue;
-    // A run step task stays out of the link task list so clients do not upsert it
-    // back into snapshot.tasks. Ledger, activity and attention still record it.
-    if (!isRunStepRecord(t, runSteps)) out.push({type:"task",data:d});
+    // Run steps stay on the task channel, marked later by event replay, so an open
+    // step and the run view refresh. Ordinary lists hide them by the runStep marker.
+    out.push({type:"task",data:d});
     times[d.id]=ctx.now;nextData[d.id]=d;dataRows.add(d.id);
     const terminal=TERMINAL_STATES.includes(d.state as TaskState);
     if(terminal&&d.state!=="needs_input"&&before!==d.state&&(before!==undefined||latest.seq>0)) {

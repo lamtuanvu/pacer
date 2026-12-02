@@ -44,7 +44,7 @@ function answerRoute(ctx: ScreenCtx, t: ClientTask): { act: Act; command: string
 
 export function recentlyEnded(ctx: Pick<ScreenCtx, "s" | "state" | "data">): ClientTask[] {
   const scope = ctx.state.scope;
-  return [...new Map([...(ctx.data?.history?.value?.tasks??[]),...ctx.s.tasks].map(t=>[t.id,t])).values()].filter(t => !t.dismissed && !ACTIVE.has(t.state) && (scope === null || !t.repo || t.repo.key === scope))
+  return [...new Map([...(ctx.data?.history?.value?.tasks??[]),...ctx.s.tasks].map(t=>[t.id,t])).values()].filter(t => !t.runStep && !t.dismissed && !ACTIVE.has(t.state) && (scope === null || !t.repo || t.repo.key === scope))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 

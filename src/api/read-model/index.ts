@@ -55,11 +55,12 @@ export async function readModelContext(ctx:Ctx) {
 }
 export function buildReadModel(ctx:Ctx,input:{status:Status;strategy:Strategy;tasks:ApiTask[];listedTasks?:ApiTask[];setup:SetupChecklist;hosts:HostCfg[];signedIn?:{name:string;signedIn:boolean|null}[];prune?:true|ReadonlySet<string>}):ReadModelFields {
  const policy=policySummary(ctx);
- // `tasks` keeps run step tasks so slots, machine.used and Needs you stay honest.
- // `listedTasks` is the ordinary list behind counts, today, hosts and repo rows.
+ // `tasks` keeps run step tasks (marked runStep) so slots, machine.used, host
+ // capacity and Needs you stay honest. `listedTasks` is the ordinary list
+ // behind counts, today and repo rows.
  const capacityTasks = input.tasks.filter(t => !isEngineOwnedKind(t.kind));
  const listed = (input.listedTasks ?? capacityTasks).filter(t => !isEngineOwnedKind(t.kind));
- const {status,strategy}=input,executors=buildExecutors(status,strategy,capacityTasks,ctx.now,ctx),accounts=buildAccounts(status,strategy,ctx).map(a=>({...a,signedIn:a.signedIn===false?false:input.signedIn?.find(row=>row.name===a.name)?.signedIn??a.signedIn})),planner=buildPlanner(status),hosts=buildHosts(input.hosts,executors,listed,ctx),setup=buildSetup(withStatus(input.setup,status,ctx,capacityTasks.some(t=>!!t.review)),policy);
+ const {status,strategy}=input,executors=buildExecutors(status,strategy,capacityTasks,ctx.now,ctx),accounts=buildAccounts(status,strategy,ctx).map(a=>({...a,signedIn:a.signedIn===false?false:input.signedIn?.find(row=>row.name===a.name)?.signedIn??a.signedIn})),planner=buildPlanner(status),hosts=buildHosts(input.hosts,executors,capacityTasks,ctx),setup=buildSetup(withStatus(input.setup,status,ctx,capacityTasks.some(t=>!!t.review)),policy);
  let policies: ProjectStrategyFile | undefined, policyError: string | undefined;
  try { policies = readProjectStrategies(ctx); } catch (error) { policyError = error instanceof Error ? error.message : String(error); }
  // Engine-owned tasks stay out of ordinary attention (D2.12).

@@ -748,7 +748,7 @@ pub fn api_task_page(
 /// A run's step task: the `workflowStep` mark, a `workflow_steps` row, a retry of
 /// either, or a work-node child of either. Same walk as `isWorkflowExecutorTask`,
 /// loaded once so a list or snapshot does not query per task.
-struct RunStepIndex {
+pub(crate) struct RunStepIndex {
     direct: HashSet<String>,
     retry_of: HashMap<String, String>,
     parent_of: HashMap<String, String>,
@@ -771,7 +771,7 @@ fn load_string_pairs(db: &Connection, sql: &str) -> Result<Vec<(String, String)>
     rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
 
-fn load_run_step_index(store: &mut TaskStore) -> Result<RunStepIndex, Error> {
+pub(crate) fn load_run_step_index(store: &mut TaskStore) -> Result<RunStepIndex, Error> {
     let db = store.connection()?;
     let mut direct = HashSet::new();
     let mut retry_of = HashMap::new();
@@ -823,7 +823,7 @@ fn load_run_step_index(store: &mut TaskStore) -> Result<RunStepIndex, Error> {
     })
 }
 
-fn is_run_step_task(task: &Value, index: &RunStepIndex) -> bool {
+pub(crate) fn is_run_step_task(task: &Value, index: &RunStepIndex) -> bool {
     let id = text(&task["id"]);
     if id.is_empty() {
         return false;
@@ -911,11 +911,8 @@ pub fn task_list_page(
     // Loop past hidden engine-owned and run-step rows until the page is full or
     // the store ends (a single over-fetch of +20 is not enough when many hidden
     // rows sit ahead of ordinary tasks). Mirrors src/api/ops.ts task.list.
-    let index = if options.include_run_steps {
-        None
-    } else {
-        Some(load_run_step_index(store)?)
-    };
+    let index = load_run_step_index(store)?;
+    let hide_steps = !options.include_run_steps;
     let mut collected: Vec<Value> = Vec::new();
     let mut cursor: Option<String> = options.before.map(str::to_owned);
     loop {
@@ -949,10 +946,7 @@ pub fn task_list_page(
             if kind == "orchestrate" || kind == "workflow-root" {
                 continue;
             }
-            if index
-                .as_ref()
-                .is_some_and(|index| is_run_step_task(&t, index))
-            {
+            if hide_steps && is_run_step_task(&t, &index) {
                 continue;
             }
             collected.push(t);
@@ -970,7 +964,12 @@ pub fn task_list_page(
     } else {
         &collected[..]
     };
-    let tasks = api_task_page(ctx, active, page, store, alive)?;
+    let mut tasks = api_task_page(ctx, active, page, store, alive)?;
+    for task in &mut tasks {
+        if is_run_step_task(task, &index) {
+            task["runStep"] = json!(true);
+        }
+    }
     let next = if collected.len() > limit {
         page.last().map(|t| t["id"].clone()).unwrap_or(Value::Null)
     } else {
@@ -1028,12 +1027,14 @@ pub fn snapshot_task_views(
         .filter(|t| is_run_step_task(t, &index))
         .map(|t| text(&t["id"]).to_string())
         .collect();
-    let rows = api_tasks(ctx, active, &selected, store, alive)?;
+    let mut rows = api_tasks(ctx, active, &selected, store, alive)?;
+    for task in &mut rows {
+        if hidden.contains(text(&task["id"])) {
+            task["runStep"] = json!(true);
+        }
+    }
     let including_run_steps = window_tasks(ctx, active, rows.clone());
-    let listed_rows = rows
-        .into_iter()
-        .filter(|t| !hidden.contains(text(&t["id"])))
-        .collect();
+    let listed_rows = rows.into_iter().filter(|t| !truth(&t["runStep"])).collect();
     Ok(SnapshotTaskViews {
         listed: window_tasks(ctx, active, listed_rows),
         including_run_steps,

@@ -71,6 +71,6 @@ export function delegateParams(draft: DelegateDraft, ops: ReadonlySet<string>, r
 
 export function taskCounts(snapshot: LinkSnapshot) {
   const c = snapshotCounts(snapshot);
-  return { running: c ? c.running + c.queued : snapshot.tasks.filter(t => activeTask(t.state) && !t.dismissed).length,
+  return { running: c ? c.running + c.queued : snapshot.tasks.filter(t => !t.runStep && activeTask(t.state) && !t.dismissed).length,
     review: c?.review ?? (snapshot.attention === undefined ? snapshot.tasks.filter(needsReview).length : needsYou(snapshot, {repo:null}).filter(i=>i.kind==="review").length) };
 }

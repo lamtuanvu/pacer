@@ -333,7 +333,7 @@ impl ReadModel {
             listed,
             including_run_steps: tasks,
         } = tasks::snapshot_task_views(ctx, &active, &records, self.store(ctx)?, alive)?;
-        let snapshot_tasks: Vec<_> = listed
+        let snapshot_tasks: Vec<_> = tasks
             .iter()
             .map(|t| {
                 merge(
@@ -437,7 +437,7 @@ impl ReadModel {
         let executors = capacity::executors(ctx, &active, &status, &strategy, &tasks);
         let accounts = capacity::accounts_in_home(ctx, &status, &strategy);
         let planner = capacity::planner(&status, zone);
-        let hosts = summary::hosts(ctx, &strategy, &executors, &listed);
+        let hosts = summary::hosts(ctx, &strategy, &executors, &tasks);
         let checklist = if let Some((at, value)) = self
             .contexts
             .get(&ctx.pacer_home)

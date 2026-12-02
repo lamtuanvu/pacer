@@ -52,6 +52,14 @@ pub fn params(name: &str, value: &Value) -> Result<Value, &'static str> {
         "routing.route" if value.get("difficulty").is_some() => {
             Err("params: Unrecognized key: \"difficulty\"")
         }
+        // `q` and `include_run_steps` are protocol 3 additions; 2.x rejects them like any unrecognized key.
+        "task.list" if value.get("q").is_some() || value.get("include_run_steps").is_some() => {
+            Err(if value.get("q").is_some() {
+                "params: Unrecognized key: \"q\""
+            } else {
+                "params: Unrecognized key: \"include_run_steps\""
+            })
+        }
         "task.review" => {
             let accepted = value.get("accepted");
             if accepted.is_some_and(|v| !v.is_boolean()) {
@@ -412,5 +420,27 @@ mod workflow_attention_tests {
         assert_eq!(result["attention"][0]["id"], "failed:t");
         assert_eq!(result["alerts"].as_array().map(Vec::len), Some(1));
         assert_eq!(result["alerts"][0]["key"], "failed:t");
+    }
+
+    #[test]
+    fn task_list_rejects_include_run_steps_and_strips_the_schema() {
+        assert_eq!(
+            params("task.list", &json!({"include_run_steps": true})),
+            Err("params: Unrecognized key: \"include_run_steps\"")
+        );
+        assert_eq!(
+            params(
+                "task.list",
+                &json!({"q": "find", "include_run_steps": true})
+            ),
+            Err("params: Unrecognized key: \"q\"")
+        );
+        let schemas = op_schemas(&json!({
+            "task.list": {"params": {"properties": {"limit": {}, "q": {}, "include_run_steps": {}}}}
+        }));
+        let properties = &schemas["task.list"]["params"]["properties"];
+        assert!(properties.get("include_run_steps").is_none());
+        assert!(properties.get("q").is_none());
+        assert!(properties.get("limit").is_some());
     }
 }

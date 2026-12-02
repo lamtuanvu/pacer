@@ -9,7 +9,7 @@ import { addDefinition, getRun, stepsOfRun } from "../src/workflow/store";
 import { defaultEngineDeps, startRun } from "../src/workflow/engine";
 import type { SpawnRunner } from "../src/tasks/api";
 import type { WorkflowDef } from "../src/workflow/schema";
-import { buildRustProbe, closeRustProbe, readModelCtx, rustSnapshot } from "./read-model-rust-helpers";
+import { buildRustProbe, closeRustProbe, readModelCtx, rustRequest, rustSnapshot } from "./read-model-rust-helpers";
 import { tmpDir } from "./helpers";
 
 beforeAll(buildRustProbe, 600_000);
@@ -72,16 +72,29 @@ describe("I10: TS-vs-Rust parity with workflow-root + orchestrate", () => {
     expect(ts.snapshot.tasks.every(t => t.kind !== "workflow-root" && t.kind !== "orchestrate")).toBe(true);
     expect(ts.snapshot.tasks.some(t => t.id === rootId)).toBe(false);
     expect(ts.snapshot.tasks.some(t => t.id === ordinary.id)).toBe(true);
-    for (const id of stepIds) expect(ts.snapshot.tasks.some(t => t.id === id)).toBe(false);
+    for (const id of stepIds) {
+      const row = ts.snapshot.tasks.find(t => t.id === id);
+      expect(row?.runStep).toBe(true);
+    }
     expect(ts.snapshot.machine.used).toBeGreaterThanOrEqual(2);
 
     const rust = await rustSnapshot(ctx, ts, { status: statusFn }, 3) as {
-      snapshot: { machine: { used: number }; tasks: { id: string; kind?: string | null }[] };
+      snapshot: {
+        machine: { used: number };
+        counts: { running: number; queued: number };
+        attention: { id: string }[];
+        tasks: { id: string; kind?: string | null; runStep?: boolean }[];
+      };
     };
     expect(rust.snapshot.machine.used).toBe(ts.snapshot.machine.used);
+    expect(rust.snapshot.counts.running).toBe(ts.snapshot.counts.running);
+    expect(rust.snapshot.counts.queued).toBe(ts.snapshot.counts.queued);
+    expect(rust.snapshot.attention.map(item => item.id).sort()).toEqual(ts.snapshot.attention.map(item => item.id).sort());
     expect(rust.snapshot.tasks.every(t => t.kind !== "workflow-root" && t.kind !== "orchestrate")).toBe(true);
     expect(rust.snapshot.tasks.map(t => t.id).sort()).toEqual(ts.snapshot.tasks.map(t => t.id).sort());
-    for (const id of stepIds) expect(rust.snapshot.tasks.some(t => t.id === id)).toBe(false);
+    expect(rust.snapshot.tasks.filter(t => t.runStep).map(t => t.id).sort()).toEqual(
+      ts.snapshot.tasks.filter(t => t.runStep).map(t => t.id).sort(),
+    );
 
     const list = (await callOp(ctx, "task.list", { limit: 50 })) as {
       tasks: { id: string; kind?: string | null }[];
@@ -91,5 +104,38 @@ describe("I10: TS-vs-Rust parity with workflow-root + orchestrate", () => {
     expect(list.tasks.some(t => t.id === rootId)).toBe(false);
     expect(list.tasks.some(t => t.id === orch.id)).toBe(false);
     expect(list.tasks.some(t => t.id === ordinary.id)).toBe(true);
+    const rustList = await rustRequest(ctx, { op: "task_list", limit: 50 }) as { tasks: { id: string; runStep?: boolean }[]; next: string | null };
+    expect(rustList.tasks.map(t => t.id)).toEqual(list.tasks.map(t => t.id));
+    expect(rustList.next).toBe(list.next);
+    const opted = await callOp(ctx, "task.list", { limit: 50, include_run_steps: true }) as { tasks: { id: string; runStep?: boolean }[]; next: string | null };
+    const rustOpted = await rustRequest(ctx, { op: "task_list", limit: 50, include_run_steps: true }) as { tasks: { id: string; runStep?: boolean }[]; next: string | null };
+    expect(rustOpted.tasks.map(t => t.id)).toEqual(opted.tasks.map(t => t.id));
+    expect(rustOpted.next).toBe(opted.next);
+    for (const id of stepIds) {
+      expect(opted.tasks.find(t => t.id === id)?.runStep).toBe(true);
+      expect(rustOpted.tasks.find(t => t.id === id)?.runStep).toBe(true);
+    }
+    const rejected = await rustRequest(ctx, { op: "v2_params", name: "task.list", params: { include_run_steps: true } }) as { error?: string };
+    expect(rejected.error).toBe('params: Unrecognized key: "include_run_steps"');
+  });
+
+  test("task.list page/next match after a page of hidden steps", async () => {
+    const ctx = readModelCtx();
+    writeStrategy(ctx);
+    const ordinary = createTask(ctx, { brief: { goal: "ordinary", repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60 });
+    for (let i = 0; i < 21; i++) {
+      ctx.now += 1;
+      createTask(ctx, { brief: { goal: `step ${i}`, repo: tmpDir() }, kind: "research", requestedExecutor: null, timeoutS: 60, workflowStep: true });
+    }
+    const ts = await callOp(ctx, "task.list", { limit: 20 }) as { tasks: { id: string }[]; next: string | null };
+    const rust = await rustRequest(ctx, { op: "task_list", limit: 20 }) as { tasks: { id: string }[]; next: string | null };
+    expect(ts.tasks.map(t => t.id)).toContain(ordinary.id);
+    expect(rust.tasks.map(t => t.id)).toEqual(ts.tasks.map(t => t.id));
+    expect(rust.next).toBe(ts.next);
+    const opted = await callOp(ctx, "task.list", { limit: 5, include_run_steps: true }) as { tasks: { id: string; runStep?: boolean }[]; next: string | null };
+    const rustOpted = await rustRequest(ctx, { op: "task_list", limit: 5, include_run_steps: true }) as { tasks: { id: string; runStep?: boolean }[]; next: string | null };
+    expect(rustOpted.tasks.map(t => t.id)).toEqual(opted.tasks.map(t => t.id));
+    expect(rustOpted.next).toBe(opted.next);
+    expect(opted.tasks.every(t => t.runStep)).toBe(true);
   });
 });

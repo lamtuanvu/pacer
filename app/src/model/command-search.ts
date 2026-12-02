@@ -53,7 +53,7 @@ export function snapshotItems(snapshot: ClientSnapshot | null, now: number): Men
   if (!snapshot) return [];
   const items: MenuItem[] = [];
   for (const task of snapshot.tasks) {
-    if (task.archived) continue;
+    if (task.archived || task.runStep) continue;
     const status = taskStatus(task);
     const executor = task.executor ? executorLabel(task.executor, snapshot.accounts) : null;
     items.push({

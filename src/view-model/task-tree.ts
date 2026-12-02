@@ -189,6 +189,13 @@ export function taskTree(snapshot: TreeSnapshot, opts: { now: number; extra?: Tr
   return roots.map(root => finish(root, seen)).sort(order).map(strip);
 }
 
+/** Ordinary Tasks screen: snapshot rows and merged work rows, with run steps removed. */
+export function tasksScreenTree(snapshot: ClientSnapshot, workRows: WorkRow[], history: TreeTask[], scope: Scope, now: number): TaskNodeView[] {
+  const tasks = snapshot.tasks.filter(task => !task.runStep);
+  const extra = [...workTasks(workRows.filter(row => !row.runStep)), ...history.filter(task => !task.runStep)];
+  return scopedTaskTree({ ...snapshot, tasks }, scope, { now, extra });
+}
+
 /**
  * What screens call: the repository scope, the Needs you attention rules and the running list's dismissal rule, applied once.
  * `pinned` (the open task) is exempt from the filters, so the navigator always shows it.
@@ -200,9 +207,9 @@ export function scopedTaskTree(snapshot: ClientSnapshot, scope: Scope, opts: { n
 }
 
 /** The work rows `dispatch.list` returns, as tree tasks: they carry the parent link, branch and token roll-up the snapshot lacks. */
-export interface WorkRow { id: string; parentId: string | null; rootId: string; depth: number; title: string; state: string; executor: string | null; account?: string | null; model?: string | null; rev: number; branch?: string | null; tokens?: TreeTokens | null; review?: TreeTask["review"] | null }
+export interface WorkRow { id: string; parentId: string | null; rootId: string; depth: number; title: string; state: string; executor: string | null; account?: string | null; model?: string | null; rev: number; branch?: string | null; tokens?: TreeTokens | null; review?: TreeTask["review"] | null; runStep?: boolean }
 export function workTasks(rows: WorkRow[]): TreeTask[] {
-  return rows.map((row): TreeTask => ({ id: row.id, goal: row.title, title: row.title, executor: row.executor, account: row.account ?? null, model: row.model ?? null, backend: null, worktree: null, updatedAt: 0, state: row.state, parentId: row.parentId, branch: row.branch ?? null, tokens: row.tokens ?? null, ...(row.review ? { review: row.review } : {}) }));
+  return rows.map((row): TreeTask => ({ id: row.id, goal: row.title, title: row.title, executor: row.executor, account: row.account ?? null, model: row.model ?? null, backend: null, worktree: null, updatedAt: 0, state: row.state, parentId: row.parentId, branch: row.branch ?? null, tokens: row.tokens ?? null, ...(row.review ? { review: row.review } : {}), ...(row.runStep ? { runStep: true } : {}) }));
 }
 
 /**

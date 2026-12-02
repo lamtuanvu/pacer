@@ -310,6 +310,14 @@ pub fn dispatch_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         if let Some(limit) = p.get("limit") {
             int_issues("limit", limit, 1.0, Some(100.0), &mut issues);
         }
+        if let Some(flag) = p.get("exclude_run_steps")
+            && !flag.is_boolean()
+        {
+            issues.push(format!(
+                "exclude_run_steps: expected boolean, got {}",
+                type_name(flag)
+            ));
+        }
         finish(issues)?;
         let text = |key: &str| p.get(key).and_then(Value::as_str).unwrap_or("");
         let filter = WorkListFilter {
@@ -318,6 +326,10 @@ pub fn dispatch_list(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             repo: text("repo"),
             before: text("before"),
             limit: p.get("limit").and_then(Value::as_f64).unwrap_or(50.0) as i64,
+            exclude_run_steps: p
+                .get("exclude_run_steps")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         };
         with_reads(ctx, |reads| reads.list(&filter))
     })

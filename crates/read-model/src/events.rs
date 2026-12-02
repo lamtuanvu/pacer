@@ -127,6 +127,7 @@ pub fn events_since(
             }
         }
     }
+    let index = tasks::load_run_step_index(store)?;
     let enriched = if records.is_empty() {
         Vec::new()
     } else {
@@ -172,6 +173,12 @@ pub fn events_since(
                     data["title"] = json!(tasks::goal_title(text(&data["goal"]), true));
                 }
                 data["fullTitle"] = json!(tasks::full_title(&fake));
+            }
+            if records
+                .iter()
+                .any(|record| record["id"] == data["id"] && tasks::is_run_step_task(record, &index))
+            {
+                data["runStep"] = json!(true);
             }
         }
         raw.push(json!({

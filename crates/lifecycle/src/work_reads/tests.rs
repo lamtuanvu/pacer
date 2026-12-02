@@ -204,6 +204,7 @@ fn list_pages_by_relation_and_state() {
         repo: "",
         before,
         limit,
+        exclude_run_steps: false,
     };
     let roots = reads(db, &never).list(&filter("roots", "", "", 1)).unwrap();
     assert_eq!(roots["tasks"][0]["id"], OTHER);
