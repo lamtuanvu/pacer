@@ -27,11 +27,11 @@ M2 recorded that no vt100-based export passes (README of `scripts/replay-gate`):
 | (ii) `alacritty_terminal` 0.26 | Parser handles IRM, SGR 9, DECOM and DECAWM (M2 probe); width needs a patch; reflow, wrap and ZWJ cursor rules differ from xterm (ZWJ cursor 14 versus 12 in M2); no state probe was run in B5-1 |
 | (iii) `wezterm-term` | Eliminated at stage 0: not published |
 | (iv) layer over `vt100` | Eliminated at stage 0: cells are placed before the layer sees them, so IRM, SGR 9, DECAWM and width need shadow state that duplicates the engine |
-| (v) in-tree emulator on `vte` | Not measured in B5-1; it is the first milestone of B5-2 |
+| (v) in-tree emulator | Measured in B5-2 (below) |
 
 ## Decision (proposed)
 
-Build `pacer-screen`, an in-tree xterm-compatible emulator on the `vte` parser (MIT/Apache-2.0, crates.io, 0.15.0), and gate it with `scripts/replay-gate`:
+Build `pacer-screen`, an in-tree xterm-compatible emulator, and gate it with `scripts/replay-gate`. It has no dependencies. B5-2 replaced the planned `vte` parser with a port of xterm.js's own parser table and UTF-8 decoder, because the gate compares against xterm's quirks (a ZWJ split over three writes is lost, print runs end at a chunk boundary, a parameter overflow rule) and `vte` would need a patch for each:
 
 - The target is xterm.js 6 with its default UnicodeV6 provider. Widths come from a table generated from the oracle.
 - Parity means H1-H11 of the gate: source state, replay restored in xterm, Chromium pixels, restore of TS checkpoints (held to xterm's own restore of them), continuation after restore, chunk independence, query replies, widths, resize, differential fuzz and plain text.
@@ -40,9 +40,25 @@ Build `pacer-screen`, an in-tree xterm-compatible emulator on the `vte` parser (
 
 Options (i) and (ii) stay open only if a maintainer prefers a fork over an in-tree emulator; the gate evaluates either through the same driver protocol.
 
+## Result of B5-2
+
+`pacer-screen` (`crates/screen`, about 3,500 lines with the generated width table) against the committed oracle, Chromium present (the installed Google Chrome), 2,000 fuzz streams:
+
+| Check | Result |
+| --- | --- |
+| H1 source state, H5 continuation, H6 chunk independence, H7 replies, H8 widths, H9 resize, H11 plain text | pass |
+| H3 Chromium pixels (fixed corpus) | pass |
+| H10 differential fuzz (state of all 2,000 streams equals xterm's) | pass |
+| H2, H4 replay round trip, fixed corpus (39 streams, including both recorded TS checkpoint defects) | pass |
+| H2, H4 replay round trip, fuzz | 1,952 of 2,000 pass; 48 fail |
+
+xterm's own serializer fails 1,560 of the same 2,000 streams. The native serializer fixes its defects (background-erased rows, 256-colour indexes below 16, SGR 22 clearing dim with bold, the pen leaking from the normal into the alternate buffer, cursor in the pending-wrap column, loose joiners, wrapped rows of only erased cells, and empty cells that keep a pen). The 48 left are streams where the source state holds something no byte stream can write directly: an erased last cell with the cursor in the pending-wrap column (5), an empty cell that keeps a pen next to a wide character (27), and a few combinations of those. State parity holds on all of them (H10); only restoring the replay is inexact.
+
+The slice therefore does not meet the merge condition above (`PASS` on 2,000 fuzz streams). It goes to the maintainer with the report: accept the 48 residual streams as known limits, or direct more serializer work for them.
+
 ## Consequences
 
-- No engine dependency is added by B5-1.
+- No engine dependency is added by B5-1 or B5-2.
 - `pacer-screen` becomes a maintained terminal emulator. That cost is accepted because every published engine needs a width patch and several semantic patches, and the oracle makes the in-tree engine measurable.
 - The gate records two TS checkpoint defects (scroll region without DECOM, background-erased rows). They are deleted with `src/session/screen.ts` in B5-11, not fixed separately.
 - Pixel parity covers the default xterm.js renderer only. The canvas and WebGL addons are UNVERIFIED.

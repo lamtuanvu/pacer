@@ -1,0 +1,16 @@
+[package]
+name = "pacer-screen"
+version = "0.1.0"
+description = "In-tree xterm-compatible terminal screen model (ADR 0032)"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dev-dependencies]
+base64 = "0.22"
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -72,6 +72,15 @@ test("Each CI test shard prebuilds and supplies the SQLite proof binary", () => 
   expect(steps[gate]!.env?.PACER_SQLITE_PROOF_BIN).toBe("${{ github.workspace }}/target/debug/pacer-sqlite-proof");
 });
 
+test("Each CI test shard prebuilds and supplies the native screen gate driver", () => {
+  const steps = load("ci.yml").jobs.test!.steps;
+  const build = steps.findIndex(s => s.run === "cargo build --locked -p pacer-screen --example replay_candidate");
+  const gate = steps.findIndex(s => s.name === "Test (full suite, sharded)");
+  expect(build).toBeGreaterThan(-1);
+  expect(gate).toBeGreaterThan(build);
+  expect(steps[gate]!.env?.PACER_SCREEN_DRIVER).toBe("${{ github.workspace }}/target/debug/examples/replay_candidate");
+});
+
 test("Each CI test shard prebuilds and supplies the task store probe binary", () => {
   const steps = load("ci.yml").jobs.test!.steps;
   const build = steps.findIndex(s => s.run === "cargo build --locked -p pacer-store --bin task_store_probe");
