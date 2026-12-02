@@ -8,7 +8,7 @@ import { TERMINAL_STATES, awaitsAnswer, type TaskRecord } from "../tasks/types";
 import { currentSnapshot } from "../link/store";
 import { replayOutbox } from "../link/outbox-index";
 import { toBudget } from "../link/budget";
-import { apiTasks, snapshotTasks } from "./read-model/tasks";
+import { apiTasks, snapshotTaskViews } from "./read-model/tasks";
 import { buildReadModel, readModelContext } from "./read-model";
 import type { ApiTask } from "./read-model/types";
 import { listTasksWhere, readTask, taskStoreVersion } from "../tasks/store";
@@ -38,8 +38,8 @@ export async function liveSnapshot(
   // Age settled records out of the cached selection on every read, except tasks that
   // still require the user (an open unanswered question) which stay regardless of age.
   const recent = (t: TaskRecord) => awaitsAnswer(t) || !TERMINAL_STATES.includes(t.state) || Math.max(t.createdAt, t.attemptStartedAt ?? 0, ...t.attempts.map(a => a.endedAt ?? 0)) >= ctx.now - 86400;
-  const tasks = snapshotTasks(ctx, records.filter(recent));
-  snapshot.tasks = tasks.map(t=>({...snapshot.tasks.find(old=>old.id===t.id),...t}));
+  const views = snapshotTaskViews(ctx, records.filter(recent));
+  snapshot.tasks = views.listed.map(t=>({...snapshot.tasks.find(old=>old.id===t.id),...t}));
   let strategy;
   try{strategy=loadStrategy(ctx);}catch{
     strategy=validateStrategy({planner:"claude-code",providers:{"claude-code":{}}},"snapshot");
@@ -60,7 +60,7 @@ export async function liveSnapshot(
   const planner = cachedStatus.providers.find(provider => provider.id === cachedStatus.planner);
   const st = { ...cachedStatus, modeHold, mode: modeHold?.mode ?? (planner ? plannerMode(planner.verdict) : "normal") };
   if (statusAvailable && (!snapshot.budget || ctx.now - snapshot.budget.generatedAt > (o.maxBudgetAgeS ?? 60))) snapshot.budget = toBudget(st);
-  const fields=buildReadModel(ctx,{status:st,strategy,tasks,setup:context.setup,hosts:Object.values(strategy.hosts),signedIn:context.accounts});
+  const fields=buildReadModel(ctx,{status:st,strategy,tasks:views.includingRunSteps,listedTasks:views.listed,setup:context.setup,hosts:Object.values(strategy.hosts),signedIn:context.accounts});
   // While the first status is still being computed, say so instead of making clients wait for it.
   if(warming)fields.service={...fields.service,starting:true};
   const result:SnapshotV3={seq:V3_CURSOR_BASE+snapshot.seq,at:snapshot.at,mode:snapshot.mode,...fields,tasks:snapshot.tasks as ApiTask[],strategies:snapshot.strategies??[]};

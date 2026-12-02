@@ -8,6 +8,7 @@ import type { TaskData } from "../../link/envelope";
 import type { TaskRecord } from "../../tasks/types";
 import { awaitsAnswer } from "../../tasks/types";
 import { isEngineOwnedKind } from "../../tasks/engine-owned";
+import { isRunStepRecord, loadRunStepIndex } from "../../workflow/ordinary-list";
 import type { Ctx } from "../../types";
 import { unreadCounts } from "../../messaging/store";
 import { getLiveness, listLiveness, type LivenessRow } from "../../messaging/liveness-store";
@@ -71,20 +72,40 @@ export function apiTaskPage(ctx: Ctx, records: TaskRecord[]): ApiTask[] {
   return apiTask(ctx,{...t,repo},names,counts);
  });
 }
-export function snapshotTasks(ctx: Ctx,records: TaskRecord[]): ApiTask[] {
- // Engine-owned tasks (orchestrate, workflow-root) stay out of ordinary task lists (D2.12).
- const rows=apiTasks(ctx,records.filter(t=>!t.archived && !isEngineOwnedKind(t.kind)));
- // `needs_input` (stored, and running with an open question via `visibleTaskState`)
- // is an active state: tasks requiring the user never age out of the snapshot window.
- // A needs_input that was answered, retried or dismissed is not retained by its state.
+/**
+ * Recent window shared by the published task list and the attention input.
+ * Needs-input tasks (stored, and running with an open question via `visibleTaskState`)
+ * never age out. One that was answered, retried or dismissed is not kept for its state.
+ * Tasks that still await an answer are kept in addition to the newest 200.
+ */
+function windowTasks(rows: readonly ApiTask[], now: number): ApiTask[] {
  const active = rows.filter(t => (!!t.activeAgentSessions || ["queued","running"].includes(t.state) || awaitsAnswer(t))
-   || (!t.dismissed && t.updatedAt>=ctx.now-86400));
+   || (!t.dismissed && t.updatedAt>=now-86400));
  const sorted = active.sort((a,b)=>b.updatedAt-a.updatedAt);
- // Tasks that still await an answer must never be dropped by the recent-window cap:
- // keep them in addition to the newest 200.
  const kept = new Map(sorted.slice(0,200).map(t=>[t.id,t]));
  for (const t of sorted) if (awaitsAnswer(t)) kept.set(t.id,t);
  return [...kept.values()].sort((a,b)=>b.updatedAt-a.updatedAt);
+}
+/**
+ * `listed` is the ordinary task list (no engine-owned kinds, no run step tasks).
+ * `includingRunSteps` is that window with run step tasks kept, so needs-you and
+ * local capacity still see them. Both windows are capped on their own, so hidden
+ * step tasks do not crowd ordinary tasks out of the list.
+ */
+export function snapshotTaskViews(ctx: Ctx, records: TaskRecord[]): { listed: ApiTask[]; includingRunSteps: ApiTask[] } {
+ const index = loadRunStepIndex(ctx);
+ const base = records.filter(t => !t.archived && !isEngineOwnedKind(t.kind));
+ const hidden = new Set(base.filter(t => isRunStepRecord(t, index)).map(t => t.id));
+ const rows = apiTasks(ctx, base);
+ return {
+  includingRunSteps: windowTasks(rows, ctx.now),
+  listed: windowTasks(rows.filter(t => !hidden.has(t.id)), ctx.now),
+ };
+}
+/** Ordinary snapshot task list. Pass `includeRunSteps` for attention and capacity. */
+export function snapshotTasks(ctx: Ctx, records: TaskRecord[], opts?: { includeRunSteps?: boolean }): ApiTask[] {
+ const views = snapshotTaskViews(ctx, records);
+ return opts?.includeRunSteps ? views.includingRunSteps : views.listed;
 }
 export type AttentionTask = Pick<TaskData, "state" | "review" | "resolved" | "dismissed" | "retriedBy" | "reviewRequest" | "acceptanceState">;
 export function taskAttentionReason(t: AttentionTask): "checks_failed" | "incomplete" | "review_requested" | null {

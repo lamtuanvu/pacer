@@ -329,8 +329,11 @@ impl ReadModel {
             })
             .collect();
         let active = ActiveCounts::from_sessions(&input.probes.sessions.active);
-        let tasks = tasks::snapshot_tasks(ctx, &active, &records, self.store(ctx)?, alive)?;
-        let snapshot_tasks: Vec<_> = tasks
+        let tasks::SnapshotTaskViews {
+            listed,
+            including_run_steps: tasks,
+        } = tasks::snapshot_task_views(ctx, &active, &records, self.store(ctx)?, alive)?;
+        let snapshot_tasks: Vec<_> = listed
             .iter()
             .map(|t| {
                 merge(
@@ -434,7 +437,7 @@ impl ReadModel {
         let executors = capacity::executors(ctx, &active, &status, &strategy, &tasks);
         let accounts = capacity::accounts_in_home(ctx, &status, &strategy);
         let planner = capacity::planner(&status, zone);
-        let hosts = summary::hosts(ctx, &strategy, &executors, &tasks);
+        let hosts = summary::hosts(ctx, &strategy, &executors, &listed);
         let checklist = if let Some((at, value)) = self
             .contexts
             .get(&ctx.pacer_home)
@@ -467,7 +470,7 @@ impl ReadModel {
             p.can_pair,
         );
         let mut repos = tasks::registered_repos(ctx);
-        for t in &tasks {
+        for t in &listed {
             if !repos.iter().any(|r| r["key"] == t["repo"]["key"]) {
                 repos.push(t["repo"].clone());
             }
@@ -531,7 +534,7 @@ impl ReadModel {
         // Key order matches TS liveSnapshot: buildReadModel fields (…, today, runs)
         // then tasks and strategies appended after the spread.
         let snapshot = json!({
-        "seq":number(V3_CURSOR_BASE+num(&legacy["seq"])),"at":legacy["at"],"mode":legacy["mode"],"policy":p.policy,"desktopUpdates":p.desktop_updates,"machine":machine,"pause":read_pause(ctx),"attention":attention,"service":service,"planner":planner,"executors":executors,"accounts":accounts,"hosts":hosts,"repos":repos,"setup":setup,"counts":summary::counts(&tasks,&executors,&setup,&hosts,&attention),"today":summary::today(ctx.now,&tasks,zone),"runs":runs,"tasks":snapshot_tasks,"strategies":strategies}
+        "seq":number(V3_CURSOR_BASE+num(&legacy["seq"])),"at":legacy["at"],"mode":legacy["mode"],"policy":p.policy,"desktopUpdates":p.desktop_updates,"machine":machine,"pause":read_pause(ctx),"attention":attention,"service":service,"planner":planner,"executors":executors,"accounts":accounts,"hosts":hosts,"repos":repos,"setup":setup,"counts":summary::counts(&listed,&executors,&setup,&hosts,&attention),"today":summary::today(ctx.now,&listed,zone),"runs":runs,"tasks":snapshot_tasks,"strategies":strategies}
         );
         let (console, consoles) = self.consoles.read(ctx, text(&p.service["version"]), alive);
         legacy["console"] = console;

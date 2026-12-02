@@ -53,13 +53,17 @@ export async function readModelContext(ctx:Ctx) {
  cache.set(ctx.pacerHome,{at:ctx.now,promise});
  try{return await promise;}catch(e){cache.delete(ctx.pacerHome);throw e;}
 }
-export function buildReadModel(ctx:Ctx,input:{status:Status;strategy:Strategy;tasks:ApiTask[];setup:SetupChecklist;hosts:HostCfg[];signedIn?:{name:string;signedIn:boolean|null}[];prune?:true|ReadonlySet<string>}):ReadModelFields {
+export function buildReadModel(ctx:Ctx,input:{status:Status;strategy:Strategy;tasks:ApiTask[];listedTasks?:ApiTask[];setup:SetupChecklist;hosts:HostCfg[];signedIn?:{name:string;signedIn:boolean|null}[];prune?:true|ReadonlySet<string>}):ReadModelFields {
  const policy=policySummary(ctx);
- const {status,strategy,tasks}=input,executors=buildExecutors(status,strategy,tasks,ctx.now,ctx),accounts=buildAccounts(status,strategy,ctx).map(a=>({...a,signedIn:a.signedIn===false?false:input.signedIn?.find(row=>row.name===a.name)?.signedIn??a.signedIn})),planner=buildPlanner(status),hosts=buildHosts(input.hosts,executors,tasks,ctx),setup=buildSetup(withStatus(input.setup,status,ctx,tasks.some(t=>!!t.review)),policy);
+ // `tasks` keeps run step tasks so slots, machine.used and Needs you stay honest.
+ // `listedTasks` is the ordinary list behind counts, today, hosts and repo rows.
+ const capacityTasks = input.tasks.filter(t => !isEngineOwnedKind(t.kind));
+ const listed = (input.listedTasks ?? capacityTasks).filter(t => !isEngineOwnedKind(t.kind));
+ const {status,strategy}=input,executors=buildExecutors(status,strategy,capacityTasks,ctx.now,ctx),accounts=buildAccounts(status,strategy,ctx).map(a=>({...a,signedIn:a.signedIn===false?false:input.signedIn?.find(row=>row.name===a.name)?.signedIn??a.signedIn})),planner=buildPlanner(status),hosts=buildHosts(input.hosts,executors,listed,ctx),setup=buildSetup(withStatus(input.setup,status,ctx,capacityTasks.some(t=>!!t.review)),policy);
  let policies: ProjectStrategyFile | undefined, policyError: string | undefined;
  try { policies = readProjectStrategies(ctx); } catch (error) { policyError = error instanceof Error ? error.message : String(error); }
  // Engine-owned tasks stay out of ordinary attention (D2.12).
- const attentionTasks = tasks.filter(t => !isEngineOwnedKind(t.kind)).map(task => ({ ...task, title: task.fullTitle ?? task.title }));
+ const attentionTasks = capacityTasks.map(task => ({ ...task, title: task.fullTitle ?? task.title }));
  const ordinary = suppressOrdinaryQuestionItems(
   deriveTaskItems({now:ctx.now,tasks:attentionTasks,executors,accounts,planner,hosts,setup,update:null,retryTarget:t=>policyError ? null : retryTargetFor(t,strategy,executors,policies),discovery:discoveryRuleInput(ctx,ctx.now)}),
   openBlockingPersonQuestionAskerIds(ctx),
@@ -71,9 +75,7 @@ export function buildReadModel(ctx:Ctx,input:{status:Status;strategy:Strategy;ta
  const paused=readPause(ctx),secrets=Object.entries(ctx.env).filter(([key])=>/key|token|secret|password/i.test(key)).map(([,value])=>value??"").filter(Boolean);
  const safe=(text:string|null)=>text===null?null:redactEndpointError(text,secrets).replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[redacted]");
  const pause=paused?{...paused,reason:safe(paused.reason),by:safe(paused.by)}:null;
- // Hide engine-owned tasks from ordinary task lists in the snapshot (D2.12).
- const visibleTasks = tasks.filter(t => !isEngineOwnedKind(t.kind));
- const recent=visibleTasks.filter(t=>["queued","running"].includes(t.state)||(!t.dismissed&&t.updatedAt>=ctx.now-86400));
+ const recent=listed.filter(t=>["queued","running"].includes(t.state)||(!t.dismissed&&t.updatedAt>=ctx.now-86400));
  const repos=[...listRepos(ctx,recent.map(t=>t.repo))],known=new Set(repos.map(r=>r.key));
  for(const t of recent)if(!known.has(t.repo.key)){repos.push(t.repo);known.add(t.repo.key);}
  const labels=labelsFor(repos);
@@ -81,15 +83,16 @@ export function buildReadModel(ctx:Ctx,input:{status:Status;strategy:Strategy;ta
  const exec = validateExecution(strategy.execution);
   // Orchestrate tasks are hidden from lists but still occupy local capacity.
   // workflow-root is hidden and does NOT occupy capacity (not an executor process).
-  const localRunning = (t: typeof tasks[number]) =>
+  // Run step tasks do: they are real executor processes, counted from capacityTasks.
+  const localRunning = (t: ApiTask) =>
    t.state === "running" && !(t.host ?? (t.executor ? resolveRunner(strategy, t.executor)?.host : null));
   const localRunningRecord = (t: { state: string; kind?: string | null; executor?: string | null; run?: { host?: string } }) =>
    t.state === "running" && !(t.run?.host ?? (t.executor ? resolveRunner(strategy, t.executor)?.host : null));
-  const usedLocal = visibleTasks.filter(localRunning).length
+  const usedLocal = capacityTasks.filter(localRunning).length
    + listTasksWhere(ctx, { states: ["running"] }).filter(t => occupiesLocalCapacity(t.kind) && localRunningRecord(t)).length
    + activeAgentSessions(ctx).length;
  const machine = {agentSessionsRevision:agentSessionsRevision(ctx),os: machineOS, arch: arch(), used: usedLocal, ...machineCap(exec.localMaxTasks ?? null), ...machineGuardState(exec)};
- return {policy,desktopUpdates:desktopUpdateStatuses(ctx),machine,pause,attention,service:{...(policyError ? {projectStrategyError: policyError} : {}),version:pkg.version,protocol:PROTOCOL_VERSION,pid:process.pid,startedAt,notifiers,notifier:notifiers.os,...waitingField()},planner,executors,accounts,hosts,repos:repos.map(r=>{schedulePathRefresh(r.path);return {...r,label:labels.get(r.key)!,...(cachedPath(r.path).unreachable?{unreachable:true as const}:{})};}),setup,counts:buildCounts(visibleTasks,executors,setup,hosts,attention),today:buildToday(ctx,visibleTasks),runs:composeSnapshotRuns(ctx)};
+ return {policy,desktopUpdates:desktopUpdateStatuses(ctx),machine,pause,attention,service:{...(policyError ? {projectStrategyError: policyError} : {}),version:pkg.version,protocol:PROTOCOL_VERSION,pid:process.pid,startedAt,notifiers,notifier:notifiers.os,...waitingField()},planner,executors,accounts,hosts,repos:repos.map(r=>{schedulePathRefresh(r.path);return {...r,label:labels.get(r.key)!,...(cachedPath(r.path).unreachable?{unreachable:true as const}:{})};}),setup,counts:buildCounts(listed,executors,setup,hosts,attention),today:buildToday(ctx,listed),runs:composeSnapshotRuns(ctx)};
 }
 
 export function serviceNotifiers(ctx: Ctx): ServiceNotifiers {

@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- Ordinary task lists, snapshot task rows, and running and queued counts omit workflow run step tasks. Those tasks stay on the run and the Live board. Opening one by id (`task` show, review, stop, and messages) still works, and Needs you still lists their questions. `pacer tasks --include-run-steps` and `task.list` with `include_run_steps: true` show them. Orchestrate and workflow-root tasks stay omitted.
+
 ## [0.20.2] - 2026-12-01
 
 ### Changed

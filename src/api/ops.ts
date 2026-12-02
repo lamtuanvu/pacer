@@ -12,6 +12,7 @@ import { insightsInputSchema, insightsSummary } from "../insights/summary";
 import { dispatchAnalytics, resetLearning, recordWorkReview } from "../dispatch/learning";
 import { getWork } from "../dispatch/work";
 import { isEngineOwnedKind } from "../tasks/engine-owned";
+import { isRunStepRecord, loadRunStepIndex } from "../workflow/ordinary-list";
 import { dispatchConfigSchema, modelDeclarationSchema, previewInputSchema, tierTargetsSchema } from "../dispatch/types";
 import { explainDispatch } from "../core/dispatch-explain";
 import { explainInputSchema } from "../dispatch/explain-input";
@@ -464,14 +465,15 @@ export const OPS: Record<string, OpDef> = {
   "files.search": op({ description: "Search file paths, read-only, in registered repositories for the command menu: tracked files only, bounded, with matched ranges and the running tasks that changed each file. Writes nothing.", params: filesSearchInputSchema, handler: (ctx, p) => searchFiles(ctx, p) }),
   "task.prune": op({ description: "Archive old reviewed or dismissed settled tasks; dry_run reports files and bytes without moving them.", params: z.object({ dry_run: z.boolean().optional() }), handler: (ctx, p) => pruneTasks(ctx, { dryRun: p.dry_run }) }),
   "task.restore": op({ description: "Restore an archived task and its artifacts; conflicting files are never overwritten.", params: z.object({ id }), handler: async (ctx, p) => summarizeTask(await restoreTask(ctx, p.id)) }),
-  "task.list": op({ description: "Recent tasks, newest first, always returned as a cursor page.", params: z.object({
+  "task.list": op({ description: "Recent tasks, newest first, always returned as a cursor page. Run step tasks (a workflow step, its retry, or work it delegated) are omitted unless include_run_steps is true. Orchestrate and workflow-root tasks stay omitted.", params: z.object({
     all:z.boolean().optional(), limit:z.number().int().min(1).max(200).optional(), before:id.optional(), repo:z.string().min(1).optional(),
     states:z.array(z.enum(["queued","running","done","partial","failed","limit","stopped","needs_input"])).optional(), executor:id.optional(), since:z.number().nonnegative().optional(),
-    q:z.string().min(1).max(200).optional(),
+    q:z.string().min(1).max(200).optional(), include_run_steps:z.boolean().optional(),
   }), handler: (ctx,p) => {
-    const limit=p.limit??20, {q,...rest}=p;
-    // Loop past engine-owned kinds until the page is full (D2.12); a fixed +20
-    // over-fetch is not enough when many workflow-root/orchestrate rows sit first.
+    const limit=p.limit??20, {q,include_run_steps:includeRunSteps,...rest}=p;
+    // Loop past hidden rows until the page is full (D2.12); a fixed +20
+    // over-fetch is not enough when many workflow-root/orchestrate or step rows sit first.
+    const runSteps = includeRunSteps ? null : loadRunStepIndex(ctx);
     const visible: ReturnType<typeof core.tasks.list> = [];
     let cursor = p.before;
     while (visible.length <= limit) {
@@ -480,7 +482,7 @@ export const OPS: Record<string, OpDef> = {
       const last = batch[batch.length - 1]!.id;
       if (cursor === last) break;
       for (const t of batch) {
-        if (!isEngineOwnedKind(t.kind)) visible.push(t);
+        if (!isEngineOwnedKind(t.kind) && (!runSteps || !isRunStepRecord(t, runSteps))) visible.push(t);
         if (visible.length > limit) break;
       }
       cursor = last;
