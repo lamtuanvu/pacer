@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type { Terminal } from "@xterm/headless";
-import { Screen } from "../../../src/session/screen";
+import { Screen } from "../../src/session/screen";
 
 export interface Stream { id: string; tags: string[]; data: string; chunkSizes: number[] }
 export interface Corpus { schema: 1; cols: 120; rows: 40; streams: Stream[]; sha256: string }
 export interface Candidate { schema: 1; engine: "vt100"; version: string; corpusSha256: string; entries: {id:string; replayBase64:string}[] }
-export const corpusPath = new URL("../../../test/fixtures/sessions/vt100-synthetic.json", import.meta.url);
+export const corpusPath = new URL("../../test/fixtures/sessions/vt100-synthetic.json", import.meta.url);
 export async function loadCorpus(): Promise<Corpus> {
   const bytes = await Bun.file(corpusPath).bytes();
   const corpus = JSON.parse(Buffer.from(bytes).toString());
