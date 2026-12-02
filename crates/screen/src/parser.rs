@@ -187,6 +187,8 @@ impl Utf8Decoder {
     }
 }
 
+/// Largest OSC payload kept (xterm.js `PAYLOAD_LIMIT`).
+const OSC_PAYLOAD_LIMIT: usize = 10_000_000;
 const MAX_VALUE: i64 = 0x7FFF_FFFF;
 const MAX_PARAMS: usize = 32;
 const MAX_SUB_PARAMS: usize = 32;
@@ -322,6 +324,7 @@ pub struct Parser {
     params: Params,
     collect: u32,
     osc: String,
+    osc_limited: bool,
 }
 
 impl Default for Parser {
@@ -331,6 +334,7 @@ impl Default for Parser {
             params: Params::default(),
             collect: 0,
             osc: String::new(),
+            osc_limited: false,
         };
         parser.clear();
         parser
@@ -665,15 +669,27 @@ impl Parser {
                     self.clear();
                     handler.reset_join_state();
                 }
-                Action::OscStart => self.osc.clear(),
+                Action::OscStart => {
+                    self.osc.clear();
+                    self.osc_limited = false;
+                }
                 Action::OscPut => {
-                    if let Some(ch) = char::from_u32(code) {
+                    if !self.osc_limited
+                        && let Some(ch) = char::from_u32(code)
+                    {
                         self.osc.push(ch);
+                        // xterm.js `PAYLOAD_LIMIT`: drop the payload instead of growing forever.
+                        if self.osc.len() > OSC_PAYLOAD_LIMIT {
+                            self.osc = String::new();
+                            self.osc_limited = true;
+                        }
                     }
                 }
                 Action::OscEnd => {
                     let payload = std::mem::take(&mut self.osc);
-                    handler.osc(&payload, code != 0x18 && code != 0x1A);
+                    let success = code != 0x18 && code != 0x1A && !self.osc_limited;
+                    self.osc_limited = false;
+                    handler.osc(&payload, success);
                     if code == 0x1B {
                         next = State::Escape;
                     }

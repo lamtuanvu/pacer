@@ -32,7 +32,7 @@ impl Buffer {
         let mut buffer = Self {
             lines: VecDeque::new(),
             max_len: if has_scrollback {
-                rows + scrollback
+                rows.saturating_add(scrollback)
             } else {
                 rows
             },
@@ -198,6 +198,7 @@ impl Buffer {
     }
 
     pub fn resize(&mut self, new_cols: usize, new_rows: usize) {
+        let (new_cols, new_rows) = (new_cols.max(1), new_rows.max(1));
         let null = Cell::null(Attr::default());
         let new_max = self.correct_len(new_rows);
         if new_max > self.max_len {

@@ -112,6 +112,11 @@ impl Default for Modes {
 
 pub const MIN_COLS: usize = 2;
 pub const MIN_ROWS: usize = 1;
+/// Largest screen the emulator accepts. A hostile or buggy winsize is clamped, so memory stays
+/// within `MAX_COLS * (MAX_ROWS + MAX_SCROLLBACK)` cells.
+pub const MAX_COLS: usize = 2_000;
+pub const MAX_ROWS: usize = 1_000;
+pub const MAX_SCROLLBACK: usize = 50_000;
 pub const DEFAULT_SCROLLBACK: usize = 5000;
 
 pub struct Screen {
@@ -146,8 +151,9 @@ impl Screen {
     }
 
     pub fn with_scrollback(cols: usize, rows: usize, scrollback: usize) -> Self {
-        let cols = cols.max(MIN_COLS);
-        let rows = rows.max(MIN_ROWS);
+        let cols = cols.clamp(MIN_COLS, MAX_COLS);
+        let rows = rows.clamp(MIN_ROWS, MAX_ROWS);
+        let scrollback = scrollback.min(MAX_SCROLLBACK);
         let mut normal = Buffer::new(true, cols, rows, scrollback);
         normal.fill_viewport_rows(Attr::default());
         Self {
@@ -224,8 +230,8 @@ impl Screen {
     }
 
     pub fn resize(&mut self, cols: usize, rows: usize) {
-        let cols = cols.max(MIN_COLS);
-        let rows = rows.max(MIN_ROWS);
+        let cols = cols.clamp(MIN_COLS, MAX_COLS);
+        let rows = rows.clamp(MIN_ROWS, MAX_ROWS);
         if cols == self.cols && rows == self.rows {
             return;
         }
@@ -556,7 +562,7 @@ impl Screen {
             let blank = b.blank_line(erase, false);
             b.lines[at] = blank;
         } else {
-            b.y -= 1;
+            b.y = b.y.saturating_sub(1);
             self.restrict_cursor(None);
         }
     }
@@ -691,7 +697,7 @@ impl Screen {
         self.restrict_cursor(None);
         let erase = self.erase_attr();
         let rows = self.rows;
-        let mut n = Self::or1(params.get(0));
+        let mut n = Self::or1(params.get(0)).min(rows as i64);
         let b = self.buf();
         if b.y > b.scroll_bottom || b.y < b.scroll_top {
             return;
@@ -712,7 +718,7 @@ impl Screen {
         self.restrict_cursor(None);
         let erase = self.erase_attr();
         let rows = self.rows;
-        let mut n = Self::or1(params.get(0));
+        let mut n = Self::or1(params.get(0)).min(rows as i64);
         let b = self.buf();
         if b.y > b.scroll_bottom || b.y < b.scroll_top {
             return;
@@ -752,7 +758,7 @@ impl Screen {
 
     fn scroll_up(&mut self, params: &Params) {
         let erase = self.erase_attr();
-        let mut n = Self::or1(params.get(0));
+        let mut n = Self::or1(params.get(0)).min(self.rows as i64);
         let b = self.buf();
         while n > 0 {
             n -= 1;
@@ -763,7 +769,7 @@ impl Screen {
     }
 
     fn scroll_down(&mut self, params: &Params) {
-        let mut n = Self::or1(params.get(0));
+        let mut n = Self::or1(params.get(0)).min(self.rows as i64);
         let b = self.buf();
         while n > 0 {
             n -= 1;
@@ -789,9 +795,18 @@ impl Screen {
         if join.0 == 0 {
             return;
         }
-        let length = Self::or1(params.get(0)) as usize;
         let width = usize::from(join.width());
+        let cols = self.cols.max(1);
         let b = self.buf();
+        // Past the buffer's capacity a repeat only rewrites identical cells, so cap the count
+        // (keeping the column phase) instead of allocating up to 2^31 code points.
+        let capacity = cols.saturating_mul(b.max_len.max(1));
+        let requested = Self::or1(params.get(0)) as usize;
+        let length = if requested > capacity {
+            capacity + requested % cols
+        } else {
+            requested
+        };
         let at = b.ybase + b.y;
         let text =
             b.x.checked_sub(width)
@@ -826,7 +841,11 @@ impl Screen {
         let mut n = Self::or1(params.get(0));
         while n > 0 {
             n -= 1;
-            b.x = b.next_stop(None);
+            let next = b.next_stop(None);
+            if next == b.x {
+                break;
+            }
+            b.x = next;
         }
     }
 
@@ -839,7 +858,11 @@ impl Screen {
         let mut n = Self::or1(params.get(0));
         while n > 0 {
             n -= 1;
-            b.x = b.prev_stop(None);
+            let prev = b.prev_stop(None);
+            if prev == b.x {
+                break;
+            }
+            b.x = prev;
         }
     }
 

@@ -15,5 +15,5 @@ pub use cell::{
     Attr, BG_DIM, BG_ITALIC, BG_OVERLINE, Cell, FG_BLINK, FG_BOLD, FG_INVERSE, FG_INVISIBLE,
     FG_STRIKETHROUGH, Line,
 };
-pub use term::{Charset, Modes, MouseTracking, Screen};
+pub use term::{Charset, MAX_COLS, MAX_ROWS, MAX_SCROLLBACK, Modes, MouseTracking, Screen};
 pub use width::{Props, wcwidth};

@@ -52,7 +52,7 @@ Options (i) and (ii) stay open only if a maintainer prefers a fork over an in-tr
 | H2, H4 replay round trip, fixed corpus (39 streams, including both recorded TS checkpoint defects) | pass |
 | H2, H4 replay round trip, fuzz | 1,952 of 2,000 pass; 48 fail |
 
-xterm's own serializer fails 1,560 of the same 2,000 streams. The native serializer fixes its defects (background-erased rows, 256-colour indexes below 16, SGR 22 clearing dim with bold, the pen leaking from the normal into the alternate buffer, cursor in the pending-wrap column, loose joiners, wrapped rows of only erased cells, and empty cells that keep a pen). The 48 left are streams where the source state holds something no byte stream can write directly: an erased last cell with the cursor in the pending-wrap column (5), an empty cell that keeps a pen next to a wide character (27), and a few combinations of those. State parity holds on all of them (H10); only restoring the replay is inexact.
+xterm's own serializer fails 1,560 of the same 2,000 streams. The native serializer fixes its defects (background-erased rows, 256-colour indexes below 16, SGR 22 clearing dim with bold, the pen leaking from the normal into the alternate buffer, cursor in the pending-wrap column, loose joiners, wrapped rows of only erased cells, and empty cells that keep a pen). The 48 left are streams where the source state holds something no byte stream can write directly: an erased last cell with the cursor in the pending-wrap column (5), an empty cell that keeps a pen next to a wide character (27); the remaining 16 were not classified one by one. State parity holds on all of them (H10); only restoring the replay is inexact.
 
 The slice therefore does not meet the merge condition above (`PASS` on 2,000 fuzz streams). It goes to the maintainer with the report: accept the 48 residual streams as known limits, or direct more serializer work for them.
 
@@ -62,3 +62,7 @@ The slice therefore does not meet the merge condition above (`PASS` on 2,000 fuz
 - `pacer-screen` becomes a maintained terminal emulator. That cost is accepted because every published engine needs a width patch and several semantic patches, and the oracle makes the in-tree engine measurable.
 - The gate records two TS checkpoint defects (scroll region without DECOM, background-erased rows). They are deleted with `src/session/screen.ts` in B5-11, not fixed separately.
 - Pixel parity covers the default xterm.js renderer only. The canvas and WebGL addons are UNVERIFIED.
+
+### Limits for hostile output (B5-2 review)
+
+The screen holds untrusted executor output, so it departs from xterm.js (which runs in a tab) where xterm would loop or grow without bound: `Screen` clamps columns to 2,000, rows to 1,000 and scrollback to 50,000 lines (at most 2,000 x 51,000 cells); insert/delete lines and scroll up/down cap the count at the screen height; forward/backward tab stop when the column no longer moves; repeat (`CSI b`) caps the count at the buffer's capacity, keeping the column phase; an OSC payload over 10,000,000 characters is dropped (xterm.js `PAYLOAD_LIMIT`). `tests/hostile_input.rs` covers each limit and the reverse-index panic.
