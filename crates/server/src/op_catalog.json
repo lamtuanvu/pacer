@@ -5805,7 +5805,7 @@
     }
   },
   "run.get": {
-    "description": "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).",
+    "description": "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, a live run grant (own tree), or a resolved run participant (another run too, unless a messaging rule denies run_peer). The decision log is included only for the person.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5822,7 +5822,7 @@
     }
   },
   "run.list": {
-    "description": "Runs, oldest first, optionally filtered by status.",
+    "description": "Runs, oldest first, optionally filtered by status. A resolved run participant sees every run, or only its own tree when a messaging rule denies run_peer.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -8656,7 +8656,7 @@
     }
   },
   "workflow.list": {
-    "description": "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled.",
+    "description": "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled. A resolved run participant may list them.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -8665,7 +8665,7 @@
     }
   },
   "workflow.validate": {
-    "description": "Validate a workflow file's text without storing it. Returns every error at once with its path.",
+    "description": "Validate a workflow file's text without storing it. Returns every error at once with its path. A resolved run participant may validate.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

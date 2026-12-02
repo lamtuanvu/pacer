@@ -7102,7 +7102,7 @@ Params JSON Schema:
 
 ### `run.get`
 
-One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).
+One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, a live run grant (own tree), or a resolved run participant (another run too, unless a messaging rule denies run_peer). The decision log is included only for the person.
 
 Params JSON Schema:
 
@@ -7125,7 +7125,7 @@ Params JSON Schema:
 
 ### `run.list`
 
-Runs, oldest first, optionally filtered by status.
+Runs, oldest first, optionally filtered by status. A resolved run participant sees every run, or only its own tree when a messaging rule denies run_peer.
 
 Params JSON Schema:
 
@@ -10511,7 +10511,7 @@ Params JSON Schema:
 
 ### `workflow.list`
 
-Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled.
+Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled. A resolved run participant may list them.
 
 Params JSON Schema:
 
@@ -10526,7 +10526,7 @@ Params JSON Schema:
 
 ### `workflow.validate`
 
-Validate a workflow file's text without storing it. Returns every error at once with its path.
+Validate a workflow file's text without storing it. Returns every error at once with its path. A resolved run participant may validate.
 
 Params JSON Schema:
 

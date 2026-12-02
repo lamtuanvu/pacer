@@ -31,7 +31,8 @@ import { authorizeAssistantGrant, getWork, registerWork, requireWorkScope, autho
 import { appendWorkEvent, dispatchDatabase, boundedJson } from "../dispatch/store";
 import { recordWorkReview } from "../dispatch/learning";
 import { pidAlive } from "../link/store";
-import { authorizeRunGrantOperation } from "../workflow/run-grant";
+import { authorizeRunGrantOperation, callerRunParticipant } from "../workflow/run-grant";
+import { isRunReadOp } from "../workflow/run-read";
 import { STEP_SELF_OPS, questionStaysOnStep, verifiedStepWorker } from "../workflow/step-identity";
 import { isWorkflowExecutorTask } from "../workflow/step-task";
 
@@ -342,6 +343,9 @@ export function authorizeWorkOperation(ctx:Ctx,name:string,params:unknown):void{
  if(ctx.env.PACER_ROLE==="orchestrator"){
   throw new CoreError("not_allowed","PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT");
  }
+ // Resolved run participants may read run state even when a work grant would
+ // otherwise refuse the operation. The handler checks the target and redacts.
+ if(isRunReadOp(name)&&callerRunParticipant(ctx))return;
  // A step worker reports on its own step with its attempt credential (ADR 0029 decision 10). Anything
  // that does not verify falls through to the refusals below.
  if(STEP_SELF_OPS.includes(name)){

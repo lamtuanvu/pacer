@@ -4,10 +4,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
+import { authorizeWorkGrant } from "../dispatch/work";
 import { dispatchDatabase } from "../dispatch/store";
 import { getQuestion, getRun, rootRunId, stepByTask, workflowDatabase } from "./store";
 import { getTurn } from "./wakeups";
 import { awaitsReview } from "./review";
+import { isRunReadOp, mayReadRun, runParticipant } from "./run-read";
 
 export const RUN_GRANT_KIND = "run";
 
@@ -208,12 +210,76 @@ export function orchestratorTaskIdForGrant(ctx: Ctx, grant: RunGrant): string | 
   return getTurn(ctx, grant.turnId)?.taskId;
 }
 
-/** Core gate for a `PACER_RUN_GRANT` caller: only RUN_GRANT_OPS on this run. */
+/**
+ * The caller when they resolve to a live run participant: `PACER_TASK_ID`, or
+ * the live grant's orchestrator task. Never forged from the role name alone.
+ */
+/**
+ * The task a work-grant bearer is bound to. The service clears `PACER_TASK_ID` on
+ * that request, so the grant row is the only task identity. An invalid grant is
+ * not a participant; the caller's other gates still refuse it.
+ */
+function workGrantTaskId(ctx: Ctx): string | null {
+  const token = ctx.env.PACER_WORK_GRANT;
+  if (!token) return null;
+  try {
+    return authorizeWorkGrant(ctx, token).taskId;
+  } catch (error) {
+    if (error instanceof CoreError) return null;
+    throw error;
+  }
+}
+
+export function callerRunParticipant(ctx: Ctx): { taskId: string; runId: string } | null {
+  const envId = ctx.env.PACER_TASK_ID;
+  if (typeof envId === "string" && envId) {
+    const found = runParticipant(ctx, envId);
+    if (found) return found;
+  }
+  const granted = workGrantTaskId(ctx);
+  if (granted && granted !== envId) {
+    const found = runParticipant(ctx, granted);
+    if (found) return found;
+  }
+  const token = ctx.env.PACER_RUN_GRANT;
+  if (!token) return null;
+  const grant = verifyRunGrant(ctx, token);
+  if (!grant) return null;
+  const taskId = orchestratorTaskIdForGrant(ctx, grant);
+  if (!taskId || taskId === envId) return null;
+  return runParticipant(ctx, taskId);
+}
+
+/**
+ * A run.get target this caller may read. Own-tree grant targets stay allowed
+ * even when the orchestrator task row cannot be resolved. Another run requires
+ * a resolved participant and an open run_peer route. Missing and narrowed
+ * targets share one not-found text.
+ */
+export function canReadRun(ctx: Ctx, targetRunId: string): boolean {
+  const token = ctx.env.PACER_RUN_GRANT;
+  if (token) {
+    const grant = verifyRunGrant(ctx, token);
+    if (grant && runInGrant(ctx, grant, targetRunId)) return true;
+  }
+  const reader = callerRunParticipant(ctx);
+  return !!reader && mayReadRun(ctx, reader, targetRunId);
+}
+
+/** Core gate for a `PACER_RUN_GRANT` caller: writes stay on this run; reads may cross. */
 export function authorizeRunGrantOperation(ctx: Ctx, name: string, params: unknown): void {
   const token = ctx.env.PACER_RUN_GRANT;
   if (!token) throw new CoreError("not_allowed", "A run grant is required");
   const grant = verifyRunGrant(ctx, token);
   if (!grant) throw new CoreError("not_allowed", "Expired or revoked run grant");
+  if (isRunReadOp(name)) {
+    if (name === "run.get") {
+      const id = (params as { id?: unknown } | null)?.id;
+      if (typeof id !== "string" || !id) throw new CoreError("invalid_input", "Run id is required");
+      if (!canReadRun(ctx, id)) throw new CoreError("not_found", `unknown run ${id}`);
+    }
+    return;
+  }
   if (!(RUN_GRANT_OPS as readonly string[]).includes(name)) {
     throw new CoreError("not_allowed", "Operation is not allowed by this run grant");
   }

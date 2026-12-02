@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Added
+
+- A run participant (a step task, or the run's orchestrator task) can read another run with `run.get`, `run list`, `run show`, `workflow.list` and `workflow.validate`. On the service the step's identity is its work grant, which carries no client-supplied task id, and that grant's CLI allows `run show`, `run list`, `workflow list` and `workflow validate` for the participant. An orchestrator turn's CLI allows the same four reads; a write to another run stays refused. The decision log is left out, the same way a run grant's own read leaves it out. A tree, project or global messaging rule that denies `run_peer` narrows the route back to the participant's own run. Changing a run stays with that run's orchestrator or the person. `task.review` with verdict `retry` stays refused for a run grant, because it would delegate a new task; retrying a failed step is `step.retry`.
+
 ## [0.20.2] - 2026-12-01
 
 ### Changed

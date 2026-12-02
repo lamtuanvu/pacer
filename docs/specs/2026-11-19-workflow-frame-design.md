@@ -245,13 +245,13 @@ It acts only through engine and task operations, each recorded with a reason:
 
 The person talks to a run through its orchestrator (for example, brainstorming happens in its session) and can still open any executor's session directly.
 
-**Grant.** A new run grant, scoped to one root run, allows: review, send-back, retry, stop, skip, escalate, submit a sub-workflow, choose a workflow, report step results, attach step artifacts, answer `auto` questions, and, from Phase 5, update the run branch from base (`run.sync_base`) and publish it (`run.publish`), all inside that run. Budget, priority, auto mode and planner changes stay with the person. Executors keep their existing grants, with one addition: an executor whose task has a step row may call `step.artifact` for its own step, gated by task identity exactly like `step.result`.
+**Grant.** A new run grant, scoped to one root run, allows: review, send-back, retry (`step.retry`; a `task.review` verdict of `retry` is refused because it would delegate a new task), stop, skip, escalate, submit a sub-workflow, choose a workflow, report step results, attach step artifacts, answer `auto` questions, and, from Phase 5, update the run branch from base (`run.sync_base`) and publish it (`run.publish`), all inside that run. Read-only `run.get`, `run.list`, `workflow.list` and `workflow.validate` may also be called on another run by a resolved run participant (a step task or the run's orchestrator task); those reads omit the decision log, and a tree, project or global messaging rule that denies `run_peer` narrows them. Budget, priority, auto mode and planner changes stay with the person. Executors keep their existing grants, with one addition: an executor whose task has a step row may call `step.artifact` for its own step, gated by task identity exactly like `step.result`.
 
 This is a new credential, so it needs a rule amendment, **API-5b** (amendment 0.25.0, approved 2026-11-20 and adopted on merge), modelled on API-5a:
 
 - a `prg_` bearer (`prg_` + 64 lowercase hex), bound to exactly one root run id and one orchestrator turn (turn id and the turn's deadline), stored SHA-256-hashed in the existing grant store under its own `kind`;
 - issued when an orchestrator turn starts, it expires at that turn's deadline and is revoked when the turn settles or the run ends or is stopped;
-- it authorizes only the operations listed above, and only on tasks, steps and questions of its own run. `authorizeWorkOperation` answers for it first and refuses everything else;
+- it authorizes only the operations listed above, and only on tasks, steps and questions of its own run, except the read-only run and workflow reads named above. `authorizeWorkOperation` answers for it first and refuses everything else;
 - an unknown, expired or revoked `prg_` fails closed (403 at the HTTP gate, `not_allowed` from the core) and is never treated as an executor or the operator.
 
 Because a fresh grant is issued for every turn, the grant is not tied to a task being `running` or to a task timeout, which is what lets a run wait days for the person.
