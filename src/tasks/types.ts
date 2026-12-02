@@ -189,11 +189,17 @@ export interface RunnerHandover {
   replacementAt?: number;
 }
 
+export interface NativeAgentSession {
+  id: string;
+  source: "header" | "assigned" | "lookup";
+  /** Cursor aliases can switch products between turns. Older records use the executor's original product. */
+  product?: "cursor" | "grok";
+}
 export interface RunRef {
   interactionMode?: InteractionMode;
   session?: "interactive";
   takeover?: boolean;
-  agentSession?: {id: string; source: "header" | "assigned" | "lookup"};
+  agentSession?: NativeAgentSession;
   turnResume?: "replayed";
   host?: string;
   remoteDir?: string;
@@ -346,7 +352,7 @@ export interface TaskRecord {
    * Set while a message turn is queued or running; cleared when the run ends. `session` is the native session captured
    * when the turn started; `replay` launches fresh with the brief and the thread after a failed resume.
    */
-  pendingTurn?: { id: string; executor: string; at: number; session?: { id: string; source: "header" | "assigned" | "lookup" }; replay?: boolean };
+  pendingTurn?: { id: string; executor: string; at: number; session?: NativeAgentSession; replay?: boolean };
   /** A message turn typed into the live session; `statusAt` is the session status mtime at delivery. */
   liveTurn?: { id: string; at: number; statusAt: number };
   /** Why pending messages are not typed into the live session yet. */

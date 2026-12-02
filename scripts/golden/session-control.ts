@@ -115,6 +115,7 @@ export function recordControl() {
   };
   const tasks = [
     base,
+    { ...base, executor: "grok", run: { ...base.run, executor: "grok", agentSession: {id: "s", source: "assigned", product: "grok"} } },
     { ...base, state: "done" },
     { ...base, executorProvider: "pacer-exec-direct" },
     { ...base, run: { ...base.run, host: "remote" } },
@@ -129,6 +130,7 @@ export function recordControl() {
       "agy",
       "unknown",
       "cursor",
+      "grok",
       "claude-code",
       "opencode",
       "codex#work",

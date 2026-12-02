@@ -1,3 +1,4 @@
+import { promptFileInstruction } from "../exec/launch";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync, rmSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -10,7 +11,7 @@ import type { Ctx } from "../types";
 import { withWork } from "../update/desktop/admission";
 import { CoreError } from "../core/errors";
 import { withLock } from "../core/lock";
-import { cursorCliReason } from "../exec/cursor-cli";
+import { isCursorFamily, resolveBuildCli } from "../exec/cursor-cli";
 function writeAtomic(path:string,contents:string) {
   const temporary=`${path}.${randomBytes(4).toString("hex")}.tmp`;
   try {
@@ -19,11 +20,11 @@ function writeAtomic(path:string,contents:string) {
   } finally { rmSync(temporary,{force:true}); }
 }
 /** The planner CLI argv that starts a strategy session with this prompt. */
-export async function strategyArgv(ctx:Ctx,agent:string,prompt:string):Promise<string[]> {
-  if (agent === "cursor") {
-    const path = ctx.which("cursor-agent");
-    const reason = await cursorCliReason(ctx, path, ctx.env.PATH);
+export async function strategyArgv(ctx:Ctx,agent:string,prompt:string,promptFile:string):Promise<string[]> {
+  if (isCursorFamily(agent)) {
+    const {path,kind,reason} = await resolveBuildCli(ctx,undefined,ctx.env,agent,false,true);
     if (reason) throw new CoreError("invalid_input", reason);
+    if (kind === "grok") return [path!,"--always-approve","--",promptFileInstruction(promptFile)];
     return [path!,"--force","--trust","--sandbox","disabled","--",prompt];
   }
   return agent==='opencode'?['opencode','run','--standalone','--auto',prompt]
@@ -65,6 +66,6 @@ async function buildAdmitted(ctx:Ctx,opts:{agent?:string;from?:string;brief?:str
     if(opts.request_id) writeAtomic(intentPath,JSON.stringify({request,prompt}));
     writeAtomic(path,prompt);
   }
-  const result=await (deps.open ?? openInTerminal)(ctx,{argv:await strategyArgv(ctx,agent,prompt),title:'pacer strategy',worktree:opts.worktree,requestId:opts.request_id});
+  const result=await (deps.open ?? openInTerminal)(ctx,{argv:await strategyArgv(ctx,agent,prompt,path),title:'pacer strategy',worktree:opts.worktree,requestId:opts.request_id});
   return {...result,path,message:result.opened?'Session opened in a new terminal':`Run: ${result.command}`};
 }

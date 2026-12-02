@@ -7,9 +7,9 @@ import { parseRunnerId } from "../config/runner-id";
 import { STRICT_INTERACTIVE_REASON, planStrictClaudeLaunch } from "../dispatch/enforcement";
 import { mcpNotApproved, preapproveClaudeTrust, projectMcpAnswers } from "../exec/direct";
 import { EXECUTOR_ARGV_BYTES, INTERACTIVE_PROMPT_BYTES, launchFor, launchModeFor, taskLaunchChoice, promptFileInstruction,
-  providerEnv, resumeHeadlessFor, type Launch, type LaunchModeChoice } from "../exec/launch";
+  grokLaunch, providerEnv, resumeHeadlessFor, type Launch, type LaunchModeChoice } from "../exec/launch";
 import { CoreError } from "../core/errors";
-import { cursorCliReason, routedCursorCli } from "../exec/cursor-cli";
+import { compatibleBuildSession, isCursorFamily, resolveBuildCli } from "../exec/cursor-cli";
 import { executorEnv, execProcess } from "../exec/process";
 import { cachedLoginPath, profileColor, profileKeys, strictServiceEnv, terminalEnv, terminalEnvNote, terminalUmask } from "../exec/login-env";
 import { recordDefaultFolder } from "../exec/account-folder";
@@ -62,14 +62,21 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
   if (cfg.via !== "opencode") recordDefaultFolder(ctx, agent, account, base);
   // Keep the executable grant and create-chat on the same host-selected PATH as routing.
   let cursorPin: ExecutablePin | undefined;
-  if (agent === "cursor") {
+  let product: "cursor" | "grok" | undefined;
+  if (isCursorFamily(agent)) {
     const loginPath = strict ? undefined : cachedLoginPath(ctx.env, ctx.home);
-    try { cursorPin = pinOwnedExecutable(routedCursorCli(ctx, loginPath)); }
-    catch { /* Refuse a disappeared executable through the normal prelaunch settlement. */ }
-    const mismatch = await cursorCliReason(ctx, cursorPin?.executable ?? null, env.PATH);
-    if (mismatch) throw new CoreError("invalid_input", mismatch);
+    const pins = new Map<string, ExecutablePin>();
+    const identity = await resolveBuildCli(ctx, loginPath, {...env, HOME: ctx.home}, agent, false, true, path => {
+      const pin = pinOwnedExecutable(path);
+      pins.set(pin.executable, pin);
+      return pin.executable;
+    });
+    if (identity.reason) throw new CoreError("invalid_input", identity.reason);
+    cursorPin = pins.get(identity.path!);
+    product = identity.kind;
   }
   if (choice.fallback) note += `launch mode: headless (${choice.fallback})\n\n`;
+  const grok = product === "grok";
   const interactive = cfg.session === "interactive";
   const pendingTurn = task.pendingTurn;
   // Claiming is idempotent for one turn id, so a restart before START sends the same messages once.
@@ -77,13 +84,14 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
   const prompt = turn ? renderTurnPrompt(ctx, task, turn.messages, { live: interactive }) : brief;
   const instructions = interactive ? `\n\nInteractive pacer session: completion requires running pacer report --task ${task.id} --outcome done --summary "<result>" (or --outcome failed). Run pacer report with the launch environment unchanged; do not override PACER_HOME or HOME for it. Before asking the user, run pacer report --status needs-input --summary "<question>"; when resuming use --status running. Do not infer completion from the terminal. PACER_RUN_DIR identifies this attempt. You may write a longer Markdown result to $PACER_TRANSCRIPT_REPORT.\n` : "";
   // The session captured when the turn started; the runner has already cleared task.run.
-  const priorSession = turn && !pendingTurn?.replay
+  const savedSession = turn && !pendingTurn?.replay
     ? (pendingTurn?.executor === cfg.id ? pendingTurn.session : undefined) ??
       (task.run?.executor === cfg.id ? task.run.agentSession : undefined) : undefined;
+  const priorSession = compatibleBuildSession(savedSession, agent, product) ? savedSession : undefined;
   let agentSession: RunRef["agentSession"];
   if (!interactive && cfg.via !== "opencode") {
     if (priorSession) agentSession = priorSession;
-    else if (agent === "claude-code") agentSession = { id: randomUUID(), source: "assigned" };
+    else if (agent === "claude-code" || grok) agentSession = { id: randomUUID(), source: "assigned" };
     else if (agent === "cursor") {
       try {
         const chat = await execProcess({ argv: [cursorPin!.executable, "create-chat"], cwd: workdir, env, timeoutMs: 5000 });
@@ -92,6 +100,7 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
       } catch { /* best effort: launch unchanged */ }
     }
   }
+  if (agentSession && product) agentSession = {...agentSession, product};
   if (turn && !pendingTurn?.replay && !agentSession && cfg.via === "opencode") {
     if (priorSession) agentSession = priorSession;
     else {
@@ -111,7 +120,14 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
     files.push({ name: "prompt.md", content: text, mode: 0o600 });
     return rebuild(promptFileInstruction(join(dir, "prompt.md")));
   };
-  if (resumeSession && !interactive) {
+  const freshPrompt = () => turn
+    ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n")
+    : prompt + instructions;
+  if (grok) {
+    files.push({name: "prompt.md", content: resumeSession ? prompt : freshPrompt(), mode: 0o600});
+    launch = grokLaunch(workdir, cfg.model, interactive, join(dir, "prompt.md"), agentSession?.id, !!resumeSession);
+  }
+  if (!launch && resumeSession && !interactive) {
     // No headless resume for this agent: replay the thread in a fresh session instead.
     try {
       launch = spillIfArgvOverflow(prompt, resumeHeadlessFor(cfg, resumeSession.id, prompt, workdir, dir, task.id),
@@ -119,7 +135,7 @@ export async function planOwnedLaunch(ctx: Ctx, input: { cfg: ProviderCfg; task:
     } catch { if (agentSession === resumeSession) agentSession = undefined; resumeSession = undefined; }
   }
   if (!launch) {
-    let text = turn ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n") : prompt + instructions;
+    let text = freshPrompt();
     // Interactive launchFor also writes prompt.md itself above INTERACTIVE_PROMPT_BYTES;
     // pre-spill into host-published files so the empty-claim path stays clean.
     // Headless: spill only when argv would exceed EXECUTOR_ARGV_BYTES (claude/cursor/agy/
