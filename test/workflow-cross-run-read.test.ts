@@ -4,7 +4,7 @@
 import { expect, test, describe } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeCtx, tmpDir } from "./helpers";
+import { fakeCtx, gitRepo, realRun, tmpDir } from "./helpers";
 import { CoreError } from "../src/core/errors";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
 import { callOp } from "../src/api/ops";
@@ -12,14 +12,16 @@ import { runCmd } from "../src/commands/run";
 import { stepCmd } from "../src/commands/run";
 import { main } from "../src/cli";
 import { startServer } from "../src/serve/http";
-import { createTask, updateTask } from "../src/tasks/store";
+import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { issueWorkGrant, registerWork, revokeWorkGrants } from "../src/dispatch/work";
 import { issueRunGrant, revokeRunGrant } from "../src/workflow/run-grant";
 import { insertTurn } from "../src/workflow/wakeups";
 import { parseWorkflow } from "../src/workflow/parse";
+import { startRun, type EngineDeps } from "../src/workflow/engine";
 import {
   addDefinition, getRun, insertRun, insertStep, recordDecision, stepsOfRun, type RunRow,
 } from "../src/workflow/store";
+import type { TaskRecord } from "../src/tasks/types";
 import type { Ctx } from "../src/types";
 
 const VALID = "id: t/ok\nversion: 1\nsteps:\n  work: { type: agent, kind: research, prompt: W }\n  done: { type: end }\nedges:\n  - [work, done]\n";
@@ -615,4 +617,120 @@ test("a credential is the principal for authorization and redaction on every tra
   } finally {
     await server.stop();
   }
+});
+
+function engineDeps(): EngineDeps {
+  const byRequest = new Map<string, TaskRecord>();
+  return {
+    delegate: async (ctx, input) => {
+      const prior = input.requestId ? byRequest.get(input.requestId) : undefined;
+      if (prior) return readTask(ctx, prior.id) ?? prior;
+      const task = createTask(ctx, {
+        brief: input.brief,
+        kind: input.kind ?? null,
+        requestedExecutor: null,
+        timeoutS: 600,
+        ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
+      });
+      if (input.workParent) registerWork(ctx, task.id, input.dispatch ?? {}, input.workParent);
+      if (input.requestId) byRequest.set(input.requestId, task);
+      return task;
+    },
+    stopTask: (ctx, id) => { updateTask(ctx, id, t => { t.state = "stopped"; }); },
+  };
+}
+
+function assertUnstampedRoot(ctx: Ctx, runId: string): void {
+  const run = getRun(ctx, runId);
+  expect(run?.rootTaskId).toBeTruthy();
+  const root = readTask(ctx, run!.rootTaskId!);
+  expect(root?.repo).toBeUndefined();
+  expect(root?.brief.repo).toBe(run!.repo);
+}
+
+function readerOf(ctx: Ctx, runId: string): Ctx {
+  const step = stepsOfRun(ctx, runId).find(row => row.taskId);
+  expect(step?.taskId).toBeTruthy();
+  return { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: step!.taskId } };
+}
+
+async function denyProject(ctx: Ctx, repo: string): Promise<void> {
+  await callOp(ctx, "project.messaging.set", {
+    repo, expect_rev: 0,
+    rules: [{ effect: "deny", relation: ["run_peer"] }],
+  });
+}
+
+test("engine-created roots and root-less runs use the run repository for project policy", async () => {
+  const ctx = fakeCtx();
+  writeStrategy(ctx);
+  installWorkflow(ctx, "t/eng");
+  const deps = engineDeps();
+  const repoReader = tmpDir();
+  const repoDeny = tmpDir();
+  const repoAllow = tmpDir();
+  const repoBareDeny = tmpDir();
+  const repoBareAllow = tmpDir();
+  const readerRun = await startRun(ctx, { workflow: "t/eng", repo: repoReader, brief: "reader" }, undefined, deps);
+  const deniedRun = await startRun(ctx, { workflow: "t/eng", repo: repoDeny, brief: "denied" }, undefined, deps);
+  const allowedRun = await startRun(ctx, { workflow: "t/eng", repo: repoAllow, brief: "allowed" }, undefined, deps);
+  assertUnstampedRoot(ctx, readerRun.id);
+  assertUnstampedRoot(ctx, deniedRun.id);
+  assertUnstampedRoot(ctx, allowedRun.id);
+  const bareDeny = insertRun(ctx, {
+    workflow: "t/eng", version: 1, repo: repoBareDeny, brief: "bare deny", stepMode: "work_node",
+  });
+  const bareAllow = insertRun(ctx, {
+    workflow: "t/eng", version: 1, repo: repoBareAllow, brief: "bare allow", stepMode: "work_node",
+  });
+  expect(bareDeny.rootTaskId).toBeUndefined();
+  expect(stepsOfRun(ctx, bareDeny.id)).toEqual([]);
+  expect(bareAllow.rootTaskId).toBeUndefined();
+  await denyProject(ctx, repoDeny);
+  await denyProject(ctx, repoBareDeny);
+  const exec = readerOf(ctx, readerRun.id);
+  const gotAllow = await callOp(exec, "run.get", { id: allowedRun.id }) as { run: { id: string }; decisions?: unknown };
+  expect(gotAllow.run.id).toBe(allowedRun.id);
+  expect(gotAllow.decisions).toBeUndefined();
+  await expect(callOp(exec, "run.get", { id: deniedRun.id })).rejects.toThrow(`unknown run ${deniedRun.id}`);
+  const gotBare = await callOp(exec, "run.get", { id: bareAllow.id }) as { run: { id: string } };
+  expect(gotBare.run.id).toBe(bareAllow.id);
+  await expect(callOp(exec, "run.get", { id: bareDeny.id })).rejects.toThrow(`unknown run ${bareDeny.id}`);
+  const listed = await callOp(exec, "run.list", {}) as { id: string }[];
+  const ids = listed.map(row => row.id);
+  expect(ids).toContain(readerRun.id);
+  expect(ids).toContain(allowedRun.id);
+  expect(ids).toContain(bareAllow.id);
+  expect(ids).not.toContain(deniedRun.id);
+  expect(ids).not.toContain(bareDeny.id);
+
+  await denyProject(ctx, repoReader);
+  await expect(callOp(exec, "run.get", { id: allowedRun.id })).rejects.toThrow(`unknown run ${allowedRun.id}`);
+  await expect(callOp(exec, "run.get", { id: bareAllow.id })).rejects.toThrow(`unknown run ${bareAllow.id}`);
+  const narrowed = await callOp(exec, "run.list", {}) as { id: string }[];
+  const narrowedIds = narrowed.map(row => row.id);
+  expect(narrowedIds).toContain(readerRun.id);
+  expect(narrowedIds).not.toContain(allowedRun.id);
+  expect(narrowedIds).not.toContain(bareAllow.id);
+  expect(narrowedIds).not.toContain(deniedRun.id);
+});
+
+test("an engine-created root follows project policy for the repository origin", async () => {
+  const ctx = fakeCtx({ run: realRun });
+  writeStrategy(ctx);
+  installWorkflow(ctx, "t/origin");
+  const deps = engineDeps();
+  const readerRepo = gitRepo();
+  const destRepo = gitRepo();
+  Bun.spawnSync(["git", "-C", destRepo, "remote", "add", "origin", "https://github.com/example/dest-deny.git"]);
+  const reader = await startRun(ctx, { workflow: "t/origin", repo: readerRepo, brief: "reader" }, undefined, deps);
+  const dest = await startRun(ctx, { workflow: "t/origin", repo: destRepo, brief: "dest" }, undefined, deps);
+  expect(readTask(ctx, dest.rootTaskId!)?.repo).toBeUndefined();
+  await denyProject(ctx, destRepo);
+  const exec = readerOf(ctx, reader.id);
+  await expect(callOp(exec, "run.get", { id: dest.id })).rejects.toThrow(`unknown run ${dest.id}`);
+  const listed = await callOp(exec, "run.list", {}) as { id: string }[];
+  const ids = listed.map(row => row.id);
+  expect(ids).toContain(reader.id);
+  expect(ids).not.toContain(dest.id);
 });

@@ -4,10 +4,15 @@
 // messaging would select for the destination: its tree, otherwise the project
 // of that tree's root task, then global rules and the default. Writes stay on
 // the run grant and the person.
+import { readFileSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import type { Ctx } from "../types";
-import { taskDatabase } from "../tasks/store";
+import { repoKey } from "../config/hosts";
+import { projectKey } from "../config/project-strategies";
+import { registeredRepo, repoFor } from "../core/repos";
+import { readTask, taskDatabase } from "../tasks/store";
 import { effectivePolicy } from "../messaging/policy";
-import { isTop, rootOf } from "../messaging/participants";
+import { isTop, rootOf, taskOf } from "../messaging/participants";
 import type { Rule } from "../messaging/types";
 import {
   getRun,
@@ -74,9 +79,12 @@ export function runParticipant(ctx: Ctx, taskId: string): RunParticipant | null 
  * wins, in tree → project → global → default order. Rules that only constrain
  * a message (kind, repo, executor, grant) do not decide reads.
  */
-function runPeerAllowed(ctx: Ctx, taskId: string, scope: { root?: string }): boolean {
+function runPeerAllowed(ctx: Ctx, taskId: string, scope: { root?: string; repo?: string }): boolean {
   const from = `task:${taskId}`;
-  const { rules } = effectivePolicy(ctx, scope.root ? { root: scope.root } : {});
+  const { rules } = effectivePolicy(ctx, {
+    ...(scope.root ? { root: scope.root } : {}),
+    ...(scope.repo ? { repo: scope.repo } : {}),
+  });
   const position = isTop(ctx, from) ? "top" : "child";
   const matches = (rule: Rule): boolean => {
     if (rule.kinds || rule.repo || rule.executor || rule.grant) return false;
@@ -90,24 +98,104 @@ function runPeerAllowed(ctx: Ctx, taskId: string, scope: { root?: string }): boo
   return !!rule && rule.effect === "allow";
 }
 
-/** Whether the reader's own tree, project and global rules leave run_peer open. */
-export function crossRunReadsOpen(ctx: Ctx, taskId: string): boolean {
-  return runPeerAllowed(ctx, taskId, { root: rootOf(ctx, `task:${taskId}`) });
+function readText(path: string): string | undefined {
+  try {
+    const info = statSync(path);
+    if (!info.isFile() || info.size > 1_000_000) return undefined;
+    return readFileSync(path, "utf8");
+  } catch { return undefined; }
+}
+
+/** `.git` directory for `path`, walking up as `git rev-parse` does, or undefined. */
+function gitDirOf(path: string): string | undefined {
+  let dir = path;
+  for (let i = 0; i < 32; i++) {
+    const dot = resolve(dir, ".git");
+    try {
+      const info = statSync(dot);
+      if (info.isDirectory()) return dot;
+      if (info.isFile()) {
+        const text = readText(dot);
+        const match = /^gitdir:\s*(.+)\s*$/m.exec(text ?? "");
+        if (!match?.[1]) return undefined;
+        return resolve(dir, match[1].trim());
+      }
+    } catch { /* Not this directory. */ }
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    dir = parent;
+  }
+  return undefined;
+}
+
+function commonGitDir(gitDir: string): string {
+  const text = readText(resolve(gitDir, "commondir"));
+  if (!text?.trim()) return gitDir;
+  return resolve(gitDir, text.trim());
+}
+
+function originUrl(gitDir: string): string | undefined {
+  const config = readText(resolve(gitDir, "config"));
+  if (!config) return undefined;
+  const section = /\[remote "origin"\]([\s\S]*?)(?:\n\[|$)/.exec(config);
+  const url = /^\s*url\s*=\s*(\S+)/m.exec(section?.[1] ?? "");
+  return url?.[1];
 }
 
 /**
- * The destination run's policy root: its recorded root task, otherwise its
- * orchestrator task, otherwise a step task. Messaging selects a cross-tree
- * policy from the recipient tree the same way.
+ * Project-policy key for a repository path. A stored task `repo.key` wins
+ * elsewhere. Otherwise this is the origin key `project.messaging.set` stores
+ * for the path, or the local key when the path has no supported origin.
  */
-function destinationPolicyRoot(ctx: Ctx, runId: string): string | undefined {
+function projectKeyForPath(ctx: Ctx, path: string | undefined): string | undefined {
+  if (!path) return undefined;
+  const registered = registeredRepo(ctx, path);
+  if (registered && projectKey(registered.key)) return registered.key;
+  const gitDir = gitDirOf(path);
+  if (gitDir) {
+    const common = commonGitDir(gitDir);
+    const key = repoKey(originUrl(common) ?? "");
+    if (key && projectKey(key)) return key;
+    const local = repoFor(ctx, dirname(common)).key;
+    if (projectKey(local)) return local;
+  }
+  const local = repoFor(ctx, path).key;
+  return projectKey(local) ? local : undefined;
+}
+
+/**
+ * Tree root plus the project key. Engine-created workflow roots store the
+ * repository on the run and on `brief.repo`, and leave `repo.key` unset.
+ * A run with no root or step yet still has the repository on the run row.
+ */
+function policyScope(ctx: Ctx, taskId: string | undefined, runRepo: string | undefined): { root?: string; repo?: string } {
+  const root = taskId ? rootOf(ctx, `task:${taskId}`) : undefined;
+  const rootId = root ? taskOf(root) : null;
+  const rootTask = rootId ? readTask(ctx, rootId) : null;
+  const repo = rootTask?.repo?.key
+    ?? projectKeyForPath(ctx, runRepo)
+    ?? projectKeyForPath(ctx, rootTask?.brief.repo);
+  return { ...(root ? { root } : {}), ...(repo ? { repo } : {}) };
+}
+
+/** Whether the reader's own tree, project and global rules leave run_peer open. */
+export function crossRunReadsOpen(ctx: Ctx, taskId: string): boolean {
+  const own = runParticipant(ctx, taskId);
+  const runRepo = own ? getRun(ctx, own.runId)?.repo : undefined;
+  return runPeerAllowed(ctx, taskId, policyScope(ctx, taskId, runRepo));
+}
+
+/**
+ * Policy scope for a destination run. The root task's tree rules still apply.
+ * Its project key is the root's stored identity, otherwise the run's repository.
+ */
+function destinationPolicyScope(ctx: Ctx, runId: string): { root?: string; repo?: string } {
   const run = getRun(ctx, runId);
-  if (!run) return undefined;
+  if (!run) return {};
   const taskId = run.rootTaskId
     ?? run.orchestratorTaskId
     ?? stepsOfRun(ctx, runId).find(step => step.taskId)?.taskId;
-  if (!taskId) return undefined;
-  return rootOf(ctx, `task:${taskId}`);
+  return policyScope(ctx, taskId, run.repo);
 }
 
 /** True when `targetRunId` exists and this participant may read it. */
@@ -115,5 +203,5 @@ export function mayReadRun(ctx: Ctx, reader: RunParticipant, targetRunId: string
   if (!getRun(ctx, targetRunId)) return false;
   if (rootRunId(ctx, targetRunId) === rootRunId(ctx, reader.runId)) return true;
   if (!crossRunReadsOpen(ctx, reader.taskId)) return false;
-  return runPeerAllowed(ctx, reader.taskId, { root: destinationPolicyRoot(ctx, targetRunId) });
+  return runPeerAllowed(ctx, reader.taskId, destinationPolicyScope(ctx, targetRunId));
 }

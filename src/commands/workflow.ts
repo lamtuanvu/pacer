@@ -18,7 +18,7 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
   // A plain-mode step has no bearer. The read stays on this participant ctx
   // and never falls through to the operator token.
   if (ctx.env.PACER_API === "inprocess" || plainParticipantRead(ctx, op)) return callOp(ctx, op, params, deps);
-  const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
+  const client = await connectClient(ctx, { protocol: 3, opDeps: deps, op });
   try {
     return client.kind === "inprocess" ? await callOp(ctx, op, params, deps) : await client.call(op, params);
   } finally { client.close(); }

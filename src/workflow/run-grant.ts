@@ -295,6 +295,19 @@ export function plainParticipantRead(ctx: Ctx, op: string): boolean {
 }
 
 /**
+ * Strict step with only its enforcement credential. The four reads stay on
+ * this principal. A work grant, run grant or assistant grant is a different
+ * credential and does not use this path.
+ */
+export function enforcementParticipantRead(ctx: Ctx, op: string): boolean {
+  if (!ctx.env.PACER_ENFORCEMENT_TOKEN) return false;
+  if (ctx.env.PACER_WORK_GRANT || ctx.env.PACER_RUN_GRANT || ctx.env.PACER_ASSISTANT_GRANT) return false;
+  if (ctx.env.PACER_ROLE !== "executor") return false;
+  if (!isRunReadOp(op)) return false;
+  return callerRunParticipant(ctx) !== null;
+}
+
+/**
  * A run.get target this caller may read. Own-tree grant targets stay allowed
  * even when the orchestrator task row cannot be resolved. Another run requires
  * a resolved participant and an open run_peer route. Missing and narrowed

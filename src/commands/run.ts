@@ -30,7 +30,7 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
   // Tests force in-process; a run grant otherwise selects HTTP only (API-5b).
   // A plain-mode step has no bearer: the read stays on this participant ctx.
   if (ctx.env.PACER_API === "inprocess" || plainParticipantRead(ctx, op)) return callOp(ctx, op, params, deps);
-  const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
+  const client = await connectClient(ctx, { protocol: 3, opDeps: deps, op });
   try {
     return client.kind === "inprocess" ? await callOp(ctx, op, params, deps) : await client.call(op, params);
   } finally { client.close(); }
