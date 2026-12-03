@@ -69,3 +69,15 @@ fn resize_and_scrollback_are_clamped() {
     screen.write(b"x\r\ny");
     assert!(!screen.replay().is_empty());
 }
+
+#[test]
+fn capped_repeat_of_a_wide_character_matches_the_full_repeat() {
+    // 5 columns hold two wide characters per row, so the wrap period is 2, not 5.
+    for count in [25usize, 26, 27, 61] {
+        let mut capped = Screen::with_scrollback(5, 3, 1);
+        capped.write(format!("{}\x1b[{count}b", "\u{1100}").as_bytes());
+        let mut full = Screen::with_scrollback(5, 3, 1);
+        full.write("\u{1100}".repeat(count + 1).as_bytes());
+        assert_eq!(capped.replay(), full.replay(), "count {count}");
+    }
+}

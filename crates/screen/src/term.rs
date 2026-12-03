@@ -800,10 +800,12 @@ impl Screen {
         let b = self.buf();
         // Past the buffer's capacity a repeat only rewrites identical cells, so cap the count
         // (keeping the column phase) instead of allocating up to 2^31 code points.
-        let capacity = cols.saturating_mul(b.max_len.max(1));
+        // One row holds `cols / width` repeats, and that is the period of the end state.
+        let per_row = (cols / width.max(1)).max(1);
+        let capacity = per_row.saturating_mul(b.max_len.max(1));
         let requested = Self::or1(params.get(0)) as usize;
         let length = if requested > capacity {
-            capacity + requested % cols
+            capacity + requested % per_row
         } else {
             requested
         };
