@@ -438,8 +438,34 @@ impl WorkLease {
         })
     }
 
+    pub fn mark_survivor(&self) -> Result<(), BrokerError> {
+        mutate(&self.home, |s, _| {
+            if let Some(lease) = s
+                .leases
+                .iter_mut()
+                .find(|l| l.id == self.id && l.owner == self.owner)
+                && lease.process.is_some()
+                && lease.orca.is_none()
+                && lease.remote.is_none()
+            {
+                lease.survivor = true;
+            }
+            Ok(())
+        })
+    }
+
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    pub fn current_process_identity() -> Option<(u64, String, String)> {
+        own_process_identity().map(|id| {
+            (
+                id.pid,
+                String::from_utf16_lossy(&id.boot_id),
+                String::from_utf16_lossy(&id.birth),
+            )
+        })
     }
 
     pub fn complete_remote(

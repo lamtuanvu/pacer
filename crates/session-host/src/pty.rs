@@ -14,6 +14,31 @@ pub struct PtyChild {
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
+pub struct PtyMaster {
+    master: Box<dyn MasterPty + Send>,
+}
+
+impl PtyMaster {
+    pub fn try_clone_reader(&self) -> io::Result<Box<dyn Read + Send>> {
+        self.master.try_clone_reader().map_err(io::Error::other)
+    }
+
+    pub fn take_writer(&self) -> io::Result<Box<dyn Write + Send>> {
+        self.master.take_writer().map_err(io::Error::other)
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
+        self.master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(io::Error::other)
+    }
+}
+
 /// Spawn `argv` inside a newly allocated PTY with working directory `cwd` and environment `env`.
 /// Defaults `TERM` to `xterm-256color` when `env` does not supply it, and closes the slave fd in the
 /// parent immediately after spawn so master reads observe EOF on child exit.
@@ -124,5 +149,21 @@ impl PtyChild {
 
     pub fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
         self.killer.clone_killer()
+    }
+
+    pub fn into_parts(
+        self,
+    ) -> (
+        PtyMaster,
+        Box<dyn portable_pty::Child + Send + Sync>,
+        Box<dyn ChildKiller + Send + Sync>,
+    ) {
+        (
+            PtyMaster {
+                master: self.master,
+            },
+            self.child,
+            self.killer,
+        )
     }
 }

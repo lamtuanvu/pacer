@@ -13,8 +13,8 @@ afterEach(clearTerminalEnvCache);
 // The pacer session must look like the same CLI started from the user's terminal, apart from these.
 const PACER_ENV = ["PACER_ROLE", "PACER_TASK_ID", "PACER_HOME"];
 const INTERACTIVE_ENV = ["PACER_RUN_DIR", "PACER_TRANSCRIPT_REPORT", "PACER_REPORT_TOKEN", "TERM", "COLORTERM"];
-// Set by the /bin/sh fake agent itself, as any shell script would.
-const SCRIPT_STATE = new Set(["_", "SHLVL", "OLDPWD"]);
+// Set by the /bin/sh fake agent itself, as any shell script would, or by macOS CoreFoundation when the native binary starts.
+const SCRIPT_STATE = new Set(["_", "SHLVL", "OLDPWD", "__CF_USER_TEXT_ENCODING"]);
 
 type Agent = "claude-code" | "codex" | "cursor" | "agy" | "opencode";
 const BINARY: Record<Agent, string> = {"claude-code": "claude", codex: "codex", cursor: "cursor-agent", agy: "agy", opencode: "opencode"};

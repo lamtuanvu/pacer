@@ -112,7 +112,6 @@ SOURCE_TESTS = {
     "src/live/ota.ts": ("test/live-ota-evidence.test.ts", "test/live-ota-adoption-outcome.test.ts", "test/live-ota-evidence.test.ts"),
     "src/statusline.ts": ("test/statusline-counts.test.ts",),
     "src/repo/branch.ts": ("test/repo-branch-cache.test.ts",),
-    "src/session/viewers.ts": ("test/session-viewers.test.ts",),
     "src/session/agent-overhead.ts": ("test/session-agent-overhead.test.ts",),
     "src/session/keys.ts": ("test/session-keys.test.ts",),
     "src/session/control.ts": ("test/session-control.test.ts",),

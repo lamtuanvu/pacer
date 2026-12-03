@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { writeFileSync } from "node:fs";
-import { ViewerHub, type DeliveryTiming } from "../../src/session/viewers";
+import { ViewerHub, type DeliveryTiming } from "../../test/fixtures/session/viewer-hub";
 import { wire, WireDecoder, FrameType } from "../../src/session/framing";
 class Peer extends EventEmitter {
   destroyed = false;

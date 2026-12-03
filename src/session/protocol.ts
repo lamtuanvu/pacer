@@ -71,3 +71,15 @@ export function hostVersionView(dir: string, current = currentVersion()): HostVe
   const host = readSessionVersion(dir);
   return { pacer: host?.pacer ?? null, older: hostOlder(host, current), supported: hostSupported(host, current) };
 }
+
+/**
+ * The delivery window (ADR 0023, decision 4): quiet period before a grant, how long a granted requester may take to start
+ * typing, when a request fails, and how long a window whose requester started typing may hold others' input at most.
+ */
+export const DELIVERY_TIMING = { quietMs: 1500, windowMs: 2000, timeoutMs: 10000, maxWindowMs: 10000 };
+export type DeliveryTiming = typeof DELIVERY_TIMING;
+/** The controller label a viewer's hello is recorded under, in control frames and `session.state`. */
+export const viewerLabel = (h: { client?: unknown; label?: unknown }) =>
+  `${h.client === "app" ? "app" : "cli"}:${String(h.label ?? "viewer").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 64)}`;
+/** A viewer's display name for user-facing delivery reasons: its label without the raw kind prefix (`app:`, `cli:`). */
+export const viewerName = (label: string) => label.replace(/^(?:app|cli):/, "") || "another viewer";

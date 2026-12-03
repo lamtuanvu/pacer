@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ViewerHub } from "../src/session/viewers";
+import { ViewerHub } from "./fixtures/session/viewer-hub";
 import { FrameType, WireDecoder, wire, socketFrameMessage, viewerMessageFrames } from "../src/session/framing";
 import { clientHello } from "../src/session/protocol";
 import { readRun } from "../src/supervisor/run";

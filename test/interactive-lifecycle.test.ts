@@ -1,6 +1,6 @@
 import { thread, getMessage } from "../src/messaging/store";
 import { createServer } from "node:net";
-import { ViewerHub } from "../src/session/viewers";
+import { ViewerHub } from "./fixtures/session/viewer-hub";
 import { wire, FrameType } from "../src/session/framing";
 import { registerWork, listWork, workTree } from "../src/dispatch/work";
 import { expect, test } from "bun:test";

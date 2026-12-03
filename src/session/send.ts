@@ -2,7 +2,7 @@ import { readRun } from "../supervisor/run";
 import { typeIntoSession, SessionInputError } from "../messaging/live";
 import { sessionSocket } from "./service";
 import { clearHeldReport } from "./reports";
-import { viewerName } from "./viewers";
+import { viewerName } from "./protocol";
 import { checkRev, taskActivity } from "../core/tasks";
 import { CoreError } from "../core/errors";
 import { isExecutorSession } from "../install/role";

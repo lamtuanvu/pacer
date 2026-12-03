@@ -24,7 +24,8 @@ test("a detached runner launches a local claude-code attempt through the direct 
   mkdirSync(ctx.pacerHome, { recursive: true, mode: 0o700 });
   writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: codex\nproviders:\n  codex: {}\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n");
   ctx.env = { ...ctx.env, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: ctx.home, SHELL: shell, PACER_HOME: ctx.pacerHome,
-    PACER_LOGIN_ENV: "on", PACER_BACKEND: "direct", PACER_NO_UPDATE_CHECK: "1" };
+    PACER_LOGIN_ENV: "on", PACER_BACKEND: "direct", PACER_NO_UPDATE_CHECK: "1",
+    ...(process.env.PACER_SESSION_HOST ? { PACER_SESSION_HOST: process.env.PACER_SESSION_HOST } : {}) };
   for (const argv of [["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "init"]])
     expect(Bun.spawnSync(["git", "-C", repo, ...argv]).exitCode).toBe(0);
   // Delegation stores the repo identity, as the CLI does. Without it the runner registers the repo
