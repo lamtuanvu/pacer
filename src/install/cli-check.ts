@@ -1,19 +1,21 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { ProviderCfg } from "../config/strategy";
-import { launchFor } from "../exec/launch";
+import { grokLaunch, launchFor } from "../exec/launch";
 import { readJson, writeJsonAtomic } from "../fsutil";
 import type { Ctx } from "../types";
 import type { Check } from "./doctor";
 
 /** Validate exactly the flags our launcher uses, against root and command help. */
-export async function executorCliCheck(ctx: Ctx, cfg: ProviderCfg): Promise<Check> {
+export async function executorCliCheck(ctx: Ctx, cfg: ProviderCfg, build?: {path: string; kind: "cursor" | "grok"}): Promise<Check> {
   const check: Check = {name:`CLI ${cfg.id}`,level:"fail",detail:""};
   try {
-    const argv=launchFor(cfg,"PROMPT","/repo","/task-state","doctor").argv;
-    const bin=argv[0], command=argv[1] && !argv[1].startsWith("-") ? argv[1] : null;
+    const argv = build?.kind === "grok" || cfg.id === "grok"
+      ? grokLaunch("/repo", cfg.model, false, "brief.md", "session").argv
+      : launchFor(cfg, "PROMPT", "/repo", "/task-state", "doctor").argv;
+    const bin=build?.path ?? argv[0], command=argv[1] && !argv[1].startsWith("-") ? argv[1] : null;
     const flags=[...new Set(argv.slice(1).filter(a=>/^--?[a-zA-Z][a-zA-Z-]*$/.test(a)))];
-    const key=createHash("sha256").update(JSON.stringify([ctx.which(bin),command,flags])).digest("hex");
+    const key=createHash("sha256").update(JSON.stringify([build?.path ?? ctx.which(bin),command,flags])).digest("hex");
     const path=join(ctx.pacerHome,"cache",`cli-help-${key}.json`);
     const cached=readJson<{at:number;check:Check}>(path);
     if(cached && ctx.now-cached.at>=0 && ctx.now-cached.at<3600)return {...cached.check,name:check.name};

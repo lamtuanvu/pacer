@@ -15,9 +15,9 @@ export interface AvailableModel { id: string; name?: string; context?: number; o
  * Where a listing came from. `codex` (Codex's saved model list), `cursor` (`cursor-agent models`) and `agy`
  * (`agy models`) feed only the Add-a-model pick list; clients treat a source they don't know as a plain listing.
  */
-export type ModelSource = "opencode" | "connection" | "codex" | "cursor" | "agy" | "discovery" | "none";
+export type ModelSource = "opencode" | "connection" | "codex" | "cursor" | "grok" | "agy" | "discovery" | "none";
 /** Listings that run a CLI, and so are cached. */
-const CACHED: readonly unknown[] = ["opencode", "cursor", "agy"];
+const CACHED: readonly unknown[] = ["opencode", "cursor", "grok", "agy"];
 /** `provider` names a listing for display: the account's provider for OpenCode accounts, else the account name. */
 export interface AvailableModels { runner: string; source: ModelSource; models: AvailableModel[] | null; fetchedAt: number; note?: string; provider?: string }
 
@@ -115,7 +115,7 @@ export async function availableModels(ctx: Ctx, runnerId: string, o: { refresh?:
     }
   } else if (agents && !runner.host && runner.agent === "codex" && account.kind === "codex") {
     result = { ...base, source: "codex", ...codexModels(ctx, account) };
-  } else if (agents && !runner.host && (runner.agent === "cursor" || runner.agent === "agy") && account.kind === runner.agent) {
+  } else if (agents && !runner.host && (runner.agent === "cursor" || runner.agent === "grok" || runner.agent === "agy") && account.kind === runner.agent) {
     result = { ...base, source: runner.agent, ...await cliModels(ctx, runner.agent) };
   } else {
     return base;

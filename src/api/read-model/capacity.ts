@@ -75,6 +75,7 @@ function signedIn(st: Status,s: Strategy,name: string,failures: Record<string,nu
  if(s.accounts[name]?.kind==="endpoint")return null;
  const checked=Object.values(s.runners).filter(r=>r.account===name&&r.host===null&&!(r.agent===s.planner.agent&&r.account===s.planner.account)).map(r=>st.providers.find(p=>p.id===r.id||p.id===r.name)).filter(p=>!!p);
  if(checked.some(p=>p.signedOutReason))return false;
+ if(checked.some(p => p.cliSignedIn === null))return null;
  if(checked.length)return true;
  // Remote-only and planner-only accounts keep a recorded authentication failure.
  return Object.hasOwn(failures,name)?false:null;

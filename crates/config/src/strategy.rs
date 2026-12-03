@@ -127,6 +127,7 @@ fn provider_name(id: &str) -> String {
         "claude-code" => "Claude".into(),
         "codex" => "Codex".into(),
         "cursor" => "Cursor".into(),
+        "grok" => "Grok Build".into(),
         "agy" => "Antigravity".into(),
         "byteplus" => "BytePlus".into(),
         "local" => "Local".into(),

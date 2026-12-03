@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::dispatch_ops::{finish, params_object, type_name};
 use crate::learning_ops::num;
 
-const AGENTS: [&str; 5] = ["claude-code", "codex", "cursor", "agy", "opencode"];
+const AGENTS: [&str; 6] = ["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
 const DAY: f64 = 86400.0;
 /// Integral inputs above this print differently in `JSON.stringify` and serde_json.
 const MAX_EXACT: f64 = 1e15;

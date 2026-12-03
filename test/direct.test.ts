@@ -35,12 +35,12 @@ function fakeBin(name: string, script: string): string {
 
 async function setup(name: string, script: string, o: { git?: boolean } = {}) {
   // Headless Cursor launches first ask for a chat id; these fakes have none.
-  const bin = fakeBin(name, name === "cursor-agent" ? `[ "$1" = create-chat ] && exit 1\n${script}` : script);
+  const bin = fakeBin(name, name === "cursor-agent" ? `[ "$1" = --version ] && { echo 2026.11.30-6facbbb; exit 0; }\n[ "$1" = create-chat ] && exit 1\n${script}` : script);
   const repo = o.git ? gitRepo() : tmpDir();
   if (o.git) await realRun(["git", "-C", repo, "remote", "add", "origin", repo], 10000);
   const ctx = fakeCtx({ ...(o.git ? { run: realRun } : {}), env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME } });
   const task = createTask(ctx, { brief: { goal: "Do it", repo }, kind: null, requestedExecutor: null, timeoutS: 30 });
-  return { ctx, task, repo };
+  return { ctx, task, repo, executable: join(bin, name) };
 }
 
 test("codex: report comes from the -o last-message file; attempt recorded", async () => {
@@ -182,11 +182,13 @@ test("detached HEAD permits explicit HEAD opt-in", async () => {
 });
 
 test("live output lands in the run directory while the agent runs; the legacy log is written at the end", async () => {
-  const { ctx, task } = await setup("cursor-agent", "echo first; sleep 1; echo second", { git: true });
+  const { ctx, task, executable } = await setup("cursor-agent", "echo first; sleep 1; echo second", { git: true });
   const o = await runAttempt(ctx, s.providers.cursor, task);
   const run = readTask(ctx, task.id)!.run!;
   expect(readFileSync(join(run.dir, "stdout"), "utf8")).toBe("first\nsecond\n");
-  expect(readFileSync(o.attempt.log, "utf8")).toMatch(/^\$ cursor-agent .*\n--- stdout\nfirst\nsecond\n\n--- stderr\n\n--- exit 0\n$/s);
+  const log = readFileSync(o.attempt.log, "utf8");
+  expect(log).toStartWith(`$ ${executable} `);
+  expect(log.slice(executable.length + 3)).toMatch(/^.*\n--- stdout\nfirst\nsecond\n\n--- stderr\n\n--- exit 0\n$/s);
 });
 for (const [agent,kind,bin,fixture] of [['claude-code','claude','claude','claude-weekly-limit.txt'],['codex','codex','codex','codex-team-limit.txt']]) test(`direct ${agent} named-account failure detects recorded limit output`,async()=>{
  const text=await Bun.file(new URL(`./fixtures/${fixture}`,import.meta.url)).text();

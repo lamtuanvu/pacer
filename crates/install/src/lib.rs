@@ -138,6 +138,15 @@ fn cached_rows_on(ctx: &Ctx, host: Option<&str>, search: &str) -> Option<Value> 
     {
         return None;
     }
+    // The public result can include an executor-only Grok Build, even under a migrated alias.
+    // Its version can change without a path change. Core combines the fresh identity with cached planner rows.
+    if host.is_none()
+        && ["grok", "cursor-agent", "agent"]
+            .iter()
+            .any(|bin| which(bin, search).is_some())
+    {
+        return None;
+    }
     let binaries: Vec<Value> = AGENT_BINS
         .iter()
         .map(|bins| {

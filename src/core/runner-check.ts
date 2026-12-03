@@ -1,3 +1,5 @@
+import { runnerEnv } from "../exec/launch";
+import { isCursorFamily, resolveBuildCli } from "../exec/cursor-cli";
 import { join } from "node:path";
 import { resolveRunner } from "../config/runner-id";
 import { loadStrategy } from "../config/strategy";
@@ -52,8 +54,16 @@ export async function checkRunner(ctx: Ctx, id: string, deps: RunnerCheckDeps = 
     // the account's local OpenCode runner (strategy validation allows remote runners only for Codex and Claude Code).
     const ownsEndpointState = (account.source === "opencode" || !!account.connection) && runner.agent === "opencode" && !runner.host;
     try {
-      const names = {agy: "Antigravity", codex: "Codex", "claude-code": "Claude Code", cursor: "Cursor", opencode: "OpenCode"};
+      let grokStatus: Awaited<ReturnType<typeof resolveBuildCli>> | undefined;
+      const names = {agy: "Antigravity", codex: "Codex", "claude-code": "Claude Code", cursor: "Cursor", grok:"Grok Build", opencode: "OpenCode"};
       await perform("CLI found", `${names[runner.agent]} on ${runner.host ?? "this Mac"}`, async () => {
+        if (!runner.host && isCursorFamily(runner.agent)) {
+          const identity = await resolveBuildCli(ctx,undefined,
+            {...ctx.env,...await runnerEnv(ctx,runner,true)},runner.agent,false,true);
+          if (identity.kind === "grok") grokStatus = identity;
+          else if (identity.reason) throw Error(identity.reason);
+          return;
+        }
         const agent = runner.agent in AGENT_BINS ? runner.agent as AgentId : undefined;
         const found = (await (deps.detectAgents ?? detectAgents)(ctx, {host: runner.host ?? undefined, agent})).find(a => a.agent === runner.agent);
         if (!found?.found) throw Error(found?.install_hint ?? "Agent CLI not found");
@@ -66,6 +76,10 @@ export async function checkRunner(ctx: Ctx, id: string, deps: RunnerCheckDeps = 
       const local = runner.host === null;
       await perform("Signed in", local ? `Account ${account.name}` : `Account ${account.name} · checked by the test task on ${runner.host}`, async () => {
         if (!local) return;
+        if (grokStatus) {
+          if (grokStatus.reason) throw Error(grokStatus.reason);
+          return;
+        }
         const status = (await (deps.listAccounts ?? listAccounts)(ctx)).find(a => a.name === account.name);
         if (!status) throw Error(`Sign in to account ${account.name}`);
         if (status.signedIn === false) {

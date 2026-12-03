@@ -2,7 +2,7 @@ import {expect, test} from "bun:test";
 import {mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync} from "node:fs";
 import {join} from "node:path";
 import {availableModels} from "../src/models/available";
-import {parseAgyModels, parseCodexCache, parseCursorModels} from "../src/models/agent-listings";
+import {parseAgyModels, parseGrokModels, parseCodexCache, parseCursorModels} from "../src/models/agent-listings";
 import {execProcess} from "../src/exec/process";
 import type {Ctx, RunFn} from "../src/types";
 import {fakeCtx, tmpDir} from "./helpers";
@@ -20,7 +20,8 @@ function agentCtx(o: {path?: string; timeoutCapMs?: number} = {}): Ctx {
   const home = tmpDir();
   const run: RunFn = (argv, timeoutMs, options) => execProcess({argv, cwd: home, env: {HOME: home, PATH: `${o.path ?? AGENT_BIN}:/usr/bin:/bin`},
     timeoutMs: Math.min(timeoutMs, o.timeoutCapMs ?? 10_000), stdin: options?.stdin});
-  return fakeCtx({home, run});
+  const path = `${o.path ?? AGENT_BIN}:/usr/bin:/bin`;
+  return fakeCtx({home, run, env: { HOME: home, PATH: path }, which: name => Bun.which(name, { PATH: path })});
 }
 function fake(ctx: Ctx, name: "cursor-agent" | "agy", mode: string, models?: string) {
   const state = join(ctx.home, `.fake-${name}`);
@@ -157,4 +158,10 @@ test("a runner on another host has no local listing", async () => {
   mkdirSync(join(ctx.home, ".codex"));
   writeFileSync(join(ctx.home, ".codex", "models_cache.json"), CODEX_CACHE);
   expect(await availableModels(ctx, "codex@box", {agents: true})).toMatchObject({source: "none", models: null});
+});
+
+test("Grok model listings accept selected and available IDs, and ignore signed-out defaults", () => {
+  const list = "Default model: default\n\nAvailable models:\n  * default (default)\n  - grok-build\n";
+  expect(parseGrokModels(list)).toEqual([{ id: "default" }, { id: "grok-build" }]);
+  expect(parseGrokModels("You are not authenticated.\n" + list)).toEqual([]);
 });

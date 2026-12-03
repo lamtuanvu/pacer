@@ -5,7 +5,7 @@
 use crate::{
     AvailableModel, AvailableModels, ModelSource,
     available::{js_number, js_string, text},
-    discover::{CoreProcess, STDOUT_CAP, run_program, write_cache},
+    discover::{CoreProcess, STDOUT_CAP, capture_program, run_program, write_cache},
 };
 use pacer_js_json::{js_semantics::trim, quoted};
 use serde_json::Value;
@@ -29,25 +29,75 @@ const CODEX_NO_FOLDER: &str = "Codex's folder for this account was not found";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CliAgent {
     Cursor,
+    Grok,
     Agy,
 }
 
 impl CliAgent {
-    fn argv(self) -> [&'static str; 2] {
-        match self {
-            Self::Cursor => ["cursor-agent", "models"],
-            Self::Agy => ["agy", "models"],
+    /// Mirrors resolveBuildVersion. Generic aliases are safe for a model query only after a recognized version.
+    async fn binary(self, process: &CoreProcess) -> Option<&'static str> {
+        use regex::Regex;
+        use std::sync::LazyLock;
+        static CURSOR: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[a-f0-9]{7,40}$")
+                .unwrap_or_else(|_| unreachable!("static Cursor version pattern"))
+        });
+        static GROK: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)^grok [12]\.[0-9]{1,5}\.[0-9]{1,5}(?: \([a-z0-9_ .,\-]{1,80}\))?(?: \[unified\])?$").unwrap_or_else(|_| unreachable!("static Grok version pattern"))
+        });
+        let names: &[&str] = match self {
+            Self::Cursor => &["cursor-agent", "agent"],
+            Self::Grok => &["grok", "cursor-agent", "agent"],
+            Self::Agy => return Some("agy"),
+        };
+        let env: Vec<_> = process
+            .env
+            .iter()
+            .filter(|(key, _)| key == "HOME" || key == "PATH")
+            .cloned()
+            .collect();
+        let cwd = env
+            .iter()
+            .find(|(key, _)| key == "HOME")
+            .map_or_else(|| process.cwd.clone(), |(_, home)| PathBuf::from(home));
+        let probe = CoreProcess { env, cwd };
+        let mut migrated = None;
+        for name in names {
+            let Some(output) = capture_program(
+                &probe,
+                &[name, "--version"],
+                Duration::from_secs(3),
+                4096,
+                true,
+            )
+            .await
+            else {
+                continue;
+            };
+            let banner = String::from_utf8_lossy(&output);
+            if self == Self::Cursor && CURSOR.is_match(trim(&banner)) {
+                return Some(name);
+            }
+            if GROK.is_match(trim(&banner)) {
+                if self == Self::Grok {
+                    return Some(name);
+                }
+                migrated.get_or_insert(*name);
+            }
         }
+        migrated
     }
     fn label(self) -> &'static str {
         match self {
             Self::Cursor => "Cursor",
+            Self::Grok => "Grok Build",
             Self::Agy => "Antigravity",
         }
     }
     fn parse(self, stdout: &str) -> Vec<AvailableModel> {
         match self {
             Self::Cursor => parse_cursor_models(stdout),
+            Self::Grok => parse_grok_models(stdout),
             Self::Agy => parse_agy_models(stdout),
         }
     }
@@ -107,6 +157,13 @@ fn without_marker(name: &str) -> &str {
 
 /// `parseCursorModels`: `id - Name` lines.
 pub fn parse_cursor_models(stdout: &str) -> Vec<AvailableModel> {
+    if stdout
+        .lines()
+        .map(trim)
+        .any(|line| line == "Available models:")
+    {
+        return parse_grok_models(stdout);
+    }
     let mut models = Vec::new();
     for raw in stdout.split('\n') {
         let line = trim(raw);
@@ -120,6 +177,28 @@ pub fn parse_cursor_models(stdout: &str) -> Vec<AvailableModel> {
         models.push(entry(id, without_marker(trim(&line[at + 3..]))));
     }
     once(models)
+}
+
+fn parse_grok_models(stdout: &str) -> Vec<AvailableModel> {
+    let mut lines = stdout.lines().map(trim);
+    if lines
+        .clone()
+        .any(|line| line == "You are not authenticated.")
+        || !lines.any(|line| line == "Available models:")
+    {
+        return Vec::new();
+    }
+    once(
+        lines
+            .filter_map(|line| {
+                let raw = line
+                    .strip_prefix("* ")
+                    .or_else(|| line.strip_prefix("- "))?;
+                let id = raw.strip_suffix(" (default)").unwrap_or(raw);
+                plain_id(id).then(|| AvailableModel::new(id))
+            })
+            .collect(),
+    )
 }
 
 /// `parseAgyModels`: `id<TAB>Name` lines.
@@ -268,6 +347,10 @@ pub(crate) fn agent_listing(
             base.source = ModelSource::Codex;
             Some(codex_listing(user_home, account, base))
         }
+        "grok" => {
+            base.source = ModelSource::Grok;
+            Some(AgentListing::Cli(base, CliAgent::Grok))
+        }
         "cursor" => {
             base.source = ModelSource::Cursor;
             Some(AgentListing::Cli(base, CliAgent::Cursor))
@@ -289,8 +372,13 @@ pub(crate) async fn list_cli(
     process: &CoreProcess,
 ) -> AvailableModels {
     let label = agent.label();
-    let Some(stdout) = run_program(process, &agent.argv(), AGENT_LIST_TIMEOUT, STDOUT_CAP).await
-    else {
+    let output = match agent.binary(process).await {
+        Some(binary) => {
+            run_program(process, &[binary, "models"], AGENT_LIST_TIMEOUT, STDOUT_CAP).await
+        }
+        None => None,
+    };
+    let Some(stdout) = output else {
         base.note = Some(format!("{label} could not list its models"));
         return base;
     };

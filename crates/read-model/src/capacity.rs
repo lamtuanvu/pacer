@@ -182,6 +182,7 @@ pub fn display(id: &str) -> String {
         "codex" => "Codex".into(),
         "claude-code" => "Claude Code".into(),
         "cursor" => "Cursor".into(),
+        "grok" => "Grok Build".into(),
         "opencode" => "OpenCode".into(),
         _ => id.into(),
     }
@@ -627,6 +628,8 @@ let signed=if a["kind"]=="endpoint"{
 Value::Null}
 else if checked.iter().any(|p|truth(&p["signedOutReason"])){
 json!(false)}
+else if checked.iter().any(|p|p.get("cliSignedIn").is_some_and(Value::is_null)){
+Value::Null}
 else if !checked.is_empty(){
 json!(true)}
 else{

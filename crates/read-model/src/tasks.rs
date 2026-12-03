@@ -12,7 +12,7 @@ use std::path::Path;
 /// TS `parseRunnerId(id)?.account` (`src/config/runner-id.ts`): `agent#account@host`,
 /// valid only when the agent is one pacer knows.
 fn runner_account(id: &str) -> Option<&str> {
-    const AGENTS: &[&str] = &["claude-code", "codex", "cursor", "agy", "opencode"];
+    const AGENTS: &[&str] = &["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
     let segment = |s: &str| {
         s.as_bytes()
             .first()

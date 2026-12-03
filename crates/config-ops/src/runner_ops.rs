@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 #[cfg(test)]
 mod tests;
 
-const AGENTS: [&str; 5] = ["claude-code", "codex", "cursor", "agy", "opencode"];
+const AGENTS: [&str; 6] = ["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 const RUNNER_HINT: &str = "Check the runner id, account and host configuration.";
 
@@ -403,6 +403,18 @@ pub async fn runner_list(
                     bad["reason"].clone(),
                 );
             }
+            if let Some(reason) = provider
+                .and_then(|p| p["brokenReason"].as_str())
+                .filter(|s| !s.is_empty())
+            {
+                return row(
+                    &id,
+                    eligibility,
+                    "broken",
+                    Some(&Value::Null),
+                    json!(reason),
+                );
+            }
             match eligibility {
                 Some(e) if e["state"] == "ineligible" => {
                     let quota = e["reasons"]
@@ -595,6 +607,9 @@ fn add_runner(ctx: &Ctx, p: &Map<String, Value>) -> Result<Value, StrategyError>
         )));
     }
     let default = default_account(&strategy, agent);
+    let create_grok =
+        reference == "grok" && default.is_none() && strategy["accounts"].get("grok").is_none();
+    let default = default.or(create_grok.then_some("grok"));
     let kind = match agent {
         "claude-code" => "claude",
         "opencode" => "endpoint",
@@ -602,7 +617,7 @@ fn add_runner(ctx: &Ctx, p: &Map<String, Value>) -> Result<Value, StrategyError>
     };
     let account = named
         .or(default)
-        .filter(|name| strategy["accounts"][*name]["kind"] == kind)
+        .filter(|name| create_grok || strategy["accounts"][*name]["kind"] == kind)
         .ok_or_else(|| refuse("agent/account pairing not allowed or account not found"))?;
     let id = format!(
         "{agent}{}{}",
@@ -631,6 +646,14 @@ fn add_runner(ctx: &Ctx, p: &Map<String, Value>) -> Result<Value, StrategyError>
     let rank = p.get("rank").and_then(Value::as_f64).map(|r| r as usize);
     edit(home, |doc, current| {
         let e = |error: pacer_config::doc::EditError| refuse(error.to_string());
+        if create_grok {
+            doc.add_mapping_entry(
+                "accounts",
+                "grok",
+                &json!({"kind":"grok", "usage":"reactive"}),
+            )
+            .map_err(e)?;
+        }
         doc.add_mapping_entry("runners", &id, &Value::Object(settings))
             .map_err(e)?;
         let raw = doc.get_in(&path(&[json!("routing")])).map_err(e)?;

@@ -1,3 +1,4 @@
+import { discoverBuildClis } from "./build-clis";
 import { allowedPair, type AgentId } from "../config/accounts";
 import type { Strategy } from "../config/strategy";
 import { accountFolder } from "./role";
@@ -11,11 +12,12 @@ import { backupPath, readText } from "./fsx";
 import { readJson } from "../fsutil";
 import { migrateStrategy, migrationLines } from "../config/migrate";
 
-const BINS = ["claude", "codex", "cursor-agent", "cursor", "agy", "opencode", "arkcli", "ollama", "lms", "orca"] as const;
+const BINS = ["claude", "codex", "cursor-agent", "cursor", "grok", "agy", "opencode", "arkcli", "ollama", "lms", "orca"] as const;
 const PLANNER_BINS: Record<string, string> = { "claude-code": "claude", codex: "codex", cursor: "cursor-agent", opencode: "opencode" };
 
 export interface Detection {
   clis: Record<string, string | null>;
+  sharedBuildCli?: boolean;
   ollamaModel: string | null;
   lmstudioModel: string | null;
 }
@@ -42,8 +44,10 @@ export async function ollamaModel(ctx: Ctx): Promise<string | null> {
 
 export async function detect(ctx: Ctx): Promise<Detection> {
   const clis = Object.fromEntries(BINS.map((bin) => [bin, ctx.which(bin)]));
-  clis["cursor-agent"] ??= clis.cursor;
-  const d: Detection = { clis, ollamaModel: null, lmstudioModel: null };
+  const build = await discoverBuildClis(ctx);
+  clis["cursor-agent"] = build.cursor ?? clis.cursor;
+  clis.grok = build.grok;
+  const d: Detection = { clis, sharedBuildCli: build.shared, ollamaModel: null, lmstudioModel: null };
   if (clis.ollama) d.ollamaModel = await ollamaModel(ctx);
   if (clis.lms) {
     try {
@@ -78,6 +82,7 @@ export function starterStrategy(d: Detection, planner?: string): string {
   if (d.clis.claude) providers["claude-code"] = "{usage: quota}";
   if (d.clis.codex) providers.codex = "{usage: quota, allow_paid: false}";
   if (d.clis["cursor-agent"]) providers.cursor = "{usage: reactive, cooldown: 6h}";
+  if (d.clis.grok && !d.sharedBuildCli) providers.grok = "{usage: reactive, cooldown: 6h}";
   if (d.clis.agy) providers.agy = "{usage: reactive, cooldown: 6h}";
   if (d.clis.opencode) {
     if (d.clis.arkcli) providers.byteplus = '{via: opencode, model: "coding-plan/dola-seed-2.0-code", usage: quota, quota_source: arkcli}';
@@ -86,7 +91,7 @@ export function starterStrategy(d: Detection, planner?: string): string {
   }
   // A missing planner can still be configured for installation later.
   if (selected !== "opencode") providers[selected] ??= selected === "cursor" ? "{usage: reactive}" : "{usage: quota}";
-  const executors = ["codex", "cursor", "agy", "byteplus", "ollama", "lmstudio", "claude-code"].filter((p) => p !== selected && Object.hasOwn(providers, p));
+  const executors = ["codex", "cursor", "grok", "agy", "byteplus", "ollama", "lmstudio", "claude-code"].filter((p) => p !== selected && Object.hasOwn(providers, p));
   return [
     `planner: ${selected}`,
     Object.keys(providers).length ? "providers:" : "providers: {}",

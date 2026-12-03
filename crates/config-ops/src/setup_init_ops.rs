@@ -20,6 +20,7 @@ const BINS: &[&str] = &[
     "codex",
     "cursor-agent",
     "cursor",
+    "grok",
     "agy",
     "opencode",
     "arkcli",
@@ -27,7 +28,7 @@ const BINS: &[&str] = &[
     "lms",
     "orca",
 ];
-const AGENTS: &[&str] = &["claude-code", "codex", "cursor", "agy", "opencode"];
+const AGENTS: &[&str] = &["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
 const PLANNERS: &[&str] = &["claude-code", "codex", "cursor", "opencode"];
 
 fn planner_param(params: &Value) -> Result<String, CoreError> {
@@ -140,6 +141,18 @@ struct Detection {
 async fn detect(ctx: &Ctx, effects: &mut dyn SetupEffects) -> Result<Detection, CoreError> {
     let mut clis: HashMap<&'static str, bool> =
         BINS.iter().map(|b| (*b, which(ctx, b).is_some())).collect();
+    if clis["grok"] || which(ctx, "agent").is_some() {
+        // Core owns the version probe and recognizes a migrated alias without creating a second budget.
+        let build = effects.call(json!({"kind":"build_clis"})).await?;
+        let cursor = build["cursor"]
+            .as_bool()
+            .ok_or_else(|| unavailable("invalid build CLI discovery"))?;
+        let grok = build["grok"]
+            .as_bool()
+            .ok_or_else(|| unavailable("invalid build CLI discovery"))?;
+        clis.insert("cursor-agent", cursor);
+        clis.insert("grok", grok);
+    }
     if clis["cursor"] {
         clis.insert("cursor-agent", true);
     }
@@ -174,6 +187,9 @@ fn starter(d: &Detection, selected: &str) -> String {
     if has("cursor-agent") {
         add("cursor", "{usage: reactive, cooldown: 6h}".into());
     }
+    if has("grok") {
+        add("grok", "{usage: reactive, cooldown: 6h}".into());
+    }
     if has("agy") {
         add("agy", "{usage: reactive, cooldown: 6h}".into());
     }
@@ -206,6 +222,7 @@ fn starter(d: &Detection, selected: &str) -> String {
     let executors: Vec<&str> = [
         "codex",
         "cursor",
+        "grok",
         "agy",
         "byteplus",
         "ollama",

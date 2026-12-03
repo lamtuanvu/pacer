@@ -394,7 +394,7 @@ async fn duplicate(
 
 /// `headlessTurnPath(turnRunner(ctx, executor))` is not null.
 fn headless_turn(ctx: &Ctx, executor: &str) -> bool {
-    const AGENTS: [&str; 5] = ["claude-code", "codex", "cursor", "agy", "opencode"];
+    const AGENTS: [&str; 6] = ["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
     let opencode = pacer_config::strategy::load_strategy(&ctx.pacer_home)
         .ok()
         .and_then(|s| {
@@ -424,7 +424,7 @@ fn headless_turn(ctx: &Ctx, executor: &str) -> bool {
         return true;
     }
     let agent = if parsed { agent } else { executor };
-    matches!(agent, "codex" | "claude-code" | "cursor" | "agy")
+    matches!(agent, "codex" | "claude-code" | "cursor" | "grok" | "agy")
 }
 
 /// `turnCapable`: a local direct run whose executor resumes or replays headless.

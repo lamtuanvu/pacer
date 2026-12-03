@@ -5,7 +5,7 @@ import { accountEvidenceScope, mergeEvidence } from "../core/evidence";
 import { appliesTo, currentEvidence, evidenceDeadline, evidenceFact, readingEvidence } from "./evidence";
 import { evaluateEligibility } from "./eligibility";
 import { statusTimer } from "../usage/trace";
-import { accountSignIn } from "../usage/signin";
+import { accountSignIn, verifiedSignIn, type SignInState } from "../usage/signin";
 import { readPause, type PauseState } from "../core/pause";
 import { readHold, type ModeHold } from "../core/mode-hold";
 import { readEndpointState } from "../endpoints/state";
@@ -15,6 +15,7 @@ import { parseRunnerId, formatRunnerId, runnerDefaults, resolveRunner } from "..
 import type { AccountCfg, RunnerCfg } from "../config/accounts";
 import { readBlocked } from "../executors/blocked";
 import { readBroken } from "../exec/broken";
+import { isCursorFamily, resolveBuildCli } from "../exec/cursor-cli";
 import type { ProviderCfg, Strategy } from "../config/strategy";
 import { type ActivityProfile, loadActivity } from "../pace/activity";
 import { isCalendar } from "../pace/clock";
@@ -169,12 +170,31 @@ export async function computeStatus(
   const warnings = Object.values(s.accounts).filter(a => a.usageSource === "orca")
     .map(a => `account ${a.name}: usage_source orca is no longer read; using ${a.kind === "claude" || a.kind === "codex" ? "native" : "reactive"}`);
   const blocked = Object.fromEntries(Object.entries(readBlocked(ctx)).map(([id, mark]) => [resolveRunner(s, id)?.id ?? id, mark]));
-  const broken = Object.fromEntries(Object.entries(readBroken(ctx)).map(([id, mark]) => [resolveRunner(s, id)?.id ?? id, mark]));
   // Active limit marks, keyed by the exhausted.json key they were recorded under, so marks
   // written under an alias or agent id match the same way executorExclusion matches them.
   const marks = activeLimitObservations(ctx);
   const profile = opts.profile !== undefined ? opts.profile : await loadActivity(ctx).catch(() => null);
   trace("activity");
+  const loginPath = opts.servicePath ? undefined : cachedLoginPath(ctx.env, ctx.home);
+  const installed = (bin: string) => loginPath !== undefined ? onPath({PATH: loginPath}, bin) !== null : ctx.which(bin) !== null;
+  const buildAgents = new Set(Object.values(s.runners).filter(r => !r.host).map(r => r.agent).filter(isCursorFamily));
+  const buildClis = new Map(await Promise.all([...buildAgents].map(async agent => {
+    const env = { ...ctx.env, HOME: ctx.home, PATH: loginPath ?? ctx.env.PATH };
+    return [agent, await resolveBuildCli(ctx, loginPath, env, agent, opts.cacheOnly)] as const;
+  })));
+  // Both aliases enter the same Grok login. Keep the existing Cursor budget authoritative while it is enabled.
+  const sharedGrok = buildClis.get("cursor")?.kind === "grok" && buildClis.get("grok")?.kind === "grok"
+    && Object.values(s.runners).some(r => r.agent === "cursor" && !r.host && r.enabled !== false);
+  const localSignIn = (runner: RunnerCfg, account: AccountCfg, scope: EvidenceScope): SignInState => {
+    const cli = isCursorFamily(runner.agent) ? buildClis.get(runner.agent) : undefined;
+    if (cli?.kind === "grok" || runner.agent === "grok") {
+      const observedAt = cli?.observedAt;
+      return cli?.signedIn && observedAt !== undefined
+        ? verifiedSignIn(ctx, scope, "run grok login", () => observedAt)
+        : { signedIn: cli?.signedIn ?? null, reason: cli?.reason };
+    }
+    return accountSignIn(ctx, account, scope);
+  };
   // Evaluate an account once; every runner draws on this same budget.
   const budgets = await Promise.all(Object.values(s.accounts).map(async (account) => {
     const runners = Object.values(s.runners).filter(r => r.account === account.name);
@@ -211,7 +231,7 @@ export async function computeStatus(
     if (auth) incoming.availability.push(evidenceFact(auth.scope, "execution", auth.at, auth.at + AUTH_LIFETIME_S, "authentication_failed", "unavailable"));
     for (const runner of runners.filter(r => r.host === null && (opts.includePlannerSignIn || !(r.agent === s.planner.agent && r.account === s.planner.account)))) {
       const runnerScope = { ...scope, runner: runner.name, model: runner.model ?? "default", host: "local" };
-      const signIn = accountSignIn(ctx, account, runnerScope);
+      const signIn = localSignIn(runner, account, runnerScope);
       // A newer local login repairs only matching authentication facts, never quota or remote evidence.
       for (const recoveredScope of signIn.recoveredScopes ?? []) {
         incoming.availability.push(evidenceFact(recoveredScope, "session-log",
@@ -257,11 +277,7 @@ export async function computeStatus(
   }));
   trace("budgets");
   const byAccount = Object.fromEntries(budgets.map(b => [b.account.name, b]));
-  // The PATH a local run would use: the login shell's once read (never waited on here), else the service's.
-  // Strict work (the caller passes `servicePath`) runs with the service's environment, and its certification checks
-  // the binary there.
-  const loginPath = opts.servicePath ? undefined : cachedLoginPath(ctx.env, ctx.home);
-  const installed = (bin: string) => loginPath !== undefined ? onPath({PATH: loginPath}, bin) !== null : ctx.which(bin) !== null;
+  const broken = Object.fromEntries(Object.entries(readBroken(ctx)).map(([id, mark]) => [resolveRunner(s, id)?.id ?? id, mark]));
   const providers: ProviderStatus[] = Object.values(s.runners).map(runner => {
     const { account, reading, endpointReason, endpointNotTested, scope, snapshot, usage, unlimited } = byAccount[runner.account];
     const runnerScope = { ...scope, runner: runner.name, model: runner.model ?? "default", host: runner.host ?? "local" };
@@ -273,18 +289,23 @@ export async function computeStatus(
     const live = windows.filter(w => !w.stale), binding = bindingWindow(live) ?? bindingWindow(windows);
     const verdict: Verdict = usage === "unmetered" && !windows.length ? "UNMETERED" : unlimited && !windows.length ? "OK" : live.length ? binding?.verdict ?? "UNKNOWN" : "UNKNOWN";
     // Remote and endpoint runners have separate authentication; local login files do not describe them.
-    const signIn = (opts.includePlannerSignIn || !(runner.agent === s.planner.agent && runner.account === s.planner.account)) && runner.host === null && account.kind !== "endpoint" ? accountSignIn(ctx, account, runnerScope) : null;
+    const cli = !runner.host && isCursorFamily(runner.agent) ? buildClis.get(runner.agent) : undefined;
+    const usesGrok = cli?.kind === "grok" || runner.agent === "grok";
+    const signIn = (usesGrok || opts.includePlannerSignIn || !(runner.agent === s.planner.agent && runner.account === s.planner.account)) && runner.host === null && account.kind !== "endpoint" ? localSignIn(runner, account, runnerScope) : null;
+    const brokenReason = broken[runner.name]?.reason ?? (cli?.path && cli.signedIn !== false ? cli.reason : undefined);
     const provider: ProviderStatus = {
       id: runner.name, account: account.name, usage, windows, binding, verdict,
       ...(!s.legacy ? {agent: runner.agent} : {}),
       ...(account.source === "orca" && (account.kind === "claude" || account.kind === "codex") && !orcaAccountHome(ctx, account.kind, account.orcaAccount ?? "") ? { unavailableReason: "account folder not found" } : {}),
+      ...(usesGrok ? { cliSignedIn: signIn?.signedIn ?? null } : {}),
+      ...(sharedGrok && runner.agent === "grok" ? { unavailableReason: "The Cursor route already uses this Grok account. Disable Cursor to route it as grok." } : {}),
       ...(signIn?.signedIn === false ? { signedOutReason: signIn.reason } : {}),
       ...(endpointReason ? {unavailableReason: endpointReason} : {}),
       ...(endpointNotTested ? {endpointNotTested: true as const} : {}),
-      installed: runner.host !== null || installed(BINARIES[runner.agent] ?? runner.agent),
+      installed: runner.host !== null || (cli ? !!cli.path : installed(BINARIES[runner.agent] ?? runner.agent)),
       stale: reading.stale || windows.some(w => w.stale),
       ...(blocked[runner.name] ? { blockedReason: blocked[runner.name].reason, blockedUntil: blocked[runner.name].until } : {}),
-      ...(broken[runner.name] ? { brokenReason: broken[runner.name].reason } : {}),
+      ...(brokenReason ? { brokenReason } : {}),
       ...(reading.error ? { error: reading.error } : {}),
       ...(reading.error && reading.errorCode ? { errorCode: reading.errorCode } : {}),
       evidenceScope: scope, evidenceRevision: snapshot.revision,

@@ -148,10 +148,15 @@ export async function accountListPart(ctx: Ctx, s: Strategy, orca: Awaited<Retur
   const scope = accountEvidenceScope(a, s.hosts);
   const checked = runners.filter(r => r.host === null && a.kind !== "endpoint"
     && !(r.agent === s.planner.agent && r.account === s.planner.account))
-    .map(r => accountSignIn(ctx, a, {...scope, runner: r.name, model: r.model ?? "default", host: "local"}));
+    .map(r => {
+      const provider = st.providers.find(p => p.id === r.id);
+      if (provider && "cliSignedIn" in provider) return { signedIn: provider.cliSignedIn };
+      return accountSignIn(ctx, a, {...scope, runner: r.name, model: r.model ?? "default", host: "local"});
+    });
   const signedIn = a.kind === "endpoint" ? null
     : runners.length && runners.every(r => r.host !== null) ? accountAuthFailure(ctx, scope) ? false : null
     : checked.some(v => v.signedIn === false) ? false
+    : checked.some(v => v.signedIn == null) && (a.kind === "grok" || a.kind === "cursor") ? null
     : checked.length ? true
     : accountSignIn(ctx, a, scope).signedIn ?? (accountAuthFailure(ctx, scope) ? false : null);
   return {label: identity?.label, signedIn: signedIn ?? (identity ? true : null), usageReading, usageState: st.accounts?.find(row => row.name === a.name)?.usageState,
