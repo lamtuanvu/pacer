@@ -343,13 +343,28 @@ fn last_assistant_text(path: &Path) -> String {
     latest
 }
 
+/// Read the last `TAIL_BYTES` of a regular file, like `tailFile` in `src/session/reports.ts`.
+/// Non-regular paths (devices, FIFOs, sockets) are refused: `/dev/zero` reports size 0 and
+/// never reaches EOF, so an unbounded read would hang or exhaust memory.
 fn tail_file(path: &Path) -> io::Result<String> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
     let mut file = File::open(path)?;
-    let size = file.metadata()?.len() as usize;
-    let start = size.saturating_sub(TAIL_BYTES);
-    file.seek(SeekFrom::Start(start as u64))?;
-    let mut buf = Vec::with_capacity(size - start);
-    file.read_to_end(&mut buf)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let size = file.metadata()?.len();
+    let start = size.saturating_sub(TAIL_BYTES as u64);
+    file.seek(SeekFrom::Start(start))?;
+    let mut buf = Vec::with_capacity((size - start) as usize);
+    file.take(TAIL_BYTES as u64).read_to_end(&mut buf)?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
@@ -412,4 +427,38 @@ fn now_secs() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn tail_file_reads_only_the_last_tail_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        let mut body = vec![b'a'; 1024 * 1024];
+        body.extend_from_slice(b"END");
+        fs::write(&path, &body).unwrap();
+
+        let tail = tail_file(&path).unwrap();
+        assert_eq!(tail.len(), TAIL_BYTES);
+        assert!(tail.ends_with("END"));
+    }
+
+    #[test]
+    fn tail_file_refuses_non_regular_paths_without_blocking() {
+        // /dev/zero reports size 0 and never reaches EOF; a regression would hang here.
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(tail_file(Path::new("/dev/zero")).is_err());
+        });
+        let refused = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("tail_file hung on /dev/zero");
+        assert!(refused, "/dev/zero must be refused, not read");
+    }
 }

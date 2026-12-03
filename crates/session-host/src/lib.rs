@@ -4,5 +4,6 @@ pub mod host;
 pub mod hub;
 pub mod pipe;
 pub mod pty;
+mod pty_reader;
 pub mod run_dir;
 pub mod socket;

@@ -2,6 +2,7 @@
 use crate::{
     hub::{HostProtocol, Hub, HubHandlers, frame_type},
     pipe, pty,
+    pty_reader::spawn_pty_reader,
     run_dir::WRAPPER_SH,
     socket,
 };
@@ -23,7 +24,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::{self, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, Mutex, OnceLock},
@@ -300,24 +301,10 @@ async fn session_host_admitted(
         guard.pty_master = Some(master);
     }
 
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-    if let Some(mut rdr) = reader {
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 16_384];
-            loop {
-                match rdr.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if out_tx.send(buf[..n].to_vec()).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-    } else {
-        drop(out_tx);
-    }
+    let mut out_rx = match reader {
+        Some(rdr) => spawn_pty_reader(rdr),
+        None => tokio::sync::mpsc::channel::<Vec<u8>>(1).1,
+    };
 
     let (listener, sock_path) = bind_session_socket(dir);
     let accept_handle = listener.map(|listener| {
