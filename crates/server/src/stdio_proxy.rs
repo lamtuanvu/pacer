@@ -199,6 +199,10 @@ async fn forward_input<
     // `msg.wait` blocks for minutes; the core answers other requests meanwhile, so waits run beside the loop.
     let mut waits = tokio::task::JoinSet::<Option<Vec<u8>>>::new();
     let mut wait_ids = HashMap::new();
+    // Native host ops wait for their job and call Core's plugin door; they must
+    // run beside the loop so its Core channel keeps pumping private replies.
+    let mut host_ops = tokio::task::JoinSet::<Option<Vec<u8>>>::new();
+    let mut host_ids = HashMap::new();
     loop {
         line.clear();
         // `read_until` is cancel safe: a partial line stays in `line` for the next call.
@@ -207,6 +211,9 @@ async fn forward_input<
                 read = input.read_until(b'\n', &mut line) => break read?,
                 Some(done) = waits.join_next_with_id(), if !waits.is_empty() => {
                     wait_done(out, &mut wait_ids, done).await?;
+                }
+                Some(done) = host_ops.join_next_with_id(), if !host_ops.is_empty() => {
+                    wait_done(out, &mut host_ids, done).await?;
                 }
                 Some(frame) = plugins.frames.recv() => {
                     core.write_all(&frame).await?;
@@ -224,6 +231,9 @@ async fn forward_input<
                 tokio::select! {
                     Some(done) = waits.join_next_with_id(), if !waits.is_empty() => {
                         wait_done(out, &mut wait_ids, done).await?;
+                    }
+                    Some(done) = host_ops.join_next_with_id(), if !host_ops.is_empty() => {
+                        wait_done(out, &mut host_ids, done).await?;
                     }
                     Some(frame) = plugins.frames.recv(), if !plugins.tasks.is_empty() => {
                         core.write_all(&frame).await?;
@@ -683,8 +693,35 @@ async fn forward_input<
                     }
                     continue;
                 }
+                if crate::native::needs_native(op.name) {
+                    // B8-2: host.check and host.repo.setup run natively here too;
+                    // the S2 door reaches Core's bundled plugin registry over
+                    // this connection's private `_internal.plugins` channel.
+                    // `call_host_native` emits the one debug trace per request.
+                    let link: crate::native::plugins::CoreLink = (
+                        std::sync::Arc::clone(&plugins.link)
+                            as std::sync::Arc<dyn pacer_plugin_ops::ipc::CoreIpc>,
+                        String::new(),
+                    );
+                    let bridge: Box<dyn pacer_plugin_ops::extension::ExtensionCalls> =
+                        Box::new(crate::native::extension_calls::DoorCalls::new(link));
+                    let work_ctx = request_ctx.clone();
+                    let reply_id = request.get("id").cloned();
+                    let op_name: &'static str = op.name;
+                    let task = host_ops.spawn(async move {
+                        let result = crate::native::call_host_native(
+                            &work_ctx, op_name, params, bridge, true,
+                        )
+                        .await;
+                        reply_id.and_then(|id| rpc_line(&id, result).ok())
+                    });
+                    if let Some(id) = request.get("id") {
+                        host_ids.insert(task.id(), id.clone());
+                    }
+                    continue;
+                }
                 if crate::native::needs_host_effects(op.name) {
-                    use pacer_config_ops::host_check_clean_setup_ops::{Admission, admit};
+                    use pacer_host_ops::host_check_clean_setup_ops::{Admission, admit};
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     let result = match admit(&request_ctx, op.name, &params) {
                         Ok(Admission::Core) => {

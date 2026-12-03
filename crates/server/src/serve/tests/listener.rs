@@ -170,11 +170,11 @@ async fn host_effects_bridge_to_core_over_http() {
     };
     let setup = r#"{"alias":"dev","key":"github.com/acme/app","consent":true}"#;
     let response = post("host.repo.setup", setup).await;
-    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-    let bridged = format!(
-        r#"{{"path":"/_internal/host-effects","body":{{"request":{{"kind":"host.repo.setup","params":{setup}}}}}}}"#
-    );
-    assert!(response.contains(&bridged), "{response}");
+    // B8-2: host.repo.setup runs natively now. This fixture has no local checkout
+    // for the mapped key, so the native path refuses before any plugin call and
+    // no whole-operation bridge echo comes back from Core.
+    assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    assert!(!response.contains(r#""path""#), "{response}");
     for refused in [
         r#"{"alias":"dev","key":"github.com/acme/app"}"#,
         r#"{"alias":"nosuchhost","key":"github.com/acme/app","consent":true}"#,
@@ -187,10 +187,16 @@ async fn host_effects_bridge_to_core_over_http() {
     for op in ["host.check", "host.clean", "host.terminal"] {
         let response = post(op, r#"{"alias":"dev"}"#).await;
         assert!(response.starts_with("HTTP/1.1 200"), "{op}: {response}");
-        let bridged = format!(
-            r#"{{"path":"/_internal/host-effects","body":{{"request":{{"kind":"{op}","params":{{"alias":"dev"}}}}}}}}"#
-        );
-        assert!(response.contains(&bridged), "{op}: {response}");
+        if op == "host.check" {
+            // B8-2: host.check is native; only its plugin legs reach Core, not
+            // the whole operation through the host effects bridge.
+            assert!(!response.contains("/_internal/host-effects"), "{op}: {response}");
+        } else {
+            let bridged = format!(
+                r#"{{"path":"/_internal/host-effects","body":{{"request":{{"kind":"{op}","params":{{"alias":"dev"}}}}}}}}"#
+            );
+            assert!(response.contains(&bridged), "{op}: {response}");
+        }
         let refused = post(op, r#"{"alias":"nosuchhost"}"#).await;
         assert!(
             refused.contains("unknown host nosuchhost"),

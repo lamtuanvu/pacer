@@ -178,7 +178,13 @@ function taskStore(pacerHome: string, exact: boolean) {
   for (const suffix of ["", "-wal"]) if (existsSync(path + suffix)) cpSync(path + suffix, join(copy, `tasks.db${suffix}`));
   const db = new Database(join(copy, "tasks.db"));
   try {
-    const schema = db.query<{type: string; name: string; sql: string | null}, []>("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all();
+    // The Rust store opens the same database with the messaging schema registered;
+    // the fixture Core's task store does not. Those tables are unrelated to host
+    // effects and are created lazily by whichever runtime opens the DB first, so
+    // freeze the golden over the task schema both runtimes share.
+    const relevant = (name: string) => !/^(?:messages|msg_|work_refresh$)/.test(name);
+    const schema = db.query<{type: string; name: string; sql: string | null}, []>("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").all()
+      .filter(entry => relevant(entry.name));
     const rows = schema.filter(entry => entry.type === "table").map(({name}) => [name, db.query<Record<string, unknown>, []>(`SELECT * FROM "${name}" ORDER BY rowid`).all()
       .map(row => ({
         ...row,
@@ -416,9 +422,11 @@ describe("HTTP front door", () => {
     expect(native.trace).toContain("native host.clean");
     expect(forwarded.trace).not.toMatch(TRACED);
     const bridge = "/_internal/host-effects";
-    // check, app check, unmapped, missing local repo, two deduplicated checks, unreachable, two broken host checkouts,
-    // clean; then the work grant, forwarded.
-    expect(native.calls).toEqual([...Array(10).fill(bridge), "/v3/ops/host.check"]);
+    // B8-2: host.check never reaches Core now. Only host.clean (not ported) uses
+    // the bridge, and the work grant is still forwarded.
+    expect(native.calls.filter(call => call === bridge)).toHaveLength(1);
+    expect(native.calls.filter(call => call === "/v3/ops/host.check")).toHaveLength(1);
+    expect(native.trace.match(/native host\.check/g) ?? []).toHaveLength(17);
     expect(forwarded.calls).not.toContain(bridge);
     // Bearer clean refusals, app refusal, bearer and app dry runs, clean.
     expect(forwarded.calls.filter(call => call === "/v3/ops/host.clean")).toHaveLength(REFUSALS.filter(([op]) => op === "host.clean").length + 1 + DRY_RUNS.length + 1 + 1);
@@ -508,9 +516,11 @@ describe("stdio front door", () => {
     expect(enforced).not.toMatch(TRACED);
     expect(granted).not.toMatch(TRACED);
     for (const trace of forwarded.sessions) expect(trace).not.toMatch(TRACED);
-    // Admitted requests are forwarded unchanged: check, unmapped, unreachable, two broken host checkouts, clean; then
-    // the enforcement and work-grant sessions.
-    expect(native.calls).toEqual([...Array(5).fill("host.check"), "host.clean", "host.check", "host.clean", "host.check", "host.clean"]);
+    // B8-2: host.check is native on stdio; only the work grant forwards it.
+    // host.clean (not ported) and the work grant still reach Core.
+    expect(native.calls.filter(call => call === "host.check")).toHaveLength(2);
+    expect(native.calls.filter(call => call === "host.clean")).toHaveLength(3);
+    expect(operator.match(/native host\.check/g) ?? []).toHaveLength(12);
     expect(forwarded.calls.filter(call => call === "host.check")).toHaveLength(REFUSALS.filter(([op]) => op === "host.check").length + 5 + 2);
 
     const r = native.out as Record<string, any>;

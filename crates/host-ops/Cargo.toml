@@ -1,0 +1,27 @@
+[package]
+name = "pacer-host-ops"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+pacer-foundation = { path = "../foundation", features = ["async"] }
+pacer-config = { path = "../config" }
+pacer-lifecycle = { path = "../lifecycle" }
+pacer-store = { path = "../store" }
+pacer-repos = { path = "../repos" }
+pacer-config-ops = { path = "../config-ops" }
+pacer-plugin-ops = { path = "../plugin-ops" }
+ryu-js = "1"
+regex = "1"
+uuid = { version = "1", features = ["v4"] }
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

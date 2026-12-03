@@ -1,4 +1,5 @@
 pub(crate) mod agent_apply_sync;
+pub(crate) mod extension_calls;
 use pacer_assistant_ops::assistant_ops;
 use pacer_config_ops::config_get_ops;
 use pacer_foundation::{
@@ -35,12 +36,12 @@ pub use pacer_task_ops::session_lifecycle_ops::session_lifecycle_stays_forwarded
 use pacer_update::desktop_reconcile_ops;
 pub(crate) mod dispatch_lifecycle_sync;
 use pacer_config_ops::engine_ops;
-use pacer_config_ops::host_check_clean_setup_ops;
 use pacer_config_ops::host_mut_ops;
 use pacer_config_ops::host_read_ops;
 use pacer_config_ops::limits_refresh_ops;
 pub(crate) use pacer_core_bridge::host_mut_sync;
 pub(crate) use pacer_core_bridge::host_read_sync;
+use pacer_host_ops::host_check_clean_setup_ops;
 use pacer_task_ops::attention_ops;
 use pacer_task_ops::files_search_ops;
 use pacer_task_ops::job_ops;
@@ -106,7 +107,26 @@ pub use dependency_writes::dependencies_waive_stays_forwarded;
 pub use desktop_reconcile_ops::desktop_reconcile_stays_forwarded;
 pub use discovery_ops::discovery_stays_forwarded;
 pub(crate) use dispatch_lifecycle_sync::dispatch_lifecycle_stays_forwarded;
-pub(crate) use host_check_clean_setup_ops::{host_stays_forwarded, needs_host_effects};
+pub(crate) use host_check_clean_setup_ops::{
+    host_stays_forwarded, needs_host_effects, needs_native,
+};
+
+/// Native `host.check` / `host.repo.setup` entry for both doors. The job runtime
+/// is slice-local until the shared B1/B3 runtime lands; the SSH legs go through
+/// the S2 plugin door, which issues the one-use grants in TypeScript (SEC-6).
+pub async fn call_host_native(
+    ctx: &Ctx,
+    op: &str,
+    params: serde_json::Value,
+    plugins: Box<dyn pacer_plugin_ops::extension::ExtensionCalls>,
+    wait: bool,
+) -> Result<serde_json::Value, CoreError> {
+    if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
+        eprintln!("native {op}");
+    }
+    let jobs = pacer_host_ops::jobs::FileJobs;
+    host_check_clean_setup_ops::call_native(ctx, op, params, &jobs, plugins, wait).await
+}
 pub(crate) use host_read_ops::{needs_host_read_bridge, needs_host_read_injection};
 pub use insights_ops::insights_stays_forwarded;
 #[doc(hidden)]

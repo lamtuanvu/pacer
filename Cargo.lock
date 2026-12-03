@@ -1719,6 +1719,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-host-ops"
+version = "0.0.0"
+dependencies = [
+ "pacer-config",
+ "pacer-config-ops",
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "pacer-plugin-ops",
+ "pacer-repos",
+ "pacer-store",
+ "regex",
+ "ryu-js",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "pacer-install"
 version = "0.0.0"
 dependencies = [
@@ -2122,6 +2141,7 @@ dependencies = [
  "pacer-dispatch-ops",
  "pacer-engine",
  "pacer-foundation",
+ "pacer-host-ops",
  "pacer-install",
  "pacer-issues",
  "pacer-lifecycle",
