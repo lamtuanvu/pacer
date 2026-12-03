@@ -15,6 +15,7 @@ import { makeCtx } from "../ctx";
 import { loadStrategy } from "../config/strategy";
 import { validateExecution } from "../config/execution";
 import { fileURLToPath } from "node:url";
+import { selfCommand } from "../tasks/api";
 import { pruneSessions } from "../session/retention";
 import type { InteractionMode } from "../tasks/types";
 import { stat } from "node:fs/promises";
@@ -79,9 +80,7 @@ export function startRun(spec: RunSpec): { pid: number } | { error: string } {
       chmodSync(spec.dir,0o700); if(taskRun) chmodSync(dirname(spec.dir),0o700);
       writeFileSync(join(spec.dir,"session.json"),JSON.stringify({interactive,interactionMode:spec.interactionMode,taskId:spec.taskId,takeover:spec.takeover,...(spec.terminal?{terminal:true}:{}),argv,cwd:spec.cwd,...(spec.keepColor?.length?{keepColor:spec.keepColor}:{}),pacerHome:ctx.pacerHome,capBytes:(spec.sessionLogMb ?? execution?.sessionLogMb ?? 8)*1024*1024}),{mode:0o600});
       // Bun source runs and compiled binaries both re-enter through the CLI.
-      command=/(^|\/)bun(?:\.exe)?$/.test(process.execPath)
-        ? [process.execPath,fileURLToPath(new URL("../cli.ts",import.meta.url)),"_session",spec.dir]
-        : [process.execPath,"_session",spec.dir];
+      command=[...selfCommand(process.argv, process.execPath, process.env), "_session", spec.dir];
       pruneSessions(ctx,execution?.sessionRetentionDays ?? 14);
     }
     attachRunEvidenceSync(ctx, lease, spec.dir);

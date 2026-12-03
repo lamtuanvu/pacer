@@ -38,7 +38,7 @@ import { appendLabel } from "./labels";
 import { executorExclusion } from "../executors/availability";
 import { spawnSync } from "node:child_process";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { KINDS, type Strategy, loadStrategy } from "../config/strategy";
 import { validateExecution } from "../config/execution";
@@ -140,7 +140,23 @@ export interface DelegateInput { difficulty?: Difficulty; difficultySource?: "br
 export type SpawnRunner = (ctx: Ctx, taskId: string) => number | undefined;
 
 /** How to re-invoke this pacer: `bun src/cli.ts` in development, the compiled binary otherwise. */
-export function selfCommand(argv: string[] = process.argv, execPath: string = process.execPath): string[] {
+export function isExecutable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function selfCommand(
+  argv: string[] = process.argv,
+  execPath: string = process.execPath,
+  env: Record<string, string | undefined> = process.env,
+  executable: (path: string) => boolean = isExecutable,
+): string[] {
+  const preferred = env.PACER_BIN;
+  if (preferred && executable(preferred)) return [preferred];
   const script = argv[1] ?? "";
   // In a compiled binary a worker's argv[1] is its embedded entrypoint (/$bunfs/root/... or B:\~BUN\root\...),
   // which the binary would read as an unknown command.

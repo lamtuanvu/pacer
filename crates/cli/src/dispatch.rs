@@ -107,6 +107,22 @@ pub fn main(argv: Vec<String>) -> i32 {
             let _ = crate::self_repair::is_current(&core, version, &env);
         }
     }
+    // Native commands that no longer reach pacer-core.
+    if args.first().is_some_and(|a| a == "mcp") {
+        return crate::commands::mcp::mcp(&args[1..], &env);
+    }
+    if args.first().is_some_and(|a| a == "_run") {
+        return crate::commands::internal::run_task(&args[1..], &env);
+    }
+    if args.first().is_some_and(|a| a == "_session") {
+        return crate::commands::internal::session_host(&args[1..], &env);
+    }
+    if args.first().is_some_and(|a| a == "_task-history") {
+        return crate::commands::internal::task_history(&args[1..], &env);
+    }
+    if args.first().is_some_and(|a| a == "_activity") {
+        return crate::commands::internal::activity(&args[1..], &env);
+    }
     match resolve_core(&env, &exe) {
         Ok(core) => {
             let mut child = child_env(&env, &exe);
@@ -139,8 +155,12 @@ pub fn main(argv: Vec<String>) -> i32 {
                         2
                     }
                 }
-            } else {
+            } else if matches!(args, [a, b, _] if a == "plugin" && b == "run") {
                 exec_core(&core, args, &env)
+            } else {
+                let cmd = args.first().cloned().unwrap_or_default();
+                eprintln!("pacer: unknown command \"{cmd}\"");
+                2
             }
         }
         Err(error) => {

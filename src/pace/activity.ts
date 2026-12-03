@@ -4,6 +4,7 @@ import { CursorStore, reusable, type Cursor } from "../usage/cursors";
 import { statusTimer } from "../usage/trace";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { selfCommand } from "../tasks/api";
 import { existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "../fsutil";
@@ -205,8 +206,7 @@ export async function rebuildActivity(ctx: Ctx): Promise<ActivityProfile> {
 export type RebuildTrigger = (ctx: Ctx) => void;
 
 export const backgroundRebuild: RebuildTrigger = (ctx) => {
-  const script = process.argv[1] ?? "";
-  const cmd = /\.(ts|js|mjs)$/.test(script) ? [process.execPath, script] : [process.execPath];
+  const cmd = selfCommand(process.argv, process.execPath, process.env);
   const isPacer = (cmd.length === 2 && /cli\.(ts|js)$/.test(cmd[1]))
     || (cmd.length === 1 && !/(^|\/)bun(\.exe)?$/.test(cmd[0]));
   if (!isPacer) {
