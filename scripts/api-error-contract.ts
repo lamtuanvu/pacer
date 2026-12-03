@@ -6,7 +6,7 @@ import { httpStatus, rpcError, toApiError, type ApiErrorCode } from "../src/api/
 import { opNames } from "../src/api/ops";
 
 const root = resolve(import.meta.dir, "..");
-const source = readFileSync(resolve(root, "src/api/errors.ts"), "utf8");
+const source = readFileSync(resolve(root, "packages/protocol-schema/src/api-errors.ts"), "utf8");
 const table = source.match(/const STATUS: Record<ApiErrorCode, number> = \{([\s\S]*?)\};/)?.[1];
 if (!table) throw new Error("API status table not found");
 const codes = [...table.matchAll(/\b([a-z][a-z_]+):\s*\d+/g)].map((match) => match[1] as ApiErrorCode);
