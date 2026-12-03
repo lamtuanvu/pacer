@@ -2039,6 +2039,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-screen"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pacer-server"
 version = "0.0.0"
 dependencies = [

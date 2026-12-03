@@ -250,6 +250,9 @@ jobs:
       - name: Build the SQLite cross-runtime proof
         if: ${{ env.RUN_CHECKS == 'true' && needs.changes.outputs.full == 'true' }}
         run: cargo build --locked -p pacer-sqlite-proof --bin pacer-sqlite-proof
+      - name: Build the native terminal screen gate driver
+        if: ${{ env.RUN_CHECKS == 'true' && needs.changes.outputs.full == 'true' }}
+        run: cargo build --locked -p pacer-screen --example replay_candidate
       - name: Build the task store parity probe
         if: ${{ env.RUN_CHECKS == 'true' && needs.changes.outputs.full == 'true' }}
         run: cargo build --locked -p pacer-store --bin task_store_probe
@@ -276,6 +279,7 @@ jobs:
         env:
           PACER_SQLITE_PROOF_BIN: ${{ github.workspace }}/target/debug/pacer-sqlite-proof
           PACER_STORE_PROBE_BIN: ${{ github.workspace }}/target/debug/task_store_probe
+          PACER_SCREEN_DRIVER: ${{ github.workspace }}/target/debug/examples/replay_candidate
           SHARD_INDEX: ${{ matrix.shard }}
           SHARD_COUNT: 8
           SHARD_EXCLUDE_MACOS: "1"
