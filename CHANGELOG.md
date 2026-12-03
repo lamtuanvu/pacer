@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-03
+
 ### Added
 
 - Cursor routes keep working when the CLI migrates to Grok Build. Machines with both CLIs can also configure `grok` as a separate executor with its own account and reactive limit tracking.
