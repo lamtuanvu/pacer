@@ -20,14 +20,14 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 18 | 15 | 3 | 5482 |
 | `src-unit` | 1034 | 944 | 90 | 161475 |
-| `kept` | 387 | 275 | 112 | 38556 |
-| `parity` | 166 | 153 | 13 | 31997 |
+| `kept` | 388 | 276 | 112 | 38699 |
+| `parity` | 165 | 152 | 13 | 31863 |
 | `plugin` | 48 | 41 | 7 | 9219 |
-| **Total** | 1653 | 1428 | 225 | 246729 |
+| **Total** | 1653 | 1428 | 225 | 246738 |
 
 Data files: 280 in 59 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
-Code files that reach `src/` transitively: 1454, of which 217 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
+Code files that reach `src/` transitively: 1453, of which 217 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
 ## Code files
 
@@ -910,7 +910,7 @@ Code files that reach `src/` transitively: 1454, of which 217 are `kept` (direct
 | `test/live-upgrade.test.ts` | test | `src-unit` | src | 133 | 3 | yes | live |
 | `test/login-env.test.ts` | test | `src-unit` | src | 265 | 5 | yes | login |
 | `test/m1-gate.test.ts` | test | `src-unit` | src | 79 | 1 | yes | m1 |
-| `test/m3-test-triage.test.ts` | test | `parity` | parity | 134 | 2 | yes | m3 |
+| `test/m3-test-triage.test.ts` | test | `kept` | none | 143 | 0 | no | m3 |
 | `test/machine-cli.test.ts` | test | `src-unit` | src | 53 | 4 | yes | machine |
 | `test/managed-status-browser.test.ts` | test | `kept` | none | 51 | 0 | no | managed |
 | `test/mcp-assistant.test.ts` | test | `src-unit` | src | 159 | 9 | yes | mcp |
@@ -1724,7 +1724,7 @@ Code files that reach `src/` transitively: 1454, of which 217 are `kept` (direct
 | `test/fixtures/opencode-retry-ratelimit.ansi` | 1 | `src-unit` |
 | `test/fixtures/opencode-stats-cost.json` | 1 | `src-unit` |
 | `test/fixtures/opencode-working-source.ansi` | 1 | `src-unit` |
-| `test/fixtures/orca` | 35 | `src-unit`, `parity` |
+| `test/fixtures/orca` | 35 | `src-unit`, `kept`, `parity` |
 | `test/fixtures/orca-account-list.json` | 1 | `src-unit` |
 | `test/fixtures/owning-call-methods.json` | 1 | `src-unit` |
 | `test/fixtures/p6e` | 1 | `parity` |
