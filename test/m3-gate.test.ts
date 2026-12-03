@@ -72,9 +72,34 @@ test("hits carry file and 1-based line", () => {
   expect(collect(root).find(r => r.id === "ts_service_timers")!.hits).toEqual([{ file: "src/serve/http.ts", line: 2, text: "setInterval(a, 1);" }]);
 });
 
+test("import rows count each file once, however many src imports it has", () => {
+  const two = 'import a from "../../src/a";\nimport b from "../../src/b";\n';
+  expect(count(tree({ "app/src/x.ts": two }), "app_src_imports")).toBe(1);
+  expect(count(tree({ "scripts/x.ts": two }), "consumer_src_imports")).toBe(1);
+});
+
+test("app/dist is excluded from the app import row", () => {
+  expect(count(tree({ "app/dist/x.ts": 'import a from "../../src/a";\n' }), "app_src_imports")).toBe(0);
+});
+
 test("rustNonTest drops cfg(test) items with attributes, one-liners and blocks", () => {
   const text = "a();\n#[cfg(test)]\n#[path = \"t.rs\"]\nmod t;\nb();\n#[cfg(test)]\nmod u {\n  fn x() { y(); }\n}\nc();\n";
   expect(rustNonTest(text).split("\n").filter(Boolean)).toEqual(["a();", "b();", "c();"]);
+});
+
+test("rustNonTest keeps the original line numbers of the lines after a stripped block", () => {
+  const text = "a();\n#[cfg(test)]\nmod t {\n  fn x() {}\n}\nb();\n";
+  const out = rustNonTest(text).split("\n");
+  expect(out.length).toBe(text.split("\n").length);
+  expect(out[5]).toBe("b();");
+  expect(out[1]).toBe("");
+});
+
+test("unknown flags are rejected in any position, including first", () => {
+  const dirty = tree({ "plugins/bundled.ts": "main: () => import(\"./a\")\n" });
+  expect(main(["--bogus"])).toBe(2);
+  expect(main(["typo", "--check"])).toBe(2);
+  expect(main(["--root", dirty, "--bogus"])).toBe(2);
 });
 
 test("--report exits 0, --check exits 1 on any count and 0 on an empty tree", () => {

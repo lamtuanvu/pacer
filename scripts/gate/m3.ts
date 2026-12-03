@@ -370,7 +370,7 @@ export function main(argv: string[]): number {
   const known = new Set(["--report", "--check", "--json", "--verbose", "--root"]);
   const rootIndex = argv.indexOf("--root");
   const rootArg = rootIndex >= 0 ? argv[rootIndex + 1] : undefined;
-  const rest = argv.filter((arg, index) => !(index === rootIndex || index === rootIndex + 1));
+  const rest = rootIndex >= 0 ? argv.filter((_, index) => index !== rootIndex && index !== rootIndex + 1) : argv;
   if (rootIndex >= 0 && (rootArg === undefined || rootArg.startsWith("--"))) { console.error(USAGE); return 2; }
   if (modes.length > 1 || rest.some(arg => !known.has(arg))) { console.error(USAGE); return 2; }
 
