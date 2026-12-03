@@ -2076,10 +2076,12 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
+ "pacer-sessions",
  "pacer-store",
  "pacer-task-ops",
  "pacer-update",
  "rand 0.9.5",
+ "rusqlite",
  "ryu-js",
  "security-framework",
  "serde",
@@ -2106,10 +2108,14 @@ dependencies = [
 name = "pacer-sessions"
 version = "0.0.0"
 dependencies = [
+ "pacer-foundation",
+ "pacer-store",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

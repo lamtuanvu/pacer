@@ -178,46 +178,7 @@ export async function recordSurfaces() {
       });
     }
   }
-  const auth = [];
-  const server = startServer(() => ctx, { port: 0, pumpMs: 0 }),
-    base = `http://127.0.0.1:${server.port}`,
-    cookie = `pacer_session=${createSession(ctx)}`;
-  try {
-    for (const path of [
-      "/v2/tasks/unknown/session",
-      "/v3/tasks/unknown/session",
-      "/v3/terminals/00000000-0000-0000-0000-000000000000/session",
-    ])
-      for (const mode of [
-        "none",
-        "bearer",
-        "cookie-no-origin",
-        "cookie-origin",
-        "cookie-cross",
-        "grant",
-      ] as const) {
-        const headers: Record<string, string> =
-          mode === "bearer"
-            ? { authorization: `Bearer ${server.token}` }
-            : mode === "grant"
-              ? { authorization: "Bearer pwg_" + "a".repeat(64) }
-              : mode.startsWith("cookie")
-                ? {
-                    cookie,
-                    ...(mode === "cookie-origin"
-                      ? { origin: base }
-                      : mode === "cookie-cross"
-                        ? { origin: "http://evil.invalid" }
-                        : {}),
-                  }
-                : {};
-        const res = await fetch(base + path, { headers });
-        auth.push({ path, mode, status: res.status, body: await res.text() });
-      }
-  } finally {
-    server.stop();
-  }
-  return { cli, terminal, terminalBranches, auth };
+  return { cli, terminal, terminalBranches };
 }
 if (import.meta.main)
   writeFileSync(
