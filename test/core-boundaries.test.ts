@@ -17,7 +17,7 @@ test("source never imports the removed Orca plugin", () => {
 
 test("src/core imports no Orca-specific module (ARCH-4, P8)", () => {
   // The Orca execution adapter, its host brokers and the bundled plugin are reached only through host-neutral executor interfaces.
-  const orca = /(?:from\s+|import\(\s*)["'][^"']*(?:exec\/orca|plugins\/(?:orca-|executor-orca)|pacer-exec-orca)/;
+  const orca = /(?:from\s+|import\(\s*)["'][^"']*(?:exec\/orca|plugins?\/(?:orca-|executor-orca)|pacer-exec-orca)/;
   const offenders = files(join(import.meta.dir, "..", "src", "core")).filter((f) => orca.test(readFileSync(f, "utf8")));
   expect(offenders).toEqual([]);
 });

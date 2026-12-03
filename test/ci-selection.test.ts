@@ -19,6 +19,11 @@ test("UI changes retain browser e2e and evidence without the Rust workspace", ()
     .toMatchObject({ bun: true, rust: false, e2e: true, ui: true, codeql: true });
 });
 
+test("protocol schema package changes reach the UI view-model, Bun and Rust jobs", () => {
+  expect(select(["packages/protocol-schema/src/plugin/protocol.ts"]))
+    .toMatchObject({ bun: true, rust: true, e2e: true, ui: true, codeql: true });
+});
+
 test("Rust changes retain conformance and Bun coverage", () => {
   expect(select(["crates/server/src/lib.rs"]))
     .toMatchObject({ bun: true, rust: true, e2e: true, ui: false });

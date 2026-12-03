@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { versionFromDescription } from "../scripts/build";
 import { tmpDir } from "./helpers";
@@ -34,6 +34,9 @@ test("local build embeds the package version in a standalone source archive", ()
   for (const name of ["version.ts", "errors.ts"]) {
     copyFileSync(resolve(import.meta.dir, "..", "src", "update", name), join(root, "src", "update", name));
   }
+  // version.ts imports the workspace package for SEMVER; link it as a checkout's node_modules would.
+  mkdirSync(join(root, "node_modules", "@pacer"), { recursive: true });
+  symlinkSync(resolve(import.meta.dir, "..", "packages", "protocol-schema"), join(root, "node_modules", "@pacer", "protocol-schema"), "dir");
   writeFileSync(join(root, "src", "cli.ts"), 'import { currentVersion } from "./update/version"; console.log(`pacer ${currentVersion()}`);');
   const script = resolve(import.meta.dir, "..", "scripts", "build.ts");
   // A source archive can live below a checkout. Stop ancestor discovery in this
