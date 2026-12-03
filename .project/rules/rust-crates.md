@@ -60,6 +60,7 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 2 | `pacer-screen` (`crates/screen`) | Native terminal screen: an xterm.js 6 compatible VT500 parser, buffers with scrollback and reflow, UnicodeV6 widths and the replay serializer, gated by `scripts/replay-gate` ([ADR 0032](../../docs/decisions/0032-native-terminal-screen.md)) | ≤ 5,000 | none |
 | 2 | `pacer-store` (`crates/store`) | Task store, activity log, outbox and events | 2,000–2,500 | none |
 | 3 | `pacer-config` (`crates/config`) | Strategy, YAML editor, config areas (publishes config changes through `pacer-store`) | 3,000–3,800 | none |
+| 3 | `pacer-work` (`crates/work`) | Work grants and `authorizeWorkOperation` | ≤ 1,500 | none |
 | 2 | `pacer-discovery-ops` (`crates/discovery-ops`) | Native LAN discovery write operation handlers (`discovery.set`, `discovery.respond`) | ≤ 800 | none |
 | 3 | `pacer-machine-ops` (`crates/machine-ops`) | Machine identity store, key rotation and the native `machine.*` operation handlers | ≤ 1,500 | none |
 | 3 | `pacer-sessions` (`crates/sessions`) | Session framing, protocol negotiation, viewer/delivery controller, recording reader/writer, run reads, reports, secrets and terminal openers (`pacer-screen` in layer 2; PTY spawning in `pacer-session-host` in layer 5) | ≤ 5,000 | none |
