@@ -61,6 +61,10 @@ pub fn child_env(env: &HashMap<String, String>, exe: &Path) -> HashMap<String, S
     child
         .entry("PACER_BIN".into())
         .or_insert_with(|| exe.to_string_lossy().into_owned());
+    child.insert(
+        "PACER_SESSION_HOST".into(),
+        exe.to_string_lossy().into_owned(),
+    );
     child
 }
 
@@ -93,5 +97,20 @@ mod tests {
         let env = HashMap::from([("PACER_CORE_SECRETS".into(), "stdin/1".into())]);
         let child = child_env(&env, Path::new("/tmp/pacer"));
         assert!(!child.contains_key("PACER_CORE_SECRETS"));
+    }
+    #[test]
+    fn child_environment_unconditionally_sets_pacer_session_host() {
+        let fresh = child_env(&HashMap::new(), Path::new("/opt/pacer/bin/pacer"));
+        assert_eq!(
+            fresh.get("PACER_SESSION_HOST").map(String::as_str),
+            Some("/opt/pacer/bin/pacer")
+        );
+        let inherited =
+            HashMap::from([("PACER_SESSION_HOST".into(), "/spoofed/other/pacer".into())]);
+        let overridden = child_env(&inherited, Path::new("/opt/pacer/bin/pacer"));
+        assert_eq!(
+            overridden.get("PACER_SESSION_HOST").map(String::as_str),
+            Some("/opt/pacer/bin/pacer")
+        );
     }
 }
