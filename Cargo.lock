@@ -1397,9 +1397,9 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.3"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
@@ -1659,7 +1659,7 @@ version = "0.0.0"
 dependencies = [
  "hex",
  "icu_collator",
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-config",
  "pacer-dispatch",
  "pacer-engine",
@@ -1899,7 +1899,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "libc",
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-foundation",
  "pacer-plugin-host",
  "pacer-store",
@@ -1940,7 +1940,7 @@ dependencies = [
  "hmac",
  "libc",
  "libproc",
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-js-json",
  "pacer-plugin-policy-protocol",
  "pacer-plugin-protocol",
@@ -1983,7 +1983,7 @@ version = "0.0.0"
 dependencies = [
  "icu_collator",
  "libc",
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-config",
  "pacer-foundation",
  "pacer-js-json",
@@ -2030,7 +2030,7 @@ version = "0.0.0"
 dependencies = [
  "getrandom 0.4.3",
  "hmac",
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-plugin-capabilities",
  "pacer-plugin-host",
  "pacer-store",
@@ -2076,7 +2076,7 @@ dependencies = [
 name = "pacer-repos"
 version = "0.1.0"
 dependencies = [
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-config",
  "pacer-foundation",
  "pacer-js-json",
@@ -2112,7 +2112,7 @@ dependencies = [
  "hyper-util",
  "icu_collator",
  "libproc",
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-account-ops",
  "pacer-assistant-ops",
  "pacer-config",
@@ -2157,7 +2157,7 @@ version = "0.0.0"
 dependencies = [
  "getrandom 0.4.3",
  "hex",
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-config",
  "pacer-plugin-host",
  "pacer-sessions",
@@ -2184,7 +2184,7 @@ dependencies = [
 name = "pacer-sessions"
 version = "0.0.0"
 dependencies = [
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-foundation",
  "pacer-screen",
  "pacer-store",
@@ -2282,7 +2282,7 @@ dependencies = [
 name = "pacer-update"
 version = "0.0.0"
 dependencies = [
- "nix 0.31.3",
+ "nix 0.32.0",
  "pacer-foundation",
  "pacer-messaging-ops",
  "pacer-store",
