@@ -73,10 +73,10 @@ describe("UI PR evidence manifest", () => {
       if (result.exitCode) throw Error(result.stderr.toString());
       return result.stdout.toString().trim();
     };
-    const assets = "src/app/assets.generated.ts", tauri = "desktop/src-tauri/tauri.conf.json";
+    const assets = "app/assets.generated.json", tauri = "desktop/src-tauri/tauri.conf.json";
     const write = (version: string, extra = "") => {
-      mkdirSync(join(root, "src/app"), { recursive: true }); mkdirSync(join(root, "desktop/src-tauri"), { recursive: true });
-      writeFileSync(join(root, assets), `// Generated.\nexport const APP_VERSION = "${version}";\nexport const APP_FILES = [];${extra}\n`);
+      mkdirSync(join(root, "app"), { recursive: true }); mkdirSync(join(root, "desktop/src-tauri"), { recursive: true });
+      writeFileSync(join(root, assets), `{\n  "version": "${version}",\n  "files": []${extra}\n}\n`);
       writeFileSync(join(root, tauri), `{\n  "productName": "pacer",\n  "version": "${version}",\n  "identifier": "dev.pacer"\n}\n`);
       writeFileSync(join(root, "package.json"), `{ "version": "${version}" }\n`);
     };
@@ -88,7 +88,7 @@ describe("UI PR evidence manifest", () => {
       expect(versionOnlyUiChange(files, base, bump, root)).toBe(true);
       writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: bump }, body: "" } }));
       expect(checkUiPullRequest(event, root)).toEqual([]);
-      write("0.5.0", "\nexport const BANNER = \"new\";"); git("add", "--all"); git("commit", "-m", "feat: sneak a UI change in");
+      write("0.5.0", ',\n  "banner": "new"'); git("add", "--all"); git("commit", "-m", "feat: sneak a UI change in");
       const mixed = git("rev-parse", "HEAD");
       expect(versionOnlyUiChange(files, base, mixed, root)).toBe(false);
       writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: base }, head: { sha: mixed }, body: "" } }));
@@ -107,9 +107,9 @@ describe("UI PR evidence manifest", () => {
     try {
       git("init", "--quiet");
       mkdirSync(join(root, "app/src"), { recursive: true });
-      mkdirSync(join(root, "src/app"), { recursive: true });
+      mkdirSync(join(root, "app"), { recursive: true });
       writeFileSync(join(root, "app/src/main.tsx"), "export const title = 'original';\n");
-      writeFileSync(join(root, "src/app/assets.generated.ts"), 'export const APP_VERSION = "0.4.0";\n');
+      writeFileSync(join(root, "app/assets.generated.json"), '{\n  "version": "0.4.0",\n  "files": []\n}\n');
       git("add", "--all"); git("commit", "-m", "test: shared ancestor");
       const ancestor = git("rev-parse", "HEAD");
       writeFileSync(join(root, "app/src/main.tsx"), "export const title = 'new on main';\n");
@@ -117,7 +117,7 @@ describe("UI PR evidence manifest", () => {
       const reviewedBase = git("rev-parse", "HEAD");
       git("checkout", "--detach", ancestor);
       if (change === "CLI") writeFileSync(join(root, "watch.ts"), "export const watch = true;\n");
-      if (change === "version") writeFileSync(join(root, "src/app/assets.generated.ts"), 'export const APP_VERSION = "0.5.0";\n');
+      if (change === "version") writeFileSync(join(root, "app/assets.generated.json"), '{\n  "version": "0.5.0",\n  "files": []\n}\n');
       if (change === "UI") writeFileSync(join(root, "app/src/main.tsx"), "export const title = 'new in PR';\n");
       git("add", "--all"); git("commit", "-m", "test: PR change");
       const reviewedHead = git("rev-parse", "HEAD"), event = join(root, "event.json");
@@ -125,7 +125,7 @@ describe("UI PR evidence manifest", () => {
       const violations = checkUiPullRequest(event, root);
       if (change === "UI") expect(violations.some(v => v.rule === "UI-24")).toBe(true);
       else expect(violations).toEqual([]);
-      if (change === "version") expect(versionOnlyUiChange(["src/app/assets.generated.ts", "app/src/main.tsx"], reviewedBase, reviewedHead, root)).toBe(true);
+      if (change === "version") expect(versionOnlyUiChange(["app/assets.generated.json", "app/src/main.tsx"], reviewedBase, reviewedHead, root)).toBe(true);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

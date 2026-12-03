@@ -24,7 +24,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `packages/plugin-sdk/` | `@pacer/plugin`, the plugin-side runtime (bun workspace) |
 | `conformance/` | Host-neutral plugin conformance suite and fixture plugins; run by `test/plugin-conformance.test.ts` |
 | `src/link/`, `src/console/` | Remnants of the transport retired in 3.0 (see open decisions) |
-| `app/` | Preact web UI and tray popover served at `/app/`, with its design system in `app/src/ds/`. The bundle is embedded in `src/app/assets.generated.ts`. |
+| `app/` | Preact web UI and tray popover served at `/app/`, with its design system in `app/src/ds/`. The bundle manifest is tracked in `app/assets.generated.json` and embedded by the Rust build; `src/app/assets.generated.ts` is a generated shim over it. |
 | `desktop/` | Tauri v2 macOS shell that loads the service's `/app/` |
 | `npm/launcher/` | npm launcher that picks the platform package |
 | `scripts/` | Release, protocol-doc, e2e, QA, brand and design-system sync scripts |
