@@ -1,7 +1,7 @@
 # TypeScript and testing rules
 
 Applies to: `src/**`, `app/**`, `scripts/**`, `test/**`. Rust code under `desktop/src-tauri/**` follows only CT-8.
-Out of scope: generated files (`src/app/assets.generated.ts`, generated design-token files).
+Out of scope: generated files (`src/app/assets.generated.ts`, generated design-token files; planned in A3: `app/assets.generated.json`).
 Owner: @lamtuanvu
 Canonical sources: `tsconfig.json`, `app/tsconfig.json`, `package.json`, `bunfig.toml`, `test/setup.ts`, `.editorconfig`, [CONTRIBUTING.md](../../CONTRIBUTING.md), `.github/workflows/ci.yml`
 
