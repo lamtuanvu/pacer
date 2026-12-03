@@ -3,6 +3,7 @@ pub mod attach;
 
 pub mod control;
 pub mod dirs;
+pub mod env;
 pub mod files;
 pub mod framing;
 mod json_number;
@@ -12,6 +13,10 @@ pub mod operations;
 pub mod params;
 pub mod plain;
 pub mod recording;
+pub mod recording_writer;
+pub mod reports;
+pub mod run;
+pub mod secrets;
 pub mod session_args;
 pub mod takeover;
 pub mod targets;

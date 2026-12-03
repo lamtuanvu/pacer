@@ -62,7 +62,7 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 3 | `pacer-config` (`crates/config`) | Strategy, YAML editor, config areas (publishes config changes through `pacer-store`) | 3,000–3,800 | none |
 | 2 | `pacer-discovery-ops` (`crates/discovery-ops`) | Native LAN discovery write operation handlers (`discovery.set`, `discovery.respond`) | ≤ 800 | none |
 | 3 | `pacer-machine-ops` (`crates/machine-ops`) | Machine identity store, key rotation and the native `machine.*` operation handlers | ≤ 1,500 | none |
-| 3 | `pacer-sessions` (`crates/sessions`) | PTY sessions, screen, recording, terminal opening | 2,000–2,500 | `portable-pty`, `vt100` |
+| 3 | `pacer-sessions` (`crates/sessions`) | Session framing, protocol negotiation, viewer/delivery controller, recording reader/writer, run reads, reports, secrets and terminal openers (`pacer-screen` in layer 2; PTY spawning in `pacer-session-host` in layer 5) | ≤ 5,000 | none |
 | 4 | `pacer-plugin-host` (`crates/plugin-host`) | Plugin registry, frame codec, call authority, credentials, host leases, manifests, policy, observations, pairing and native writes ([ADR 0026](../../docs/decisions/0026-native-plugin-capability-crate.md)) | ≤ 6,000 | none |
 | 4 | `pacer-repos` (`crates/repos`) | Repository registry: `repos.json` and linked-checkout aliases, the per-process path probe, branch reads, git identity and registration of absolute checkout paths | ≤ 1,500 | none |
 | 4 | `pacer-models` (`crates/models`) | Runner model listings (`src/models/available.ts`): the OpenCode listing cache, endpoint connection models, closest-model suggestions and the `runner.set` model check; OpenCode model discovery from M2 wave 4 | ≤ 1,500 | none |
@@ -71,6 +71,7 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 5 | `pacer-plugin-capabilities` (`crates/plugin-capabilities`) | Native capability brokers for plugin calls: the capability broker, transfers and the native read, process, HTTP, bundle, duplex, hosts, worktree, run, remote and Orca effects ([ADR 0026](../../docs/decisions/0026-native-plugin-capability-crate.md)) | ≤ 7,500 | `reqwest` |
 | 5 | `pacer-engine` (`crates/engine`) | Pacing, usage broker, status | 1,500–2,000 | none |
 | 5 | `pacer-install` (`crates/install`) | Setup, onboarding, agent integrations, accounts, Orca panel installer, executor guard (native today: the `agent.detect` cache read) | 3,500–4,500 | none |
+| 5 | `pacer-session-host` (`crates/session-host`) | PTY child spawning, async viewer socket hub, socket paths, pipe transport, and supervised run directory lifecycle | ≤ 2,500 | `portable-pty` |
 | 5 | `pacer-wasm-host` (`crates/wasm-host`) | Wasm component transport (feature `wasm`) | 800–1,200 | `wasmtime` |
 | 6 | `pacer-lifecycle` (`crates/lifecycle`) | Delegation, runner, supervision, attention, jobs, clients, pump | 3,500–4,500 | none |
 | 6 | `pacer-dispatch` (`crates/dispatch`) | Dispatch decision library (`src/dispatch/*.ts`): model inventory, candidates, the decision hash, tier choice, the ladder engine, the read-only task store view and the status-cache observation adapter; learned fit, reasons and the explanation builder from M2 wave 4. Library only: no operation handlers | ≤ 3,000 | none |
