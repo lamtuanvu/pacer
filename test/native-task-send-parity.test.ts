@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { taskSendBridge } from "../src/api/task-send-bridge";
 import { killTree } from "../src/exec/process";
 import { FrameType, wire } from "../src/session/framing";
-import { ViewerHub } from "../src/session/viewers";
+import { ViewerHub } from "./fixtures/session/viewer-hub";
 import { readRun } from "../src/supervisor/run";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { TaskRecord } from "../src/tasks/types";

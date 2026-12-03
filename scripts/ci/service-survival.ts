@@ -41,7 +41,11 @@ if (process.platform !== "linux" || probe.code !== 0) {
 const work = mkdtempSync(join(tmpdir(), "pacer-survival-"));
 const userHome = join(work, "user"), pacerHome = join(work, "home"), bin = join(work, "bin"), repo = join(work, "repo");
 for (const dir of [pacerHome, bin, repo, join(userHome, ".codex")]) mkdirSync(dir, { recursive: true });
-copyFileSync(join(root, "dist/pacer-core"), join(bin, "pacer")); chmodSync(join(bin, "pacer"), 0o755);
+const frontDoor = existsSync(join(root, "dist/pacer")) ? "dist/pacer" : "dist/pacer-core";
+copyFileSync(join(root, frontDoor), join(bin, "pacer")); chmodSync(join(bin, "pacer"), 0o755);
+if (existsSync(join(root, "dist/pacer-core"))) {
+  copyFileSync(join(root, "dist/pacer-core"), join(bin, "pacer-core")); chmodSync(join(bin, "pacer-core"), 0o755);
+}
 symlinkSync(join(root, "test/fixtures/bin/fake-agent"), join(bin, "codex"));
 // Routing checks for a login indicator; this disposable CI home holds no credentials.
 writeFileSync(join(userHome, ".codex", "auth.json"), "{}");

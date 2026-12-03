@@ -11,7 +11,7 @@ import { PACER_CONTROLLER } from "../src/messaging/live";
 import { FrameType, WireDecoder, wire } from "../src/session/framing";
 import { callerIdentity, send, sendDirectInput } from "../src/session/send";
 import { sessionSocket } from "../src/session/service";
-import { ViewerHub } from "../src/session/viewers";
+import { ViewerHub } from "./fixtures/session/viewer-hub";
 import { readRun, startRun, stopRun } from "../src/supervisor/run";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { LiveWorker } from "../src/tasks/types";

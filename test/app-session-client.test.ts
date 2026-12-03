@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { SessionClient, type SessionSocket } from '../app/src/term/client';
 import { SessionRuntimeRegistry } from '../app/src/term/runtime';
-import { ViewerHub } from '../src/session/viewers';
+import { ViewerHub } from './fixtures/session/viewer-hub';
 import { FrameType, WireDecoder, wire } from '../src/session/framing';
 class FakeSocket implements SessionSocket {
  readyState=1; binaryType='arraybuffer'; sent:(string|Uint8Array)[]=[];

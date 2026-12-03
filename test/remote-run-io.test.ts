@@ -190,7 +190,7 @@ test("remote viewer admission reports the per-run refusal to the client", async 
   const { RemoteSession, MAX_SESSION_VIEWERS } = await import("../src/remote/session");
   const { admitRemoteViewer } = await import("../src/session/attach");
   const { createConnection } = await import("node:net");
-  const { socketPath } = await import("../src/session/host");
+  const { socketPath } = await import("../src/session/socket-path");
   const registry = pluginRegistry(ctx), original = registry.streamConfiguredHost.bind(registry);
   registry.streamConfiguredHost = async (_ctx, _grant, _onBytes, signal) => ({
     sendInput: async () => {}, done: new Promise<{ code: number; bytes: number }>((_resolve, reject) =>
@@ -222,7 +222,7 @@ test("remote viewer admission reports exhausted shared stream capacity", async (
   const { RemoteSession } = await import("../src/remote/session");
   const { admitRemoteViewer } = await import("../src/session/attach");
   const { createConnection } = await import("node:net");
-  const { socketPath } = await import("../src/session/host");
+  const { socketPath } = await import("../src/session/socket-path");
   const registry = pluginRegistry(ctx);
   const releases = Array.from({ length: 4 }, () => registry.reserveSessionViewer());
   expect(releases.every(Boolean)).toBe(true);
@@ -692,7 +692,7 @@ test.skipIf(!await canListen())("a read-only viewer streams over the ControlMast
   writeFileSync(join(remote,"pid"),String(process.pid));
   await io.read();
   const { createConnection } = await import("node:net");
-  const { socketPath } = await import("../src/session/host");
+  const { socketPath } = await import("../src/session/socket-path");
   const { wire, FrameType, WireDecoder } = await import("../src/session/framing");
   const socket = createConnection(socketPath(local));
   await new Promise<void>((resolve,reject)=>{socket.once("connect",resolve);socket.once("error",reject);});
@@ -844,7 +844,7 @@ test("mirror drains up to 4 MiB each poll and resumes the persisted raw cursor",
 
 test.skipIf(!await canListen())("viewer removes stale sockets and retries a failed listen next poll", async()=>{
   const {io,remote,local}=setup();
-  const {socketPath}=await import("../src/session/host");
+  const {socketPath}=await import("../src/session/socket-path");
   const {rmSync}=await import("node:fs");
   mkdirSync(remote,{recursive:true});writeFileSync(join(remote,"session.host"),"pty");
   writeFileSync(join(remote,"session.raw"),"header\nfirst\n");
@@ -1040,7 +1040,7 @@ test("opted-in hosts launch _session and mirror native recordings without script
   enableFull(ctx);
   const binary=join(tmpDir(),"pacer");
   // A local executable stands in for the release and enters the real session host.
-  writeFileSync(binary,`#!/bin/sh\nexec '${process.execPath}' '${new URL("../src/cli.ts",import.meta.url).pathname}' "$@"\n`,{mode:0o755});
+  writeFileSync(binary,`#!/bin/sh\nexec '${process.env.PACER_SESSION_HOST!}' "$@"\n`,{mode:0o755});
   const io=new RemoteRunIO(ctx,{...host,session:"full"},remote,local,{binary});
   const prompt="quoted ' 🦊\n";
   expect(await io.start(["sh","-c",'cat; printf "\\033[31mred\\033[0m\\n"; exit 7'],home,{},prompt)).toHaveProperty("pid");
@@ -1063,7 +1063,7 @@ test("native completion drains recordings when REPORT observed the launch marker
   writeFileSync(binary, `#!/bin/sh
 printf '%s' "$$" > "$2/pid"
 while [ ! -e '${release}' ]; do sleep 0.01; done
-exec '${process.execPath}' '${new URL("../src/cli.ts", import.meta.url).pathname}' "$@"
+exec '${process.env.PACER_SESSION_HOST!}' "$@"
 `, { mode: 0o755 });
   const ssh = join(home, "bin", "ssh"), intercepted = join(home, "bin", "report-ssh");
   const marker = join(home, "report-interleaved");
@@ -1110,13 +1110,13 @@ test("a pending full launch can settle to pipe fallback without losing or repeat
 test.skipIf(!await canListen())("full viewer streams through bundled SESSION_PIPE",async()=>{
   const {ctx,home,local,remote,log}=setup();enableFull(ctx);
   const {Recording}=await import("../src/session/recording");
-  const {ViewerHub}=await import("../src/session/viewers");
+  const {ViewerHub}=await import("./fixtures/session/viewer-hub");
   const {createServer,createConnection}=await import("node:net");
-  const {socketPath}=await import("../src/session/host");
+  const {socketPath}=await import("../src/session/socket-path");
   const {wire,FrameType,WireDecoder}=await import("../src/session/framing");
   mkdirSync(remote,{recursive:true});
   const binary=join(home,"fixture-pacer");
-  writeFileSync(binary,`#!/bin/sh\nexec '${process.execPath}' '${new URL("../src/cli.ts",import.meta.url).pathname}' "$@"\n`,{mode:0o755});
+  writeFileSync(binary,`#!/bin/sh\nexec '${process.env.PACER_SESSION_HOST!}' "$@"\n`,{mode:0o755});
   writeFileSync(join(remote,"session.binary"),binary);
   const record=new Recording(remote);await record.output(Buffer.from("exact\r\n"));
   let typed="",cols=120;
@@ -1157,7 +1157,7 @@ test.skipIf(!await canListen())("full viewer streams through bundled SESSION_PIP
 
 test.skipIf(!await canListen())("full-session listener serializes bind and close during bind",async()=>{
   const {RemoteSession}=await import("../src/remote/session");
-  const {socketPath}=await import("../src/session/host");
+  const {socketPath}=await import("../src/session/socket-path");
   const {ctx,remote,local}=setup();
   const bridge=new RemoteSession(ctx,host,remote,local);
   await Promise.all([bridge.listen(),bridge.listen(),bridge.listen()]);

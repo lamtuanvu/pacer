@@ -8,7 +8,7 @@ import { ask } from "../src/core/tasks";
 import { killTree } from "../src/exec/process";
 import { readRun } from "../src/supervisor/run";
 import { FrameType, wire } from "../src/session/framing";
-import { ViewerHub } from "../src/session/viewers";
+import { ViewerHub } from "./fixtures/session/viewer-hub";
 import * as store from "../src/messaging/store";
 
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;

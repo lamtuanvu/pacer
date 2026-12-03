@@ -7,7 +7,7 @@ import { ask } from "../../src/core/tasks";
 import { createTask, updateTask } from "../../src/tasks/store";
 import { thread } from "../../src/messaging/store";
 import { FrameType, wire } from "../../src/session/framing";
-import { ViewerHub } from "../../src/session/viewers";
+import { ViewerHub } from "../../test/fixtures/session/viewer-hub";
 
 async function main() {
   const ctx = makeCtx();

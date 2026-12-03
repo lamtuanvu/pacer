@@ -189,8 +189,12 @@ test("report summaries strip C0 and C1 controls while preserving newline and tab
 });
 
 test("internal hooks reject reports without the attempt token before reading input", async () => {
+  const { spawnSync } = await import("node:child_process");
   const {ctx, dir} = activeRun();
   ctx.env.PACER_REPORT_TOKEN = "wrong";
-  expect((await main(["_session-hook", dir], ctx)).code).toBe(2);
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...ctx.env, PACER_NO_SELF_REPAIR: "1" })) if (v !== undefined) env[k] = v;
+  const r = spawnSync(process.env.PACER_SESSION_HOST!, ["_session-hook", dir], { env, encoding: "utf8", timeout: 15_000 });
+  expect(r.status).toBe(2);
   expect(readReport(dir)).toBeNull();
 });
