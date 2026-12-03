@@ -3,6 +3,7 @@ use crate::{
     hub::{HostProtocol, Hub, HubHandlers, frame_type},
     pipe, pty,
     pty_reader::spawn_pty_reader,
+    pty_writer::{queue_input, spawn_pty_writer},
     run_dir::WRAPPER_SH,
     socket,
 };
@@ -40,12 +41,25 @@ use std::os::unix::process::CommandExt;
 const PTY_COLS: u16 = 120;
 const PTY_ROWS: u16 = 40;
 const DRAIN_TIMEOUT_MS: u64 = 250;
+
+/// Post-exit drain window. `idle` ends the drain after a quiet period; `hard` bounds it even while
+/// a background descendant keeps writing.
+#[derive(Clone, Copy)]
+struct DrainLimits {
+    idle: Duration,
+    hard: Duration,
+}
+
+const DEFAULT_DRAIN: DrainLimits = DrainLimits {
+    idle: Duration::from_millis(DRAIN_TIMEOUT_MS),
+    hard: Duration::from_secs(30),
+};
 const REPORT_POLL_MS: u64 = 100;
 const KILL_GRACE_MS: u64 = 5000;
 
 struct HostState {
     recording: Recording,
-    pty_writer: Option<Box<dyn Write + Send>>,
+    pty_writer: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
     pty_master: Option<pty::PtyMaster>,
     cols: u16,
     rows: u16,
@@ -101,7 +115,16 @@ pub fn held_open_for_human(pacer_home: &Path, task_id: &str) -> bool {
         .is_some_and(|parent| parent == "human")
 }
 
-pub async fn session_host(dir_arg: &str, mut env: HashMap<String, String>, version: &str) -> i32 {
+pub async fn session_host(dir_arg: &str, env: HashMap<String, String>, version: &str) -> i32 {
+    session_host_with_drain(dir_arg, env, version, DEFAULT_DRAIN).await
+}
+
+async fn session_host_with_drain(
+    dir_arg: &str,
+    mut env: HashMap<String, String>,
+    version: &str,
+    drain: DrainLimits,
+) -> i32 {
     if let Some(sock) = dir_arg.strip_prefix("socket:") {
         return match pipe::pipe_session(Path::new(sock)).await {
             Ok(code) => code,
@@ -167,7 +190,8 @@ pub async fn session_host(dir_arg: &str, mut env: HashMap<String, String>, versi
         launch_task_id(dir, &launch).is_some_and(|id| held_open_for_human(&pacer_home, &id));
 
     let completion_nonce = launch.completion_nonce.clone();
-    let result = session_host_admitted(dir, &env, launch, &pacer_home, held_open, version).await;
+    let result =
+        session_host_admitted(dir, &env, launch, &pacer_home, held_open, version, drain).await;
 
     let marker = format!("{}\n", completion_nonce.as_deref().unwrap_or(lease.id()));
     let _ = atomic_replace_with(&dir.join("admission.complete"), |f| {
@@ -184,6 +208,7 @@ async fn session_host_admitted(
     pacer_home: &Path,
     held_open: bool,
     version: &str,
+    drain: DrainLimits,
 ) -> i32 {
     if launch.cwd.starts_with("~/") {
         let home = env.get("HOME").map(String::as_str).unwrap_or("");
@@ -294,13 +319,14 @@ async fn session_host_admitted(
     let _ = write_private_bytes(&dir.join("session.host"), b"builtin");
 
     let reader = master.try_clone_reader().ok();
-    let writer = master.take_writer().ok();
+    let writer = master.take_writer().ok().map(spawn_pty_writer);
     {
         let mut guard = lock_state(&state);
         guard.pty_writer = writer;
         guard.pty_master = Some(master);
     }
 
+    let mut out_eof = reader.is_none();
     let mut out_rx = match reader {
         Some(rdr) => spawn_pty_reader(rdr),
         None => tokio::sync::mpsc::channel::<Vec<u8>>(1).1,
@@ -344,11 +370,10 @@ async fn session_host_admitted(
                 };
                 break;
             }
-            maybe_chunk = out_rx.recv() => {
-                if let Some(chunk) = maybe_chunk {
-                    process_pty_chunk(dir, &state, &hub, &mut masker, &chunk);
-                }
-            }
+            maybe_chunk = out_rx.recv(), if !out_eof => match maybe_chunk {
+                Some(chunk) => process_pty_chunk(dir, &state, &hub, &mut masker, &chunk),
+                None => out_eof = true,
+            },
             _ = report_interval.tick(), if poll_reports && !stopping => {
                 if let Some(report) = read_report(dir)
                     && (report.status == "done" || report.status == "failed")
@@ -412,19 +437,22 @@ async fn session_host_admitted(
     let ended_at = now_secs();
     let _ = atomic_write(dir, "session.ended", format!("{ended_at:.3}").as_bytes());
 
-    let drain_hard_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    let mut drain_idle_deadline =
-        tokio::time::Instant::now() + Duration::from_millis(DRAIN_TIMEOUT_MS);
+    let drain_hard_deadline = tokio::time::Instant::now() + drain.hard;
+    let mut drain_idle_deadline = tokio::time::Instant::now() + drain.idle;
     loop {
         let deadline = drain_idle_deadline.min(drain_hard_deadline);
+        // Checked before every select: a descendant that writes continuously keeps the output
+        // arm ready, and the sleep arm is then never polled.
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
         tokio::select! {
             biased;
             maybe_chunk = out_rx.recv() => {
                 match maybe_chunk {
                     Some(chunk) => {
                         process_pty_chunk(dir, &state, &hub, &mut masker, &chunk);
-                        drain_idle_deadline =
-                            tokio::time::Instant::now() + Duration::from_millis(DRAIN_TIMEOUT_MS);
+                        drain_idle_deadline = tokio::time::Instant::now() + drain.idle;
                     }
                     None => break,
                 }
@@ -432,6 +460,8 @@ async fn session_host_admitted(
             _ = tokio::time::sleep_until(deadline) => break,
         }
     }
+    // Closing the receiver unblocks the reader thread, which then releases its PTY fd.
+    drop(out_rx);
 
     {
         let mut guard = lock_state(&state);
@@ -562,10 +592,9 @@ fn build_hub(
                 }
             }
             {
-                let mut guard = lock_state(&input_state);
-                if let Some(writer) = guard.pty_writer.as_mut() {
-                    let _ = writer.write_all(bytes);
-                    let _ = writer.flush();
+                let guard = lock_state(&input_state);
+                if let Some(writer) = guard.pty_writer.as_ref() {
+                    queue_input(writer, bytes);
                 }
             }
             let _ = write_private_empty(&input_dir.join("session.activity"), true);
@@ -639,14 +668,13 @@ fn emit_output(state: &Arc<Mutex<HostState>>, hub: &Arc<Hub>, chunk: &[u8]) {
         guard.recording.output(chunk, now_secs())
     };
     if !replies.is_empty() {
-        let mut guard = lock_state(state);
+        let guard = lock_state(state);
         for reply in &replies {
             if is_cursor_report(reply) {
                 hub.answered_cursor_report();
             }
-            if let Some(writer) = guard.pty_writer.as_mut() {
-                let _ = writer.write_all(reply.as_bytes());
-                let _ = writer.flush();
+            if let Some(writer) = guard.pty_writer.as_ref() {
+                queue_input(writer, reply.as_bytes());
             }
         }
     }
@@ -916,7 +944,7 @@ fn write_private_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
@@ -1001,5 +1029,78 @@ mod tests {
         );
         assert!(dir.join("session.log").is_file());
         assert!(dir.join("session.ckpt").is_file());
+    }
+
+    /// Runs a non-interactive session over `argv` and returns its exit code and run directory.
+    async fn run_child(
+        root: &Path,
+        argv: &str,
+        drain: DrainLimits,
+        limit: Duration,
+    ) -> Option<(i32, PathBuf)> {
+        let pacer_home = root.join("home");
+        let dir = pacer_home.join("tasks").join("t-host").join("run");
+        let work = root.join("work");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        let launch = serde_json::json!({
+            "interactive": false,
+            "argv": ["/bin/sh", "-c", argv],
+            "cwd": work,
+            "pacerHome": pacer_home,
+            "capBytes": 4 * 1024 * 1024,
+        });
+        fs::write(dir.join("session.json"), launch.to_string()).unwrap();
+        let mut env = HashMap::new();
+        for key in ["PATH", "HOME", "TMPDIR"] {
+            if let Ok(val) = std::env::var(key) {
+                env.insert(key.into(), val);
+            }
+        }
+        let run = session_host_with_drain(dir.to_str().unwrap(), env, "0.20.2", drain);
+        tokio::time::timeout(limit, run)
+            .await
+            .ok()
+            .map(|code| (code, dir))
+    }
+
+    #[tokio::test]
+    async fn child_that_never_reads_input_cannot_deadlock_output() {
+        // Each OSC 11 query gets a reply written to the PTY input, which this child never reads.
+        // The output is larger than the bounded reader queue, so the child blocks on output and
+        // only the writer thread may block on input.
+        let root = tempdir().unwrap();
+        let argv = "python3 -c \"import sys, tty; tty.setraw(1); sys.stdout.write((chr(27)+']11;?'+chr(7))*20000); sys.stdout.write('Q'*700000); sys.stdout.write(chr(10)+'Q_END'+chr(10)); sys.stdout.flush()\"";
+        let (code, dir) = run_child(root.path(), argv, DEFAULT_DRAIN, Duration::from_secs(60))
+            .await
+            .expect("session deadlocked: output stalled behind a blocked input write");
+        assert_eq!(code, 0);
+        assert!(
+            fs::read_to_string(dir.join("stdout"))
+                .unwrap()
+                .contains("Q_END")
+        );
+        assert_eq!(fs::read_to_string(dir.join("exit")).unwrap().trim(), "0");
+    }
+
+    #[tokio::test]
+    async fn background_writer_cannot_hold_the_drain_past_its_hard_cap() {
+        // The child exits at once, but the background `yes` keeps the PTY open and writing.
+        let root = tempdir().unwrap();
+        let drain = DrainLimits {
+            idle: Duration::from_millis(50),
+            hard: Duration::from_millis(500),
+        };
+        let (code, dir) = run_child(
+            root.path(),
+            "(yes &); exit 0",
+            drain,
+            Duration::from_secs(20),
+        )
+        .await
+        .expect("drain never reached its hard cap");
+        assert_eq!(code, 0);
+        assert_eq!(fs::read_to_string(dir.join("exit")).unwrap().trim(), "0");
+        assert!(dir.join("admission.complete").is_file());
     }
 }
