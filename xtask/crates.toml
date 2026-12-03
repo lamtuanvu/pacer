@@ -164,3 +164,7 @@ heavy = ["ratatui"]
 
 [crates.pacer-plugin-ops]
 layer = 5
+
+[crates.pacer-session-host]
+layer = 5
+heavy = ["portable-pty"]
