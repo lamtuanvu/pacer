@@ -51,7 +51,7 @@ fn display(id: &Value) -> &str {
         regex::Regex::new(r"^[a-z0-9][a-z0-9-]*(?:#[a-z0-9][a-z0-9-]*)?(?:@[a-z0-9][a-z0-9-]*)?$")
             .ok();
     let valid = re.is_some_and(|r| r.is_match(id))
-        && ["agy", "codex", "claude-code", "cursor", "opencode"].contains(&agent);
+        && ["agy", "grok", "codex", "claude-code", "cursor", "opencode"].contains(&agent);
     name(if valid { agent } else { id })
 }
 fn name(agent: &str) -> &str {
@@ -59,6 +59,7 @@ fn name(agent: &str) -> &str {
         "claude-code" => "Claude",
         "codex" => "Codex",
         "cursor" => "Cursor",
+        "grok" => "Grok Build",
         "agy" => "Antigravity",
         "byteplus" => "BytePlus",
         "opencode" => "OpenCode",

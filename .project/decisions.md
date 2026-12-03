@@ -95,6 +95,18 @@ Draft-readiness clarification in the same proposed amendment: require current re
 
 ## Exceptions
 
+### UI24-1441 — Grok Build executor verification for the first release
+
+On 2026-12-03, @lamtuanvu requested the merge and release of PR #1441 after reviewing its verification results. The maintainer separately requested that the real-account test stay unverified.
+
+This exception covers UI-2, UI-18, UI-24 and CT-11 for the following observations on #1441 and its first stable release. It expires when that release is published.
+
+- An authenticated Grok task and resume remain unverified. Signed Grok 1.x and 2.x binaries were tested signed out. Fixture executors exercised dispatch, resume, account separation and shared-alias exclusion.
+- The native picker, native tray and spoken VoiceOver remain unverified. The signed macOS fixture upgrade failed during service readiness before the candidate window opened. The web picker, browser tray, keyboard, contrast and terminal dashboard checks passed.
+- Direct runner creation through the guarded live proxy remains unverified. The proxy declined the operation before dispatch. Isolated integration tests exercised account creation through the TypeScript and Rust implementations.
+
+The independent reports retain those observations. Their readiness verdict covers the remaining required checks under this exception. The release still requires successful post-merge CI for its pinned commit, including the release artifact gates.
+
 ### UI24-1427 — desktop reconnect session reuse, merge before VoiceOver and desktop live checks
 
 Granted by @lamtuanvu on 2026-12-01. The maintainer told the planner to merge PR #1427 ("merge it") after its evidence reported manual VoiceOver and the desktop CT-11 rows as UNVERIFIED.

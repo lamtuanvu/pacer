@@ -1801,6 +1801,7 @@ dependencies = [
  "pacer-config",
  "pacer-js-json",
  "rand 0.9.5",
+ "regex",
  "rustix",
  "serde_json",
  "sha2",
@@ -1810,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "pacer-plugin-agent-session-protocol",
  "pacer-plugin-assistant-protocol",
@@ -1967,7 +1968,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin-protocol"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "regress",
  "serde",

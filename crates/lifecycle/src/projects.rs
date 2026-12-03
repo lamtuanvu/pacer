@@ -80,7 +80,7 @@ pub fn validate_project_strategies(value: &Value) -> Result<Value, AdmissionErro
             let Some((account, host)) = rest.split_once('@') else {
                 return Err(invalid());
             };
-            if !["claude-code", "codex", "cursor", "agy", "opencode"].contains(&agent)
+            if !["claude-code", "codex", "cursor", "grok", "agy", "opencode"].contains(&agent)
                 || !segment(account)
                 || !segment(host)
                 || !seen.insert(reference)

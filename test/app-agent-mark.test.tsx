@@ -34,7 +34,7 @@ test("unknown agents get a two-letter monogram on ink", () => {
 
 test("Codex uses Cx while other agent monograms stay unchanged", () => {
   expect(AGENT_IDS.map(id => agentInfo(id).monogram))
-    .toEqual(["CL", "Cx", "CU", "AG", "BY", "LO", "OP", "GE"]);
+    .toEqual(["CL", "Cx", "CU", "GR", "AG", "BY", "LO", "OP", "GE"]);
   expect(agentInfo("claude").monogram).toBe("CL");
   expect(agentInfo("antigravity").monogram).toBe("AN");
   expect(agentInfo("zed-model").monogram).toBe("ZE");

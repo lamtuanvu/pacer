@@ -22,7 +22,7 @@ fn runner(id: &str) -> Option<(&str, Option<&str>)> {
             && s.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
-    if !["codex", "claude-code", "cursor", "opencode", "agy"].contains(&agent)
+    if !["codex", "claude-code", "cursor", "grok", "opencode", "agy"].contains(&agent)
         || !valid(agent)
         || account.is_some_and(|s| !valid(s))
         || host.is_some_and(|s| !valid(s))
@@ -67,6 +67,7 @@ pub fn availability(task: &Value, interactive_exists: bool) -> Value {
         Some("codex"),
         Some("claude-code"),
         Some("cursor"),
+        Some("grok"),
         Some("opencode"),
     ]
     .contains(&agent)

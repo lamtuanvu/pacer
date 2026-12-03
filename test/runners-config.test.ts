@@ -44,3 +44,17 @@ test('second Claude account can reorder without changing the planner',async()=>{
  expect(loadStrategy(ctx).pacing.order).toEqual(['claude-code#other','codex']);
  expect(loadStrategy(ctx).planner.account).toBe('claude');
 });
+
+test("adding grok creates its reactive account and preserves existing accounts on conflict", async () => {
+  const ctx = runnerCtx();
+  expect((await runners.add(ctx, { agent: "grok", test: false })).id).toBe("grok");
+  expect(loadStrategy(ctx).accounts.grok).toMatchObject({ kind: "grok", usage: "reactive" });
+  expect(loadStrategy(ctx).routing.at(-1)?.executors).toEqual(["codex", "grok"]);
+  await expect(runners.add(ctx, { agent: "grok" })).rejects.toThrow("already exists");
+
+  const other = runnerCtx(), path = join(other.pacerHome, "strategy.yaml");
+  const original = readFileSync(path, "utf8").replace("  cursor: {kind: cursor}", "  grok: {kind: cursor}");
+  writeFileSync(path, original);
+  await expect(runners.add(other, { agent: "grok" })).rejects.toThrow();
+  expect(readFileSync(path, "utf8")).toBe(original);
+});

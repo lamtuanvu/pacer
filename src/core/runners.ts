@@ -23,6 +23,7 @@ export async function list(ctx: Ctx, s: Strategy = loadStrategy(ctx)): Promise<R
     const block = blocked[id], bad = broken[id], p = st.providers.find((x) => x.id === id);
     if (block) return { id, eligibility: p?.eligibility, state: "blocked", until: block.until, reason: block.reason };
     if (bad) return { id, eligibility: p?.eligibility, state: "broken", until: bad.until, reason: bad.reason };
+    if (p?.brokenReason) return { id, eligibility: p.eligibility, state: "broken", until: null, reason: p.brokenReason };
     if (p?.eligibility?.state === "ineligible") {
       const quota = p.eligibility.reasons.some(r => r.code === "budget_exhausted");
       // The limit lasts until its last exhausted window resets, not the earliest deadline of any fact.

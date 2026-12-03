@@ -54,6 +54,7 @@ pub fn check(c: &Value) -> Value {
             "codex" => "Codex",
             "claude-code" => "Claude Code",
             "cursor" => "Cursor",
+            "grok" => "Grok Build",
             "opencode" => "OpenCode",
             _ => "undefined",
         };

@@ -8346,6 +8346,7 @@ Params:
                 "claude",
                 "codex",
                 "cursor",
+                "grok",
                 "agy",
                 "endpoint"
               ]

@@ -33,6 +33,7 @@ fn executor_display(id: &str) -> &str {
         "claude-code" => "Claude",
         "codex" => "Codex",
         "cursor" => "Cursor",
+        "grok" => "Grok Build",
         "agy" => "Antigravity",
         "byteplus" => "BytePlus",
         "opencode" => "OpenCode",

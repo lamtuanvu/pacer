@@ -41,9 +41,10 @@ import { heldOpenForHuman } from "../messaging/participants";
 import { parseOpencodeSessions } from "../session/takeover";
 import { claudeConfigFile, grantClaudeFolderTrust, projectMcpChoices, type McpChoices } from "./claude-trust";
 import { providerRetryingReason } from "./broken";
+import { compatibleBuildSession, incompatibleTakeover, isCursorFamily, resolveBuildCli } from "./cursor-cli";
 import { LIMIT_QUIET_S, type RetryBanner, detectLimit, detectSessionLimit, renderedScreen, retryBanner, retryBannerHint, sessionLimitExcerpt, sessionLimitText, tailText } from "./limits";
 import { type ExecResult, executorEnv, execProcess } from "./process";
-import { profileColor, profileKeys, strictServiceEnv, terminalEnv, terminalEnvNote, terminalEnvRecord, terminalUmask, type TerminalEnv } from "./login-env";
+import { cachedLoginPath, profileColor, profileKeys, strictServiceEnv, terminalEnv, terminalEnvNote, terminalEnvRecord, terminalUmask, type TerminalEnv } from "./login-env";
 import { recordDefaultFolder, recordRunFolder, withDefaultFolder } from "./account-folder";
 import { buildPrompt } from "./prompt";
 import { localRunIO, readOutput, startRun } from "../supervisor/run";
@@ -460,7 +461,9 @@ async function startTakeoverRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, pr
   try {
     const request = JSON.parse(readFileSync(join(previous.dir, "takeover.json"), "utf8")) as {sessionId:string;at:number;by?:string};
     if (typeof request.sessionId !== "string" || !request.sessionId) throw Error("Take over request has no session id");
-    run.agentSession = {id:request.sessionId, source:readTask(ctx,task.id)?.run?.agentSession?.source ?? "lookup"};
+    const stored = readTask(ctx,task.id)?.run?.agentSession;
+    const savedSession = stored?.id === request.sessionId ? stored : previous.agentSession;
+    run.agentSession = {...savedSession, id:request.sessionId, source:savedSession?.source ?? "lookup"};
     await ensureProviderIntegration(ctx, cfg.id);
     const base = await executorBase(ctx, run.workdir);
     note += terminalEnvNote(base);
@@ -475,7 +478,15 @@ async function startTakeoverRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, pr
     const trustRoot = trust && !("error" in trust) ? trust.main : task.brief.repo;
     if (agent === "claude-code") note += await preapproveClaudeTrust(ctx, env, run.mode, run.workdir, trust && !("error" in trust) ? trust.main : undefined);
     // The user drives a take over, so Claude's own project MCP prompt stays.
-    const launch = prepareInteractive(agent,dir,resumeLaunchFor(cfg,request.sessionId,run.workdir,dir,trustRoot),{attended:true});
+    const loginPath = ctx.env.PACER_ENFORCEMENT_MODE === "strict" ? ctx.env.PATH : cachedLoginPath(ctx.env, ctx.home) ?? ctx.env.PATH;
+    const identity = isCursorFamily(agent) ? await resolveBuildCli(ctx, loginPath, env, agent, false, true) : undefined;
+    const path = identity?.path;
+    if (identity?.reason) throw Error(identity.reason);
+    if (!compatibleBuildSession(savedSession,agent,identity?.kind)) throw Error(incompatibleTakeover);
+    if (identity?.kind) run.agentSession.product = identity.kind;
+    const launchCfg = identity?.kind === "grok" ? {...cfg,id:"grok"} : cfg;
+    const launch = prepareInteractive(agent,dir,resumeLaunchFor(launchCfg,request.sessionId,run.workdir,dir,trustRoot),{attended:true});
+    if (path) launch.argv[0] = path;
     env.PACER_HOME = ctx.pacerHome; env.PACER_RUN_DIR = dir; env.PACER_TRANSCRIPT_REPORT = join(dir,"transcript-report.md");
     mkdirSync(dir,{recursive:true,mode:0o700});
     writeFileSync(join(dir,"argv"),launch.argv.join(" "),{mode:0o600});
@@ -615,25 +626,39 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       ? { runGrant: ctx.env.PACER_RUN_GRANT } : undefined);
     const agent = cfg.via === "opencode" ? "opencode" : parseRunnerId(cfg.id)?.agent ?? cfg.id;
     if (cfg.via !== "opencode") recordDefaultFolder(ctx, agent, account, base);
+    const loginPath = ctx.env.PACER_ENFORCEMENT_MODE === "strict" ? ctx.env.PATH : cachedLoginPath(ctx.env, ctx.home) ?? ctx.env.PATH;
+    const identity = isCursorFamily(agent) ? await resolveBuildCli(ctx, loginPath, env, agent, false, true) : undefined;
+    const cursorPath = identity?.path;
+    const launchCfg = identity?.kind === "grok" ? {...cfg,id:"grok"} : cfg;
+    if (identity) {
+      const mismatch = identity.reason;
+      if (mismatch) {
+        const refused = outcome(cfg, startedAt, { code: 1, stdout: "", stderr: mismatch, timedOut: false }, log, mismatch);
+        refused.attempt.brokenReason = mismatch;
+        return refused;
+      }
+    }
     if (choice.fallback) note += `launch mode: headless (${choice.fallback})\n\n`;
     const interactive = cfg.session === "interactive";
     turn = !conversation && task.pendingTurn ? claimTurnMessages(ctx, task) : null;
     if (turn) prompt = renderTurnPrompt(ctx, task, turn.messages, { live: interactive });
     const instructions = interactive && !conversation ? `\n\nInteractive pacer session: completion requires running pacer report --task ${task.id} --outcome done --summary "<result>" (or --outcome failed). Run pacer report with the launch environment unchanged; do not override PACER_HOME or HOME for it. Before asking the user, run pacer report --status needs-input --summary "<question>"; when resuming use --status running. Do not infer completion from the terminal. PACER_RUN_DIR identifies this attempt. You may write a longer Markdown result to $PACER_TRANSCRIPT_REPORT.\n` : "";
     // The session captured when the turn started; the runner has already cleared task.run.
-    const priorSession = turn && !pendingTurn?.replay
+    const savedSession = turn && !pendingTurn?.replay
       ? (pendingTurn?.executor === cfg.id ? pendingTurn.session : undefined) ?? (task.run?.executor === cfg.id ? task.run.agentSession : undefined) : undefined;
+    const priorSession = compatibleBuildSession(savedSession,agent,identity?.kind) ? savedSession : undefined;
     if (!interactive && cfg.via !== "opencode") {
       if (priorSession) agentSession = priorSession;
-      else if (agent === "claude-code") agentSession = {id:crypto.randomUUID(),source:"assigned"};
+      else if (agent === "claude-code" || identity?.kind === "grok") agentSession = {id:crypto.randomUUID(),source:"assigned"};
       else if (agent === "cursor") {
         try {
-          const chat = await execProcess({argv:["cursor-agent","create-chat"],cwd:workdir,env,timeoutMs:5000});
+          const chat = await execProcess({argv:[cursorPath!,"create-chat"],cwd:workdir,env,timeoutMs:5000});
           const id = chat.stdout.trim();
           if (chat.code === 0 && id && !/\s|[\x00-\x1f\x7f]/.test(id)) agentSession = {id,source:"assigned"};
         } catch { /* best effort: launch unchanged */ }
       }
     }
+    if (agentSession && identity?.kind) agentSession = {...agentSession,product:identity.kind};
     if (turn && !pendingTurn?.replay && !agentSession && cfg.via === "opencode") {
       if (priorSession) agentSession = priorSession;
       else {
@@ -667,12 +692,13 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       let resumed: ReturnType<typeof resumeHeadlessFor> | undefined;
       if (resumeSession && !interactive) {
         // No headless resume for this agent: replay the thread in a fresh session instead.
-        try { resumed = resumeHeadlessFor(cfg, resumeSession.id, prompt, workdir, rdir, task.id); }
+        try { resumed = resumeHeadlessFor(launchCfg, resumeSession.id, prompt, workdir, rdir, task.id); }
         catch { if (agentSession === resumeSession) agentSession = undefined; resumeSession = undefined; }
       }
-      launch = resumed ?? launchFor(cfg, turn ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n") : prompt + instructions,
+      launch = resumed ?? launchFor(launchCfg, turn ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n") : prompt + instructions,
         workdir, rdir, task.id, agentSession?.id, "error" in git ? task.brief.repo : git.main);
     }
+    if (cursorPath) launch.argv[0] = cursorPath;
     if(env.PACER_ENFORCEMENT_MODE==="strict"&&agent==="claude-code")launch={...launch,argv:strictClaudeLaunch(ctx,launch.argv,rdir)};
     if (interactive) {
       if (agent === "codex" && cfg.via !== "opencode" && !conversation) await requireCodexInteractive(ctx, env);

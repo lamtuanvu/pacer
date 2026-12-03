@@ -200,6 +200,7 @@ fn agent_label(agent: &str) -> &str {
         "claude-code" | "claude" => "Claude Code",
         "codex" => "Codex",
         "cursor" => "Cursor",
+        "grok" => "Grok Build",
         "agy" | "antigravity" => "Antigravity",
         "byteplus" => "BytePlus",
         "local" => "Local model",

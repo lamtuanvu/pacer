@@ -40,7 +40,7 @@ export function AddExecutor({ host: prefillHost = "", initialDraft = {}, initial
   const patch = (patch: Partial<AgentDraft>) => setDraft(d => ({ ...d, ...patch }));
   const job = action.job ?? (draft.jobId ? latestJob(state.jobs[draft.jobId], resumed) : undefined),
     ready = !!draft.createdId && executorReady(job, draft.createdId), locked = !!draft.createdId;
-  const facts = { installed: detected.data?.find(a => a.agent === draft.agent)?.found ?? null, hosts: state.snapshot?.hosts?.map(h => h.alias) ?? [] };
+  const facts = { installed: detected.data?.find(a => a.agent === draft.agent)?.found ?? (draft.agent === "grok" && detected.data ? false : null), hosts: state.snapshot?.hosts?.map(h => h.alias) ?? [] };
   const furthest = furthestAgentStep(draft, facts), step = Math.min(Number(draft.step) || 1, furthest), problem = agentStepProblem(step, draft, facts);
   const compatible = accounts.data?.filter(a => draft.agent === "opencode" ? a.kind === "endpoint" : draft.agent === "claude-code" ? a.kind === "claude" : a.kind === draft.agent) ?? [];
   const name = agents.find(a => a.id === draft.agent)?.name ?? draft.agent, kinds = draft.kinds ? draft.kinds.split(",") : [];
@@ -107,7 +107,8 @@ export function AddExecutor({ host: prefillHost = "", initialDraft = {}, initial
         {step === 1 && <>
           <div className="u3-step-heading"><SectionHeading variant="headline" id="agent-step-heading" tabIndex={-1}>Which agent?</SectionHeading><p className="u3-muted">Found on this Mac. Agents that aren't installed show how to get them.</p></div>
           <div className="u3-agent-choices"><ResourceState resource={detected}>{agents.map(agent => {
-            const found = detected.data?.find(a => a.agent === agent.id);
+            const found = detected.data?.find(a => a.agent === agent.id)
+              ?? (agent.id === "grok" ? { found: false, install_hint: "Install Grok Build from grok.com/build" } : undefined);
             return <ChoiceCard layout="agent" key={agent.id} id={`agent-choice-${agent.id}`} aria-pressed={draft.agent === agent.id}
               onClick={() => patch({ agent: agent.id, account: "", host: REMOTE_AGENTS.includes(agent.id) ? draft.host : "" })}>
               <span className="u3-agent-choice-title"><AgentMark agent={agent.id} size={28} labelled={false} /><strong>{agent.name}</strong>{draft.agent === agent.id && <span className="u3-selected-check" aria-hidden="true">✓</span>}</span><span className="u3-muted">{agent.tagline}</span>

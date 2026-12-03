@@ -114,6 +114,7 @@ fn agent_kind(agent: &str) -> Option<&'static str> {
         "claude-code" => Some("claude"),
         "codex" => Some("codex"),
         "cursor" => Some("cursor"),
+        "grok" => Some("grok"),
         "agy" => Some("agy"),
         "opencode" => Some("endpoint"),
         _ => None,
@@ -291,7 +292,7 @@ fn validate_account(name: &str, value: &Value, cfg: &mut Value, problems: &mut V
             problems.push(format!("{at}.connection must be a mapping"));
         }
     }
-    if !["claude", "codex", "cursor", "agy", "endpoint"].contains(&kind.as_str()) {
+    if !["claude", "codex", "cursor", "grok", "agy", "endpoint"].contains(&kind.as_str()) {
         problems.push(format!("{at}: unknown account kind"));
     }
     for key in ["home", "orca_account"] {
@@ -327,7 +328,7 @@ fn validate_account(name: &str, value: &Value, cfg: &mut Value, problems: &mut V
     {
         problems.push(format!("{at}: unknown usage_source"));
     }
-    if ["cursor", "agy"].contains(&kind.as_str()) && usage == "quota" && source != "orca" {
+    if ["cursor", "grok", "agy"].contains(&kind.as_str()) && usage == "quota" && source != "orca" {
         problems.push(format!(
             "{at}: quota usage is not available for {kind}; use reactive"
         ));
@@ -982,7 +983,7 @@ pub(crate) fn validate_strategy(
             } else {
                 json!({})
             };
-            let native = ["claude-code", "codex", "cursor", "agy"].contains(&id.as_str());
+            let native = ["claude-code", "codex", "cursor", "grok", "agy"].contains(&id.as_str());
             let via = c.get("via").and_then(Value::as_str);
             if native && via.is_some() {
                 p.push(format!(
@@ -1013,7 +1014,7 @@ pub(crate) fn validate_strategy(
                     "providers.{id}: usage must be one of quota, metered, reactive, unmetered"
                 ));
             }
-            if ["cursor", "agy"].contains(&id.as_str()) && usage == "quota" {
+            if ["cursor", "grok", "agy"].contains(&id.as_str()) && usage == "quota" {
                 p.push(format!(
                     "providers.{id}: quota usage is not available for {id}; use reactive"
                 ));
@@ -1066,7 +1067,7 @@ pub(crate) fn validate_strategy(
             validate_account(id, value, &mut cfg, &mut p);
             accounts.insert(id.clone(), cfg);
         }
-        for kind in ["claude", "codex", "cursor", "agy"] {
+        for kind in ["claude", "codex", "cursor", "grok", "agy"] {
             if accounts
                 .values()
                 .filter(|a| a["kind"] == kind && a["home"].is_null() && a["orcaAccount"].is_null())
@@ -1248,7 +1249,7 @@ pub(crate) fn validate_strategy(
     let order: Vec<String> = match pc.get("order") {
         None => {
             if legacy {
-                ["codex", "cursor", "agy", "opencode"]
+                ["codex", "cursor", "grok", "agy", "opencode"]
                     .into_iter()
                     .filter(|id| {
                         runners.contains_key(*id)
