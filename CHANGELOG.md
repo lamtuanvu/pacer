@@ -8,6 +8,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - Cursor routes keep working when the CLI migrates to Grok Build. Machines with both CLIs can also configure `grok` as a separate executor with its own account and reactive limit tracking.
 
+### Changed
+
+- In the Rust plugin SDK, `UsageReadParamsAccountKind` now includes `Grok`. Plugins that match every account kind must handle this variant when upgrading to `pacer-plugin` 0.7.0 or `pacer-plugin-protocol` 0.6.0.
+
 ## [0.20.3] - 2026-12-02
 
 ### Fixed
