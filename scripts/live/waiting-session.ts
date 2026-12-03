@@ -1,5 +1,5 @@
 /** Disposable interactive hosts for live messaging checks; no executor is started. */
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { makeCtx } from "../../src/ctx";
@@ -43,6 +43,9 @@ async function main() {
     }
     fixtures.push({ name, task: task.id, question: question.id, dir });
   }
-  writeFileSync(join(ctx.pacerHome, "waiting-fixtures.json"), JSON.stringify(fixtures, null, 2) + "\n", { mode: 0o600 });
+  // The launcher polls for this file and reads it as soon as it exists, so publish it atomically.
+  const manifest = join(ctx.pacerHome, "waiting-fixtures.json");
+  writeFileSync(`${manifest}.tmp`, JSON.stringify(fixtures, null, 2) + "\n", { mode: 0o600 });
+  renameSync(`${manifest}.tmp`, manifest);
 }
 if (import.meta.main) main().catch(error => { console.error(error); process.exitCode = 1; });
