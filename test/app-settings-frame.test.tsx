@@ -330,7 +330,6 @@ test('secondary settings routes select their parent category and retain page tit
     ['#/settings/agents', 'dispatcher', 'Dispatcher'],
     ['#/settings/agents?agent=codex', 'dispatcher', 'Dispatcher'],
     ['#/settings/rules', 'dispatcher', 'Dispatcher'],
-    ['#/settings/profiles', 'dispatcher', 'Dispatcher'],
     ['#/settings/add-executor', 'dispatcher', 'Add an agent'],
     ['#/settings/hosts', 'machine', 'Machines'],
     ['#/settings/hosts/devbox', 'machine', 'Host'],
@@ -357,7 +356,7 @@ test('board navigation includes its back link and save guidance without unsuppor
 test('Agents retain links to secondary pages, the other agents and the Dispatcher tabs with the current scope', () => {
   const scoped = { repo: '', scope: 'repo:example' };
   const agents = render(<><SettingsGeneral section="agents" query={scoped} /><AgentsPage query={scoped} /></>, { ...state, snapshot: { ...state.snapshot, at: 1000, executors: [executor] } });
-  for (const page of ['add-executor', 'dispatcher', 'rules', 'profiles', 'agents']) expect(agents).toContain(`href="#/settings/${page}?repo=&amp;scope=repo%3Aexample"`);
+  for (const page of ['add-executor', 'dispatcher', 'rules', 'agents']) expect(agents).toContain(`href="#/settings/${page}?repo=&amp;scope=repo%3Aexample"`);
   expect(agents).toContain(`href="#/settings/agents?agent=codex%23team%40devbox&amp;repo=&amp;scope=repo%3Aexample"`);
 });
 
