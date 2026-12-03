@@ -12,6 +12,17 @@ test("parity wins over everything", () => {
   expect(c("test/a.test.ts", "if (process.env.PACER_TEST_NATIVE_FRONT_DOOR) {}").bucket).toBe("parity");
 });
 
+test("other parity markers and the dist binary are covered", () => {
+  expect(c("test/a.test.ts", "", ["test/read-model-rust-helpers"]).bucket).toBe("parity");
+  expect(c("test/a.test.ts", "", ["test/native-plugin-door"]).bucket).toBe("parity");
+  expect(c("test/a.test.ts", 'if (process.env.PACER_TEST_RUST_MCP) {}').bucket).toBe("parity");
+  expect(c("test/a.test.ts", 'if (process.env.PACER_TEST_REFERENCE_CORE) {}').bucket).toBe("parity");
+  expect(c("test/differential-x.test.ts", "").bucket).toBe("parity");
+  expect(c("test/bin.test.ts", 'Bun.spawnSync(["dist/pacer", "x"])').bucket).toBe("binary-e2e");
+  expect(c("test/bin.test.ts", 'execFile("target/release/pacer", [])').bucket).toBe("binary-e2e");
+  expect(c("test/bin.test.ts", 'spawn(process.env.PACER_TEST_CLI)').bucket).toBe("binary-e2e");
+});
+
 test("plugin source imports are plugin tests; bundled.ts alone is not", () => {
   expect(c("test/plugins-ssh.test.ts", "", ["plugins/pacer-ssh/index.ts", "src/plugins/registry.ts"]).bucket).toBe("plugin");
   expect(c("test/plugins-bundled.test.ts", "", ["plugins/bundled.ts", "src/plugins/registry.ts"]).bucket).toBe("src-unit");
@@ -49,6 +60,17 @@ function fixtureTree(): string {
   write("test/app-ui.test.tsx", 'import { y } from "../app/src/y";\nexport { y };\n');
   write("app/src/y.ts", "export const y = 1;\n");
   write("test/loads-orca.test.ts", 'const p = "fixtures/orca/a.json";\nexport { p };\n');
+  write("test/compact.test.ts", "import{x}from'../src/tasks/store';\nexport { x };\n");
+  write("app/src/z.ts", 'import { x } from "../../src/tasks/store";\nexport { x };\n');
+  write("test/app-chain.test.ts", 'import { z } from "../app/src/z";\nexport { z };\n');
+  write("test/fixtures/scripted/x.json", "{}\n");
+  write("scripts/tool.ts", 'const f = "../../test/fixtures/scripted/x.json";\nexport { f };\n');
+  write("test/fixtures/joined/f.json", "{}\n");
+  write("crates/demo/src/lib.rs", 'const G: &str = "../../../test/fixtures/rustonly/g.json";\n');
+  write("test/fixtures/rustonly/g.json", "{}\n");
+  write("test/fixtures/root-golden.json", "{}\n");
+  write("test/literal-name.test.ts", 'const text = rendered("root-golden.json");\nexport { text };\n');
+  write("test/join-form.test.ts", 'import { join } from "node:path";\nconst f = join(import.meta.dir, "fixtures", "joined", "f.json");\nexport { f };\n');
   return root;
 }
 
@@ -64,7 +86,13 @@ test("triage groups data by fixture directory and marks orphan groups unreferenc
     expect(groups.get("test/fixtures/orca")).toEqual(["kept"]);
     expect(groups.get("test/fixtures/orphan")).toBe("unreferenced");
     expect(groups.get("test/__snapshots__")).toEqual(["src-unit"]);
-    expect(result.data.reduce((sum, d) => sum + d.files, 0)).toBe(4);
+    expect(groups.get("test/fixtures/scripted")).toBe("outside-test");
+    expect(groups.get("test/fixtures/joined")).toEqual(["kept"]);
+    expect(groups.get("test/fixtures/rustonly")).toBe("outside-test");
+    expect(groups.get("test/fixtures/root-golden.json")).toEqual(["kept"]);
+    expect(byPath.get("test/compact.test.ts")).toMatchObject({ bucket: "src-unit", src: 1 });
+    expect(byPath.get("test/app-chain.test.ts")).toMatchObject({ bucket: "kept", src: 0, transitiveSrc: true });
+    expect(result.data.reduce((sum, d) => sum + d.files, 0)).toBe(8);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

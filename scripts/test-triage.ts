@@ -27,7 +27,8 @@ export interface CodeRow {
 export interface DataRow {
   group: string;
   files: number;
-  buckets: Bucket[] | "unreferenced";
+  /** Buckets of the test files that reference the group; `outside-test` when only scripts/ or conformance/ do. */
+  buckets: Bucket[] | "outside-test" | "unreferenced";
 }
 
 export interface TriageResult {
@@ -47,9 +48,13 @@ const PARITY_IMPORTS = new Set([
 const PARITY_ENV = /PACER_TEST_NATIVE_FRONT_DOOR|PACER_TEST_FRONT_DOOR|PACER_TEST_RUST_MCP|PACER_TEST_REFERENCE_CORE/;
 const SPAWN = /\b(?:Bun\.spawn(?:Sync)?|spawnSync|execFileSync|execFile|spawn|realRun)\s*\(/;
 const BINARY = /(?:src\/cli\.ts|dist\/pacer\b|target\/(?:debug|release)\/pacer\b|PACER_TEST_CLI)/;
-const IMPORT_SOURCE = String.raw`(?:from\s+|import\s*\(\s*|^import\s+|^export\s+\*\s+from\s+)["']([^"']+)["']`;
+// `from` may be followed by no whitespace (minified `}from'x'`), which the plan regex missed.
+const IMPORT_SOURCE = String.raw`(?:\bfrom\s*|import\s*\(\s*|^import\s*|^export\s*\*\s*from\s*)["']([^"']+)["']`;
 const SCANNED_DIRS = ["test", "scripts", "app", "conformance", "packages", "plugins"];
 const TREE_ROOT = "test";
+// Non-test code that reads fixtures by path; a group referenced only from here is `outside-test`.
+const OUTSIDE_REFERENCE_DIRS = ["scripts", "conformance", "crates"];
+const isOutsideSourcePath = (p: string) => /\.(?:tsx?|jsx?|mjs|rs)$/.test(p);
 export const TRIAGE_DOC = "docs/testing/m3-test-triage.md";
 
 const stripExt = (p: string) => p.replace(/\.(?:tsx?|jsx?|mjs)$/, "");
@@ -159,7 +164,12 @@ export function triage(root: string): TriageResult {
   });
   if (code.length !== codeFiles.length) throw new Error("triage: a code file was not classified");
 
-  return { code, data: groupData(dataFiles, codeFiles, texts, code) };
+  const outside: string[] = [];
+  for (const dir of OUTSIDE_REFERENCE_DIRS) if (existsSync(join(root, dir))) walk(root, dir, outside);
+  const outsideFiles = outside.filter(isOutsideSourcePath).sort();
+  for (const path of outsideFiles) texts.set(path, readFileSync(join(root, path), "utf8"));
+
+  return { code, data: groupData(dataFiles, codeFiles, texts, code, outsideFiles) };
 }
 
 function escapeRegex(s: string): string {
@@ -180,10 +190,19 @@ function groupKeyOf(rel: string): GroupKey {
     return { key: "test/__snapshots__", snapshotOf: (parts[2] ?? "").replace(/\.snap$/, "") };
   }
   if (parts[1] === "fixtures") {
+    // Files directly under test/fixtures are often named by literal string (for example rendered("name")).
     if (parts.length > 3) return { key: `test/fixtures/${parts[2]}`, token: `fixtures/${parts[2]}` };
-    return { key: rel, token: `fixtures/${parts[2]}` };
+    return { key: rel, token: basename(rel) };
   }
   return { key: rel, token: basename(rel) };
+}
+
+function referencePattern(token: string): RegExp {
+  // `fixtures/<dir>` paths, or the `fixtures", "<dir>"` form used by join() calls.
+  const dir = token.replace(/^fixtures\//, "");
+  const alternatives = [escapeRegex(token)];
+  if (token.startsWith("fixtures/")) alternatives.push(`["']fixtures["']\\s*,\\s*["']${escapeRegex(dir)}["']`);
+  return new RegExp(`(?<![\\w-])(?:${alternatives.join("|")})(?![\\w-])`);
 }
 
 function groupData(
@@ -191,6 +210,7 @@ function groupData(
   codeFiles: string[],
   texts: Map<string, string>,
   code: CodeRow[],
+  outsideFiles: string[],
 ): DataRow[] {
   const bucketByPath = new Map(code.map((row) => [row.path, row.bucket]));
   const groups = new Map<string, { files: number; token?: string; snapshotNames: Set<string> }>();
@@ -201,19 +221,19 @@ function groupData(
     if (key.snapshotOf !== undefined) group.snapshotNames.add(key.snapshotOf);
     groups.set(key.key, group);
   }
+  const matches = (group: { token?: string; snapshotNames: Set<string> }, path: string): boolean => {
+    if (group.snapshotNames.size > 0) return group.snapshotNames.has(basename(path));
+    return group.token !== undefined && referencePattern(group.token).test(texts.get(path) ?? "");
+  };
   return [...groups.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([group, { files, token, snapshotNames }]) => {
-      const pattern = token === undefined ? undefined : new RegExp(`(?<![\\w-])${escapeRegex(token)}(?![\\w-])`);
-      const referencing = codeFiles.filter((codePath) =>
-        snapshotNames.size > 0
-          ? snapshotNames.has(basename(codePath))
-          : pattern !== undefined && pattern.test(texts.get(codePath) ?? ""),
-      );
-      const buckets = [...new Set(referencing.map((p) => bucketByPath.get(p) as Bucket))].sort(
-        (a, b) => BUCKETS.indexOf(a) - BUCKETS.indexOf(b),
-      );
-      return { group, files, buckets: buckets.length > 0 ? buckets : "unreferenced" };
+    .map(([group, entry]) => {
+      const buckets = [
+        ...new Set(codeFiles.filter((p) => matches(entry, p)).map((p) => bucketByPath.get(p) as Bucket)),
+      ].sort((a, b) => BUCKETS.indexOf(a) - BUCKETS.indexOf(b));
+      let result: DataRow["buckets"] = buckets.length > 0 ? buckets : "unreferenced";
+      if (result === "unreferenced" && outsideFiles.some((p) => matches(entry, p))) result = "outside-test";
+      return { group, files: entry.files, buckets: result };
     });
 }
 
@@ -228,7 +248,7 @@ export function render(result: TriageResult): string {
   lines.push(
     "<!-- Generated by scripts/test-triage.ts. Regenerate with `bun run test:triage`; do not edit by hand. -->",
     "",
-    "A snapshot of every file under `test/`, classified for the M3 program (`docs/specs/` and `.work/plans/` slice plans cite these rows). Each code file falls in exactly one bucket. Data files are grouped by fixture directory or snapshot file; a group's buckets are those of the code files that reference it.",
+    "A snapshot of every file under `test/`, classified for the M3 program (`docs/specs/` and `.work/plans/` slice plans cite these rows). Each code file falls in exactly one bucket. Data files are grouped by fixture directory or snapshot file. A group's buckets are those of the `test/` code files that reference it; `outside-test` means only `scripts/`, `conformance/` or `crates/` reference it; `unreferenced` means nothing does (a dynamic name built at runtime can still hide a reference).",
     "",
   );
   lines.push("## Buckets", "");
@@ -236,7 +256,7 @@ export function render(result: TriageResult): string {
   row(["---", "---", "---"]);
   row(["(a) `binary-e2e`", "drives `pacer` as a process over the CLI, stdio or HTTP", "kept; repointed to the Rust binary in D3"]);
   row(["(b) `src-unit`", "imports `src/` to unit-test TypeScript behavior", "deleted in the B or C slice that ports the behavior"]);
-  row(["(c) `kept`", "tests `app/`, `packages/`, `conformance/` or `scripts/` without importing `src/`", "kept"]);
+  row(["(c) `kept`", "tests `app/`, `packages/`, `conformance/` or `scripts/` without directly importing `src/` (the `Reaches src/` column shows transitive reach)", "kept"]);
   row(["(d) `parity`", "compares TypeScript with Rust (front-door differential, parity harness, Rust goldens)", "deleted in D3; goldens stay as Rust tests"]);
   row(["(e) `plugin`", "tests a bundled TS plugin under `plugins/<id>/`", "moves with C13"]);
   lines.push("");
@@ -263,9 +283,14 @@ export function render(result: TriageResult): string {
   ]);
   const dataFiles = data.reduce((sum, d) => sum + d.files, 0);
   const unreferenced = data.filter((d) => d.buckets === "unreferenced").length;
+  const reachingSrc = code.filter((r) => r.transitiveSrc).length;
+  const keptReachingSrc = code.filter((r) => r.transitiveSrc && r.bucket === "kept").length;
+  const outside = data.filter((d) => d.buckets === "outside-test").length;
   lines.push(
     "",
-    `Data files: ${dataFiles} in ${data.length} groups; ${unreferenced} groups have no referencing code file.`,
+    `Data files: ${dataFiles} in ${data.length} groups. ${unreferenced} groups have no referencing file; ${outside} group(s) are referenced only from \`scripts/\`, \`conformance/\` or \`crates/\`.`,
+    "",
+    `Code files that reach \`src/\` transitively: ${reachingSrc}, of which ${keptReachingSrc} are \`kept\` (direct imports only). Check the column before treating a \`kept\` row as src-free.`,
     "",
   );
 
@@ -281,7 +306,8 @@ export function render(result: TriageResult): string {
   row(["Group", "Files", "Buckets"]);
   row(["---", "---:", "---"]);
   for (const d of data) {
-    const buckets = d.buckets === "unreferenced" ? "unreferenced" : d.buckets.map((b) => `\`${b}\``).join(", ");
+    const buckets =
+      typeof d.buckets === "string" ? d.buckets : d.buckets.map((b) => `\`${b}\``).join(", ");
     row([`\`${d.group}\``, d.files, buckets]);
   }
   lines.push("");
