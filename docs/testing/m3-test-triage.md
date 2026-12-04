@@ -19,11 +19,11 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 18 | 15 | 3 | 5482 |
-| `src-unit` | 1037 | 947 | 90 | 161639 |
+| `src-unit` | 1037 | 947 | 90 | 161642 |
 | `kept` | 388 | 276 | 112 | 38709 |
 | `parity` | 165 | 152 | 13 | 31863 |
 | `plugin` | 48 | 41 | 7 | 9219 |
-| **Total** | 1656 | 1431 | 225 | 246912 |
+| **Total** | 1656 | 1431 | 225 | 246915 |
 
 Data files: 280 in 59 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
@@ -1556,7 +1556,7 @@ Code files that reach `src/` transitively: 1432, of which 193 are `kept` (direct
 | `test/view-model-selectors.test.ts` | test | `src-unit` | src | 82 | 4 | yes | view |
 | `test/view-model-spend.test.ts` | test | `src-unit` | src | 10 | 1 | yes | view |
 | `test/view-model-task-tree.test.ts` | test | `src-unit` | src | 326 | 3 | yes | view |
-| `test/view-model-time.test.ts` | test | `src-unit` | src | 52 | 3 | yes | view |
+| `test/view-model-time.test.ts` | test | `src-unit` | src | 55 | 3 | yes | view |
 | `test/view-model-titles.test.ts` | test | `src-unit` | src | 21 | 1 | yes | view |
 | `test/view-model-updates.test.ts` | test | `src-unit` | src | 285 | 4 | yes | view |
 | `test/view-model-words.test.ts` | test | `src-unit` | src | 140 | 7 | yes | view |
