@@ -1,3 +1,5 @@
+import { CONFIG_KEYS } from "@pacer/protocol-schema/client/params/core-config";
+export { CONFIG_KEYS } from "@pacer/protocol-schema/client/params/core-config";
 import { isTerminalPreset, TERMINAL_PRESET_ERROR } from '../session/terminal-presets';
 import { Document } from 'yaml';
 import { publishConfigChange } from "./events";
@@ -27,7 +29,7 @@ export const ORCA_NOT_RUNNING = "Orca isn't running; tasks run directly until it
 const pendingEdits = new Set<string>();
 const BACKEND_OVERRIDE_HINT = 'PACER_BACKEND overrides the saved task backend setting.';
 
-export const CONFIG_KEYS = ['execution.auto_clean','task_retention_days','execution.local_max_tasks','execution.local_memory_pressure_limit','execution.local_load_limit','execution.launch_mode','execution.backend','planner','pacing.order','pacing.policy','pacing.planner_reserve','pacing.planner_reserve_headroom','pacing.planner_probe','pacing.accounts','pacing.fill_threshold','pacing.balance','pacing.planner_tier_fallback','update_check','update_channel','terminal.app','terminal.open'] as const;
+
 export type ConfigKey = typeof CONFIG_KEYS[number];
 function plannerId(s: Strategy): string {
   return formatRunnerId({...s.planner,host:null},{...runnerDefaults(s.accounts),opencode:undefined});

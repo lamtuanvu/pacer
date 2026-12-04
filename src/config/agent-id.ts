@@ -1,7 +1,9 @@
+import { type AgentId } from "@pacer/protocol-schema/client/params/config-agent-id";
+export { AGENTS, type AgentId } from "@pacer/protocol-schema/client/params/config-agent-id";
 import type { AccountKind } from "./accounts";
 
-export const AGENTS = ["claude-code", "codex", "cursor", "grok", "agy", "opencode"] as const;
-export type AgentId = (typeof AGENTS)[number];
+
+
 
 export const ACCOUNT_KIND: Record<AgentId, AccountKind> = {
   "claude-code": "claude", codex: "codex", cursor: "cursor", grok: "grok", agy: "agy", opencode: "endpoint",

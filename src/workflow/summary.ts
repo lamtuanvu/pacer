@@ -1,3 +1,5 @@
+import { SUMMARY_MAX_BYTES } from "@pacer/protocol-schema/client/params/workflow-summary";
+export { SUMMARY_MAX_BYTES } from "@pacer/protocol-schema/client/params/workflow-summary";
 // "Since you last looked": person opens a run → optional returned wake-up;
 // orchestrator writes a capped summary via run.decide { kind: "summary" }.
 import type { Ctx } from "../types";
@@ -6,7 +8,7 @@ import { getRun, updateRun, type RunRow } from "./store";
 import { enqueueWakeup, openWakeups } from "./wakeups";
 
 /** UTF-8 byte cap for the stored since-you-last-looked summary. */
-export const SUMMARY_MAX_BYTES = 4 * 1024;
+
 
 export function capSummaryText(text: string): string {
   const buf = Buffer.from(text, "utf8");

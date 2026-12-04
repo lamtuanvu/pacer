@@ -1,13 +1,11 @@
+import { type RunnerId, parseRunnerId } from "@pacer/protocol-schema/client/params/config-runner-id";
+export { type RunnerId, parseRunnerId } from "@pacer/protocol-schema/client/params/config-runner-id";
 import { AGENTS, allowedPair, type AgentId } from "./agent-id";
 import type { AccountCfg, RunnerCfg } from "./accounts";
 import type { Strategy } from "./strategy";
-export interface RunnerId { agent: AgentId; account: string | null; host: string | null }
+
 export type RunnerDefaults = Partial<Record<AgentId, string>>;
-export function parseRunnerId(id: string): RunnerId | null {
-  const m = /^([a-z0-9][a-z0-9-]*)(?:#([a-z0-9][a-z0-9-]*))?(?:@([a-z0-9][a-z0-9-]*))?$/.exec(id);
-  if (!m || !(AGENTS as readonly string[]).includes(m[1])) return null;
-  return { agent: m[1] as AgentId, account: m[2] ?? null, host: m[3] === "local" ? null : m[3] ?? null };
-}
+
 export function runnerDefaults(accounts: Record<string, AccountCfg>): RunnerDefaults {
   const defaults: RunnerDefaults = {};
   for (const agent of AGENTS) {

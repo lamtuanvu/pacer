@@ -1,3 +1,5 @@
+import { NOTIFICATION_SOUNDS } from "@pacer/protocol-schema/client/params/core-notify";
+export { MACOS_SOUNDS, NOTIFICATION_SOUNDS } from "@pacer/protocol-schema/client/params/core-notify";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "../fsutil";
 import { pluginDataDir } from "../link/paths";
@@ -7,9 +9,9 @@ import { CoreError, toCoreError } from "./errors";
 export type NotificationLevel = "off" | "important" | "all";
 const levels = ["off", "important", "all"];
 /** Built-in macOS sounds, played from /System/Library/Sounds/<Capitalized>.aiff. */
-export const MACOS_SOUNDS = ["basso", "blow", "bottle", "frog", "funk", "glass", "hero", "morse", "ping", "pop", "purr", "sosumi", "submarine", "tink"] as const;
+
 /** Every `notificationSound` value; keep identical to Rust `pacer_config::notifications::SOUNDS`. */
-export const NOTIFICATION_SOUNDS = ["pacer", "default", "off", ...MACOS_SOUNDS] as const;
+
 export type NotificationSound = typeof NOTIFICATION_SOUNDS[number];
 const sounds: readonly string[] = NOTIFICATION_SOUNDS;
 const soundWords = `${sounds.slice(0, -1).join(", ")} or ${sounds[sounds.length - 1]}`;

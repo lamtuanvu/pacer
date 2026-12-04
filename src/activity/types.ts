@@ -1,2 +1,4 @@
-export const ACTIVITY_KINDS = ["policy", "plugin_state", "task_started", "task_settled", "verdict", "retry", "message", "mode", "budget_refreshed", "executor_state", "host_state", "account_state", "config", "update"] as const;
+import { ACTIVITY_KINDS } from "@pacer/protocol-schema/client/params/activity-types";
+export { ACTIVITY_KINDS } from "@pacer/protocol-schema/client/params/activity-types";
+
 export type ActivityKind = typeof ACTIVITY_KINDS[number];

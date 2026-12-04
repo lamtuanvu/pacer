@@ -1,3 +1,5 @@
+import { RUN_PRIORITIES } from "@pacer/protocol-schema/client/params/workflow-priority";
+export { RUN_PRIORITIES } from "@pacer/protocol-schema/client/params/workflow-priority";
 // Run priority → dispatcher numeric task priority (Phase 6 Task 1).
 // Scale confirmed on main: workOptionsSchema.priority is int −100…100, default 0
 // (src/dispatch/work.ts). Drain sorts queued tasks by that value descending
@@ -8,7 +10,7 @@ import { getWork, workOptionsSchema, type WorkOptions } from "../dispatch/work";
 import { readTask } from "../tasks/store";
 import { stepsOfRun, type RunRow } from "./store";
 
-export const RUN_PRIORITIES = ["urgent", "normal", "background"] as const;
+
 export type RunPriority = (typeof RUN_PRIORITIES)[number];
 
 /** Dispatcher scale extremes and default (see workOptionsSchema). */
