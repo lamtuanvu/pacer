@@ -33,7 +33,7 @@ import { randomBytes } from "node:crypto";
 import { checkSession, safeEqual } from "./app-auth";
 import { appPage, appRoute } from "./app-routes";
 import { handleV2 } from "../api/http";
-import { isV2Path, markV2 } from "../api/deprecation";
+import { withV2Deprecation } from "../api/deprecation";
 import type { OpDeps } from "../api/ops";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, watch } from "node:fs";
 import { join } from "node:path";
@@ -178,7 +178,7 @@ export function startServer(
   }
   refreshStatus();
   let server: ReturnType<typeof Bun.serve>;
-  try { server = Bun.serve({
+  try { server = Bun.serve(withV2Deprecation({
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 0,
@@ -796,13 +796,13 @@ export function startServer(
           await readCache.refreshAfterPending();
         }
         response.headers.set("X-Pacer","1");
-        return isV2Path(pathname) ? markV2(response) : response;
+        return response;
       }
       if(pathname==="/state"||pathname.startsWith("/console/"))return new Response("not found\n",{status:404});
       if (req.method !== "GET") return new Response("method not allowed\n", { status: 405 });
       return new Response("not found\n", { status: 404 });
     },
-  }); } catch (error) {
+  })); } catch (error) {
     stopped = true; nativeServices?.native.stop(); unbindDesktopUpdates(); clearTimeout(scheduled);
     for (const watcher of watchers) watcher.close();
     throw error;

@@ -36,6 +36,15 @@ test("every /v2 response carries Deprecation, Sunset and a successor link; /v3 d
   expect((await fetch(`${url}/v3/hello`, { headers: h })).headers.get("deprecation")).toBeNull();
 });
 
+test("early rejections on /v2 (no or wrong bearer) carry the deprecation headers too", async () => {
+  const { url } = await serve();
+  const res = await fetch(`${url}/v2/snapshot`);
+  expect(res.status).toBe(401);
+  expect(res.headers.get("deprecation")).toBe(V2_HEADERS.Deprecation);
+  expect(res.headers.get("sunset")).toBe(V2_HEADERS.Sunset);
+  expect((await fetch(`${url}/v3/snapshot`)).headers.get("deprecation")).toBeNull();
+});
+
 test("hello names the removal release", () => {
   expect(helloBody().previousRemovedIn).toBe(V2_REMOVAL_RELEASE);
   expect(v2Hello().removedIn).toBe(V2_REMOVAL_RELEASE);

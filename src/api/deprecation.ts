@@ -31,3 +31,18 @@ export function markV2(response: Response): Response {
   response.headers.set("Link", V2_HEADERS.Link);
   return response;
 }
+
+/**
+ * Wraps a `Bun.serve` options object so every `/v2` answer carries the deprecation headers,
+ * including early rejections (401/403/421). Upgrades return no Response and pass through untouched.
+ */
+export function withV2Deprecation<T extends { fetch: (req: Request, server: never) => unknown }>(options: T): T {
+  const fetch = options.fetch as (req: Request, server: never) => Promise<unknown>;
+  return {
+    ...options,
+    fetch: async (req: Request, server: never) => {
+      const response = await fetch(req, server);
+      return response instanceof Response && isV2Path(new URL(req.url).pathname) ? markV2(response) : response;
+    },
+  };
+}
