@@ -19,11 +19,11 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 18 | 15 | 3 | 5482 |
-| `src-unit` | 1037 | 947 | 90 | 161642 |
+| `src-unit` | 1037 | 947 | 90 | 161648 |
 | `kept` | 388 | 276 | 112 | 38709 |
 | `parity` | 165 | 152 | 13 | 31863 |
 | `plugin` | 48 | 41 | 7 | 9219 |
-| **Total** | 1656 | 1431 | 225 | 246915 |
+| **Total** | 1656 | 1431 | 225 | 246921 |
 
 Data files: 280 in 59 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
@@ -636,7 +636,7 @@ Code files that reach `src/` transitively: 1432, of which 193 are `kept` (direct
 | `test/fixtures/orca/in-process.ts` | support | `plugin` | plugin | 50 | 7 | yes | in |
 | `test/fixtures/owner-auth.ts` | support | `src-unit` | src | 57 | 1 | yes | owner |
 | `test/fixtures/p6e/cases.ts` | support | `kept` | none | 1204 | 0 | no | cases |
-| `test/fixtures/p6e/reference.ts` | support | `src-unit` | src | 542 | 5 | yes | reference |
+| `test/fixtures/p6e/reference.ts` | support | `src-unit` | src | 548 | 5 | yes | reference |
 | `test/fixtures/pacing-browser.tsx` | support | `kept` | none | 18 | 0 | yes | pacing |
 | `test/fixtures/panel-tabs-browser.tsx` | support | `kept` | none | 11 | 0 | no | panel |
 | `test/fixtures/parity-native-peer.ts` | support | `parity` | parity | 6 | 0 | no | parity |
