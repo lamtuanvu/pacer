@@ -189,7 +189,7 @@ test('diagnostic summaries distinguish service failures and retain measured late
  const check=(name:string,detail:string)=>({name,detail,level:'warn' as const});
  expect(diagnosticSummary(check('Service','installed: false; running: false; healthy: false; binary matches current: false'))).toContain('not installed');
  expect(diagnosticSummary(check('Service','installed: true; running: true; healthy: true; binary matches current: false'))).toBe('The service uses a different installed version.');
- expect(diagnosticSummary(check('Link latency','/v2/snapshot max 120.5 ms across 3 requests (target < 50 ms)'))).toContain('120.5 ms');
+ expect(diagnosticSummary(check('Link latency','/v3/snapshot max 120.5 ms across 3 requests (target < 50 ms)'))).toContain('120.5 ms');
  expect(diagnosticSummary(check('Removable volume access','$HOME/repo: access denied (Operation not permitted)'))).toContain('denied access');
  expect(diagnosticSummary(check('macOS code signing','code object is not signed at all'))).toContain('no code signature');
  expect(diagnosticSummary(check('Usage codex','CoreError: native process owner supervises plugin children'))).toBe('The check returned technical output. Open Technical details for the reported result.');

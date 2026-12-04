@@ -32,7 +32,13 @@ fn hello_body(version: u8, core_build: Option<&Value>) -> io::Result<Value> {
     for (key, value) in fields {
         ordered.insert(key.clone(), value.clone());
         // TypeScript sends `pacer` right after the protocol versions.
-        if key == if version == 3 { "previous" } else { "protocol" } {
+        if key
+            == if version == 3 {
+                "previousRemovedIn"
+            } else {
+                "protocol"
+            }
+        {
             ordered.insert("pacer".into(), env!("PACER_PACKAGE_VERSION").into());
         }
     }
@@ -1476,7 +1482,10 @@ mod tests {
         };
         let v2 = hello_body(2, None).unwrap();
         assert_eq!(v2["pacer"], package["version"]);
-        assert_eq!(keys(&v2), ["protocol", "pacer", "ops", "events"]);
+        assert_eq!(
+            keys(&v2),
+            ["protocol", "pacer", "ops", "events", "removedIn"]
+        );
         let build = json!({"schemaVersion": 1});
         let v3 = hello_body(3, Some(&build)).unwrap();
         assert_eq!(v3["pacer"], package["version"]);
@@ -1486,6 +1495,7 @@ mod tests {
                 "coreBuild",
                 "protocol",
                 "previous",
+                "previousRemovedIn",
                 "pacer",
                 "ops",
                 "events"

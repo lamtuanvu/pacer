@@ -309,10 +309,10 @@ port.
 
 ## Client compatibility
 
-Console commands and TUI actions use v2 operations. The TUI hides actions
+Console commands and TUI actions use v3 operations. The TUI hides actions
 missing from `hello.ops`. Task sessions use the session API. `/state`,
 `/console/*`, `/link` and the unversioned `/events` route are removed.
-Internal probes and the app use `/v2/snapshot` during the one-minor overlap.
+Internal probes and the app use `/v3/snapshot`; `/v2/snapshot` remains only for protocol 2 clients during the one-minor overlap.
 
 
 `pacer status --line` adds `▸<running> ⚑<attention>` from the service counts.

@@ -14,8 +14,6 @@ export function isConnectingError(error: unknown): boolean {
 export function reportSessionEnded(): void {
   platform.reportSessionEnded();
 }
-/** Ops that are v3-only, or whose /v2 result is frozen to an older shape. */
-const V3_OPS = new Set(["account.usage.check","dispatch.config.get", "runner.settings.get", "runner.settings.save", "task.list", "doctor.run", "setup.health", "project.strategy.list", "project.strategy.get", "project.strategy.set", "project.strategy.remove", "setup.check", "service.install", "onboarding.try", "onboarding.skip", "limits.refresh", "terminal.list", "terminal.create", "terminal.rename", "terminal.close", "msg.log", "msg.send", "msg.read", "msg.policy", "liveness.status"]);
 // Reads may still succeed over HTTP when the event transport is unavailable.
 export function readOperation(op: string): boolean {
   return /\.(get|list|status|summary|log|diff|session|preview|explain|show|search|tree|events|wait|models|analytics|dependencies|retry_options)$/.test(op)
@@ -27,7 +25,8 @@ export function createApi(onSessionEnded: () => void = () => {}): BrowserApi {
   let connected = true;
   // This window's client instance: two windows contend for an interactive lane's driving lease (task.send).
   const instance = crypto.randomUUID();
-  let version: 2 | 3 | undefined;
+  // Set once the service answered /v3/hello with protocol 3; the app speaks only v3.
+  let verified = false;
   let negotiation: Promise<Hello> | undefined;
   async function request<T>(path: string, params?: unknown): Promise<T> {
     const response = await platform.request(path, { credentials: "same-origin", method: params === undefined ? "GET" : "POST", ...(params === undefined ? {} : { headers: { "X-Pacer-Client": "app", "X-Pacer-Client-Instance": instance, "content-type": "application/json" }, body: JSON.stringify(params) }) });
@@ -44,19 +43,17 @@ export function createApi(onSessionEnded: () => void = () => {}): BrowserApi {
     if (!value || !/^\d+\.\d+\.\d+$/.test(value.protocol) || !Array.isArray(value.ops) || !Array.isArray(value.events)) throw new ApiError("internal", "The service returned an invalid protocol response.");
     return value;
   }
-  const legacyHello = (hello: Hello): Hello => ({ ...hello, ops: hello.ops.filter(op => !op.startsWith("desktop.update.")), events: hello.events.filter(event => event !== "desktop.update") });
   async function negotiate(): Promise<Hello> {
+    let hello: Hello;
     try {
-      const hello = validateHello(await request<Hello>("/v3/hello"));
-      if (hello.protocol.split(".")[0] === "3") { version = 3; return hello; }
-      // A well-formed unsupported major is explicit incompatibility, not a transport failure.
+      hello = validateHello(await request<Hello>("/v3/hello"));
     } catch (error) {
-      if (!(error instanceof ApiError) || ![404, 426].includes(error.status ?? 0)) throw error;
+      if (error instanceof ApiError && [404, 426].includes(error.status ?? 0)) throw new ApiError("internal", "This service protocol is not supported.");
+      throw error;
     }
-    const hello = validateHello(await request<Hello>("/v2/hello"));
-    if (hello.protocol.split(".")[0] !== "2") throw new ApiError("internal", "This service protocol is not supported.");
-    version = 2;
-    return legacyHello(hello);
+    if (hello.protocol.split(".")[0] !== "3") throw new ApiError("internal", "This service protocol is not supported.");
+    verified = true;
+    return hello;
   }
   function select(): Promise<Hello> {
     if (!negotiation) negotiation = negotiate().finally(() => { negotiation = undefined; });
@@ -64,27 +61,23 @@ export function createApi(onSessionEnded: () => void = () => {}): BrowserApi {
   }
   return {
     setConnected(value) { connected = value; },
-    hello: async () => { if (!version) return select(); const hello = validateHello(await request<Hello>(`/v${version}/hello`)); return version === 2 ? legacyHello(hello) : hello; },
-    snapshot: async () => { if (!version) await select(); return request<Awaited<ReturnType<ApiClient["snapshot"]>>>(`/v${version}/snapshot`); },
+    hello: async () => { if (!verified) return select(); return validateHello(await request<Hello>("/v3/hello")); },
+    snapshot: async () => { if (!verified) await select(); return request<Awaited<ReturnType<ApiClient["snapshot"]>>>("/v3/snapshot"); },
     call: async <T>(op: string, params: unknown = {}): Promise<T> => {
       if (!connected && !readOperation(op)) throw new ApiError("offline", "pacer is offline");
-      if (!version) await select();
+      if (!verified) await select();
       if (!connected && !readOperation(op)) throw new ApiError("offline", "pacer is offline");
-      if (version === 2 && op.startsWith("desktop.update.")) throw new ApiError("unknown_op", "Desktop updates require a newer service.");
       const prepared=terminalRequests.prepare(op,params);
       params=prepared.params;
       try {
-        const result = (await request<{ result: T }>(`/v${version === 3 || V3_OPS.has(op) ? 3 : 2}/ops/${encodeURIComponent(op)}`, params)).result;
+        const result = (await request<{ result: T }>(`/v3/ops/${encodeURIComponent(op)}`, params)).result;
         terminalRequests.finish(prepared.key);
         const terminalId = (result as {terminalId?:unknown} | null)?.terminalId;
         if (typeof terminalId === "string" && /^[0-9a-f-]{36}$/.test(terminalId)) location.hash = `#/terminal/${terminalId}`;
         return result;
       } catch (error) {
         terminalRequests.finish(prepared.key,error instanceof ApiError?error.status??0:0);
-        if (op !== "task.list" || !(error instanceof ApiError) || error.status !== 404) throw error;
-        // A filtered v2 list is a cursor page; limit alone returns legacy summaries.
-        const filtered = { states: ["queued", "running", "done", "partial", "failed", "limit", "stopped", "needs_input"], ...(params as Record<string, unknown>) };
-        return (await request<{ result: T }>("/v2/ops/task.list", filtered)).result;
+        throw error;
       }
     },
   };
