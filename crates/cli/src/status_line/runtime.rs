@@ -66,7 +66,7 @@ fn service_snapshot(ctx: &Ctx) -> Option<Value> {
         .build();
     let agent = ureq::Agent::new_with_config(config);
     let mut response = agent
-        .get(format!("http://127.0.0.1:{port}/v2/snapshot"))
+        .get(format!("http://127.0.0.1:{port}/v3/snapshot"))
         .header("authorization", format!("Bearer {token}"))
         .call()
         .ok()?;
@@ -74,8 +74,9 @@ fn service_snapshot(ctx: &Ctx) -> Option<Value> {
         return None;
     }
     let body: Value = serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()?;
-    let snapshot = body.get("snapshot")?;
-    (fields(Some(snapshot))["online"] == true).then(|| snapshot.clone())
+    // The line keeps the v2 view it has always shown (⚑ count without v3-only items).
+    let snapshot = pacer_server::v2_compat::snapshot(body.get("snapshot")?, None);
+    (fields(Some(&snapshot))["online"] == true).then_some(snapshot)
 }
 fn link_snapshot(ctx: &Ctx) -> Option<Value> {
     let snapshot: Value =
