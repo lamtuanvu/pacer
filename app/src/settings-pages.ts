@@ -1,7 +1,7 @@
 import type { IconName } from './ds/icons';
-import type { ClientSnapshot } from '../../src/view-model/snapshot';
-import type { Counts } from '../../src/api/read-model/types';
-import { desktopUpdateIndicator } from '../../src/view-model/updates';
+import type { ClientSnapshot } from '@pacer/view-model/snapshot';
+import type { Counts } from '@pacer/view-model/read-model/types';
+import { desktopUpdateIndicator } from '@pacer/view-model/updates';
 
 export type SettingsGroupId = 'dispatch' | 'extend' | 'app';
 export interface SettingsPage { id: string; label: string; icon: IconName; group: SettingsGroupId; description?: string; title?: string }

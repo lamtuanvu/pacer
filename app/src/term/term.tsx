@@ -12,7 +12,7 @@ import { type SessionState } from "./client";
 import { sessionRuntime, type SessionRuntime } from "./runtime";
 import { lastInputWords, exitModeWords } from "./activity";
 import { HAND_BACK_CONFIRM } from "../screens/session/takeover";
-import { agentInfo } from "../../../src/view-model/agents";
+import { agentInfo } from "@pacer/view-model/agents";
 import { filesFromPaste } from "../model/attachments";
 import { terminalDocument } from "./document";
 import { classifyTerminalLink, findWrappedFileLinks, shouldActivateTerminalLink, type TerminalLink } from "./links";

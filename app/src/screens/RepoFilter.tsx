@@ -2,7 +2,7 @@ import { FilterChip } from "../ds/Patterns";
 import { CountBadge } from "../ds/CountBadge";
 import { SearchPicker } from "../ds/SearchPicker";
 import { useRef } from "preact/hooks";
-import type { ClientSnapshot } from "../../../src/view-model/snapshot";
+import type { ClientSnapshot } from "@pacer/view-model/snapshot";
 import { activeRepo, scopeRepo } from "../shell/narrow";
 import { withQuery, type RouteQuery } from "../router";
 

@@ -4,7 +4,7 @@ import type { BrowserApi } from "../../data/api";
 import { Alert } from "../../ds/Alert";
 import { Button, ButtonLink } from "../../ds/Button";
 import { SectionHeading } from "../../ds/SectionHeading";
-import { RUN_OUTPUT_ERROR } from "../../../../src/view-model/runs";
+import { RUN_OUTPUT_ERROR } from "@pacer/view-model/runs";
 
 interface Chunk { stdout: string; stderr: string; next?: { stdout: number; stderr: number }; done: boolean; source?: string }
 export const OUTPUT_POLL_MS = 2500;

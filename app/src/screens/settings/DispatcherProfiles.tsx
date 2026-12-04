@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from "preact/hooks";
-import { markAgent } from "../../../../src/view-model/agents";
-import { executorLabel } from "../../../../src/view-model/words";
+import { markAgent } from "@pacer/view-model/agents";
+import { executorLabel } from "@pacer/view-model/words";
 import type { RouteQuery } from "../../router";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";

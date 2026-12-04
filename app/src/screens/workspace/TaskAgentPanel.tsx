@@ -1,8 +1,8 @@
 import { useState } from 'preact/hooks';
 import type { AgentSession } from '../../../../src/session/agents';
-import { agentSessionLabel } from '../../../../src/view-model/words';
+import { agentSessionLabel } from '@pacer/view-model/words';
 import { AgentMark } from '../../ds/AgentMark';
-import { markAgent } from '../../../../src/view-model/agents';
+import { markAgent } from '@pacer/view-model/agents';
 import { Button } from '../../ds/Button';
 import { useDialogs } from '../../ds/useDialogs';
 import { FrameSlot } from '../../shell/slots';

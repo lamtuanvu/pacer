@@ -3,9 +3,9 @@ import { Field, Switch, TextInput, TextArea } from "../ds/Controls";
 import { ChoicePicker } from "../ds/ChoicePicker";
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { RepoRef } from "../../../src/api/read-model/types";
-import { executorLabel } from "../../../src/view-model/words";
-import { eligibilityPresentation } from "../../../src/view-model/eligibility";
+import type { RepoRef } from "@pacer/view-model/read-model/types";
+import { executorLabel } from "@pacer/view-model/words";
+import { eligibilityPresentation } from "@pacer/view-model/eligibility";
 import { Button } from "../ds/Button";
 import { blankDelegate, delegateParams, delegateRoutingParams, initialDelegateDraft, kinds, taskHref, userStartedGrants, type TaskSummary } from "../model/tasks";
 import { routingStatus } from "../model/executors";

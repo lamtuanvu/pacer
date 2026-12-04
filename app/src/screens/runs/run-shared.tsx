@@ -10,9 +10,9 @@ import { useActions } from "../../data/action-context";
 import type { BrowserApi } from "../../data/api";
 import type { RunQuestionView } from "../../data/runs";
 import { ActionButton } from "../ActionButton";
-import { runStatus, stepMarkerGlyph, RUN_ARTIFACT_ERROR, RUN_QUESTIONS_ERROR, type StepMarker } from "../../../../src/view-model/runs";
-import { stepReviewStatus } from "../../../../src/view-model/words";
-import type { ArtifactMeta } from "../../../../src/view-model/run-board";
+import { runStatus, stepMarkerGlyph, RUN_ARTIFACT_ERROR, RUN_QUESTIONS_ERROR, type StepMarker } from "@pacer/view-model/runs";
+import { stepReviewStatus } from "@pacer/view-model/words";
+import type { ArtifactMeta } from "@pacer/view-model/run-board";
 
 const styled = new WeakSet<Document>();
 /** Adopt the run view stylesheet once per document. A missing CSSStyleSheet (bare test DOM) is not an error. */

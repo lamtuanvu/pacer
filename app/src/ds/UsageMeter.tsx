@@ -1,5 +1,5 @@
-import { paceStatus, type StatusTone } from "../../../src/view-model/words";
-import { freshnessWords } from "../../../src/view-model/usage";
+import { paceStatus, type StatusTone } from "@pacer/view-model/words";
+import { freshnessWords } from "@pacer/view-model/usage";
 
 export interface UsageMeterProps {
   variant?: "board"; used: number | null; pace: number | null; tone: StatusTone; size: "top" | "bar" | "row" | "mini" | "slim"; label: string;

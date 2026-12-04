@@ -1,10 +1,10 @@
-import { markAgent } from "../../../../src/view-model/agents";
+import { markAgent } from "@pacer/view-model/agents";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Job } from "../../../../src/api/read-model/types";
-import { hostCheckStepCopy } from "../../../../src/view-model/copy";
-import { executorLabel } from "../../../../src/view-model/words";
-import { machineHardCap } from "../../../../src/view-model/capacity";
-import type { ClientMachine } from "../../../../src/view-model/snapshot";
+import type { Job } from "@pacer/view-model/read-model/types";
+import { hostCheckStepCopy } from "@pacer/view-model/copy";
+import { executorLabel } from "@pacer/view-model/words";
+import { machineHardCap } from "@pacer/view-model/capacity";
+import type { ClientMachine } from "@pacer/view-model/snapshot";
 import type { ConfigData } from "../../model/strategy";
 import { TextInput, Disclosure } from "../../ds/Controls";
 import { ChoicePicker } from "../../ds/ChoicePicker";

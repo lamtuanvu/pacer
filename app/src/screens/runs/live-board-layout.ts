@@ -9,7 +9,7 @@
  * the order the rows arrive in.
  */
 import type { RunGraphSummary, RunStepRow } from "../../../../src/dashboard/screens/types";
-import { questionMatchesStep, stepAwaitsReview } from "../../../../src/view-model/run-tree";
+import { questionMatchesStep, stepAwaitsReview } from "@pacer/view-model/run-tree";
 
 export interface LayoutDefinition {
   entry?: string;

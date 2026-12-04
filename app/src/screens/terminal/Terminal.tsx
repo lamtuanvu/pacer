@@ -1,5 +1,5 @@
 import { useAnchoredMenu } from "../../ds/useAnchoredMenu";
-import { displayTitle } from "../../../../src/view-model/titles";
+import { displayTitle } from "@pacer/view-model/titles";
 import { ensurePanelTerminal } from "./auto-open";
 import { Tabs } from "../../ds/SelectionStrip";
 import type { RouteQuery } from "../../router";

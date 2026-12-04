@@ -1,4 +1,4 @@
-import { assistantCliName, type AssistantCli } from "../../../../src/view-model/copy";
+import { assistantCliName, type AssistantCli } from "@pacer/view-model/copy";
 
 /** Asks whenever the assistant switches onto an executor backend (spec §7; persisting acknowledgement is open while decision 3 is unresolved). */
 export const EXECUTOR_TRUST_TITLE = "Answer through the agent CLI?";

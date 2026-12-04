@@ -1,5 +1,5 @@
 // Pure helpers for adding an OpenCode executor from a detected provider (Settings › Add executor).
-import { USAGE_KIND_WORDS, USAGE_UNKNOWN, type UsageKind } from "../../../src/view-model/copy";
+import { USAGE_KIND_WORDS, USAGE_UNKNOWN, type UsageKind } from "@pacer/view-model/copy";
 
 export type Group = "signed_in" | "local" | "catalog";
 export const GROUP_TITLES: Record<Group, string> = {

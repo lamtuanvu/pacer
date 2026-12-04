@@ -1,19 +1,19 @@
 import { StatusDot } from "../../ds/StatusDot";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { TaskDetail } from "../../../../src/core/task-detail";
-import type { ClientSnapshot } from "../../../../src/view-model/snapshot";
+import type { ClientSnapshot } from "@pacer/view-model/snapshot";
 import type { SurfaceInfo } from "../../../../src/plugins/registry";
 import type { ViewDocument as PluginDocument } from "../../../../src/plugins/ui-schema";
-import { reasonCopy } from "../../../../src/view-model/copy";
-import { agentInfo, markAgent } from "../../../../src/view-model/agents";
-import { executorReadiness } from "../../../../src/view-model/capacity";
-import { usageView } from "../../../../src/view-model/usage";
-import { compactCount } from "../../../../src/view-model/task-tree";
+import { reasonCopy } from "@pacer/view-model/copy";
+import { agentInfo, markAgent } from "@pacer/view-model/agents";
+import { executorReadiness } from "@pacer/view-model/capacity";
+import { usageView } from "@pacer/view-model/usage";
+import { compactCount } from "@pacer/view-model/task-tree";
 import {
   attentionStatus,
   executorLabel,
   taskStatus,
-} from "../../../../src/view-model/words";
+} from "@pacer/view-model/words";
 import { Icon } from "../../ds/icons";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button, ButtonLink, IconButton, TextAction } from "../../ds/Button";

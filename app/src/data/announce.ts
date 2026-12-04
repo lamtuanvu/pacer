@@ -1,6 +1,6 @@
 /** Says an action's outcome politely, and keeps focus on the page when the acted control leaves it. */
 import type { Action } from "../../../src/attention/types";
-import { actionAnnouncement, verdictAnnouncement } from "../../../src/view-model/run-gate";
+import { actionAnnouncement, verdictAnnouncement } from "@pacer/view-model/run-gate";
 
 const REGION = "pc-announce", WATCH_MS = 200, WATCHES = 50;
 /** How many looks wait for an acted control to leave: longer than the wait for an action's effect. */

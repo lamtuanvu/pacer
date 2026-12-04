@@ -1,11 +1,11 @@
 import { useDialogs } from "../ds/useDialogs";
 import { browserSessionIdentity, sessionRuntimes } from "../term/runtime";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { agentInfo, markAgent } from "../../../src/view-model/agents";
-import { capacity, counts as snapshotCounts, plannerMeter } from "../../../src/view-model/selectors";
-import type { ClientSnapshot } from "../../../src/view-model/snapshot";
-import { executorLabel } from "../../../src/view-model/words";
-import { usageSourceWords, usageView, usageWindowView } from "../../../src/view-model/usage";
+import { agentInfo, markAgent } from "@pacer/view-model/agents";
+import { capacity, counts as snapshotCounts, plannerMeter } from "@pacer/view-model/selectors";
+import type { ClientSnapshot } from "@pacer/view-model/snapshot";
+import { executorLabel } from "@pacer/view-model/words";
+import { usageSourceWords, usageView, usageWindowView } from "@pacer/view-model/usage";
 import { AgentMark } from "../ds/AgentMark";
 import { Kbd } from "../ds/Kbd";
 import { Icon } from "../ds/icons";

@@ -1,7 +1,7 @@
 /** Turns `run.get` detail into the Live board's layout input and the text the board is described by. */
 import type { RunGraphSummary, RunStepRow } from "../../../../src/dashboard/screens/types";
 import type { RunDetailState } from "../../data/runs";
-import { executorLabel } from "../../../../src/view-model/words";
+import { executorLabel } from "@pacer/view-model/words";
 import type { BoardNode, LayoutChild, LayoutDefinition, LayoutInput } from "./live-board-layout";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

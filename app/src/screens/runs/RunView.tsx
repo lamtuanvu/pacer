@@ -4,13 +4,13 @@ import type { RunDetail } from "../../../../src/dashboard/screens/types";
 import {
   boardAvailability, conversationRail, orchestratorNeedsAttention, executionWaves, pickSpecArtifact, artifactMetas,
   reviewerPanels, sentenceCase, stripSteps, testsAndPr, type BoardChild, type BoardInput, type BoardMessage, type BoardQuestion,
-} from "../../../../src/view-model/run-board";
+} from "@pacer/view-model/run-board";
 import {
   orchestratorBlock, pausedReasonLabel, runAge, runPriorityLabel, runStatus, waitsOnLabel,
   RUN_QUESTIONS_ERROR, RUN_SEEN_ERROR,
-} from "../../../../src/view-model/runs";
-import { attentionStatus } from "../../../../src/view-model/words";
-import { runWaitsOn } from "../../../../src/view-model/run-gate";
+} from "@pacer/view-model/runs";
+import { attentionStatus } from "@pacer/view-model/words";
+import { runWaitsOn } from "@pacer/view-model/run-gate";
 import type { RunQuestionView } from "../../data/runs";
 import { runIdentity, useRetryFocus, useRunDetail, useRunSeen } from "./run-data";
 import { useActions } from "../../data/action-context";

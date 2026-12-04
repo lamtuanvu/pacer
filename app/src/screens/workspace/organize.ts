@@ -1,10 +1,10 @@
 import type { AttentionItem } from "../../../../src/attention/types";
-import { markAgent } from "../../../../src/view-model/agents";
-import { holdsTask as attentionHoldsTask } from "../../../../src/view-model/run-gate";
-import type { ClientTask } from "../../../../src/view-model/snapshot";
-import type { TaskBucket, TaskNodeView } from "../../../../src/view-model/task-tree";
-import { ago } from "../../../../src/view-model/time";
-import type { Tone } from "../../../../src/view-model/words";
+import { markAgent } from "@pacer/view-model/agents";
+import { holdsTask as attentionHoldsTask } from "@pacer/view-model/run-gate";
+import type { ClientTask } from "@pacer/view-model/snapshot";
+import type { TaskBucket, TaskNodeView } from "@pacer/view-model/task-tree";
+import { ago } from "@pacer/view-model/time";
+import type { Tone } from "@pacer/view-model/words";
 
 export type WorkspaceFilter = "all" | "needs" | "running" | "stopped";
 export type WorkspaceGroupBy = "status" | "project";

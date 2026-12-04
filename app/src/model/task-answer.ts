@@ -1,6 +1,6 @@
 import type { TaskDetail } from "../../../src/core/task-detail";
-import { userStartedRoot } from "../../../src/view-model/managed-root";
-import { takesMessages } from "../../../src/view-model/words";
+import { userStartedRoot } from "@pacer/view-model/managed-root";
+import { takesMessages } from "@pacer/view-model/words";
 
 type AnswerTask = Pick<TaskDetail, "work" | "state" | "question" | "retriedBy" | "dismissed" | "messages" | "review"> & { kind?: string | null };
 /** A question asked with `pacer ask`: the task records it, and task.answer answers it. */

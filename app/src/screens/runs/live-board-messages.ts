@@ -2,7 +2,7 @@
  * The Live board's message bar sends through the same lanes agents use: `msg.send` to `task:<id>`.
  * party = running agents, whisper = one agent. The run's planner is never a recipient (`takesMessages`).
  */
-import { messageDeliveryWords, noMessagesWords } from "../../../../src/view-model/words";
+import { messageDeliveryWords, noMessagesWords } from "@pacer/view-model/words";
 import { sendRefusal } from "../../model/thread";
 
 export type MessageChannel = "party" | "whisper";

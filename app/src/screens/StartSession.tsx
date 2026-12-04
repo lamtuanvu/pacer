@@ -8,8 +8,8 @@ import {
   type AttachmentItem,
 } from "../ds/AttachmentTray";
 import { SectionHeading } from "../ds/SectionHeading";
-import { agentInfo } from "../../../src/view-model/agents";
-import type { RepoRef } from "../../../src/api/read-model/types";
+import { agentInfo } from "@pacer/view-model/agents";
+import type { RepoRef } from "@pacer/view-model/read-model/types";
 import type { SessionPreparation } from "../../../src/session/capabilities";
 import {
   blankSession,

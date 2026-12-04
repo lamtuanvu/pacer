@@ -6,7 +6,7 @@ import {
   QUESTION_ANSWER_TOO_LONG,
   QUESTION_NO_OPTIONS,
   QUESTION_SUBMIT_ERROR,
-} from "../../../src/view-model/runs";
+} from "@pacer/view-model/runs";
 import { Alert } from "./Alert";
 import { Button } from "./Button";
 import { Checkbox, Field, TextArea, TextInput } from "./Controls";

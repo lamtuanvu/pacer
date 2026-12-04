@@ -2,7 +2,7 @@ import { budgetResourceRevision } from "../data/budget-revision";
 import { Alert } from "../ds/Alert";
 import { TextAction } from "../ds/Button";
 import { useActions } from "../data/action-context";
-import { OutcomeError } from "../../../src/view-model/run-gate";
+import { OutcomeError } from "@pacer/view-model/run-gate";
 import { createContext, type ComponentChildren } from "preact";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { StoreState } from "../data/store";

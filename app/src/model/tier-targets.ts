@@ -1,6 +1,6 @@
 import type { ModelRecord, TierTargets } from "../../../src/dispatch/types";
 import { TIERS } from "../../../src/dispatch/candidates";
-import { selectModel } from "../../../src/dispatch/tier-select";
+import { selectModel } from "@pacer/view-model/dispatch/tier-select";
 import { displayModel, difficultyLabels } from "./executor-models";
 
 // Pure logic for the Settings › Dispatcher › Model choice grid and its preview.

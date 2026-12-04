@@ -1,6 +1,6 @@
 /** Board 7: replay of a run's journey from recorded decisions, step rows and graph versions. Read-only. */
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
-import { orchestratorBlock, runStatus } from "../../../../src/view-model/runs";
+import { orchestratorBlock, runStatus } from "@pacer/view-model/runs";
 import { useLiveStyles } from "./LiveBoard";
 import { Button, ButtonLink } from "../../ds/Button";
 import { SectionHeading } from "../../ds/SectionHeading";

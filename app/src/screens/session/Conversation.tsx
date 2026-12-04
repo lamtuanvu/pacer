@@ -16,7 +16,7 @@ import { SessionAttachments } from "./Attachments";
 import { SessionView } from "./SessionView";
 import { useNavigation } from "../../navigation";
 import { routes } from "../../router";
-import { machineWaitWords } from "../../../../src/view-model/capacity";
+import { machineWaitWords } from "@pacer/view-model/capacity";
 
 export function TerminalOpenFallback({ command }: { command: string }) {
   return (

@@ -1,13 +1,13 @@
 import { useTaskContext } from './task-shared';
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Action } from "../../../src/api/read-model/types";
+import type { Action } from "@pacer/view-model/read-model/types";
 import type { AttentionItem } from "../../../src/attention/types";
 import type { ActionRunner } from "../data/actions";
 import type { StoreState } from "../data/store";
 import { useDialogs } from "../ds/useDialogs";
 import { Button } from "../ds/Button";
 import { afterAction, afterVerdict, keepFocus } from "../data/announce";
-import { verdictAnnouncement } from "../../../src/view-model/run-gate";
+import { verdictAnnouncement } from "@pacer/view-model/run-gate";
 
 /** One button for one service action, with its own pending, error and already-handled state. While it waits it is
  *  marked disabled rather than disabled: a disabled control would drop focus to the page body. */

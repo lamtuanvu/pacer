@@ -1,9 +1,9 @@
 /** Board 8: several runs at once. Derivations only: the queue's order, ranks and run identity all come from the service. */
 import type { AttentionItem } from "../../../../src/attention/types";
-import type { ExecutorRow } from "../../../../src/api/read-model/types";
+import type { ExecutorRow } from "@pacer/view-model/read-model/types";
 import type { SnapshotRun } from "../../../../src/api/read-model/runs";
-import { executorLabel, executorRowStatus } from "../../../../src/view-model/words";
-import { runPriorityLabel, runPriorityOf, RUN_HEADING, type RunPriority } from "../../../../src/view-model/runs";
+import { executorLabel, executorRowStatus } from "@pacer/view-model/words";
+import { runPriorityLabel, runPriorityOf, RUN_HEADING, type RunPriority } from "@pacer/view-model/runs";
 import type { RunDetailState, RunListRow, RunQuestionView } from "../../data/runs";
 
 /** `--chart-1`..`--chart-5`: a run's colour follows its fixed letter, so it never changes while the run lives. */

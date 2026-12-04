@@ -1,9 +1,9 @@
 import { ImmediateSetting } from "./ImmediateSetting";
-import { executorLabel } from "../../../../src/view-model/words";
+import { executorLabel } from "@pacer/view-model/words";
 import { ApiError } from "../../data/api";
 import { TextInput } from "../../ds/Controls";
 import { useDialogs } from "../../ds/useDialogs";
-import { executorEligibility } from "../../../../src/view-model/capacity";
+import { executorEligibility } from "@pacer/view-model/capacity";
 import { StatusPill } from "../../ds/StatusPill";
 import { SectionHeading } from "../../ds/SectionHeading";
 import { useEffect, useState } from "preact/hooks";

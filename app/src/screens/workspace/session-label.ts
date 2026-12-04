@@ -1,4 +1,4 @@
-import { agentSessionLabel, executorLabel } from '../../../../src/view-model/words';
+import { agentSessionLabel, executorLabel } from '@pacer/view-model/words';
 
 type TaskIdentity = { rev?: number; executor?: string | null; fullTitle?: string; title?: string; goal?: string };
 function taskName(task?: TaskIdentity): string | undefined {

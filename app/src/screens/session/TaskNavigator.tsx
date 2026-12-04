@@ -4,7 +4,7 @@ import { IconButton } from "../../ds/Button";
 import { SubtaskToggle } from "../../ds/SubtaskToggle";
 import { AgentMark } from "../../ds/AgentMark";
 import { useFrame } from "../../shell/slots";
-import type { TaskNodeView } from '../../../../src/view-model/task-tree';
+import type { TaskNodeView } from '@pacer/view-model/task-tree';
 import { taskHref } from './task-href';
 
 /** Compact session nodes keep the shared task vocabulary and navigation. */

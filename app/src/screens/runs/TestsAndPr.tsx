@@ -5,7 +5,7 @@ import { Pill } from "../../ds/Pill";
 import { ArtifactLink, RunQuestionCard } from "./run-shared";
 import type { BrowserApi } from "../../data/api";
 import type { RunQuestionView } from "../../data/runs";
-import { evidenceStatusLabel, type TestsAndPrData } from "../../../../src/view-model/run-board";
+import { evidenceStatusLabel, type TestsAndPrData } from "@pacer/view-model/run-board";
 
 /** Only web links open from here; anything else is shown as text (a recorded PR url is data, not a command). */
 function safeHttp(url: string): boolean {

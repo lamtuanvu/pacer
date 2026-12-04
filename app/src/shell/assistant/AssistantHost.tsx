@@ -1,6 +1,6 @@
 import { platform } from "../../platform";
 import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../../workspace/state';
-import { agentKey, markAgent } from "../../../../src/view-model/agents";
+import { agentKey, markAgent } from "@pacer/view-model/agents";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { AssistantScope, TurnView } from "../../../../src/assistant/types";
 import { ApiError } from "../../data/api";
@@ -15,8 +15,8 @@ import { DensityContext } from "../../ds/Density";
 import { useDialogs } from "../../ds/useDialogs";
 import { useTaskContext, TaskContext } from "../../screens/task-shared";
 import { AgentMark } from "../../ds/AgentMark";
-import { askModeCheckCopy, assistantCliName, executorSetupToolsCopy, isAskModeCheckReason, type AssistantCli } from "../../../../src/view-model/copy";
-import { usageView } from "../../../../src/view-model/usage";
+import { askModeCheckCopy, assistantCliName, executorSetupToolsCopy, isAskModeCheckReason, type AssistantCli } from "@pacer/view-model/copy";
+import { usageView } from "@pacer/view-model/usage";
 import { assistantPreferences, watchAssistantPreferences, assistantEntry } from "../assistant-entry";
 import { ComposerMenu } from "./ComposerMenu";
 import { ActionCardView } from "./ActionCardView";

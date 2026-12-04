@@ -1,4 +1,4 @@
-import { agentInfo, agentKey } from "../../../src/view-model/agents";
+import { agentInfo, agentKey } from "@pacer/view-model/agents";
 import { AGENT_GLYPHS } from "./agent-glyphs";
 
 export interface AgentMarkProps { agent: string; size?: number; labelled?: boolean }

@@ -1,8 +1,8 @@
 /** The drawing of a board: stations, zones, bands, edges, desks, the person and the agents. Used by the Live board and the playback. */
 import { useEffect, useRef } from "preact/hooks";
-import { stepMarkerFor, stepMarkerGlyph, runStatus } from "../../../../src/view-model/runs";
-import { sentenceCase } from "../../../../src/view-model/run-board";
-import { mergeConflictStatus, stepReviewStatus } from "../../../../src/view-model/words";
+import { stepMarkerFor, stepMarkerGlyph, runStatus } from "@pacer/view-model/runs";
+import { sentenceCase } from "@pacer/view-model/run-board";
+import { mergeConflictStatus, stepReviewStatus } from "@pacer/view-model/words";
 import { Creature, PersonFigure, creatureHeight } from "./MascotArt";
 import { FIGURE, GAP_X, STATION_H, STATION_W, type BoardNode, type BoardZone, type LiveBoardLayout } from "./live-board-layout";
 import { graphStatusLabel, nodeLabel } from "./live-board-model";

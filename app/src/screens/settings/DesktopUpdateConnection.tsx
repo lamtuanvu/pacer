@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import type { DesktopUpdateConnection as Connection } from "../../data/desktop";
-import { desktopConnectionView } from "../../../../src/view-model/updates";
+import { desktopConnectionView } from "@pacer/view-model/updates";
 import { openDesktopTakeover } from "../../data/desktop";
 import { Button } from "../../ds/Button";
 import { Stack } from "../../ds/Page";

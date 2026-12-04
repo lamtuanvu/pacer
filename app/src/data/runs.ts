@@ -14,10 +14,10 @@ import {
   RUNS_REFRESH_ERROR,
   RUNS_UNAVAILABLE,
   waitsOnLabel,
-} from "../../../src/view-model/runs";
+} from "@pacer/view-model/runs";
 import type { BrowserApi } from "./api";
 
-import { runWaitsOn } from "../../../src/view-model/run-gate";
+import { runWaitsOn } from "@pacer/view-model/run-gate";
 import { runAttentionQueue } from "./runs-badge";
 
 export { RUNS_EMPTY, RUNS_UNAVAILABLE };

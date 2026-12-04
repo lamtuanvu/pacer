@@ -4,10 +4,10 @@ import { diagnosticDetail, diagnosticNextStep, settingsText } from "./presentati
 import { NativeValidationSetup } from "./NativeValidation";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Check } from "../../../../src/install/doctor";
-import { diagnosticEvidence, diagnosticLevel, diagnosticsPage, diagnosticTitle, remedyPlan, remedyProgress, type DiagnosticFixRow, type DiagnosticRowOutcome, type DiagnosticTask, type RemedyPlan } from "../../../../src/view-model/diagnostics";
-import { displayName } from "../../../../src/view-model/format";
-import { executorLabel } from "../../../../src/view-model/words";
-import { agentInfo, markAgent } from "../../../../src/view-model/agents";
+import { diagnosticEvidence, diagnosticLevel, diagnosticsPage, diagnosticTitle, remedyPlan, remedyProgress, type DiagnosticFixRow, type DiagnosticRowOutcome, type DiagnosticTask, type RemedyPlan } from "@pacer/view-model/diagnostics";
+import { displayName } from "@pacer/view-model/format";
+import { executorLabel } from "@pacer/view-model/words";
+import { agentInfo, markAgent } from "@pacer/view-model/agents";
 import { awaitServiceRestart, commitRun, dispatchRemedy, openRemedyUrl, prepareRun, recheckOnReturn, restartsService, runFixAll, servicePid, type AgentConnectUndo, type ConsentRequest, type RemedyHost, type PreviewFile, type RepairPreview } from "../../data/remedies";
 import { useActions } from "../../data/action-context";
 import { platform } from "../../platform";
