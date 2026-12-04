@@ -6,3 +6,5 @@ export * from "./shared/kinds";
 export * from "./shared/usage-types";
 export * from "./shared/evidence-types";
 export * from "./dispatch/tiers";
+export * from "./client/protocol";
+export * from "./client/ops";

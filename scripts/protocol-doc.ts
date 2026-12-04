@@ -1,8 +1,9 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { v2OpJsonSchemas, V2_PROTOCOL } from "../src/api/v2-compat";
-import { opJsonSchemas } from "../src/api/ops";
-import { PROTOCOL_VERSION, PREVIOUS, httpStatus, type ApiErrorCode } from "../src/api/protocol";
+import { opJsonSchemas } from "@pacer/protocol-schema/client/ops";
+import { PROTOCOL_VERSION, PREVIOUS } from "@pacer/protocol-schema/client/protocol";
+import { httpStatus, type ApiErrorCode } from "../src/api/protocol";
 import { bundleDefs } from "./schema-bundle";
 
 /** JSON Schema bundle consumed by `cargo xtask gen`. */

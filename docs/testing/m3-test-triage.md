@@ -19,15 +19,15 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 18 | 15 | 3 | 5482 |
-| `src-unit` | 1035 | 945 | 90 | 161561 |
+| `src-unit` | 1036 | 946 | 90 | 161607 |
 | `kept` | 388 | 276 | 112 | 38707 |
 | `parity` | 165 | 152 | 13 | 31863 |
 | `plugin` | 48 | 41 | 7 | 9219 |
-| **Total** | 1654 | 1429 | 225 | 246832 |
+| **Total** | 1655 | 1430 | 225 | 246878 |
 
 Data files: 280 in 59 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
-Code files that reach `src/` transitively: 1454, of which 217 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
+Code files that reach `src/` transitively: 1455, of which 217 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
 ## Code files
 
@@ -636,7 +636,7 @@ Code files that reach `src/` transitively: 1454, of which 217 are `kept` (direct
 | `test/fixtures/orca/in-process.ts` | support | `plugin` | plugin | 50 | 7 | yes | in |
 | `test/fixtures/owner-auth.ts` | support | `src-unit` | src | 57 | 1 | yes | owner |
 | `test/fixtures/p6e/cases.ts` | support | `kept` | none | 1204 | 0 | no | cases |
-| `test/fixtures/p6e/reference.ts` | support | `src-unit` | src | 528 | 5 | yes | reference |
+| `test/fixtures/p6e/reference.ts` | support | `src-unit` | src | 542 | 5 | yes | reference |
 | `test/fixtures/pacing-browser.tsx` | support | `kept` | none | 18 | 0 | yes | pacing |
 | `test/fixtures/panel-tabs-browser.tsx` | support | `kept` | none | 11 | 0 | yes | panel |
 | `test/fixtures/parity-native-peer.ts` | support | `parity` | parity | 6 | 0 | no | parity |
@@ -1251,6 +1251,7 @@ Code files that reach `src/` transitively: 1454, of which 217 are `kept` (direct
 | `test/project-strategy-cli.test.ts` | test | `src-unit` | src | 73 | 3 | yes | project |
 | `test/project-task-policy.test.ts` | test | `src-unit` | src | 173 | 10 | yes | project |
 | `test/prompt.test.ts` | test | `src-unit` | src | 70 | 1 | yes | prompt |
+| `test/protocol-schema-ops.test.ts` | test | `src-unit` | src | 32 | 1 | yes | protocol |
 | `test/protocol-schema-package.test.ts` | test | `src-unit` | src | 86 | 4 | yes | protocol |
 | `test/protocol-schema.test.ts` | test | `src-unit` | src | 31 | 1 | yes | protocol |
 | `test/queue-helpers.ts` | support | `src-unit` | src | 13 | 4 | yes | queue |

@@ -1,3 +1,4 @@
+import { OP_SCHEMAS } from "@pacer/protocol-schema/client/ops";
 // The workflow frame's /v3 operations (plan Task 8): definition management, runs
 // and step results. All state lives in the workflow tables of the task store
 // (src/workflow/store.ts), so the native host keeps these TypeScript-forwarded;
@@ -11,16 +12,11 @@ import { isExecutorSession, isOrchestratorSession } from "../install/role";
 import { WORKFLOW_OPS_REFUSAL } from "./caller-policy";
 import { normalizeWorkflowObject, parseWorkflow } from "../workflow/parse";
 import { validateWorkflow } from "../workflow/validate";
-import {
-  addDefinition, getDefinition, getGraph, getQuestion, getRun, listDefinitions, listOpenPersonQuestions,
-  listDecisions, listQuestions, listRuns, recordDecision,
-  rootRunId, runEntityValue, stepByTask, stepByTaskIfPresent, stepsOfRun, updateRun, workflowDatabase,
-  type RunRow, type RunStatus,
-} from "../workflow/store";
+import { addDefinition, getDefinition, getGraph, getQuestion, getRun, listDefinitions, listOpenPersonQuestions, listDecisions, listQuestions, listRuns, recordDecision, rootRunId, runEntityValue, stepByTask, stepByTaskIfPresent, stepsOfRun, updateRun, workflowDatabase, type RunStatus } from "../workflow/store";
 import {
   answerQuestion, askQuestion, escalateQuestion, syncHumanStepAnswerers,
 } from "../workflow/questions";
-import { answerNoteSchema, questionInputSchema, sanitizeAnswerNote } from "../workflow/question-schema";
+import { sanitizeAnswerNote } from "../workflow/question-schema";
 import { convertPromptWaitToQuestion } from "../workflow/prompt-detector";
 import {
   answerGenerateApproval, answerHumanStep, chooseWorkflow, defaultEngineDeps, recordStepResult, retryFailedStep,
@@ -40,27 +36,18 @@ import {
   checkWorkflowShape, isPlainObject, type GenerateStep, type HumanStep, type WorkflowError, type WorkflowDef,
 } from "../workflow/schema";
 import { requireStepWorker } from "../workflow/step-identity";
-import { spawnRunner, type SpawnRunner } from "../tasks/api";
+import { type SpawnRunner } from "../tasks/api";
 import { orchestratorTaskIdForGrant, verifyRunGrant } from "../workflow/run-grant";
 import { PLANNERS } from "../config/strategy";
 import { callerParticipant, localHuman } from "../messaging/participants";
 import { publish } from "../link/publish";
-import {
-  applyPriorityToQueuedRunTasks, RUN_PRIORITIES, type RunPriority,
-} from "../workflow/priority";
+import { applyPriorityToQueuedRunTasks, type RunPriority } from "../workflow/priority";
 import {
   pauseRunByPerson, readPacingMode, resumeRunByPerson, syncRunPacingPause,
 } from "../workflow/pacing";
-import { markRunSeen, storeRunSummary, SUMMARY_MAX_BYTES } from "../workflow/summary";
+import { markRunSeen, storeRunSummary } from "../workflow/summary";
 
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
-
-const runId = z.string().regex(/^run_[a-z2-7]{10}$/);
-const questionId = z.string().regex(/^q_[a-z2-7]{10}$/);
-const workflowRef = z.string().min(1).max(256);
-const status = z.enum(["running", "waiting", "done", "failed", "stopped"]);
-// A workflow file's text is capped at 256 KiB like other free-text bodies.
-const source = z.string().min(1).max(256 * 1024);
 
 /** Workflow and run operations are for the person and the planner; an executor's
  *  only frame operation is step.result. A run-grant caller is never a person
@@ -170,19 +157,12 @@ function definitionErrors(sourceText: string): { def?: WorkflowDef; errors: Work
 }
 
 export const workflowOps: Record<string, OpDef> = {
-  "workflow.validate": op({
-    description: "Validate a workflow file's text without storing it. Returns every error at once with its path.",
-    params: z.object({ source }),
-    handler: (ctx, p) => {
+  "workflow.validate": op({ ...OP_SCHEMAS["workflow.validate"], handler: (ctx, p) => {
       assertPersonCaller(ctx);
       const { errors } = definitionErrors(p.source);
       return { ok: errors.length === 0, errors };
-    },
-  }),
-  "workflow.add": op({
-    description: "Install a workflow version from its file text. The same id@version with identical text is a no-op; different text is a conflict.",
-    params: z.object({ source }),
-    handler: (ctx, p) => {
+    } }),
+  "workflow.add": op({ ...OP_SCHEMAS["workflow.add"], handler: (ctx, p) => {
       assertPersonCaller(ctx);
       const { def, errors } = definitionErrors(p.source);
       if (!def || errors.length > 0) {
@@ -190,27 +170,12 @@ export const workflowOps: Record<string, OpDef> = {
         throw new CoreError("invalid_input", shown || "invalid workflow", "Fix the reported errors and add again.", { errors });
       }
       return addDefinition(ctx, def, p.source);
-    },
-  }),
-  "workflow.list": op({
-    description: "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled.",
-    params: z.object({}),
-    handler: ctx => {
+    } }),
+  "workflow.list": op({ ...OP_SCHEMAS["workflow.list"], handler: ctx => {
       assertPersonCaller(ctx);
       return listDefinitions(ctx);
-    },
-  }),
-  "run.start": op({
-    description: "Start a run of an installed workflow for one brief and repository; the entry step becomes an ordinary task. Pass workflow `auto` to start the configured router (strategy workflows.router, default pacer-dev/router).",
-    params: z.object({
-      workflow: workflowRef,
-      repo: z.string().min(1).max(4096),
-      brief: z.string().min(1).max(8000),
-      title: z.string().min(1).max(120).optional(),
-      priority: z.enum(RUN_PRIORITIES).optional(),
-      publish: z.literal("draft").optional(),
-    }),
-    handler: async (ctx, p, deps) => {
+    } }),
+  "run.start": op({ ...OP_SCHEMAS["run.start"], handler: async (ctx, p, deps) => {
       assertPersonCaller(ctx);
       const { deps: engine, spawn } = engineDeps(deps);
       // Ownership comes from the caller identity, never from request fields. Human
@@ -236,12 +201,8 @@ export const workflowOps: Record<string, OpDef> = {
         ...(p.priority ? { priority: p.priority as RunPriority } : {}),
         ...(p.publish ? { publish: p.publish } : {}),
       }, spawn, engine);
-    },
-  }),
-  "run.get": op({
-    description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).",
-    params: z.object({ id: runId }),
-    handler: (ctx, p) => {
+    } }),
+  "run.get": op({ ...OP_SCHEMAS["run.get"], handler: (ctx, p) => {
       // R3-I2: grants may read their own run (CLI sync/publish fetch expect_rev via run.get).
       // Foreign/unknown ids refuse with the same text so a grant cannot probe other runs.
       if (ctx.env.PACER_RUN_GRANT) {
@@ -313,26 +274,12 @@ export const workflowOps: Record<string, OpDef> = {
         ...(definition ? { definition } : {}),
         ...(pendingApproval ? { pendingApproval } : {}),
       };
-    },
-  }),
-  "run.list": op({
-    description: "Runs, oldest first, optionally filtered by status.",
-    params: z.object({ status: status.optional() }),
-    handler: (ctx, p) => {
+    } }),
+  "run.list": op({ ...OP_SCHEMAS["run.list"], handler: (ctx, p) => {
       assertPersonCaller(ctx);
       return listRuns(ctx, p.status as RunStatus | undefined);
-    },
-  }),
-  "run.answer": op({
-    description: "Answer a waiting human step or approve/revise a generated graph. Requires the run's current rev.",
-    params: z.object({
-      id: runId,
-      step: z.string().min(1).max(128),
-      answer: z.string().min(1).max(4000),
-      note: answerNoteSchema.optional(),
-      expect_rev: z.number().int().positive(),
-    }),
-    handler: async (ctx, p, deps) => {
+    } }),
+  "run.answer": op({ ...OP_SCHEMAS["run.answer"], handler: async (ctx, p, deps) => {
       assertPersonCaller(ctx);
       const { deps: engine, spawn } = engineDeps(deps);
       const run = getRun(ctx, p.id);
@@ -347,66 +294,25 @@ export const workflowOps: Record<string, OpDef> = {
         }, engine, spawn);
       }
       return answerHumanStep(ctx, p.id, p.step, p.answer, p.expect_rev, engine, spawn, noteArg);
-    },
-  }),
-  "run.stop": op({
-    description: "Stop a run and its running step tasks. Requires the run's current rev.",
-    params: z.object({ id: runId, expect_rev: z.number().int().positive() }),
-    handler: async (ctx, p, deps) => {
+    } }),
+  "run.stop": op({ ...OP_SCHEMAS["run.stop"], handler: async (ctx, p, deps) => {
       assertPersonCaller(ctx);
       const { deps: engine } = engineDeps(deps);
       return stopRun(ctx, p.id, p.expect_rev, engine);
-    },
-  }),
-  "step.result": op({
-    description: "Record the calling executor's structured result for its workflow step task, validated at once; once per step, before the task settles.",
-    params: z.object({ result: z.record(z.string(), z.json()) }),
-    handler: async (ctx, p) => {
+    } }),
+  "step.result": op({ ...OP_SCHEMAS["step.result"], handler: async (ctx, p) => {
       const taskId = requireStepResultCaller(ctx);
       await assertStepCommitted(ctx, taskId);
       return recordStepResult(ctx, taskId, p.result);
-    },
-  }),
-  "step.artifact": op({
-    description: "Attach a file from the calling step task's worktree or evidence directory to the run's artifact store. Own step only; 10 MiB per file, 200 MiB per run.",
-    params: z.object({ path: z.string().min(1).max(4096), label: z.string().min(1).max(256) }),
-    handler: (ctx, p) => {
+    } }),
+  "step.artifact": op({ ...OP_SCHEMAS["step.artifact"], handler: (ctx, p) => {
       const row = storeArtifact(ctx, requireStepResultCaller(ctx), { path: p.path, label: p.label });
       // Never return filesystem paths to clients (DATA / no secrets in logs).
       return { id: row.id, label: row.label, name: row.name, mime: row.mime, size: row.size, stepId: row.stepId };
-    },
-  }),
-  "step.skip": op({
-    description: "Skip a failed step. A held (review-rejected) fan-out branch is marked done as skipped and goes through its join; an ordinary failed fan-out branch is only dismissed (wake clears, branch stays failed, join unchanged); a non-fan-out failure is marked done as skipped and advances. Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may skip a step of its own run. Result is the run plus additive `action` `{ mode: dismiss|skip, step, branch?, attempt }` naming the row acted on.",
-    params: z.object({
-      id: runId,
-      step: z.string().min(1).max(128),
-      branch: z.string().min(1).max(128).optional(),
-      expect_rev: z.number().int().positive().optional(),
-    }),
-    handler: (ctx, p, deps) => resolveFailedStep(ctx, "skip", p, deps),
-  }),
-  "step.retry": op({
-    description: "Retry a failed step, or a failed fan-out branch while its join waits, with a new attempt (branch-only for fan-out). Pass branch when several fan-out failures are open. The person passes the run's current rev; a live run grant may retry a step of its own run. Result is the run plus additive `action` `{ mode: retry, step, branch?, attempt }` naming the row acted on.",
-    params: z.object({
-      id: runId,
-      step: z.string().min(1).max(128),
-      branch: z.string().min(1).max(128).optional(),
-      expect_rev: z.number().int().positive().optional(),
-    }),
-    handler: (ctx, p, deps) => resolveFailedStep(ctx, "retry", p, deps),
-  }),
-  "run.set_auto": op({
-    description: "Turn auto mode on or off for a run, or mark auto steps must for this run. Person only; there is no way to loosen a must.",
-    params: z.object({
-      id: runId,
-      auto: z.boolean().optional(),
-      strict_steps: z.array(z.string().min(1).max(128)).optional(),
-      expect_rev: z.number().int().positive(),
-    }).refine(p => p.auto !== undefined || p.strict_steps !== undefined, {
-      message: "auto or strict_steps is required",
-    }),
-    handler: (ctx, p) => {
+    } }),
+  "step.skip": op({ ...OP_SCHEMAS["step.skip"], handler: (ctx, p, deps) => resolveFailedStep(ctx, "skip", p, deps) }),
+  "step.retry": op({ ...OP_SCHEMAS["step.retry"], handler: (ctx, p, deps) => resolveFailedStep(ctx, "retry", p, deps) }),
+  "run.set_auto": op({ ...OP_SCHEMAS["run.set_auto"], handler: (ctx, p) => {
       assertPersonCaller(ctx);
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
@@ -420,19 +326,8 @@ export const workflowOps: Record<string, OpDef> = {
       const updated = updateRun(ctx, p.id, p.expect_rev, patch);
       syncHumanStepAnswerers(ctx, updated.id);
       return runEntityValue(updated);
-    },
-  }),
-  "run.set_budget": op({
-    description: "Raise or change the run's orchestrator and message turn budgets. Person only.",
-    params: z.object({
-      id: runId,
-      orchestrator_turns: z.number().int().positive().optional(),
-      message_turns: z.number().int().positive().optional(),
-      expect_rev: z.number().int().positive(),
-    }).refine(p => p.orchestrator_turns !== undefined || p.message_turns !== undefined, {
-      message: "orchestrator_turns or message_turns is required",
-    }),
-    handler: (ctx, p) => {
+    } }),
+  "run.set_budget": op({ ...OP_SCHEMAS["run.set_budget"], handler: (ctx, p) => {
       assertPersonCaller(ctx);
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
@@ -440,16 +335,8 @@ export const workflowOps: Record<string, OpDef> = {
         ...(p.orchestrator_turns !== undefined ? { orchestratorTurns: p.orchestrator_turns } : {}),
         ...(p.message_turns !== undefined ? { messageTurns: p.message_turns } : {}),
       }));
-    },
-  }),
-  "run.set_priority": op({
-    description: "Set a run's priority (urgent|normal|background). Person only. Re-prioritizes the run's queued step tasks.",
-    params: z.object({
-      id: runId,
-      priority: z.enum(RUN_PRIORITIES),
-      expect_rev: z.number().int().positive(),
-    }),
-    handler: async (ctx, p) => {
+    } }),
+  "run.set_priority": op({ ...OP_SCHEMAS["run.set_priority"], handler: async (ctx, p) => {
       assertPersonCaller(ctx);
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
@@ -465,12 +352,8 @@ export const workflowOps: Record<string, OpDef> = {
         ]);
       } catch { /* */ }
       return runEntityValue(updated);
-    },
-  }),
-  "run.pause": op({
-    description: "Pause a run at the next step boundary. Person only. Running steps finish.",
-    params: z.object({ id: runId, expect_rev: z.number().int().positive() }),
-    handler: async (ctx, p) => {
+    } }),
+  "run.pause": op({ ...OP_SCHEMAS["run.pause"], handler: async (ctx, p) => {
       assertPersonCaller(ctx);
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
@@ -484,12 +367,8 @@ export const workflowOps: Record<string, OpDef> = {
         ]);
       } catch { /* */ }
       return runEntityValue(updated);
-    },
-  }),
-  "run.resume": op({
-    description: "Resume a person-paused run. Person only. A pacing pause returns if the mode still requires it.",
-    params: z.object({ id: runId, expect_rev: z.number().int().positive() }),
-    handler: async (ctx, p, deps) => {
+    } }),
+  "run.resume": op({ ...OP_SCHEMAS["run.resume"], handler: async (ctx, p, deps) => {
       assertPersonCaller(ctx);
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
@@ -515,12 +394,8 @@ export const workflowOps: Record<string, OpDef> = {
         ]);
       } catch { /* */ }
       return runEntityValue(live);
-    },
-  }),
-  "run.seen": op({
-    description: "Mark that the person opened a run. Writes a returned wake-up when something changed since last look and no fresher summary exists. Person/client only; not a run-grant op.",
-    params: z.object({ id: runId }),
-    handler: async (ctx, p) => {
+    } }),
+  "run.seen": op({ ...OP_SCHEMAS["run.seen"], handler: async (ctx, p) => {
       assertPersonCaller(ctx);
       const { run } = markRunSeen(ctx, p.id);
       try {
@@ -529,12 +404,8 @@ export const workflowOps: Record<string, OpDef> = {
         ]);
       } catch { /* */ }
       return runEntityValue(run);
-    },
-  }),
-  "run.retry_orchestrator": op({
-    description: "Clear a blocked orchestrator after repeated failures so the next tick can start a turn. Person only. Does not clear a budget block — use run.set_budget.",
-    params: z.object({ id: runId, expect_rev: z.number().int().positive() }),
-    handler: (ctx, p) => {
+    } }),
+  "run.retry_orchestrator": op({ ...OP_SCHEMAS["run.retry_orchestrator"], handler: (ctx, p) => {
       assertPersonCaller(ctx);
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
@@ -573,16 +444,8 @@ export const workflowOps: Record<string, OpDef> = {
         nextWakeAt: null,
         spent: serializeSpent(spent),
       }));
-    },
-  }),
-  "run.set_planner": op({
-    description: "Queue a planner switch for the next orchestrator turn. Person only. Validated against PLANNERS.",
-    params: z.object({
-      id: runId,
-      planner: z.string().min(1).max(64),
-      expect_rev: z.number().int().positive(),
-    }),
-    handler: async (ctx, p) => {
+    } }),
+  "run.set_planner": op({ ...OP_SCHEMAS["run.set_planner"], handler: async (ctx, p) => {
       assertPersonCaller(ctx);
       if (!(PLANNERS as readonly string[]).includes(p.planner)) {
         throw new CoreError("invalid_input", `planner must be one of ${PLANNERS.join(", ")}`);
@@ -645,17 +508,8 @@ export const workflowOps: Record<string, OpDef> = {
         ]);
       } catch { /* */ }
       return runEntityValue(updated);
-    },
-  }),
-  "run.choose": op({
-    description: "Choose a child workflow for a choose_workflow step under a live run grant.",
-    params: z.object({
-      id: runId,
-      step: z.string().min(1).max(128),
-      workflow: z.string().min(1).max(256),
-      reason: z.string().min(1).max(4000),
-    }),
-    handler: async (ctx, p, deps) => {
+    } }),
+  "run.choose": op({ ...OP_SCHEMAS["run.choose"], handler: async (ctx, p, deps) => {
       const grant = ctx.env.PACER_RUN_GRANT ? verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT) : null;
       if (!grant || rootRunId(ctx, p.id) !== grant.runId) {
         throw new CoreError("not_allowed", "run.choose requires a live run grant for this run");
@@ -674,31 +528,8 @@ export const workflowOps: Record<string, OpDef> = {
         reason: p.reason,
       });
       return child;
-    },
-  }),
-  "run.decide": op({
-    description: "Answer an auto human step or auto graph approval under a live run grant, or write a since-you-last-looked summary (kind: summary). Never answers a must step.",
-    params: z.union([
-      z.object({
-        id: runId,
-        kind: z.literal("summary"),
-        summary: z.string().min(1).superRefine((s, issueCtx) => {
-          // Must match SUMMARY_MAX_BYTES so the op refuses what storage would truncate.
-          if (Buffer.byteLength(s, "utf8") > SUMMARY_MAX_BYTES) {
-            issueCtx.addIssue({ code: z.ZodIssueCode.custom, message: `Summary exceeds ${SUMMARY_MAX_BYTES} bytes UTF-8` });
-          }
-        }),
-        reason: z.string().min(1).max(4000).optional(),
-      }),
-      z.object({
-        id: runId,
-        step: z.string().min(1).max(128),
-        choice: z.string().min(1).max(4000),
-        reason: z.string().min(1).max(4000),
-        kind: z.literal("decide").optional(),
-      }),
-    ]),
-    handler: async (ctx, p, deps) => {
+    } }),
+  "run.decide": op({ ...OP_SCHEMAS["run.decide"], handler: async (ctx, p, deps) => {
       // Grant-only: person uses run.answer. An executor without a grant is refused.
       const grant = ctx.env.PACER_RUN_GRANT ? verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT) : null;
       if (!grant || rootRunId(ctx, p.id) !== grant.runId) {
@@ -807,27 +638,8 @@ export const workflowOps: Record<string, OpDef> = {
         reason,
       });
       return updated;
-    },
-  }),
-  "run.submit_graph": op({
-    description: "Submit a generated sub-workflow for a waiting generate step under a live run grant.",
-    params: z.object({
-      id: runId,
-      step: z.string().min(1).max(128),
-      source: z.union([
-        z.string().min(1).max(256 * 1024),
-        z.record(z.string(), z.unknown()).superRefine((obj, ctx) => {
-          const bytes = Buffer.byteLength(JSON.stringify(obj), "utf8");
-          if (bytes > 256 * 1024) {
-            ctx.addIssue({
-              code: "custom",
-              message: `object-form source is ${bytes} bytes; max is ${256 * 1024}`,
-            });
-          }
-        }),
-      ]),
-    }),
-    handler: async (ctx, p, deps) => {
+    } }),
+  "run.submit_graph": op({ ...OP_SCHEMAS["run.submit_graph"], handler: async (ctx, p, deps) => {
       const grant = ctx.env.PACER_RUN_GRANT ? verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT) : null;
       if (!grant || rootRunId(ctx, p.id) !== grant.runId) {
         throw new CoreError("not_allowed", "run.submit_graph requires a live run grant for this run");
@@ -871,12 +683,8 @@ export const workflowOps: Record<string, OpDef> = {
         });
       }
       return result;
-    },
-  }),
-  "run.sync_base": op({
-    description: "Merge the base branch tip into the run branch under the merge lock. Person or a live run grant for this run.",
-    params: z.object({ id: runId, expect_rev: z.number().int().positive() }),
-    handler: async (ctx, p) => {
+    } }),
+  "run.sync_base": op({ ...OP_SCHEMAS["run.sync_base"], handler: async (ctx, p) => {
       if (ctx.env.PACER_RUN_GRANT) {
         const grant = verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT);
         if (!grant || rootRunId(ctx, p.id) !== grant.runId) {
@@ -895,18 +703,8 @@ export const workflowOps: Record<string, OpDef> = {
         resolution_task: result.resolution_task,
         run: runEntityValue(live),
       };
-    },
-  }),
-  "run.publish": op({
-    description: "Push the run branch and open a PR when the publishing gate allows it. Person or a live run grant for this run; executors refused.",
-    params: z.object({
-      id: runId,
-      draft: z.boolean(),
-      title: z.string().min(1).max(256),
-      body: z.string().max(60 * 1024),
-      expect_rev: z.number().int().positive(),
-    }),
-    handler: async (ctx, p) => {
+    } }),
+  "run.publish": op({ ...OP_SCHEMAS["run.publish"], handler: async (ctx, p) => {
       if (ctx.env.PACER_RUN_GRANT) {
         const grant = verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT);
         if (!grant || rootRunId(ctx, p.id) !== grant.runId) {
@@ -919,16 +717,8 @@ export const workflowOps: Record<string, OpDef> = {
         draft: p.draft, title: p.title, body: p.body, expectRev: p.expect_rev,
       });
       return { pr_url: result.pr_url, run: runEntityValue(result.run) };
-    },
-  }),
-  "run.cleanup": op({
-    description: "Person-only: remove leftover integration worktree and optionally delete the local run branch. Never touches remotes.",
-    params: z.object({
-      id: runId,
-      delete_branch: z.boolean(),
-      expect_rev: z.number().int().positive(),
-    }),
-    handler: async (ctx, p) => {
+    } }),
+  "run.cleanup": op({ ...OP_SCHEMAS["run.cleanup"], handler: async (ctx, p) => {
       assertPersonCaller(ctx);
       const result = await cleanupRun(ctx, p.id, {
         deleteBranch: p.delete_branch, expectRev: p.expect_rev,
@@ -940,17 +730,8 @@ export const workflowOps: Record<string, OpDef> = {
         ...(result.deleted_tip !== undefined ? { deleted_tip: result.deleted_tip } : {}),
         ...(result.pr_url !== undefined ? { pr_url: result.pr_url } : {}),
       };
-    },
-  }),
-  "question.ask": op({
-    description: "Ask a structured run question from an executor step or the orchestrator grant.",
-    params: questionInputSchema.extend({
-      stepId: z.string().min(1).max(128).optional(),
-      attempt: z.number().int().positive().optional(),
-      branch: z.string().min(1).max(128).optional(),
-      runId: runId.optional(),
-    }).strict(),
-    handler: async (ctx, p) => askQuestion(ctx, {
+    } }),
+  "question.ask": op({ ...OP_SCHEMAS["question.ask"], handler: async (ctx, p) => askQuestion(ctx, {
       text: p.text,
       answerType: p.answerType,
       ...(p.options ? { options: p.options } : {}),
@@ -961,17 +742,8 @@ export const workflowOps: Record<string, OpDef> = {
       ...(p.attempt !== undefined ? { attempt: p.attempt } : {}),
       ...(p.branch ? { branch: p.branch } : {}),
       ...(p.runId ? { runId: p.runId } : {}),
-    }),
-  }),
-  "question.answer": op({
-    description: "Answer a structured run question as the current answerer (person or orchestrator grant).",
-    params: z.object({
-      id: questionId,
-      answer: z.string().min(1).max(2000),
-      note: answerNoteSchema.optional(),
-      expect_rev: z.number().int().positive(),
-    }),
-    handler: async (ctx, p, deps) => {
+    }) }),
+  "question.answer": op({ ...OP_SCHEMAS["question.answer"], handler: async (ctx, p, deps) => {
       const { deps: engine, spawn } = engineDeps(deps);
       const cleaned = p.note !== undefined ? sanitizeAnswerNote(p.note) : undefined;
       const note = cleaned !== undefined && cleaned.trim() !== "" ? cleaned : undefined;
@@ -984,27 +756,14 @@ export const workflowOps: Record<string, OpDef> = {
         spawnRunner: spawn,
         ...(deps.delegate ? { engineDeps: engine } : {}),
       });
-    },
-  }),
-  "question.escalate": op({
-    description: "Escalate an open orchestrator-answerer question to the person with a suggested answer.",
-    params: z.object({
-      id: questionId,
-      suggested: z.string().min(1).max(4000),
-      reason: z.string().min(1).max(4000),
-      expect_rev: z.number().int().positive(),
-    }),
-    handler: (ctx, p) => escalateQuestion(ctx, {
+    } }),
+  "question.escalate": op({ ...OP_SCHEMAS["question.escalate"], handler: (ctx, p) => escalateQuestion(ctx, {
       id: p.id,
       suggested: p.suggested,
       reason: p.reason,
       expectRev: p.expect_rev,
-    }),
-  }),
-  "question.get": op({
-    description: "Read one structured run question by id.",
-    params: z.object({ id: questionId }),
-    handler: (ctx, p) => {
+    }) }),
+  "question.get": op({ ...OP_SCHEMAS["question.get"], handler: (ctx, p) => {
       const unknownMsg = `unknown question ${p.id}`;
       const q = getQuestion(ctx, p.id);
       if (!q) throw new CoreError("not_found", unknownMsg);
@@ -1024,15 +783,8 @@ export const workflowOps: Record<string, OpDef> = {
         }
       }
       return q;
-    },
-  }),
-  "question.list": op({
-    description: "List structured run questions, optionally for one run.",
-    params: z.object({
-      run: runId.optional(),
-      status: z.enum(["open", "answered", "withdrawn"]).optional(),
-    }),
-    handler: (ctx, p) => {
+    } }),
+  "question.list": op({ ...OP_SCHEMAS["question.list"], handler: (ctx, p) => {
       const grant = ctx.env.PACER_RUN_GRANT ? verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT) : null;
       if (ctx.env.PACER_RUN_GRANT && !grant) throw new CoreError("not_found", "unknown run");
       if (p.run) {
@@ -1049,14 +801,9 @@ export const workflowOps: Record<string, OpDef> = {
       assertPersonCaller(ctx);
       if (p.status === "open" || p.status === undefined) return listOpenPersonQuestions(ctx);
       throw new CoreError("invalid_input", "run is required when listing non-open questions");
-    },
-  }),
-  "question.convert_prompt": op({
-    description: "Convert a step task's prompt-wait mark into a structured question. Never types into the terminal.",
-    params: z.object({ id: z.string().min(1).max(128) }),
-    handler: (ctx, p) => {
+    } }),
+  "question.convert_prompt": op({ ...OP_SCHEMAS["question.convert_prompt"], handler: (ctx, p) => {
       assertPersonCaller(ctx);
       return convertPromptWaitToQuestion(ctx, p.id);
-    },
-  }),
+    } }),
 };

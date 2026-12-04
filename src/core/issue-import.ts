@@ -1,3 +1,4 @@
+export { issueImportParams, issueSearchParams } from "@pacer/protocol-schema/client/params/core-issue-import";
 import { z } from "zod";
 import { repoKey } from "../config/hosts";
 import { isExecutorSession } from "../install/role";
@@ -36,14 +37,6 @@ export const issueSearchSchema = z.object({
   state: z.enum(["open", "closed", "all"]).optional(),
   limit: z.number().int().min(1).max(50).optional(),
 }).strict();
-
-/**
- * The published parameter shapes. Bounds are enforced by the schemas above inside the core, so the
- * protocol schema stays small: bounded strings generate a Rust newtype each and the client-protocol
- * crate is at its CRATE-3 generated-size budget.
- */
-export const issueImportParams = z.object({ repo: z.string(), issue: z.string() }).strict();
-export const issueSearchParams = z.object({ repo: z.string(), query: z.string(), state: z.string().optional(), limit: z.number().int().optional() }).strict();
 
 export type IssueErrorReason =
   | "gh_missing" | "gh_unauthenticated" | "gh_failed" | "rate_limited"
