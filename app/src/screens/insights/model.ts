@@ -1,5 +1,5 @@
-import { markAgent, runnerAgent } from "../../../../src/view-model/agents";
-import { paceStatus } from "../../../../src/view-model/words";
+import { markAgent, runnerAgent } from "@pacer/view-model/agents";
+import { paceStatus } from "@pacer/view-model/words";
 export type PeriodKey = "today" | "7d" | "30d";
 export const PERIODS = [{ value: "today", label: "Today" }, { value: "7d", label: "7 days" }, { value: "30d", label: "30 days" }] as const;
 const DAY = 86400;
@@ -89,7 +89,7 @@ export function summaryCsv(s: Summary, label: (agent: string) => string): string
 }
 
 /** One agent's budget words, from its accounts' and executors' one usage records (ADR 0030). */
-export function budgetOf(agent: string, snapshot: import("../../../../src/view-model/snapshot").ClientSnapshot | null): { label: string; tone: "good" | "warn" | "bad" | "neutral" } {
+export function budgetOf(agent: string, snapshot: import("@pacer/view-model/snapshot").ClientSnapshot | null): { label: string; tone: "good" | "warn" | "bad" | "neutral" } {
   const verdict = (status: ReturnType<typeof paceStatus>) => ({ label: status.label, tone: status.tone as "good" | "warn" | "bad" | "neutral" });
   const own = snapshot?.accounts?.filter(a => a.agent === agent || a.executors.some(r => markAgent(r) === agent || runnerAgent(r) === agent)) ?? [];
   const verdictOf = (a: typeof own[number]): string => String(a.usageState?.verdict ?? a.verdict);

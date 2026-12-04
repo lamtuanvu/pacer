@@ -1,16 +1,16 @@
-import { agentInfo, markAgent } from "../../../src/view-model/agents";
-import { policyCaption } from "../../../src/view-model/words";
-import { usageView, windowWords, resetWords } from "../../../src/view-model/usage";
-import { desktopUpdateIndicator } from "../../../src/view-model/updates";
-import { OutcomeError } from "../../../src/view-model/run-gate";
+import { agentInfo, markAgent } from "@pacer/view-model/agents";
+import { policyCaption } from "@pacer/view-model/words";
+import { usageView, windowWords, resetWords } from "@pacer/view-model/usage";
+import { desktopUpdateIndicator } from "@pacer/view-model/updates";
+import { OutcomeError } from "@pacer/view-model/run-gate";
 import { settingsPath } from "../router";
-import type { Action } from "../../../src/attention/types";
-import type { ClientSnapshot } from "../../../src/view-model/snapshot";
+import type { Action } from "@pacer/view-model/attention/types";
+import type { ClientSnapshot } from "@pacer/view-model/snapshot";
 import type { ActivityEntry } from "../../../src/activity/log";
-import type { ExecutorRow } from "../../../src/api/read-model/types";
-import { capacity, needsYou, running, counts } from "../../../src/view-model/selectors";
+import type { ExecutorRow } from "@pacer/view-model/read-model/types";
+import { capacity, needsYou, running, counts } from "@pacer/view-model/selectors";
 
-export { displayTitle as shortTitle } from "../../../src/view-model/titles";
+export { displayTitle as shortTitle } from "@pacer/view-model/titles";
 /**
  * Tray routes are checked by the native shell (`logic::route`): no query string, and task views use the
  * `/sessions/<id>` form, which the app redirects to the task view. `/sessions/<id>/answer` opens it with the answer box focused.

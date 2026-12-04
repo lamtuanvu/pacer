@@ -2,7 +2,7 @@
 import { useId } from "preact/hooks";
 import { Pill } from "../../ds/Pill";
 import { StepState } from "./run-shared";
-import { actorLabel, decisionKindLabel, type ReviewerPanelData } from "../../../../src/view-model/run-board";
+import { actorLabel, decisionKindLabel, type ReviewerPanelData } from "@pacer/view-model/run-board";
 
 const VERDICT_TONE: Record<string, "good" | "warn"> = { pass: "good", revise: "warn" };
 const VERDICT_LABEL: Record<string, string> = { pass: "Pass", revise: "Needs changes" };

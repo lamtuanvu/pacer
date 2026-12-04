@@ -1,1 +1,1 @@
-export const workActionRequestId = (taskId: string, rev: number, kind: "retry" | "answer") => `${taskId}.${rev}.${kind}`;
+export * from "@pacer/view-model/work/action-id";

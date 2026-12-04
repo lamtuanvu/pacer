@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { TaskNodeView } from "../../../src/view-model/task-tree";
+import type { TaskNodeView } from "@pacer/view-model/task-tree";
 import { classNames } from "./classNames";
 import { TaskCard, type TaskCardDensity, type TaskCardView, type TaskCardProps } from "./TaskCard";
 

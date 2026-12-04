@@ -248,7 +248,7 @@ export function checkUiSource(inputPath: string, source: string): UiViolation[] 
   };
   const checkImport = (node: t.Node, specifier: string) => {
     const target = specifier.startsWith(".") ? posix.normalize(posix.join(posix.dirname(path), specifier)) : specifier;
-    if (target.startsWith("app/src/ds/") || target.startsWith("src/view-model/") || target === "preact" || target.startsWith("preact/")) return;
+    if (target.startsWith("app/src/ds/") || target.startsWith("src/view-model/") || target.startsWith("@pacer/view-model/") || target === "preact" || target.startsWith("preact/")) return;
     add(node.start ?? 0, "UI-20", `Design-system components cannot import consumer or service module '${specifier}'; pass presentation props instead.`);
   };
   const checkProperty = (node: t.Node, name: string, value: t.Node, ancestors: t.Node[] = []) => {

@@ -1,4 +1,4 @@
-import { remedyConsent, remedyProgress, type RemedyConsent, type RemedyPlan } from "../../../src/view-model/diagnostics";
+import { remedyConsent, remedyProgress, type RemedyConsent, type RemedyPlan } from "@pacer/view-model/diagnostics";
 import type { Remedy } from "../../../src/install/doctor";
 import type { Platform } from "../platform/types";
 

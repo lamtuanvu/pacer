@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { buildRunsListState, initialRunsStore, mergeDetailRefresh, mergeListRefresh, mergeSnapshotRuns, refreshRunDetail, refreshRunsList, RUNS_UNAVAILABLE, type RunsStoreState } from "../../data/runs";
-import { runAge, runStatus } from "../../../../src/view-model/runs";
+import { runAge, runStatus } from "@pacer/view-model/runs";
 import { Alert } from "../../ds/Alert";
 import { Button, ButtonLink, TextAction } from "../../ds/Button";
 import { Switch } from "../../ds/Controls";

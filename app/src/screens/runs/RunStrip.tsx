@@ -1,6 +1,6 @@
 /** Board 1: the step strip. One chip per root step in the engine's order; steps that wait on you are marked. */
 import { StepState } from "./run-shared";
-import type { StripStep } from "../../../../src/view-model/run-board";
+import type { StripStep } from "@pacer/view-model/run-board";
 
 export function RunStrip({ steps }: { steps: StripStep[] }) {
   if (!steps.length) return <p className="rv-cap">No steps have started yet.</p>;

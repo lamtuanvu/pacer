@@ -1,5 +1,5 @@
 import type { ModelRecord, TierTargets } from "../../../src/dispatch/types";
-import { selectModel } from "../../../src/dispatch/tier-select";
+import { selectModel } from "@pacer/view-model/dispatch/tier-select";
 
 // Pure helpers for the Models section on the executor detail (Settings › Executors).
 import type { AvailableModels } from "../../../src/models/available";

@@ -1,9 +1,9 @@
-import { workActionRequestId } from "../../../../src/work/action-id";
+import { workActionRequestId } from "@pacer/view-model/work/action-id";
 import { useWorkspaceKey, useWorkspaceState } from '../../workspace/state';
 import { useId, useState } from "preact/hooks";
 import type { TaskDetail } from "../../../../src/core/task-detail";
-import { agentInfo, markAgent } from "../../../../src/view-model/agents";
-import { durationWords } from "../../../../src/view-model/time";
+import { agentInfo, markAgent } from "@pacer/view-model/agents";
+import { durationWords } from "@pacer/view-model/time";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button, ButtonLink, TextAction } from "../../ds/Button";
 import { Checkbox, TextArea } from "../../ds/Controls";

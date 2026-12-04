@@ -1,9 +1,9 @@
 import type { TaskDetail } from "../../../../src/core/task-detail";
 import type { scopedWorkTree } from "../../../../src/core/work";
-import { runnerAgent } from "../../../../src/view-model/agents";
-import { compactCount } from "../../../../src/view-model/task-tree";
-import { kindCopy, reasonCopy, timelineCopy } from "../../../../src/view-model/copy";
-import { executorLabel, taskStatus } from "../../../../src/view-model/words";
+import { runnerAgent } from "@pacer/view-model/agents";
+import { compactCount } from "@pacer/view-model/task-tree";
+import { kindCopy, reasonCopy, timelineCopy } from "@pacer/view-model/copy";
+import { executorLabel, taskStatus } from "@pacer/view-model/words";
 
 export type TraceTree = ReturnType<typeof scopedWorkTree>;
 export type TraceNode = TraceTree["nodes"][number];

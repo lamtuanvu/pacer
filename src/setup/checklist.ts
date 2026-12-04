@@ -1,8 +1,8 @@
+import type { SetupItem, SetupChecklist } from "@pacer/view-model/wire/setup-checklist";
+export type { SetupItem, SetupChecklist } from "@pacer/view-model/wire/setup-checklist";
 import { policyWords, type PolicySummary } from "../view-model/words";
 import { PLANNERS } from "../config/strategy";
 
-export interface SetupItem { id:string; title:string; status:"done"|"pending"|"failed"; required:boolean; installed?:boolean; detail?:string; command?:string; action?:string; agent?:string; options?:string[] }
-export interface SetupChecklist { policy?: PolicySummary; integration?: {configuration:"configured"|"unverified";invocation:"unverified"}; checkedAt:number; complete:boolean; /** Sticky first-run gate; once true it stays true even if probes regress. Absent on older services. */ onboarded?:boolean; ready:boolean; items:SetupItem[] }
 export interface SetupFacts {
  version:string|null; planner:string|null; service:{installed:boolean;running:boolean}; link:boolean;
  signedIn?:boolean; loginCommand?:string; connected?:boolean;

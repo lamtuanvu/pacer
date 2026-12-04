@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
-import type { Job } from "../../../src/api/read-model/types";
+import type { Job } from "@pacer/view-model/read-model/types";
 import { restartingUpdate } from "../model/update-job";
-import { ago } from "../../../src/view-model/time";
+import { ago } from "@pacer/view-model/time";
 
 export function updateInProgress(jobs: Record<string, Job>): boolean {
   return Object.values(jobs).some(restartingUpdate);

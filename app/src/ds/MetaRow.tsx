@@ -1,4 +1,4 @@
-import type { Tone } from "../../../src/view-model/words";
+import type { Tone } from "@pacer/view-model/words";
 import { Icon, type IconName } from "./icons";
 
 export interface MetaItem { icon: IconName; text: string; tone?: Tone; emphasis?: boolean; title?: string }

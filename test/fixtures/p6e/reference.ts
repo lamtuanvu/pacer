@@ -9,11 +9,17 @@ import { isReviewGate, REVIEW_GATE_STAYS } from "../../../src/view-model/run-gat
 import { workActionRequestId } from "../../../src/work/action-id";
 import { takesMessages } from "../../../src/view-model/words";
 const transpiler = new Bun.Transpiler({ loader: "ts" });
+// Moved modules are one-line re-export shims; evaluate the package source they point to.
+function sourceOf(path: string): string {
+  const text = readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+  const shim = /^export \* from "@pacer\/view-model\/([^"]+)";\s*$/.exec(text);
+  return shim
+    ? readFileSync(new URL(`../../../packages/view-model/src/${shim[1]}.ts`, import.meta.url), "utf8")
+    : text;
+}
 function load(path: string, names: string[], deps: Record<string, any>) {
   const source = transpiler
-    .transformSync(
-      readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"),
-    )
+    .transformSync(sourceOf(path))
     .replace(/^import[\s\S]*?;\n/gm, "")
     .replace(/^export \{[^}]*\} from [^\n]*\n/gm, "")
     .replace(/\bexport /g, "");

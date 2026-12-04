@@ -6,14 +6,14 @@ import { sessionRuntime, sessionRuntimes } from "../../term/runtime";
 import { createPortal } from 'preact/compat';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { TaskDetail } from '../../../../src/core/task-detail';
-import type { ClientTask as ApiTask } from '../../../../src/view-model/snapshot';
+import type { ClientTask as ApiTask } from '@pacer/view-model/snapshot';
 import type { SessionInfo } from '../../../../src/session/service';
 import type { SessionFileResult } from '../../../../src/session/files';
 import type { TerminalRecord } from '../../../../src/terminal/workspace';
-import { agentInfo, markAgent } from '../../../../src/view-model/agents';
-import { readableBrief } from '../../../../src/view-model/brief';
-import { conflictRecordFor, gateStatus } from '../../../../src/view-model/run-gate';
-import { taskPageStatus as taskStatus } from '../../../../src/view-model/words';
+import { agentInfo, markAgent } from '@pacer/view-model/agents';
+import { readableBrief } from '@pacer/view-model/brief';
+import { conflictRecordFor, gateStatus } from '@pacer/view-model/run-gate';
+import { taskPageStatus as taskStatus } from '@pacer/view-model/words';
 import { AgentMark } from '../../ds/AgentMark';
 import { Button, IconButton } from '../../ds/Button';
 import { Dialog } from '../../ds/Dialog';
@@ -36,8 +36,8 @@ import { Diff } from '../review/Diff';
 import { NowCard, CostTiles, Acceptance } from '../trace/Overview';
 import { hasTaskExecution, traceSteps, type TraceTree } from '../trace/model';
 import { changeConversation } from '../../model/conversation';
-import { needsYou } from '../../../../src/view-model/selectors';
-import { taskTree, workTasks, type WorkRow } from '../../../../src/view-model/task-tree';
+import { needsYou } from '@pacer/view-model/selectors';
+import { taskTree, workTasks, type WorkRow } from '@pacer/view-model/task-tree';
 import type { AgentSession } from '../../../../src/session/agents';
 import { TaskAgentPanel } from './TaskAgentPanel';
 import { NewAgentSession } from './NewAgentSession';
@@ -45,9 +45,9 @@ import { latestWorkspaceTask, workspaceAgentLabel, workspaceSessionLabel } from 
 import { TaskActions } from '../trace/TaskActions';
 import { MessageAnswer } from '../TaskResult';
 import { messageQuestion } from '../../model/task-answer';
-import { takesMessages } from '../../../../src/view-model/words';
-import { machineWaitWords } from '../../../../src/view-model/capacity';
-import { answerSteps, userStartedRoot, withManagedFallback } from '../../../../src/view-model/managed-root';
+import { takesMessages } from '@pacer/view-model/words';
+import { machineWaitWords } from '@pacer/view-model/capacity';
+import { answerSteps, userStartedRoot, withManagedFallback } from '@pacer/view-model/managed-root';
 import { Alert } from '../../ds/Alert';
 import { CountBadge } from '../../ds/CountBadge';
 import { SectionHeading } from '../../ds/SectionHeading';
@@ -60,7 +60,7 @@ interface Panel { id:string; task:string; kind:'session'|'agent'|'shell'|'file'|
 export function workspaceTasks(tasks:ApiTask[], now:number, selected?:string) {
  return tasks.filter(t=>t.id===selected||['running','queued','needs_input'].includes(t.state)||!!t.reviewRequest&&!t.review&&!t.dismissed||t.updatedAt>=now-86400);
 }
-export function workspaceTaskNodes(tasks:ApiTask[], work:WorkRow[], attention:import('../../../../src/attention/types').AttentionItem[]|undefined, now:number) {
+export function workspaceTaskNodes(tasks:ApiTask[], work:WorkRow[], attention:import('@pacer/view-model/attention/types').AttentionItem[]|undefined, now:number) {
  return taskTree({tasks,attention},{now,extra:workTasks(work)});
 }
 export function Workspace({id,panel,query}:{id?:string;panel?:string;query:RouteQuery}) {
@@ -68,7 +68,7 @@ export function Workspace({id,panel,query}:{id?:string;panel?:string;query:Route
  const viewId=useId();
  const key=useWorkspaceKey(id),viewActive=useViewActive();
  const history=useQuery<{tasks:ApiTask[]}>('task.list',{all:true,limit:100,...(query.repo?{repo:query.repo}:{})});
- const work=useQuery<{tasks:import('../../../../src/view-model/task-tree').WorkRow[]}>('dispatch.list',{relation:'all',limit:100});
+ const work=useQuery<{tasks:import('@pacer/view-model/task-tree').WorkRow[]}>('dispatch.list',{relation:'all',limit:100});
  const agents=useQuery<AgentSession[]>('session.agent.list',{});
  const tasks=[...new Map([...(history.data?.tasks??[]),...(state.snapshot?.tasks??[]),...(agents.data??[]).flatMap(s=>s.ownerTask?[s.ownerTask]:[])].map(t=>[t.id,t])).values()];
  const visible=workspaceTasks(tasks,Date.now()/1000,id).concat(tasks.filter(t=>!workspaceTasks(tasks,Date.now()/1000,id).some(v=>v.id===t.id)&&(agents.data??[]).some(s=>s.task_id===t.id&&(s.live||s.state==='starting')))).filter(t=>!work.data?.tasks.find(w=>w.id===t.id)?.parentId);

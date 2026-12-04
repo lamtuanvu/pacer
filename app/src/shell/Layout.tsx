@@ -1,6 +1,6 @@
 import { isMacPlatform } from "../keys/commands";
 import { applyDensity, savedDensity, DENSITY_KEY } from "../density";
-import { counts as snapshotCounts } from "../../../src/view-model/selectors";
+import { counts as snapshotCounts } from "@pacer/view-model/selectors";
 import { DensityContext, DensityProvider } from '../ds/Density';
 import { Skeleton } from "../ds/Patterns";
 import { SectionHeading } from "../ds/SectionHeading";
@@ -15,8 +15,8 @@ import { Rail, settingsAttention } from "./Rail";
 import { TaskContext } from "../screens/task-shared";
 import { SettingsPanel, SettingsPanelData } from "./SettingsPanel";
 import { NarrowContext, PANEL_MEDIA, useMedia, useNarrow } from "./narrow";
-import { agentInfo } from "../../../src/view-model/agents";
-import { modeWords } from "../../../src/view-model/words";
+import { agentInfo } from "@pacer/view-model/agents";
+import { modeWords } from "@pacer/view-model/words";
 import { CommandTrigger } from "./CommandTrigger";
 import { StrategyQuickAccessPopup } from "./StrategyQuickAccess";
 import { useNotifications } from "../data/notification-context";

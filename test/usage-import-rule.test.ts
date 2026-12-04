@@ -2,12 +2,13 @@ import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-// Import rule (ADR 0030 §6): nothing under app/ or src/view-model/ — except the one
+// Import rule (ADR 0030 §6): nothing under app/ or packages/view-model/ — except the one
 // presentation module — reads the deprecated raw reading, imports the raw usage types,
 // or defines a usage freshness constant of its own.
 
-const ROOTS = ["app/src", "src/view-model"];
-const ALLOWED = new Set(["src/view-model/usage.ts"]);
+const ROOTS = ["app/src", "packages/view-model/src"];
+// freshness.ts owns the raw types and the staleness caps; it sat outside these roots at src/usage/.
+const ALLOWED = new Set(["packages/view-model/src/usage.ts", "packages/view-model/src/usage/freshness.ts"]);
 
 function walk(dir: string, into: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {

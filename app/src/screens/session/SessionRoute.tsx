@@ -3,9 +3,9 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { TaskDetail } from '../../../../src/core/task-detail';
 import type { SessionInfo } from '../../../../src/session/service';
-import { reasonCopy, sessionTime } from "../../../../src/view-model/copy";
-import { markAgent } from "../../../../src/view-model/agents";
-import { taskStatus } from "../../../../src/view-model/words";
+import { reasonCopy, sessionTime } from "@pacer/view-model/copy";
+import { markAgent } from "@pacer/view-model/agents";
+import { taskStatus } from "@pacer/view-model/words";
 import { useDialogs } from "../../ds/useDialogs";
 import { keys } from "../../keys/instance";
 import { useActions } from "../../data/action-context";
@@ -25,7 +25,7 @@ import { LazyThread } from "./LazyThread";
 import { livenessNotice, type LivenessInput } from "../../model/thread";
 import { messageQuestion } from '../../model/task-answer';
 import { isConnectingError } from '../../data/api';
-import { takesMessages } from '../../../../src/view-model/words';
+import { takesMessages } from '@pacer/view-model/words';
 
 /** A task's session: the terminal in the page, its facts and End session in the title bar, Changes and Details in the right panel. */
 export function SessionRoute({id, result, work, tab}:{id:string; result?:ComponentChildren; work?:ComponentChildren; tab?:SessionPanelTab}) {

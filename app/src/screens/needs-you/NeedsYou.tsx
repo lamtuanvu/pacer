@@ -1,8 +1,8 @@
 import { useState } from "preact/hooks";
-import type { AttentionItem } from "../../../../src/attention/types";
-import { needsYou, capacity } from "../../../../src/view-model/selectors";
-import { agentInfo, markAgent } from "../../../../src/view-model/agents";
-import { durationWords, clock } from "../../../../src/view-model/time";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
+import { needsYou, capacity } from "@pacer/view-model/selectors";
+import { agentInfo, markAgent } from "@pacer/view-model/agents";
+import { durationWords, clock } from "@pacer/view-model/time";
 import { ButtonLink, TextAction } from "../../ds/Button";
 import { Page } from "../../ds/Page";
 import { Pill } from "../../ds/Pill";
@@ -15,8 +15,8 @@ import { ActionButton } from "../ActionButton";
 import { useTaskContext } from "../task-shared";
 import { AnswerPanel } from "./AnswerPanel";
 import { GateSteps } from "../review/RunGatePanel";
-import { attentionStatus } from "../../../../src/view-model/words";
-import type { ClientSnapshot } from "../../../../src/view-model/snapshot";
+import { attentionStatus } from "@pacer/view-model/words";
+import type { ClientSnapshot } from "@pacer/view-model/snapshot";
 import { PageHead } from "../../shell/slots";
 
 /** True once this attention row has left the snapshot (effect landed). */

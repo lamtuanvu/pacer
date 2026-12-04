@@ -1,4 +1,4 @@
-import type { Tone } from "../../../src/view-model/words";
+import type { Tone } from "@pacer/view-model/words";
 
 /**
  * A status is never colour alone. The label is visible unless `paired` names the neighbour that states it:

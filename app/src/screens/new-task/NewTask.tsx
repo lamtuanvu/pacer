@@ -1,9 +1,9 @@
-import { agentKey, markAgent } from "../../../../src/view-model/agents";
+import { agentKey, markAgent } from "@pacer/view-model/agents";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { RepoRef } from "../../../../src/api/read-model/types";
-import { agentInfo } from "../../../../src/view-model/agents";
-import { paceStatus } from "../../../../src/view-model/words";
-import { usageView } from "../../../../src/view-model/usage";
+import type { RepoRef } from "@pacer/view-model/read-model/types";
+import { agentInfo } from "@pacer/view-model/agents";
+import { paceStatus } from "@pacer/view-model/words";
+import { usageView } from "@pacer/view-model/usage";
 import { AgentMark } from "../../ds/AgentMark";
 import { AttachmentPicker } from "../../ds/AttachmentTray";
 import { Button, TextAction } from "../../ds/Button";
@@ -157,7 +157,7 @@ interface ViewProps {
   draft: NewTaskDraft; set: (change: Partial<NewTaskDraft>) => void; base: string; repo?: RepoChoice; choices: RepoChoice[];
   preview: ReturnType<typeof useRoutePreview>; card: ReturnType<typeof routeCard> | null; routing?: Routing; accounts: Account[];
   uploads: ReturnType<typeof useAttachments>; checks: AcceptanceCheck[]; mentions: string[]; submit: ReturnType<typeof submitState>;
-  failure: unknown; apple: boolean; planner: import("../../../../src/api/read-model/types").PlannerMeter | null; mode: string; lastRepo: string; note: string;
+  failure: unknown; apple: boolean; planner: import("@pacer/view-model/read-model/types").PlannerMeter | null; mode: string; lastRepo: string; note: string;
   onDelegate: () => void; onSave: () => void; onCancel: () => void; onUseWorktree: () => void;
 }
 

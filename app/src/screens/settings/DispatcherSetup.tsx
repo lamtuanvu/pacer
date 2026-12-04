@@ -1,6 +1,6 @@
-import { agentKey, markAgent } from "../../../../src/view-model/agents";
-import { executorReadiness } from "../../../../src/view-model/capacity";
-import { executorLabel } from "../../../../src/view-model/words";
+import { agentKey, markAgent } from "@pacer/view-model/agents";
+import { executorReadiness } from "@pacer/view-model/capacity";
+import { executorLabel } from "@pacer/view-model/words";
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { ButtonLink, IconButton, TextAction, Button } from "../../ds/Button";

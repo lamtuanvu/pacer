@@ -1,4 +1,4 @@
-import type { AccountSummary } from "../../../src/api/read-model/types";
+import type { AccountSummary } from "@pacer/view-model/read-model/types";
 /** Budget reads follow their own configuration, not update/plugin/control traffic. */
 export function budgetResourceRevision(op: string, invalidations: Record<string, number>, accounts?: readonly AccountSummary[]): string | undefined {
   if (op !== 'account.list' && op !== 'routing.status') return undefined;

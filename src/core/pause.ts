@@ -1,10 +1,11 @@
+import type { PauseState } from "@pacer/view-model/wire/pause";
+export type { PauseState } from "@pacer/view-model/wire/pause";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeJsonAtomic } from "../fsutil";
 import type { Ctx } from "../types";
 import { CoreError } from "./errors";
 
-export interface PauseState { until: number | null; reason: string | null; by: string | null }
 const path = (ctx: Ctx) => join(ctx.pacerHome, "state", "pause.json");
 export function pause(ctx: Ctx, o: {for: string; reason?: string; by?: string}): PauseState {
   const match = /^(\d+)(m|h|d)$/.exec(o.for);

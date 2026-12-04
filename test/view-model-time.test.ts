@@ -27,7 +27,10 @@ test("browser time, copy and words imports stay within the lightweight vocabular
         contents: 'export * from "./src/view-model/time"; export * from "./src/view-model/copy"; export * from "./src/view-model/words";',
       }));
       build.onLoad({ filter: /\.[cm]?[jt]sx?$/, namespace: "file" }, args => {
-        loaded.add(args.path.replaceAll("\\", "/").split("/src/")[1]!);
+        // Package modules live in packages/view-model/src; report them under the same view-model/ names.
+        const path = args.path.replaceAll("\\", "/");
+        const pkg = path.split("/packages/view-model/src/")[1];
+        loaded.add(pkg ? `view-model/${pkg}` : path.split("/src/")[1]!);
         return undefined;
       });
     } }],

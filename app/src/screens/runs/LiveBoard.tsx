@@ -5,8 +5,8 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import styles from "./live-board.css" with { type: "text" };
-import { orchestratorBlock, pausedReasonLabel, runAge, runPriorityLabel, runStatus, waitsOnLabel, RUN_QUESTIONS_ERROR, RUN_SEEN_ERROR } from "../../../../src/view-model/runs";
-import { sentenceCase, orchestratorNeedsAttention } from "../../../../src/view-model/run-board";
+import { orchestratorBlock, pausedReasonLabel, runAge, runPriorityLabel, runStatus, waitsOnLabel, RUN_QUESTIONS_ERROR, RUN_SEEN_ERROR } from "@pacer/view-model/runs";
+import { sentenceCase, orchestratorNeedsAttention } from "@pacer/view-model/run-board";
 import type { RunQuestionView } from "../../data/runs";
 import { useActions } from "../../data/action-context";
 import { Alert } from "../../ds/Alert";
@@ -24,7 +24,7 @@ import { BoardCanvas, deskWords, plannerNoteFor, zoneSummary } from "./BoardCanv
 import { BoardViewport } from "./BoardViewport";
 import { FIGURE, layoutLiveBoard } from "./live-board-layout";
 import { executorName, executorOf, layoutInputFromDetail, nodeLabel } from "./live-board-model";
-import { conflictedTasks, runPersonNote, runWaitsOn } from "../../../../src/view-model/run-gate";
+import { conflictedTasks, runPersonNote, runWaitsOn } from "@pacer/view-model/run-gate";
 import { CHANNEL_HINTS, CHANNEL_LABELS, messageTargets, sendToTargets, summarizeSend, type MessageChannel } from "./live-board-messages";
 import { liveHref, runViewHref, sessionHref } from "./live-links";
 import { runIdentity, useRetryFocus, useRunDetail, useRunSeen } from "./run-data";

@@ -1,3 +1,5 @@
+import type { TokenFields, TokenReporting, TokenSums, TokenCounts, TokenSplit, TokenRollup } from "@pacer/view-model/wire/token-rollup";
+export type { TokenReporting, TokenSums, TokenCounts, TokenSplit, TokenRollup } from "@pacer/view-model/wire/token-rollup";
 import { parseRunnerId } from "../config/runner-id";
 import type { Attempt, AttemptTokens } from "../tasks/types";
 import type { Ctx } from "../types";
@@ -7,24 +9,6 @@ import { attemptTokensFromRow, readAttemptUsage, type AttemptUsageRow } from "./
 
 /** One attempt as the roll-up sees it: its tokens and where they were spent. */
 export interface TokenItem { executor: string; account: string | null; model: string | null; tokens: AttemptTokens }
-
-type TokenFields = { input: boolean; output: boolean; cacheRead: boolean; cacheWrite: boolean };
-export interface TokenReporting {
-  /** At least one attempt supplied this field. */
-  reported: TokenFields;
-  /** Every attempt supplied this field; false for an empty roll-up. */
-  complete: TokenFields;
-}
-export interface TokenSums { total: number; input: number; cacheRead: number; cacheWrite: number; output: number }
-export interface TokenCounts { measuredAttempts: number; partialAttempts: number; unknownAttempts: number }
-export interface TokenSplit extends TokenSums, TokenCounts, TokenReporting { agent: string; account: string | null; model: string | null; attempts: number }
-export interface TokenRollup extends TokenSums, TokenCounts, TokenReporting {
-  /** True when any attempt is unknown or partial: the sums are then a lower bound. */
-  lowerBound: boolean;
-  byExecutor: TokenSplit[];
-  planner: { coverage: "unknown" };
-  decision: { coverage: "unknown" };
-}
 
 const zero = (): TokenSums => ({ total: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
 const unreported = (): TokenReporting => ({

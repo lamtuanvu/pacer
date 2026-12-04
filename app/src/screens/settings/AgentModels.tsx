@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AvailableModels } from "../../../../src/models/available";
-import { executorLabel } from "../../../../src/view-model/words";
+import { executorLabel } from "@pacer/view-model/words";
 import { Combobox, type ComboboxOption } from "../../ds/Combobox";
 import { Radio, Switch } from "../../ds/Controls";
 import { Button, IconButton } from "../../ds/Button";

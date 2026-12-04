@@ -190,7 +190,8 @@ test("real git ranges cover renames, deletions, metadata refresh and missing-his
     expect(invoke("schedule", {})).toMatchObject({ codeql: "true", full: "true" });
     expect(invoke("workflow_dispatch", {})).toMatchObject({ codeql: "true", full: "true" });
   } finally { rmSync(directory, { recursive: true, force: true }); }
-});
+// Spawns ~60 git and python processes; it takes ~5s on a loaded runner, at Bun's default limit.
+}, 30_000);
 
 
 test("every currently UI-scoped path also selects UI evidence", () => {

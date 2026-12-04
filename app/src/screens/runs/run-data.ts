@@ -1,7 +1,7 @@
 /** Run loading shared by the run view, the Live board and the journey: one set of load, seen, naming and retry-focus rules. */
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
-import { displayRunLetter, runLettersForList, RUN_HEADING } from "../../../../src/view-model/runs";
+import { displayRunLetter, runLettersForList, RUN_HEADING } from "@pacer/view-model/runs";
 import type { SnapshotRun } from "../../../../src/api/read-model/runs";
 import {
   initialRunsStore, markRunSeen, mergeDetailRefresh, mergeListRefresh, mergeSnapshotRuns, refreshRunDetail, refreshRunsList,

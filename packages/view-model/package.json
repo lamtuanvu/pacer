@@ -1,0 +1,14 @@
+{
+  "name": "@pacer/view-model",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "pacer's client view vocabulary, wire result types and pure helpers, shared by the web app, tray and TUI.",
+  "license": "Apache-2.0",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@pacer/protocol-schema": "workspace:*"
+  }
+}

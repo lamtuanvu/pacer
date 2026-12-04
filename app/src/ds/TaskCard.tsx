@@ -1,8 +1,8 @@
 import { useUniqueId as useId } from './useUniqueId';
-import { taskHeading } from "../../../src/view-model/titles";
+import { taskHeading } from "@pacer/view-model/titles";
 import type { ComponentChildren } from "preact";
 
-import type { TaskNodeView, TaskRunnerView } from "../../../src/view-model/task-tree";
+import type { TaskNodeView, TaskRunnerView } from "@pacer/view-model/task-tree";
 import { AgentStack } from "./AgentStack";
 import { classNames } from "./classNames";
 import { HostChip } from "./HostChip";

@@ -6,7 +6,7 @@ import { Pill } from "../../ds/Pill";
 import { SearchPicker } from "../../ds/SearchPicker";
 import { Card, EmptyState, Skeleton, Page, SegmentedControl, Stack } from "../../ds/Patterns";
 import { ErrorMessage, useDelayedBusy, useQuery, useTaskContext } from "../task-shared";
-import { executorLabel } from "../../../../src/view-model/words";
+import { executorLabel } from "@pacer/view-model/words";
 import { withQuery, type RouteQuery } from "../../router";
 import { PageHead } from "../../shell/slots";
 import { budgetOf, agentSlot, axisLabel, bars, CHART_DAYS, chartRange, compact, dayLabel, fullDay, niceMax, percent, periodRange, PERIODS, rangeLabel, slotClass, summaryCsv, versus, type PeriodKey, type Summary } from "./model";

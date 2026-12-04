@@ -1,6 +1,6 @@
 import type { Message } from "../../../src/messaging/types";
-import { clock } from "../../../src/view-model/time";
-import { handBackWords, messageDeliveryWords, messageKindWords, messageRefusalWords, neverDelivered, stalledWords } from "../../../src/view-model/words";
+import { clock } from "@pacer/view-model/time";
+import { handBackWords, messageDeliveryWords, messageKindWords, messageRefusalWords, neverDelivered, stalledWords } from "@pacer/view-model/words";
 
 /** A task thread's view model: plain sender labels, kind chips, grouping and readable times. No DOM. */
 export type ThreadMessage = Message;

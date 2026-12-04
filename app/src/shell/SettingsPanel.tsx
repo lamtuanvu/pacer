@@ -6,8 +6,8 @@ import type { PluginInfo } from "../../../src/plugins/registry";
 import { useTaskContext } from "../screens/task-shared";
 import { SETTINGS_GROUPS, SETTINGS_PAGES, settingsAttention, settingsNavId } from '../settings-pages';
 import { SettingsNav, type SettingsNavGroup, type SettingsNavItem } from "../ds/SettingsNav";
-import type { ClientSnapshot } from "../../../src/view-model/snapshot";
-import type { Counts } from "../../../src/api/read-model/types";
+import type { ClientSnapshot } from "@pacer/view-model/snapshot";
+import type { Counts } from "@pacer/view-model/read-model/types";
 import { hrefFor, routes, type Route } from "../router";
 import { attentionState } from "../screens/settings/plugin-presentation";
 /** 240 px panel beside the rail while any settings screen is open. `embedded` returns only the nav, for a SidePanel that owns the landmark. */

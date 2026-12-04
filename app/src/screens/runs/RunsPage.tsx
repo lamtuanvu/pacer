@@ -28,7 +28,7 @@ import {
   RUNS_EMPTY,
   RUNS_UNAVAILABLE,
   RUNS_UNAVAILABLE_DETAIL,
-} from "../../../../src/view-model/runs";
+} from "@pacer/view-model/runs";
 import { RunView } from "./RunView";
 
 const styledDocuments = new WeakSet<Document>();

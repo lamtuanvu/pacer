@@ -1,6 +1,6 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import type { StatusTone } from "../../../src/view-model/words";
+import type { StatusTone } from "@pacer/view-model/words";
 import { IconButton } from "./Button";
 import { classNames as classes } from "./classNames";
 import { cycleDialogFocus } from "./Dialog";

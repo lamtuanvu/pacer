@@ -1,3 +1,5 @@
+import type { Waiting } from "@pacer/view-model/wire/waiting";
+export type { Waiting } from "@pacer/view-model/wire/waiting";
 import * as fsp from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
@@ -24,7 +26,7 @@ export const repoFs = {
   readText: (path: string) => tracked("readText", path, () => fsp.readFile(path, "utf8")),
   readdir: (path: string) => tracked("readdir", path, () => fsp.readdir(path)),
 };
-export interface Waiting { kind: "volume" | "folder"; path: string; since: number }
+
 export const WAITING_AFTER_MS = 10_000;
 /** The oldest repo-path call outstanding for at least ten seconds, as a volume root under /Volumes. */
 export function stuckIO(now = Date.now()): { path: string; since: number }[] {

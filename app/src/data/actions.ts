@@ -1,7 +1,7 @@
-import type { Action } from "../../../src/api/read-model/types";
-import { isReviewGate, NOT_APPLIED_WORDS, OutcomeError, outcomeProblem, UNCHANGED_WORDS } from "../../../src/view-model/run-gate";
-import type { AttentionItem } from "../../../src/attention/types";
-import { freshRunAction } from "../../../src/view-model/run-action";
+import type { Action } from "@pacer/view-model/read-model/types";
+import { isReviewGate, NOT_APPLIED_WORDS, OutcomeError, outcomeProblem, UNCHANGED_WORDS } from "@pacer/view-model/run-gate";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
+import { freshRunAction } from "@pacer/view-model/run-action";
 import { ApiError, isConnectingError, type BrowserApi } from "./api";
 import type { StoreState } from "./store";
 
