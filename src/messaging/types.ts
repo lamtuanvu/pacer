@@ -3,7 +3,6 @@ export { MSG_KINDS, RELATIONS, messagingOverrideSchema, participantSchema, ruleS
 import { z } from "zod";
 import { CoreError } from "../core/errors";
 
-
 export type MsgKind = typeof MSG_KINDS[number];
 export type ParticipantKind = "human" | "external" | "launched" | "broker";
 
@@ -15,9 +14,6 @@ export interface Message {
   replyTo: string | null; requestId: string | null; status: MsgStatus;
   createdAt: number; deliveredAt: number | null; readAt: number | null; turnId: string | null;
 }
-
-
-
 
 export type Rule = z.infer<typeof ruleSchema>;
 
@@ -50,7 +46,6 @@ export const messagingConfigSchema = z.object({
 export type MessagingConfig = z.infer<typeof messagingConfigSchema>;
 /** Whether tasks a human starts are registered as managed work by default (`grants.user_started_tasks`). */
 export const userStartedGrants = (config?: MessagingConfig): boolean => (config?.grants.user_started_tasks ?? "on") === "on";
-
 
 export type MessagingOverride = z.infer<typeof messagingOverrideSchema>;
 

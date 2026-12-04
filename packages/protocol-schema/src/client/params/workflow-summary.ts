@@ -1,4 +1,4 @@
-// Moved verbatim from src/workflow/summary.ts (A1b). The src module re-exports these names.
 
 
+/** UTF-8 byte cap for the stored since-you-last-looked summary. */
 export const SUMMARY_MAX_BYTES = 4 * 1024;

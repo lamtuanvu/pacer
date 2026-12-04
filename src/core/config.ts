@@ -29,7 +29,6 @@ export const ORCA_NOT_RUNNING = "Orca isn't running; tasks run directly until it
 const pendingEdits = new Set<string>();
 const BACKEND_OVERRIDE_HINT = 'PACER_BACKEND overrides the saved task backend setting.';
 
-
 export type ConfigKey = typeof CONFIG_KEYS[number];
 function plannerId(s: Strategy): string {
   return formatRunnerId({...s.planner,host:null},{...runnerDefaults(s.accounts),opencode:undefined});

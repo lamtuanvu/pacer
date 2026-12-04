@@ -1,5 +1,4 @@
-// Moved verbatim from src/config/runner-id.ts (A1b). The src module re-exports these names.
-import { AGENTS, AgentId } from "./config-agent-id";
+import { AGENTS, type AgentId } from "./config-agent-id";
 
 export interface RunnerId { agent: AgentId; account: string | null; host: string | null }
 

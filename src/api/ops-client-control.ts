@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { clientControl } from '../clients/control';
 import type { OpDef } from './ops';
 
-
 const op = <P extends z.ZodTypeAny>(definition: OpDef<P>) => definition as unknown as OpDef;
 export const clientControlOps: Record<string, OpDef> = {
   'client.control.enroll': op({ ...OP_SCHEMAS["client.control.enroll"], handler:(ctx,p)=>clientControl(ctx.pacerHome).enroll(p.kind,p.window) }),

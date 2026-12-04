@@ -9,7 +9,6 @@ import { listRepos } from "./repos";
 import { progressBase, type TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 
-
 export type FilesSearchInput = z.input<typeof filesSearchInputSchema>;
 
 export interface FileMatch {

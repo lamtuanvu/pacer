@@ -7,9 +7,6 @@ import { CoreError } from "../core/errors";
 import { readJson, writeJsonAtomic } from "../fsutil";
 import type { Ctx } from "../types";
 
-
-
-
 const LEASE_S = 30;
 const LAPSE_S = 45;
 export interface RegisterOptions {

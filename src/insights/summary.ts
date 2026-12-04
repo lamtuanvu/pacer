@@ -5,7 +5,6 @@ import { parseRunnerId } from "../config/runner-id";
 import { dispatchDatabase } from "../dispatch/store";
 import type { Ctx } from "../types";
 
-
 export type InsightsInput = z.infer<typeof insightsInputSchema>;
 
 /**

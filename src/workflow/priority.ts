@@ -10,7 +10,6 @@ import { getWork, workOptionsSchema, type WorkOptions } from "../dispatch/work";
 import { readTask } from "../tasks/store";
 import { stepsOfRun, type RunRow } from "./store";
 
-
 export type RunPriority = (typeof RUN_PRIORITIES)[number];
 
 /** Dispatcher scale extremes and default (see workOptionsSchema). */

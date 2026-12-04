@@ -4,32 +4,18 @@ export { NOTE_MAX, NOTE_TOO_LONG, answerNoteSchema, questionAnswerTypeSchema, qu
 import { z } from "zod";
 import { CoreError } from "../core/errors";
 
-
-
 export type QuestionOption = z.infer<typeof questionOptionSchema>;
-
-
 
 export type QuestionAnswerType = z.infer<typeof questionAnswerTypeSchema>;
 
-
-
 export type QuestionBlocks = z.infer<typeof questionBlocksSchema>;
 
-
-
 export type QuestionInput = z.infer<typeof questionInputSchema>;
-
-/** Answer payload bounds: answer ≤ 2000 (core task.answer); note ≤ 4000. */
-
-
 
 /** Strip C0/C1 controls (keep tab/LF/CR) so notes stay text, not terminal noise. */
 export function sanitizeAnswerNote(note: string): string {
   return note.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, "");
 }
-
-
 
 /** Answer payload bounds: answer ≤ 2000 (core task.answer); note ≤ 4000. */
 export const questionAnswerInputSchema = z.strictObject({

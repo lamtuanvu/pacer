@@ -1,19 +1,18 @@
-// Operation schemas for src/api/ops-workflow (A1b). Verbatim from the registry; handlers stay in src.
 import { schema, type OpSchema } from "./types";
 import { RUN_PRIORITIES } from "../params/workflow-priority";
 import { answerNoteSchema, questionInputSchema } from "../params/workflow-question-schema";
 import { SUMMARY_MAX_BYTES } from "../params/workflow-summary";
 import { z } from "zod";
 
-export const runId = z.string().regex(/^run_[a-z2-7]{10}$/);
+const runId = z.string().regex(/^run_[a-z2-7]{10}$/);
 
-export const questionId = z.string().regex(/^q_[a-z2-7]{10}$/);
+const questionId = z.string().regex(/^q_[a-z2-7]{10}$/);
 
-export const workflowRef = z.string().min(1).max(256);
+const workflowRef = z.string().min(1).max(256);
 
-export const status = z.enum(["running", "waiting", "done", "failed", "stopped"]);
+const status = z.enum(["running", "waiting", "done", "failed", "stopped"]);
 
-export const source = z.string().min(1).max(256 * 1024);
+const source = z.string().min(1).max(256 * 1024);
 
 export const workflowOps = {
   "workflow.validate": schema({ description: "Validate a workflow file's text without storing it. Returns every error at once with its path.", params: z.object({ source }) }),

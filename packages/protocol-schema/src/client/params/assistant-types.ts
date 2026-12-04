@@ -1,9 +1,10 @@
-// Moved verbatim from src/assistant/types.ts (A1b). The src module re-exports these names.
 import { ASSISTANT_BACKENDS } from "../../plugin/protocol";
 import { z } from "zod";
 
+/** Which backend answers: pacer's own agent, or an executor in ask mode. Absent settings read as `pacer`. */
 export const backendSchema = z.enum(ASSISTANT_BACKENDS);
 
+/** Limits the host enforces on every turn. All are configurable within these bounds. */
 export const assistantLimitsSchema = z.object({
   maxInputTokens: z.number().int().min(1000).max(200_000).default(32_000),
   maxOutputTokens: z.number().int().min(100).max(32_000).default(8_000),

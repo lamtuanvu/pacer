@@ -15,7 +15,6 @@ import type { Ctx } from "../types";
 import { appendWorkEvent, boundedJson, dispatchDatabase } from "./store";
 import { pidAlive } from "../link/pid";
 
-
 export type WorkOptions = z.infer<typeof workOptionsSchema>;
 export interface WorkNode {taskId:string; parentId:string|null; rootId:string; depth:number; options:WorkOptions; dependencies:string[]}
 interface NodeRow {task_id:string;parent_id:string|null;root_id:string;depth:number;options:string;dependencies:string}

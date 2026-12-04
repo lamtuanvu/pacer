@@ -6,7 +6,6 @@ import { OPS, opNames } from "../src/api/ops";
 import { OP_SCHEMAS, opJsonSchemas, type OpName } from "@pacer/protocol-schema/client/ops";
 import { PROTOCOL_VERSION, PREVIOUS } from "@pacer/protocol-schema/client/protocol";
 import { clientProtocolSchema } from "../scripts/protocol-doc";
-import { offenders } from "./protocol-schema-package.test";
 
 test("every registered op has exactly one package schema, and the registry uses it", () => {
   expect(Object.keys(OP_SCHEMAS).sort()).toEqual(opNames());
@@ -30,8 +29,4 @@ test("docs/protocol.schema.json is byte-identical to the package's output", () =
 test("protocol versions come from the package", () => {
   expect(PROTOCOL_VERSION).toBe("3.0.0");
   expect(PREVIOUS).toBe("2.8.0");
-});
-
-test("the package still imports only zod and its own files", () => {
-  expect(offenders(join(import.meta.dir, "..", "packages", "protocol-schema"), new Set(["zod"]))).toEqual([]);
 });

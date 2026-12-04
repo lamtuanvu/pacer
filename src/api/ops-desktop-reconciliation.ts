@@ -4,8 +4,6 @@ import { CoreError } from "../core/errors";
 import { assessReconciliation } from "../update/desktop/reconciliation-assessment";
 import type { OpDef } from "./ops";
 
-
-
 const unavailable = () => { throw new CoreError("unavailable", "Service reconciliation is unavailable"); };
 
 const op = <P extends z.ZodTypeAny>(definition: OpDef<P>) => definition as unknown as OpDef;

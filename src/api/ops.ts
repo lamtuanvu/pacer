@@ -132,24 +132,7 @@ export interface OpDeps {
 }
 export interface OpDef<P extends z.ZodTypeAny = z.ZodTypeAny> { description: string; params: P; handler: (ctx: Ctx, p: z.infer<P>, deps: OpDeps) => unknown }
 
-
-
-
-
-
-
 const op = <P extends z.ZodTypeAny>(d: OpDef<P>) => d as unknown as OpDef;
-
-
-
-
-
-
-
-
-
-
-/** An executor that refers to a provider OpenCode is already signed in to; pacer never stores its key. */
 
 async function endpointAction<T>(key: string | undefined, action: () => T | Promise<T>): Promise<T> {
   try { return await action(); }
@@ -225,8 +208,6 @@ function taskMutation<T>(ctx: Ctx, id: string, expect: number | undefined, actio
     return action();
   });
 }
-
-
 
 function appTerminal(deps: OpDeps, requestId?: string) {
   return (ctx: Ctx, options: import("../terminal/open").TerminalOptions, terminalDeps?: Partial<TerminalDeps>) =>

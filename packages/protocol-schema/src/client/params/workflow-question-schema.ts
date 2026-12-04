@@ -1,4 +1,3 @@
-// Moved verbatim from src/workflow/question-schema.ts (A1b). The src module re-exports these names.
 import { z } from "zod";
 
 export const questionOptionSchema = z.strictObject({
@@ -49,4 +48,5 @@ export const NOTE_MAX = 4000;
 
 export const NOTE_TOO_LONG = "note must be at most 4000 characters";
 
+/** Answer payload bounds: answer ≤ 2000 (core task.answer); note ≤ 4000. */
 export const answerNoteSchema = z.string().max(NOTE_MAX, NOTE_TOO_LONG);

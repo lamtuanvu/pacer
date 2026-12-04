@@ -1,4 +1,3 @@
-// Moved verbatim from src/dispatch/work.ts (A1b). The src module re-exports these names.
 import { preferencesSchema, requirementsSchema } from "../../dispatch/types";
 import { z } from "zod";
 

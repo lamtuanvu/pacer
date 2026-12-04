@@ -26,7 +26,6 @@ const repoKey = async (ctx: Parameters<OpDef["handler"]>[0], value: string) => {
   throw new CoreError("invalid_input", "repo must be an absolute path or a repository key");
 };
 
-
 /** Executors may read only threads in their own tree; planners and the human read any. */
 function assertCanRead(ctx: Parameters<OpDef["handler"]>[0], deps: Parameters<OpDef["handler"]>[2], task: string): void {
   const me = callerParticipant(ctx, deps).id;

@@ -3,7 +3,6 @@ import { z } from "zod";
 import { CoreError } from "../core/errors";
 import type { OpDef } from "./ops";
 
-
 const op = <P extends z.ZodTypeAny>(definition: OpDef<P>) => definition as unknown as OpDef;
 const svc = () => import("../assistant/service");
 const store = () => import("../assistant/store");

@@ -1,10 +1,9 @@
-// Operation schemas for src/api/ops-desktop (A1b). Verbatim from the registry; handlers stay in src.
 import { schema, type OpSchema } from "./types";
 import { z } from "zod";
 
-export const id = z.string().min(1).max(128);
+const id = z.string().min(1).max(128);
 
-export const credential = z.string().regex(/^[0-9a-f]{64}$/);
+const credential = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const desktopOps = {
   "desktop.capture.register": schema({ description: "Renew a capture worker credential for an existing connected desktop instance after expiry or recovery.", params: z.object({ client_id: id, worker_token: credential }) }),

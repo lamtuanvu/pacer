@@ -1,4 +1,3 @@
-// Moved verbatim from src/clients/control.ts (A1b). The src module re-exports these names.
 import { z } from "zod";
 
 export const clientAction = z.discriminatedUnion('type', [

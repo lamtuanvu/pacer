@@ -1,11 +1,10 @@
-// Operation schemas for src/api/ops-msg (A1b). Verbatim from the registry; handlers stay in src.
 import { schema, type OpSchema } from "./types";
 import { MSG_KINDS, participantSchema, ruleSchema } from "../params/messaging-types";
 import { z } from "zod";
 
-export const taskId = z.string().regex(/^t-\d{8}-\d{6}-[0-9a-f]{4}$/);
+const taskId = z.string().regex(/^t-\d{8}-\d{6}-[0-9a-f]{4}$/);
 
-export const liveness = z.object({ interval_s: z.number().int().min(10).optional(), backoff_max_s: z.number().int().min(10).optional(),
+const liveness = z.object({ interval_s: z.number().int().min(10).optional(), backoff_max_s: z.number().int().min(10).optional(),
   max_nudges: z.number().int().nonnegative().optional(),
   nudge_in_modes: z.array(z.enum(["relaxed", "normal", "strict", "emergency"])).optional(),
   caller_wake_in_modes: z.array(z.enum(["relaxed", "normal", "strict", "emergency"])).optional() }).strict();

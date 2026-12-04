@@ -4,7 +4,6 @@ import { desktopUpdateRuntime } from "../update/desktop/service";
 import type { OpDef, OpDeps } from "./ops";
 import type { Ctx } from "../types";
 
-
 const runtime = (ctx: Ctx, deps: OpDeps) => deps.desktopUpdates ?? desktopUpdateRuntime(ctx);
 const op = <P extends z.ZodTypeAny>(definition: OpDef<P>) => definition as unknown as OpDef;
 export const desktopUpdateOps: Record<string, OpDef> = {

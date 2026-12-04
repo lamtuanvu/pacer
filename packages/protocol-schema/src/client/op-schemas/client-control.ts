@@ -1,11 +1,10 @@
-// Operation schemas for src/api/ops-client-control (A1b). Verbatim from the registry; handlers stay in src.
 import { schema, type OpSchema } from "./types";
 import { clientAction } from "../params/clients-control";
 import { z } from "zod";
 
-export const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/), token = z.string().regex(/^[0-9a-f]{64}$/);
+const id = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/), token = z.string().regex(/^[0-9a-f]{64}$/);
 
-export const worker = {client_id: id, worker_token: token};
+const worker = {client_id: id, worker_token: token};
 
 export const clientControlOps = {
   "client.control.enroll": schema({ description: 'Enroll a connected app-page control worker; ephemeral credential is used only by that page. Does not grant native update authority.', params: z.object({kind:z.enum(['app','desktop']),window:z.enum(['main','tray'])}) }),

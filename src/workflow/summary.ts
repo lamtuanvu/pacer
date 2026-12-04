@@ -7,9 +7,6 @@ import { CoreError } from "../core/errors";
 import { getRun, updateRun, type RunRow } from "./store";
 import { enqueueWakeup, openWakeups } from "./wakeups";
 
-/** UTF-8 byte cap for the stored since-you-last-looked summary. */
-
-
 export function capSummaryText(text: string): string {
   const buf = Buffer.from(text, "utf8");
   if (buf.byteLength <= SUMMARY_MAX_BYTES) return text;

@@ -1,10 +1,9 @@
-// Operation schemas for src/api/ops-terminal (A1b). Verbatim from the registry; handlers stay in src.
 import { schema, type OpSchema } from "./types";
 import { z } from "zod";
 
-export const id = z.string().uuid();
+const id = z.string().uuid();
 
-export const requestId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const requestId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
 export const terminalOps = {
   "terminal.list": schema({ description: "List the local user's built-in terminal tabs and their live or exited state.", params: z.object({}).strict() }),

@@ -1,8 +1,7 @@
-// Moved verbatim from src/dispatch/explain-input.ts (A1b). The src module re-exports these names.
 import { preferencesSchema, requirementsSchema } from "../../dispatch/types";
 import { z } from "zod";
 
-export const name = z.string().min(1).max(256);
+const name = z.string().min(1).max(256);
 
 export const draftSchema = z.object({ from: z.string().min(1).max(128), set: z.record(z.string().max(256), z.json()).optional(), unset: z.array(z.string().max(256)).max(256).optional(), description: z.string().max(1000).optional() })
   .refine(d => JSON.stringify(d).length <= 64 * 1024, "strategyDraft exceeds 64 KiB");

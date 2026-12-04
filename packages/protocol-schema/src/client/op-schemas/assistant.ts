@@ -1,9 +1,8 @@
-// Operation schemas for src/api/ops-assistant (A1b). Verbatim from the registry; handlers stay in src.
 import { schema, type OpSchema } from "./types";
 import { assistantLimitsSchema, backendSchema, retentionSchema, scopeSchema } from "../params/assistant-types";
 import { z } from "zod";
 
-export const id = z.string().min(1).max(128);
+const id = z.string().min(1).max(128);
 
 export const assistantOps = {
   "assistant.status": schema({ description: "Whether the assistant is available, which account answers, why not when it is not, its limits and today's use.", params: z.object({}) }),

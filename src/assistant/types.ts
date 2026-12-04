@@ -4,18 +4,12 @@ import { z } from "zod";
 import { type AssistantBackend } from "../plugins/protocol";
 
 export { type AssistantBackend };
-/** Which backend answers: pacer's own agent, or an executor in ask mode. Absent settings read as `pacer`. */
-
-
-/** Limits the host enforces on every turn. All are configurable within these bounds. */
 
 export type AssistantLimits = z.infer<typeof assistantLimitsSchema>;
-
 
 export type AssistantRetention = z.infer<typeof retentionSchema>;
 
 export interface AssistantSettings { runner: string | null; account: string | null; backend: AssistantBackend; limits: AssistantLimits; retention: AssistantRetention; rev: number }
-
 
 export type AssistantScope = z.infer<typeof scopeSchema>;
 

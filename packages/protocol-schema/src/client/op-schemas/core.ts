@@ -1,4 +1,3 @@
-// Operation schemas for src/api/ops (A1b). Verbatim from the registry; handlers stay in src.
 import { schema, type OpSchema } from "./types";
 import { modelDeclarationSchema, previewInputSchema, tierTargetsSchema } from "../../dispatch/types";
 import { taskIdText } from "../../plugin/ui-schema";
@@ -17,29 +16,29 @@ import { insightsInputSchema } from "../params/insights-summary";
 import { delegateParams, delegateShape, validBaseShape } from "../params/tasks-api";
 import { z } from "zod";
 
-export const expect_rev = z.number().int().positive().optional();
+const expect_rev = z.number().int().positive().optional();
 
-export const pluginId = z.string().regex(/^[a-z0-9][a-z0-9-]{1,63}$/);
+const pluginId = z.string().regex(/^[a-z0-9][a-z0-9-]{1,63}$/);
 
 export const id = z.string().min(1).max(128);
 
-export const uiId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
+const uiId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
 
-export const uiSurface = z.enum(["activity", "panelTab", "status"]);
+const uiSurface = z.enum(["activity", "panelTab", "status"]);
 
-export const uiContext = z.object({ route: z.enum(["start", "overview", "review", "sessions", "terminal", "settings", "hosts", "add-executor", "setup"]), taskId: taskIdText.optional(), theme: z.enum(["light", "dark"]) });
+const uiContext = z.object({ route: z.enum(["start", "overview", "review", "sessions", "terminal", "settings", "hosts", "add-executor", "setup"]), taskId: taskIdText.optional(), theme: z.enum(["light", "dark"]) });
 
-export const agent = z.enum(["claude-code", "codex", "cursor", "opencode"]);
+const agent = z.enum(["claude-code", "codex", "cursor", "opencode"]);
 
-export const level = z.enum(["off", "important", "all"]);
+const level = z.enum(["off", "important", "all"]);
 
-export const sound = z.enum(NOTIFICATION_SOUNDS);
+const sound = z.enum(NOTIFICATION_SOUNDS);
 
 export const draft = z.object({from: id, set: z.record(z.string(), z.json()).optional(), unset: z.array(z.string()).optional(), description: z.string().optional()});
 
-export const endpointModel = z.object({id: z.string().min(1), name: z.string().optional(), context: z.number().int().positive(), output: z.number().int().positive(), tools: z.boolean()});
+const endpointModel = z.object({id: z.string().min(1), name: z.string().optional(), context: z.number().int().positive(), output: z.number().int().positive(), tools: z.boolean()});
 
-export const endpointFields = {
+const endpointFields = {
   base_url: z.url().refine(value => /^https?:\/\//.test(value), "base URL must be HTTP(S)"),
   key_source: z.enum(["keychain", "file", "env", "none"]),
   key: z.string().optional(), env_var: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
@@ -47,13 +46,14 @@ export const endpointFields = {
   weekly_tokens: z.number().int().positive().optional(), quota_source: z.string().min(1).optional(), test: z.boolean().optional(),
 };
 
-export const endpointEdit = z.object({name: id, ...endpointFields}).partial().required({name: true});
+const endpointEdit = z.object({name: id, ...endpointFields}).partial().required({name: true});
 
-export const setupGroup = z.enum(["signed_in", "local", "catalog"]);
+const setupGroup = z.enum(["signed_in", "local", "catalog"]);
 
-export const opencodeProvider = z.string().regex(/^[a-z0-9][a-z0-9._-]*$/);
+const opencodeProvider = z.string().regex(/^[a-z0-9][a-z0-9._-]*$/);
 
-export const opencodeAccount = z.object({kind: z.literal("endpoint"), source: z.literal("opencode"), provider: opencodeProvider, model: z.string().min(1),
+/** An executor that refers to a provider OpenCode is already signed in to; pacer never stores its key. */
+const opencodeAccount = z.object({kind: z.literal("endpoint"), source: z.literal("opencode"), provider: opencodeProvider, model: z.string().min(1),
   name: id.regex(/^[a-z0-9][a-z0-9-]*$/).optional(), cap_usd: z.number().positive().optional(), usage: z.enum(["quota", "metered", "unmetered"]).optional(), test: z.boolean().optional()});
 
 export const interactive = z.object({
@@ -90,6 +90,7 @@ export const coreOps = {
   "client.list": schema({ description: "Registered clients with live leases.", params: z.object({}) }),
   "account.list": schema({ description: "Accounts, usage and sign-in commands without account emails. Rows carry the account's usage record (usageState, on the snapshot rows too) and diagnostics.readings with the raw provider readings; usageReading is deprecated and removed in protocol 4.0, and reports no windows for reactive and unmetered accounts.", params: z.object({}) }),
   "account.signin": schema({ description: "Open the account login in an available terminal, or return its command.", params: z.union([z.object({name: id, target: z.enum(["auto", "orca", "terminal", "tmux"]).optional(),request_id:z.uuid().optional()}),interactive.omit({interactive:true}).extend({interactive:z.enum(["account-add","account-add-orca","init"])})]) }),
+  // `source: opencode` is tried first so it is not read as a pacer-managed endpoint.
   "account.add": schema({ description: "Create a Claude or Codex account home, configure and test a model endpoint, or add an executor for a provider OpenCode is signed in to (source: opencode).", params: z.union([opencodeAccount, z.discriminatedUnion("kind", [
       z.object({kind: z.literal("claude"), name: id, home: z.string().min(1).optional()}),
       z.object({kind: z.literal("codex"), name: id, home: z.string().min(1).optional()}),

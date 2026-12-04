@@ -1,4 +1,3 @@
-// Operation schemas for src/api/ops-discovery (A1b). Verbatim from the registry; handlers stay in src.
 import { schema, type OpSchema } from "./types";
 import { z } from "zod";
 

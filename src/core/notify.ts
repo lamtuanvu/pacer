@@ -8,9 +8,6 @@ import { CoreError, toCoreError } from "./errors";
 
 export type NotificationLevel = "off" | "important" | "all";
 const levels = ["off", "important", "all"];
-/** Built-in macOS sounds, played from /System/Library/Sounds/<Capitalized>.aiff. */
-
-/** Every `notificationSound` value; keep identical to Rust `pacer_config::notifications::SOUNDS`. */
 
 export type NotificationSound = typeof NOTIFICATION_SOUNDS[number];
 const sounds: readonly string[] = NOTIFICATION_SOUNDS;

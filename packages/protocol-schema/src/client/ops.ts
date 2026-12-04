@@ -1,4 +1,4 @@
-// Client operation schemas (A1b). One record per daemon operation; the daemon's registry spreads these.
+// One record per daemon operation; the daemon registry spreads these.
 import { z } from "zod";
 import { agentSessionsOps } from "./op-schemas/agent-sessions";
 import { assistantOps } from "./op-schemas/assistant";

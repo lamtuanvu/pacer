@@ -38,14 +38,6 @@ export const issueSearchSchema = z.object({
   limit: z.number().int().min(1).max(50).optional(),
 }).strict();
 
-/**
- * The published parameter shapes. Bounds are enforced by the schemas above inside the core, so the
- * protocol schema stays small: bounded strings generate a Rust newtype each and the client-protocol
- * crate is at its CRATE-3 generated-size budget.
- */
-
-
-
 export type IssueErrorReason =
   | "gh_missing" | "gh_unauthenticated" | "gh_failed" | "rate_limited"
   | "not_github" | "unknown_repo" | "repo_mismatch" | "repo_not_found" | "issue_not_found";

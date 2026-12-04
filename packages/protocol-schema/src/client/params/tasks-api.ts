@@ -1,4 +1,4 @@
-// Delegate brief schema (A1b), moved from src/tasks/api.ts. The daemon passes its git-aware `validBase`;
+// Delegate brief schema. The daemon passes its git-aware `validBase` from src/tasks/api.ts;
 // the package default keeps only the pure shape check. Refinements are not in the JSON Schema output.
 import { z } from "zod";
 import { KINDS } from "../../shared/kinds";

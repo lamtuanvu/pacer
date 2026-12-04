@@ -1,10 +1,9 @@
-// Operation schemas for src/api/ops-desktop-update (A1b). Verbatim from the registry; handlers stay in src.
 import { schema, type OpSchema } from "./types";
 import { z } from "zod";
 
-export const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
+const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
-export const request = { installationId: identifier, requestId: identifier, expectRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) };
+const request = { installationId: identifier, requestId: identifier, expectRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) };
 
 export const desktopUpdateOps = {
   "desktop.update.status": schema({ description: "Read a registered desktop installation's public update status.", params: z.object({ installationId: identifier }).strict() }),

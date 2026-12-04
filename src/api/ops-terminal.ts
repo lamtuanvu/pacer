@@ -6,8 +6,6 @@ import { isExecutorSession } from "../install/role";
 import { closeTerminal, createTerminal, listTerminals, renameTerminal } from "../terminal/workspace";
 import type { Ctx } from "../types";
 
-
-
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
 function requireHuman(ctx: Ctx): void {
   if (isExecutorSession(ctx)) throw new CoreError("not_allowed", "Executor sessions cannot manage general terminals");

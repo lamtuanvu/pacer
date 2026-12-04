@@ -5,7 +5,6 @@ import { list as listClients } from "../clients/registry";
 import { CoreError } from "../core/errors";
 import type { OpDef } from "./ops";
 
-
 const op = <P extends z.ZodTypeAny>(definition: OpDef<P>) => definition as unknown as OpDef;
 export const desktopOps: Record<string, OpDef> = {
   "desktop.capture.register": op({ ...OP_SCHEMAS["desktop.capture.register"], handler: (ctx, params) => {
