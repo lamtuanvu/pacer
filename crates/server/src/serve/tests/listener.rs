@@ -308,3 +308,66 @@ async fn public_listener_forwards_to_available_core() {
     core.shutdown().await;
     server.abort();
 }
+
+#[tokio::test]
+async fn v2_responses_carry_deprecation_headers_and_v3_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().into(),
+        dir.path().join("pacer"),
+        Default::default(),
+        1_800_000_000.0,
+    );
+    let core = Arc::new(core_child::CoreChild::spawn(vec![], HashMap::new(), None));
+    let socket = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let state = Arc::new(Listener {
+        core,
+        heartbeat: Arc::new(heartbeat::Heartbeat::new()),
+        ctx,
+        port,
+        token: "token".into(),
+        registry: service_registry(""),
+        scoped_work: false,
+        plugins: crate::native::plugins::Service::default(),
+        forward_log_follow: false,
+        forward_events: false,
+    });
+    let server = tokio::spawn(async move {
+        axum::serve(
+            socket,
+            Router::new().fallback(any(handle)).with_state(state),
+        )
+        .await
+        .unwrap();
+    });
+    let bearer = "Authorization: Bearer token\r\n";
+    let v2 = request(port, "GET", "/v2/hello", bearer)
+        .await
+        .to_lowercase();
+    assert!(
+        v2.contains(&format!("deprecation: {}\r\n", deprecation::V2_DEPRECATION)),
+        "{v2}"
+    );
+    assert!(
+        v2.contains(&format!(
+            "sunset: {}\r\n",
+            deprecation::V2_SUNSET.to_lowercase()
+        )),
+        "{v2}"
+    );
+    assert!(
+        v2.contains(&format!(
+            "link: {}\r\n",
+            deprecation::V2_LINK.to_lowercase()
+        )),
+        "{v2}"
+    );
+    let v3 = request(port, "GET", "/v3/attachments", bearer)
+        .await
+        .to_lowercase();
+    assert!(!v3.contains("deprecation:"), "{v3}");
+    server.abort();
+}

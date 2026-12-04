@@ -111,5 +111,6 @@
     "activity",
     "job",
     "notify"
-  ]
+  ],
+  "removedIn": "0.23.0"
 }

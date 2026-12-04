@@ -113,11 +113,13 @@
       "activity",
       "job",
       "notify"
-    ]
+    ],
+    "removedIn": "0.23.0"
   },
   "v3": {
     "protocol": "3.0.0",
     "previous": "2.8.0",
+    "previousRemovedIn": "0.23.0",
     "ops": [
       "account.add",
       "account.adopt",
