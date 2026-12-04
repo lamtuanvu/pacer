@@ -49,8 +49,6 @@ import { markRunSeen, storeRunSummary } from "../workflow/summary";
 
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
 
-// A workflow file's text is capped at 256 KiB like other free-text bodies.
-
 /** Workflow and run operations are for the person and the planner; an executor's
  *  only frame operation is step.result. A run-grant caller is never a person
  *  caller (use run.decide / run.choose). assertCallerCanInvoke answers the same

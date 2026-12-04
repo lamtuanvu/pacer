@@ -1,5 +1,3 @@
-
-
 /** Built-in macOS sounds, played from /System/Library/Sounds/<Capitalized>.aiff. */
 export const MACOS_SOUNDS = ["basso", "blow", "bottle", "frog", "funk", "glass", "hero", "morse", "ping", "pop", "purr", "sosumi", "submarine", "tink"] as const;
 

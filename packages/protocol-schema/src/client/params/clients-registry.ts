@@ -1,5 +1,3 @@
-
-
 export const CLIENT_KINDS = ["app", "desktop", "orca", "tui", "status", "tray", "cli"] as const;
 
 export const NOTIFICATION_PERMISSIONS = ["not_determined", "denied", "authorized", "provisional", "ephemeral", "unsupported"] as const;

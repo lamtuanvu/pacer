@@ -12,6 +12,7 @@ const workflowRef = z.string().min(1).max(256);
 
 const status = z.enum(["running", "waiting", "done", "failed", "stopped"]);
 
+// A workflow file's text is capped at 256 KiB like other free-text bodies.
 const source = z.string().min(1).max(256 * 1024);
 
 export const workflowOps = {
