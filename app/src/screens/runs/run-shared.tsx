@@ -5,7 +5,7 @@ import { Alert } from "../../ds/Alert";
 import { Button } from "../../ds/Button";
 import { Pill } from "../../ds/Pill";
 import { QuestionForm, type QuestionFormQuestion } from "../../ds/QuestionForm";
-import type { AttentionItem } from "../../../../src/attention/types";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
 import { useActions } from "../../data/action-context";
 import type { BrowserApi } from "../../data/api";
 import type { RunQuestionView } from "../../data/runs";

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { AppAddResult, AppStatus } from "../../../../src/apps/types";
+import type { AppAddResult, AppStatus } from "@pacer/view-model/apps/types";
 import { appsCardFocusKey, appsCardShouldMoveFocus, appsPageView, type AppsCardLocalState, type AppsCardView } from "@pacer/view-model/apps";
 import { Page, Skeleton } from "../../ds/Patterns";
 import { DensityContext } from "../../ds/Density";

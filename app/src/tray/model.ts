@@ -4,7 +4,7 @@ import { usageView, windowWords, resetWords } from "@pacer/view-model/usage";
 import { desktopUpdateIndicator } from "@pacer/view-model/updates";
 import { OutcomeError } from "@pacer/view-model/run-gate";
 import { settingsPath } from "../router";
-import type { Action } from "../../../src/attention/types";
+import type { Action } from "@pacer/view-model/attention/types";
 import type { ClientSnapshot } from "@pacer/view-model/snapshot";
 import type { ActivityEntry } from "../../../src/activity/log";
 import type { ExecutorRow } from "@pacer/view-model/read-model/types";

@@ -60,7 +60,7 @@ interface Panel { id:string; task:string; kind:'session'|'agent'|'shell'|'file'|
 export function workspaceTasks(tasks:ApiTask[], now:number, selected?:string) {
  return tasks.filter(t=>t.id===selected||['running','queued','needs_input'].includes(t.state)||!!t.reviewRequest&&!t.review&&!t.dismissed||t.updatedAt>=now-86400);
 }
-export function workspaceTaskNodes(tasks:ApiTask[], work:WorkRow[], attention:import('../../../../src/attention/types').AttentionItem[]|undefined, now:number) {
+export function workspaceTaskNodes(tasks:ApiTask[], work:WorkRow[], attention:import('@pacer/view-model/attention/types').AttentionItem[]|undefined, now:number) {
  return taskTree({tasks,attention},{now,extra:workTasks(work)});
 }
 export function Workspace({id,panel,query}:{id?:string;panel?:string;query:RouteQuery}) {

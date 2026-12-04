@@ -46,6 +46,9 @@
     "packages/view-model": {
       "name": "@pacer/view-model",
       "version": "0.1.0",
+      "dependencies": {
+        "@pacer/protocol-schema": "workspace:*",
+      },
     },
   },
   "packages": {

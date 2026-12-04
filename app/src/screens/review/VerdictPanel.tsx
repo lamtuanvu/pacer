@@ -11,7 +11,7 @@ import { executorLabel } from "@pacer/view-model/words";
 import { Button } from "../../ds/Button";
 import { kinds } from "../../model/tasks";
 import type { Verdict } from "./model";
-import type { AttentionItem } from "../../../../src/attention/types";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
 import { acceptWords, isConflictGate } from "@pacer/view-model/run-gate";
 
 export function verdictCommand(id: string, v: Verdict): string {

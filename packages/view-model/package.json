@@ -5,5 +5,10 @@
   "type": "module",
   "description": "pacer's client view vocabulary, wire result types and pure helpers, shared by the web app, tray and TUI.",
   "license": "Apache-2.0",
-  "exports": { "./*": "./src/*.ts" }
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@pacer/protocol-schema": "workspace:*"
+  }
 }

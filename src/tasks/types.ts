@@ -11,9 +11,6 @@ import type { ResultCheck } from "../classify/hooks";
 import type { ProcessIdentity } from "../update/desktop/process-identity";
 import type { CallerReach } from "../messaging/caller-reach";
 
-/** no_slot: a hard parallel-task cap is full. machine_*: a local machine guard holds new starts. */
-/** What the machine guard observed at the last scheduling check. */
-
 export type TaskState = "queued" | "running" | "done" | "partial" | "failed" | "limit" | "stopped" | "needs_input";
 export const TERMINAL_STATES: readonly TaskState[] = ["done", "partial", "failed", "limit", "stopped", "needs_input"];
 

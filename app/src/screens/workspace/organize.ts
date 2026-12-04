@@ -1,4 +1,4 @@
-import type { AttentionItem } from "../../../../src/attention/types";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
 import { markAgent } from "@pacer/view-model/agents";
 import { holdsTask as attentionHoldsTask } from "@pacer/view-model/run-gate";
 import type { ClientTask } from "@pacer/view-model/snapshot";

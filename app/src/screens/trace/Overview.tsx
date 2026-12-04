@@ -5,7 +5,7 @@ import { agentInfo, markAgent } from '@pacer/view-model/agents';
 import { ButtonLink } from '../../ds/Button';
 import { hrefFor, routes } from '../../router';
 import { TaskOutputPreview } from './TaskOutputPreview';
-import type { AttentionItem } from '../../../../src/attention/types';
+import type { AttentionItem } from '@pacer/view-model/attention/types';
 import { conflictRecordFor, gateFor, isConflictGate } from '@pacer/view-model/run-gate';
 import { RunGatePanel } from '../review/RunGatePanel';
 import { stepReviewStatus } from '@pacer/view-model/words';

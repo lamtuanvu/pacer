@@ -1,5 +1,5 @@
 /** Says an action's outcome politely, and keeps focus on the page when the acted control leaves it. */
-import type { Action } from "../../../src/attention/types";
+import type { Action } from "@pacer/view-model/attention/types";
 import { actionAnnouncement, verdictAnnouncement } from "@pacer/view-model/run-gate";
 
 const REGION = "pc-announce", WATCH_MS = 200, WATCHES = 50;

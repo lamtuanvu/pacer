@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { AttentionItem } from "../../../../src/attention/types";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
 import type { TaskDetail } from "../../../../src/core/task-detail";
 import type { AgentSession } from "../../../../src/session/agents";
 import type { TerminalRecord } from "../../../../src/terminal/workspace";

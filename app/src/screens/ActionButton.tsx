@@ -1,7 +1,7 @@
 import { useTaskContext } from './task-shared';
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Action } from "@pacer/view-model/read-model/types";
-import type { AttentionItem } from "../../../src/attention/types";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
 import type { ActionRunner } from "../data/actions";
 import type { StoreState } from "../data/store";
 import { useDialogs } from "../ds/useDialogs";

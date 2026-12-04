@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { AttentionItem } from "../../../../src/attention/types";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
 import { needsYou, capacity } from "@pacer/view-model/selectors";
 import { agentInfo, markAgent } from "@pacer/view-model/agents";
 import { durationWords, clock } from "@pacer/view-model/time";

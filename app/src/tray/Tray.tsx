@@ -11,7 +11,7 @@ import type { JSX } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ClientSnapshot } from "@pacer/view-model/snapshot";
 import type { BrowserApi } from "../data/api";
-import type { Action, AttentionItem } from "../../../src/attention/types";
+import type { Action, AttentionItem } from "@pacer/view-model/attention/types";
 import { agentInfo, markAgent, runnerAgent } from "@pacer/view-model/agents";
 import { backIn, clock, durationWords } from "@pacer/view-model/time";
 import { attentionStatus, paceStatus, taskStatus } from "@pacer/view-model/words";

@@ -1,4 +1,4 @@
-import type { AttentionItem } from "../../../../src/attention/types";
+import type { AttentionItem } from "@pacer/view-model/attention/types";
 import { isConflictGate } from "@pacer/view-model/run-gate";
 import { Alert } from "../../ds/Alert";
 import { Disclosure } from "../../ds/Controls";
