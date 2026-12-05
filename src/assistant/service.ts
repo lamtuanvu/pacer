@@ -230,8 +230,8 @@ export async function assistantStatus(ctx: Ctx, deps: AssistantDeps = {}) {
 
 /** Answers `capability.secrets.resolve` for the pacer assistant backend: only the chosen endpoint account's key. */
 export async function assistantSecret(ctx: Ctx, pluginId: string, ref: string): Promise<string | null> {
-  // Only the native reply plugin serving backend:pacer may resolve the account key.
-  if (pluginId !== replyProvider(ctx, "pacer"))
+  // Legacy `pacer-assistant` plus the reply plugin serving backend:pacer (plan B0c-4 / ASSISTANT_LEGACY).
+  if (pluginId !== "pacer-assistant" && pluginId !== replyProvider(ctx, "pacer"))
     throw new CoreError("capability_denied", `plugin ${pluginId} may not resolve assistant secrets`);
   const settings = readSettings(ctx);
   if (!settings.account || ![`endpoint:${settings.account}`, `endpoint/${settings.account}`].includes(ref)) throw new CoreError("capability_denied", "That secret is not the assistant's account key.");

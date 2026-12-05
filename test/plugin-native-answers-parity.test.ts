@@ -16,40 +16,63 @@ const base = (ctx: ReturnType<typeof fakeCtx>) => ({
   env: ctx.env,
 });
 
-const manifest = manifestSchema.parse({
-  id: "pacer-assistant",
+/** Plan B0c-4 secrets cases use the legacy assistant id (Rust `ASSISTANT_LEGACY`). */
+const ASSISTANT_ID = "pacer-assistant";
+
+const assistantManifest = manifestSchema.parse({
+  id: ASSISTANT_ID,
   version: "1.0.0",
-  publisher: "pacer",
+  publisher: "t",
   host: ">=1.11.0",
-  entry: "main.ts",
-  capabilities: [{ name: "secrets.resolve" }, { name: "identity.sign", scopes: ["conformance"] }],
+  entry: "main.js",
+  capabilities: [{ name: "secrets.resolve" }],
   contributes: { assistant: { reply: true, backend: "pacer" } },
 });
 
-function seedSecretsHome(ctx: ReturnType<typeof fakeCtx>, account: string, key: string, source: string) {
+const signManifest = manifestSchema.parse({
+  id: "demo",
+  version: "1.0.0",
+  publisher: "t",
+  host: ">=1.4.0",
+  entry: "main.js",
+  capabilities: [{ name: "identity.sign", scopes: ["conformance"] }],
+  contributes: {},
+});
+
+function seedAssistantAccount(ctx: ReturnType<typeof fakeCtx>, account: string, key: string, source: string) {
   mkdirSync(join(ctx.pacerHome, "secrets"), { recursive: true });
   writeFileSync(join(ctx.pacerHome, "secrets", `${account}.key`), key);
   writeFileSync(
     join(ctx.pacerHome, "strategy.yaml"),
-    `name: work\naccounts:\n  ${account}:\n    connection:\n      key: ${source}\n`,
+    `planner: claude-code
+accounts:
+  claude-code: {kind: claude}
+  ${account}: {kind: endpoint, usage: unmetered, connection: {api: openai-compatible, base_url: "http://127.0.0.1:9/v1", key: ${source}, models: [{id: m, context: 100, output: 10, tools: false}]}}
+runners:
+  opencode#${account}: {model: m}
+`,
   );
 }
 
 test("secrets.resolve parity for the assistant account file key", async () => {
   const ctx = fakeCtx();
-  seedSecretsHome(ctx, "e1", "k", "file");
-  const { assistantDatabase, readSettings, writeSettings } = await import("../src/assistant/store");
-  const db = assistantDatabase(ctx);
+  seedAssistantAccount(ctx, "e1", "k", "file");
+  const { readSettings, writeSettings } = await import("../src/assistant/store");
   const current = readSettings(ctx);
-  writeSettings(ctx, { ...current, account: "e1", rev: current.rev });
+  writeSettings(ctx, {
+    runner: current.runner,
+    account: "e1",
+    backend: current.backend,
+    expect_rev: current.rev,
+  });
   const params = { ref: "endpoint:e1" };
-  const ts = await answerCapability(ctx, { id: "pacer-assistant", manifest }, "capability.secrets.resolve", params);
+  const ts = await answerCapability(ctx, { id: ASSISTANT_ID, manifest: assistantManifest }, "capability.secrets.resolve", params);
   const rs = rust({
     op: "answer",
-    id: "pacer-assistant",
+    id: ASSISTANT_ID,
     method: "capability.secrets.resolve",
     params,
-    manifest,
+    manifest: assistantManifest,
     coreMethods: ["capability.secrets.resolve"],
     ...base(ctx),
   });
@@ -60,14 +83,14 @@ test("identity.sign refusal parity for an undeclared purpose", async () => {
   const ctx = fakeCtx();
   const params = { purpose: "missing-scope", payload: "eA==" };
   await expect(
-    answerCapability(ctx, { id: "demo", manifest }, "capability.identity.sign", params),
+    answerCapability(ctx, { id: "demo", manifest: signManifest }, "capability.identity.sign", params),
   ).rejects.toMatchObject({ code: "capability_denied" });
   const rs = rust({
     op: "answer",
     id: "demo",
     method: "capability.identity.sign",
     params,
-    manifest,
+    manifest: signManifest,
     coreMethods: ["capability.identity.sign"],
     ...base(ctx),
   });

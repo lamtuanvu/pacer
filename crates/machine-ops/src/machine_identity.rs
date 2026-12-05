@@ -795,20 +795,52 @@ static REFUSALS: LazyLock<Mutex<HashMap<String, RefusalWindow>>> =
 
 fn audit_append(ctx: &Ctx, line: Value) -> Result<(), CoreError> {
     let path = identity_audit_path(ctx);
-    with_lock(ctx, "identity-audit", LockOptions::default(), || {
-        let full = || -> bool {
-            fs::metadata(&path)
-                .map(|m| m.len() >= AUDIT_MAX_BYTES)
-                .unwrap_or(false)
-        };
-        if full() {
-            let _ = fs::rename(&path, format!("{}.1", path.display()));
-        }
-        let mut text = serde_json::to_string(&line).map_err(io_error)?;
-        text.push('\n');
-        write_private_file(&path, text.as_bytes())
-    })
-    .map_err(lock_error)?
+    let mut bytes = serde_json::to_vec(&line).map_err(io_error)?;
+    bytes.push(b'\n');
+    let dir = ctx.pacer_home.join("logs");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .map_err(io_error)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(&dir).map_err(io_error)?;
+    let full = || {
+        fs::metadata(&path)
+            .map(|m| m.len() >= AUDIT_MAX_BYTES)
+            .unwrap_or(false)
+    };
+    // Recheck under the lock: another process may have moved the log already.
+    if full() {
+        with_lock(ctx, "identity-audit", LockOptions::default(), || {
+            if full() {
+                let mut moved = path.as_os_str().to_os_string();
+                moved.push(".1");
+                fs::rename(&path, moved).map_err(io_error)?;
+            }
+            Ok(())
+        })
+        .map_err(lock_error)??;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    std::io::Write::write_all(&mut options.open(&path).map_err(io_error)?, &bytes).map_err(io_error)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(io_error)?;
+    }
+    Ok(())
 }
 
 /// Append-only host record for one signature attempt (payload hashed, never stored).

@@ -1074,6 +1074,7 @@ async fn in_process_answers_serve_core_methods() {
     {
         let link = dir.join("node_modules");
         let modules = ["node_modules", "../pinfish/node_modules"]
+            .into_iter()
             .map(|rel| root.join(rel))
             .find(|path| path.exists());
         if let Some(modules) = modules {

@@ -444,10 +444,29 @@ fn sign_for_uses_the_domain_format() {
     let public = UnparsedPublicKey::new(&ED25519, pair.public_key().as_ref());
     public.verify(&message, &signed.signature).unwrap();
     let audit = fs::read_to_string(identity_audit_path(&ctx)).unwrap();
-  let line: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+    let line: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
     assert_eq!(line["outcome"], "signed");
     assert_eq!(line["machineId"], view["id"]);
     let _ = meta;
+}
+
+#[test]
+fn sign_for_appends_audit_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx_at(dir.path());
+    let env = file_env();
+    machine_get(&ctx, &env).unwrap();
+    sign_for(&ctx, &env, "plug", "purpose-a", b"one").unwrap();
+    sign_for(&ctx, &env, "plug", "purpose-b", b"two").unwrap();
+    let audit = fs::read_to_string(identity_audit_path(&ctx)).unwrap();
+    let lines: Vec<_> = audit.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(lines.len(), 2, "audit must append, not overwrite: {audit}");
+    let first: Value = serde_json::from_str(lines[0]).unwrap();
+    let second: Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(first["purpose"], "purpose-a");
+    assert_eq!(second["purpose"], "purpose-b");
+    assert_eq!(first["outcome"], "signed");
+    assert_eq!(second["outcome"], "signed");
 }
 
 #[test]
