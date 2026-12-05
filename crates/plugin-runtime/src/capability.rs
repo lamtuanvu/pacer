@@ -14,6 +14,7 @@
 //! the TypeScript host refuses them.
 
 use crate::executor_attach::{ExecutorAttachPlan, ExecutorCallContext, issue_executor};
+use crate::host_answers::HostAnswers;
 use crate::host_attach::{HostAttachSnapshot, native_hosts_for_attach};
 use crate::observation::{CallObservation, LaneObservation};
 use crate::orca_attach::{
@@ -410,7 +411,7 @@ pub struct PluginCapabilitySession {
     /// is relayed to Core only when it did, matching flag-off's negotiated
     /// feature gate.
     chunked_result_negotiated: bool,
-    core: Option<(CoreForward, HashSet<String>)>,
+    core: Option<Arc<dyn HostAnswers>>,
     /// Whether Core sealed this call as an owning call (flag-off
     /// `needsAuthority`). Without one every [`owning_call_capability`] is refused.
     owning_call: bool,
@@ -458,10 +459,15 @@ impl PluginCapabilitySession {
     /// to the Core that issued this call instead of the native broker. The
     /// chunked-result transport is relayed only when the child also negotiated
     /// `chunkedResults` in its hello (`chunked_result`).
-    pub fn bind_core(&mut self, core: CoreForward, methods: HashSet<String>, chunked_result: bool) {
+    pub fn bind_core(
+        &mut self,
+        core: Arc<dyn HostAnswers>,
+        methods: HashSet<String>,
+        chunked_result: bool,
+    ) {
         self.sealed_core_methods = methods;
         self.chunked_result_negotiated = chunked_result;
-        self.core = Some((core, self.sealed_core_methods.clone()));
+        self.core = Some(core);
     }
 
     pub fn broker_mut(&mut self) -> &mut CapabilityBroker {
@@ -621,31 +627,14 @@ impl PluginCapabilitySession {
                 format!("{method} was not negotiated for this call"),
             ));
         }
-        let Some((core, _)) = &self.core else {
+        let Some(core) = &self.core else {
             return Err(refuse(
                 "capability_denied",
                 format!("{method} was not issued for this call"),
             ));
         };
         let deadline = self.broker.authority().deadline();
-        let (reply, answer) = oneshot::channel();
-        if core.send((method.to_owned(), params, reply)).await.is_err() {
-            return Err(refuse(
-                "plugin_unavailable",
-                "the calling Core hung up".into(),
-            ));
-        }
-        match tokio::time::timeout_at(deadline.into(), answer).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(refuse(
-                "plugin_unavailable",
-                "the calling Core did not answer".into(),
-            )),
-            Err(_) => Err(refuse(
-                "plugin_timeout",
-                format!("{method} passed its capability deadline"),
-            )),
-        }
+        core.answer(method, params, deadline).await
     }
 
     /// Core re-checks the declaration, grant, params and issued resources with its flag-off broker.
@@ -670,30 +659,13 @@ impl PluginCapabilitySession {
             return Err(refuse("capability_denied", error.to_string()));
         }
         let deadline = authority.deadline();
-        let Some((core, _)) = &self.core else {
+        let Some(core) = &self.core else {
             return Err(refuse(
                 "capability_denied",
                 format!("{method} was not issued for this call"),
             ));
         };
-        let (reply, answer) = oneshot::channel();
-        if core.send((method.to_owned(), params, reply)).await.is_err() {
-            return Err(refuse(
-                "plugin_unavailable",
-                "the calling Core hung up".into(),
-            ));
-        }
-        match tokio::time::timeout_at(deadline.into(), answer).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(refuse(
-                "plugin_unavailable",
-                "the calling Core did not answer".into(),
-            )),
-            Err(_) => Err(refuse(
-                "plugin_timeout",
-                format!("{method} passed its capability deadline"),
-            )),
-        }
+        core.answer(method, params, deadline).await
     }
 
     /// Answer observations through this call's lane generation.

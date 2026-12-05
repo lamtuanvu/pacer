@@ -10,7 +10,7 @@ use pacer_plugin_runtime::{
     session_from_hello, worktree_context_from_value,
 };
 use pacer_store::TaskStore;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     env, fs,
@@ -1056,4 +1056,86 @@ for (;;) {
         "Core-sealed executorClaim must answer capability.process.claimRun"
     );
     owner.terminate("fx-executor").await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn in_process_answers_serve_core_methods() {
+    use pacer_plugin_runtime::{SealedCall, StubAnswers, call_sealed};
+    use std::sync::{Arc, atomic::Ordering};
+    use tokio::sync::Mutex;
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fixture = root.join("conformance/fixtures");
+    let dir = root
+        .join(".work/fixtures")
+        .join(format!("b0c4-identity-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    #[cfg(unix)]
+    {
+        let link = dir.join("node_modules");
+        let modules = ["node_modules", "../pinfish/node_modules"]
+            .map(|rel| root.join(rel))
+            .find(|path| path.exists());
+        if let Some(modules) = modules {
+            std::os::unix::fs::symlink(modules, link).ok();
+        }
+    }
+    if !dir.join("node_modules").exists() {
+        eprintln!("skip in_process_answers_serve_core_methods: fixture node_modules unavailable");
+        return;
+    }
+    for (from, to) in [
+        ("identity-sign/main.ts", "main.ts"),
+        ("identity-sign/fixture.json", "fixture.json"),
+        ("identity-sign/pacer-plugin.json", "pacer-plugin.json"),
+        ("plugin.ts", "plugin.ts"),
+    ] {
+        fs::copy(fixture.join(from), dir.join(to)).unwrap();
+    }
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(dir.join("pacer-plugin.json")).unwrap()).unwrap();
+    manifest["contributes"] = json!({"diagnostic": {}});
+    let owner = Arc::new(Mutex::new(ProcessOwner::native_for_tests()));
+    let answers = StubAnswers::ok(json!({"signature":"c2ln","machineId":"m"}));
+    let until = Instant::now() + Duration::from_secs(30);
+    let (_cancel_send, cancel) = tokio::sync::watch::channel(false);
+    let sealed = SealedCall::from_params(&json!({
+        "spawn":{
+            "argv":["bun","main.ts"],
+            "cwd":dir.display().to_string(),
+            "env":env::vars().collect::<std::collections::HashMap<_, _>>(),
+            "hello":{
+                "protocol":"1.10.0","pacer":"0.2.0","manifest":manifest,"config":{},"grants":["identity.sign"],"features":[]
+            }
+        },
+        "authority":{"owning":true,"resources":{"reads":[],"writes":[],"hosts":[],"commands":[]},"grants":["identity.sign"],"ttlMs":30000},
+        "scopeRoots":{"home":dir.display().to_string(),"pacerHome":dir.display().to_string(),"accountHome":null},
+        "coreMethods":["capability.identity.sign"]
+    }))
+    .unwrap()
+    .unwrap();
+    let result = call_sealed(
+        &owner,
+        "fx-identity-sign",
+        "diagnostic.ping",
+        json!({}),
+        until,
+        &cancel,
+        sealed,
+        Some(answers.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["value"]["ok"], true);
+    assert_eq!(answers.seen.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        &*answers.methods.lock().unwrap(),
+        &["capability.identity.sign".to_string()]
+    );
+    let written: Value =
+        serde_json::from_slice(&fs::read(dir.join("capability-result.json")).unwrap()).unwrap();
+    assert_eq!(written["signature"], "c2ln");
+    assert_eq!(written["machineId"], "m");
+    owner.lock().await.terminate("fx-identity-sign").await.unwrap();
+    fs::remove_dir_all(dir).ok();
 }

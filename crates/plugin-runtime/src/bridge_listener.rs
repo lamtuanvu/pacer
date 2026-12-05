@@ -30,6 +30,7 @@
 use crate::bridge_auth::{AUTH_DEADLINE, OwnerKey, accept};
 use crate::bridge_call::{SealedCall, call_sealed};
 use crate::capability::{CoreForward, CoreRequest};
+use crate::host_answers::{ForwardAnswers, HostAnswers};
 use crate::connection_dir::{
     Probe, check_private_dir, connection_socket_dir, probe_socket, sweep_stale_sockets,
 };
@@ -671,7 +672,7 @@ async fn dispatch_call(
                 until,
                 cancel,
                 sealed,
-                Some(forward),
+                Some(Arc::new(ForwardAnswers(forward)) as Arc<dyn HostAnswers>),
             )
             .await
             {

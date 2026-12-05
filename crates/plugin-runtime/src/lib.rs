@@ -27,6 +27,7 @@ mod bridge_auth;
 mod bridge_call;
 mod bridge_listener;
 mod capability;
+mod host_answers;
 mod connection_dir;
 pub mod crash;
 mod executor_attach;
@@ -45,7 +46,10 @@ pub use bridge_auth::{
     AUTH_DEADLINE, AuthError, HOST_KEY_NAME, HOST_SOCKET_KEY_ENV, METHOD_AUTH, OwnerKey,
     authenticate,
 };
-pub use bridge_call::CallFailure;
+pub use bridge_call::{CallFailure, SealedCall, call_sealed};
+pub use host_answers::{
+    AnswerFuture, ForwardAnswers, HostAnswers, SealedFailure, SealedReply, StubAnswers,
+};
 pub use bridge_listener::{
     BRIDGE_MAX_LINE_BYTES, BridgeDispatch, BridgeError, BridgeHandle, PeerAuth, ReverseBridge,
     SharedOwner, bridge_methods_are_private, serve_starts_reverse_bridge_by_default,
