@@ -279,7 +279,11 @@ to serve's Core.
   grant is therefore consumed once and bound to its task, attempt, run directory and wrapper pid
   exactly as flag-off, with the same refusal codes and texts. The owner forwards an unsealed
   request to none of them, so a plugin cannot stop or inspect a run its call was not issued.
-  The flag-on remote stop then needs the SSH host runner, which the owner does not serve yet.
+  Core pins each host-issued SSH sequence to the owner lane that served its
+  `diagnostic.ping` (`expectPid` on the sealed call, the owner's reply `pid`), so a
+  flag-on remote stop, `host.check`, `host.clean`, `host.repo.setup` and remote task
+  cleanup run as flag-off. Staged-input legs stay refused flag-on and run only in
+  `_run` runners.
 - `run/host.sock` and the plugin installation owner in [ADR 0021](0021-single-installation-owner.md)
   are different things: ADR 0021 decides which pacer installation runs the service; this
   record decides which process inside it owns plugin children.
@@ -302,9 +306,10 @@ to serve's Core.
   own TypeScript children beside serve's native owner: the two-owner problem this record
   exists to avoid.
 - **Sealing the detached stop and inspection grants for the owner's native process broker.**
-  The grants would cross the socket as new `call_authority` resources, the native broker would
-  need a second one-use implementation with its own refusal texts, and a remote stop would
-  still need Core's host runner, which the bridge refuses.
+  The grants would have crossed the socket as new `call_authority` resources, and the native
+  broker would have needed a second one-use implementation with its own refusal texts. The
+  grants stay in Core. A remote stop's SSH legs later run on the owner through Core's
+  `expectPid` pin (B0a); they did not require sealing the grant.
 
 ## Addendum: observation generations under the owner (2026-11-13)
 

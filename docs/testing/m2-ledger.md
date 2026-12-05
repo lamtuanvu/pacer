@@ -40,7 +40,9 @@ Two new rows are red, each with an expected-fail test in the same file. This PR 
 - **Transport notes in the plugin log** (#1072): spawn, stdin, malformed-stdout and oversized-stdout notes reach `logs/plugins/<id>.log` in the TypeScript format on every owner path; the conformance case compares all three doors' logs byte for byte, and a live run of the Rust front door with the owner on wrote `ignored a malformed JSON line on stdout` and `dropped a line over 1 MiB`.
 - **Core's secrets on stdin** (ADR 0027 item 9, before default-on, #1083): the owner key, internal bearer and config-sync key move out of Core's initial environment into the `pacer-core-secrets/1` frame announced by `PACER_CORE_SECRETS=stdin/1`; a KERN_PROCARGS2 read of a live flag-on Core's initial environment shows only the announce — no secret, no 64-hex value. #1083 also carries the #918 item-3 disposition (closed by maintainer decision, deferred hardening #973), the `docs/executors.md` rule for user-configured sandboxes, and the attended-codex-flags pin (`test/agent-session-adapters.test.ts`).
 
-Rows already green (PR A, I, G, H and R1) are unchanged. The flip itself (`serve_starts_reverse_bridge_by_default`) remains the maintainer's decision. Not in the preamble's gate list and still open: a flag-on remote stop's SSH legs need the host runner the owner does not serve (PR I).
+Rows already green (PR A, I, G, H and R1) are unchanged. The flip itself (`serve_starts_reverse_bridge_by_default`) remains the maintainer's decision. The flag-on remote stop's SSH legs, previously open after PR I, are closed by B0a.
+
+**Owner SSH legs (B0a, 2026-12-05):** Core pins each host-issued SSH sequence to the owner lane that served its `diagnostic.ping` (`expectPid` on the sealed call, reply `pid`), so a flag-on remote stop, `host.check`, `host.clean`, `host.repo.setup` and remote task cleanup run as flag-off. Staged-input legs stay refused flag-on and run only in `_run` runners. Tests: `crates/plugin-runtime/tests/expect_pid.rs`, `test/plugins-native-owner-host-runner.test.ts`.
 
 | Operation | M2 P3-D route | Retained TypeScript caller or reason |
 | --- | --- | --- |
