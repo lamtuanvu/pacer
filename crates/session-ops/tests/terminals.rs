@@ -22,7 +22,11 @@ fn golden_rows() -> Vec<Value> {
         ])
         .output()
         .expect("bun golden loader");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     serde_json::from_slice(&out.stdout).expect("golden json")
 }
 const ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -46,7 +50,11 @@ fn seed(row: &Value, home: &tempfile::TempDir) {
             .create(&root)
             .unwrap();
         fs::write(root.join("requests.json"), text).unwrap();
-        fs::set_permissions(root.join("requests.json"), fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(
+            root.join("requests.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
     }
     if let Some(text) = row["seed"]["recordJson"].as_str() {
         let dir = root.join(ID);
@@ -118,7 +126,10 @@ async fn registry_edge_goldens() {
             return false;
         }
         // The TS golden captured host-start failures; native start_run succeeds under `cargo test`.
-        row["outcome"]["error"].as_object().and_then(|error| error.get("message")).and_then(Value::as_str)
+        row["outcome"]["error"]
+            .as_object()
+            .and_then(|error| error.get("message"))
+            .and_then(Value::as_str)
             != Some("Could not start terminal")
     }) {
         let dir = tempfile::tempdir().unwrap();
@@ -147,7 +158,12 @@ async fn registry_edge_goldens() {
                 other => panic!("unknown code {other}"),
             };
             assert_eq!(err.code, expected_code, "{}", row["label"]);
-            assert_eq!(err.message, error["message"].as_str().unwrap(), "{}", row["label"]);
+            assert_eq!(
+                err.message,
+                error["message"].as_str().unwrap(),
+                "{}",
+                row["label"]
+            );
             if let Some(hint) = error.get("hint").and_then(Value::as_str) {
                 assert_eq!(err.hint.as_deref(), Some(hint), "{}", row["label"]);
             }
@@ -159,7 +175,12 @@ async fn registry_edge_goldens() {
         if row["files"].is_null() {
             assert_eq!(shape(&dir), None, "{}", row["label"]);
         } else {
-            assert_eq!(shape(&dir), serde_json::from_value(row["files"].clone()).ok(), "{}", row["label"]);
+            assert_eq!(
+                shape(&dir),
+                serde_json::from_value(row["files"].clone()).ok(),
+                "{}",
+                row["label"]
+            );
         }
     }
 }

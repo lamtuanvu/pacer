@@ -92,9 +92,9 @@ pub(crate) mod assistant_turn_sync;
 pub(crate) mod task_send_sync;
 pub(crate) use pacer_core_bridge::task_stop_sync;
 pub(crate) use pacer_core_bridge::task_wait_sync;
+pub(crate) use pacer_session_ops::terminal_ops;
 use pacer_task_ops::task_stop_ops;
 use pacer_task_ops::task_wait_ops;
-pub(crate) use pacer_session_ops::terminal_ops;
 use pacer_update::apply;
 
 pub use assistant_ops::assistant_stays_forwarded;

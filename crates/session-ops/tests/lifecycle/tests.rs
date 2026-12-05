@@ -164,7 +164,9 @@ fn record_refusals_need_a_task() {
         (Code::UnknownTask, "Session not found")
     );
     assert_eq!(
-        admit(&ctx, "task.session", &json!({"id": "not-a-task"})).unwrap_err().code,
+        admit(&ctx, "task.session", &json!({"id": "not-a-task"}))
+            .unwrap_err()
+            .code,
         Code::UnknownTask
     );
 }

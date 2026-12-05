@@ -25,7 +25,11 @@ use crate::terminals::{
 fn providers(ctx: &Ctx) -> Vec<String> {
     load_strategy(&ctx.pacer_home)
         .ok()
-        .and_then(|s| s.get("providers")?.as_object().map(|m| m.keys().cloned().collect()))
+        .and_then(|s| {
+            s.get("providers")?
+                .as_object()
+                .map(|m| m.keys().cloned().collect())
+        })
         .unwrap_or_default()
 }
 
@@ -344,7 +348,8 @@ async fn replay(
             "Terminal request ID was used with different details",
         )
     };
-    let prior = reservation_get(reservations, request_id).map_err(|error| internal(error.message()))?;
+    let prior =
+        reservation_get(reservations, request_id).map_err(|error| internal(error.message()))?;
     let Some(prior) = prior else {
         return if INHERITED.contains(&request_id) {
             Err(reused())
@@ -424,8 +429,12 @@ async fn create(ctx: &Ctx, request_id: &str, cwd: Option<&str>) -> Result<Value,
             return Err(internal("terminal record is not an object"));
         };
         write_stored(ctx, &id, &record)?;
-        let updated = reservation_set(&reservations, request_id, json!({"payload": payload, "id": id}))
-            .map_err(|error| internal(error.message()))?;
+        let updated = reservation_set(
+            &reservations,
+            request_id,
+            json!({"payload": payload, "id": id}),
+        )
+        .map_err(|error| internal(error.message()))?;
         let text = quoted::stringify(&updated);
         write_private(&base.join("requests.json"), text.as_bytes()).map_err(internal)?;
         let started = NativeParts::start(ctx, &id)?;
@@ -693,13 +702,9 @@ mod tests {
             json!({"live": false, "exit": Value::Null, "rev": 2})
         );
 
-        call(
-            &c,
-            "terminal.close",
-            json!({"id": id, "expect_rev": 2}),
-        )
-        .await
-        .unwrap();
+        call(&c, "terminal.close", json!({"id": id, "expect_rev": 2}))
+            .await
+            .unwrap();
         let events = pacer_store::read_outbox_since(&c, 0.0).unwrap();
         assert_eq!(events.len(), 2);
         assert_eq!(

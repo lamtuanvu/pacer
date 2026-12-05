@@ -74,23 +74,36 @@ fn read_workspace_file(
             .iter()
             .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains('/') || p.contains('\0'))
     {
-        return Err(CoreError::new(Code::NotAllowed, "File is unavailable or cannot be previewed"));
+        return Err(CoreError::new(
+            Code::NotAllowed,
+            "File is unavailable or cannot be previewed",
+        ));
     }
-    let mut dir = OwnedFd::from(std::fs::File::open(root).map_err(|_| {
-        CoreError::new(Code::NotFound, "Session workspace is unavailable")
-    })?);
+    let mut dir = OwnedFd::from(
+        std::fs::File::open(root)
+            .map_err(|_| CoreError::new(Code::NotFound, "Session workspace is unavailable"))?,
+    );
     let opened = fstat(&dir).map_err(|_| {
-        CoreError::new(Code::NotAllowed, "File is unavailable or cannot be previewed")
+        CoreError::new(
+            Code::NotAllowed,
+            "File is unavailable or cannot be previewed",
+        )
     })?;
     if opened.st_mode & nix::libc::S_IFMT != nix::libc::S_IFDIR
         || (opened.st_dev as u64, opened.st_ino as u64) != expected_root
     {
-        return Err(CoreError::new(Code::NotAllowed, "File is unavailable or cannot be previewed"));
+        return Err(CoreError::new(
+            Code::NotAllowed,
+            "File is unavailable or cannot be previewed",
+        ));
     }
     if let Some((dev, ino)) = denied
         && (opened.st_dev as u64, opened.st_ino as u64) == (dev, ino)
     {
-        return Err(CoreError::new(Code::NotAllowed, "Private Pacer state cannot be previewed"));
+        return Err(CoreError::new(
+            Code::NotAllowed,
+            "Private Pacer state cannot be previewed",
+        ));
     }
     for (index, part) in components.iter().enumerate() {
         let last = index + 1 == components.len();
@@ -101,30 +114,48 @@ fn read_workspace_file(
             oflags |= OFlag::O_NONBLOCK;
         }
         let fd = openat(&dir, *part, oflags, Mode::empty()).map_err(|_| {
-            CoreError::new(Code::NotAllowed, "File is unavailable or cannot be previewed")
+            CoreError::new(
+                Code::NotAllowed,
+                "File is unavailable or cannot be previewed",
+            )
         })?;
         let info = fstat(&fd).map_err(|_| {
-            CoreError::new(Code::NotAllowed, "File is unavailable or cannot be previewed")
+            CoreError::new(
+                Code::NotAllowed,
+                "File is unavailable or cannot be previewed",
+            )
         })?;
         if last {
             if info.st_size as u64 > MAX_FILE_BYTES {
-                return Err(CoreError::new(Code::TooLarge, "File is too large to preview"));
+                return Err(CoreError::new(
+                    Code::TooLarge,
+                    "File is too large to preview",
+                ));
             }
             let mut file = std::fs::File::from(fd);
             let mut bytes = vec![0u8; info.st_size as usize];
             file.read_exact(&mut bytes).map_err(|_| {
-                CoreError::new(Code::NotAllowed, "File is unavailable or cannot be previewed")
+                CoreError::new(
+                    Code::NotAllowed,
+                    "File is unavailable or cannot be previewed",
+                )
             })?;
             let modified = format!("{}:{}:{}", info.st_ino, info.st_size, info.st_mtime);
             return Ok((bytes, info.st_size as u64, modified));
         }
         if info.st_mode & nix::libc::S_IFDIR == 0 {
-            return Err(CoreError::new(Code::NotAllowed, "File is unavailable or cannot be previewed"));
+            return Err(CoreError::new(
+                Code::NotAllowed,
+                "File is unavailable or cannot be previewed",
+            ));
         }
         if let Some((dev, ino)) = denied
             && (info.st_dev as u64, info.st_ino as u64) == (dev, ino)
         {
-            return Err(CoreError::new(Code::NotAllowed, "Private Pacer state cannot be previewed"));
+            return Err(CoreError::new(
+                Code::NotAllowed,
+                "Private Pacer state cannot be previewed",
+            ));
         }
         dir = fd;
     }
@@ -205,9 +236,9 @@ pub fn read_session_file(
     #[cfg(unix)]
     let root_meta = {
         use std::os::unix::fs::MetadataExt;
-        let m = root.metadata().map_err(|_| {
-            CoreError::new(Code::NotFound, "Session workspace is unavailable")
-        })?;
+        let m = root
+            .metadata()
+            .map_err(|_| CoreError::new(Code::NotFound, "Session workspace is unavailable"))?;
         (m.dev(), m.ino())
     };
     let absolute = root.join(&name);
@@ -245,18 +276,13 @@ pub fn read_session_file(
     }
     let rel = absolute
         .strip_prefix(&root)
-        .map_err(|_| {
-            CoreError::new(
-                Code::NotAllowed,
-                "File is outside the session workspace",
-            )
-        })?
+        .map_err(|_| CoreError::new(Code::NotAllowed, "File is outside the session workspace"))?
         .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     let components: Vec<&str> = rel.iter().map(String::as_str).collect();
-    let (bytes, size, modified) = read_workspace_file(&root, &components, denied, root_meta).map_err(
-        |error| {
+    let (bytes, size, modified) = read_workspace_file(&root, &components, denied, root_meta)
+        .map_err(|error| {
             if absolute.exists() {
                 error
             } else {
@@ -265,19 +291,19 @@ pub fn read_session_file(
                     "File no longer exists in this session workspace",
                 )
             }
-        },
-    )?;
+        })?;
     if bytes.contains(&0) {
         return Err(CoreError::new(
             Code::InvalidInput,
             "Binary files cannot be previewed",
         ));
     }
-    let text = std::str::from_utf8(&bytes).map_err(|_| {
-        CoreError::new(Code::InvalidInput, "File is not UTF-8 text")
-    })?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| CoreError::new(Code::InvalidInput, "File is not UTF-8 text"))?;
     let path = rel.join("/");
-    let kind = if Path::new(&path).extension().and_then(|e| e.to_str())
+    let kind = if Path::new(&path)
+        .extension()
+        .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
     {
         "markdown"

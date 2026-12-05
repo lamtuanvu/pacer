@@ -7,7 +7,7 @@ use pacer_lifecycle::files_search::executor_session;
 use pacer_session_host::run_dir::{RunSpec, SessionMode, start_run, stop_run};
 use pacer_sessions::{
     run::read_run,
-    version::{host_older, host_supported, read_session_version, SESSION_PROTOCOL},
+    version::{SESSION_PROTOCOL, host_older, host_supported, read_session_version},
 };
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -49,7 +49,9 @@ pub(crate) fn root(ctx: &Ctx) -> PathBuf {
 
 pub(crate) fn terminal_id(id: &str) -> bool {
     id.len() == 36
-        && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
+        && id
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
 }
 
 pub(crate) fn read_stored(ctx: &Ctx, id: &str) -> Result<Map<String, Value>, CoreError> {
@@ -69,7 +71,11 @@ pub(crate) fn read_stored(ctx: &Ctx, id: &str) -> Result<Map<String, Value>, Cor
     }
 }
 
-pub(crate) fn write_stored(ctx: &Ctx, id: &str, record: &Map<String, Value>) -> Result<(), CoreError> {
+pub(crate) fn write_stored(
+    ctx: &Ctx,
+    id: &str,
+    record: &Map<String, Value>,
+) -> Result<(), CoreError> {
     let text = quoted::stringify(&Value::Object(record.clone()));
     write_private(&root(ctx).join(id).join("record.json"), text.as_bytes()).map_err(internal)
 }
@@ -184,9 +190,9 @@ pub fn login_shell(env: &BTreeMap<String, String>, overrides: Option<ShellDeps<'
     let (username, uid, default_lookup) = default_shell_deps();
     let read_shells = || fs::read_to_string("/etc/shells").map_err(|_| ());
     let executable = |path: &str| {
-        fs::metadata(path).ok().is_some_and(|meta| {
-            meta.is_file() && meta.permissions().mode() & 0o111 != 0
-        })
+        fs::metadata(path)
+            .ok()
+            .is_some_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
     };
     let deps = overrides.unwrap_or(ShellDeps {
         username: &username,
@@ -227,11 +233,17 @@ pub fn login_shell(env: &BTreeMap<String, String>, overrides: Option<ShellDeps<'
         .map(str::to_owned)
         .collect();
 
-    for candidate in [account_shell.as_deref(), env.get("SHELL").map(String::as_str), Some("/bin/sh")] {
+    for candidate in [
+        account_shell.as_deref(),
+        env.get("SHELL").map(String::as_str),
+        Some("/bin/sh"),
+    ] {
         let Some(path) = candidate.filter(|path| !path.is_empty()) else {
             continue;
         };
-        if !Path::new(path).is_absolute() || path.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
+        if !Path::new(path).is_absolute()
+            || path.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n')
+        {
             continue;
         }
         if listed.iter().any(|item| item == path) || (deps.executable)(path) {
@@ -244,7 +256,11 @@ pub fn login_shell(env: &BTreeMap<String, String>, overrides: Option<ShellDeps<'
 fn providers(ctx: &Ctx) -> Vec<String> {
     load_strategy(&ctx.pacer_home)
         .ok()
-        .and_then(|s| s.get("providers")?.as_object().map(|m| m.keys().cloned().collect()))
+        .and_then(|s| {
+            s.get("providers")?
+                .as_object()
+                .map(|m| m.keys().cloned().collect())
+        })
         .unwrap_or_default()
 }
 
@@ -274,7 +290,8 @@ pub fn presentation(ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
     let run = read_run(&dir);
     let (cols, rows) = read_session_state(&dir);
     let live = stored.get("state").and_then(Value::as_str) == Some("running") && run.alive;
-    let current = std::env::var("PACER_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
+    let current =
+        std::env::var("PACER_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
     Ok(json!({
         "id": id,
         "kind": stored.get("kind").cloned().unwrap_or(json!("shell")),
@@ -296,7 +313,7 @@ pub fn list_live_terminals(ctx: &Ctx) -> Vec<Value> {
     if fs::read_dir(&base).is_err() {
         return Vec::new();
     }
-  let mut out = Vec::new();
+    let mut out = Vec::new();
     for entry in fs::read_dir(&base).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !terminal_id(&name) {
@@ -356,7 +373,11 @@ pub fn launch_env(
 }
 
 pub fn shell_argv(ctx: &Ctx) -> Vec<String> {
-    let env: BTreeMap<String, String> = ctx.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let env: BTreeMap<String, String> = ctx
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
     vec![login_shell(&env, None), "-l".into()]
 }
 
@@ -443,10 +464,17 @@ pub fn reservation_get(value: &Value, key: &str) -> Result<Option<Value>, Regist
         }
         Value::Number(number) => {
             if key == "length" {
-                return Ok(Some(json!(pacer_js_json::quoted::js_string(value).unwrap_or_default().len())));
+                return Ok(Some(json!(
+                    pacer_js_json::quoted::js_string(value)
+                        .unwrap_or_default()
+                        .len()
+                )));
             }
             Ok(number.as_f64().and_then(|n| {
-                n.to_string().chars().nth(key.parse().ok()?).map(|ch| json!(ch.to_string()))
+                n.to_string()
+                    .chars()
+                    .nth(key.parse().ok()?)
+                    .map(|ch| json!(ch.to_string()))
             }))
         }
         Value::Bool(_) => Ok(None),
@@ -466,9 +494,9 @@ pub fn reservation_set(value: &Value, key: &str, entry: Value) -> Result<Value, 
         // JavaScript allows `reservations[id] = …` on an array, but `JSON.stringify`
         // drops non-index properties, so the on-disk file stays unchanged.
         Value::Array(items) => Ok(Value::Array(items.clone())),
-        Value::String(_) | Value::Number(_) | Value::Bool(_) => {
-            Err(RegistryJsError::Write("Attempted to assign to readonly property.".into()))
-        }
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => Err(RegistryJsError::Write(
+            "Attempted to assign to readonly property.".into(),
+        )),
         Value::Null => Err(RegistryJsError::Read(
             "null is not an object (evaluating 'reservations[input.requestId]')".into(),
         )),
@@ -606,7 +634,8 @@ async fn create_shell_or_action(
     let mut failure: Option<String> = None;
     let presented = {
         let reservations_raw = read_reservations_raw(ctx).unwrap_or_else(|_| json!({}));
-        let prior = reservation_get(&reservations_raw, request_id).map_err(|error| internal(error.message()))?;
+        let prior = reservation_get(&reservations_raw, request_id)
+            .map_err(|error| internal(error.message()))?;
         if let Some(prior) = prior {
             if prior.get("payload").and_then(Value::as_str) != Some(payload.as_str()) {
                 return Err(CoreError::new(
@@ -653,8 +682,12 @@ async fn create_shell_or_action(
             return Err(internal("terminal record is not an object"));
         };
         write_stored(ctx, &id, &record)?;
-        let updated = reservation_set(&reservations_raw, request_id, json!({"payload": payload, "id": id}))
-            .map_err(|error| internal(error.message()))?;
+        let updated = reservation_set(
+            &reservations_raw,
+            request_id,
+            json!({"payload": payload, "id": id}),
+        )
+        .map_err(|error| internal(error.message()))?;
         let text = quoted::stringify(&updated);
         write_private(&base.join("requests.json"), text.as_bytes()).map_err(internal)?;
         let launch_env = launch_env(ctx, &argv, env.as_ref(), kind == "shell");

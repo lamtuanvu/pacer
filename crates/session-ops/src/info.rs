@@ -3,7 +3,7 @@
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::Ctx;
 use pacer_foundation::api::{Code, CoreError};
-use pacer_plugin_capabilities::{NativeOrcaStatus, CapabilityEffect};
+use pacer_plugin_capabilities::{CapabilityEffect, NativeOrcaStatus};
 use pacer_sessions::dirs::{session_directory, session_socket};
 use pacer_sessions::takeover::availability as takeover_availability;
 use pacer_sessions::targets::{attach_command, valid_task_id};
@@ -154,28 +154,32 @@ async fn orca_ready(ctx: &Ctx) -> bool {
     let Some(executable) = selected.get("orca") else {
         return false;
     };
-    let Ok(mut status) = NativeOrcaStatus::prepare(executable, ctx.env.clone(), Instant::now() + Duration::from_secs(15))
-    else {
+    let Ok(mut status) = NativeOrcaStatus::prepare(
+        executable,
+        ctx.env.clone(),
+        Instant::now() + Duration::from_secs(15),
+    ) else {
         return false;
     };
     let reply = status.call("capability.orca.status", json!({})).await.ok();
     reply
         .and_then(|value| {
-            value
-                .get("runtime")
-                .and_then(|runtime| {
-                    (runtime.get("state").and_then(Value::as_str) == Some("ready")
-                        && runtime.get("reachable").and_then(Value::as_bool) == Some(true))
-                    .then_some(true)
-                })
+            value.get("runtime").and_then(|runtime| {
+                (runtime.get("state").and_then(Value::as_str) == Some("ready")
+                    && runtime.get("reachable").and_then(Value::as_bool) == Some(true))
+                .then_some(true)
+            })
         })
         .unwrap_or(false)
 }
 
 fn terminal_setting(ctx: &Ctx) -> Option<String> {
-    let open = load_strategy(&ctx.pacer_home)
-        .ok()
-        .and_then(|strategy| strategy.pointer("/terminal/open").and_then(Value::as_str).map(str::to_owned));
+    let open = load_strategy(&ctx.pacer_home).ok().and_then(|strategy| {
+        strategy
+            .pointer("/terminal/open")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
     if let Some(value) = open {
         if value.is_empty() || value == "auto" {
             return detect_terminal(ctx);
@@ -192,7 +196,10 @@ pub async fn session_info(
     include_targets: bool,
 ) -> Result<Value, CoreError> {
     if !valid_task_id(id) {
-        return Err(CoreError::new(Code::InvalidInput, "invalid session task id"));
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            "invalid session task id",
+        ));
     }
     let mut store = TaskStore::open(&ctx.pacer_home)
         .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
@@ -205,9 +212,8 @@ pub async fn session_info(
             format!("unknown task {id}"),
         ));
     };
-    let attach_cli = attach_command(id).map_err(|_| {
-        CoreError::new(Code::InvalidInput, "invalid session task id")
-    })?;
+    let attach_cli = attach_command(id)
+        .map_err(|_| CoreError::new(Code::InvalidInput, "invalid session task id"))?;
     let mut info = json!({
         "takeover": takeover_availability(&task, false),
         "driving": task.pointer("/takeover/state").and_then(Value::as_str) == Some("driving"),
@@ -248,9 +254,10 @@ pub async fn session_info(
         return Ok(info);
     }
     info["host"] = json!("builtin");
-    info["capabilities"] = json!({"snapshot": true, "control": true, "record": true, "resize": true});
-    let current = std::env::var("PACER_VERSION")
-        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
+    info["capabilities"] =
+        json!({"snapshot": true, "control": true, "record": true, "resize": true});
+    let current =
+        std::env::var("PACER_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").into());
     info["hostVersion"] = host_version_view(&dir, &current);
     let state = std::fs::read_to_string(dir.join("session.state"))
         .ok()
@@ -260,12 +267,21 @@ pub async fn session_info(
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .unwrap_or(json!({}));
-    info["cols"] = json!(state["cols"].as_u64().or(ckpt["cols"].as_u64()).unwrap_or(120));
-    info["rows"] = json!(state["rows"].as_u64().or(ckpt["rows"].as_u64()).unwrap_or(40));
-    let socket = session_socket(&dir);
-    info["live"] = json!(
-        socket.exists() && !dir.join("exit").exists() && session_process_alive(&dir)
+    info["cols"] = json!(
+        state["cols"]
+            .as_u64()
+            .or(ckpt["cols"].as_u64())
+            .unwrap_or(120)
     );
+    info["rows"] = json!(
+        state["rows"]
+            .as_u64()
+            .or(ckpt["rows"].as_u64())
+            .unwrap_or(40)
+    );
+    let socket = session_socket(&dir);
+    info["live"] =
+        json!(socket.exists() && !dir.join("exit").exists() && session_process_alive(&dir));
     let minor = negotiate(
         read_session_version(&dir).map(|v| v.versions),
         SESSION_PROTOCOL,
@@ -273,7 +289,8 @@ pub async fn session_info(
     if let Some(minor) = minor {
         info["sessionMinor"] = json!(minor);
         let shared = minor >= 2;
-        if info["live"].as_bool() == Some(true) && !shared
+        if info["live"].as_bool() == Some(true)
+            && !shared
             && let Some(c) = state.get("controller").and_then(Value::as_str)
         {
             info["controller"] = json!(c);

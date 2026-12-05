@@ -16,7 +16,10 @@ pub fn get(ctx: &Ctx, params: &Value) -> Result<Value, CoreError> {
         .get("task_id")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("task_id"))?;
-    let id = params.get("id").and_then(Value::as_str).ok_or_else(|| invalid("id"))?;
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("id"))?;
     agents::get_agent_session(ctx, task, id)
 }
 

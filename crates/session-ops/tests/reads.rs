@@ -45,9 +45,8 @@ fn json_eq(left: &Value, right: &Value) -> bool {
         }
         (Value::Object(a), Value::Object(b)) => {
             a.len() == b.len()
-                && a.iter().all(|(key, value)| {
-                    b.get(key).is_some_and(|other| json_eq(value, other))
-                })
+                && a.iter()
+                    .all(|(key, value)| b.get(key).is_some_and(|other| json_eq(value, other)))
         }
         _ => left == right,
     }
@@ -93,8 +92,11 @@ fn seed_row(row: &Value, dir: &tempfile::TempDir) {
     if let Some(chmods) = seed["chmod"].as_array() {
         for entry in chmods {
             let path = home.join(entry[0].as_str().unwrap());
-            fs::set_permissions(&path, fs::Permissions::from_mode(entry[1].as_u64().unwrap() as u32))
-                .unwrap();
+            fs::set_permissions(
+                &path,
+                fs::Permissions::from_mode(entry[1].as_u64().unwrap() as u32),
+            )
+            .unwrap();
         }
     }
     if let Some(files) = seed["files"].as_array() {
@@ -192,16 +194,8 @@ fn seed_row(row: &Value, dir: &tempfile::TempDir) {
 
 fn ctx_for(dir: &tempfile::TempDir) -> Ctx {
     let mut env = HashMap::new();
-    env.insert(
-        "PATH".into(),
-        "/usr/bin:/bin:/usr/sbin:/sbin".into(),
-    );
-    Ctx::with(
-        dir.path().into(),
-        dir.path().join(".pacer"),
-        env,
-        1.0,
-    )
+    env.insert("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into());
+    Ctx::with(dir.path().into(), dir.path().join(".pacer"), env, 1.0)
 }
 
 #[test]
@@ -229,7 +223,11 @@ fn session_reads_parity_goldens() {
             } else {
                 let err = outcome.unwrap_err();
                 let expect = &row["error"];
-                assert_eq!(code_name(err.code), expect["code"].as_str().unwrap(), "{name}");
+                assert_eq!(
+                    code_name(err.code),
+                    expect["code"].as_str().unwrap(),
+                    "{name}"
+                );
                 assert_eq!(err.message, expect["message"].as_str().unwrap(), "{name}");
             }
             continue;
@@ -246,11 +244,18 @@ fn session_reads_parity_goldens() {
             };
             let got = strip_volatile(&got);
             let expect = strip_volatile(row.get("result").unwrap());
-            assert!(json_eq(&got, &expect), "{name}: got {got} expected {expect}");
+            assert!(
+                json_eq(&got, &expect),
+                "{name}: got {got} expected {expect}"
+            );
         } else {
             let err = outcome.unwrap_err();
             let expect = &row["error"];
-            assert_eq!(code_name(err.code), expect["code"].as_str().unwrap(), "{name}");
+            assert_eq!(
+                code_name(err.code),
+                expect["code"].as_str().unwrap(),
+                "{name}"
+            );
             assert_eq!(err.message, expect["message"].as_str().unwrap(), "{name}");
         }
     }
