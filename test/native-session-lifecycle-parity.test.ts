@@ -161,13 +161,18 @@ test.skipIf(!front)("session.draft.create is answered natively and writes the sh
   } finally { db.close(); }
 }, 60000);
 
-/** Admitted requests Core still answers (native session reads are tested separately). */
+/** Admitted requests Core still answers (native attach/takeover/hand_back are tested separately). */
 const ADMITTED: [string, unknown][] = [
   ["session.agent.end", { task_id: TASK, id: UUID, expect_rev: 1 }], ["session.agent.retry", { task_id: "t-20231114-010203-ffff", id: UUID, expect_rev: 1 }],
   ["session.agent.resume", { task_id: TASK, id: UUID, expect_rev: 1 }],
   ["session.prepare", { repo: "/definitely/not/a/repo" }], ["session.resume", { id: PLAIN, expect_rev: 3 }], ["session.resume", { id: TASK, expect_rev: 9 }],
-  ["task.attach", { id: "t-20231114-010203-ffff", target: "here" }],
-  ["task.takeover", { id: PLAIN }], ["task.hand_back", { id: PLAIN }],
+];
+
+/** Native-admitted attach/takeover/hand_back return real record codes; forced-forward hits Core stubs → unavailable. */
+const NATIVE_REFUSALS: [string, unknown, string][] = [
+  ["task.attach", { id: "t-20231114-010203-ffff", target: "here" }, "unknown_task"],
+  ["task.takeover", { id: PLAIN }, "conflict"],
+  ["task.hand_back", { id: PLAIN }, "conflict"],
 ];
 
 const seeded = () => {
@@ -184,6 +189,14 @@ test.skipIf(!front)("admitted requests reply as forced forwarding does on stdio"
   expect(native.lines).toEqual((await stdio(dir, requests, true)).lines);
   expect(native.marked).toEqual(ADMITTED.map((_, index) => index + 2));
 }, 90000);
+
+test.skipIf(!front)("native attach, takeover and hand_back return expected codes", async () => {
+  const requests = NATIVE_REFUSALS.map(([op, params], index) => request(index + 2, op, params));
+  const native = await stdio(seeded(), requests, false);
+  expect(native.marked).toEqual(NATIVE_REFUSALS.map((_, index) => index + 2));
+  expect(native.lines.map(line => JSON.parse(line).error.data.code)).toEqual(
+    NATIVE_REFUSALS.map(([, , code]) => code));
+}, 60000);
 
 test.skipIf(!front)("admitted requests cross the HTTP bridge with forced-forward replies and the caller's identity", async () => {
   const dir = seeded();

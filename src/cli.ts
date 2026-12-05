@@ -24,6 +24,7 @@ import { isEngineOwnedKind } from "./tasks/engine-owned";
 import { connectClient } from "./api/client";
 import { reportCommand } from "./session/reports";
 import { openSession, sessionInfo } from "./session/service";
+import { handBackTask, takeoverTask } from "./session/takeover";
 import { attachDirectory, attachSession } from "./session/attach";
 import { viewerName } from "./session/protocol";
 import { createInterface } from "node:readline/promises";
@@ -929,9 +930,7 @@ function isStepReport(cmd: string, args: string[]): boolean {
       if(pos.length!==1 || Object.keys(opts).some(k=>k!=="no-attach")) return {code:2,out:"",err:"usage: pacer takeover <task-id> [--no-attach]"};
       try {
         process.stderr.write("Taking over the headless run…\n");
-        const result=(await callOp(ctx,"task.takeover",{id:pos[0]})) as {
-          state:string; attach:{cli:string};
-        };
+        const result=await takeoverTask(ctx,pos[0]);
         process.stderr.write(`Take over: ${result.state}.\n`);
         if(opts["no-attach"]===true || result.state!=="driving")return {code:result.state==="ended"?1:0,out:result.attach.cli,err:""};
         return main(["attach",pos[0],"--control"],ctx);
@@ -955,7 +954,7 @@ function isStepReport(cmd: string, args: string[]): boolean {
         const dir=attachDirectory(ctx,pos[0],attempt);
         // Executors cannot send or answer (API-5); attaching must not type around that.
         const readOnly=opts["read-only"]===true||isExecutorSession(ctx);
-        await attachSession(dir,{replay:opts.replay===true,control:opts.control===true,force:opts.force===true,readOnly,attempt,handBack:by=>callOp(ctx,"task.hand_back",{id:pos[0]})},`pacer ${pos[0]}`);
+        await attachSession(dir,{replay:opts.replay===true,control:opts.control===true,force:opts.force===true,readOnly,attempt,handBack:by=>Promise.resolve().then(()=>handBackTask(ctx,pos[0],by))},`pacer ${pos[0]}`);
         return {code:0,out:"",err:""};
       } catch(e) {return {code:2,out:"",err:explain(e)};}
     }
