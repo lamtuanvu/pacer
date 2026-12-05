@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { terminalRecipe, attachCommand } from '../src/session/targets';
-import { BuiltinSessionHost, OrcaSessionHost, sessionInfo, openSession, terminalSetting } from '../src/session/service';
+import { BuiltinSessionHost, OrcaSessionHost, sessionInfo, terminalSetting } from '../src/session/service';
 import { callOp } from '../src/api/ops';
 import { fakeCtx } from './helpers';
 import { writeJsonAtomic } from '../src/fsutil';
@@ -18,11 +18,10 @@ test('terminal presets produce executable argv and custom templates split withou
  expect(()=>terminalRecipe('custom missing placeholder',id,'linux')).toThrow();
  expect(attachCommand(id)).toBe(`pacer attach ${id}`);
 });
-test('absent session returns none metadata and launch fallback, API registered',async()=>{
+test('absent session returns none metadata, API registered',async()=>{
  const ctx=fakeCtx();task(ctx);
  expect(await sessionInfo(ctx,id)).toMatchObject({host:'none',live:false,targets:[],controller:null,viewers:0});
- expect(await openSession(ctx,id,'tmux')).toEqual({opened:false,command:`pacer attach ${id}`});
- // task.session is native; Core callOp stubs throw unavailable — assert sessionInfo instead.
+ // task.session/task.attach are native; Core callOp stubs throw unavailable — assert sessionInfo (attach launch fallback: open_session.rs).
  expect(await sessionInfo(ctx,id)).toMatchObject({host:'none'});
  await expect(sessionInfo(ctx,'../escape')).rejects.toThrow();
 });
