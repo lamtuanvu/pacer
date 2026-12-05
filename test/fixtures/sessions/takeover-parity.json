@@ -1,58 +1,114 @@
 [
   {
-    "name": "task.takeover",
-    "params": { "id": "t-20231114-010203-beef" },
+    "name": "takeover-missing-session",
+    "op": "task.takeover",
     "seed": {
       "task": {
         "id": "t-20231114-010203-beef",
+        "rev": 1,
         "state": "running",
         "brief": { "goal": "g", "repo": "repo" },
+        "createdAt": 1,
+        "attempts": [],
         "run": {
           "runDir": "1",
           "executor": "codex",
           "workdir": "repo",
           "startedAt": 1,
-          "agentSession": { "id": "12345678-1234-1234-1234-123456789abc", "source": "header" }
+          "mode": "current"
         }
       }
     },
-    "expect": "conflict"
+    "params": { "id": "t-20231114-010203-beef" },
+    "ok": false,
+    "error": {
+      "code": "conflict",
+      "message": "Take over needs the agent's session id; `codex` does not report one. Stop the task and retry it interactively instead."
+    }
   },
   {
-    "name": "task.hand_back",
-    "params": { "id": "t-20231114-010203-beef" },
-    "extras": { "by": "cli:parity" },
+    "name": "hand-back-success",
+    "op": "task.hand_back",
     "seed": {
       "task": {
         "id": "t-20231114-010203-beef",
+        "rev": 1,
         "state": "running",
         "takeover": { "state": "driving", "sessionId": "12345678-1234-1234-1234-123456789abc" },
         "brief": { "goal": "g", "repo": "repo" },
+        "createdAt": 1,
+        "attempts": [],
         "run": {
           "runDir": "1",
           "executor": "codex",
           "takeover": true,
           "workdir": "repo",
-          "startedAt": 1
+          "startedAt": 1,
+          "mode": "current"
         }
       }
     },
-    "expect": { "id": "t-20231114-010203-beef", "state": "handed_back" }
+    "params": { "id": "t-20231114-010203-beef" },
+    "extras": { "by": "cli:parity" },
+    "ok": true,
+    "result": { "id": "t-20231114-010203-beef", "state": "handed_back" }
   },
   {
-    "name": "task.attach",
-    "params": { "id": "t-20231114-010203-beef", "target": "here" },
+    "name": "attach-here-fallback",
+    "op": "task.attach",
     "seed": {
       "task": {
         "id": "t-20231114-010203-beef",
+        "rev": 1,
         "state": "running",
         "brief": { "goal": "g", "repo": "repo" },
-        "run": { "runDir": "1", "executor": "codex", "workdir": "repo" }
+        "createdAt": 1,
+        "attempts": [],
+        "run": {
+          "runDir": "1",
+          "executor": "codex",
+          "workdir": "repo",
+          "mode": "current"
+        }
       },
       "files": [
-        [".pacer/runs/t-20231114-010203-beef/1/session.log", "PACERTTY\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"]
+        [
+          ".pacer/runs/t-20231114-010203-beef/1/session.log",
+          "header-placeholder"
+        ]
       ]
     },
-    "expect": { "opened": false, "command": "pacer attach t-20231114-010203-beef" }
+    "params": { "id": "t-20231114-010203-beef", "target": "here" },
+    "ok": true,
+    "result": {
+      "opened": false,
+      "command": "pacer attach t-20231114-010203-beef"
+    }
+  },
+  {
+    "name": "hand-back-not-in-takeover",
+    "op": "task.hand_back",
+    "seed": {
+      "task": {
+        "id": "t-20231114-010203-beef",
+        "rev": 1,
+        "state": "running",
+        "brief": { "goal": "g", "repo": "repo" },
+        "createdAt": 1,
+        "attempts": [],
+        "run": {
+          "runDir": "1",
+          "executor": "codex",
+          "workdir": "repo",
+          "mode": "current"
+        }
+      }
+    },
+    "params": { "id": "t-20231114-010203-beef" },
+    "ok": false,
+    "error": {
+      "code": "conflict",
+      "message": "This task is not in a takeover session; nothing to hand back."
+    }
   }
 ]
