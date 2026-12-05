@@ -326,7 +326,11 @@ impl BridgeHandle {
     pub async fn shutdown(self) {
         let _ = self.shutdown.send(true);
         let _ = self.join.await;
+        let parent = self.path.parent().map(Path::to_path_buf);
         let _ = fs::remove_file(&self.path);
+        if let Some(dir) = parent {
+            let _ = fs::remove_dir(dir);
+        }
     }
 }
 
