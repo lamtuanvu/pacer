@@ -67,13 +67,18 @@ describe("live guard (D3)", () => {
     await expect(main(["native-plugin-stdio", "--id", "missing", "--keep"])).rejects.toThrow("usage: live native-plugin-stdio");
     await expect(main(["native-stdio", "--id", "missing", "--stop-service"])).rejects.toThrow("--stop-service is only valid");
     await expect(main(["status", "--native-plugin-host"])).rejects.toThrow("--native-plugin-host is only valid for up");
+    await expect(main(["status", "--ts-plugin-host"])).rejects.toThrow("--ts-plugin-host is only valid for up");
     await expect(up("plugin-host", undefined, tmpDir(), undefined, undefined, false, false, false, {}, false, true)).rejects.toThrow("requires --front-door rust");
+    await expect(up("ts-plugin-host", undefined, tmpDir(), undefined, undefined, false, false, false, {}, false, false, true)).rejects.toThrow("--ts-plugin-host requires --front-door rust");
+    await expect(up("both-plugin-host", undefined, tmpDir(), undefined, "rust", false, false, false, {}, false, true, true)).rejects.toThrow("cannot combine --native-plugin-host with --ts-plugin-host");
+    await expect(main(["up", "--native-plugin-host", "--ts-plugin-host"])).rejects.toThrow("cannot combine --native-plugin-host with --ts-plugin-host");
   });
-  test("fixed plugin owner mode requires a healthy native-host sandbox and takes no inputs", async () => {
-    await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust" })).rejects.toThrow("--native-plugin-host sandbox");
-    await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust", nativePluginHost: true, nativeForwardOps: "*" })).rejects.toThrow("without forwarding");
-    await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust", nativePluginHost: true })).rejects.toThrow("healthy sandbox");
-    await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust", nativePluginHost: true, stopped: true })).rejects.toThrow("healthy sandbox");
+  test("fixed plugin owner mode requires a healthy native-owner sandbox and takes no inputs", async () => {
+    await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust" })).rejects.toThrow("pluginOwner native");
+    await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust", pluginOwner: "ts" })).rejects.toThrow("pluginOwner native");
+    await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust", pluginOwner: "native", nativeForwardOps: "*" })).rejects.toThrow("without forwarding");
+    await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust", pluginOwner: "native" })).rejects.toThrow("healthy sandbox");
+    await expect(exerciseNativePluginOwner({ ...fixture(), frontDoor: "rust", pluginOwner: "native", stopped: true })).rejects.toThrow("healthy sandbox");
     await expect(main(["native-plugin-owner", "--id", "missing", "--stop-service"])).rejects.toThrow("--stop-service is only valid");
     await expect(main(["native-plugin-owner", "--id", "missing", "--", "serve"])).rejects.toThrow("usage: live native-plugin-owner");
     await expect(main(["native-plugin-owner"])).rejects.toThrow("usage: live native-plugin-owner");
@@ -362,6 +367,17 @@ test("the rust front door runs the Rust binary and points it at the checkout cor
   expect(pacerArgv({})).toEqual(core);
   expect(JSON.parse(sandboxEnv(session, {}).PACER_CORE_ARGV!)).toEqual(core);
   expect(environmentScript(session)).toContain("export PACER_CORE_ARGV=");
+});
+
+test("the native plugin owner is default-on; --ts-plugin-host writes PACER_NATIVE_PLUGIN_HOST=0", () => {
+  const rust = { ...fixture(), frontDoor: "rust" as const, pluginOwner: "native" as const };
+  expect(sandboxEnv(rust, {}).PACER_NATIVE_PLUGIN_HOST).toBeUndefined();
+  expect(environmentScript(rust)).not.toContain("PACER_NATIVE_PLUGIN_HOST");
+  const ts = { ...fixture(), frontDoor: "rust" as const, pluginOwner: "ts" as const };
+  expect(sandboxEnv(ts, {}).PACER_NATIVE_PLUGIN_HOST).toBe("0");
+  expect(environmentScript(ts)).toContain("export PACER_NATIVE_PLUGIN_HOST='0'");
+  const inherited = sandboxEnv(rust, { PACER_NATIVE_PLUGIN_HOST: "1" });
+  expect(inherited.PACER_NATIVE_PLUGIN_HOST).toBeUndefined();
 });
 
 test("native test-ops fixtures set probe ports, a test Core entry and forwarded ops only when chosen", async () => {
