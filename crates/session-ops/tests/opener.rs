@@ -1,4 +1,5 @@
 //! Native terminal opener contracts from B5-6.
+#![allow(clippy::unwrap_used, clippy::type_complexity)]
 
 use pacer_config::host::shell_quote;
 use pacer_foundation::Ctx;

@@ -1,5 +1,5 @@
 //! Terminal registry effects ported from `src/terminal/workspace.ts` and `login-shell.ts`.
-#![allow(clippy::result_large_err)]
+#![allow(clippy::result_large_err, clippy::type_complexity)]
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::{Ctx, api::CoreError, fsutil::write_private};
 use pacer_js_json::{js_semantics, quoted};
@@ -171,7 +171,7 @@ fn default_shell_deps() -> (String, u32, Box<dyn Fn(&[&str]) -> Result<String, (
                 .map_err(|_| ())?;
             String::from_utf8(output.stdout).map_err(|_| ())
         });
-        return (username, uid, lookup);
+        (username, uid, lookup)
     }
     #[cfg(not(unix))]
     {
@@ -255,16 +255,6 @@ fn host_version_view(dir: &Path, current: &str) -> Value {
         "older": host_older(host.as_ref(), current),
         "supported": host_supported(host.as_ref(), current, SESSION_PROTOCOL),
     })
-}
-
-fn number_file(path: &Path) -> Option<i64> {
-    let text = fs::read_to_string(path).ok()?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let value: f64 = trimmed.parse().ok()?;
-    (value.is_finite() && value.fract() == 0.0).then_some(value as i64)
 }
 
 fn read_session_state(dir: &Path) -> (u64, u64) {
@@ -405,12 +395,8 @@ pub fn start_reserved_shell(ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
 pub async fn stop_terminal_session(ctx: &Ctx, id: &str) -> Result<(), CoreError> {
     stop_run(&root(ctx).join(id), 2000)
         .await
-        .map_err(|error| internal(error))?;
+        .map_err(internal)?;
     Ok(())
-}
-
-fn well_formed(entry: &Value) -> bool {
-    entry["payload"].is_string() && entry["id"].as_str().is_some()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -489,6 +475,7 @@ pub fn reservation_set(value: &Value, key: &str, entry: Value) -> Result<Value, 
     }
 }
 
+#[allow(clippy::result_unit_err)] // mirrors JS reservations read contract
 pub fn read_reservations_raw(ctx: &Ctx) -> Result<Value, ()> {
     let path = root(ctx).join("requests.json");
     let Ok(bytes) = fs::read(path) else {
@@ -552,7 +539,7 @@ pub struct NativeParts;
 
 impl NativeParts {
     pub async fn list(ctx: &Ctx) -> Result<Value, CoreError> {
-        read_terminal_list(ctx).map(|rows| Value::Array(rows))
+        read_terminal_list(ctx).map(Value::Array)
     }
 
     pub fn live(ctx: &Ctx) -> Value {
