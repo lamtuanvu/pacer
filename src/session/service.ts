@@ -129,6 +129,7 @@ export function terminalSetting(ctx:Ctx,platform:NodeJS.Platform=process.platfor
   return detectTerminal(ctx,platform);
  }catch{return detectTerminal(ctx,platform);}
 }
+/** TS reference open path for Bun tests; Core `task.attach` throws unavailable (native front door). */
 export async function openSession(ctx:Ctx,id:string,target:ViewerTarget):Promise<{opened:boolean;command?:string}>{
  return withWork(ctx,{kind:"operation",id,label:"Opening session viewer"},()=>openSessionAdmitted(ctx,id,target));
 }

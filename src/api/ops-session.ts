@@ -1,9 +1,7 @@
 import { agentSessionOps } from "./ops-agent-sessions";
 import { z } from "zod";
 import type { OpDef } from "./ops";
-import { sessionInfo, openSession } from "../session/service";
-import { handBackTask, takeoverTask } from "../session/takeover";
-import { callerIdentity } from "../session/send";
+import { sessionInfo } from "../session/service";
 import { createConversation, requireConversation } from "../session/create";
 import { prepareSession } from "../session/capabilities";
 import {
@@ -208,13 +206,13 @@ export const sessionOps: Record<string, OpDef> = {
     description:
       "Stop a local headless run and resume its conversation interactively.",
     params: z.object({ id }),
-    handler: (ctx, p) => takeoverTask(ctx, p.id),
+    handler: () => unavailable(),
   }),
   "task.hand_back": op({
     description:
       "End a takeover session and hand the task back for verification.",
     params: z.object({ id }),
-    handler: (ctx, p, deps) => handBackTask(ctx, p.id, callerIdentity(ctx, deps.client, deps.clientInstance)),
+    handler: () => unavailable(),
   }),
   "task.session": op({
     description: "Session host, capabilities and available viewers.",
@@ -227,7 +225,7 @@ export const sessionOps: Record<string, OpDef> = {
       id,
       target: z.enum(["app", "orca", "here", "terminal", "tmux"]),
     }),
-    handler: (ctx, p) => openSession(ctx, p.id, p.target),
+    handler: () => unavailable(),
   }),
 };
 

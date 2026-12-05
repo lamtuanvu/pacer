@@ -21,6 +21,7 @@ test('terminal presets produce executable argv and custom templates split withou
 test('absent session returns none metadata and launch fallback, API registered',async()=>{
  const ctx=fakeCtx();task(ctx);
  expect(await sessionInfo(ctx,id)).toMatchObject({host:'none',live:false,targets:[],controller:null,viewers:0});
+ // openSession stays a TS reference (openSessionAdmitted); Core task.attach is unavailable.
  expect(await openSession(ctx,id,'tmux')).toEqual({opened:false,command:`pacer attach ${id}`});
  // task.session is native; Core callOp stubs throw unavailable — assert sessionInfo instead.
  expect(await sessionInfo(ctx,id)).toMatchObject({host:'none'});

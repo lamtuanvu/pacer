@@ -173,7 +173,7 @@ async fn orca_ready(ctx: &Ctx) -> bool {
         .unwrap_or(false)
 }
 
-fn terminal_setting(ctx: &Ctx) -> Option<String> {
+pub(crate) fn terminal_setting(ctx: &Ctx) -> Option<String> {
     let open = load_strategy(&ctx.pacer_home).ok().and_then(|strategy| {
         strategy
             .pointer("/terminal/open")

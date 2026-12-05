@@ -470,11 +470,21 @@ async fn forward_input<
                     continue;
                 }
                 if crate::native::session_lifecycle_ops::uses_admission(op.name) {
-                    use crate::native::session_lifecycle_ops::{Admission, admit};
+                    use crate::native::session_lifecycle_ops::{
+                        Admission, AdmitExtras, admit_with,
+                    };
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     // An admitted request is forwarded unchanged: the Core child answers
                     // forwarded requests concurrently, and a session start can take minutes.
-                    let result = match admit(&request_ctx, op.name, &params) {
+                    let hand_back_by = (op.name == "task.hand_back").then(|| {
+                        crate::native::task_send_ops::caller_identity(
+                            &request_ctx,
+                            request.get("client").and_then(Value::as_str),
+                            request.get("clientInstance").and_then(Value::as_str),
+                        )
+                    });
+                    let extras = AdmitExtras { hand_back_by };
+                    let result = match admit_with(&request_ctx, op.name, &params, &extras) {
                         Ok(Admission::Core) => {
                             core.write_all(&line).await?;
                             core.flush().await?;
