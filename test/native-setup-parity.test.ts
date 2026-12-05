@@ -58,7 +58,8 @@ afterAll(() => models.stop(true));
 
 const DEAD = [closedPort(), closedPort()] as const;
 // Keeps every run off the machine's pacer service, Ollama and LM Studio (the front door is built with test-ops).
-const isolated = { OLLAMA_HOST: `127.0.0.1:${DEAD[0]}`, PACER_TEST_LOCAL_SERVER_PORTS: `${DEAD[0]},${DEAD[1]}` };
+// Plugin children stay on the TypeScript owner so endpoint probes can use credential bindings.
+const isolated = { OLLAMA_HOST: `127.0.0.1:${DEAD[0]}`, PACER_TEST_LOCAL_SERVER_PORTS: `${DEAD[0]},${DEAD[1]}`, PACER_NATIVE_PLUGIN_HOST: "0" };
 
 function bin(dir: string, name: string, script: string) {
   mkdirSync(join(dir, "bin"), { recursive: true });
