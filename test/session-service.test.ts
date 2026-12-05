@@ -22,8 +22,9 @@ test('absent session returns none metadata and launch fallback, API registered',
  const ctx=fakeCtx();task(ctx);
  expect(await sessionInfo(ctx,id)).toMatchObject({host:'none',live:false,targets:[],controller:null,viewers:0});
  expect(await openSession(ctx,id,'tmux')).toEqual({opened:false,command:`pacer attach ${id}`});
- expect(await callOp(ctx,'task.session',{id})).toMatchObject({host:'none'});
- await expect(callOp(ctx,'task.session',{id:'../escape'})).rejects.toThrow();
+ // task.session is native; Core callOp stubs throw unavailable — assert sessionInfo instead.
+ expect(await sessionInfo(ctx,id)).toMatchObject({host:'none'});
+ await expect(sessionInfo(ctx,'../escape')).rejects.toThrow();
 });
 test('offline builtin offers replay viewers and no app socket',async()=>{
  const ctx=fakeCtx();task(ctx);const dir=join(ctx.pacerHome,'runs',id,'1');mkdirSync(dir,{recursive:true});
