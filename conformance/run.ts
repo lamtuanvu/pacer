@@ -32,7 +32,10 @@ export interface FrontDoor {
 /** Run one case against a host argv with a fresh home under root. Throws on failure. */
 export async function runCase(c: ConformanceCase, hostArgv: string[], root: string, door: FrontDoor = {}): Promise<void> {
   mkdirSync(root, { recursive: true });
-  const home = mkdtempSync(join(root, door.homePrefix ?? `${c.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-`));
+  // A case-name slug makes `$PACER_HOME/run/s<12 hex>.sock` longer than 103 bytes, and
+  // stdio then exits before hello (default-on owner). Callers pass a longer prefix only
+  // when they have checked the socket budget.
+  const home = mkdtempSync(join(root, door.homePrefix ?? "c-"));
   const pluginsDir = prepareHome(home);
   // Installed fixtures resolve the SDK even when root is outside the repository.
   const scope = join(home, "node_modules", "@pacer");
