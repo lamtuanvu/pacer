@@ -3,11 +3,7 @@
 use pacer_session_host::attach::{
     AttachOptions, attach_session, replay_session, write_test_recording,
 };
-use pacer_sessions::{
-    attach::AttachKeys,
-    framing::encode_record,
-    viewer::OUTPUT,
-};
+use pacer_sessions::{attach::AttachKeys, framing::encode_record, viewer::OUTPUT};
 use tempfile::tempdir;
 
 #[test]
@@ -39,7 +35,11 @@ fn replay_session_stops_on_exit_frame() {
     let out = encode_record(OUTPUT, 0.0, b"before");
     let exit = encode_record(EXIT, 1.0, br#"{"reason":"done"}"#);
     let tail = encode_record(OUTPUT, 2.0, b"after");
-    std::fs::write(dir.path().join("session.log"), [header, out, exit, tail].concat()).unwrap();
+    std::fs::write(
+        dir.path().join("session.log"),
+        [header, out, exit, tail].concat(),
+    )
+    .unwrap();
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     replay_session(dir.path(), &mut stdout, &mut stderr).unwrap();

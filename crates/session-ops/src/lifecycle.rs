@@ -627,7 +627,10 @@ pub fn admit_with(
         }
         "task.attach" => {
             let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
-            let target = params.get("target").and_then(Value::as_str).unwrap_or_default();
+            let target = params
+                .get("target")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let ctx = ctx.clone();
             let id = id.to_owned();
             let target = target.to_owned();
@@ -645,9 +648,7 @@ pub fn admit_with(
                             })
                     })
                     .join()
-                    .map_err(|_| {
-                        CoreError::new(Code::Unavailable, "task attach worker panicked")
-                    })?
+                    .map_err(|_| CoreError::new(Code::Unavailable, "task attach worker panicked"))?
             })?;
             Ok(Admission::Native(reply))
         }

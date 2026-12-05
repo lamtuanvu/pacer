@@ -17,6 +17,8 @@ use pacer_sessions::{
 };
 use pacer_store::{StoreError, TaskStore};
 use serde_json::{Map, Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
@@ -24,8 +26,6 @@ use std::{
     path::Path,
     time::Duration,
 };
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
 
 pub fn parse_opencode_sessions(text: &str, task_id: &str) -> Option<String> {
     let parsed: Value = serde_json::from_str(text).ok()?;
@@ -43,7 +43,9 @@ pub fn parse_opencode_sessions(text: &str, task_id: &str) -> Option<String> {
             Value::Object(row) => {
                 let title = row.get("title").and_then(Value::as_str);
                 let id = row.get("id").and_then(Value::as_str);
-                if id.is_some_and(|id| !id.trim().is_empty()) && title == Some(&format!("pacer {task_id}")) {
+                if id.is_some_and(|id| !id.trim().is_empty())
+                    && title == Some(&format!("pacer {task_id}"))
+                {
                     rows.push(row.clone());
                 }
                 for key in ["sessions", "data", "items", "result"] {
@@ -75,9 +77,10 @@ pub fn parse_opencode_sessions(text: &str, task_id: &str) -> Option<String> {
             });
         match v {
             Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
-            Some(Value::String(s)) => s.parse::<f64>().ok().unwrap_or_else(|| {
-                chrono_like_parse(s)
-            }),
+            Some(Value::String(s)) => s
+                .parse::<f64>()
+                .ok()
+                .unwrap_or_else(|| chrono_like_parse(s)),
             _ => 0.0,
         }
     };
@@ -96,16 +99,9 @@ fn chrono_like_parse(s: &str) -> f64 {
 fn runner_agent(executor: &str) -> Option<&str> {
     let (left, _) = executor.split_once('@').unwrap_or((executor, ""));
     let (agent, _) = left.split_once('#').unwrap_or((left, ""));
-    [
-        "codex",
-        "claude-code",
-        "cursor",
-        "grok",
-        "opencode",
-        "agy",
-    ]
-    .contains(&agent)
-    .then_some(agent)
+    ["codex", "claude-code", "cursor", "grok", "opencode", "agy"]
+        .contains(&agent)
+        .then_some(agent)
 }
 
 fn is_cursor_family(agent: &str) -> bool {
@@ -113,11 +109,16 @@ fn is_cursor_family(agent: &str) -> bool {
 }
 
 fn compatible_build_session(session: &Value, agent: &str, product: Option<&str>) -> bool {
-    product.is_none_or(|product| session.get("product").and_then(Value::as_str).unwrap_or(agent) == product)
+    product.is_none_or(|product| {
+        session
+            .get("product")
+            .and_then(Value::as_str)
+            .unwrap_or(agent)
+            == product
+    })
 }
 
-const INCOMPATIBLE_TAKEOVER: &str =
-    "The current CLI is a different product from the one that created this session. Start a new task to use it.";
+const INCOMPATIBLE_TAKEOVER: &str = "The current CLI is a different product from the one that created this session. Start a new task to use it.";
 
 fn missing_session(executor: &str) -> String {
     format!(
@@ -159,7 +160,10 @@ fn executor_env(base: BTreeMap<String, String>, task_id: &str) -> BTreeMap<Strin
     ] {
         env.remove(key);
     }
-    if env.get("PACER_ROLE").is_some_and(|role| role == "orchestrator") {
+    if env
+        .get("PACER_ROLE")
+        .is_some_and(|role| role == "orchestrator")
+    {
         env.remove("PACER_ROLE");
     }
     env.insert("PACER_ROLE".into(), "executor".into());
@@ -242,21 +246,25 @@ async fn run_argv(
     }
 }
 
-async fn resolve_cursor_product(deps: &TerminalDeps, agent: &str, env: &BTreeMap<String, String>) -> Result<Option<&'static str>, CoreError> {
-    let binary = if agent == "grok" { "grok" } else { "cursor-agent" };
+async fn resolve_cursor_product(
+    deps: &TerminalDeps,
+    agent: &str,
+    env: &BTreeMap<String, String>,
+) -> Result<Option<&'static str>, CoreError> {
+    let binary = if agent == "grok" {
+        "grok"
+    } else {
+        "cursor-agent"
+    };
     let Some(path) = deps.which(binary) else {
         if agent == "cursor" {
-            return Err(conflict("cursor-agent was not found. Install the Cursor CLI."));
+            return Err(conflict(
+                "cursor-agent was not found. Install the Cursor CLI.",
+            ));
         }
         return Ok(None);
     };
-    let outcome = run_argv(
-        vec![path, "--version".into()],
-        Path::new("/"),
-        env,
-        3_000,
-    )
-    .await;
+    let outcome = run_argv(vec![path, "--version".into()], Path::new("/"), env, 3_000).await;
     let banner = outcome.stdout.trim();
     if agent == "grok" {
         if banner.contains("grok ") {
@@ -325,7 +333,9 @@ pub async fn takeover_task(
         },
     )
     .map_err(|_| conflict("Taking over task is already in progress"))?;
-    _blocker.claim().map_err(|_| conflict("Taking over task is already in progress"))?;
+    _blocker
+        .claim()
+        .map_err(|_| conflict("Taking over task is already in progress"))?;
 
     let mut store = TaskStore::open(&ctx.pacer_home).map_err(internal)?;
     let Some(task) = store.read(id).map_err(internal)? else {
@@ -347,8 +357,12 @@ pub async fn takeover_task(
                 .unwrap_or("Take over is unavailable."),
         ));
     }
-    let run = task.get("run").ok_or_else(|| conflict("Take over requires an active run."))?;
-    let run_dir = run["dir"].as_str().ok_or_else(|| conflict("Take over requires an active run."))?;
+    let run = task
+        .get("run")
+        .ok_or_else(|| conflict("Take over requires an active run."))?;
+    let run_dir = run["dir"]
+        .as_str()
+        .ok_or_else(|| conflict("Take over requires an active run."))?;
     let run_dir = Path::new(run_dir);
     let executor = run["executor"].as_str().unwrap_or("");
     let workdir = run["workdir"]
@@ -419,7 +433,10 @@ pub async fn takeover_task(
             {
                 return Err(store_conflict());
             }
-            let current_dir = task.pointer("/run/dir").and_then(Value::as_str).unwrap_or("");
+            let current_dir = task
+                .pointer("/run/dir")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             if current_dir != run_dir_string {
                 return Err(store_conflict());
             }
@@ -498,7 +515,9 @@ fn store_conflict() -> StoreError {
 
 fn map_store(error: StoreError) -> CoreError {
     match error {
-        StoreError::UnknownTask(id) => CoreError::new(Code::UnknownTask, format!("unknown task {id}")),
+        StoreError::UnknownTask(id) => {
+            CoreError::new(Code::UnknownTask, format!("unknown task {id}"))
+        }
         StoreError::Admission(message) => conflict(message),
         StoreError::Conflict => conflict("The task's active run changed; try again."),
         other => internal(other),
@@ -552,9 +571,8 @@ pub fn hand_back_task(ctx: &Ctx, id: &str, by: &str) -> Result<Value, CoreError>
                 "Handed back by {}",
                 if label.is_empty() { "a viewer" } else { &label }
             );
-            write_report(Path::new(dir), "done", &summary, Some(ReportSource::User)).map_err(|error| {
-                StoreError::Admission(error.to_string())
-            })?;
+            write_report(Path::new(dir), "done", &summary, Some(ReportSource::User))
+                .map_err(|error| StoreError::Admission(error.to_string()))?;
             Ok(json!({"id": id, "state": "handed_back"}))
         })
         .map_err(map_store)

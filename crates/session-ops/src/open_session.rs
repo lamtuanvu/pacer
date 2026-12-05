@@ -85,9 +85,8 @@ pub async fn open_session(
                 .and_then(Value::as_str)
                 .or_else(|| task.pointer("/brief/repo").and_then(Value::as_str))
                 .unwrap_or("");
-            let attach = attach_command(id).map_err(|_| {
-                CoreError::new(Code::InvalidInput, "invalid session task id")
-            })?;
+            let attach = attach_command(id)
+                .map_err(|_| CoreError::new(Code::InvalidInput, "invalid session task id"))?;
             deps.run(
                 vec![
                     "orca".into(),
@@ -111,15 +110,10 @@ pub async fn open_session(
         });
     }
 
-    let attach = attach_command(id).map_err(|_| {
-        CoreError::new(Code::InvalidInput, "invalid session task id")
-    })?;
+    let attach = attach_command(id)
+        .map_err(|_| CoreError::new(Code::InvalidInput, "invalid session task id"))?;
     if target == "tmux" {
-        let argv = vec![
-            "tmux".into(),
-            "split-window".into(),
-            attach.clone(),
-        ];
+        let argv = vec!["tmux".into(), "split-window".into(), attach.clone()];
         return Ok(if deps.run(argv, 15_000).await.code == 0 {
             json!({"opened": true})
         } else {
@@ -159,7 +153,6 @@ fn load_orca_workers(ctx: &Ctx) -> Vec<Value> {
         .map(|workers| workers.values().cloned().collect())
         .unwrap_or_default()
 }
-
 
 pub(crate) async fn open_session_native(
     ctx: &Ctx,

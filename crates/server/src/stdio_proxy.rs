@@ -470,7 +470,9 @@ async fn forward_input<
                     continue;
                 }
                 if crate::native::session_lifecycle_ops::uses_admission(op.name) {
-                    use crate::native::session_lifecycle_ops::{Admission, AdmitExtras, admit_with};
+                    use crate::native::session_lifecycle_ops::{
+                        Admission, AdmitExtras, admit_with,
+                    };
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
                     // An admitted request is forwarded unchanged: the Core child answers
                     // forwarded requests concurrently, and a session start can take minutes.

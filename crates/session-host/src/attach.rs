@@ -108,11 +108,7 @@ mod raw_mode {
     }
 }
 
-pub async fn attach_session(
-    dir: &Path,
-    options: AttachOptions,
-    label: &str,
-) -> io::Result<i32> {
+pub async fn attach_session(dir: &Path, options: AttachOptions, label: &str) -> io::Result<i32> {
     let _label = label;
     if options.replay || dir.join("exit").exists() {
         replay_session(dir, &mut io::stdout().lock(), &mut io::stderr().lock())?;
@@ -134,8 +130,8 @@ pub fn replay_session(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> io::Result<()> {
-    let read =
-        read_recording(dir, None).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let read = read_recording(dir, None)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     if let Some(checkpoint) = read.checkpoint {
         let data = serde_json::to_vec(&checkpoint)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -245,11 +241,11 @@ async fn admit_remote(stream: &mut UnixStream) -> io::Result<()> {
         };
         return match result {
             Ok(None) => Ok(()),
-            Ok(Some(reason)) => Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                reason,
+            Ok(Some(reason)) => Err(io::Error::new(io::ErrorKind::PermissionDenied, reason)),
+            Err(error) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                error.to_string(),
             )),
-            Err(error) => Err(io::Error::new(io::ErrorKind::InvalidData, error.to_string())),
         };
     }
 }
@@ -265,8 +261,10 @@ async fn handle_socket_frame(
 ) -> io::Result<bool> {
     if *kind == frame_type::CONTROL && shared.is_none() {
         let state: Value = serde_json::from_slice(data).map_err(io::Error::other)?;
-        let negotiated =
-            negotiate(parse_versions(state.get("versions").unwrap_or(&Value::Null)), SESSION_PROTOCOL);
+        let negotiated = negotiate(
+            parse_versions(state.get("versions").unwrap_or(&Value::Null)),
+            SESSION_PROTOCOL,
+        );
         let is_shared = negotiated.is_some_and(|minor| minor >= 2);
         *shared = Some(is_shared);
         if is_shared {

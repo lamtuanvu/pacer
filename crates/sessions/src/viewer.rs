@@ -14,8 +14,8 @@ pub fn render_session_frame(
 ) -> io::Result<bool> {
     match frame_type {
         SNAPSHOT => {
-            let snapshot: Value =
-                serde_json::from_slice(data).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            let snapshot: Value = serde_json::from_slice(data)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             let scrollback = snapshot["scrollbackAnsi"].as_str().unwrap_or("");
             let screen = snapshot["screenAnsi"].as_str().unwrap_or("");
             write!(stdout, "\x1b[0m\x1b[2J\x1b[H{scrollback}{screen}")?;

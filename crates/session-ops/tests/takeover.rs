@@ -30,7 +30,10 @@ fn parse_opencode_sessions_selects_newest_matching_title() {
         {"id":"new","title":"pacer t","time":{"updated":20}},
         {"id":"other","title":"pacer other","time":{"updated":50}}
     ]);
-    assert_eq!(parse_opencode_sessions(&rows.to_string(), "t").as_deref(), Some("new"));
+    assert_eq!(
+        parse_opencode_sessions(&rows.to_string(), "t").as_deref(),
+        Some("new")
+    );
 }
 
 #[test]
