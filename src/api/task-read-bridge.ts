@@ -1,8 +1,7 @@
-import { sessionProbeParts } from "./session-probe-bridge";
 import { taskDetailEnrichment } from "../core/task-detail";
 import type { Ctx } from "../types";
 
-/** Injection payload for native `task.get` (session probe + TypeScript enrichment). */
+/** TypeScript-only enrichment for native `task.get` (session probe is native). */
 export async function taskReadParts(ctx: Ctx, id: string) {
-  return { ...sessionProbeParts(ctx), enrichment: await taskDetailEnrichment(ctx, id) };
+  return { enrichment: await taskDetailEnrichment(ctx, id) };
 }

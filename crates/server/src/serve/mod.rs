@@ -558,14 +558,7 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             } else {
                 None
             };
-            let session_sync = if crate::native::needs_session_probe(op.name) {
-                state.core.target().await.map(|target| {
-                    Box::pin(crate::native::session_sync::http(Some(target)))
-                        as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
+            let session_sync = None;
             let task_read_sync = if crate::native::needs_task_read_bridge(op.name) {
                 let id = params
                     .get("id")

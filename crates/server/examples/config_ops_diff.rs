@@ -192,7 +192,7 @@ async fn main() -> io::Result<()> {
             "terminal.list" | "terminal.create" | "terminal.rename" | "terminal.close"
         ) {
             let params = input["params"].clone();
-            let result = pacer_task_ops::terminal_ops::call(&ctx, name, params).await;
+            let result = pacer_session_ops::terminal_ops::call(&ctx, name, params).await;
             let output = match result {
                 Ok(value) => json!({"result":value}),
                 Err(error) => error.body(),
