@@ -36,6 +36,35 @@ fn request(server: &Server, path: &str, extra: &[&str]) -> std::process::Output 
         .output()
         .unwrap()
 }
+
+/// Direct children of `parent` (one pid per `pgrep -P` line). Native owner default-on
+/// can leave more than the private core under `pacer serve`.
+fn child_pids(parent: u32) -> Vec<String> {
+    let out = Command::new("pgrep")
+        .args(["-P", &parent.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn kill_pids(signal: &str, pids: &[String]) {
+    for pid in pids {
+        assert!(
+            Command::new("kill")
+                .args([signal, pid])
+                .status()
+                .unwrap()
+                .success(),
+            "kill {signal} {pid}"
+        );
+    }
+}
 #[test]
 fn core_receives_the_bound_public_port_instead_of_the_ambient_port() {
     let home = tempfile::tempdir().unwrap();
@@ -231,18 +260,12 @@ finally{ws.close();peer?.destroy();unix.close();}
         "{:?}",
         response
     );
-    let children = Command::new("pgrep")
-        .args(["-P", &server.child.id().to_string()])
-        .output()
-        .unwrap();
-    let pid = String::from_utf8(children.stdout).unwrap();
+    let before = child_pids(server.child.id());
     assert!(
-        Command::new("kill")
-            .args(["-KILL", pid.trim()])
-            .status()
-            .unwrap()
-            .success()
+        !before.is_empty(),
+        "expected at least the private core under serve"
     );
+    kill_pids("-KILL", &before);
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(
         String::from_utf8_lossy(&request(&server, "/v3/hello", &[]).stdout),
@@ -256,33 +279,30 @@ finally{ws.close();peer?.destroy();unix.close();}
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Even SIGKILL must close the ownership pipe and stop the private core.
-    let children = Command::new("pgrep")
-        .args(["-P", &server.child.id().to_string()])
-        .output()
-        .unwrap();
-    let core_pid = String::from_utf8(children.stdout).unwrap();
-    assert!(!core_pid.trim().is_empty());
+    // Even SIGKILL must close the ownership pipe and stop private children (core and,
+    // when native owner is default-on, the plugin-owner sibling).
+    let private = child_pids(server.child.id());
+    assert!(!private.is_empty());
     Command::new("kill")
         .args(["-KILL", &server.child.id().to_string()])
         .status()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let alive = Command::new("kill")
-            .args(["-0", core_pid.trim()])
-            .stderr(Stdio::null())
-            .status()
-            .unwrap()
-            .success();
+        let alive = private.iter().any(|pid| {
+            Command::new("kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        });
         if !alive {
             break;
         }
         if Instant::now() >= deadline {
-            let _ = Command::new("kill")
-                .args(["-KILL", core_pid.trim()])
-                .status();
-            panic!("internal core survived the front door");
+            kill_pids("-KILL", &private);
+            panic!("internal children survived the front door");
         }
         std::thread::sleep(Duration::from_millis(50));
     }
