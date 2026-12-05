@@ -31,7 +31,11 @@ pub struct StoredAgentSession {
     pub attempts: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    #[serde(rename = "accountKey", default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "accountKey",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
     pub account_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<Value>,
@@ -74,7 +78,10 @@ fn open_store(pacer_home: &Path, strict: bool) -> Result<Option<ReadOnlyConnecti
     }
 }
 
-fn with_session_store<T>(ctx: &Ctx, read: impl FnOnce(&ReadOnlyConnection) -> T) -> Result<T, CoreError> {
+fn with_session_store<T>(
+    ctx: &Ctx,
+    read: impl FnOnce(&ReadOnlyConnection) -> T,
+) -> Result<T, CoreError> {
     let strict = false;
     let Some(conn) = open_store(&ctx.pacer_home, strict)? else {
         return Err(conflict("Session reservations could not be read"));
@@ -106,10 +113,16 @@ fn revision_hash(sessions: &[StoredAgentSession]) -> String {
         .iter()
         .map(|s| json!([s.id, s.rev, s.state]))
         .collect();
-    format!("{:x}", Sha256::digest(serde_json::to_string(&body).unwrap_or_else(|_| "[]".into())))
+    format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_string(&body).unwrap_or_else(|_| "[]".into()))
+    )
 }
 
-fn probe_sessions(ctx: &Ctx, sessions: &mut Vec<StoredAgentSession>) -> Vec<(StoredAgentSession, bool)> {
+fn probe_sessions(
+    ctx: &Ctx,
+    sessions: &mut Vec<StoredAgentSession>,
+) -> Vec<(StoredAgentSession, bool)> {
     let mut observed = Vec::new();
     sessions.retain(|session| {
         let dir = ctx
@@ -132,11 +145,12 @@ pub fn active_agent_sessions(ctx: &Ctx) -> Vec<StoredAgentSession> {
         if !conn.tables.contains("agent_sessions") {
             return Vec::new();
         }
-        let mut sessions: Vec<StoredAgentSession> = rows(conn, "SELECT record FROM agent_sessions ORDER BY id")
-            .into_iter()
-            .filter_map(|record| parse_session(&record).ok())
-            .filter(|s| s.state != "ended")
-            .collect();
+        let mut sessions: Vec<StoredAgentSession> =
+            rows(conn, "SELECT record FROM agent_sessions ORDER BY id")
+                .into_iter()
+                .filter_map(|record| parse_session(&record).ok())
+                .filter(|s| s.state != "ended")
+                .collect();
         probe_sessions(ctx, &mut sessions)
             .into_iter()
             .filter(|(session, alive)| session.state == "starting" || *alive)
@@ -151,11 +165,12 @@ pub fn agent_sessions_revision(ctx: &Ctx) -> String {
         if !conn.tables.contains("agent_sessions") {
             return format!("{:x}", Sha256::digest("[]"));
         }
-        let mut sessions: Vec<StoredAgentSession> = rows(conn, "SELECT record FROM agent_sessions ORDER BY id")
-            .into_iter()
-            .filter_map(|record| parse_session(&record).ok())
-            .filter(|s| s.state != "ended")
-            .collect();
+        let mut sessions: Vec<StoredAgentSession> =
+            rows(conn, "SELECT record FROM agent_sessions ORDER BY id")
+                .into_iter()
+                .filter_map(|record| parse_session(&record).ok())
+                .filter(|s| s.state != "ended")
+                .collect();
         let base = revision_hash(&sessions);
         let live: Vec<_> = probe_sessions(ctx, &mut sessions)
             .into_iter()
@@ -346,14 +361,16 @@ pub fn conversation_activity(run: &RunState) -> &'static str {
 fn owner_task(ctx: &Ctx, task_id: &str, active_count: usize) -> Result<Value, CoreError> {
     let mut store = TaskStore::open(&ctx.pacer_home)
         .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
-    let Some(task) = store.read(task_id).map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
+    let Some(task) = store
+        .read(task_id)
+        .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
     else {
         return Err(CoreError::new(
             Code::UnknownTask,
             format!("unknown task {task_id}"),
         ));
     };
-  let mut row = task.clone();
+    let mut row = task.clone();
     if active_count > 0 {
         row["activeAgentSessions"] = json!(active_count);
     }
@@ -389,7 +406,11 @@ fn view_session(ctx: &Ctx, session: StoredAgentSession, owner: Option<Value>) ->
     } else {
         session.state.as_str()
     };
-    let activity = if live { conversation_activity(&run) } else { "ended" };
+    let activity = if live {
+        conversation_activity(&run)
+    } else {
+        "ended"
+    };
     let cols = state["cols"].as_u64().unwrap_or(120);
     let rows_n = state["rows"].as_u64().unwrap_or(40);
     let controller = if live {
@@ -433,7 +454,11 @@ pub fn list_agent_sessions(ctx: &Ctx, task_id: Option<&str>) -> Result<Vec<Value
     if let Some(task) = task_id {
         let mut store = TaskStore::open(&ctx.pacer_home)
             .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?;
-        if store.read(task).map_err(|e| CoreError::new(Code::Internal, e.to_string()))?.is_none() {
+        if store
+            .read(task)
+            .map_err(|e| CoreError::new(Code::Internal, e.to_string()))?
+            .is_none()
+        {
             return Err(CoreError::new(
                 Code::UnknownTask,
                 format!("unknown task {task}"),
@@ -447,7 +472,10 @@ pub fn list_agent_sessions(ctx: &Ctx, task_id: Option<&str>) -> Result<Vec<Value
         *count_map.entry(s.task_id.clone()).or_insert(0) += 1;
     }
     let sql = if let Some(task) = task_id {
-        format!("SELECT record FROM agent_sessions WHERE task='{}' ORDER BY rowid", task.replace('\'', "''"))
+        format!(
+            "SELECT record FROM agent_sessions WHERE task='{}' ORDER BY rowid",
+            task.replace('\'', "''")
+        )
     } else {
         "SELECT record FROM agent_sessions ORDER BY rowid DESC LIMIT 1000".into()
     };
@@ -469,8 +497,12 @@ pub fn list_agent_sessions(ctx: &Ctx, task_id: Option<&str>) -> Result<Vec<Value
         .into_values()
         .map(|s| {
             let owner = owners.entry(s.task_id.clone()).or_insert_with(|| {
-                owner_task(ctx, &s.task_id, count_map.get(&s.task_id).copied().unwrap_or(0))
-                    .unwrap_or(Value::Null)
+                owner_task(
+                    ctx,
+                    &s.task_id,
+                    count_map.get(&s.task_id).copied().unwrap_or(0),
+                )
+                .unwrap_or(Value::Null)
             });
             counts.insert(s.id.clone());
             view_session(ctx, s, Some(owner.clone()))
@@ -497,7 +529,8 @@ pub fn get_agent_session(ctx: &Ctx, task_id: &str, id: &str) -> Result<Value, Co
             format!("unknown task {task_id}"),
         ));
     }
-    let conn = open_store(&ctx.pacer_home, false)?.ok_or_else(|| conflict("Session reservations could not be read"))?;
+    let conn = open_store(&ctx.pacer_home, false)?
+        .ok_or_else(|| conflict("Session reservations could not be read"))?;
     let sql = format!(
         "SELECT record FROM agent_sessions WHERE id='{}' AND task='{}'",
         id.replace('\'', "''"),
