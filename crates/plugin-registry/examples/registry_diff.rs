@@ -134,7 +134,8 @@ fn call_authority_op(input: Value) -> Result<(), Box<dyn std::error::Error>> {
         return write_error("invalid_input", "missing id");
     };
     let method = input["method"].as_str().unwrap_or("diagnostic.ping");
-    let issue: CallIssue = serde_json::from_value(input.get("issue").cloned().unwrap_or(json!({})))?;
+    let issue: CallIssue =
+        serde_json::from_value(input.get("issue").cloned().unwrap_or(json!({})))?;
     match reg.call_authority(&ctx, id, method, &issue) {
         Ok(result) => writeln!(io::stdout(), "{}", json!({"result": result}))?,
         Err(error) => writeln!(
@@ -155,7 +156,8 @@ fn owner_call_op(input: Value) -> Result<(), Box<dyn std::error::Error>> {
     let method = input["method"].as_str().unwrap_or("diagnostic.ping");
     let params = input.get("params").cloned().unwrap_or(json!({}));
     let deadline_ms = input.get("deadlineMs").and_then(Value::as_u64);
-    let issue: CallIssue = serde_json::from_value(input.get("issue").cloned().unwrap_or(json!({})))?;
+    let issue: CallIssue =
+        serde_json::from_value(input.get("issue").cloned().unwrap_or(json!({})))?;
     match reg.owner_call(&ctx, id, method, params, deadline_ms, &issue) {
         Ok(result) => writeln!(
             io::stdout(),
@@ -187,10 +189,7 @@ fn answer_op(input: Value) -> Result<(), Box<dyn std::error::Error>> {
         return write_error("invalid_input", "missing method");
     };
     let params = input.get("params").cloned().unwrap_or_else(|| json!({}));
-    let manifest = input
-        .get("manifest")
-        .cloned()
-        .ok_or("missing manifest")?;
+    let manifest = input.get("manifest").cloned().ok_or("missing manifest")?;
     let mut sealed = HashSet::new();
     if let Some(items) = input.get("coreMethods").and_then(Value::as_array) {
         for item in items {
@@ -204,7 +203,12 @@ fn answer_op(input: Value) -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
     let deadline = Instant::now() + Duration::from_secs(30);
-    match runtime.block_on(HostAnswers::answer(answers.as_ref(), method, params, deadline)) {
+    match runtime.block_on(HostAnswers::answer(
+        answers.as_ref(),
+        method,
+        params,
+        deadline,
+    )) {
         Ok(result) => writeln!(io::stdout(), "{}", json!({"result": result}))?,
         Err(error) => writeln!(io::stdout(), "{}", json!({"error": error}))?,
     }

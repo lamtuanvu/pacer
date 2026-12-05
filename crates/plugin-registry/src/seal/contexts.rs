@@ -1,9 +1,11 @@
 //! Host snapshot and attach contexts (`nativeHostSnapshots`, Orca, worktree, executor).
 
-use crate::registry::{invalid_input, not_found, plugin_config, plugin_unavailable, InnerEntry, PluginRegistry};
+use crate::registry::{
+    InnerEntry, PluginRegistry, invalid_input, not_found, plugin_config, plugin_unavailable,
+};
 use pacer_config::strategy::load_strategy;
-use pacer_foundation::{api::CoreError, Ctx};
-use serde_json::{json, Value};
+use pacer_foundation::{Ctx, api::CoreError};
+use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     os::unix::fs::PermissionsExt,
@@ -20,9 +22,7 @@ pub(crate) fn attach_contexts(
     worktree_base: Option<&str>,
 ) -> Result<(), CoreError> {
     let resources = sealed["resources"].clone();
-    if resources["hosts"]
-        .as_array()
-        .is_some_and(|h| !h.is_empty())
+    if resources["hosts"].as_array().is_some_and(|h| !h.is_empty())
         && grants.iter().any(|g| g == "hosts")
     {
         sealed["hostSnapshots"] = Value::Array(host_snapshots(reg, ctx, id, entry, &resources)?);
@@ -65,7 +65,10 @@ fn host_snapshots(
     let provider_id = providers[0].clone();
     let (provider_generation, provider_process) =
         reg.with_entry(ctx, &provider_id, |entry, _, _| {
-            Ok((host_generation(ctx, &provider_id, entry), entry.native_pid.unwrap_or(0)))
+            Ok((
+                host_generation(ctx, &provider_id, entry),
+                entry.native_pid.unwrap_or(0),
+            ))
         })?;
     let hosts = resources["hosts"].as_array().cloned().unwrap_or_default();
     let strategy = load_strategy(&ctx.pacer_home).unwrap_or(Value::Null);
@@ -78,7 +81,9 @@ fn host_snapshots(
             continue;
         }
         let host = hosts_cfg.and_then(|m| m.get(&alias));
-        if host.is_none() || host.and_then(|h| h.get("paused")).and_then(Value::as_bool) == Some(true) {
+        if host.is_none()
+            || host.and_then(|h| h.get("paused")).and_then(Value::as_bool) == Some(true)
+        {
             return Err(not_found("configured host alias is unavailable"));
         }
         let fingerprint = op["hostFingerprint"]
@@ -153,9 +158,9 @@ fn which(ctx: &Ctx, bin: &str) -> Option<PathBuf> {
     let path = ctx.env.get("PATH")?;
     for dir in path.split(':').filter(|d| !d.is_empty()) {
         let candidate = Path::new(dir).join(bin);
-        if std::fs::metadata(&candidate).is_ok_and(|meta| {
-            meta.is_file() && meta.permissions().mode() & 0o111 != 0
-        }) {
+        if std::fs::metadata(&candidate)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        {
             return Some(candidate);
         }
     }

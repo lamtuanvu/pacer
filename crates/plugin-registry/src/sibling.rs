@@ -1,6 +1,6 @@
 //! Bundled native sibling inspection (`src/plugins/native-bundled.ts`).
 
-use crate::{refusal, RegistryEnv};
+use crate::{RegistryEnv, refusal};
 use std::{path::Path, process::Command};
 
 pub fn refusal(name: &str, env: &RegistryEnv) -> Option<String> {

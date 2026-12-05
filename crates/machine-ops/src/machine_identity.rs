@@ -769,9 +769,8 @@ const AUDIT_MAX_BYTES: u64 = 1024 * 1024;
 const AUDIT_REFUSALS_PER_MINUTE: u32 = 10;
 
 #[allow(clippy::expect_used)]
-static PURPOSE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(PURPOSE_RE).expect("purpose pattern compiles")
-});
+static PURPOSE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(PURPOSE_RE).expect("purpose pattern compiles"));
 
 fn signed_message(plugin_id: &str, purpose: &str, payload: &[u8]) -> Vec<u8> {
     let mut out = format!("{SIG_DOMAIN}\0{plugin_id}\0{purpose}\0").into_bytes();
@@ -834,7 +833,8 @@ fn audit_append(ctx: &Ctx, line: Value) -> Result<(), CoreError> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    std::io::Write::write_all(&mut options.open(&path).map_err(io_error)?, &bytes).map_err(io_error)?;
+    std::io::Write::write_all(&mut options.open(&path).map_err(io_error)?, &bytes)
+        .map_err(io_error)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -895,10 +895,7 @@ pub fn audit_signature(
     line.insert("pluginId".into(), Value::String(plugin_id.into()));
     line.insert("purpose".into(), Value::String(purpose.into()));
     if let Some(payload) = payload {
-        line.insert(
-            "sha256".into(),
-            Value::String(sha256_hex(payload)),
-        );
+        line.insert("sha256".into(), Value::String(sha256_hex(payload)));
     }
     line.insert("outcome".into(), Value::String(outcome.into()));
     if let Some(reason) = reason {

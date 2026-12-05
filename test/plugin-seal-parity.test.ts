@@ -93,6 +93,7 @@ test("call authority parity for reads commands and http", async () => {
     writes: [],
     commands: [{ argv: ["/bin/echo", "hi"], timeoutMs: 1000 }],
     http: { hosts: ["example.com"] },
+    stores: [],
   };
   const ts = normalizeAuthority(
     reg.nativeIssueCallAuthority(ctx, id, {

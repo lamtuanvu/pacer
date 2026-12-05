@@ -7,14 +7,14 @@ mod provided;
 mod tests;
 
 use crate::{
-    registry::{plugin_unavailable, InnerEntry, PluginRegistry},
+    registry::{InnerEntry, PluginRegistry, plugin_unavailable},
     spawn::spawn_spec,
     states::enabled,
 };
-use pacer_foundation::{api::CoreError, Ctx};
+use pacer_foundation::{Ctx, api::CoreError};
 use pacer_plugin_capabilities::minimal_environment;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -35,10 +35,8 @@ const CORE_READ_METHODS: &[&str] = &[
     "capability.fs.readRange",
 ];
 const PLANNER_EFFECTS: &[&str] = &["planner.install", "planner.uninstall"];
-const PLANNER_COMMAND_METHODS: &[&str] = &[
-    "capability.planner.run",
-    "capability.process.outputChunk",
-];
+const PLANNER_COMMAND_METHODS: &[&str] =
+    &["capability.planner.run", "capability.process.outputChunk"];
 const PLANNER_PRIOR_METHOD: &str = "capability.planner.readPriorRange";
 const WRITE_METHODS: &[&str] = &[
     "capability.fs.write",
@@ -101,15 +99,12 @@ pub(crate) fn call_authority(
 ) -> Result<Value, CoreError> {
     reg.with_entry(ctx, id, |entry, _cfg, grant| {
         if !enabled(entry.state) {
-            return Err(plugin_unavailable(
-                id,
-                entry.state,
-                entry.error.as_deref(),
-            ));
+            return Err(plugin_unavailable(id, entry.state, entry.error.as_deref()));
         }
-        let manifest = entry.manifest.as_ref().ok_or_else(|| {
-            plugin_unavailable(id, entry.state, entry.error.as_deref())
-        })?;
+        let manifest = entry
+            .manifest
+            .as_ref()
+            .ok_or_else(|| plugin_unavailable(id, entry.state, entry.error.as_deref()))?;
         let grants = grants_for(entry, grant);
         let mut sealed = seal_call_authority(ctx, manifest, &grants, entry, method, issue)?;
         let worktree_base = issue
@@ -118,15 +113,7 @@ pub(crate) fn call_authority(
             .and_then(|r| r.get("worktree"))
             .and_then(|w| w.get("base"))
             .and_then(Value::as_str);
-        contexts::attach_contexts(
-            reg,
-            ctx,
-            id,
-            entry,
-            &grants,
-            &mut sealed,
-            worktree_base,
-        )?;
+        contexts::attach_contexts(reg, ctx, id, entry, &grants, &mut sealed, worktree_base)?;
         Ok(sealed)
     })
 }
@@ -145,9 +132,7 @@ fn grants_for(entry: &InnerEntry, grant: Option<&pacer_plugin_host::PluginGrant>
             })
             .unwrap_or_default()
     } else {
-        grant
-            .map(|g| g.capabilities.clone())
-            .unwrap_or_default()
+        grant.map(|g| g.capabilities.clone()).unwrap_or_default()
     }
 }
 
@@ -380,11 +365,7 @@ fn split_methods(
         caller.push("capability.assistant.tool".into());
     }
     if orca {
-        caller.extend(
-            ORCA_METHODS
-                .iter()
-                .map(|name| (*name).to_owned()),
-        );
+        caller.extend(ORCA_METHODS.iter().map(|name| (*name).to_owned()));
     }
     let _ = authority;
     Ok((host, caller))

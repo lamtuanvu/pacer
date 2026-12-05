@@ -43,15 +43,8 @@ impl HostAnswers for ForwardAnswers {
         let method = method.to_owned();
         Box::pin(async move {
             let (reply, wait) = oneshot::channel();
-            if core
-                .send((method.clone(), params, reply))
-                .await
-                .is_err()
-            {
-                return Err(refuse(
-                    "plugin_unavailable",
-                    "the calling Core hung up",
-                ));
+            if core.send((method.clone(), params, reply)).await.is_err() {
+                return Err(refuse("plugin_unavailable", "the calling Core hung up"));
             }
             match tokio::time::timeout_at(deadline.into(), wait).await {
                 Ok(Ok(result)) => result,
@@ -86,7 +79,12 @@ impl StubAnswers {
 }
 
 impl HostAnswers for StubAnswers {
-    fn answer<'a>(&'a self, method: &'a str, params: Value, _deadline: Instant) -> AnswerFuture<'a> {
+    fn answer<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+        _deadline: Instant,
+    ) -> AnswerFuture<'a> {
         let _ = params;
         self.seen.fetch_add(1, Ordering::SeqCst);
         self.methods

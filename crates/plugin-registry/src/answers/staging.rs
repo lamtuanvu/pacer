@@ -1,14 +1,9 @@
 //! Chunked plugin result assembly (flag-off `ResultStaging`).
 
-use pacer_foundation::{
-    api::{Code, CoreError},
-};
+use pacer_foundation::api::{Code, CoreError};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::{
-    io::Write,
-    path::PathBuf,
-};
+use std::{io::Write, path::PathBuf};
 use tempfile::TempDir;
 
 const CHUNK_MAX: usize = 262_144;
@@ -80,13 +75,18 @@ impl ResultStaging {
     pub fn finish(&mut self, expected_bytes: usize) -> Result<Value, CoreError> {
         self.finished = true;
         if expected_bytes == 0 || expected_bytes != self.bytes {
-            return Err(invalid("result completion length does not match staged bytes"));
+            return Err(invalid(
+                "result completion length does not match staged bytes",
+            ));
         }
         let bytes = std::fs::read(&self.path).map_err(unavailable)?;
         if bytes.len() != expected_bytes {
-            return Err(invalid("result completion length does not match staged bytes"));
+            return Err(invalid(
+                "result completion length does not match staged bytes",
+            ));
         }
-        let text = String::from_utf8(bytes).map_err(|_| invalid("staged result is not complete valid JSON"))?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| invalid("staged result is not complete valid JSON"))?;
         serde_json::from_str(&text).map_err(|_| invalid("staged result is not complete valid JSON"))
     }
 }

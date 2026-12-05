@@ -7,21 +7,19 @@ pub use secrets::{reply_provider, secrets_resolve};
 pub use staging::ResultStaging;
 
 use crate::PluginRegistry;
+use base64::Engine;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
 use pacer_machine_ops::machine_identity::{Env, audit_refused_signature, sign_for};
-use pacer_plugin_runtime::{
-    AnswerFuture, HostAnswers, SealedFailure,
-};
+use pacer_plugin_runtime::{AnswerFuture, HostAnswers, SealedFailure};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex},
     time::Instant,
 };
-use base64::Engine;
 
 #[cfg(test)]
 mod tests;
@@ -115,14 +113,24 @@ impl CallAnswers {
             .as_array()
             .is_some_and(|items| items.iter().any(|item| item["name"] == "identity.sign"))
         {
-            let _ = audit_refused_signature(&self.ctx, &self.plugin_id, purpose, "capability not declared");
+            let _ = audit_refused_signature(
+                &self.ctx,
+                &self.plugin_id,
+                purpose,
+                "capability not declared",
+            );
             return Err(capability_denied(format!(
                 "plugin {} did not declare identity.sign",
                 self.plugin_id
             )));
         }
         if !scopes.iter().any(|scope| scope == purpose) {
-            let _ = audit_refused_signature(&self.ctx, &self.plugin_id, purpose, "purpose not declared");
+            let _ = audit_refused_signature(
+                &self.ctx,
+                &self.plugin_id,
+                purpose,
+                "purpose not declared",
+            );
             return Err(capability_denied(format!(
                 "identity.sign purpose {purpose} is not declared in the manifest"
             )));
@@ -131,14 +139,8 @@ impl CallAnswers {
             .decode(payload_b64)
             .map_err(|_| invalid_input("invalid request"))?;
         let env = Env::system();
-        let signed = sign_for(
-            &self.ctx,
-            &env,
-            &self.plugin_id,
-            purpose,
-            &payload,
-        )
-        .map_err(core_error)?;
+        let signed =
+            sign_for(&self.ctx, &env, &self.plugin_id, purpose, &payload).map_err(core_error)?;
         Ok(json!({
             "signature": base64::engine::general_purpose::STANDARD.encode(&signed.signature),
             "machineId": signed.machine_id,
@@ -165,7 +167,10 @@ impl CallAnswers {
             .get("base64")
             .and_then(Value::as_str)
             .ok_or_else(|| invalid_input("malformed result chunk"))?;
-        let mut guard = self.staging.lock().unwrap_or_else(|error| error.into_inner());
+        let mut guard = self
+            .staging
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if guard.is_none() {
             *guard = Some(ResultStaging::new().map_err(core_error)?);
         }
@@ -178,7 +183,12 @@ impl CallAnswers {
 }
 
 impl HostAnswers for CallAnswers {
-    fn answer<'a>(&'a self, method: &'a str, params: Value, _deadline: Instant) -> AnswerFuture<'a> {
+    fn answer<'a>(
+        &'a self,
+        method: &'a str,
+        params: Value,
+        _deadline: Instant,
+    ) -> AnswerFuture<'a> {
         let not_served = !self.sealed_methods.contains(method);
         Box::pin(async move {
             if method == "capability.identity.sign" {

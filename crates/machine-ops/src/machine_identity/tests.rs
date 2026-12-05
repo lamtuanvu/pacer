@@ -428,7 +428,7 @@ fn keychain_read_failure_is_an_error_not_a_copy() {
 
 #[test]
 fn sign_for_uses_the_domain_format() {
-    use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
+    use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx_at(dir.path());
     let env = file_env();
@@ -500,9 +500,16 @@ fn transport_key_payload_is_checked_and_recorded() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(fs::metadata(&tk_path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(
-            fs::metadata(tk_path.parent().unwrap()).unwrap().permissions().mode() & 0o777,
+            fs::metadata(&tk_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(tk_path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
             0o700
         );
     }

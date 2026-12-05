@@ -1,11 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::CallIssue;
-use crate::{
-    bundled::BundledRow,
-    registry::PluginRegistry,
-    RegistryEnv,
-};
+use crate::{RegistryEnv, bundled::BundledRow, registry::PluginRegistry};
 use pacer_foundation::Ctx;
 use serde_json::json;
 use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
@@ -22,7 +18,11 @@ fn home() -> (PathBuf, PathBuf) {
     let pacer_home = root.join(".pacer");
     fs::create_dir_all(pacer_home.join("plugins")).unwrap();
     fs::create_dir_all(pacer_home.join("link")).unwrap();
-    fs::write(pacer_home.join("link/latest.json"), r#"{"v":1,"seq":0,"at":0}"#).unwrap();
+    fs::write(
+        pacer_home.join("link/latest.json"),
+        r#"{"v":1,"seq":0,"at":0}"#,
+    )
+    .unwrap();
     fs::write(
         pacer_home.join("strategy.yaml"),
         "planner: claude-code\nproviders:\n  claude-code: {}\n",
@@ -125,10 +125,7 @@ fn installed_spawn_runs_the_entry() {
     let ctx = ctx(&root, &pacer_home, HashMap::new());
     let reg = PluginRegistry::new(bundled_rows(&[]), RegistryEnv::for_tests(&root));
     let spec = reg.spawn_spec(&ctx, id).unwrap();
-    assert_eq!(
-        spec["argv"],
-        json!([dir.join("main.js").to_string_lossy()])
-    );
+    assert_eq!(spec["argv"], json!([dir.join("main.js").to_string_lossy()]));
     assert_eq!(spec["cwd"], json!(dir.to_string_lossy()));
     assert_eq!(spec["hello"]["grants"], json!(["log"]));
 }
@@ -142,7 +139,10 @@ fn disabled_plugin_has_no_spawn_spec() {
     )
     .unwrap();
     let ctx = ctx(&root, &pacer_home, HashMap::new());
-    let reg = PluginRegistry::new(bundled_rows(&["pacer-notify"]), RegistryEnv::for_tests(&root));
+    let reg = PluginRegistry::new(
+        bundled_rows(&["pacer-notify"]),
+        RegistryEnv::for_tests(&root),
+    );
     let err = reg.spawn_spec(&ctx, "pacer-notify").unwrap_err();
     assert_eq!(err.code, pacer_foundation::api::Code::PluginUnavailable);
     assert!(err.message.contains("disabled"));
@@ -152,7 +152,10 @@ fn disabled_plugin_has_no_spawn_spec() {
 fn glob_read_paths_are_denied() {
     let (root, pacer_home) = home();
     let ctx = ctx(&root, &pacer_home, HashMap::new());
-    let reg = PluginRegistry::new(bundled_rows(&["pacer-notify"]), RegistryEnv::for_tests(&root));
+    let reg = PluginRegistry::new(
+        bundled_rows(&["pacer-notify"]),
+        RegistryEnv::for_tests(&root),
+    );
     let issue = CallIssue {
         resources: Some(json!({
             "reads": [{ "path": "/a/*", "kind": "file" }],
@@ -170,7 +173,10 @@ fn glob_read_paths_are_denied() {
 fn owning_call_for_usage_read() {
     let (root, pacer_home) = home();
     let ctx = ctx(&root, &pacer_home, HashMap::new());
-    let reg = PluginRegistry::new(bundled_rows(&["pacer-notify"]), RegistryEnv::for_tests(&root));
+    let reg = PluginRegistry::new(
+        bundled_rows(&["pacer-notify"]),
+        RegistryEnv::for_tests(&root),
+    );
     let sealed = reg
         .call_authority(&ctx, "pacer-notify", "usage.read", &CallIssue::default())
         .unwrap();
@@ -218,7 +224,12 @@ fn wildcard_http_only_for_installed_net_http() {
         .unwrap();
     assert_eq!(installed["explicitWildcardGrant"], json!(true));
     let bundled = reg
-        .call_authority(&ctx, "pacer-notify", "diagnostic.ping", &CallIssue::default())
+        .call_authority(
+            &ctx,
+            "pacer-notify",
+            "diagnostic.ping",
+            &CallIssue::default(),
+        )
         .unwrap();
     assert_eq!(bundled["explicitWildcardGrant"], json!(false));
 }
@@ -259,7 +270,10 @@ fn sealed_orca_live_includes_provider_id() {
 fn relative_command_argv0_uses_dedicated_denial() {
     let (root, pacer_home) = home();
     let ctx = ctx(&root, &pacer_home, HashMap::new());
-    let reg = PluginRegistry::new(bundled_rows(&["pacer-notify"]), RegistryEnv::for_tests(&root));
+    let reg = PluginRegistry::new(
+        bundled_rows(&["pacer-notify"]),
+        RegistryEnv::for_tests(&root),
+    );
     let issue = CallIssue {
         resources: Some(json!({
             "reads": [],
@@ -271,7 +285,10 @@ fn relative_command_argv0_uses_dedicated_denial() {
         .call_authority(&ctx, "pacer-notify", "diagnostic.ping", &issue)
         .unwrap_err();
     assert_eq!(err.code, pacer_foundation::api::Code::CapabilityDenied);
-    assert!(err.message.contains("argv[0] must be an exact absolute path"));
+    assert!(
+        err.message
+            .contains("argv[0] must be an exact absolute path")
+    );
 }
 
 #[test]
@@ -311,7 +328,13 @@ fn owner_call_splits_host_and_caller_methods() {
             &CallIssue::default(),
         )
         .unwrap();
-    assert!(call.host_methods.contains(&"capability.secrets.resolve".into()));
-    assert!(call.host_methods.contains(&"capability.identity.sign".into()));
+    assert!(
+        call.host_methods
+            .contains(&"capability.secrets.resolve".into())
+    );
+    assert!(
+        call.host_methods
+            .contains(&"capability.identity.sign".into())
+    );
     assert_eq!(call.caller_methods, vec!["capability.assistant.tool"]);
 }

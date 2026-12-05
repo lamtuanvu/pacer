@@ -1,11 +1,11 @@
 //! `capability.secrets.resolve` for the assistant account key.
 
+use crate::PluginRegistry;
 use pacer_config::strategy::load_strategy;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
 };
-use crate::PluginRegistry;
 use pacer_store::{StoreError, TaskStore, assistant};
 use serde_json::Value;
 use std::{fs, process::Command};
@@ -38,8 +38,12 @@ pub fn reply_provider(reg: &PluginRegistry, ctx: &Ctx, backend: &str) -> Option<
     .flatten()
 }
 
-fn with_db<T>(ctx: &Ctx, read: impl FnOnce(&mut TaskStore) -> Result<T, StoreError>) -> Result<T, CoreError> {
-    let mut store = TaskStore::open(&ctx.pacer_home).map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+fn with_db<T>(
+    ctx: &Ctx,
+    read: impl FnOnce(&mut TaskStore) -> Result<T, StoreError>,
+) -> Result<T, CoreError> {
+    let mut store = TaskStore::open(&ctx.pacer_home)
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
     read(&mut store).map_err(|error| CoreError::new(Code::Internal, error.to_string()))
 }
 
@@ -63,7 +67,9 @@ fn read_key(ctx: &Ctx, name: &str, source: &str) -> Result<Option<String>, CoreE
         if let Some(path) = ctx.env.get("PATH") {
             command.env("PATH", path);
         }
-        let output = command.output().map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+        let output = command
+            .output()
+            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
         if output.status.code() == Some(44) {
             return Ok(None);
         }
@@ -73,7 +79,9 @@ fn read_key(ctx: &Ctx, name: &str, source: &str) -> Result<Option<String>, CoreE
                 "endpoint keychain operation failed",
             ));
         }
-        let text = String::from_utf8_lossy(&output.stdout).trim_end().to_owned();
+        let text = String::from_utf8_lossy(&output.stdout)
+            .trim_end()
+            .to_owned();
         return Ok((!text.is_empty()).then_some(text));
     }
     if source == "file" {
@@ -81,10 +89,16 @@ fn read_key(ctx: &Ctx, name: &str, source: &str) -> Result<Option<String>, CoreE
         return match fs::read_to_string(&path) {
             Ok(text) => Ok((!text.is_empty()).then_some(text)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err(CoreError::new(Code::Internal, "endpoint key file read failed")),
+            Err(_) => Err(CoreError::new(
+                Code::Internal,
+                "endpoint key file read failed",
+            )),
         };
     }
-    Err(CoreError::new(Code::Internal, "invalid endpoint key source"))
+    Err(CoreError::new(
+        Code::Internal,
+        "invalid endpoint key source",
+    ))
 }
 
 /// Resolve one secret ref for an assistant-class plugin.
@@ -100,16 +114,22 @@ pub fn secrets_resolve(
             "plugin {plugin_id} may not resolve assistant secrets"
         )));
     }
-    let settings = with_db(ctx, |store| assistant::read_settings(assistant::database(store)?))?
-        .ok_or_else(|| denied("stored assistant settings require the TypeScript schema"))?;
+    let settings = with_db(ctx, |store| {
+        assistant::read_settings(assistant::database(store)?)
+    })?
+    .ok_or_else(|| denied("stored assistant settings require the TypeScript schema"))?;
     let Some(account) = settings.account else {
         return Err(denied("That secret is not the assistant's account key."));
     };
-    let allowed = [&format!("endpoint:{account}"), &format!("endpoint/{account}")];
+    let allowed = [
+        &format!("endpoint:{account}"),
+        &format!("endpoint/{account}"),
+    ];
     if !allowed.iter().any(|item| *item == secret_ref) {
         return Err(denied("That secret is not the assistant's account key."));
     }
-    let strategy = load_strategy(&ctx.pacer_home).map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+    let strategy = load_strategy(&ctx.pacer_home)
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
     let connection = strategy
         .pointer(&format!("/accounts/{account}/connection"))
         .ok_or_else(|| denied("The assistant's account is not an endpoint."))?;

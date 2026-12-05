@@ -66,7 +66,11 @@ process.exit(run(process.argv.slice(2)));
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
 }
 
 #[test]
@@ -115,7 +119,10 @@ fn other_account_is_refused() {
     let reg = empty_registry(&ctx);
     let err = secrets_resolve(&ctx, &reg, "pacer-assistant", "endpoint:e2").unwrap_err();
     assert_eq!(err.code, pacer_foundation::api::Code::CapabilityDenied);
-    assert_eq!(err.message, "That secret is not the assistant's account key.");
+    assert_eq!(
+        err.message,
+        "That secret is not the assistant's account key."
+    );
 }
 
 #[test]
@@ -144,7 +151,8 @@ fn keychain_miss_is_null() {
     } else {
         "/usr/bin/env"
     };
-    ctx.env.insert("PATH".into(), security_stub(dir.path(), bun));
+    ctx.env
+        .insert("PATH".into(), security_stub(dir.path(), bun));
     fs::write(
         ctx.pacer_home.join("strategy.yaml"),
         "planner: claude-code\naccounts:\n  claude-code: {kind: claude}\n  e1: {kind: endpoint, usage: unmetered, connection: {api: openai-compatible, base_url: \"http://127.0.0.1:9/v1\", key: keychain, models: [{id: m, context: 100, output: 10, tools: false}]}}\nrunners:\n  opencode#e1: {model: m}\n",
@@ -163,7 +171,10 @@ fn chunks_assemble_within_bounds() {
     let body = b"[1,2]";
     let mut staging = ResultStaging::new().unwrap();
     staging
-        .stage(0, &base64::engine::general_purpose::STANDARD.encode(&body[..2]))
+        .stage(
+            0,
+            &base64::engine::general_purpose::STANDARD.encode(&body[..2]),
+        )
         .unwrap();
     staging
         .stage(

@@ -1137,6 +1137,11 @@ async fn in_process_answers_serve_core_methods() {
         serde_json::from_slice(&fs::read(dir.join("capability-result.json")).unwrap()).unwrap();
     assert_eq!(written["signature"], "c2ln");
     assert_eq!(written["machineId"], "m");
-    owner.lock().await.terminate("fx-identity-sign").await.unwrap();
+    owner
+        .lock()
+        .await
+        .terminate("fx-identity-sign")
+        .await
+        .unwrap();
     fs::remove_dir_all(dir).ok();
 }
