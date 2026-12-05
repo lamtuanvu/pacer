@@ -34,12 +34,16 @@ A pacer home has at most one native plugin owner that other front doors attach t
    `PACER_HOST_SOCKET=<home>/run/host.sock`, and the door starts no children. The door still
    composes every public plugin operation natively (admission, epochs, manifest checks). Plugin
    calls go through a sealed `relay` kind on the private stdio channel: Core runs its existing
-   sealed owner call against the serve owner. `plugin.disable` and `plugin.remove` stop a
+   sealed owner call against the serve owner (until B0c-6; the
+   [registry-sealed calls addendum](#addendum-registry-sealed-calls-2026-12-05) then has
+   the owner seal registry-form calls). `plugin.disable` and `plugin.remove` stop a
    running child with one `_host.plugin.stop` frame on the owner socket, after checking the
    peer's user again and proving serve's credential (item 9).
 4. **No live owner: the connection owns its children.** It starts a `ProcessOwner` and a
    bridge listener on its own `run/s<12-hex>.sock`, and its Core child gets that socket. Its
-   plugin calls go through the same `relay` kind, to that socket. Only same-user peers that
+   plugin calls go through the same `relay` kind, to that socket. Until B0c-6 Core still
+   seals those calls; after B0c-6 the owning connection's registry seals the registry form
+   ([addendum](#addendum-registry-sealed-calls-2026-12-05)). Only same-user peers that
    prove the connection's credential (item 9) are served. When the connection ends, or the
    door receives SIGTERM, the door closes the listener, removes the socket and stops the
    children it started.
@@ -117,10 +121,12 @@ A pacer home has at most one native plugin owner that other front doors attach t
      connection's Core and door reject that owner before they send anything else: plugin calls
      and stops fail with `plugin_unavailable` and a hint naming both causes. Either the service
      restarted, so reconnect, or the socket is not this connection's plugin owner.
-   - *Narrower bridge.* A live owner refuses an unsealed `_host.plugin.call` (one without
-     Core's spawn spec and call authority) with `-32602`, and no longer serves
-     `_host.plugin.spawn`. `_host.plugin.find` and `_host.plugin.stop` remain for authenticated
-     callers.
+   - *Narrower bridge.* A live owner refuses an unsealed `_host.plugin.call` with `-32602`,
+     and no longer serves `_host.plugin.spawn`. Until B0c-6 the sealed form is Core's spawn
+     spec and call authority; after B0c-6 the owner seals the registry form and refuses a
+     caller-built `spawn`/`authority` ([ADR 0035](0035-rust-plugin-registry-authority.md)
+     decision 2; [addendum](#addendum-registry-sealed-calls-2026-12-05)).
+     `_host.plugin.find` and `_host.plugin.stop` remain for authenticated callers.
 
 The private stdio channel is `_internal.plugins`. Core answers it only when the request
 carries the connection's sync key (which the door hands Core in the stdin frame of item 9,
@@ -212,7 +218,8 @@ to serve's Core.
   flag-off does. The owner forwards the request on the bridge connection of the call that issued
   it, and Core runs its flag-off check (`assistantSecret` admits only `pacer-assistant` and its
   chosen endpoint account's key, the Keychain lookup stays in Core; signing keeps the machine key
-  and the audit in Core). The resolved key crosses only that connection (0600 socket, same user)
+  and the audit in Core) until B0c-4; [ADR 0035](0035-rust-plugin-registry-authority.md)
+  decision 4 then moves those reads into the owning door process. The resolved key crosses only that connection (0600 socket, same user)
   and the child's stdin, as the reply to the child's own request. The owner keeps nothing and
   logs no frame. Endpoint and classifier calls that carry credential bindings stay refused.
   Item 9 closes the residual risk of this decision (#918). Before it, a same-user process could
@@ -374,7 +381,8 @@ between two processes.
 Since M3 B0b, an unset `PACER_NATIVE_PLUGIN_HOST` runs the native owner
 (`serve_starts_reverse_bridge_by_default` is true). `0`, `false` or `no` on either
 `PACER_NATIVE_PLUGIN_HOST` or `PACER_HOST_BRIDGE` selects the TypeScript owner (escape
-hatch until D2). An explicit `1` / `true` / `yes` still opts in, including on a home that
+hatch until B0c-8; after B0c-8 the flag is ignored with one warning line, [ADR 0035](0035-rust-plugin-registry-authority.md)
+decision 6). An explicit `1` / `true` / `yes` still opts in, including on a home that
 would otherwise fall back.
 
 **Deep homes (Q2 option a).** When both flags are unset and `$PACER_HOME/run/host.sock`
@@ -400,3 +408,38 @@ item 5 (private per-user directory, refuse when unusable).
 <id>` and exit 2. Otherwise the front door execs `pacer-core plugin run <id>`. Until C0
 (`pacer-bundled`) has a Rust entry for `<id>`, that Core path starts the TypeScript bundled
 plugin. This is the one place a bundled plugin child starts.
+
+## Addendum: registry-sealed calls (2026-12-05)
+
+[ADR 0035](0035-rust-plugin-registry-authority.md) moves registry authority and call
+sealing into the owning door. This addendum lists the private `_host.*` additions (G5)
+and marks where items 3, 4 and 9 above described Core as the sealer. Those sentences
+are historical until B0c-6; after B0c-6 they are superseded by this addendum.
+
+**Registry form.** `_host.plugin.call` accepts `{id, method, params, deadlineMs?, issue,
+callerMethods}` (`RegistryCall`). `issue` is `{resources?, accountHome?, plannerResources?,
+credentialBindings?, expectPid?, issuer?, ttlMs?}`. `credentialBindings` are secret
+references (`kind:name`); the owner resolves values itself. After B0c-6 the owner refuses
+a caller-built `spawn`/`authority` with `-32602` "sealed calls are issued by the owner".
+`_host.plugin.find` and `_host.plugin.stop` remain for authenticated callers.
+
+**`_host.registry.changed`.** `{id, reset, invalidate, surface?}`. The owner applies the
+change to its registry (reset crash floor, bump a surface epoch) without a Core
+`changed` kind.
+
+**`<socket>.states.json`.** The owner writes `{generation, plugins: {id: {state, error,
+served, protocol, restarts, nextStartAt, pid, epoch, surfaceEpochs}}}` next to the owner
+socket, atomic replace, mode 0600, only on change. Core and attached callers overlay
+process fields from that file. Crash counts, readiness and pids are no longer Core-only
+memory.
+
+**Private kinds that end.** Once the owner holds registry state, Core no longer receives
+`crashed`, `observation_events`, `observation_read` or `observation_retired` (nor
+`spawn_spec`, `call_authority`, `ready`, `orca_bridge`). Observation delivery stays in
+the owning door. The remaining private kinds on `/_internal/plugins` until B0c-8 are
+the door composition kinds (`prepare`, `call`, `relay`, `stop`, `changed`, `publish`,
+`log`, and S2's `snapshot`/`extension` if that slice has merged).
+
+**Item 9 is unchanged** on who may call (owner key, HMAC handshake, stdin secrets frame)
+and on `_host.plugin.find` / `_host.plugin.stop`. Only the shape of `_host.plugin.call`
+and who builds the seal change.
