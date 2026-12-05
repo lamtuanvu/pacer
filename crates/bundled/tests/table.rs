@@ -52,3 +52,35 @@ fn unknown_id_is_not_served() {
     assert!(serve_stdio("nope").is_none());
     assert!(find("nope").is_none());
 }
+
+#[test]
+fn ordered_matches_bundled_ts_order() {
+    let ids: Vec<_> = pacer_bundled::ordered().into_iter().map(|(id, _, _)| id).collect();
+    assert_eq!(
+        ids,
+        [
+            "pacer-planners",
+            "pacer-endpoints",
+            "pacer-notify",
+            "pacer-classify",
+            "pacer-usage",
+            "pacer-agent-session",
+            "assistant-pacer",
+            "assistant-executor",
+            "pacer-ssh",
+            "pacer-remote-caller",
+            "pacer-exec-direct",
+            "pacer-exec-orca",
+            "pacer-dev",
+        ]
+    );
+    let (_, manifest, exe) = pacer_bundled::ordered()
+        .into_iter()
+        .find(|(id, _, _)| *id == "assistant-pacer")
+        .unwrap();
+    assert_eq!(exe, Some("pacer-assistant-pacer"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(manifest).unwrap()["id"],
+        "assistant-pacer"
+    );
+}
