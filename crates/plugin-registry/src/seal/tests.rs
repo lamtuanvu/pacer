@@ -224,6 +224,57 @@ fn wildcard_http_only_for_installed_net_http() {
 }
 
 #[test]
+fn sealed_orca_live_includes_provider_id() {
+    let (root, pacer_home) = home();
+    let ctx = ctx(&root, &pacer_home, HashMap::new());
+    let reg = PluginRegistry::new(
+        bundled_rows(&["pacer-exec-orca"]),
+        RegistryEnv::for_tests(&root),
+    );
+    let issue = CallIssue {
+        resources: Some(json!({
+            "reads": [],
+            "commands": [],
+            "orcaLive": {
+                "taskId": "t-1",
+                "attempt": 1,
+                "providerId": "pacer-exec-orca",
+                "worker": "w1",
+                "terminal": "term-1",
+                "action": "inspect",
+            },
+        })),
+        ..CallIssue::default()
+    };
+    let sealed = reg
+        .call_authority(&ctx, "pacer-exec-orca", "diagnostic.ping", &issue)
+        .unwrap();
+    assert_eq!(
+        sealed["resources"]["orcaLive"]["providerId"],
+        json!("pacer-exec-orca")
+    );
+}
+
+#[test]
+fn relative_command_argv0_uses_dedicated_denial() {
+    let (root, pacer_home) = home();
+    let ctx = ctx(&root, &pacer_home, HashMap::new());
+    let reg = PluginRegistry::new(bundled_rows(&["pacer-notify"]), RegistryEnv::for_tests(&root));
+    let issue = CallIssue {
+        resources: Some(json!({
+            "reads": [],
+            "commands": [{ "argv": ["echo", "hi"], "timeoutMs": 1000 }],
+        })),
+        ..CallIssue::default()
+    };
+    let err = reg
+        .call_authority(&ctx, "pacer-notify", "diagnostic.ping", &issue)
+        .unwrap_err();
+    assert_eq!(err.code, pacer_foundation::api::Code::CapabilityDenied);
+    assert!(err.message.contains("argv[0] must be an exact absolute path"));
+}
+
+#[test]
 fn owner_call_splits_host_and_caller_methods() {
     let (root, pacer_home) = home();
     let version = crate::registry::package_version();

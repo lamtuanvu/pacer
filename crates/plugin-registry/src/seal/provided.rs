@@ -198,6 +198,11 @@ pub(crate) fn seal_provided(
             return Err(invalid_input("command argv required"));
         }
         let first = argv[0].as_str().unwrap_or_default();
+        if !is_exact_issued_path(first) {
+            return Err(capability_denied(
+                "process command argv[0] must be an exact absolute path",
+            ));
+        }
         let _ = absolute_resource_path(first)?;
         let timeout = command["timeoutMs"].as_u64().unwrap_or(0);
         if !(timeout > 0 && timeout <= 600_000) {
@@ -484,6 +489,7 @@ fn seal_orca_live(row: &Value) -> Result<Value, CoreError> {
     let mut out = json!({
         "taskId": task_id,
         "attempt": attempt,
+        "providerId": ORCA_PROVIDER,
         "worker": worker,
         "terminal": terminal,
         "action": action,
