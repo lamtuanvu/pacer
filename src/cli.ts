@@ -24,7 +24,6 @@ import { isEngineOwnedKind } from "./tasks/engine-owned";
 import { connectClient } from "./api/client";
 import { reportCommand } from "./session/reports";
 import { openSession, sessionInfo } from "./session/service";
-import { callOp } from "./api/ops";
 import { attachDirectory, attachSession } from "./session/attach";
 import { viewerName } from "./session/protocol";
 import { createInterface } from "node:readline/promises";
@@ -930,7 +929,9 @@ function isStepReport(cmd: string, args: string[]): boolean {
       if(pos.length!==1 || Object.keys(opts).some(k=>k!=="no-attach")) return {code:2,out:"",err:"usage: pacer takeover <task-id> [--no-attach]"};
       try {
         process.stderr.write("Taking over the headless run…\n");
-        const result=await callOp(ctx,"task.takeover",{id:pos[0]});
+        const result=(await callOp(ctx,"task.takeover",{id:pos[0]})) as {
+          state:string; attach:{cli:string};
+        };
         process.stderr.write(`Take over: ${result.state}.\n`);
         if(opts["no-attach"]===true || result.state!=="driving")return {code:result.state==="ended"?1:0,out:result.attach.cli,err:""};
         return main(["attach",pos[0],"--control"],ctx);

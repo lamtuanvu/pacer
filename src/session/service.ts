@@ -131,5 +131,5 @@ export function terminalSetting(ctx:Ctx,platform:NodeJS.Platform=process.platfor
 }
 export async function openSession(ctx:Ctx,id:string,target:ViewerTarget):Promise<{opened:boolean;command?:string}>{
  const {callOp}=await import("../api/ops");
- return callOp(ctx,"task.attach",{id,target});
+ return callOp(ctx,"task.attach",{id,target}) as Promise<{opened:boolean;command?:string}>;
 }
