@@ -49,6 +49,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `crates/cli` | `pacer-cli`: argv dispatch, core exec, status line, self-repair |
 | `crates/pacer` | `pacer`: the binary, start-up and dispatch only |
 | `crates/plugin-ops` | `pacer-plugin-ops`: native plugin list/diagnostic/UI-list/settings reads over the `pacer-js-json` codec; layer 5, target ≤ 5,000 LOC ([ADR 0020](../docs/decisions/0020-native-plugin-read-operations-crate.md)) |
+| `crates/plugin-registry` | `pacer-plugin-registry`: plugin registry authority (entries, state, crash backoff; spawn seals and host answers in later B0c slices); layer 7, budget ≤ 7,500 LOC ([ADR 0035](../docs/decisions/0035-rust-plugin-registry-authority.md)) |
 | `crates/plugin-capabilities` | `pacer-plugin-capabilities`: native capability brokers for plugin calls (broker, transfers, native read/process/HTTP/bundle/duplex/hosts/worktree/run/remote/Orca effects) over `pacer-plugin-host`'s call authority; layer 5, budget ≤ 7,500 LOC ([ADR 0026](../docs/decisions/0026-native-plugin-capability-crate.md)) |
 | `crates/sessions` | `pacer-sessions`: session framing, protocol negotiation, viewer/delivery controller, recording reader/writer, run reads, reports, secrets and terminal launchers; layer 3, budget ≤ 5,000 LOC, no heavy deps |
 | `crates/session-host` | `pacer-session-host`: PTY child process spawning (`portable-pty`), async viewer socket hub (`ViewerHub` parity), socket paths, `pipe_session`, and supervised run directory lifecycle (`start_run`, `stop_run`); layer 5, budget ≤ 2,500 LOC |

@@ -2035,6 +2035,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-plugin-registry"
+version = "0.0.0"
+dependencies = [
+ "pacer-bundled",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-js-json",
+ "pacer-plugin-host",
+ "pacer-plugin-ops",
+ "pacer-plugin-protocol",
+ "pacer-plugin-runtime",
+ "pacer-store",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "pacer-plugin-runtime"
 version = "0.0.0"
 dependencies = [

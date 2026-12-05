@@ -2390,7 +2390,7 @@ export class PluginRegistry {
   }
 
   private recordCrash(ctx: Ctx, e: Entry, reason: string): void {
-    const now = Date.now();
+    const now = Math.floor((ctx.clock?.() ?? ctx.now) * 1000);
     e.crashes = [...e.crashes.filter(t => now - t < CRASH_WINDOW_S * 1000), now];
     if (e.crashes.length >= CRASH_LIMIT) { this.setState(ctx, e, "failing", `${reason}; ${CRASH_LIMIT} failures within a minute`); return; }
     e.nextStartAt = now + Math.min(1000 * 2 ** (e.crashes.length - 1), MAX_BACKOFF_MS);

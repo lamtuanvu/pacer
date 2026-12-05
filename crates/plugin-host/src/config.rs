@@ -41,6 +41,8 @@ pub struct PluginGrant {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub surfaces: Vec<String>,
+    #[serde(default)]
+    pub workflows: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub policy: Option<bool>,
 }

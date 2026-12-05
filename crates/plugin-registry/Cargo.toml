@@ -1,0 +1,30 @@
+[package]
+name = "pacer-plugin-registry"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pacer-foundation = { path = "../foundation" }
+pacer-store = { path = "../store" }
+pacer-config = { path = "../config" }
+pacer-plugin-host = { path = "../plugin-host" }
+pacer-plugin-protocol = { path = "../plugin-protocol" }
+pacer-plugin-ops = { path = "../plugin-ops" }
+pacer-plugin-runtime = { path = "../plugin-runtime" }
+pacer-js-json = { path = "../js-json" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid = { version = "1", features = ["v4"] }
+tokio.workspace = true
+regex = "1"
+
+[dev-dependencies]
+pacer-bundled = { path = "../bundled" }
+tempfile = "3"
+
+[lints]
+workspace = true

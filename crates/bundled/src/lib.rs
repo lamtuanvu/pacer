@@ -42,6 +42,38 @@ pub fn manifests() -> impl Iterator<Item = (&'static str, &'static str)> {
     TABLE.iter().map(|b| (b.id, b.manifest))
 }
 
+/// A bundled plugin that runs a sibling executable (ADR 0028), placed after `after` in `plugins/bundled.ts` order.
+#[derive(Clone, Copy, Debug)]
+pub struct Sibling {
+    pub id: &'static str,
+    pub manifest: &'static str,
+    pub executable: &'static str,
+    pub after: &'static str,
+}
+
+/// Native sibling rows omitted from [`TABLE`] (CRATE-4: manifests via `include_str!` only).
+pub const SIBLINGS: &[Sibling] = &[Sibling {
+    id: "assistant-pacer",
+    manifest: include_str!("../../assistant-pacer/manifest.json"),
+    executable: "pacer-assistant-pacer",
+    after: "pacer-agent-session",
+}];
+
+/// Every bundled row in `BUNDLED` order (`plugins/bundled.ts`): (id, manifest JSON, sibling executable name).
+pub fn ordered() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
+    let mut out: Vec<(&'static str, &'static str, Option<&'static str>)> =
+        TABLE.iter().map(|b| (b.id, b.manifest, None)).collect();
+    for s in SIBLINGS {
+        let pos = out
+            .iter()
+            .position(|(id, _, _)| *id == s.after)
+            .map(|i| i + 1)
+            .unwrap_or(out.len());
+        out.insert(pos, (s.id, s.manifest, Some(s.executable)));
+    }
+    out
+}
+
 /// Serve a native bundled plugin on this process's stdio until stdin closes.
 /// `None` when `id` is unknown or still TypeScript. Builds a current-thread tokio runtime.
 pub fn serve_stdio(id: &str) -> Option<std::io::Result<()>> {
