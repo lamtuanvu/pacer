@@ -467,15 +467,16 @@ test.skipIf(!front)("PACER_NATIVE_PLUGIN_HOST=0 escape leaves serve without host
   }
 }, 60000);
 
-// TypeScript plugin consumers (usage refresh, doctor, planners) start children through Core;
-// default serve must not hand ownership to a native host they cannot reach.
+// TypeScript plugin consumers (usage refresh, doctor, planners) start children through Core.
+// With the default native owner (B0b), serve publishes host.sock while PACER_FORWARD_OPS
+// keeps plugin.doctor on the TypeScript path for this fixture.
 test.skipIf(!front)("default serve lets TypeScript consumers start plugin children", async () => {
-  const s = await service("plugin.doctor", "absolute", tsOwner);
+  const s = await service("plugin.doctor");
   try {
     await s.post("plugin.enable", { id: "fx-ui", grant: true });
     const doctor = await s.post("plugin.doctor", { id: "fx-ui" });
     expect(doctor.error, JSON.stringify(doctor)).toBeUndefined();
     expect(doctor.result.reports[0].ok, JSON.stringify(doctor)).toBe(true);
-    expect(existsSync(join(s.state, "run", "host.sock"))).toBe(false);
+    expect(existsSync(join(s.state, "run", "host.sock"))).toBe(true);
   } finally { await s.stop(); }
 }, 60000);
