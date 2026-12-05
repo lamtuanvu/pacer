@@ -5,8 +5,9 @@ import { loadStrategy } from "../../src/config/strategy";
 import { createTask, updateTask } from "../../src/tasks/store";
 import { fakeCtx, fakeSshEnv, realRun, tmpDir } from "../helpers";
 
-export async function remoteDirectFixture() {
-  const root = tmpDir(), repo = join(root, "repo"), home = join(root, "home"),
+/** `root` must keep `$root/home/.pacer/run/host.sock` inside SUN_LEN when a flag-on serve owns it. */
+export async function remoteDirectFixture(root = tmpDir()) {
+  const repo = join(root, "repo"), home = join(root, "home"),
     hostHome = join(root, "host"), bin = join(root, "bin");
   mkdirSync(repo); mkdirSync(home); mkdirSync(hostHome); mkdirSync(bin);
   const git = async (...args: string[]) => {
