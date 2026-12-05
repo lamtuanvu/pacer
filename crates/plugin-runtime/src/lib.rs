@@ -30,6 +30,7 @@ mod capability;
 mod connection_dir;
 pub mod crash;
 mod executor_attach;
+mod host_answers;
 mod host_attach;
 mod host_bridge;
 mod observation;
@@ -45,7 +46,7 @@ pub use bridge_auth::{
     AUTH_DEADLINE, AuthError, HOST_KEY_NAME, HOST_SOCKET_KEY_ENV, METHOD_AUTH, OwnerKey,
     authenticate,
 };
-pub use bridge_call::CallFailure;
+pub use bridge_call::{CallFailure, SealedCall, call_sealed};
 pub use bridge_listener::{
     BRIDGE_MAX_LINE_BYTES, BridgeDispatch, BridgeError, BridgeHandle, PeerAuth, ReverseBridge,
     SharedOwner, bridge_methods_are_private, serve_starts_reverse_bridge_by_default,
@@ -59,6 +60,9 @@ pub use capability::{
 };
 pub use crash::{CrashReport, StartFailure, crash_message, start_lane};
 pub use executor_attach::{ExecutorCallContext, executor_context_from_value};
+pub use host_answers::{
+    AnswerFuture, ForwardAnswers, HostAnswers, SealedFailure, SealedReply, StubAnswers,
+};
 pub use host_attach::HostAttachSnapshot;
 pub use host_bridge::{
     HOST_BRIDGE_ENABLE_ENV, HOST_SOCKET_ENV, HOST_SOCKET_NAME, METHOD_PLUGIN_CALL,

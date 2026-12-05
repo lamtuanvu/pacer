@@ -7,7 +7,7 @@
 //! capability session, so Core never spawns a second owner for the plugin id.
 
 use crate::{
-    CoreForward, PluginCapabilitySession, ProcessContext,
+    HostAnswers, PluginCapabilitySession, ProcessContext,
     bridge_listener::SharedOwner,
     call_resources_from_value, core_capability,
     crash::{CrashBook, StartFailure, crash_message, start_lane},
@@ -176,7 +176,7 @@ fn call_token() -> String {
 }
 
 /// Core-sealed spawn, hello, authority and scope roots for one call.
-pub(crate) struct SealedCall {
+pub struct SealedCall {
     spec: SpawnSpec,
     hello: Value,
     authority: Value,
@@ -194,7 +194,7 @@ pub(crate) struct SealedCall {
 
 impl SealedCall {
     /// `Ok(None)` keeps the bare call contract (call an already tracked child).
-    pub(crate) fn from_params(params: &Value) -> Result<Option<Self>, &'static str> {
+    pub fn from_params(params: &Value) -> Result<Option<Self>, &'static str> {
         let Some(spawn) = params.get("spawn") else {
             return Ok(None);
         };
@@ -371,7 +371,7 @@ pub(crate) fn log_line(mut message: String) -> String {
 /// The owner lock is held only to start the child and find its lane. `core`
 /// carries the Core-sealed `coreMethods` back to the calling Core.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn call_sealed(
+pub async fn call_sealed(
     owner: &SharedOwner,
     id: &str,
     method: &str,
@@ -379,9 +379,9 @@ pub(crate) async fn call_sealed(
     until: Instant,
     cancel: &watch::Receiver<bool>,
     sealed: SealedCall,
-    core: Option<CoreForward>,
+    answers: Option<Arc<dyn HostAnswers>>,
 ) -> Result<Value, Box<(CallFailure, Value, Vec<Value>)>> {
-    let outcome = run_sealed(owner, id, method, params, until, cancel, sealed, core).await;
+    let outcome = run_sealed(owner, id, method, params, until, cancel, sealed, answers).await;
     let logs = outcome
         .logs
         .into_iter()
@@ -405,9 +405,9 @@ async fn run_sealed(
     until: Instant,
     cancel: &watch::Receiver<bool>,
     sealed: SealedCall,
-    core: Option<CoreForward>,
+    answers: Option<Arc<dyn HostAnswers>>,
 ) -> Sealed {
-    match prepare_sealed(owner, id, method, until, cancel, sealed, core).await {
+    match prepare_sealed(owner, id, method, until, cancel, sealed, answers).await {
         Ok(prepared) => prepared.run(id, method, params, until, cancel).await,
         Err(failure) => Sealed::failed(failure),
     }
@@ -424,7 +424,7 @@ struct Prepared {
     token: Option<String>,
     required: Vec<String>,
     core_methods: HashSet<String>,
-    core_forward: Option<CoreForward>,
+    core_forward: Option<Arc<dyn HostAnswers>>,
     /// The owner's crash book, so a hello that missed its deadline can still be
     /// recorded as a crash (the monitor would otherwise skip a live child).
     crash_book: Arc<CrashBook>,
@@ -437,7 +437,7 @@ async fn prepare_sealed(
     until: Instant,
     cancel: &watch::Receiver<bool>,
     sealed: SealedCall,
-    core: Option<CoreForward>,
+    answers: Option<Arc<dyn HostAnswers>>,
 ) -> Result<Prepared, CallFailure> {
     let authority = &sealed.authority;
     let resources = call_resources_from_value(authority.get("resources").unwrap_or(&json!({})))
@@ -564,7 +564,7 @@ async fn prepare_sealed(
     // Core forwarding binds only after the hello and the `requireFeatures` gate
     // pass (below): a child must not reach Core-run methods while it answers
     // `plugin.hello`, before Core knows whether it negotiated the feature.
-    let core_forward = core.filter(|_| !sealed.core_methods.is_empty());
+    let core_forward = answers.filter(|_| !sealed.core_methods.is_empty());
     session
         .bind_process_owner_hosts(owner.clone())
         .map_err(refused)?;

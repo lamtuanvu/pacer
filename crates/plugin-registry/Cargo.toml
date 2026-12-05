@@ -14,6 +14,8 @@ pacer-plugin-host = { path = "../plugin-host" }
 pacer-plugin-protocol = { path = "../plugin-protocol" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-runtime = { path = "../plugin-runtime" }
+pacer-machine-ops = { path = "../machine-ops" }
+base64 = "0.22"
 pacer-plugin-capabilities = { path = "../plugin-capabilities" }
 pacer-js-json = { path = "../js-json" }
 sha2 = "0.10"
@@ -23,6 +25,7 @@ thiserror.workspace = true
 uuid = { version = "1", features = ["v4"] }
 tokio.workspace = true
 regex = "1"
+tempfile = "3"
 
 [dev-dependencies]
 pacer-bundled = { path = "../bundled" }

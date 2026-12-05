@@ -3,8 +3,8 @@
 //! owning call Core sealed, like the TypeScript host's `answerCapability`.
 
 use pacer_plugin_runtime::{
-    PluginCapabilitySession, call_resources_from_value, core_capability, session_for_call,
-    session_from_hello,
+    ForwardAnswers, PluginCapabilitySession, call_resources_from_value, core_capability,
+    session_for_call, session_from_hello,
 };
 use serde_json::{Value, json};
 use std::{
@@ -241,7 +241,7 @@ async fn an_undeclared_signature_request_reaches_core_so_core_audits_its_refusal
     let sealed = ["capability.identity.sign", "capability.secrets.resolve"]
         .map(String::from)
         .into();
-    session.bind_core(core, sealed, false);
+    session.bind_core(Arc::new(ForwardAnswers(core)), sealed, false);
     let denied = json!({"code":-32000,"message":"plugin fx-owning did not declare identity.sign","data":{"code":"capability_denied"}});
     let answered = denied.clone();
     let core_side = tokio::spawn(async move {
@@ -293,7 +293,7 @@ async fn detached_stop_inspection_and_remote_stop_reach_core_only_when_sealed() 
             } else {
                 Default::default()
             };
-            session.bind_core(core, methods, false);
+            session.bind_core(Arc::new(ForwardAnswers(core)), methods, false);
             let answered = refused.clone();
             let core_side = tokio::spawn(async move {
                 let mut forwarded = Vec::new();

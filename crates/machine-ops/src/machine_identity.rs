@@ -762,5 +762,280 @@ pub fn machine_set(
     machine_get(ctx, env)
 }
 
+pub const SIG_DOMAIN: &str = "pacer-machine-sig/v1";
+const TK_PREFIX: &[u8] = b"transport-key/v1\0";
+const PURPOSE_RE: &str = r"^[a-z0-9][a-z0-9-]{1,63}$";
+const AUDIT_MAX_BYTES: u64 = 1024 * 1024;
+const AUDIT_REFUSALS_PER_MINUTE: u32 = 10;
+
+#[allow(clippy::expect_used)]
+static PURPOSE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(PURPOSE_RE).expect("purpose pattern compiles"));
+
+fn signed_message(plugin_id: &str, purpose: &str, payload: &[u8]) -> Vec<u8> {
+    let mut out = format!("{SIG_DOMAIN}\0{plugin_id}\0{purpose}\0").into_bytes();
+    out.extend_from_slice(payload);
+    out
+}
+
+fn identity_audit_path(ctx: &Ctx) -> PathBuf {
+    ctx.pacer_home.join("logs").join("identity-audit.jsonl")
+}
+
+#[derive(Default)]
+struct RefusalWindow {
+    start: f64,
+    count: u32,
+    suppressed: u32,
+}
+
+static REFUSALS: LazyLock<Mutex<HashMap<String, RefusalWindow>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn audit_append(ctx: &Ctx, line: Value) -> Result<(), CoreError> {
+    let path = identity_audit_path(ctx);
+    let mut bytes = serde_json::to_vec(&line).map_err(io_error)?;
+    bytes.push(b'\n');
+    let dir = ctx.pacer_home.join("logs");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .map_err(io_error)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(&dir).map_err(io_error)?;
+    let full = || {
+        fs::metadata(&path)
+            .map(|m| m.len() >= AUDIT_MAX_BYTES)
+            .unwrap_or(false)
+    };
+    // Recheck under the lock: another process may have moved the log already.
+    if full() {
+        with_lock(ctx, "identity-audit", LockOptions::default(), || {
+            if full() {
+                let mut moved = path.as_os_str().to_os_string();
+                moved.push(".1");
+                fs::rename(&path, moved).map_err(io_error)?;
+            }
+            Ok(())
+        })
+        .map_err(lock_error)??;
+    }
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    std::io::Write::write_all(&mut options.open(&path).map_err(io_error)?, &bytes)
+        .map_err(io_error)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(io_error)?;
+    }
+    Ok(())
+}
+
+/// Append-only host record for one signature attempt (payload hashed, never stored).
+pub fn audit_signature(
+    ctx: &Ctx,
+    plugin_id: &str,
+    purpose: &str,
+    payload: Option<&[u8]>,
+    outcome: &str,
+    reason: Option<&str>,
+    machine_id: Option<&str>,
+) -> Result<(), CoreError> {
+    let mut suppressed_note: Option<u32> = None;
+    if outcome == "refused" {
+        let key = format!("{}\0{}", ctx.pacer_home.display(), plugin_id);
+        let now = ctx.now;
+        let mut gates = REFUSALS.lock().map_err(|_| internal("audit gate lock"))?;
+        let window = gates.entry(key).or_insert(RefusalWindow {
+            start: now,
+            ..RefusalWindow::default()
+        });
+        if now - window.start >= 60.0 {
+            suppressed_note = (window.suppressed > 0).then_some(window.suppressed);
+            *window = RefusalWindow {
+                start: now,
+                ..RefusalWindow::default()
+            };
+        }
+        window.count += 1;
+        if window.count > AUDIT_REFUSALS_PER_MINUTE + 1 {
+            window.suppressed += 1;
+            return Ok(());
+        }
+        if window.count == AUDIT_REFUSALS_PER_MINUTE + 1 {
+            window.suppressed += 1;
+            let mut line = Map::new();
+            line.insert("at".into(), js_number(now));
+            line.insert("pluginId".into(), Value::String(plugin_id.into()));
+            line.insert("purpose".into(), Value::String(String::new()));
+            line.insert("outcome".into(), Value::String("suppressed".into()));
+            line.insert(
+                "reason".into(),
+                Value::String(format!(
+                    "more than {AUDIT_REFUSALS_PER_MINUTE} refused requests in a minute; more refusals from this plugin are not logged until the minute ends"
+                )),
+            );
+            return audit_append(ctx, Value::Object(line));
+        }
+    }
+    let mut line = Map::new();
+    line.insert("at".into(), js_number(ctx.now));
+    line.insert("pluginId".into(), Value::String(plugin_id.into()));
+    line.insert("purpose".into(), Value::String(purpose.into()));
+    if let Some(payload) = payload {
+        line.insert("sha256".into(), Value::String(sha256_hex(payload)));
+    }
+    line.insert("outcome".into(), Value::String(outcome.into()));
+    if let Some(reason) = reason {
+        line.insert("reason".into(), Value::String(reason.into()));
+    }
+    if let Some(machine_id) = machine_id {
+        line.insert("machineId".into(), Value::String(machine_id.into()));
+    }
+    if let Some(count) = suppressed_note {
+        line.insert("suppressed".into(), Value::from(count));
+    }
+    audit_append(ctx, Value::Object(line))
+}
+
+/// Records a refused signing attempt before answering `capability.identity.sign`.
+pub fn audit_refused_signature(
+    ctx: &Ctx,
+    plugin_id: &str,
+    purpose: &str,
+    reason: &str,
+) -> Result<(), CoreError> {
+    audit_signature(ctx, plugin_id, purpose, None, "refused", Some(reason), None)
+}
+
+/// Domain-separated Ed25519 signature for a plugin payload.
+#[derive(Debug)]
+pub struct Signature {
+    pub signature: Vec<u8>,
+    pub machine_id: String,
+}
+
+fn signing_refused(
+    ctx: &Ctx,
+    plugin_id: &str,
+    purpose: &str,
+    payload: &[u8],
+    reason: &str,
+    message: &str,
+) -> CoreError {
+    let _ = audit_signature(
+        ctx,
+        plugin_id,
+        purpose,
+        Some(payload),
+        "refused",
+        Some(reason),
+        None,
+    );
+    CoreError::new(Code::InvalidInput, message)
+}
+
+pub fn sign_for(
+    ctx: &Ctx,
+    env: &Env<'_>,
+    plugin_id: &str,
+    purpose: &str,
+    payload: &[u8],
+) -> Result<Signature, CoreError> {
+    if !PURPOSE.is_match(purpose) {
+        let _ = audit_signature(
+            ctx,
+            plugin_id,
+            purpose,
+            Some(payload),
+            "refused",
+            Some("invalid purpose"),
+            None,
+        );
+        return Err(invalid(
+            "Signing purpose must be 2-64 lowercase letters, digits and hyphens",
+        ));
+    }
+    if purpose == "transport-key"
+        && (payload.len() != TK_PREFIX.len() + 32
+            || payload.get(..TK_PREFIX.len()) != Some(TK_PREFIX))
+    {
+        return Err(signing_refused(
+            ctx,
+            plugin_id,
+            purpose,
+            payload,
+            "invalid transport-key payload",
+            "transport-key payload must be \"transport-key/v1\" 0x00 followed by a 32-byte key",
+        ));
+    }
+    let (identity, key) = with_identity_lock(ctx, || {
+        let loaded = load_locked(ctx, env)?;
+        if loaded.0.clone_suspected {
+            let _ = audit_signature(
+                ctx,
+                plugin_id,
+                purpose,
+                Some(payload),
+                "refused",
+                Some("home looks copied"),
+                None,
+            );
+            return Err(CoreError::new(
+                Code::CapabilityDenied,
+                "This home looks copied from another machine, so pacer will not sign with its key. Run pacer machine rotate --yes to give it its own identity.",
+            ));
+        }
+        Ok(loaded)
+    })?;
+    let signature = key.sign(&signed_message(plugin_id, purpose, payload));
+    audit_signature(
+        ctx,
+        plugin_id,
+        purpose,
+        Some(payload),
+        "signed",
+        None,
+        Some(&identity.id),
+    )?;
+    if purpose == "transport-key" {
+        let key_text = base32(&payload[TK_PREFIX.len()..]);
+        let path = ctx
+            .pacer_home
+            .join(IDENTITY_DIR)
+            .join("transport-keys.json");
+        let mut tks = if path.exists() {
+            fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_else(|| json!({}))
+        } else {
+            json!({})
+        };
+        if let Some(map) = tks.as_object_mut() {
+            map.insert(plugin_id.to_owned(), Value::String(key_text));
+        }
+        let mut text = serde_json::to_string_pretty(&tks).map_err(io_error)?;
+        text.push('\n');
+        write_private_file(&path, text.as_bytes())?;
+    }
+    Ok(Signature {
+        signature,
+        machine_id: identity.id,
+    })
+}
+
 #[cfg(test)]
 mod tests;

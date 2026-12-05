@@ -33,6 +33,7 @@ use crate::capability::{CoreForward, CoreRequest};
 use crate::connection_dir::{
     Probe, check_private_dir, connection_socket_dir, probe_socket, sweep_stale_sockets,
 };
+use crate::host_answers::{ForwardAnswers, HostAnswers};
 use crate::host_bridge::{
     HOST_BRIDGE_ENABLE_ENV, HOST_SOCKET_ENV, HOST_SOCKET_NAME, METHOD_PLUGIN_CALL,
     METHOD_PLUGIN_FIND, METHOD_PLUGIN_SPAWN, METHOD_PLUGIN_STOP, SOCKET_PATH_MAX,
@@ -675,7 +676,7 @@ async fn dispatch_call(
                 until,
                 cancel,
                 sealed,
-                Some(forward),
+                Some(Arc::new(ForwardAnswers(forward)) as Arc<dyn HostAnswers>),
             )
             .await
             {

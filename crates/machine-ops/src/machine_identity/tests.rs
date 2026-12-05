@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use serde_json::Value;
 use std::collections::HashMap as Items;
 
 /// A `security` stand-in like test/fake-keychain.ts: items keyed by service and account.
@@ -423,6 +424,110 @@ fn keychain_read_failure_is_an_error_not_a_copy() {
     let error = machine_get(&ctx_at(dir.path()), &env).unwrap_err();
     assert_eq!(error.code, Code::Internal);
     assert_eq!(error.message, "machine identity keychain read failed");
+}
+
+#[test]
+fn sign_for_uses_the_domain_format() {
+    use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx_at(dir.path());
+    let env = file_env();
+    machine_get(&ctx, &env).unwrap();
+    let payload = b"payload-bytes";
+    let signed = sign_for(&ctx, &env, "plug", "purpose-x", payload).unwrap();
+    let view = machine_get(&ctx, &env).unwrap();
+    assert_eq!(signed.machine_id, view["id"]);
+    let message = signed_message("plug", "purpose-x", payload);
+    let meta = read_meta(&ctx).unwrap().unwrap();
+    let der = fs::read(key_path(&ctx, Slot::Current)).unwrap();
+    let pair = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&der).unwrap();
+    let public = UnparsedPublicKey::new(&ED25519, pair.public_key().as_ref());
+    public.verify(&message, &signed.signature).unwrap();
+    let audit = fs::read_to_string(identity_audit_path(&ctx)).unwrap();
+    let line: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+    assert_eq!(line["outcome"], "signed");
+    assert_eq!(line["machineId"], view["id"]);
+    let _ = meta;
+}
+
+#[test]
+fn sign_for_appends_audit_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx_at(dir.path());
+    let env = file_env();
+    machine_get(&ctx, &env).unwrap();
+    sign_for(&ctx, &env, "plug", "purpose-a", b"one").unwrap();
+    sign_for(&ctx, &env, "plug", "purpose-b", b"two").unwrap();
+    let audit = fs::read_to_string(identity_audit_path(&ctx)).unwrap();
+    let lines: Vec<_> = audit.lines().filter(|l| !l.is_empty()).collect();
+    assert_eq!(lines.len(), 2, "audit must append, not overwrite: {audit}");
+    let first: Value = serde_json::from_str(lines[0]).unwrap();
+    let second: Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(first["purpose"], "purpose-a");
+    assert_eq!(second["purpose"], "purpose-b");
+    assert_eq!(first["outcome"], "signed");
+    assert_eq!(second["outcome"], "signed");
+}
+
+#[test]
+fn sign_for_refuses_bad_purpose() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx_at(dir.path());
+    let env = file_env();
+    machine_get(&ctx, &env).unwrap();
+    let err = sign_for(&ctx, &env, "plug", "X", b"x").unwrap_err();
+    assert_eq!(err.code, Code::InvalidInput);
+    let audit = fs::read_to_string(identity_audit_path(&ctx)).unwrap();
+    let line: Value = serde_json::from_str(audit.lines().last().unwrap()).unwrap();
+    assert_eq!(line["outcome"], "refused");
+    assert_eq!(line["reason"], "invalid purpose");
+}
+
+#[test]
+fn transport_key_payload_is_checked_and_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx_at(dir.path());
+    let env = file_env();
+    machine_get(&ctx, &env).unwrap();
+    let bad = sign_for(&ctx, &env, "plug", "transport-key", b"wrong").unwrap_err();
+    assert_eq!(bad.code, Code::InvalidInput);
+    let mut payload = Vec::from(TK_PREFIX);
+    payload.extend(std::iter::repeat_n(7u8, 32));
+    sign_for(&ctx, &env, "plug", "transport-key", &payload).unwrap();
+    let tk_path = ctx.pacer_home.join("identity/transport-keys.json");
+    let map: Value = serde_json::from_slice(&fs::read(&tk_path).unwrap()).unwrap();
+    assert!(map.get("plug").and_then(Value::as_str).is_some());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&tk_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(tk_path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+    }
+}
+
+#[test]
+fn copied_home_signs_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx_at(dir.path());
+    let env = file_env();
+    machine_get(&ctx, &env).unwrap();
+    let mut meta = read_meta(&ctx).unwrap().unwrap();
+    meta.insert("cloneDetected".into(), Value::Bool(true));
+    write_meta(&ctx, &meta).unwrap();
+    clear_cache();
+    let err = sign_for(&ctx, &env, "plug", "purpose-x", b"x").unwrap_err();
+    assert_eq!(err.code, Code::CapabilityDenied);
+    assert!(err.message.contains("copied"));
 }
 
 #[test]
