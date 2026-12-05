@@ -5,9 +5,12 @@ mod bundled;
 mod classifier;
 mod refusal;
 mod registry;
+mod seal;
 mod sibling;
+mod spawn;
 mod states;
 
 pub use bundled::{BundledRow, BundledSpawn};
 pub use registry::{PluginRegistry, RegistryEnv, RegistryOptions};
+pub use seal::{CallIssue, OwnerCall};
 pub use states::wire as plugin_state_wire;

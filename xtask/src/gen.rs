@@ -234,10 +234,42 @@ fn generate_area(schema_path: &Path, area: &str) -> Result<String, String> {
     if plugin {
         validators::share_string_validators(&mut file)?;
     }
+    let mut body = prettyplease::unparse(&file);
+    if plugin && area == "plugin-protocol" {
+        body.push_str(&extension_methods_table(&value)?);
+    }
     rustfmt(&format!(
-        "{HEADER}#![allow(clippy::all, clippy::unwrap_used, clippy::expect_used, missing_docs)]\n\npub const VERSION: &str = {version:?};\n\n{}",
-        prettyplease::unparse(&file)
+        "{HEADER}#![allow(clippy::all, clippy::unwrap_used, clippy::expect_used, missing_docs)]\n\npub const VERSION: &str = {version:?};\n\n{body}"
     ))
+}
+
+fn extension_methods_table(schema: &serde_json::Value) -> Result<String, String> {
+    let Some(map) = schema.get("x-extensionMethods").and_then(|v| v.as_object()) else {
+        return Err("plugin schema has no x-extensionMethods".into());
+    };
+    let mut rows: Vec<_> = map
+        .iter()
+        .map(|(name, row)| {
+            let deadline = row
+                .get("deadlineMs")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| format!("x-extensionMethods.{name} missing deadlineMs"))?;
+            Ok((name.as_str(), deadline))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    rows.sort_by_key(|(name, _)| *name);
+    let mut out = String::from(
+        "\n#[derive(Clone, Copy, Debug)]\npub struct ExtensionMethod {\n    pub name: &'static str,\n    pub deadline_ms: u64,\n}\n\npub const EXTENSION_METHODS: &[ExtensionMethod] = &[\n",
+    );
+    for (name, deadline) in rows {
+        out.push_str(&format!(
+            "    ExtensionMethod {{ name: {name:?}, deadline_ms: {deadline} }},\n"
+        ));
+    }
+    out.push_str(
+        "];\n\npub fn extension_method(name: &str) -> Option<&'static ExtensionMethod> {\n    EXTENSION_METHODS.iter().find(|method| method.name == name)\n}\n",
+    );
+    Ok(out)
 }
 
 /// Plugin protocol areas split out of the entry crate; every other definition stays there.

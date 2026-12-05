@@ -5,9 +5,7 @@ mod tests;
 
 use crate::{
     bundled::BundledRow,
-    classifier,
-    refusal,
-    sibling,
+    classifier, refusal, sibling,
     states::{enabled, wire},
 };
 use pacer_foundation::{
@@ -19,9 +17,7 @@ use pacer_plugin_host::{
 };
 use pacer_plugin_ops::public::Entry;
 use pacer_plugin_protocol::VERSION as PLUGIN_PROTOCOL_VERSION;
-use pacer_plugin_runtime::{
-    crash::{self, CRASH_LIMIT, CRASH_WINDOW, MAX_BACKOFF},
-};
+use pacer_plugin_runtime::crash::{self, CRASH_LIMIT, CRASH_WINDOW, MAX_BACKOFF};
 use pacer_store::{append_activity, publish};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -89,22 +85,23 @@ pub struct RegistryOptions {
     pub publish_runtime_state: bool,
 }
 
-struct InnerEntry {
+#[derive(Clone)]
+pub(crate) struct InnerEntry {
     native_identity: Uuid,
     native_ui_revision: u64,
     native_surface_revisions: BTreeMap<String, u64>,
-    manifest: Option<Value>,
-    bundled: bool,
-    dir: Option<PathBuf>,
-    state: PluginState,
-    error: Option<String>,
+    pub(crate) manifest: Option<Value>,
+    pub(crate) bundled: bool,
+    pub(crate) dir: Option<PathBuf>,
+    pub(crate) state: PluginState,
+    pub(crate) error: Option<String>,
     served: Vec<String>,
     plugin_protocol: Option<String>,
     crashes: Vec<u64>,
-    next_start_at: u64,
-    observation_fingerprint: Option<String>,
+    pub(crate) next_start_at: u64,
+    pub(crate) observation_fingerprint: Option<String>,
     planner_fingerprint: Option<String>,
-    native_pid: Option<u32>,
+    pub(crate) native_pid: Option<u32>,
 }
 
 pub struct PluginRegistry {
@@ -177,18 +174,28 @@ impl PluginRegistry {
                 serde_json::from_str(row.manifest).map_err(|e| internal(&e.to_string()))?
             };
             self.note_id(row.id);
-            let entry = entries.entry(row.id.to_owned()).or_insert_with(|| new_entry(row.id));
+            let entry = entries
+                .entry(row.id.to_owned())
+                .or_insert_with(|| new_entry(row.id));
             entry.manifest = Some(manifest);
             entry.bundled = true;
             entry.dir = None;
             let mut refusal = if host_range_accepts(
-                entry.manifest.as_ref().and_then(|m| m["host"].as_str()).unwrap_or("*"),
+                entry
+                    .manifest
+                    .as_ref()
+                    .and_then(|m| m["host"].as_str())
+                    .unwrap_or("*"),
                 PLUGIN_PROTOCOL_VERSION,
             ) {
                 None
             } else {
                 Some(refusal::host_range(
-                    entry.manifest.as_ref().and_then(|m| m["host"].as_str()).unwrap_or("?"),
+                    entry
+                        .manifest
+                        .as_ref()
+                        .and_then(|m| m["host"].as_str())
+                        .unwrap_or("?"),
                     PLUGIN_PROTOCOL_VERSION,
                 ))
             };
@@ -238,19 +245,13 @@ impl PluginRegistry {
             };
             let grant = cfg.installed.get(&folder);
             self.note_id(&folder);
-            let entry = entries.entry(folder.clone()).or_insert_with(|| new_entry(&folder));
+            let entry = entries
+                .entry(folder.clone())
+                .or_insert_with(|| new_entry(&folder));
             entry.manifest = manifest;
             entry.bundled = false;
             entry.dir = Some(dir);
-            self.apply_entry(
-                ctx,
-                &folder,
-                entry,
-                refusal,
-                grant,
-                &cfg,
-                &mut seen,
-            )?;
+            self.apply_entry(ctx, &folder, entry, refusal, grant, &cfg, &mut seen)?;
         }
         entries.retain(|id, _| seen.contains(id));
         if let Ok(mut order) = self.order.lock() {
@@ -275,7 +276,14 @@ impl PluginRegistry {
             if !entry.bundled {
                 entry.manifest = None;
             }
-            set_entry_state(&self.options, ctx, id, entry, PluginState::Refused, Some(text))?;
+            set_entry_state(
+                &self.options,
+                ctx,
+                id,
+                entry,
+                PluginState::Refused,
+                Some(text),
+            )?;
             return Ok(());
         }
         let Some(manifest) = entry.manifest.clone() else {
@@ -291,7 +299,11 @@ impl PluginRegistry {
                 entry.observation_fingerprint = Some(fp);
             }
         }
-        if manifest.get("contributes").and_then(|c| c.get("planner")).is_some() {
+        if manifest
+            .get("contributes")
+            .and_then(|c| c.get("planner"))
+            .is_some()
+        {
             let fp = planner_fingerprint(&manifest, cfg, id, grant);
             if entry.planner_fingerprint.as_deref() != Some(fp.as_str()) {
                 entry.planner_fingerprint = Some(fp);
@@ -328,7 +340,9 @@ impl PluginRegistry {
         let order = self.order.lock().map_err(|_| internal("order lock"))?;
         let mut out = Vec::new();
         for id in order.iter() {
-            let Some(e) = entries.get(id) else { continue; };
+            let Some(e) = entries.get(id) else {
+                continue;
+            };
             let grant = cfg
                 .installed
                 .get(id)
@@ -359,7 +373,9 @@ impl PluginRegistry {
         let order = self.order.lock().map_err(|_| internal("order lock"))?;
         let mut out = Vec::new();
         for id in order.iter() {
-            let Some(e) = entries.get(id) else { continue; };
+            let Some(e) = entries.get(id) else {
+                continue;
+            };
             let grant = cfg
                 .installed
                 .get(id)
@@ -388,7 +404,9 @@ impl PluginRegistry {
         predicate: impl Fn(&Value) -> bool,
     ) -> Result<Option<String>, CoreError> {
         let entries = self.entries(ctx)?;
-        Ok(pacer_plugin_ops::extension::find(&entries, point, predicate))
+        Ok(pacer_plugin_ops::extension::find(
+            &entries, point, predicate,
+        ))
     }
 
     pub fn find_all(
@@ -398,7 +416,9 @@ impl PluginRegistry {
         predicate: impl Fn(&Value) -> bool,
     ) -> Result<Vec<String>, CoreError> {
         let entries = self.entries(ctx)?;
-        Ok(pacer_plugin_ops::extension::find_all(&entries, point, predicate))
+        Ok(pacer_plugin_ops::extension::find_all(
+            &entries, point, predicate,
+        ))
     }
 
     pub fn mark_ready(
@@ -410,9 +430,7 @@ impl PluginRegistry {
     ) -> Result<(), CoreError> {
         self.refresh(ctx)?;
         let mut entries = self.entries.lock().map_err(|_| internal("registry lock"))?;
-        let entry = entries
-            .get_mut(id)
-            .ok_or_else(|| unknown_plugin(id))?;
+        let entry = entries.get_mut(id).ok_or_else(|| unknown_plugin(id))?;
         entry.plugin_protocol = Some(protocol.into());
         entry.served = served.to_vec();
         set_entry_state(&self.options, ctx, id, entry, PluginState::Ready, None)
@@ -427,9 +445,7 @@ impl PluginRegistry {
     ) -> Result<(), CoreError> {
         self.refresh(ctx)?;
         let mut entries = self.entries.lock().map_err(|_| internal("registry lock"))?;
-        let entry = entries
-            .get_mut(id)
-            .ok_or_else(|| unknown_plugin(id))?;
+        let entry = entries.get_mut(id).ok_or_else(|| unknown_plugin(id))?;
         if !enabled(entry.state) {
             return Ok(());
         }
@@ -438,7 +454,14 @@ impl PluginRegistry {
         entry.crashes.push(now_ms);
         if entry.crashes.len() >= CRASH_LIMIT {
             let msg = format!("{reason}; {CRASH_LIMIT} failures within a minute");
-            set_entry_state(&self.options, ctx, id, entry, PluginState::Failing, Some(msg))?;
+            set_entry_state(
+                &self.options,
+                ctx,
+                id,
+                entry,
+                PluginState::Failing,
+                Some(msg),
+            )?;
             return Ok(());
         }
         let n = entry.crashes.len();
@@ -462,9 +485,7 @@ impl PluginRegistry {
     pub fn reset(&self, ctx: &Ctx, id: &str) -> Result<(), CoreError> {
         self.refresh(ctx)?;
         let mut entries = self.entries.lock().map_err(|_| internal("registry lock"))?;
-        let entry = entries
-            .get_mut(id)
-            .ok_or_else(|| unknown_plugin(id))?;
+        let entry = entries.get_mut(id).ok_or_else(|| unknown_plugin(id))?;
         entry.native_pid = None;
         entry.crashes.clear();
         entry.next_start_at = 0;
@@ -478,10 +499,11 @@ impl PluginRegistry {
     pub fn bump_surface(&self, ctx: &Ctx, id: &str, surface: &str) -> Result<(), CoreError> {
         self.refresh(ctx)?;
         let mut entries = self.entries.lock().map_err(|_| internal("registry lock"))?;
-        let entry = entries
-            .get_mut(id)
-            .ok_or_else(|| unknown_plugin(id))?;
-        let rev = entry.native_surface_revisions.entry(surface.into()).or_insert(0);
+        let entry = entries.get_mut(id).ok_or_else(|| unknown_plugin(id))?;
+        let rev = entry
+            .native_surface_revisions
+            .entry(surface.into())
+            .or_insert(0);
         *rev = rev.saturating_add(1);
         Ok(())
     }
@@ -489,9 +511,7 @@ impl PluginRegistry {
     pub fn set_failing(&self, ctx: &Ctx, id: &str, reason: &str) -> Result<(), CoreError> {
         self.refresh(ctx)?;
         let mut entries = self.entries.lock().map_err(|_| internal("registry lock"))?;
-        let entry = entries
-            .get_mut(id)
-            .ok_or_else(|| unknown_plugin(id))?;
+        let entry = entries.get_mut(id).ok_or_else(|| unknown_plugin(id))?;
         set_entry_state(
             &self.options,
             ctx,
@@ -500,6 +520,54 @@ impl PluginRegistry {
             PluginState::Failing,
             Some(reason.into()),
         )
+    }
+
+    pub fn spawn_spec(&self, ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
+        crate::spawn::spawn_spec(self, ctx, id)
+    }
+
+    pub fn call_authority(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        method: &str,
+        issue: &crate::seal::CallIssue,
+    ) -> Result<Value, CoreError> {
+        crate::seal::call_authority(self, ctx, id, method, issue)
+    }
+
+    pub fn owner_call(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        method: &str,
+        params: Value,
+        deadline_ms: Option<u64>,
+        issue: &crate::seal::CallIssue,
+    ) -> Result<crate::seal::OwnerCall, CoreError> {
+        crate::seal::owner_call(self, ctx, id, method, params, deadline_ms, issue)
+    }
+
+    pub(crate) fn with_entry<T>(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        f: impl FnOnce(&InnerEntry, &PluginsConfig, Option<&PluginGrant>) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        self.refresh(ctx)?;
+        let cfg = plugins_config(ctx)?;
+        let entries = self.entries.lock().map_err(|_| internal("registry lock"))?;
+        let entry = entries.get(id).ok_or_else(|| unknown_plugin(id))?;
+        let grant = cfg.installed.get(id);
+        f(entry, &cfg, grant)
+    }
+
+    pub(crate) fn bundled_row(&self, id: &str) -> Option<&BundledRow> {
+        self.bundled.iter().find(|row| row.id == id)
+    }
+
+    pub(crate) fn registry_env(&self) -> &RegistryEnv {
+        &self.env
     }
 }
 
@@ -518,7 +586,10 @@ fn set_entry_state(
     entry.error = error.clone();
     if matches!(
         state,
-        PluginState::Disabled | PluginState::NeedsGrant | PluginState::Refused | PluginState::Failing
+        PluginState::Disabled
+            | PluginState::NeedsGrant
+            | PluginState::Refused
+            | PluginState::Failing
     ) {
         entry.native_ui_revision = entry.native_ui_revision.saturating_add(1);
     }
@@ -573,15 +644,39 @@ fn new_entry(_id: &str) -> InnerEntry {
     }
 }
 
-fn unknown_plugin(id: &str) -> CoreError {
+pub(crate) fn unknown_plugin(id: &str) -> CoreError {
     CoreError::new(Code::UnknownPlugin, format!("unknown plugin {id}"))
 }
 
-fn internal(message: &str) -> CoreError {
+pub(crate) fn plugin_unavailable(id: &str, state: PluginState, error: Option<&str>) -> CoreError {
+    let wire = wire(state);
+    let detail = error
+        .filter(|text| !text.is_empty())
+        .map(|text| format!(": {text}"))
+        .unwrap_or_default();
+    CoreError::new(
+        Code::PluginUnavailable,
+        format!("plugin {id} is {wire}{detail}"),
+    )
+}
+
+pub(crate) fn capability_denied(message: &str) -> CoreError {
+    CoreError::new(Code::CapabilityDenied, message)
+}
+
+pub(crate) fn invalid_input(message: &str) -> CoreError {
+    CoreError::new(Code::InvalidInput, message)
+}
+
+pub(crate) fn not_found(message: &str) -> CoreError {
+    CoreError::new(Code::NotFound, message)
+}
+
+pub(crate) fn internal(message: &str) -> CoreError {
     CoreError::new(Code::Internal, message)
 }
 
-fn package_version() -> &'static str {
+pub(crate) fn package_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
     VERSION.get_or_init(|| {
         serde_json::from_str::<Value>(include_str!("../../../package.json"))
@@ -591,12 +686,11 @@ fn package_version() -> &'static str {
     })
 }
 
-fn plugins_config(ctx: &Ctx) -> Result<PluginsConfig, CoreError> {
+pub(crate) fn plugins_config(ctx: &Ctx) -> Result<PluginsConfig, CoreError> {
     match pacer_config::strategy::load_strategy(&ctx.pacer_home) {
         Ok(strategy) => {
             let plugins = pacer_js_json::quoted::from_utf8(strategy["plugins"].clone());
-            serde_json::from_value(plugins)
-                .map_err(|e| internal(&format!("plugins config: {e}")))
+            serde_json::from_value(plugins).map_err(|e| internal(&format!("plugins config: {e}")))
         }
         Err(pacer_config::strategy::StrategyError::Missing(_)) => Ok(PluginsConfig::default()),
         Err(other) => Err(internal(&other.to_string())),
@@ -627,10 +721,9 @@ fn parse_installed_manifest(raw: Value) -> Result<Value, String> {
         .to_owned();
     match parse_manifest(raw) {
         Ok(parsed) => Ok(serde_json::to_value(parsed.wire).unwrap_or(Value::Null)),
-        Err(pacer_plugin_host::ManifestError::IncompatibleHost) => Err(refusal::host_range(
-            &host,
-            PLUGIN_PROTOCOL_VERSION,
-        )),
+        Err(pacer_plugin_host::ManifestError::IncompatibleHost) => {
+            Err(refusal::host_range(&host, PLUGIN_PROTOCOL_VERSION))
+        }
         Err(e) => Err(format!("invalid plugin manifest: {e}")),
     }
 }
@@ -662,7 +755,10 @@ fn installed_refusal(folder: &str, manifest: &Value) -> Option<String> {
     {
         return Some(refusal::INSTALLED_ASSISTANT.into());
     }
-    if manifest.get("contributes").and_then(|c| c.get("hostRunner")).is_some()
+    if manifest
+        .get("contributes")
+        .and_then(|c| c.get("hostRunner"))
+        .is_some()
         || manifest
             .get("contributes")
             .and_then(|c| c.get("remoteCaller"))
@@ -700,7 +796,7 @@ fn observation_policy(manifest: &Value) -> bool {
             })
 }
 
-fn plugin_config(cfg: &PluginsConfig, id: &str) -> Value {
+pub(crate) fn plugin_config(cfg: &PluginsConfig, id: &str) -> Value {
     cfg.config
         .get(id)
         .map(|m| serde_json::to_value(m).unwrap_or(json!({})))
@@ -850,9 +946,7 @@ fn chrono_now() -> String {
     let minutes = (day_secs % 3600) / 60;
     let seconds = day_secs % 60;
     let (year, month, day) = civil_from_days(days as i64);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}.{millis:03}Z"
-    )
+    format!("{year:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}.{millis:03}Z")
 }
 
 fn civil_from_days(z: i64) -> (i64, i64, i64) {

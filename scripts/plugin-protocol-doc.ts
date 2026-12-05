@@ -76,7 +76,16 @@ export function renderPluginProtocolDoc(): string {
 export function pluginProtocolSchema(): unknown {
   const defs: Record<string, unknown> = { pluginMetadata: z.toJSONSchema(pluginMetadata.unwrap()), readOwnerMetadata: z.toJSONSchema(readOwnerMetadata), policyEvent: z.toJSONSchema(policyEvent), resultChunkParams: z.toJSONSchema(resultChunkParams), resultChunkAck: z.toJSONSchema(resultChunkAck), chunkedResult: z.toJSONSchema(chunkedResult), streamProgressEvent: z.toJSONSchema(streamProgressEvent), streamAckParams: z.toJSONSchema(streamAckParams), streamAckResult: z.toJSONSchema(streamAckResult), streamInputFrame: z.toJSONSchema(streamInputFrame), streamInputAckParams: z.toJSONSchema(streamInputAckParams), streamInputAckResult: z.toJSONSchema(streamInputAckResult), callMetadata: z.toJSONSchema(callMetadata.unwrap()), manifest: z.toJSONSchema(manifestSchema), helloParams: z.toJSONSchema(helloParams), helloResult: z.toJSONSchema(helloResult) };
   for (const [name, d] of [...Object.entries(EXTENSION_METHODS), ...Object.entries(CAPABILITY_METHODS)]) { defs[`${name}.params`] = z.toJSONSchema(d.params); defs[`${name}.result`] = z.toJSONSchema(d.result); }
-  return { $schema: "https://json-schema.org/draft/2020-12/schema", title: `pacer plugin protocol ${PLUGIN_PROTOCOL_VERSION}`, version: PLUGIN_PROTOCOL_VERSION, $defs: bundleDefs(defs) };
+  const xExtensionMethods = Object.fromEntries(
+    Object.entries(EXTENSION_METHODS).sort(([a], [b]) => a.localeCompare(b)).map(([name, d]) => [name, { deadlineMs: d.deadlineMs }]),
+  );
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    title: `pacer plugin protocol ${PLUGIN_PROTOCOL_VERSION}`,
+    version: PLUGIN_PROTOCOL_VERSION,
+    "x-extensionMethods": xExtensionMethods,
+    $defs: bundleDefs(defs),
+  };
 }
 
 if (import.meta.main) {
