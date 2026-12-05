@@ -40,6 +40,8 @@ const LOG_MAX_UNITS: usize = 4096;
 /// Orca and hosts capability handlers lock the owner, which waits for this call's lane.
 const REENTRANT_RESOURCES: &str =
     "orca and hosts resources re-enter the process owner and are not served over the bridge";
+/// Refusal text when the pinned child is gone or replaced.
+pub(crate) const EXPECTED_CHILD_CHANGED: &str = "host runner provider changed";
 
 /// A failed sealed call with the `CoreError` code Core should raise.
 #[derive(Debug)]
@@ -185,6 +187,9 @@ pub(crate) struct SealedCall {
     required: Vec<String>,
     /// Core's restart backoff: the child may not start before this epoch ms.
     next_start_at: Option<u64>,
+    /// Core's pin for one host-issued SSH sequence: the call runs only on the tracked child with
+    /// this pid. The owner never starts, restarts or substitutes a child for such a call.
+    expect_pid: Option<u32>,
 }
 
 impl SealedCall {
@@ -280,6 +285,15 @@ impl SealedCall {
             }
             Some(_) => return Err("invalid requireFeatures"),
         }
+        let expect_pid = match params.get("expectPid") {
+            None | Some(Value::Null) => None,
+            Some(pid) => Some(
+                pid.as_u64()
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .filter(|pid| *pid > 0)
+                    .ok_or("invalid expectPid")?,
+            ),
+        };
         Ok(Some(Self {
             spec: SpawnSpec {
                 argv,
@@ -293,6 +307,7 @@ impl SealedCall {
             core_methods,
             required,
             next_start_at,
+            expect_pid,
         }))
     }
 }
@@ -315,6 +330,8 @@ struct Sealed {
     hello: Option<(Value, HelloSource)>,
     /// The call's `capability.log` lines: `(level, message)`.
     logs: Vec<(String, String)>,
+    /// The serving child's pid (`None` when unknown or the call never reached a lane).
+    pid: Option<u32>,
 }
 
 impl Sealed {
@@ -323,6 +340,7 @@ impl Sealed {
             value: Err(failure),
             hello: None,
             logs: Vec::new(),
+            pid: None,
         }
     }
 }
@@ -342,10 +360,11 @@ pub(crate) fn log_line(mut message: String) -> String {
 
 /// Start (when absent), hello (once) and call a plugin under the shared owner.
 ///
-/// Returns `{value, hello, logs}`: `hello` carries the `{protocol, served}`
+/// Returns `{value, hello, logs, pid}`: `hello` carries the `{protocol, served}`
 /// recorded when this child answered `plugin.hello`, so Core can restore
 /// readiness even when it gave up on the call that ran the hello; each log is
-/// `{level, message}`. A failed call returns its logs and the hello (when this
+/// `{level, message}`; `pid` is the serving child's pid (`null` when unknown).
+/// A failed call returns its logs and the hello (when this
 /// child answered it) with the failure, since flag-off writes each line as it
 /// arrives and still learns the hello a failed call carried back. `until` is the
 /// caller's absolute deadline and covers the owner and lane waits and the hello.
@@ -369,11 +388,12 @@ pub(crate) async fn call_sealed(
         .map(|(level, message)| json!({"level": level, "message": log_line(message)}))
         .collect::<Vec<_>>();
     let hello = outcome.hello.map_or(Value::Null, |(hello, _)| hello);
+    let pid = outcome.pid;
     let value = match outcome.value {
         Ok(value) => value,
         Err(failure) => return Err(Box::new((failure, hello, logs))),
     };
-    Ok(json!({"value": value, "hello": hello, "logs": logs}))
+    Ok(json!({"value": value, "hello": hello, "logs": logs, "pid": pid}))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -454,45 +474,63 @@ async fn prepare_sealed(
         return Err(unavailable(REENTRANT_RESOURCES));
     }
 
-    let start = || async {
-        start_lane(
-            owner,
-            id,
-            &sealed.spec,
-            sealed.next_start_at,
-            until,
-            Some(cancel),
-        )
-        .await
-        .map_err(|error| match error {
-            StartFailure::Owner(OwnerError::Closing) => CallFailure {
-                hint: Some("Restart the pacer service.".into()),
-                ..unavailable(OwnerError::Closing)
-            },
-            StartFailure::Owner(error @ OwnerError::Failing(_)) => CallFailure {
-                hint: Some("Enable the plugin through the pacer service.".into()),
-                ..unavailable(error)
-            },
-            StartFailure::Owner(error) => unavailable(error),
-            StartFailure::Crashed(text) => unavailable(format!("{method}: {text}")),
-            StartFailure::Deadline => expired(),
-            StartFailure::BeforeStartup => failure("plugin_timeout", error),
-            StartFailure::Cancelled => cancelled(),
-        })
+    // A pinned call never starts, restarts or substitutes a child: it runs only
+    // on the tracked ready lane whose pid Core sealed as `expectPid`.
+    let lane = match sealed.expect_pid {
+        Some(pid) => {
+            let guard = within(until, cancel, owner.lock()).await?;
+            let (lane, _) = guard
+                .lane_for_call(id)
+                .map_err(|_| unavailable(EXPECTED_CHILD_CHANGED))?;
+            if lane.process().is_alive() && lane.process().pid() == Some(pid) && lane.is_ready() {
+                lane
+            } else {
+                return Err(unavailable(EXPECTED_CHILD_CHANGED));
+            }
+        }
+        None => {
+            let start = || async {
+                start_lane(
+                    owner,
+                    id,
+                    &sealed.spec,
+                    sealed.next_start_at,
+                    until,
+                    Some(cancel),
+                )
+                .await
+                .map_err(|error| match error {
+                    StartFailure::Owner(OwnerError::Closing) => CallFailure {
+                        hint: Some("Restart the pacer service.".into()),
+                        ..unavailable(OwnerError::Closing)
+                    },
+                    StartFailure::Owner(error @ OwnerError::Failing(_)) => CallFailure {
+                        hint: Some("Enable the plugin through the pacer service.".into()),
+                        ..unavailable(error)
+                    },
+                    StartFailure::Owner(error) => unavailable(error),
+                    StartFailure::Crashed(text) => unavailable(format!("{method}: {text}")),
+                    StartFailure::Deadline => expired(),
+                    StartFailure::BeforeStartup => failure("plugin_timeout", error),
+                    StartFailure::Cancelled => cancelled(),
+                })
+            };
+            let mut lane = start().await?;
+            // A child whose generation was sealed under another observation fingerprint
+            // runs the old manifest, config or grant: the registry stops it and starts
+            // a fresh one before admitting the call.
+            let sealed_generation = observation.as_ref().and_then(|o| o.generation.clone());
+            if let (Some(sealed), Some(live)) = (sealed_generation, lane.observation().generation())
+                && sealed != live
+            {
+                lane.observation().retire();
+                let _ = lane.process().terminate().await;
+                lane.wait_settled(RESTART_SETTLE).await;
+                lane = start().await?;
+            }
+            lane
+        }
     };
-    let mut lane = start().await?;
-    // A child whose generation was sealed under another observation fingerprint
-    // runs the old manifest, config or grant: the registry stops it and starts
-    // a fresh one before admitting the call.
-    let sealed_generation = observation.as_ref().and_then(|o| o.generation.clone());
-    if let (Some(sealed), Some(live)) = (sealed_generation, lane.observation().generation())
-        && sealed != live
-    {
-        lane.observation().retire();
-        let _ = lane.process().terminate().await;
-        lane.wait_settled(RESTART_SETTLE).await;
-        lane = start().await?;
-    }
     let process = ProcessContext {
         account_home: sealed.roots.account_home.clone(),
         environment: sealed.environment,
@@ -567,12 +605,18 @@ impl Prepared {
         until: Instant,
         cancel: &watch::Receiver<bool>,
     ) -> Sealed {
+        let pid = self.lane.process().pid();
         let mut hello = None;
         let value = self
             .call(id, method, params, until, cancel, &mut hello)
             .await;
         let logs = self.session.lock().await.take_logs();
-        Sealed { value, hello, logs }
+        Sealed {
+            value,
+            hello,
+            logs,
+            pid,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
