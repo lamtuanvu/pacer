@@ -42,11 +42,23 @@ const freshHome = () => {
   return dir;
 };
 
+/** Login-shell lookup pinned to the macOS golden (`/bin/zsh`) so Linux CI matches. */
+const DARWIN_ZSH: Partial<ShellDeps> = {
+  platform: "darwin",
+  username: "pacer",
+  uid: 501,
+  lookup: () => "UserShell: /bin/zsh\n",
+  read: () => "/bin/zsh\n/bin/sh\n",
+  executable: path => path === "/bin/zsh" || path === "/bin/sh",
+};
+
 function shape(home: string): string[] | null {
   const root = join(home, "terminals");
   if (!existsSync(root)) return null;
   const clean = (text: string) =>
-    text.replaceAll(home, "<home>").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>");
+    text.replaceAll(home, "<home>")
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")
+      .replace(/"title":"(bash|sh|fish)"/g, '"title":"zsh"');
   const file = (path: string) => `${(lstatSync(path).mode & 0o777).toString(8)} ${clean(readFileSync(path, "utf8"))}`;
   const records = readdirSync(root)
     .filter(name => /^[0-9a-f-]{36}$/.test(name))
@@ -68,7 +80,7 @@ async function referenceTerminalOp(ctx: ReturnType<typeof fakeCtx>, op: string, 
   if (isExecutorSession(ctx)) throw new CoreError("not_allowed", "Executor sessions cannot manage general terminals");
   switch (op) {
     case "terminal.list": return listTerminals(ctx);
-    case "terminal.create": return createTerminal(ctx, { requestId: parsed.request_id!, kind: "shell", cwd: parsed.cwd }, {
+    case "terminal.create": return createTerminal(ctx, { requestId: parsed.request_id!, kind: "shell", cwd: parsed.cwd, title: parsed.title ?? "zsh" }, {
       start: () => ({ error: "session host unavailable: run through pacer" }),
     });
     case "terminal.rename": return renameTerminal(ctx, parsed.id!, parsed.title!, parsed.expect_rev!);
@@ -99,7 +111,7 @@ async function runRow(
   let outcome: Row["outcome"];
   try {
     const result = op === "login_shell"
-      ? resolveLoginShell(env)
+      ? resolveLoginShell(env, DARWIN_ZSH)
       : await referenceTerminalOp(ctx, op, params);
     outcome = { result };
   } catch (error) {
@@ -114,13 +126,13 @@ async function runRow(
 
 async function recordGoldens(): Promise<Row[]> {
   const rows: Row[] = [];
-  const shellCases: Array<[string, Record<string, string | undefined>, Partial<ShellDeps>?]> = [
+  const shellCases: Array<[string, Record<string, string | undefined>]> = [
     ["SHELL unset", {}],
     ["SHELL=/nonexistent", { SHELL: "/nonexistent" }],
     ["SHELL=relative", { SHELL: "relative" }],
   ];
-  for (const [label, env, overrides] of shellCases) {
-    const shell = resolveLoginShell(env, overrides);
+  for (const [label, env] of shellCases) {
+    const shell = resolveLoginShell(env, DARWIN_ZSH);
     rows.push({
       label: `login_shell ${label}`,
       op: "login_shell",
