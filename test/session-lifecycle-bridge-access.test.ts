@@ -9,12 +9,9 @@ test("the bridge runs only the session lifecycle operations Rust admits", async 
   const ctx = fakeCtx();
   for (const request of [null, [], "x", {}, { op: 1 }, { op: "task.get", params: {} }, { op: "config.set", params: {} }, { op: "session.context", params: {} }])
     await expect(sessionLifecycleBridge(ctx, request)).rejects.toMatchObject({ code: "invalid_input" });
-  await expect(sessionLifecycleBridge(ctx, { op: "session.agent.list", params: {} })).resolves.toEqual([]);
-});
-
-test("a draft Rust could not write falls back to Core", async () => {
-  const draft = await sessionLifecycleBridge(fakeCtx(), { op: "session.draft.create", params: {} }) as { id: string };
-  expect(draft.id).toMatch(/^[0-9a-f-]{36}$/);
+  for (const op of ["session.agent.list", "session.draft.create", "session.file.read"] as const)
+    await expect(sessionLifecycleBridge(ctx, { op, params: op === "session.file.read" ? { id: "t-1", attempt: 1, reference: "a" } : {} }))
+      .rejects.toMatchObject({ code: "unavailable" });
 });
 
 test("the bridge applies Core's schema and work-grant authorization again", async () => {

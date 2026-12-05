@@ -61,7 +61,18 @@ fn strip_volatile(value: &Value) -> Value {
                 if key == "createdAt" || key == "modified" || key == "ownerTask" {
                     continue;
                 }
-                let next = if key == "cwd" {
+                // Host-detected attach targets (Terminal.app / $TMUX) vary by CI OS.
+                let next = if key == "targets" {
+                    Value::Array(
+                        entry
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|target| !matches!(target.as_str(), Some("terminal" | "tmux")))
+                            .cloned()
+                            .collect(),
+                    )
+                } else if key == "cwd" {
                     if entry.as_str().is_some_and(|cwd| cwd.ends_with("/repo")) {
                         Value::String("repo".into())
                     } else {

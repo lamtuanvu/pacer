@@ -13,9 +13,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toApiError } from "../src/api/errors";
-import { callOp } from "../src/api/ops";
+import { parseOpParams } from "../src/api/ops";
+import { CoreError } from "../src/core/errors";
+import { isExecutorSession } from "../src/install/role";
 import { resolveLoginShell, type ShellDeps } from "../src/terminal/login-shell";
-import { createTerminal, listTerminals } from "../src/terminal/workspace";
+import { closeTerminal, createTerminal, listTerminals, renameTerminal } from "../src/terminal/workspace";
 import { fakeCtx } from "./helpers";
 
 const GOLDEN = new URL("./fixtures/sessions/terminal-registry-edge.json", import.meta.url);
@@ -59,6 +61,22 @@ function nest(depth: number): string {
   return `{"nested":${nest(depth - 1)}}`;
 }
 
+type TerminalParams = { request_id?: string; kind?: "shell"; cwd?: string; id?: string; title?: string; expect_rev?: number };
+
+async function referenceTerminalOp(ctx: ReturnType<typeof fakeCtx>, op: string, params: unknown) {
+  const parsed = parseOpParams(ctx, op, params) as TerminalParams;
+  if (isExecutorSession(ctx)) throw new CoreError("not_allowed", "Executor sessions cannot manage general terminals");
+  switch (op) {
+    case "terminal.list": return listTerminals(ctx);
+    case "terminal.create": return createTerminal(ctx, { requestId: parsed.request_id!, kind: "shell", cwd: parsed.cwd }, {
+      start: () => ({ error: "session host unavailable: run through pacer" }),
+    });
+    case "terminal.rename": return renameTerminal(ctx, parsed.id!, parsed.title!, parsed.expect_rev!);
+    case "terminal.close": return closeTerminal(ctx, parsed.id!, parsed.expect_rev!);
+    default: throw new CoreError("unknown_op", op);
+  }
+}
+
 async function runRow(
   label: string,
   op: string,
@@ -80,7 +98,9 @@ async function runRow(
   const ctx = fakeCtx({ home, pacerHome: home, now: NOW, env });
   let outcome: Row["outcome"];
   try {
-    const result = await callOp(ctx, op, params);
+    const result = op === "login_shell"
+      ? resolveLoginShell(env)
+      : await referenceTerminalOp(ctx, op, params);
     outcome = { result };
   } catch (error) {
     if (error instanceof Error && !(error as { code?: string }).code) {
@@ -89,7 +109,7 @@ async function runRow(
       outcome = { error: toApiError(error) };
     }
   }
-  return { label, op, params, env: Object.keys(env).length ? env : undefined, seed, outcome, files: shape(home) };
+  return { label, op, params, ...(Object.keys(env).length ? { env } : {}), seed, outcome, files: shape(home) };
 }
 
 async function recordGoldens(): Promise<Row[]> {
