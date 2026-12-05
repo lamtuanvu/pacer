@@ -395,3 +395,39 @@ fn mark_survivor_sets_class_survivor_only_for_owned_local_process_lease() {
     remote.finish().unwrap();
     orca.finish().unwrap();
 }
+
+#[test]
+fn operation_blocker_begin_and_claim() {
+    let home = Home::new();
+    let lease = begin_blocker(
+        &home.0,
+        Blocker {
+            kind: BlockerKind::Operation,
+            id: uuid::Uuid::new_v4().to_string(),
+            label: "Opening terminal".into(),
+        },
+    )
+    .unwrap();
+    assert!(lease.claim().unwrap());
+    lease.finish().unwrap();
+}
+
+#[test]
+fn mark_launch_started_and_finish_unlaunched_follow_typescript_rules() {
+    let home = Home::new();
+    let lease = WorkLease::begin(&home.0, "session-block", "Sign in").unwrap();
+    lease.mark_launch_started().unwrap();
+    let state = home.state();
+    assert_eq!(state["leases"][0]["launched"], true);
+    assert_eq!(state["leases"].as_array().unwrap().len(), 1);
+
+    let pending = WorkLease::begin(&home.0, "session-2", "Other").unwrap();
+    pending.finish_unlaunched().unwrap();
+    assert_eq!(home.state()["leases"].as_array().unwrap().len(), 1);
+
+    lease.mark_launch_started().unwrap();
+    lease.finish_unlaunched().unwrap();
+    assert_eq!(home.state()["leases"].as_array().unwrap().len(), 1);
+    lease.finish().unwrap();
+    assert!(home.state()["leases"].as_array().unwrap().is_empty());
+}
