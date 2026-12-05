@@ -89,22 +89,23 @@ pub struct RegistryOptions {
     pub publish_runtime_state: bool,
 }
 
-struct InnerEntry {
+#[derive(Clone)]
+pub(crate) struct InnerEntry {
     native_identity: Uuid,
     native_ui_revision: u64,
     native_surface_revisions: BTreeMap<String, u64>,
-    manifest: Option<Value>,
-    bundled: bool,
-    dir: Option<PathBuf>,
-    state: PluginState,
-    error: Option<String>,
+    pub(crate) manifest: Option<Value>,
+    pub(crate) bundled: bool,
+    pub(crate) dir: Option<PathBuf>,
+    pub(crate) state: PluginState,
+    pub(crate) error: Option<String>,
     served: Vec<String>,
     plugin_protocol: Option<String>,
     crashes: Vec<u64>,
-    next_start_at: u64,
-    observation_fingerprint: Option<String>,
+    pub(crate) next_start_at: u64,
+    pub(crate) observation_fingerprint: Option<String>,
     planner_fingerprint: Option<String>,
-    native_pid: Option<u32>,
+    pub(crate) native_pid: Option<u32>,
 }
 
 pub struct PluginRegistry {
@@ -501,6 +502,54 @@ impl PluginRegistry {
             Some(reason.into()),
         )
     }
+
+    pub fn spawn_spec(&self, ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
+        crate::spawn::spawn_spec(self, ctx, id)
+    }
+
+    pub fn call_authority(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        method: &str,
+        issue: &crate::seal::CallIssue,
+    ) -> Result<Value, CoreError> {
+        crate::seal::call_authority(self, ctx, id, method, issue)
+    }
+
+    pub fn owner_call(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        method: &str,
+        params: Value,
+        deadline_ms: Option<u64>,
+        issue: &crate::seal::CallIssue,
+    ) -> Result<crate::seal::OwnerCall, CoreError> {
+        crate::seal::owner_call(self, ctx, id, method, params, deadline_ms, issue)
+    }
+
+    pub(crate) fn with_entry<T>(
+        &self,
+        ctx: &Ctx,
+        id: &str,
+        f: impl FnOnce(&InnerEntry, &PluginsConfig, Option<&PluginGrant>) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        self.refresh(ctx)?;
+        let cfg = plugins_config(ctx)?;
+        let entries = self.entries.lock().map_err(|_| internal("registry lock"))?;
+        let entry = entries.get(id).ok_or_else(|| unknown_plugin(id))?;
+        let grant = cfg.installed.get(id);
+        f(entry, &cfg, grant)
+    }
+
+    pub(crate) fn bundled_row(&self, id: &str) -> Option<&BundledRow> {
+        self.bundled.iter().find(|row| row.id == id)
+    }
+
+    pub(crate) fn registry_env(&self) -> &RegistryEnv {
+        &self.env
+    }
 }
 
 fn set_entry_state(
@@ -573,15 +622,39 @@ fn new_entry(_id: &str) -> InnerEntry {
     }
 }
 
-fn unknown_plugin(id: &str) -> CoreError {
+pub(crate) fn unknown_plugin(id: &str) -> CoreError {
     CoreError::new(Code::UnknownPlugin, format!("unknown plugin {id}"))
 }
 
-fn internal(message: &str) -> CoreError {
+pub(crate) fn plugin_unavailable(id: &str, state: PluginState, error: Option<&str>) -> CoreError {
+    let wire = wire(state);
+    let detail = error
+        .filter(|text| !text.is_empty())
+        .map(|text| format!(": {text}"))
+        .unwrap_or_default();
+    CoreError::new(
+        Code::PluginUnavailable,
+        format!("plugin {id} is {wire}{detail}"),
+    )
+}
+
+pub(crate) fn capability_denied(message: &str) -> CoreError {
+    CoreError::new(Code::CapabilityDenied, message)
+}
+
+pub(crate) fn invalid_input(message: &str) -> CoreError {
+    CoreError::new(Code::InvalidInput, message)
+}
+
+pub(crate) fn not_found(message: &str) -> CoreError {
+    CoreError::new(Code::NotFound, message)
+}
+
+pub(crate) fn internal(message: &str) -> CoreError {
     CoreError::new(Code::Internal, message)
 }
 
-fn package_version() -> &'static str {
+pub(crate) fn package_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
     VERSION.get_or_init(|| {
         serde_json::from_str::<Value>(include_str!("../../../package.json"))
@@ -591,7 +664,7 @@ fn package_version() -> &'static str {
     })
 }
 
-fn plugins_config(ctx: &Ctx) -> Result<PluginsConfig, CoreError> {
+pub(crate) fn plugins_config(ctx: &Ctx) -> Result<PluginsConfig, CoreError> {
     match pacer_config::strategy::load_strategy(&ctx.pacer_home) {
         Ok(strategy) => {
             let plugins = pacer_js_json::quoted::from_utf8(strategy["plugins"].clone());
@@ -700,7 +773,7 @@ fn observation_policy(manifest: &Value) -> bool {
             })
 }
 
-fn plugin_config(cfg: &PluginsConfig, id: &str) -> Value {
+pub(crate) fn plugin_config(cfg: &PluginsConfig, id: &str) -> Value {
     cfg.config
         .get(id)
         .map(|m| serde_json::to_value(m).unwrap_or(json!({})))

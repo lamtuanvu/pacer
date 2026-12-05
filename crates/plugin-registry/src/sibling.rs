@@ -28,7 +28,8 @@ pub fn refusal(name: &str, env: &RegistryEnv) -> Option<String> {
     }
 }
 
-fn locate(name: &str, env: &RegistryEnv) -> Option<std::path::PathBuf> {
+/// Resolved sibling executable when present and version-checked state is left to the caller.
+pub(crate) fn locate(name: &str, env: &RegistryEnv) -> Option<std::path::PathBuf> {
     if let Some(path) = &env.explicit_sibling {
         return path.exists().then(|| path.clone());
     }

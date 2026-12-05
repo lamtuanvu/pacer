@@ -14,7 +14,9 @@ pacer-plugin-host = { path = "../plugin-host" }
 pacer-plugin-protocol = { path = "../plugin-protocol" }
 pacer-plugin-ops = { path = "../plugin-ops" }
 pacer-plugin-runtime = { path = "../plugin-runtime" }
+pacer-plugin-capabilities = { path = "../plugin-capabilities" }
 pacer-js-json = { path = "../js-json" }
+sha2 = "0.10"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
