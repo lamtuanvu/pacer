@@ -257,7 +257,7 @@ function launchEnv(ctx: Ctx, argv: string[], extra: Record<string, string> | und
 }
 
 /** How many registry terminals have a live session host. */
-export function liveTerminalCount(ctx: Ctx): number {
+function liveTerminalCount(ctx: Ctx): number {
   const base = root(ctx);
   if (!existsSync(base)) return 0;
   return readdirSync(base, { withFileTypes: true }).filter(entry => entry.isDirectory() && TERMINAL_ID.test(entry.name))
@@ -265,13 +265,13 @@ export function liveTerminalCount(ctx: Ctx): number {
 }
 
 /** The login shell argv a new shell terminal runs, which also names its default title. */
-export function terminalShellArgv(ctx: Ctx): string[] { return shellArgv(ctx); }
+function terminalShellArgv(ctx: Ctx): string[] { return shellArgv(ctx); }
 
 /**
  * Starts the session of a shell the native front door reserved under the registry lock it holds. The command and
  * folder come from Core and the reserved record, never from the caller, so this cannot launch anything but the login shell.
  */
-export function startReservedShell(ctx: Ctx, id: string, deps: { start?: Start } = {}): ReturnType<Start> {
+function startReservedShell(ctx: Ctx, id: string, deps: { start?: Start } = {}): ReturnType<Start> {
   const stored = readStored(ctx, id);
   if (stored.kind !== "shell" || stored.state !== "starting") throw new CoreError("conflict", "Terminal is not waiting to start");
   const argv = shellArgv(ctx);
@@ -280,7 +280,7 @@ export function startReservedShell(ctx: Ctx, id: string, deps: { start?: Start }
 }
 
 /** Stops a registry terminal's session as closing it does; the caller holds the registry lock and records the close. */
-export async function stopTerminalSession(ctx: Ctx, id: string): Promise<void> {
+async function stopTerminalSession(ctx: Ctx, id: string): Promise<void> {
   await stopRun(terminalDirectory(ctx, id), { graceMs: 2000 });
 }
 
