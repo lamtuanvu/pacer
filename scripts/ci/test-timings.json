@@ -746,6 +746,8 @@
  "test/plugin-fixtures.test.ts": 0.12,
  "test/plugin-host-structure.test.ts": 0.0,
  "test/plugin-owning-call-methods.test.ts": 0.0,
+ "test/plugin-parity/driver.test.ts": 0.92,
+ "test/plugin-parity/manifests.test.ts": 0.24,
  "test/plugin-protocol-doc.test.ts": 0.06,
  "test/plugin-retired.test.ts": 3.01,
  "test/plugin-sdk-error-reason.test.ts": 0.0,
