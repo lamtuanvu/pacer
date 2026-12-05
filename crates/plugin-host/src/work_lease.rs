@@ -438,6 +438,36 @@ impl WorkLease {
         })
     }
 
+    /// Marks a pending launch as started (`markLaunchStartedSync` in admission.ts).
+    pub fn mark_launch_started(&self) -> Result<(), BrokerError> {
+        mutate(&self.home, |s, _| {
+            let lease = s
+                .leases
+                .iter_mut()
+                .find(|l| l.id == self.id && l.owner == self.owner)
+                .ok_or_else(denied)?;
+            if lease.state != state::Phase::Pending {
+                return Err(denied());
+            }
+            lease.set_launched(true);
+            Ok(())
+        })
+    }
+
+    /// Drops a lease only when it is still pending, owned, and not launched
+    /// (`finishUnlaunchedWorkSync` in admission.ts).
+    pub fn finish_unlaunched(&self) -> Result<(), BrokerError> {
+        mutate(&self.home, |s, _| {
+            s.leases.retain(|lease| {
+                lease.id != self.id
+                    || lease.owner != self.owner
+                    || lease.launched == Some(true)
+                    || lease.state != state::Phase::Pending
+            });
+            Ok(())
+        })
+    }
+
     pub fn mark_survivor(&self) -> Result<(), BrokerError> {
         mutate(&self.home, |s, _| {
             if let Some(lease) = s

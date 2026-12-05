@@ -74,16 +74,6 @@ export async function runStdio(
           result = await dispatchPartsFor(getCtx(), params);
           break;
         }
-        case "_internal.terminal.parts": {
-          const key = o.nativeConfigKey;
-          if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {
-            throw new CoreError("unknown_op", "unknown operation");
-          }
-          const { key: _key, ...params } = r.params as Record<string, unknown>;
-          const { terminalPartsFor } = await import("./terminal-parts-bridge");
-          result = await terminalPartsFor(getCtx(), params);
-          break;
-        }
         case "_internal.session-probe.parts": {
           const key = o.nativeConfigKey;
           if (!key || !r.params || typeof r.params !== "object" || (r.params as { key?: unknown }).key !== key || getCtx().env.PACER_WORK_GRANT) {

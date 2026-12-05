@@ -2174,6 +2174,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-session-ops"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.3",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-js-json",
+ "pacer-lifecycle",
+ "pacer-plugin-capabilities",
+ "pacer-plugin-host",
+ "pacer-session-host",
+ "pacer-sessions",
+ "pacer-store",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "pacer-session-protocol"
 version = "0.0.0"
 dependencies = [
@@ -2238,6 +2261,7 @@ dependencies = [
  "pacer-lifecycle",
  "pacer-read-model",
  "pacer-repos",
+ "pacer-session-ops",
  "pacer-sessions",
  "pacer-store",
  "rand 0.9.5",

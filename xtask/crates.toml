@@ -168,3 +168,5 @@ layer = 5
 [crates.pacer-session-host]
 layer = 5
 heavy = ["portable-pty"]
+[crates.pacer-session-ops]
+layer = 7

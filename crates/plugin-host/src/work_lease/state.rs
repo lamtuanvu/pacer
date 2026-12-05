@@ -102,6 +102,13 @@ impl Lease {
         }
         self.orca = Some(o);
     }
+    /// Set `launched`, marking it an action-appended field when it was absent.
+    pub fn set_launched(&mut self, launched: bool) {
+        if self.launched.is_none() && !self.appended.contains(&Late::Launched) {
+            self.appended.push(Late::Launched);
+        }
+        self.launched = Some(launched);
+    }
 }
 
 /// The lossless parent of the whole admission row.

@@ -1,0 +1,251 @@
+[
+  {
+    "label": "login_shell SHELL unset",
+    "op": "login_shell",
+    "params": {},
+    "outcome": {
+      "result": "/bin/zsh"
+    },
+    "files": null
+  },
+  {
+    "label": "login_shell SHELL=/nonexistent",
+    "op": "login_shell",
+    "params": {
+      "SHELL": "/nonexistent"
+    },
+    "outcome": {
+      "result": "/bin/zsh"
+    },
+    "files": null
+  },
+  {
+    "label": "login_shell SHELL=relative",
+    "op": "login_shell",
+    "params": {
+      "SHELL": "relative"
+    },
+    "outcome": {
+      "result": "/bin/zsh"
+    },
+    "files": null
+  },
+  {
+    "label": "requests [] request_id x create x",
+    "op": "terminal.create",
+    "params": {
+      "request_id": "x",
+      "kind": "shell",
+      "cwd": "/"
+    },
+    "seed": {
+      "requestsJson": "[]"
+    },
+    "outcome": {
+      "error": {
+        "code": "not_allowed",
+        "message": "Could not start terminal",
+        "hint": "session host unavailable: run through pacer"
+      }
+    },
+    "files": [
+      "700",
+      "600 []",
+      "600 {\"id\":\"<id>\",\"kind\":\"shell\",\"title\":\"zsh\",\"cwd\":\"/\",\"createdAt\":1800000000.25,\"rev\":1,\"state\":\"failed\",\"error\":\"session host unavailable: run through pacer\"}"
+    ]
+  },
+  {
+    "label": "requests [] request_id x create length",
+    "op": "terminal.create",
+    "params": {
+      "request_id": "length",
+      "kind": "shell",
+      "cwd": "/"
+    },
+    "seed": {
+      "requestsJson": "[]"
+    },
+    "outcome": {
+      "thrown": "Invalid array length"
+    },
+    "files": [
+      "700",
+      "600 []",
+      "600 {\"id\":\"<id>\",\"kind\":\"shell\",\"title\":\"zsh\",\"cwd\":\"/\",\"createdAt\":1800000000.25,\"rev\":1,\"state\":\"starting\"}"
+    ]
+  },
+  {
+    "label": "requests str request_id x create x",
+    "op": "terminal.create",
+    "params": {
+      "request_id": "x",
+      "kind": "shell",
+      "cwd": "/"
+    },
+    "seed": {
+      "requestsJson": "\"str\""
+    },
+    "outcome": {
+      "thrown": "Attempted to assign to readonly property."
+    },
+    "files": [
+      "700",
+      "600 \"str\"",
+      "600 {\"id\":\"<id>\",\"kind\":\"shell\",\"title\":\"zsh\",\"cwd\":\"/\",\"createdAt\":1800000000.25,\"rev\":1,\"state\":\"starting\"}"
+    ]
+  },
+  {
+    "label": "requests str request_id x create length",
+    "op": "terminal.create",
+    "params": {
+      "request_id": "length",
+      "kind": "shell",
+      "cwd": "/"
+    },
+    "seed": {
+      "requestsJson": "\"str\""
+    },
+    "outcome": {
+      "error": {
+        "code": "conflict",
+        "message": "Terminal request ID was used with different details"
+      }
+    },
+    "files": [
+      "700",
+      "600 \"str\""
+    ]
+  },
+  {
+    "label": "requests null create x",
+    "op": "terminal.create",
+    "params": {
+      "request_id": "x",
+      "kind": "shell",
+      "cwd": "/"
+    },
+    "seed": {
+      "requestsJson": "null"
+    },
+    "outcome": {
+      "thrown": "null is not an object (evaluating 'reservations[input.requestId]')"
+    },
+    "files": [
+      "700",
+      "600 null"
+    ]
+  },
+  {
+    "label": "requests 42 create x",
+    "op": "terminal.create",
+    "params": {
+      "request_id": "x",
+      "kind": "shell",
+      "cwd": "/"
+    },
+    "seed": {
+      "requestsJson": "42"
+    },
+    "outcome": {
+      "thrown": "Attempted to assign to readonly property."
+    },
+    "files": [
+      "700",
+      "600 42",
+      "600 {\"id\":\"<id>\",\"kind\":\"shell\",\"title\":\"zsh\",\"cwd\":\"/\",\"createdAt\":1800000000.25,\"rev\":1,\"state\":\"starting\"}"
+    ]
+  },
+  {
+    "label": "requests true create x",
+    "op": "terminal.create",
+    "params": {
+      "request_id": "x",
+      "kind": "shell",
+      "cwd": "/"
+    },
+    "seed": {
+      "requestsJson": "true"
+    },
+    "outcome": {
+      "thrown": "Attempted to assign to readonly property."
+    },
+    "files": [
+      "700",
+      "600 true",
+      "600 {\"id\":\"<id>\",\"kind\":\"shell\",\"title\":\"zsh\",\"cwd\":\"/\",\"createdAt\":1800000000.25,\"rev\":1,\"state\":\"starting\"}"
+    ]
+  },
+  {
+    "label": "requests malformed reservation create x",
+    "op": "terminal.create",
+    "params": {
+      "request_id": "x",
+      "kind": "shell",
+      "cwd": "/"
+    },
+    "seed": {
+      "requestsJson": "{\"x\":{\"payload\":1,\"id\":\"y\"}}"
+    },
+    "outcome": {
+      "error": {
+        "code": "conflict",
+        "message": "Terminal request ID was used with different details"
+      }
+    },
+    "files": [
+      "700",
+      "600 {\"x\":{\"payload\":1,\"id\":\"y\"}}"
+    ]
+  },
+  {
+    "label": "surrogate title terminal.list",
+    "op": "terminal.list",
+    "params": {},
+    "seed": {
+      "recordJson": "{\"id\":\"11111111-1111-4111-8111-111111111111\",\"kind\":\"shell\",\"title\":\"\\ud800\",\"rev\":1,\"state\":\"running\",\"cwd\":\"/\",\"createdAt\":1}"
+    },
+    "outcome": {
+      "result": [
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "kind": "shell",
+          "title": "\ud800",
+          "cwd": "/",
+          "createdAt": 1,
+          "rev": 1,
+          "live": false,
+          "exit": null,
+          "cols": 120,
+          "rows": 40,
+          "attach": {
+            "ws": "/v3/terminals/11111111-1111-4111-8111-111111111111/session"
+          },
+          "hostVersion": {
+            "pacer": null,
+            "older": true,
+            "supported": true
+          }
+        }
+      ]
+    },
+    "files": [
+      "700",
+      "600 {\"id\":\"<id>\",\"kind\":\"shell\",\"title\":\"\\ud800\",\"rev\":1,\"state\":\"running\",\"cwd\":\"/\",\"createdAt\":1}"
+    ]
+  },
+  {
+    "label": "deep nesting 129 terminal.list",
+    "op": "terminal.list",
+    "params": {},
+    "seed": {
+      "recordJson": "{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"id\":\"11111111-1111-4111-8111-111111111111\",\"kind\":\"shell\",\"title\":\"zsh\",\"cwd\":\"/tmp\",\"createdAt\":1,\"rev\":1,\"state\":\"running\"}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"
+    },
+    "outcome": {
+      "result": []
+    },
+    "files": [
+      "700",
+      "600 {\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"nested\":{\"id\":\"<id>\",\"kind\":\"shell\",\"title\":\"zsh\",\"cwd\":\"/tmp\",\"createdAt\":1,\"rev\":1,\"state\":\"running\"}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"
+    ]
+  }
+]
