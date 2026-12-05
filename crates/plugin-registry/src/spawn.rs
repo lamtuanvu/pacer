@@ -2,15 +2,13 @@
 
 use crate::{
     bundled::{BundledRow, BundledSpawn},
-    registry::{
-        plugin_config, plugin_unavailable, package_version, InnerEntry, PluginRegistry,
-    },
+    registry::{InnerEntry, PluginRegistry, package_version, plugin_config, plugin_unavailable},
     sibling,
     states::{enabled, wire},
 };
-use pacer_foundation::{api::CoreError, Ctx};
+use pacer_foundation::{Ctx, api::CoreError};
 use pacer_plugin_protocol::VERSION as PLUGIN_PROTOCOL_VERSION;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 fn ordered_env(env: &BTreeMap<String, String>) -> Map<String, Value> {
@@ -46,18 +44,10 @@ const HELLO_FEATURES: &[&str] = &[
     "policyRedactionMetadata",
 ];
 
-pub(crate) fn spawn_spec(
-    reg: &PluginRegistry,
-    ctx: &Ctx,
-    id: &str,
-) -> Result<Value, CoreError> {
+pub(crate) fn spawn_spec(reg: &PluginRegistry, ctx: &Ctx, id: &str) -> Result<Value, CoreError> {
     reg.with_entry(ctx, id, |entry, cfg, grant| {
         if !enabled(entry.state) {
-            return Err(plugin_unavailable(
-                id,
-                entry.state,
-                entry.error.as_deref(),
-            ));
+            return Err(plugin_unavailable(id, entry.state, entry.error.as_deref()));
         }
         let manifest = entry
             .manifest
@@ -71,9 +61,7 @@ pub(crate) fn spawn_spec(
         let grants: Vec<String> = if entry.bundled {
             manifest_caps(&manifest)
         } else {
-            grant
-                .map(|g| g.capabilities.clone())
-                .unwrap_or_default()
+            grant.map(|g| g.capabilities.clone()).unwrap_or_default()
         };
         let spec = spawn_argv_cwd_env(reg, ctx, id, entry)?;
         let env = ordered_env(&spec.env);
@@ -185,12 +173,7 @@ fn bundled_spawn(
         .cloned()
         .unwrap_or_else(|| reg.registry_env().pacer_exe.to_string_lossy().into_owned());
     Ok(SpawnShape {
-        argv: vec![
-            pacer_bin,
-            "plugin".into(),
-            "run".into(),
-            id.into(),
-        ],
+        argv: vec![pacer_bin, "plugin".into(), "run".into(), id.into()],
         cwd: ctx.home.to_string_lossy().into_owned(),
         env: BTreeMap::new(),
     })

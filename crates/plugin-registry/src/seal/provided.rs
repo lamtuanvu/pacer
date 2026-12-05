@@ -4,7 +4,7 @@
 use crate::registry::{capability_denied, invalid_input};
 use pacer_foundation::api::CoreError;
 use regex::Regex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     path::{Component, Path},
     sync::OnceLock,
@@ -31,15 +31,15 @@ pub(crate) fn is_exact_issued_path(scope: &str) -> bool {
 }
 
 pub(crate) fn is_exact_http_host(scope: &str) -> bool {
-  static HOST: OnceLock<Regex> = OnceLock::new();
-  let host = HOST.get_or_init(|| {
-    Regex::new(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$").expect("http host")
-  });
-  !scope.is_empty()
-    && scope.len() <= 253
-    && !scope.contains('*')
-    && !scope.contains('/')
-    && host.is_match(scope)
+    static HOST: OnceLock<Regex> = OnceLock::new();
+    let host = HOST.get_or_init(|| {
+        Regex::new(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$").expect("http host")
+    });
+    !scope.is_empty()
+        && scope.len() <= 253
+        && !scope.contains('*')
+        && !scope.contains('/')
+        && host.is_match(scope)
 }
 
 fn absolute_resource_path(path: &str) -> Result<String, CoreError> {
@@ -52,7 +52,9 @@ fn absolute_resource_path(path: &str) -> Result<String, CoreError> {
 }
 
 fn seal_codex_live(command: &Value, account_home: Option<&str>) -> Result<(), CoreError> {
-    let argv = command["argv"].as_array().ok_or_else(|| invalid_input("argv"))?;
+    let argv = command["argv"]
+        .as_array()
+        .ok_or_else(|| invalid_input("argv"))?;
     let first = argv
         .first()
         .and_then(Value::as_str)
@@ -84,7 +86,11 @@ fn seal_codex_live(command: &Value, account_home: Option<&str>) -> Result<(), Co
         || command.get("cwd").is_some()
         || command.get("secretEnv").is_some()
         || command.get("stdin").is_some()
-        || command.get("timeoutMs").and_then(Value::as_u64).unwrap_or(0) > 15_000
+        || command
+            .get("timeoutMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 15_000
     {
         return Err(capability_denied(
             "Codex live command was not issued for this account",
@@ -94,7 +100,9 @@ fn seal_codex_live(command: &Value, account_home: Option<&str>) -> Result<(), Co
 }
 
 fn seal_host_operation(resource: &Value) -> Result<Value, CoreError> {
-    let alias = resource["alias"].as_str().ok_or_else(|| invalid_input("host alias"))?;
+    let alias = resource["alias"]
+        .as_str()
+        .ok_or_else(|| invalid_input("host alias"))?;
     static ALIAS: OnceLock<Regex> = OnceLock::new();
     let re = ALIAS.get_or_init(|| {
         Regex::new(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$").expect("host alias pattern")
@@ -112,11 +120,13 @@ fn seal_host_operation(resource: &Value) -> Result<Value, CoreError> {
         .as_str()
         .filter(|s| script_re.is_match(s))
         .ok_or_else(|| invalid_input("host script"))?;
-    let args = resource["args"].as_array().ok_or_else(|| invalid_input("host args"))?;
-    if args.iter().any(|arg| {
-        arg.as_str()
-            .is_none_or(|s| s.is_empty() || s.len() > 512)
-    }) {
+    let args = resource["args"]
+        .as_array()
+        .ok_or_else(|| invalid_input("host args"))?;
+    if args
+        .iter()
+        .any(|arg| arg.as_str().is_none_or(|s| s.is_empty() || s.len() > 512))
+    {
         return Err(invalid_input("host args"));
     }
     let timeout = resource["timeoutMs"].as_u64().unwrap_or(0);
@@ -181,7 +191,9 @@ pub(crate) fn seal_provided(
 
     let mut out_reads = Vec::new();
     for read in reads {
-        let kind = read["kind"].as_str().ok_or_else(|| invalid_input("read kind"))?;
+        let kind = read["kind"]
+            .as_str()
+            .ok_or_else(|| invalid_input("read kind"))?;
         if kind != "file" && kind != "codex-logs" {
             return Err(invalid_input("unsupported read resource kind"));
         }
@@ -193,7 +205,9 @@ pub(crate) fn seal_provided(
 
     let mut out_commands = Vec::new();
     for command in commands {
-        let argv = command["argv"].as_array().ok_or_else(|| invalid_input("argv"))?;
+        let argv = command["argv"]
+            .as_array()
+            .ok_or_else(|| invalid_input("argv"))?;
         if argv.is_empty() {
             return Err(invalid_input("command argv required"));
         }
@@ -287,12 +301,14 @@ pub(crate) fn seal_provided(
         if !grants.iter().any(|g| g == "worktree") {
             return Err(capability_denied("worktree is not granted"));
         }
-        let task_id = row["taskId"].as_str().filter(|s| !s.is_empty() && s.len() <= 128);
-        let attempt = row["attempt"].as_u64().filter(|n| *n > 0 && *n <= 1_000_000);
+        let task_id = row["taskId"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 128);
+        let attempt = row["attempt"]
+            .as_u64()
+            .filter(|n| *n > 0 && *n <= 1_000_000);
         static SHA: OnceLock<Regex> = OnceLock::new();
-        let sha = SHA.get_or_init(|| {
-            Regex::new(r"^[a-f0-9]{40}(?:[a-f0-9]{24})?$").expect("sha")
-        });
+        let sha = SHA.get_or_init(|| Regex::new(r"^[a-f0-9]{40}(?:[a-f0-9]{24})?$").expect("sha"));
         let base_sha = row["baseSha"]
             .as_str()
             .filter(|s| sha.is_match(s))
@@ -331,8 +347,12 @@ pub(crate) fn seal_provided(
 }
 
 fn seal_executor_claim(row: &Value) -> Result<Value, CoreError> {
-    let task_id = row["taskId"].as_str().filter(|s| !s.is_empty() && s.len() <= 128);
-    let attempt = row["attempt"].as_u64().filter(|n| *n > 0 && *n <= 1_000_000);
+    let task_id = row["taskId"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128);
+    let attempt = row["attempt"]
+        .as_u64()
+        .filter(|n| *n > 0 && *n <= 1_000_000);
     let provider_id = row["providerId"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 128);
@@ -340,7 +360,9 @@ fn seal_executor_claim(row: &Value) -> Result<Value, CoreError> {
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 128);
     let launch = &row["launch"];
-    let argv = launch["argv"].as_array().ok_or_else(|| invalid_input("argv"))?;
+    let argv = launch["argv"]
+        .as_array()
+        .ok_or_else(|| invalid_input("argv"))?;
     if argv.is_empty() || argv.len() > 32 {
         return Err(invalid_input("executorClaim launch argv"));
     }
@@ -401,19 +423,21 @@ fn seal_executor_claim(row: &Value) -> Result<Value, CoreError> {
     if let Some(keep) = launch.get("keepColor") {
         launch_out["keepColor"] = keep.clone();
     }
-  if let Some(files) = launch.get("files").and_then(Value::as_array) {
-    let mut out_files = Vec::new();
-    for file in files {
-      let name = file["name"].as_str().filter(|s| !s.is_empty() && s.len() <= 128);
-      let content = file["content"].as_str().filter(|s| s.len() <= 262144);
-      let mode = file["mode"].as_u64().filter(|m| *m > 0 && *m <= 0o777);
-      let (Some(name), Some(content), Some(mode)) = (name, content, mode) else {
-        return Err(invalid_input("executorClaim file"));
-      };
-      out_files.push(json!({ "name": name, "content": content, "mode": mode }));
+    if let Some(files) = launch.get("files").and_then(Value::as_array) {
+        let mut out_files = Vec::new();
+        for file in files {
+            let name = file["name"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 128);
+            let content = file["content"].as_str().filter(|s| s.len() <= 262144);
+            let mode = file["mode"].as_u64().filter(|m| *m > 0 && *m <= 0o777);
+            let (Some(name), Some(content), Some(mode)) = (name, content, mode) else {
+                return Err(invalid_input("executorClaim file"));
+            };
+            out_files.push(json!({ "name": name, "content": content, "mode": mode }));
+        }
+        launch_out["files"] = Value::Array(out_files);
     }
-    launch_out["files"] = Value::Array(out_files);
-  }
     Ok(json!({
         "taskId": task_id,
         "attempt": attempt,
@@ -431,8 +455,12 @@ fn seal_orca_attempt(row: &Value) -> Result<Value, CoreError> {
     let session_re = SESSION.get_or_init(|| {
         Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").expect("uuid")
     });
-    let task_id = row["taskId"].as_str().filter(|s| !s.is_empty() && s.len() <= 128);
-    let attempt = row["attempt"].as_u64().filter(|n| *n > 0 && *n <= 1_000_000);
+    let task_id = row["taskId"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128);
+    let attempt = row["attempt"]
+        .as_u64()
+        .filter(|n| *n > 0 && *n <= 1_000_000);
     let executor = row["executor"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 128);
@@ -456,15 +484,21 @@ fn seal_orca_live(row: &Value) -> Result<Value, CoreError> {
     if row["providerId"].as_str() != Some(ORCA_PROVIDER) {
         return Err(capability_denied("orcaLive provider identity"));
     }
-    let task_id = row["taskId"].as_str().filter(|s| !s.is_empty() && s.len() <= 128);
-    let attempt = row["attempt"].as_u64().filter(|n| *n > 0 && *n <= 1_000_000);
+    let task_id = row["taskId"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 128);
+    let attempt = row["attempt"]
+        .as_u64()
+        .filter(|n| *n > 0 && *n <= 1_000_000);
     let worker = row["worker"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 256);
     let terminal = row["terminal"]
         .as_str()
         .filter(|s| !s.is_empty() && s.len() <= 256);
-    let action = row["action"].as_str().filter(|a| *a == "stop" || *a == "inspect");
+    let action = row["action"]
+        .as_str()
+        .filter(|a| *a == "stop" || *a == "inspect");
     let (Some(task_id), Some(attempt), Some(worker), Some(terminal), Some(action)) =
         (task_id, attempt, worker, terminal, action)
     else {
@@ -499,7 +533,9 @@ fn seal_orca_live(row: &Value) -> Result<Value, CoreError> {
     {
         out["incarnation"] = Value::String(incarnation.into());
     }
-    if let Some(why) = row.get("why").and_then(Value::as_str) && !why.is_empty() {
+    if let Some(why) = row.get("why").and_then(Value::as_str)
+        && !why.is_empty()
+    {
         out["why"] = Value::String(why.into());
     }
     Ok(out)

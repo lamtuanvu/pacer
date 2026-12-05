@@ -5,11 +5,7 @@ use crate::BundledRow;
 use pacer_foundation::Ctx;
 use pacer_store::read_activity;
 use serde_json::json;
-use std::{
-    fs,
-    path::PathBuf,
-    sync::Mutex,
-};
+use std::{fs, path::PathBuf, sync::Mutex};
 
 static HOME_ID: Mutex<usize> = Mutex::new(0);
 
@@ -193,7 +189,11 @@ fn three_crashes_within_a_minute_hold_the_plugin_failing() {
         .find(|e| e["id"] == "pacer-notify")
         .unwrap();
     assert_eq!(
-        (e["state"].clone(), e["error"].clone(), e["restarts"].clone()),
+        (
+            e["state"].clone(),
+            e["error"].clone(),
+            e["restarts"].clone()
+        ),
         (json!("idle"), json!("exited with code 1"), json!(1))
     );
     assert_eq!(reg.next_start_at("pacer-notify"), Some(2_000));
@@ -209,9 +209,9 @@ fn three_crashes_within_a_minute_hold_the_plugin_failing() {
             Some("exited with code 1; 3 failures within a minute".into())
         )
     );
-    assert!(home
-        .activity()
-        .contains("Plugin pacer-notify is failing · exited with code 1; 3 failures within a minute"));
+    assert!(home.activity().contains(
+        "Plugin pacer-notify is failing · exited with code 1; 3 failures within a minute"
+    ));
     reg.reset(&ctx, "pacer-notify").unwrap();
     assert_eq!(state(&reg, &ctx, "pacer-notify").0, "idle");
 }
@@ -247,7 +247,10 @@ fn missing_sibling_starts_refused_without_an_event() {
         state(&reg, &home.ctx(), "assistant-pacer"),
         (
             "refused".into(),
-            Some("native executable pacer-assistant-pacer is not installed next to pacer-core".into())
+            Some(
+                "native executable pacer-assistant-pacer is not installed next to pacer-core"
+                    .into()
+            )
         )
     );
     assert_eq!(home.plugin_publishes("assistant-pacer"), before);
@@ -271,10 +274,7 @@ fn disabling_bumps_the_ui_epoch_and_publishes_once() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(
-        before.split(':').next(),
-        after.split(':').next()
-    );
+    assert_eq!(before.split(':').next(), after.split(':').next());
     assert_eq!(after.rsplit(':').next(), Some("1"));
     assert_eq!(home.plugin_publishes("pacer-notify"), outbox_before + 1);
 }

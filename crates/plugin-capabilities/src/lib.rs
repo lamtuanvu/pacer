@@ -34,7 +34,7 @@ pub use native_http::NativeHttp;
 pub use native_orca::{
     NativeOrca, NativeOrcaLive, NativeOrcaStatus, OrcaLiveControl, OrcaSessionOwner,
 };
-pub use native_process::{minimal_environment, NativeProcess};
+pub use native_process::{NativeProcess, minimal_environment};
 pub use native_read::NativeRead;
 pub use native_remote::{NativeRemote, RemoteHost, RemoteIntent, RemoteOperation};
 pub use native_run::{NativeRun, RunLaunch, RunLaunchFile};

@@ -10,11 +10,9 @@ pub fn invalid_folder_name(folder: &str) -> String {
 
 pub const ENTRY_ESCAPES: &str = "entry must be a relative path inside the plugin folder";
 
-pub const INSTALLED_ASSISTANT: &str =
-    "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed";
+pub const INSTALLED_ASSISTANT: &str = "only bundled plugins may serve the assistant extension point until installed plugins are sandboxed";
 
-pub const INSTALLED_HOST_RUNNER: &str =
-    "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points";
+pub const INSTALLED_HOST_RUNNER: &str = "only the bundled pacer-ssh and pacer-remote-caller plugins may serve the hostRunner and remoteCaller extension points";
 
 pub fn host_range(host: &str, served: &str) -> String {
     format!("needs host {host}; this pacer serves {served}")
