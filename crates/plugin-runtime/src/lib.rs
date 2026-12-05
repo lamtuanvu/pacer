@@ -81,6 +81,7 @@ pub use pacer_plugin_host::{
 pub use process::{PluginProcess, TERMINATE_GRACE};
 pub use serve_host::{
     HOST_SOCKET_PID_NAME, NATIVE_PLUGIN_HOST_ENABLE_ENV, NativeHostError, NativeHostSession,
-    native_plugin_host_enabled, native_plugin_host_enabled_from_env, read_owner_pid,
+    default_owner_fallback, native_plugin_host_enabled, native_plugin_host_enabled_from_env,
+    read_owner_pid,
 };
 pub use worktree_attach::{WorktreeCallContext, worktree_context_from_value};

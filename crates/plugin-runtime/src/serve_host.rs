@@ -26,10 +26,10 @@
 
 use crate::{
     BridgeError, BridgeHandle, DoorRequest, HOST_BRIDGE_ENABLE_ENV, HOST_KEY_NAME, HOST_SOCKET_ENV,
-    HOST_SOCKET_NAME, OwnerError, OwnerKey, PeerAuth, ProcessOwner, ReverseBridge, SharedOwner,
-    connection_socket_name,
+    HOST_SOCKET_NAME, OwnerError, OwnerKey, PeerAuth, ProcessOwner, ReverseBridge, SOCKET_PATH_MAX,
+    SharedOwner, connection_socket_name,
     crash::{CrashBook, CrashReport},
-    dark_bridge_disabled, dark_bridge_enabled,
+    dark_bridge_disabled, dark_bridge_enabled, host_socket_path,
     owner::LaneRoster,
     serve_starts_reverse_bridge_by_default, terminate_lanes,
 };
@@ -123,6 +123,28 @@ pub fn native_plugin_host_enabled_from_env(
         .cloned()
         .or_else(|| std::env::var(HOST_BRIDGE_ENABLE_ENV).ok());
     native_plugin_host_enabled(native.as_deref(), bridge.as_deref())
+}
+
+/// Why serve runs without the native owner although the flag is unset (Q2 option a).
+///
+/// `Some(reason)` only when both flags are unset and `host_socket_path(pacer_home)`
+/// exceeds [`SOCKET_PATH_MAX`]. An explicit `PACER_NATIVE_PLUGIN_HOST=1` still
+/// refuses a deep home.
+pub fn default_owner_fallback(
+    pacer_home: &Path,
+    native_flag: Option<&str>,
+    bridge_flag: Option<&str>,
+) -> Option<String> {
+    if native_flag.is_some() || bridge_flag.is_some() {
+        return None;
+    }
+    let path = host_socket_path(pacer_home);
+    if path.as_os_str().len() <= SOCKET_PATH_MAX {
+        return None;
+    }
+    Some(format!(
+        "pacer: serve: plugin host socket path exceeds {SOCKET_PATH_MAX} bytes; running the TypeScript plugin owner (set PACER_NATIVE_PLUGIN_HOST=0 to silence, or use a shorter PACER_HOME)"
+    ))
 }
 
 /// Live serve-owned ProcessOwner + reverse-bridge accept loop.
@@ -306,5 +328,24 @@ mod tests {
         assert!(native_plugin_host_enabled_from_env(&env));
         env.insert(HOST_BRIDGE_ENABLE_ENV.into(), "no".into());
         assert!(!native_plugin_host_enabled_from_env(&env));
+    }
+
+    #[test]
+    fn default_owner_fallback_only_when_unset_and_too_long() {
+        let root = tempfile::Builder::new()
+            .prefix("pnh-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        assert!(default_owner_fallback(root.path(), None, None).is_none());
+        let deep = root.path().join("d".repeat(SOCKET_PATH_MAX));
+        let reason = default_owner_fallback(&deep, None, None).unwrap();
+        assert!(
+            reason.contains("plugin host socket path exceeds 103 bytes"),
+            "{reason}"
+        );
+        assert!(reason.contains("PACER_NATIVE_PLUGIN_HOST=0"), "{reason}");
+        assert!(default_owner_fallback(&deep, Some("1"), None).is_none());
+        assert!(default_owner_fallback(&deep, Some("0"), None).is_none());
+        assert!(default_owner_fallback(&deep, None, Some("true")).is_none());
     }
 }

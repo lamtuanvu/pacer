@@ -2,7 +2,9 @@
 //!
 //! Unset `PACER_NATIVE_PLUGIN_HOST` / `PACER_HOST_BRIDGE` runs the native owner
 //! (`serve_starts_reverse_bridge_by_default` is true). `PACER_NATIVE_PLUGIN_HOST=0`
-//! (or `false`/`no`) is the escape hatch until D2. When enabled,
+//! (or `false`/`no`) is the escape hatch until D2. A home whose `run/host.sock`
+//! exceeds 103 bytes with both flags unset falls back to the TypeScript owner
+//! and logs one line; an explicit `=1` still refuses. When enabled,
 //! [`maybe_start`] claims a native ProcessOwner, binds the reverse bridge with
 //! live sealed call/find/stop, and returns Core env pairs (`PACER_HOST_SOCKET`).
 //! The owner's credential goes to the Core child alone, on its stdin
@@ -18,8 +20,9 @@
 //! socket is replaced. Crashes the owner sees reach Core as `crashed`.
 
 use pacer_plugin_runtime::{
-    BridgeError, CrashReport, DoorRequest, HOST_SOCKET_KEY_ENV, NativeHostError, NativeHostSession,
-    SharedOwner, native_plugin_host_enabled_from_env, read_owner_pid,
+    BridgeError, CrashReport, DoorRequest, HOST_BRIDGE_ENABLE_ENV, HOST_SOCKET_KEY_ENV,
+    NATIVE_PLUGIN_HOST_ENABLE_ENV, NativeHostError, NativeHostSession, SharedOwner,
+    default_owner_fallback, native_plugin_host_enabled_from_env, read_owner_pid,
 };
 use std::{
     collections::HashMap,
@@ -114,6 +117,18 @@ pub(super) async fn maybe_start(
     // Only the owner this serve starts hands Core a credential.
     env.remove(HOST_SOCKET_KEY_ENV);
     if !native_plugin_host_enabled_from_env(env) {
+        return Ok(None);
+    }
+    let native = env
+        .get(NATIVE_PLUGIN_HOST_ENABLE_ENV)
+        .cloned()
+        .or_else(|| std::env::var(NATIVE_PLUGIN_HOST_ENABLE_ENV).ok());
+    let bridge = env
+        .get(HOST_BRIDGE_ENABLE_ENV)
+        .cloned()
+        .or_else(|| std::env::var(HOST_BRIDGE_ENABLE_ENV).ok());
+    if let Some(reason) = default_owner_fallback(pacer_home, native.as_deref(), bridge.as_deref()) {
+        eprintln!("{reason}");
         return Ok(None);
     }
     let wait = owner_wait(env);

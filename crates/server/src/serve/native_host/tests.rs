@@ -2,8 +2,9 @@
 use super::*;
 use pacer_plugin_runtime::{
     HOST_BRIDGE_ENABLE_ENV, HOST_KEY_NAME, HOST_SOCKET_ENV, NATIVE_PLUGIN_HOST_ENABLE_ENV,
+    SOCKET_PATH_MAX, default_owner_fallback, host_socket_path,
 };
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn flag_off_leaves_env_and_socket_untouched() {
@@ -153,4 +154,73 @@ async fn a_stale_socket_is_replaced_without_waiting() {
         std::process::id().to_string()
     );
     guard.shutdown().await;
+}
+
+const DEEP_HOME_FALLBACK: &str = "pacer: serve: plugin host socket path exceeds 103 bytes; running the TypeScript plugin owner (set PACER_NATIVE_PLUGIN_HOST=0 to silence, or use a shorter PACER_HOME)";
+
+fn pad_home(root: &Path, socket_len: usize) -> PathBuf {
+    let extra = root.as_os_str().len() + 1 + "/run/host.sock".len();
+    root.join("d".repeat(socket_len.saturating_sub(extra)))
+}
+
+fn short_root() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("pnh-")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unset_flags_start_the_native_owner_on_a_short_home() {
+    let home = tempfile::tempdir().unwrap();
+    let mut env = HashMap::new();
+    let guard = maybe_start(home.path(), &mut env).await.unwrap().unwrap();
+    assert!(home.path().join("run").join("host.sock").exists());
+    assert!(env.contains_key(HOST_SOCKET_ENV));
+    guard.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unset_flags_fall_back_when_the_home_is_too_deep_for_host_sock() {
+    let root = short_root();
+    let home = pad_home(root.path(), SOCKET_PATH_MAX + 1);
+    assert_eq!(
+        host_socket_path(&home).as_os_str().len(),
+        SOCKET_PATH_MAX + 1
+    );
+    let mut env = HashMap::new();
+    assert!(maybe_start(&home, &mut env).await.unwrap().is_none());
+    assert!(!env.contains_key(HOST_SOCKET_ENV));
+    assert_eq!(
+        default_owner_fallback(&home, None, None).as_deref(),
+        Some(DEEP_HOME_FALLBACK)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_one_refuses_a_deep_home() {
+    let root = short_root();
+    let home = pad_home(root.path(), SOCKET_PATH_MAX + 1);
+    let mut env = HashMap::new();
+    env.insert(NATIVE_PLUGIN_HOST_ENABLE_ENV.into(), "1".into());
+    let error = match maybe_start(&home, &mut env).await {
+        Err(error) => error,
+        Ok(_) => panic!("a deep home with PACER_NATIVE_PLUGIN_HOST=1 started"),
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("reverse-bridge socket path exceeds 103 bytes"),
+        "{error}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn explicit_zero_leaves_a_short_home_dark() {
+    let home = tempfile::tempdir().unwrap();
+    let mut env = HashMap::new();
+    env.insert(NATIVE_PLUGIN_HOST_ENABLE_ENV.into(), "0".into());
+    assert!(maybe_start(home.path(), &mut env).await.unwrap().is_none());
+    assert!(!env.contains_key(HOST_SOCKET_ENV));
+    assert!(!home.path().join("run").join("host.sock").exists());
 }
