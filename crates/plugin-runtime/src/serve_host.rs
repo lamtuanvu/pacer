@@ -1,14 +1,13 @@
-//! Flag-gated native plugin-host session for serve (P4d-1 … P4d-5).
+//! Native plugin-host session for serve (P4d-1 … P4d-5, default-on since M3 B0b).
 //!
-//! Default serve stays TypeScript-owned until
-//! [`crate::serve_starts_reverse_bridge_by_default`] flips. Truthy
-//! [`NATIVE_PLUGIN_HOST_ENABLE_ENV`] / [`crate::HOST_BRIDGE_ENABLE_ENV`] opt in
-//! today; falsy values (`0` / `false` / `no`) are the documented escape hatch
-//! for the future default-on cutover. When enabled, serve claims a
-//! [`ProcessOwner`], binds the reverse bridge with live call/find/spawn/stop,
-//! and exports [`crate::HOST_SOCKET_ENV`] for the Core child. A stdio
-//! connection with no live serve owner starts the same session on its own
-//! connection socket ([`NativeHostSession::start_connection`]).
+//! Unset [`NATIVE_PLUGIN_HOST_ENABLE_ENV`] / [`crate::HOST_BRIDGE_ENABLE_ENV`]
+//! runs the native owner ([`crate::serve_starts_reverse_bridge_by_default`] is
+//! true). Falsy values (`0` / `false` / `no`) select the TypeScript owner
+//! (escape hatch until D2). When enabled, serve claims a [`ProcessOwner`],
+//! binds the reverse bridge with live call/find/spawn/stop, and exports
+//! [`crate::HOST_SOCKET_ENV`] for the Core child. A stdio connection with no
+//! live serve owner starts the same session on its own connection socket
+//! ([`NativeHostSession::start_connection`]).
 //!
 //! Serve's session also writes `run/host.sock.pid` (0600) beside the socket so
 //! a refused second serve and `pacer doctor` can name the owner, and
@@ -83,8 +82,8 @@ fn remove_if_holds(path: &Path, text: &str) {
 
 /// Enable / escape env for serve-owned native plugin supervision (P4d-1 / P4d-5).
 ///
-/// Truthy values opt in while the default const is still off. `0` / `false` /
-/// `no` disable the path (escape hatch once default-on lands).
+/// Unset, the native owner runs (M3 B0b). `0` / `false` / `no` disable the
+/// path (escape hatch until D2).
 pub const NATIVE_PLUGIN_HOST_ENABLE_ENV: &str = "PACER_NATIVE_PLUGIN_HOST";
 
 #[derive(Debug, Error)]
@@ -277,16 +276,16 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn flags_default_off_with_zero_escape() {
-        assert!(!serve_starts_reverse_bridge_by_default());
-        assert!(!native_plugin_host_enabled(None, None));
+    fn flags_default_on_with_zero_escape() {
+        assert!(serve_starts_reverse_bridge_by_default());
+        assert!(native_plugin_host_enabled(None, None));
         assert!(!native_plugin_host_enabled(Some("0"), None));
         assert!(!native_plugin_host_enabled(None, Some("false")));
+        assert!(!native_plugin_host_enabled(Some("true"), Some("0")));
+        assert!(native_plugin_host_enabled(Some("1"), None));
         assert!(!native_plugin_host_enabled(Some("0"), Some("false")));
         // Explicit disable wins over a conflicting truthy companion flag.
-        assert!(!native_plugin_host_enabled(Some("true"), Some("0")));
         assert!(!native_plugin_host_enabled(Some("0"), Some("1")));
-        assert!(native_plugin_host_enabled(Some("1"), None));
         assert!(native_plugin_host_enabled(None, Some("1")));
         assert!(native_plugin_host_enabled(Some("true"), Some("yes")));
         assert_eq!(NATIVE_PLUGIN_HOST_ENABLE_ENV, "PACER_NATIVE_PLUGIN_HOST");
@@ -294,12 +293,14 @@ mod tests {
 
     #[test]
     fn env_map_reads_either_flag_and_honors_zero() {
+        // Unset: call the flag helper directly so an inherited process env
+        // cannot flip the default-on contract (`remove_var` is unsafe).
+        assert!(native_plugin_host_enabled(None, None));
         let mut env = HashMap::new();
+        env.insert(NATIVE_PLUGIN_HOST_ENABLE_ENV.into(), "0".into());
         assert!(!native_plugin_host_enabled_from_env(&env));
         env.insert(NATIVE_PLUGIN_HOST_ENABLE_ENV.into(), "1".into());
         assert!(native_plugin_host_enabled_from_env(&env));
-        env.insert(NATIVE_PLUGIN_HOST_ENABLE_ENV.into(), "0".into());
-        assert!(!native_plugin_host_enabled_from_env(&env));
         env.clear();
         env.insert(HOST_BRIDGE_ENABLE_ENV.into(), "yes".into());
         assert!(native_plugin_host_enabled_from_env(&env));

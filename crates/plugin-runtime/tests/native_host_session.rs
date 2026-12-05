@@ -2,15 +2,14 @@
 //! Flag-on NativeHostSession: socket appears, same-uid peer and credential
 //! auth, live sealed call/find against owned fixture children, clean shutdown.
 //! Callers without the credential are covered in `bridge_caller_auth`.
-//! Flag-off stays dark (no socket, no PACER_HOST_SOCKET).
+//! `PACER_NATIVE_PLUGIN_HOST=0` stays dark (no socket, no PACER_HOST_SOCKET).
 //! Wrong-uid denial remains covered by reverse_bridge::denies_untrusted_caller.
 //! Stub (no-owner) call/find stay in reverse_bridge::fixture_dial_plugin_call_and_find_stubs.
 
 use pacer_plugin_runtime::{
     HOST_SOCKET_ENV, METHOD_PLUGIN_CALL, METHOD_PLUGIN_FIND, METHOD_PLUGIN_SPAWN,
     METHOD_PLUGIN_STOP, NativeHostSession, OwnerError, OwnerKey, SpawnSpec, StartFailure,
-    TERMINATE_GRACE, authenticate, native_plugin_host_enabled,
-    serve_starts_reverse_bridge_by_default, start_lane,
+    TERMINATE_GRACE, authenticate, native_plugin_host_enabled, start_lane,
 };
 use serde_json::{Value, json};
 use std::{
@@ -133,9 +132,8 @@ async fn shutdown_stops_children_while_a_caller_holds_the_owner() {
 }
 
 #[test]
-fn flag_off_leaves_default_serve_dark() {
-    assert!(!serve_starts_reverse_bridge_by_default());
-    assert!(!native_plugin_host_enabled(None, None));
+fn explicit_zero_leaves_serve_dark() {
+    assert!(!native_plugin_host_enabled(Some("0"), None));
     assert!(env::var_os(HOST_SOCKET_ENV).is_none());
 }
 

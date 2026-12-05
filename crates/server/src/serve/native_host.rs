@@ -1,9 +1,8 @@
-//! Optional P4d-1/P4d-4/P4d-5 native plugin-host wiring for serve.
+//! Native plugin-host wiring for serve (P4d-1/P4d-4/P4d-5, default-on since M3 B0b).
 //!
-//! Default serve does not start this path (`serve_starts_reverse_bridge_by_default`
-//! stays false until TypeScript plugin consumers reach the owner). Truthy `PACER_NATIVE_PLUGIN_HOST`
-//! / `PACER_HOST_BRIDGE` opt in; `PACER_NATIVE_PLUGIN_HOST=0` (or `false`/`no`)
-//! is the documented escape hatch once default-on lands. When enabled,
+//! Unset `PACER_NATIVE_PLUGIN_HOST` / `PACER_HOST_BRIDGE` runs the native owner
+//! (`serve_starts_reverse_bridge_by_default` is true). `PACER_NATIVE_PLUGIN_HOST=0`
+//! (or `false`/`no`) is the escape hatch until D2. When enabled,
 //! [`maybe_start`] claims a native ProcessOwner, binds the reverse bridge with
 //! live sealed call/find/stop, and returns Core env pairs (`PACER_HOST_SOCKET`).
 //! The owner's credential goes to the Core child alone, on its stdin

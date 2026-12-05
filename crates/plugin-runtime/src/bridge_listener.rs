@@ -8,10 +8,9 @@
 //! Sockets are bound in a verified private directory and
 //! narrowed to 0600 by path; the process umask is never changed. A stdio
 //! connection's socket may live outside the home (`connection_dir`).
-//! Default serve must not call [`ReverseBridge::bind`] or
-//! export [`crate::HOST_SOCKET_ENV`] unless flag wiring is explicitly enabled
-//! (`PACER_NATIVE_PLUGIN_HOST` and/or [`crate::HOST_BRIDGE_ENABLE_ENV`]). This
-//! module never binds TCP.
+//! Default serve binds `host.sock` and exports [`crate::HOST_SOCKET_ENV`]
+//! unless `PACER_NATIVE_PLUGIN_HOST` or [`crate::HOST_BRIDGE_ENABLE_ENV`] is
+//! `0` / `false` / `no` (escape hatch until D2). This module never binds TCP.
 //!
 //! Without a live [`SharedOwner`], call/find/stop stay dark stubs.
 //! Flag-on serve attaches the owner so handlers reach tracked
@@ -809,17 +808,11 @@ async fn write_raw(stream: &mut UnixStream, value: &Value) -> Result<(), BridgeE
     Ok(())
 }
 
-/// When true, unset env enables the native plugin host; set
-/// `PACER_NATIVE_PLUGIN_HOST=0` (or `false`/`no`) to escape.
-///
-/// Kept `false`: with the host on, Core refuses to spawn plugin children, and
-/// only native HTTP `plugin.*` operations start them through the owner. Every
-/// TypeScript plugin consumer (usage refresh, doctor, setup.health, planners)
-/// must reach the owner over the bridge, with Core's spawn spec, call authority
-/// and per-call resources, before this can flip. P4d-13 flipped it without
-/// that and was reverted.
+/// True since M3 B0b: an unset `PACER_NATIVE_PLUGIN_HOST` runs the native
+/// owner. `0`, `false` or `no` on either flag selects the TypeScript owner
+/// (escape hatch until D2).
 pub const fn serve_starts_reverse_bridge_by_default() -> bool {
-    false
+    true
 }
 
 /// Public client/TCP surfaces must never advertise private bridge methods.
