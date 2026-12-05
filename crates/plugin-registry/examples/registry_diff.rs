@@ -1,12 +1,15 @@
 //! Parity driver: one JSON line on stdin, snapshot JSON on stdout.
 
 use pacer_foundation::Ctx;
-use pacer_plugin_registry::{BundledRow, CallIssue, PluginRegistry, RegistryEnv};
+use pacer_plugin_registry::{BundledRow, CallAnswers, CallIssue, PluginRegistry, RegistryEnv};
+use pacer_plugin_runtime::HostAnswers;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{self, BufRead, Write},
     path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -20,6 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("spawn_spec") => spawn_spec_op(input),
         Some("call_authority") => call_authority_op(input),
         Some("owner_call") => owner_call_op(input),
+        Some("answer") => answer_op(input),
         other => {
             writeln!(
                 io::stdout(),
@@ -169,6 +173,40 @@ fn owner_call_op(input: Value) -> Result<(), Box<dyn std::error::Error>> {
             "{}",
             json!({"error":{"code": format!("{:?}", error.code), "message": error.message}})
         )?,
+    }
+    Ok(())
+}
+
+fn answer_op(input: Value) -> Result<(), Box<dyn std::error::Error>> {
+    let ctx = ctx_from(&input)?;
+    let reg = Arc::new(build_registry(&input)?);
+    let Some(id) = input["id"].as_str() else {
+        return write_error("invalid_input", "missing id");
+    };
+    let Some(method) = input["method"].as_str() else {
+        return write_error("invalid_input", "missing method");
+    };
+    let params = input.get("params").cloned().unwrap_or_else(|| json!({}));
+    let manifest = input
+        .get("manifest")
+        .cloned()
+        .ok_or("missing manifest")?;
+    let mut sealed = HashSet::new();
+    if let Some(items) = input.get("coreMethods").and_then(Value::as_array) {
+        for item in items {
+            if let Some(name) = item.as_str() {
+                sealed.insert(name.to_owned());
+            }
+        }
+    }
+    let answers = CallAnswers::new(ctx.clone(), id, manifest, reg, sealed);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    match runtime.block_on(HostAnswers::answer(answers.as_ref(), method, params, deadline)) {
+        Ok(result) => writeln!(io::stdout(), "{}", json!({"result": result}))?,
+        Err(error) => writeln!(io::stdout(), "{}", json!({"error": error}))?,
     }
     Ok(())
 }

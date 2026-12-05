@@ -1805,6 +1805,7 @@ dependencies = [
  "pacer-js-json",
  "pacer-store",
  "rand 0.9.5",
+ "regex",
  "ring",
  "ryu-js",
  "serde_json",
@@ -2038,10 +2039,12 @@ dependencies = [
 name = "pacer-plugin-registry"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "pacer-bundled",
  "pacer-config",
  "pacer-foundation",
  "pacer-js-json",
+ "pacer-machine-ops",
  "pacer-plugin-capabilities",
  "pacer-plugin-host",
  "pacer-plugin-ops",
