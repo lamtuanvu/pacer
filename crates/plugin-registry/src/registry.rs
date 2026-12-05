@@ -83,19 +83,10 @@ impl RegistryEnv {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct RegistryOptions {
     pub read_only: bool,
     pub publish_runtime_state: bool,
-}
-
-impl Default for RegistryOptions {
-    fn default() -> Self {
-        Self {
-            read_only: false,
-            publish_runtime_state: false,
-        }
-    }
 }
 
 struct InnerEntry {
@@ -146,10 +137,10 @@ impl PluginRegistry {
     }
 
     fn note_id(&self, id: &str) {
-        if let Ok(mut order) = self.order.lock() {
-            if !order.iter().any(|x| x == id) {
-                order.push(id.to_owned());
-            }
+        if let Ok(mut order) = self.order.lock()
+            && !order.iter().any(|x| x == id)
+        {
+            order.push(id.to_owned());
         }
     }
 
@@ -158,10 +149,10 @@ impl PluginRegistry {
     }
 
     pub fn set_pid(&self, id: &str, pid: Option<u32>) {
-        if let Ok(mut entries) = self.entries.lock() {
-            if let Some(e) = entries.get_mut(id) {
-                e.native_pid = pid;
-            }
+        if let Ok(mut entries) = self.entries.lock()
+            && let Some(e) = entries.get_mut(id)
+        {
+            e.native_pid = pid;
         }
     }
 
@@ -201,15 +192,14 @@ impl PluginRegistry {
                     PLUGIN_PROTOCOL_VERSION,
                 ))
             };
-            if refusal.is_none() {
-                if let crate::bundled::BundledSpawn::Sibling(exe) = row.spawn {
-                    if let Some(text) = sibling::refusal(exe, &self.env) {
-                        refusal = Some(text);
-                        if fresh {
-                            entry.state = PluginState::Refused;
-                            entry.error = refusal.clone();
-                        }
-                    }
+            if refusal.is_none()
+                && let crate::bundled::BundledSpawn::Sibling(exe) = row.spawn
+                && let Some(text) = sibling::refusal(exe, &self.env)
+            {
+                refusal = Some(text);
+                if fresh {
+                    entry.state = PluginState::Refused;
+                    entry.error = refusal.clone();
                 }
             }
             self.apply_entry(ctx, row.id, entry, refusal, None, &cfg, &mut seen)?;
@@ -269,6 +259,7 @@ impl PluginRegistry {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // Mirrors the TS refresh admission path.
     fn apply_entry(
         &self,
         ctx: &Ctx,
@@ -646,6 +637,7 @@ fn parse_installed_manifest(raw: Value) -> Result<Value, String> {
 
 fn installed_refusal(folder: &str, manifest: &Value) -> Option<String> {
     static ID: OnceLock<Regex> = OnceLock::new();
+    #[allow(clippy::expect_used)] // Constant pattern; compile failure would be a programmer error.
     let id_re = ID.get_or_init(|| Regex::new(r"^[a-z0-9][a-z0-9-]{1,63}$").expect("plugin id"));
     let id = manifest["id"].as_str().unwrap_or("");
     if id != folder {

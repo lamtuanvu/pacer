@@ -47,7 +47,9 @@ fn snapshot(input: Value) -> Result<(), Box<dyn std::error::Error>> {
     let reg = PluginRegistry::new(bundled, RegistryEnv::from_ctx(&ctx));
     if let Some(crashes) = input.get("crashes").and_then(Value::as_array) {
         for row in crashes {
-            let id = row["id"].as_str().unwrap();
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
             let reason = row["reason"].as_str().unwrap_or("exited");
             let at = row["at"].as_u64().unwrap_or(0);
             let _ = reg.record_crash_at(&ctx, id, reason, at);
@@ -55,7 +57,9 @@ fn snapshot(input: Value) -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(ready) = input.get("readyIds").and_then(Value::as_array) {
         for row in ready {
-            let id = row["id"].as_str().unwrap();
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
             let protocol = row["protocol"].as_str().unwrap_or("1.0");
             let served: Vec<String> = row["served"]
                 .as_array()

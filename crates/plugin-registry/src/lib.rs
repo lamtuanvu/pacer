@@ -1,4 +1,5 @@
 //! Native plugin registry authority (ADR 0035): entries, state and refresh.
+#![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 
 mod bundled;
 mod classifier;

@@ -4,12 +4,11 @@ use crate::{refusal, RegistryEnv};
 use std::{path::Path, process::Command};
 
 pub fn refusal(name: &str, env: &RegistryEnv) -> Option<String> {
-    if name == "pacer-assistant-pacer" {
-        if let Some(path) = &env.explicit_sibling {
-            if path.exists() {
-                return None;
-            }
-        }
+    if name == "pacer-assistant-pacer"
+        && let Some(path) = &env.explicit_sibling
+        && path.exists()
+    {
+        return None;
     }
     let Some(path) = locate(name, env) else {
         return Some(refusal::sibling_missing(name));
