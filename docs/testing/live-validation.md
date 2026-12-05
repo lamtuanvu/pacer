@@ -86,7 +86,7 @@ Every sandbox also puts a fake `ssh` first on its `PATH` (`bin/ssh`). It wraps `
 
 ### M1 runtime and artifact layout
 
-To validate the development Rust front door, add `--front-door rust` to `up`. The harness builds `target/debug/pacer` and uses it for the service and guarded CLI calls, with `PACER_CORE_ARGV` pointing at this checkout's `src/cli.ts` through Bun. The recorded service PID is Root, bound to `innerPort`; its supervised `serve --internal` core uses another private ephemeral HTTP port. The D8 proxy remains the public sandbox endpoint. Both processes write to `logs/serve.log`. This development mode does not prove compiled sibling resolution, release packaging or signed native authority. Bundled plugin children retain the configured front-door or wrapper route; the source host supplies a fixed selector for its own Bun runtime and CLI module. Installed plugins do not receive that selector.
+To validate the development Rust front door, add `--front-door rust` to `up`. The harness builds `target/debug/pacer` and uses it for the service and guarded CLI calls, with `PACER_CORE_ARGV` pointing at this checkout's `src/cli.ts` through Bun. The recorded service PID is Root, bound to `innerPort`; its supervised `serve --internal` core uses another private ephemeral HTTP port. The D8 proxy remains the public sandbox endpoint. Both processes write to `logs/serve.log`. This development mode does not prove compiled sibling resolution, release packaging or signed native authority. Bundled plugin children retain the configured front-door or wrapper route; the source host supplies a fixed selector for its own Bun runtime and CLI module. Installed plugins do not receive that selector. A Rust front-door sandbox runs the native plugin owner by default (`session.json` records `pluginOwner: "native"`). `--native-plugin-host` is a no-op alias kept for one release. `--ts-plugin-host` starts the service with `PACER_NATIVE_PLUGIN_HOST=0` (`pluginOwner: "ts"`), the TypeScript owner.
 
 For native operation routing evidence, add `--native-test-ops` with `--front-door rust`.
 The harness builds the test-only native operations into the sandbox front door and
@@ -122,23 +122,26 @@ must reach TypeScript, then `hello` (protocol 3), `plugin.list`, `plugin.enable`
 `plugin.doctor`, `plugin.ui.render`, `plugin.settings.get`, `plugin.disable`,
 `plugin.enable` and `plugin.doctor`. Every protocol-3 plugin request needs exactly one
 native trace, and the flag-on connection must print its owner decision
-([ADR 0027](../decisions/0027-one-native-plugin-owner-per-home.md)). On a sandbox started
-with `--native-plugin-host` the flag-on connection must attach to the service's
-`run/host.sock`, and the service's `plugin.doctor` must report the same plugin process.
-Otherwise it must own its children on `run/s<12-hex>.sock`, or, when the sandbox home is so
-deep that this path exceeds 103 bytes, in the private per-user `pacer-<hash>/` directory
+([ADR 0027](../decisions/0027-one-native-plugin-owner-per-home.md)). On a sandbox with the
+native plugin owner (the Rust front-door default; `--native-plugin-host` is a no-op alias)
+the flag-on connection must attach to the service's `run/host.sock`, and the service's
+`plugin.doctor` must report the same plugin process. On a `--ts-plugin-host` sandbox
+(`PACER_NATIVE_PLUGIN_HOST=0`) it must own its children on `run/s<12-hex>.sock`, or, when
+the sandbox home is so deep that this path exceeds 103 bytes, in the private per-user
+`pacer-<hash>/` directory
 ([ADR 0027](../decisions/0027-one-native-plugin-owner-per-home.md)); both the socket and the
 plugin process must be gone after the connection ends. On a running sandbox the fixture
 then checks `plugin.list` and `plugin.doctor` over HTTP. Run it again after
-`live down --keep` for a home without a service. `--stop-service` (only with
-`--native-plugin-host`) runs only the attached connection, keeps it open, stops the sandbox as
+`live down --keep` for a home without a service. `--stop-service` (only with the native
+plugin owner) runs only the attached connection, keeps it open, stops the sandbox as
 `live down --keep` does, and requires `plugin_unavailable` with a restart hint from the next
-render. A sandbox started with `--native-plugin-host` binds `run/host.sock`, whose path must
-fit in 103 bytes, so run attach checks from a checkout with a short path.
+render. A native-owner sandbox binds `run/host.sock`, whose path must fit in 103 bytes, so
+run attach checks from a checkout with a short path.
 
 The service's own plugin lifecycle has a fixed fixture, `bun run live native-plugin-owner
---id <id>`, for a healthy `--front-door rust --native-plugin-host` sandbox. Over the guarded
-proxy it requires one SSE `config` event for the plugins area after each of `plugin.enable`,
+--id <id>`, for a healthy `--front-door rust` sandbox with the native plugin owner (the
+default; `--ts-plugin-host` is refused). Over the guarded proxy it requires one SSE `config`
+event for the plugins area after each of `plugin.enable`,
 `plugin.disable` and `plugin.enable`. It then kills the service's `fx-ui` process three times:
 the `plugin.list` states must follow the TypeScript registry (`ready`, `idle` with the exit
 reason, `ready`, and `failing` after the third crash), the restarts must wait out the 1 and

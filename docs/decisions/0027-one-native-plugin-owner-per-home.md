@@ -368,3 +368,35 @@ child.
 **Rejected.** The owner reading the outbox and task store directly. That would duplicate
 Core's protocol 3 event conversion and task projection, and split the authority checks
 between two processes.
+
+## Addendum: default-on (2026-12-05)
+
+Since M3 B0b, an unset `PACER_NATIVE_PLUGIN_HOST` runs the native owner
+(`serve_starts_reverse_bridge_by_default` is true). `0`, `false` or `no` on either
+`PACER_NATIVE_PLUGIN_HOST` or `PACER_HOST_BRIDGE` selects the TypeScript owner (escape
+hatch until D2). An explicit `1` / `true` / `yes` still opts in, including on a home that
+would otherwise fall back.
+
+**Deep homes (Q2 option a).** When both flags are unset and `$PACER_HOME/run/host.sock`
+exceeds 103 bytes, serve falls back to the TypeScript owner and prints `pacer: serve:
+plugin host socket path exceeds 103 bytes; running the TypeScript plugin owner (set
+PACER_NATIVE_PLUGIN_HOST=0 to silence, or use a shorter PACER_HOME)`. An explicit
+`PACER_NATIVE_PLUGIN_HOST=1` still refuses a deep home, as item 1. Stdio connections keep
+item 5 (private per-user directory, refuse when unusable).
+
+**Residual refusals** the native owner still raises (`plugin_unavailable`), pinned by
+`test/plugins-native-owner-residuals.test.ts`. Q1 keeps the classifier residual until B0c.
+
+| Refusal text (prefix) | User-visible effect with the owner on | Deleting slice |
+|---|---|---|
+| `needs credential bindings, which the native process owner bridge does not carry` | classifier and keyed endpoint calls from Core are refused (Q1) | B0c |
+| `needs host-side call options the native process owner bridge does not carry` | remote session streams (`onStreamProgress`), executor progress owners in serve's Core | B5 (streams), B0c |
+| `needs hosts resources, which the native process owner bridge does not serve` | `pacer-remote-caller` host calls from serve's Core | B0c / C2 |
+| `needs a staged command input, which the native process owner bridge does not carry` | staged SSH legs in serve's Core (none today: they run in `_run`) | B0c / C11 |
+| `needs a planner borrow the native process owner bridge does not carry` | none (planner borrows are always bound) | D2 |
+
+**Rust `plugin run` seam.** `pacer plugin run <id>` is intercepted in the Rust front door
+(`crates/cli/src/plugin_run.rs`). Missing or extra arguments print `usage: pacer plugin run
+<id>` and exit 2. Otherwise the front door execs `pacer-core plugin run <id>`. Until C0
+(`pacer-bundled`) has a Rust entry for `<id>`, that Core path starts the TypeScript bundled
+plugin. This is the one place a bundled plugin child starts.

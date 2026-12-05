@@ -99,7 +99,7 @@ function stable(h: Home, line: string): string {
     .replace(/pnh-[A-Za-z0-9]{6}/g, "<LABEL>").replace(/local:[0-9a-f]{12}/g, "<REPO>")
     .replace(/t-\d{8}-\d{6}-[0-9a-f]{4}/g, id => `<T${rank(tasks, id)}>`)
     .replace(/"machineId":"[a-z0-9]+"/g, '"machineId":"<MACHINE>"')
-    .replace(/"id":"\d+\.\d+-[0-9a-f]{4}"/g, '"id":"<ACTIVITY>"')
+    .replace(/"id":"\d+(?:\.\d+)?-[0-9a-f]{4}"/g, '"id":"<ACTIVITY>"')
     .replace(/(?<=":)1\d{9}(\.\d+)?(?=[,}])/g, '"<WALL>"')
     .replace(/"seq":(\d+)/g, (_match, seq: string) => `"seq":"<S${rank(seqs, seq)}>"`);
 }

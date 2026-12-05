@@ -1,14 +1,13 @@
-//! Flag-gated native plugin-host session for serve (P4d-1 … P4d-5).
+//! Native plugin-host session for serve (P4d-1 … P4d-5, default-on since M3 B0b).
 //!
-//! Default serve stays TypeScript-owned until
-//! [`crate::serve_starts_reverse_bridge_by_default`] flips. Truthy
-//! [`NATIVE_PLUGIN_HOST_ENABLE_ENV`] / [`crate::HOST_BRIDGE_ENABLE_ENV`] opt in
-//! today; falsy values (`0` / `false` / `no`) are the documented escape hatch
-//! for the future default-on cutover. When enabled, serve claims a
-//! [`ProcessOwner`], binds the reverse bridge with live call/find/spawn/stop,
-//! and exports [`crate::HOST_SOCKET_ENV`] for the Core child. A stdio
-//! connection with no live serve owner starts the same session on its own
-//! connection socket ([`NativeHostSession::start_connection`]).
+//! Unset [`NATIVE_PLUGIN_HOST_ENABLE_ENV`] / [`crate::HOST_BRIDGE_ENABLE_ENV`]
+//! runs the native owner ([`crate::serve_starts_reverse_bridge_by_default`] is
+//! true). Falsy values (`0` / `false` / `no`) select the TypeScript owner
+//! (escape hatch until D2). When enabled, serve claims a [`ProcessOwner`],
+//! binds the reverse bridge with live call/find/spawn/stop, and exports
+//! [`crate::HOST_SOCKET_ENV`] for the Core child. A stdio connection with no
+//! live serve owner starts the same session on its own connection socket
+//! ([`NativeHostSession::start_connection`]).
 //!
 //! Serve's session also writes `run/host.sock.pid` (0600) beside the socket so
 //! a refused second serve and `pacer doctor` can name the owner, and
@@ -27,10 +26,10 @@
 
 use crate::{
     BridgeError, BridgeHandle, DoorRequest, HOST_BRIDGE_ENABLE_ENV, HOST_KEY_NAME, HOST_SOCKET_ENV,
-    HOST_SOCKET_NAME, OwnerError, OwnerKey, PeerAuth, ProcessOwner, ReverseBridge, SharedOwner,
-    connection_socket_name,
+    HOST_SOCKET_NAME, OwnerError, OwnerKey, PeerAuth, ProcessOwner, ReverseBridge, SOCKET_PATH_MAX,
+    SharedOwner, connection_socket_name,
     crash::{CrashBook, CrashReport},
-    dark_bridge_disabled, dark_bridge_enabled,
+    dark_bridge_disabled, dark_bridge_enabled, host_socket_path,
     owner::LaneRoster,
     serve_starts_reverse_bridge_by_default, terminate_lanes,
 };
@@ -83,8 +82,8 @@ fn remove_if_holds(path: &Path, text: &str) {
 
 /// Enable / escape env for serve-owned native plugin supervision (P4d-1 / P4d-5).
 ///
-/// Truthy values opt in while the default const is still off. `0` / `false` /
-/// `no` disable the path (escape hatch once default-on lands).
+/// Unset, the native owner runs (M3 B0b). `0` / `false` / `no` disable the
+/// path (escape hatch until D2).
 pub const NATIVE_PLUGIN_HOST_ENABLE_ENV: &str = "PACER_NATIVE_PLUGIN_HOST";
 
 #[derive(Debug, Error)]
@@ -124,6 +123,28 @@ pub fn native_plugin_host_enabled_from_env(
         .cloned()
         .or_else(|| std::env::var(HOST_BRIDGE_ENABLE_ENV).ok());
     native_plugin_host_enabled(native.as_deref(), bridge.as_deref())
+}
+
+/// Why serve runs without the native owner although the flag is unset (Q2 option a).
+///
+/// `Some(reason)` only when both flags are unset and `host_socket_path(pacer_home)`
+/// exceeds [`SOCKET_PATH_MAX`]. An explicit `PACER_NATIVE_PLUGIN_HOST=1` still
+/// refuses a deep home.
+pub fn default_owner_fallback(
+    pacer_home: &Path,
+    native_flag: Option<&str>,
+    bridge_flag: Option<&str>,
+) -> Option<String> {
+    if native_flag.is_some() || bridge_flag.is_some() {
+        return None;
+    }
+    let path = host_socket_path(pacer_home);
+    if path.as_os_str().len() <= SOCKET_PATH_MAX {
+        return None;
+    }
+    Some(format!(
+        "pacer: serve: plugin host socket path exceeds {SOCKET_PATH_MAX} bytes; running the TypeScript plugin owner (set PACER_NATIVE_PLUGIN_HOST=0 to silence, or use a shorter PACER_HOME)"
+    ))
 }
 
 /// Live serve-owned ProcessOwner + reverse-bridge accept loop.
@@ -277,16 +298,16 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn flags_default_off_with_zero_escape() {
-        assert!(!serve_starts_reverse_bridge_by_default());
-        assert!(!native_plugin_host_enabled(None, None));
+    fn flags_default_on_with_zero_escape() {
+        assert!(serve_starts_reverse_bridge_by_default());
+        assert!(native_plugin_host_enabled(None, None));
         assert!(!native_plugin_host_enabled(Some("0"), None));
         assert!(!native_plugin_host_enabled(None, Some("false")));
+        assert!(!native_plugin_host_enabled(Some("true"), Some("0")));
+        assert!(native_plugin_host_enabled(Some("1"), None));
         assert!(!native_plugin_host_enabled(Some("0"), Some("false")));
         // Explicit disable wins over a conflicting truthy companion flag.
-        assert!(!native_plugin_host_enabled(Some("true"), Some("0")));
         assert!(!native_plugin_host_enabled(Some("0"), Some("1")));
-        assert!(native_plugin_host_enabled(Some("1"), None));
         assert!(native_plugin_host_enabled(None, Some("1")));
         assert!(native_plugin_host_enabled(Some("true"), Some("yes")));
         assert_eq!(NATIVE_PLUGIN_HOST_ENABLE_ENV, "PACER_NATIVE_PLUGIN_HOST");
@@ -294,16 +315,37 @@ mod tests {
 
     #[test]
     fn env_map_reads_either_flag_and_honors_zero() {
+        // Unset: call the flag helper directly so an inherited process env
+        // cannot flip the default-on contract (`remove_var` is unsafe).
+        assert!(native_plugin_host_enabled(None, None));
         let mut env = HashMap::new();
+        env.insert(NATIVE_PLUGIN_HOST_ENABLE_ENV.into(), "0".into());
         assert!(!native_plugin_host_enabled_from_env(&env));
         env.insert(NATIVE_PLUGIN_HOST_ENABLE_ENV.into(), "1".into());
         assert!(native_plugin_host_enabled_from_env(&env));
-        env.insert(NATIVE_PLUGIN_HOST_ENABLE_ENV.into(), "0".into());
-        assert!(!native_plugin_host_enabled_from_env(&env));
         env.clear();
         env.insert(HOST_BRIDGE_ENABLE_ENV.into(), "yes".into());
         assert!(native_plugin_host_enabled_from_env(&env));
         env.insert(HOST_BRIDGE_ENABLE_ENV.into(), "no".into());
         assert!(!native_plugin_host_enabled_from_env(&env));
+    }
+
+    #[test]
+    fn default_owner_fallback_only_when_unset_and_too_long() {
+        let root = tempfile::Builder::new()
+            .prefix("pnh-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        assert!(default_owner_fallback(root.path(), None, None).is_none());
+        let deep = root.path().join("d".repeat(SOCKET_PATH_MAX));
+        let reason = default_owner_fallback(&deep, None, None).unwrap();
+        assert!(
+            reason.contains("plugin host socket path exceeds 103 bytes"),
+            "{reason}"
+        );
+        assert!(reason.contains("PACER_NATIVE_PLUGIN_HOST=0"), "{reason}");
+        assert!(default_owner_fallback(&deep, Some("1"), None).is_none());
+        assert!(default_owner_fallback(&deep, Some("0"), None).is_none());
+        assert!(default_owner_fallback(&deep, None, Some("true")).is_none());
     }
 }

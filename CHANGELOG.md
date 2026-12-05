@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- **The service runs plugins in its native owner by default.** `PACER_NATIVE_PLUGIN_HOST=0` restores the TypeScript owner.
+
 ## [0.21.0] - 2026-12-03
 
 ### Added
