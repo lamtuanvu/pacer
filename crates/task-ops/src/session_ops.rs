@@ -222,6 +222,54 @@ pub struct SessionProbeParts {
     pub alive_pids: HashSet<i64>,
 }
 
+#[cfg(unix)]
+fn pid_alive(pid: f64) -> bool {
+    use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
+    if pid.fract() != 0.0 || pid < f64::from(i32::MIN) || pid > f64::from(i32::MAX) {
+        return false;
+    }
+    matches!(
+        kill(Pid::from_raw(pid as i32), None),
+        Ok(()) | Err(Errno::EPERM)
+    )
+}
+
+#[cfg(not(unix))]
+fn pid_alive(_pid: f64) -> bool {
+    false
+}
+
+pub fn native_session_probe_parts(ctx: &Ctx) -> Result<SessionProbeParts, CoreError> {
+    use pacer_sessions::agents::active_agent_sessions;
+    use pacer_store::TaskFilter;
+    let sessions: Vec<ActiveSession> = active_agent_sessions(ctx)
+        .into_iter()
+        .map(|session| ActiveSession {
+            task_id: session.task_id,
+            executor: session.executor,
+        })
+        .collect();
+    let mut store = TaskStore::open(&ctx.pacer_home)
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+    let states = ["queued", "running"];
+    let tasks = store
+        .list(&TaskFilter {
+            states: Some(&states),
+            ..Default::default()
+        })
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+    let alive_pids = tasks
+        .iter()
+        .filter_map(|task| task.get("runnerPid").and_then(Value::as_f64))
+        .filter(|pid| pid_alive(*pid))
+        .map(|pid| pid as i64)
+        .collect();
+    Ok(SessionProbeParts {
+        active: ActiveCounts::from_sessions(&sessions),
+        alive_pids,
+    })
+}
+
 pub fn parse_probe_parts(value: Value) -> Result<SessionProbeParts, CoreError> {
     let map = value
         .as_object()

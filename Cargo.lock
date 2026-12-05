@@ -2134,6 +2134,7 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
+ "pacer-session-ops",
  "pacer-sessions",
  "pacer-store",
  "pacer-task-ops",
@@ -2188,6 +2189,7 @@ dependencies = [
  "pacer-sessions",
  "pacer-store",
  "rand 0.9.5",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
@@ -2217,6 +2219,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2252,6 +2255,7 @@ name = "pacer-task-ops"
 version = "0.0.0"
 dependencies = [
  "chrono-tz",
+ "nix 0.31.3",
  "pacer-config",
  "pacer-config-ops",
  "pacer-dispatch-ops",

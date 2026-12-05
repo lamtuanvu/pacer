@@ -1,0 +1,802 @@
+[
+  {
+    "name": "file-read-main-line-col",
+    "op": "session.file.read",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null,
+          "mode": "current"
+        }
+      }
+    },
+    "params": {
+      "id": "t-20261027-120000-abcd",
+      "attempt": 2,
+      "reference": "src/main.ts:1:7"
+    },
+    "ok": true,
+    "result": {
+      "path": "src/main.ts",
+      "kind": "code",
+      "text": "const answer = 42;\n",
+      "size": 19,
+      "line": 1,
+      "column": 7
+    }
+  },
+  {
+    "name": "file-read-stale-attempt",
+    "op": "session.file.read",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null,
+          "mode": "current"
+        }
+      }
+    },
+    "params": {
+      "id": "t-20261027-120000-abcd",
+      "attempt": 1,
+      "reference": "src/main.ts"
+    },
+    "ok": false,
+    "error": {
+      "code": "conflict",
+      "message": "This session attempt has changed; refresh it"
+    }
+  },
+  {
+    "name": "file-read-traversal",
+    "op": "session.file.read",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null,
+          "mode": "current"
+        }
+      }
+    },
+    "params": {
+      "id": "t-20261027-120000-abcd",
+      "attempt": 2,
+      "reference": "../secret.txt"
+    },
+    "ok": false,
+    "error": {
+      "code": "not_allowed",
+      "message": "File is outside the session workspace"
+    }
+  },
+  {
+    "name": "file-read-markdown",
+    "op": "session.file.read",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null,
+          "mode": "current"
+        }
+      }
+    },
+    "params": {
+      "id": "t-20261027-120000-abcd",
+      "attempt": 2,
+      "reference": "README.md"
+    },
+    "ok": true,
+    "result": {
+      "path": "README.md",
+      "kind": "markdown",
+      "text": "# Hello\n",
+      "size": 8
+    }
+  },
+  {
+    "name": "file-read-missing",
+    "op": "session.file.read",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null,
+          "mode": "current"
+        }
+      }
+    },
+    "params": {
+      "id": "t-20261027-120000-abcd",
+      "attempt": 2,
+      "reference": "src/gone.ts"
+    },
+    "ok": false,
+    "error": {
+      "code": "not_found",
+      "message": "File no longer exists in this session workspace"
+    }
+  },
+  {
+    "name": "task-session-running",
+    "op": "task.session",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null,
+          "mode": "current"
+        }
+      }
+    },
+    "params": {
+      "id": "t-20261027-120000-abcd"
+    },
+    "ok": true,
+    "result": {
+      "takeover": {
+        "available": false,
+        "reason": "Take over needs the agent's session id; `undefined` does not report one. Stop the task and retry it interactively instead."
+      },
+      "driving": false,
+      "host": "builtin",
+      "capabilities": {
+        "snapshot": true,
+        "control": true,
+        "record": true,
+        "resize": true
+      },
+      "live": false,
+      "machine": null,
+      "attempt": 2,
+      "cols": 120,
+      "rows": 40,
+      "controller": null,
+      "active": null,
+      "viewers": 0,
+      "targets": [
+        "here",
+        "terminal"
+      ],
+      "attach": {
+        "cli": "pacer attach t-20261027-120000-abcd",
+        "ws": "/v2/tasks/t-20261027-120000-abcd/session"
+      },
+      "hostVersion": {
+        "pacer": null,
+        "older": true,
+        "supported": true
+      },
+      "sessionMinor": 1
+    }
+  },
+  {
+    "name": "agent-list-empty",
+    "op": "session.agent.list",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null,
+          "mode": "current"
+        }
+      }
+    },
+    "params": {},
+    "ok": true,
+    "result": []
+  },
+  {
+    "name": "agent-list-unknown-task",
+    "op": "session.agent.list",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null,
+          "mode": "current"
+        }
+      }
+    },
+    "params": {
+      "task_id": "t-20231114-010203-ffff"
+    },
+    "ok": false,
+    "error": {
+      "code": "unknown_task",
+      "message": "unknown task t-20231114-010203-ffff"
+    }
+  },
+  {
+    "name": "agent-get-missing",
+    "op": "session.agent.get",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null,
+          "mode": "current"
+        }
+      }
+    },
+    "params": {
+      "task_id": "t-20261027-120000-abcd",
+      "id": "6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2a"
+    },
+    "ok": false,
+    "error": {
+      "code": "invalid_input",
+      "message": "Agent session does not belong to this task"
+    }
+  },
+  {
+    "name": "task-session-none",
+    "op": "task.session",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": []
+      }
+    },
+    "params": {
+      "id": "t-20261027-120000-abcd"
+    },
+    "ok": true,
+    "result": {
+      "takeover": {
+        "available": false,
+        "reason": "Take over requires a running task."
+      },
+      "driving": false,
+      "host": "builtin",
+      "capabilities": {
+        "snapshot": true,
+        "control": true,
+        "record": true,
+        "resize": true
+      },
+      "live": false,
+      "machine": null,
+      "attempt": null,
+      "cols": 120,
+      "rows": 40,
+      "controller": null,
+      "active": null,
+      "viewers": 0,
+      "targets": [
+        "here",
+        "terminal"
+      ],
+      "attach": {
+        "cli": "pacer attach t-20261027-120000-abcd",
+        "ws": "/v2/tasks/t-20261027-120000-abcd/session"
+      },
+      "hostVersion": {
+        "pacer": null,
+        "older": true,
+        "supported": true
+      },
+      "sessionMinor": 1
+    }
+  },
+  {
+    "name": "task-session-offline-builtin",
+    "op": "task.session",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/1/session.ckpt",
+          "{\"cols\":80,\"rows\":24}"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/1/exit",
+          "0"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 1,
+        "state": "done",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "run": {
+          "attempt": 1,
+          "workdir": "repo",
+          "runDir": "1",
+          "host": null
+        }
+      }
+    },
+    "params": {
+      "id": "t-20261027-120000-abcd"
+    },
+    "ok": true,
+    "result": {
+      "takeover": {
+        "available": false,
+        "reason": "Take over requires a running task."
+      },
+      "driving": false,
+      "host": "builtin",
+      "capabilities": {
+        "snapshot": true,
+        "control": true,
+        "record": true,
+        "resize": true
+      },
+      "live": false,
+      "machine": null,
+      "attempt": 1,
+      "cols": 80,
+      "rows": 24,
+      "controller": null,
+      "active": null,
+      "viewers": 0,
+      "targets": [
+        "here",
+        "terminal"
+      ],
+      "attach": {
+        "cli": "pacer attach t-20261027-120000-abcd",
+        "ws": "/v2/tasks/t-20261027-120000-abcd/session"
+      },
+      "hostVersion": {
+        "pacer": null,
+        "older": true,
+        "supported": true
+      },
+      "sessionMinor": 1
+    }
+  },
+  {
+    "name": "agent-list-one",
+    "op": "session.agent.list",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 2,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "backend": "direct",
+        "worktree": "repo",
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null
+        }
+      },
+      "agentId": "6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2b",
+      "agentRecord": {
+        "id": "6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2b",
+        "task_id": "t-20261027-120000-abcd",
+        "ordinal": 1,
+        "executor": "codex",
+        "request": "Review",
+        "cwd": "repo",
+        "createdAt": 1,
+        "rev": 1,
+        "attempt": 1,
+        "state": "ended",
+        "attempts": [
+          {
+            "number": 1,
+            "state": "ended"
+          }
+        ]
+      }
+    },
+    "params": {
+      "task_id": "t-20261027-120000-abcd"
+    },
+    "ok": true,
+    "result": [
+      {
+        "id": "6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2b",
+        "task_id": "t-20261027-120000-abcd",
+        "ordinal": 1,
+        "executor": "codex",
+        "request": "Review",
+        "cwd": "repo",
+        "rev": 1,
+        "attempt": 1,
+        "state": "ended",
+        "attempts": [
+          {
+            "number": 1,
+            "state": "ended"
+          }
+        ],
+        "live": false,
+        "activity": "ended",
+        "cols": 120,
+        "rows": 40,
+        "controller": null,
+        "attach": {
+          "ws": "/v3/tasks/t-20261027-120000-abcd/agent-sessions/6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2b/session?attempt=1"
+        }
+      }
+    ]
+  },
+  {
+    "name": "agent-get-one",
+    "op": "session.agent.get",
+    "seed": {
+      "files": [
+        [
+          "repo/src/main.ts",
+          "const answer = 42;\n"
+        ],
+        [
+          "repo/README.md",
+          "# Hello\n"
+        ],
+        [
+          ".pacer/runs/t-20261027-120000-abcd/2/session.ckpt",
+          "{}"
+        ]
+      ],
+      "task": {
+        "id": "t-20261027-120000-abcd",
+        "rev": 2,
+        "state": "running",
+        "createdAt": 1,
+        "brief": {
+          "goal": "view",
+          "repo": "repo"
+        },
+        "attempts": [],
+        "backend": "direct",
+        "worktree": "repo",
+        "run": {
+          "attempt": 2,
+          "workdir": "repo",
+          "runDir": "2",
+          "host": null
+        }
+      },
+      "agentId": "6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2b",
+      "agentRecord": {
+        "id": "6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2b",
+        "task_id": "t-20261027-120000-abcd",
+        "ordinal": 1,
+        "executor": "codex",
+        "request": "Review",
+        "cwd": "repo",
+        "createdAt": 1,
+        "rev": 1,
+        "attempt": 1,
+        "state": "ended",
+        "attempts": [
+          {
+            "number": 1,
+            "state": "ended"
+          }
+        ]
+      }
+    },
+    "params": {
+      "task_id": "t-20261027-120000-abcd",
+      "id": "6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2b"
+    },
+    "ok": true,
+    "result": {
+      "id": "6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2b",
+      "task_id": "t-20261027-120000-abcd",
+      "ordinal": 1,
+      "executor": "codex",
+      "request": "Review",
+      "cwd": "repo",
+      "rev": 1,
+      "attempt": 1,
+      "state": "ended",
+      "attempts": [
+        {
+          "number": 1,
+          "state": "ended"
+        }
+      ],
+      "live": false,
+      "activity": "ended",
+      "cols": 120,
+      "rows": 40,
+      "controller": null,
+      "attach": {
+        "ws": "/v3/tasks/t-20261027-120000-abcd/agent-sessions/6f1c2a4e-9b7d-4c3e-8a21-0d5e7f9b1c2b/session?attempt=1"
+      }
+    }
+  },
+  {
+    "name": "draft-create",
+    "op": "session.draft.create",
+    "params": {},
+    "ok": true,
+    "result": {
+      "id": "27e065e5-1f69-40cb-91d2-2d5330224934"
+    }
+  }
+]

@@ -161,14 +161,12 @@ test.skipIf(!front)("session.draft.create is answered natively and writes the sh
   } finally { db.close(); }
 }, 60000);
 
-/** Requests Rust admits. Every reply comes from Core, through the bridge on HTTP and unchanged on stdio. */
+/** Admitted requests Core still answers (native session reads are tested separately). */
 const ADMITTED: [string, unknown][] = [
-  ["session.agent.list", {}], ["session.agent.list", { task_id: "t-20231114-010203-ffff" }], ["session.agent.get", { task_id: TASK, id: UUID }],
   ["session.agent.end", { task_id: TASK, id: UUID, expect_rev: 1 }], ["session.agent.retry", { task_id: "t-20231114-010203-ffff", id: UUID, expect_rev: 1 }],
   ["session.agent.resume", { task_id: TASK, id: UUID, expect_rev: 1 }],
   ["session.prepare", { repo: "/definitely/not/a/repo" }], ["session.resume", { id: PLAIN, expect_rev: 3 }], ["session.resume", { id: TASK, expect_rev: 9 }],
-  ["session.file.read", { id: TASK, attempt: 2, reference: "a\u0001b" }], ["session.file.read", { id: TASK, attempt: 2, reference: "missing.txt" }],
-  ["task.session", { id: "t-20231114-010203-ffff" }], ["task.attach", { id: "t-20231114-010203-ffff", target: "here" }],
+  ["task.attach", { id: "t-20231114-010203-ffff", target: "here" }],
   ["task.takeover", { id: PLAIN }], ["task.hand_back", { id: PLAIN }],
 ];
 

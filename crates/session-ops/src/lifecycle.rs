@@ -16,8 +16,6 @@ use pacer_sessions::params::{
 use pacer_store::{TaskStore, attachments, is_task_id};
 use serde_json::{Map, Value, json};
 
-use super::session_context_ops::authorize;
-
 const ID_PATTERN: &str = "/^[A-Za-z0-9_-]{1,128}$/";
 
 const OPS: &[&str] = &[
@@ -61,6 +59,20 @@ pub enum Admission {
 
 pub fn uses_admission(op: &str) -> bool {
     OPS.contains(&op)
+}
+
+fn authorize(ctx: &Ctx) -> Result<(), CoreError> {
+    if ctx
+        .env
+        .get("PACER_ENFORCEMENT_TOKEN")
+        .is_some_and(|token| !token.is_empty())
+    {
+        return Err(CoreError::new(
+            Code::NotAllowed,
+            "Enforcement identity only reports a native child denial",
+        ));
+    }
+    Ok(())
 }
 
 /// The registry entry; the front doors call [`admit`] instead.
@@ -501,7 +513,68 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
         return Ok(created.map_or(Admission::Core, |id| Admission::Native(json!({ "id": id }))));
     }
     check_record(ctx, op, params)?;
-    Ok(Admission::Core)
+    match op {
+        "session.file.read" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+            let attempt = params.get("attempt").and_then(Value::as_f64).unwrap_or(0.0);
+            let reference = params
+                .get("reference")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            return Ok(Admission::Native(super::files::read_session_file(
+                ctx, id, attempt, reference,
+            )?));
+        }
+        "session.agent.list" => {
+            return Ok(Admission::Native(super::agents_ops::list(ctx, params)?));
+        }
+        "session.agent.get" => {
+            return Ok(Admission::Native(super::agents_ops::get(ctx, params)?));
+        }
+        "task.session" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+            if !is_task_id(id) {
+                return Err(CoreError::new(
+                    Code::UnknownTask,
+                    format!("unknown task {id}"),
+                ));
+            }
+            let mut store = TaskStore::open(&ctx.pacer_home)
+                .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
+            if store
+                .read(id)
+                .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+                .is_none()
+            {
+                return Err(CoreError::new(
+                    Code::UnknownTask,
+                    format!("unknown task {id}"),
+                ));
+            }
+            // `session_info` is async (orca probes). Run it off the caller's task thread so
+            // admission stays synchronous without nesting runtimes on a current-thread handle.
+            let ctx = ctx.clone();
+            let id = id.to_owned();
+            let reply = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .map_err(|error| CoreError::new(Code::Unavailable, error.to_string()))
+                            .and_then(|rt| {
+                                rt.block_on(super::info::session_info(&ctx, &id, None, true))
+                            })
+                    })
+                    .join()
+                    .map_err(|_| {
+                        CoreError::new(Code::Unavailable, "session info worker panicked")
+                    })?
+            })?;
+            return Ok(Admission::Native(reply));
+        }
+        _ => Ok(Admission::Core),
+    }
 }
 
 /// The private bridge request, with the caller's raw client headers for Core to validate.
@@ -515,4 +588,5 @@ pub fn bridge_request(
 }
 
 #[cfg(test)]
+#[path = "../tests/lifecycle/tests.rs"]
 mod tests;
