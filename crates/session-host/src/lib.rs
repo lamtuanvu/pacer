@@ -1,4 +1,5 @@
 //! Session host runtime: PTY child, viewer socket hub, socket paths, pipe relay, and run directories.
+pub mod attach;
 pub mod hook;
 pub mod host;
 pub mod hub;

@@ -1,0 +1,58 @@
+[
+  {
+    "name": "task.takeover",
+    "params": { "id": "t-20231114-010203-beef" },
+    "seed": {
+      "task": {
+        "id": "t-20231114-010203-beef",
+        "state": "running",
+        "brief": { "goal": "g", "repo": "repo" },
+        "run": {
+          "runDir": "1",
+          "executor": "codex",
+          "workdir": "repo",
+          "startedAt": 1,
+          "agentSession": { "id": "12345678-1234-1234-1234-123456789abc", "source": "header" }
+        }
+      }
+    },
+    "expect": "conflict"
+  },
+  {
+    "name": "task.hand_back",
+    "params": { "id": "t-20231114-010203-beef" },
+    "extras": { "by": "cli:parity" },
+    "seed": {
+      "task": {
+        "id": "t-20231114-010203-beef",
+        "state": "running",
+        "takeover": { "state": "driving", "sessionId": "12345678-1234-1234-1234-123456789abc" },
+        "brief": { "goal": "g", "repo": "repo" },
+        "run": {
+          "runDir": "1",
+          "executor": "codex",
+          "takeover": true,
+          "workdir": "repo",
+          "startedAt": 1
+        }
+      }
+    },
+    "expect": { "id": "t-20231114-010203-beef", "state": "handed_back" }
+  },
+  {
+    "name": "task.attach",
+    "params": { "id": "t-20231114-010203-beef", "target": "here" },
+    "seed": {
+      "task": {
+        "id": "t-20231114-010203-beef",
+        "state": "running",
+        "brief": { "goal": "g", "repo": "repo" },
+        "run": { "runDir": "1", "executor": "codex", "workdir": "repo" }
+      },
+      "files": [
+        [".pacer/runs/t-20231114-010203-beef/1/session.log", "PACERTTY\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"]
+      ]
+    },
+    "expect": { "opened": false, "command": "pacer attach t-20231114-010203-beef" }
+  }
+]

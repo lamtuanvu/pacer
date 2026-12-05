@@ -48,6 +48,12 @@ const NUMBER_FIELDS: &[(&str, &str)] = &[
     ("session.agent.resume", "expect_rev"),
 ];
 
+/// HTTP / stdio caller metadata for native session ops that need a human label.
+#[derive(Clone, Default)]
+pub struct AdmitExtras {
+    pub hand_back_by: Option<String>,
+}
+
 /// How a front door answers a request Rust did not refuse.
 #[derive(Debug, PartialEq)]
 pub enum Admission {
@@ -503,6 +509,16 @@ fn check_record(ctx: &Ctx, op: &str, params: &Value) -> Result<(), CoreError> {
 
 /// Refuses or answers `op`; [`Admission::Core`] leaves the operation to Core.
 pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError> {
+    admit_with(ctx, op, params, &AdmitExtras::default())
+}
+
+/// Like [`admit`], with caller metadata from the front door.
+pub fn admit_with(
+    ctx: &Ctx,
+    op: &str,
+    params: &Value,
+    extras: &AdmitExtras,
+) -> Result<Admission, CoreError> {
     authorize(ctx)?;
     validate(op, params)?;
     if op == "session.draft.create" {
@@ -565,6 +581,72 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
                     .join()
                     .map_err(|_| {
                         CoreError::new(Code::Unavailable, "session info worker panicked")
+                    })?
+            })?;
+            Ok(Admission::Native(reply))
+        }
+        "task.takeover" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+            let ctx = ctx.clone();
+            let id = id.to_owned();
+            let reply = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .map_err(|error| CoreError::new(Code::Unavailable, error.to_string()))
+                            .and_then(|rt| {
+                                rt.block_on(super::takeover::takeover_task(
+                                    &ctx,
+                                    &id,
+                                    None,
+                                    &super::opener::TerminalDeps::native(&ctx),
+                                ))
+                            })
+                    })
+                    .join()
+                    .map_err(|_| {
+                        CoreError::new(Code::Unavailable, "task takeover worker panicked")
+                    })?
+            })?;
+            Ok(Admission::Native(reply))
+        }
+        "task.hand_back" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+            if !is_task_id(id) {
+                return Err(CoreError::new(
+                    Code::UnknownTask,
+                    format!("unknown task {id}"),
+                ));
+            }
+            let by = extras.hand_back_by.clone().unwrap_or_else(|| "api".into());
+            Ok(Admission::Native(super::takeover::hand_back_task(
+                ctx, id, &by,
+            )?))
+        }
+        "task.attach" => {
+            let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+            let target = params.get("target").and_then(Value::as_str).unwrap_or_default();
+            let ctx = ctx.clone();
+            let id = id.to_owned();
+            let target = target.to_owned();
+            let reply = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .map_err(|error| CoreError::new(Code::Unavailable, error.to_string()))
+                            .and_then(|rt| {
+                                rt.block_on(super::open_session::open_session_native(
+                                    &ctx, &id, &target,
+                                ))
+                            })
+                    })
+                    .join()
+                    .map_err(|_| {
+                        CoreError::new(Code::Unavailable, "task attach worker panicked")
                     })?
             })?;
             Ok(Admission::Native(reply))

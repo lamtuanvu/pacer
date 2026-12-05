@@ -1,4 +1,4 @@
-import { beginWorkSync, bindOrcaWorkSync, finishOrcaWorkSync, finishWorkSync, withWork } from "../update/desktop/admission";
+import { beginWorkSync, bindOrcaWorkSync, finishOrcaWorkSync, finishWorkSync } from "../update/desktop/admission";
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ctx } from '../types';
@@ -9,7 +9,7 @@ import { loadOrcaState, type OrcaWorkerEntry } from '../exec/orca/state';
 import { readTask } from '../tasks/store';
 import { CoreError } from '../core/errors';
 import { loadStrategy, strategyPath } from '../config/strategy';
-import { attachCommand, detectTerminal, hasDesktop, launchViewer, terminalRecipe, validateTaskId, viewerEnv, type ViewerTarget } from './targets';
+import { attachCommand, detectTerminal, hasDesktop, validateTaskId, type ViewerTarget } from './targets';
 import { takeoverAvailability } from './takeover';
 import { hostVersionView, negotiate, readSessionVersion, type HostVersionView } from './protocol';
 export interface Capabilities { snapshot:boolean; control:boolean; record:boolean; resize:boolean }
@@ -130,22 +130,6 @@ export function terminalSetting(ctx:Ctx,platform:NodeJS.Platform=process.platfor
  }catch{return detectTerminal(ctx,platform);}
 }
 export async function openSession(ctx:Ctx,id:string,target:ViewerTarget):Promise<{opened:boolean;command?:string}>{
- return withWork(ctx,{kind:"operation",id,label:"Opening session viewer"},()=>openSessionAdmitted(ctx,id,target));
-}
-async function openSessionAdmitted(ctx:Ctx,id:string,target:ViewerTarget):Promise<{opened:boolean;command?:string}>{
- const fallback={opened:false,command:attachCommand(id)};const info=await sessionInfo(ctx,id);
- if(!info.targets.includes(target)||target==='app'||target==='here')return fallback;
- try{
-  if(target==='orca'){
-   const client=new OrcaClient(ctx.run,ctx.env),worker=Object.values(loadOrcaState(ctx).workers).find(w=>w.taskId===id);
-   const task=readTask(ctx,id)!;
-   const r=info.host==='orca'&&worker?.terminal
-    ?await client.call(['terminal','switch','--terminal',worker.terminal])
-    :await client.call(['terminal','create','--worktree',`path:${task.result?.worktree??task.worktree??task.brief.repo}`,'--title',`pacer ${id}`,'--command',attachCommand(id)]);
-   return r.ok?{opened:true}:fallback;
-  }
-  const argv=target==='tmux'?['tmux','split-window',attachCommand(id)]:terminalRecipe(terminalSetting(ctx)!,id);
-  if(target==='terminal')return await launchViewer(ctx,argv,process.platform==='darwin'&&['open','osascript'].includes(argv[0]!))?{opened:true}:fallback;
-  const r=await ctx.run(argv,15_000,{env:viewerEnv(ctx.env)});return r.code===0?{opened:true}:fallback;
- }catch{return fallback;}
+ const {callOp}=await import("../api/ops");
+ return callOp(ctx,"task.attach",{id,target});
 }

@@ -285,9 +285,17 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             };
         }
         if crate::native::session_lifecycle_ops::uses_admission(op.name) {
-            use crate::native::session_lifecycle_ops::{Admission, admit, bridge_request};
+            use crate::native::session_lifecycle_ops::{Admission, AdmitExtras, admit_with, bridge_request};
             crate::native::msg_write_sync::trace(op.name, None);
-            let result = match admit(&ctx, op.name, &params) {
+            let hand_back_by = (op.name == "task.hand_back").then(|| {
+                crate::native::task_send_ops::caller_identity(
+                    &ctx,
+                    header_value(&parts.headers, "x-pacer-client").as_deref(),
+                    header_value(&parts.headers, "x-pacer-client-instance").as_deref(),
+                )
+            });
+            let extras = AdmitExtras { hand_back_by };
+            let result = match admit_with(&ctx, op.name, &params, &extras) {
                 Ok(Admission::Native(reply)) => Ok(reply),
                 Ok(Admission::Core) => {
                     let request = bridge_request(
