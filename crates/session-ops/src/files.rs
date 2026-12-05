@@ -7,7 +7,7 @@ use pacer_sessions::operations::{FileReference, file_reference};
 use pacer_store::{TaskStore, is_task_id};
 use serde_json::{Value, json};
 use std::io::Read;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 
@@ -68,7 +68,7 @@ fn read_workspace_file(
 ) -> Result<(Vec<u8>, u64, String), CoreError> {
     use nix::fcntl::{OFlag, openat};
     use nix::sys::stat::{Mode, fstat};
-    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::fd::OwnedFd;
     if components.is_empty()
         || components
             .iter()
@@ -76,7 +76,6 @@ fn read_workspace_file(
     {
         return Err(CoreError::new(Code::NotAllowed, "File is unavailable or cannot be previewed"));
     }
-    let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
     let mut dir = OwnedFd::from(std::fs::File::open(root).map_err(|_| {
         CoreError::new(Code::NotFound, "Session workspace is unavailable")
     })?);
@@ -235,33 +234,39 @@ pub fn read_session_file(
                 "Private Pacer state cannot be previewed",
             ));
         }
-        if let Ok(real) = std::fs::canonicalize(&absolute) {
-            if is_private(&real) {
-                return Err(CoreError::new(
-                    Code::NotAllowed,
-                    "Private Pacer state cannot be previewed",
-                ));
-            }
+        if let Ok(real) = std::fs::canonicalize(&absolute)
+            && is_private(&real)
+        {
+            return Err(CoreError::new(
+                Code::NotAllowed,
+                "Private Pacer state cannot be previewed",
+            ));
         }
     }
     let rel = absolute
         .strip_prefix(&root)
-        .unwrap()
+        .map_err(|_| {
+            CoreError::new(
+                Code::NotAllowed,
+                "File is outside the session workspace",
+            )
+        })?
         .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     let components: Vec<&str> = rel.iter().map(String::as_str).collect();
-    let (bytes, size, modified) = read_workspace_file(&root, &components, denied, root_meta)
-        .or_else(|error| {
+    let (bytes, size, modified) = read_workspace_file(&root, &components, denied, root_meta).map_err(
+        |error| {
             if absolute.exists() {
-                Err(error)
+                error
             } else {
-                Err(CoreError::new(
+                CoreError::new(
                     Code::NotFound,
                     "File no longer exists in this session workspace",
-                ))
+                )
             }
-        })?;
+        },
+    )?;
     if bytes.contains(&0) {
         return Err(CoreError::new(
             Code::InvalidInput,

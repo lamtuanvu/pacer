@@ -1,5 +1,5 @@
 //! Built-in and external terminal opener (`src/terminal/open.ts`).
-#![allow(clippy::result_large_err)]
+#![allow(clippy::result_large_err, clippy::type_complexity)]
 use pacer_config::host::shell_quote;
 use pacer_foundation::{
     Ctx,
@@ -189,7 +189,7 @@ pub async fn open(ctx: &Ctx, argv: Vec<String>, title: String, app: bool) -> Res
         request_id: None,
     };
     let opened = NativeTerminalOpener.open(ctx, request).await?;
-    Ok(serde_json::to_value(opened).map_err(|error| CoreError::new(Code::Internal, error.to_string()))?)
+    serde_json::to_value(opened).map_err(|error| CoreError::new(Code::Internal, error.to_string()))
 }
 
 pub async fn open_in_terminal(
@@ -358,10 +358,10 @@ async fn try_orca(
             return false;
         }
         let reply: Value = serde_json::from_str(&outcome.stdout).unwrap_or(Value::Null);
-        if reply["ok"] == true {
-            if let Some(id) = reply["result"]["worktree"]["id"].as_str() {
-                selector = Some(format!("id:{id}"));
-            }
+        if reply["ok"] == true
+            && let Some(id) = reply["result"]["worktree"]["id"].as_str()
+        {
+            selector = Some(format!("id:{id}"));
         }
     }
     let Some(selector) = selector else {
@@ -419,7 +419,7 @@ async fn build_local_argv(
     command: &str,
 ) -> Option<Vec<String>> {
     if target == LaunchTarget::Tmux {
-        if deps.env.get("TMUX").is_none() || deps.which("tmux").is_none() {
+        if !deps.env.contains_key("TMUX") || deps.which("tmux").is_none() {
             return None;
         }
         let script = write_launch_script(ctx, request, terminal_dir, command).ok()?;
@@ -430,9 +430,7 @@ async fn build_local_argv(
         ]);
     }
     if deps.platform == "darwin" {
-        if deps.which("open").is_none() {
-            return None;
-        }
+        deps.which("open")?;
         let script = write_launch_script(ctx, request, terminal_dir, command).ok()?;
         let (app, template) = darwin_terminal_selection(ctx, deps);
         if let Some(template) = template {

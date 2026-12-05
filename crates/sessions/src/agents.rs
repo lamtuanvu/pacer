@@ -54,10 +54,10 @@ pub fn paths_overlap(a: &Path, b: &Path) -> bool {
         || y.starts_with(&x)
         || x.as_os_str()
             .as_encoded_bytes()
-            .starts_with(&format!("{}{}", y.display(), sep).as_bytes())
+            .starts_with(format!("{}{}", y.display(), sep).as_bytes())
         || y.as_os_str()
             .as_encoded_bytes()
-            .starts_with(&format!("{}{}", x.display(), sep).as_bytes())
+            .starts_with(format!("{}{}", x.display(), sep).as_bytes())
 }
 
 fn open_store(pacer_home: &Path, strict: bool) -> Result<Option<ReadOnlyConnection>, CoreError> {
@@ -166,7 +166,9 @@ pub fn agent_sessions_revision(ctx: &Ctx) -> String {
         }
         format!(
             "{:x}",
-            Sha256::digest(serde_json::to_string(&json!([base, live])).unwrap())
+            Sha256::digest(
+                serde_json::to_string(&json!([base, live])).unwrap_or_else(|_| "[]".into()),
+            )
         )
     })
     .unwrap_or_else(|_| format!("{:x}", Sha256::digest("[]")))
@@ -174,7 +176,8 @@ pub fn agent_sessions_revision(ctx: &Ctx) -> String {
 
 fn task_paths_overlap(task: &Value, path: &Path) -> bool {
     for key in ["worktree", "run/workdir", "result/worktree", "brief/repo"] {
-        if let Some(p) = task.pointer(&format!("/{}", key.replace('/', "/")))
+        if let Some(p) = task
+            .pointer(&format!("/{key}"))
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             && paths_overlap(Path::new(p), path)
@@ -449,12 +452,10 @@ pub fn list_agent_sessions(ctx: &Ctx, task_id: Option<&str>) -> Result<Vec<Value
         "SELECT record FROM agent_sessions ORDER BY rowid DESC LIMIT 1000".into()
     };
     let mut sessions = std::collections::BTreeMap::new();
-    if let Ok(conn) = open_store(&ctx.pacer_home, false) {
-        if let Some(conn) = conn {
-            for record in rows(&conn, &sql) {
-                if let Ok(s) = parse_session(&record) {
-                    sessions.insert(s.id.clone(), s);
-                }
+    if let Ok(Some(conn)) = open_store(&ctx.pacer_home, false) {
+        for record in rows(&conn, &sql) {
+            if let Ok(s) = parse_session(&record) {
+                sessions.insert(s.id.clone(), s);
             }
         }
     }

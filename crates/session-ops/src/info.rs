@@ -273,15 +273,15 @@ pub async fn session_info(
     if let Some(minor) = minor {
         info["sessionMinor"] = json!(minor);
         let shared = minor >= 2;
-        if info["live"].as_bool() == Some(true) && !shared {
-            if let Some(c) = state.get("controller").and_then(Value::as_str) {
-                info["controller"] = json!(c);
-            }
+        if info["live"].as_bool() == Some(true) && !shared
+            && let Some(c) = state.get("controller").and_then(Value::as_str)
+        {
+            info["controller"] = json!(c);
         }
-        if info["live"].as_bool() == Some(true) {
-            if let Some(a) = state.get("active").and_then(Value::as_str) {
-                info["active"] = json!(a);
-            }
+        if info["live"].as_bool() == Some(true)
+            && let Some(a) = state.get("active").and_then(Value::as_str)
+        {
+            info["active"] = json!(a);
         }
         if info["live"].as_bool() == Some(true) {
             let viewers = state["viewers"].as_u64().unwrap_or(0).min(16);

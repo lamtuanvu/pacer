@@ -1,4 +1,5 @@
 //! Native `session.agent.list` / `session.agent.get`.
+#![allow(clippy::result_large_err)]
 use pacer_foundation::Ctx;
 use pacer_foundation::api::CoreError;
 use pacer_sessions::agents;

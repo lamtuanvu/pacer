@@ -559,7 +559,6 @@ pub async fn call(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use crate::terminals::terminal_id;
     use std::collections::HashMap;
 
     fn ctx(dir: &tempfile::TempDir, env: &[(&str, &str)]) -> Ctx {
@@ -690,7 +689,7 @@ mod tests {
         assert_eq!(events[0]["envelope"]["data"]["kind"], "terminal");
         assert_eq!(events[0]["envelope"]["data"]["id"], id);
         assert_eq!(
-            marker(&c, &id),
+            marker(&c, id),
             json!({"live": false, "exit": Value::Null, "rev": 2})
         );
 
@@ -707,10 +706,10 @@ mod tests {
             events[1]["envelope"]["data"],
             json!({"kind": "terminal", "id": id, "removed": true})
         );
-        assert_eq!(marker(&c, &id), json!({"removed": true}));
+        assert_eq!(marker(&c, id), json!({"removed": true}));
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
-            fs::metadata(marker_path(&c, &id))
+            fs::metadata(marker_path(&c, id))
                 .unwrap()
                 .permissions()
                 .mode()

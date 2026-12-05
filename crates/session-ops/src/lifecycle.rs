@@ -521,16 +521,12 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
                 .get("reference")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            return Ok(Admission::Native(super::files::read_session_file(
+            Ok(Admission::Native(super::files::read_session_file(
                 ctx, id, attempt, reference,
-            )?));
+            )?))
         }
-        "session.agent.list" => {
-            return Ok(Admission::Native(super::agents_ops::list(ctx, params)?));
-        }
-        "session.agent.get" => {
-            return Ok(Admission::Native(super::agents_ops::get(ctx, params)?));
-        }
+        "session.agent.list" => Ok(Admission::Native(super::agents_ops::list(ctx, params)?)),
+        "session.agent.get" => Ok(Admission::Native(super::agents_ops::get(ctx, params)?)),
         "task.session" => {
             let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
             if !is_task_id(id) {
@@ -571,7 +567,7 @@ pub fn admit(ctx: &Ctx, op: &str, params: &Value) -> Result<Admission, CoreError
                         CoreError::new(Code::Unavailable, "session info worker panicked")
                     })?
             })?;
-            return Ok(Admission::Native(reply));
+            Ok(Admission::Native(reply))
         }
         _ => Ok(Admission::Core),
     }

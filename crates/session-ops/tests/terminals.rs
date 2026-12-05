@@ -1,4 +1,5 @@
 //! Replays `test/fixtures/sessions/terminal-registry-edge.json` through native terminal ops.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use pacer_foundation::Ctx;
 use pacer_foundation::api::Code;

@@ -1,4 +1,5 @@
 //! Replays `test/fixtures/sessions/session-reads-parity.json` through native session read admission.
+#![allow(clippy::unwrap_used)]
 
 use pacer_foundation::Ctx;
 use pacer_foundation::api::Code;
