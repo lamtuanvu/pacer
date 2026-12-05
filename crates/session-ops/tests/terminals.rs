@@ -104,6 +104,10 @@ fn shape(home: &tempfile::TempDir) -> Option<Vec<String>> {
 
 #[tokio::test]
 async fn login_shell_goldens() {
+    // Golden was captured on macOS (/bin/zsh account shell). Pin deps so Linux CI matches.
+    let lookup = |_: &[&str]| Ok("UserShell: /bin/zsh\n".into());
+    let read_shells = || Ok("/bin/zsh\n/bin/sh\n".into());
+    let executable = |path: &str| path == "/bin/zsh" || path == "/bin/sh";
     let rows = golden_rows();
     for row in rows.iter().filter(|row| row["op"] == "login_shell") {
         let mut env = BTreeMap::new();
@@ -112,7 +116,15 @@ async fn login_shell_goldens() {
                 env.insert(key.clone(), value.as_str().unwrap().to_owned());
             }
         }
-        let got = terminals::login_shell(&env, None);
+        let deps = terminals::ShellDeps {
+            platform: "darwin",
+            username: "pacer",
+            uid: 501,
+            lookup: &lookup,
+            read_shells: &read_shells,
+            executable: &executable,
+        };
+        let got = terminals::login_shell(&env, Some(deps));
         let expect = row["outcome"]["result"].as_str().unwrap();
         assert_eq!(got, expect, "{}", row["label"]);
     }

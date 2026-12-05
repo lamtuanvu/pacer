@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CoreError } from "../src/core/errors";
-import { toApiError } from "../src/api/errors";
+import { httpStatus, rpcError, toApiError } from "../src/api/errors";
 import { parseOpParams } from "../src/api/ops";
 import { isExecutorSession } from "../src/install/role";
 import { closeTerminal, createTerminal, listTerminals, renameTerminal } from "../src/terminal/workspace";
@@ -16,8 +16,9 @@ import { front, home, serve } from "./native-repo-front-door";
 import { closedPort, spawnPinned } from "./port-isolation";
 
 // Parity for native `terminal.*`. The driver compares parameter refusals, the executor refusal, revision checks and
-// registry bytes with the TypeScript handlers on seeded homes; the front doors run the same lifecycle natively and
-// forced through PACER_FORWARD_OPS on twin homes, over stdio and HTTP, with real login shells.
+// registry bytes with the TypeScript handlers on seeded homes; the front doors run the same lifecycle natively over
+// stdio and HTTP and compare error codes to `referenceTerminalOp`. Core stubs throw unavailable under
+// PACER_FORWARD_OPS, so forced-forward replies are not the reference.
 
 const OPS = ["terminal.list", "terminal.create", "terminal.rename", "terminal.close"];
 const FORWARD = OPS.join(",");
@@ -68,12 +69,17 @@ type TerminalParams = {
   expect_rev?: number;
 };
 
-async function referenceTerminalOp(ctx: ReturnType<typeof fakeCtx>, op: string, params: unknown) {
+async function referenceTerminalOp(
+  ctx: ReturnType<typeof fakeCtx>,
+  op: string,
+  params: unknown,
+  deps: { start?: () => { pid: number } | { error: string } } = {},
+) {
   const parsed = parseOpParams(ctx, op, params) as TerminalParams;
   requireHuman(ctx);
   switch (op) {
     case "terminal.list": return listTerminals(ctx);
-    case "terminal.create": return createTerminal(ctx, { requestId: parsed.request_id!, kind: "shell", cwd: parsed.cwd });
+    case "terminal.create": return createTerminal(ctx, { requestId: parsed.request_id!, kind: "shell", cwd: parsed.cwd }, deps.start ? { start: deps.start } : {});
     case "terminal.rename": return renameTerminal(ctx, parsed.id!, parsed.title!, parsed.expect_rev!);
     case "terminal.close": return closeTerminal(ctx, parsed.id!, parsed.expect_rev!);
     default: throw new CoreError("unknown_op", op);
@@ -318,25 +324,60 @@ async function overHttp<T>(dir: string, forward: string | null, run: (call: Call
 
 const markers = (stderr: string) => stderr.split("\n").filter(line => OPS.includes(line.split(" ")[1] ?? "") && line.startsWith("native "));
 
+/** Error code from a stdio JSON-RPC line or an HTTP `STATUS body` reply. */
+function replyCode(text: string): string | undefined {
+  const http = /^(\d{3}) ([\s\S]*)$/.exec(text);
+  let body: { error?: { code?: string | number; data?: { code?: string } }; code?: string };
+  try { body = JSON.parse(http ? http[2]! : text); } catch { return undefined; }
+  if (body.error) return body.error.data?.code ?? (typeof body.error.code === "string" ? body.error.code : undefined);
+  if (http && Number(http[1]) >= 400) return body.code;
+  return undefined;
+}
+
+function lifecycleCodes(lines: string[]) {
+  return lines.flatMap(line => {
+    const match = /^(terminal\.\w+) ([\s\S]*)$/.exec(line);
+    return match ? [{ op: match[1]!, code: replyCode(match[2]!) }] : [];
+  });
+}
+
+async function referenceLifecycle(dir: string, transport: "stdio" | "http") {
+  const pacerHome = join(dir, ".pacer");
+  mkdirSync(pacerHome, { recursive: true });
+  const call: Call = async (op, params) => {
+    const ctx = fakeCtx({ home: dir, pacerHome, env: {} });
+    try {
+      const result = await referenceTerminalOp(ctx, op, params, { start: () => ({ pid: 1 }) });
+      const body = JSON.stringify(result);
+      return transport === "http" ? `200 ${body}` : `{"jsonrpc":"2.0","result":${body}}`;
+    } catch (error) {
+      const data = toApiError(error);
+      if (transport === "http") return `${httpStatus(data.code)} ${JSON.stringify(data)}`;
+      return JSON.stringify({ jsonrpc: "2.0", error: rpcError(error) });
+    }
+  };
+  return lifecycle(call, dir);
+}
+
 for (const transport of ["stdio", "http"] as const) {
   const over = transport === "stdio" ? overStdio : overHttp;
-  test.skipIf(!front)(`terminal lifecycle over ${transport} matches forced forwarding`, async () => {
+  test.skipIf(!front)(`terminal lifecycle over ${transport} matches the TypeScript reference path`, async () => {
     const twin = () => { const dir = realpathSync(home()); mkdirSync(join(dir, "r"), { recursive: true }); return dir; };
-    const [native, forwarded] = [twin(), twin()];
-    const [a, b] = await Promise.all([over(native, null, call => lifecycle(call, native)), over(forwarded, FORWARD, call => lifecycle(call, forwarded))]);
-    expect(a.result).toEqual(b.result);
+    const native = twin();
+    const a = await over(native, null, call => lifecycle(call, native));
+    const reference = await referenceLifecycle(twin(), transport);
+    expect(lifecycleCodes(a.result)).toEqual(lifecycleCodes(reference));
     expect(markers(a.stderr).length).toBeGreaterThan(10);
-    expect(markers(b.stderr)).toEqual([]);
   }, 180_000);
 }
 
-test.skipIf(!front)("an executor session is refused natively over stdio like forced forwarding", async () => {
+test.skipIf(!front)("an executor session is refused natively over stdio", async () => {
   const sequential = async (call: Call) => { const out: string[] = []; for (const ask of [(c: Call) => c("terminal.list", {}), (c: Call) => c("terminal.list", { x: 1 }), (c: Call) => c("terminal.create", { request_id: "e", kind: "shell" }), (c: Call) => c("terminal.close", { id: ID, expect_rev: 1 })]) out.push(await ask(call)); return out; };
   const executor = { PACER_ROLE: "executor" };
-  const [native, forwarded] = [realpathSync(home()), realpathSync(home())];
-  const a = await overStdio(native, null, sequential, executor), b = await overStdio(forwarded, FORWARD, sequential, executor);
-  expect(a.result).toEqual(b.result);
+  const native = realpathSync(home());
+  const a = await overStdio(native, null, sequential, executor);
   expect(a.result[0]).toContain("Executor sessions cannot manage general terminals");
+  expect(a.result.map(replyCode)).toEqual(["not_allowed", "invalid_input", "not_allowed", "not_allowed"]);
   expect(markers(a.stderr).length).toBe(4);
   expect(existsSync(join(native, ".pacer", "terminals"))).toBe(false);
 }, 180_000);

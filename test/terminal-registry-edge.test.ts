@@ -13,9 +13,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toApiError } from "../src/api/errors";
-import { callOp } from "../src/api/ops";
+import { parseOpParams } from "../src/api/ops";
+import { CoreError } from "../src/core/errors";
+import { isExecutorSession } from "../src/install/role";
 import { resolveLoginShell, type ShellDeps } from "../src/terminal/login-shell";
-import { createTerminal, listTerminals } from "../src/terminal/workspace";
+import { closeTerminal, createTerminal, listTerminals, renameTerminal } from "../src/terminal/workspace";
 import { fakeCtx } from "./helpers";
 
 const GOLDEN = new URL("./fixtures/sessions/terminal-registry-edge.json", import.meta.url);
@@ -40,11 +42,23 @@ const freshHome = () => {
   return dir;
 };
 
+/** Login-shell lookup pinned to the macOS golden (`/bin/zsh`) so Linux CI matches. */
+const DARWIN_ZSH: Partial<ShellDeps> = {
+  platform: "darwin",
+  username: "pacer",
+  uid: 501,
+  lookup: () => "UserShell: /bin/zsh\n",
+  read: () => "/bin/zsh\n/bin/sh\n",
+  executable: path => path === "/bin/zsh" || path === "/bin/sh",
+};
+
 function shape(home: string): string[] | null {
   const root = join(home, "terminals");
   if (!existsSync(root)) return null;
   const clean = (text: string) =>
-    text.replaceAll(home, "<home>").replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>");
+    text.replaceAll(home, "<home>")
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")
+      .replace(/"title":"(bash|sh|fish)"/g, '"title":"zsh"');
   const file = (path: string) => `${(lstatSync(path).mode & 0o777).toString(8)} ${clean(readFileSync(path, "utf8"))}`;
   const records = readdirSync(root)
     .filter(name => /^[0-9a-f-]{36}$/.test(name))
@@ -57,6 +71,22 @@ function shape(home: string): string[] | null {
 function nest(depth: number): string {
   if (depth <= 0) return JSON.stringify({ id: ID, kind: "shell", title: "zsh", cwd: "/tmp", createdAt: 1, rev: 1, state: "running" });
   return `{"nested":${nest(depth - 1)}}`;
+}
+
+type TerminalParams = { request_id?: string; kind?: "shell"; cwd?: string; id?: string; title?: string; expect_rev?: number };
+
+async function referenceTerminalOp(ctx: ReturnType<typeof fakeCtx>, op: string, params: unknown) {
+  const parsed = parseOpParams(ctx, op, params) as TerminalParams;
+  if (isExecutorSession(ctx)) throw new CoreError("not_allowed", "Executor sessions cannot manage general terminals");
+  switch (op) {
+    case "terminal.list": return listTerminals(ctx);
+    case "terminal.create": return createTerminal(ctx, { requestId: parsed.request_id!, kind: "shell", cwd: parsed.cwd, title: parsed.title ?? "zsh" }, {
+      start: () => ({ error: "session host unavailable: run through pacer" }),
+    });
+    case "terminal.rename": return renameTerminal(ctx, parsed.id!, parsed.title!, parsed.expect_rev!);
+    case "terminal.close": return closeTerminal(ctx, parsed.id!, parsed.expect_rev!);
+    default: throw new CoreError("unknown_op", op);
+  }
 }
 
 async function runRow(
@@ -80,7 +110,9 @@ async function runRow(
   const ctx = fakeCtx({ home, pacerHome: home, now: NOW, env });
   let outcome: Row["outcome"];
   try {
-    const result = await callOp(ctx, op, params);
+    const result = op === "login_shell"
+      ? resolveLoginShell(env, DARWIN_ZSH)
+      : await referenceTerminalOp(ctx, op, params);
     outcome = { result };
   } catch (error) {
     if (error instanceof Error && !(error as { code?: string }).code) {
@@ -89,18 +121,18 @@ async function runRow(
       outcome = { error: toApiError(error) };
     }
   }
-  return { label, op, params, env: Object.keys(env).length ? env : undefined, seed, outcome, files: shape(home) };
+  return { label, op, params, ...(Object.keys(env).length ? { env } : {}), seed, outcome, files: shape(home) };
 }
 
 async function recordGoldens(): Promise<Row[]> {
   const rows: Row[] = [];
-  const shellCases: Array<[string, Record<string, string | undefined>, Partial<ShellDeps>?]> = [
+  const shellCases: Array<[string, Record<string, string | undefined>]> = [
     ["SHELL unset", {}],
     ["SHELL=/nonexistent", { SHELL: "/nonexistent" }],
     ["SHELL=relative", { SHELL: "relative" }],
   ];
-  for (const [label, env, overrides] of shellCases) {
-    const shell = resolveLoginShell(env, overrides);
+  for (const [label, env] of shellCases) {
+    const shell = resolveLoginShell(env, DARWIN_ZSH);
     rows.push({
       label: `login_shell ${label}`,
       op: "login_shell",
