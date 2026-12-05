@@ -13424,7 +13424,141 @@ impl<'de> ::serde::Deserialize<'de> for ObservationObserveResultItemValueWindows
 /// ```json
 ///{
 ///  "title": "pacer plugin protocol 1.12.0",
-///  "version": "1.12.0"
+///  "version": "1.12.0",
+///  "x-extensionMethods": {
+///    "agentSession.attachment": {
+///      "deadlineMs": 5000
+///    },
+///    "agentSession.capabilities": {
+///      "deadlineMs": 5000
+///    },
+///    "agentSession.delegationControl": {
+///      "deadlineMs": 5000
+///    },
+///    "agentSession.identity": {
+///      "deadlineMs": 5000
+///    },
+///    "agentSession.prepare": {
+///      "deadlineMs": 5000
+///    },
+///    "assistant.reply": {
+///      "deadlineMs": 120000
+///    },
+///    "classifier.adapters": {
+///      "deadlineMs": 2000
+///    },
+///    "classifier.ask": {
+///      "deadlineMs": 5000
+///    },
+///    "decision.decide": {
+///      "deadlineMs": 5000
+///    },
+///    "diagnostic.ping": {
+///      "deadlineMs": 5000
+///    },
+///    "endpoint.launchEnv": {
+///      "deadlineMs": 5000
+///    },
+///    "endpoint.models": {
+///      "deadlineMs": 12000
+///    },
+///    "endpoint.test": {
+///      "deadlineMs": 130000
+///    },
+///    "executor.available": {
+///      "deadlineMs": 10000
+///    },
+///    "executor.run": {
+///      "deadlineMs": 0
+///    },
+///    "executor.sessionState": {
+///      "deadlineMs": 5000
+///    },
+///    "executor.stop": {
+///      "deadlineMs": 30000
+///    },
+///    "hostRunner.check": {
+///      "deadlineMs": 60000
+///    },
+///    "hostRunner.close": {
+///      "deadlineMs": 10000
+///    },
+///    "hostRunner.fetch": {
+///      "deadlineMs": 120000
+///    },
+///    "hostRunner.open": {
+///      "deadlineMs": 30000
+///    },
+///    "hostRunner.run": {
+///      "deadlineMs": 120000
+///    },
+///    "hostRunner.stream": {
+///      "deadlineMs": 120000
+///    },
+///    "hostRunner.upload": {
+///      "deadlineMs": 310000
+///    },
+///    "notifier.deliver": {
+///      "deadlineMs": 5000
+///    },
+///    "observation.observe": {
+///      "deadlineMs": 5000
+///    },
+///    "pairing.start": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.check": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.detect": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.install": {
+///      "deadlineMs": 120000
+///    },
+///    "planner.plan": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.preview": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.uninstall": {
+///      "deadlineMs": 120000
+///    },
+///    "policy.before": {
+///      "deadlineMs": 3000
+///    },
+///    "remoteCaller.fetch": {
+///      "deadlineMs": 120000
+///    },
+///    "remoteCaller.identity": {
+///      "deadlineMs": 60000
+///    },
+///    "remoteCaller.questionRead": {
+///      "deadlineMs": 40000
+///    },
+///    "remoteCaller.reachability": {
+///      "deadlineMs": 30000
+///    },
+///    "remoteCaller.usageRead": {
+///      "deadlineMs": 90000
+///    },
+///    "ui.action": {
+///      "deadlineMs": 10000
+///    },
+///    "ui.render": {
+///      "deadlineMs": 2000
+///    },
+///    "ui.settings.validate": {
+///      "deadlineMs": 2000
+///    },
+///    "usage.read": {
+///      "deadlineMs": 10000
+///    },
+///    "workflow.definitions": {
+///      "deadlineMs": 10000
+///    }
+///  }
 ///}
 /// ```
 /// </details>
@@ -20209,4 +20343,193 @@ where
         .map_err(|e: self::error::ConversionError| {
             <D::Error as ::serde::de::Error>::custom(e.to_string())
         })
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ExtensionMethod {
+    pub name: &'static str,
+    pub deadline_ms: u64,
+}
+
+pub const EXTENSION_METHODS: &[ExtensionMethod] = &[
+    ExtensionMethod {
+        name: "agentSession.attachment",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "agentSession.capabilities",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "agentSession.delegationControl",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "agentSession.identity",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "agentSession.prepare",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "assistant.reply",
+        deadline_ms: 120000,
+    },
+    ExtensionMethod {
+        name: "classifier.adapters",
+        deadline_ms: 2000,
+    },
+    ExtensionMethod {
+        name: "classifier.ask",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "decision.decide",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "diagnostic.ping",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "endpoint.launchEnv",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "endpoint.models",
+        deadline_ms: 12000,
+    },
+    ExtensionMethod {
+        name: "endpoint.test",
+        deadline_ms: 130000,
+    },
+    ExtensionMethod {
+        name: "executor.available",
+        deadline_ms: 10000,
+    },
+    ExtensionMethod {
+        name: "executor.run",
+        deadline_ms: 0,
+    },
+    ExtensionMethod {
+        name: "executor.sessionState",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "executor.stop",
+        deadline_ms: 30000,
+    },
+    ExtensionMethod {
+        name: "hostRunner.check",
+        deadline_ms: 60000,
+    },
+    ExtensionMethod {
+        name: "hostRunner.close",
+        deadline_ms: 10000,
+    },
+    ExtensionMethod {
+        name: "hostRunner.fetch",
+        deadline_ms: 120000,
+    },
+    ExtensionMethod {
+        name: "hostRunner.open",
+        deadline_ms: 30000,
+    },
+    ExtensionMethod {
+        name: "hostRunner.run",
+        deadline_ms: 120000,
+    },
+    ExtensionMethod {
+        name: "hostRunner.stream",
+        deadline_ms: 120000,
+    },
+    ExtensionMethod {
+        name: "hostRunner.upload",
+        deadline_ms: 310000,
+    },
+    ExtensionMethod {
+        name: "notifier.deliver",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "observation.observe",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "pairing.start",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "planner.check",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "planner.detect",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "planner.install",
+        deadline_ms: 120000,
+    },
+    ExtensionMethod {
+        name: "planner.plan",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "planner.preview",
+        deadline_ms: 5000,
+    },
+    ExtensionMethod {
+        name: "planner.uninstall",
+        deadline_ms: 120000,
+    },
+    ExtensionMethod {
+        name: "policy.before",
+        deadline_ms: 3000,
+    },
+    ExtensionMethod {
+        name: "remoteCaller.fetch",
+        deadline_ms: 120000,
+    },
+    ExtensionMethod {
+        name: "remoteCaller.identity",
+        deadline_ms: 60000,
+    },
+    ExtensionMethod {
+        name: "remoteCaller.questionRead",
+        deadline_ms: 40000,
+    },
+    ExtensionMethod {
+        name: "remoteCaller.reachability",
+        deadline_ms: 30000,
+    },
+    ExtensionMethod {
+        name: "remoteCaller.usageRead",
+        deadline_ms: 90000,
+    },
+    ExtensionMethod {
+        name: "ui.action",
+        deadline_ms: 10000,
+    },
+    ExtensionMethod {
+        name: "ui.render",
+        deadline_ms: 2000,
+    },
+    ExtensionMethod {
+        name: "ui.settings.validate",
+        deadline_ms: 2000,
+    },
+    ExtensionMethod {
+        name: "usage.read",
+        deadline_ms: 10000,
+    },
+    ExtensionMethod {
+        name: "workflow.definitions",
+        deadline_ms: 10000,
+    },
+];
+
+pub fn extension_method(name: &str) -> Option<&'static ExtensionMethod> {
+    EXTENSION_METHODS.iter().find(|method| method.name == name)
 }

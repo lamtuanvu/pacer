@@ -3204,7 +3204,141 @@ impl<'de> ::serde::Deserialize<'de> for CapabilityAssistantToolResultName {
 /// ```json
 ///{
 ///  "title": "pacer plugin protocol 1.12.0",
-///  "version": "1.12.0"
+///  "version": "1.12.0",
+///  "x-extensionMethods": {
+///    "agentSession.attachment": {
+///      "deadlineMs": 5000
+///    },
+///    "agentSession.capabilities": {
+///      "deadlineMs": 5000
+///    },
+///    "agentSession.delegationControl": {
+///      "deadlineMs": 5000
+///    },
+///    "agentSession.identity": {
+///      "deadlineMs": 5000
+///    },
+///    "agentSession.prepare": {
+///      "deadlineMs": 5000
+///    },
+///    "assistant.reply": {
+///      "deadlineMs": 120000
+///    },
+///    "classifier.adapters": {
+///      "deadlineMs": 2000
+///    },
+///    "classifier.ask": {
+///      "deadlineMs": 5000
+///    },
+///    "decision.decide": {
+///      "deadlineMs": 5000
+///    },
+///    "diagnostic.ping": {
+///      "deadlineMs": 5000
+///    },
+///    "endpoint.launchEnv": {
+///      "deadlineMs": 5000
+///    },
+///    "endpoint.models": {
+///      "deadlineMs": 12000
+///    },
+///    "endpoint.test": {
+///      "deadlineMs": 130000
+///    },
+///    "executor.available": {
+///      "deadlineMs": 10000
+///    },
+///    "executor.run": {
+///      "deadlineMs": 0
+///    },
+///    "executor.sessionState": {
+///      "deadlineMs": 5000
+///    },
+///    "executor.stop": {
+///      "deadlineMs": 30000
+///    },
+///    "hostRunner.check": {
+///      "deadlineMs": 60000
+///    },
+///    "hostRunner.close": {
+///      "deadlineMs": 10000
+///    },
+///    "hostRunner.fetch": {
+///      "deadlineMs": 120000
+///    },
+///    "hostRunner.open": {
+///      "deadlineMs": 30000
+///    },
+///    "hostRunner.run": {
+///      "deadlineMs": 120000
+///    },
+///    "hostRunner.stream": {
+///      "deadlineMs": 120000
+///    },
+///    "hostRunner.upload": {
+///      "deadlineMs": 310000
+///    },
+///    "notifier.deliver": {
+///      "deadlineMs": 5000
+///    },
+///    "observation.observe": {
+///      "deadlineMs": 5000
+///    },
+///    "pairing.start": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.check": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.detect": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.install": {
+///      "deadlineMs": 120000
+///    },
+///    "planner.plan": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.preview": {
+///      "deadlineMs": 5000
+///    },
+///    "planner.uninstall": {
+///      "deadlineMs": 120000
+///    },
+///    "policy.before": {
+///      "deadlineMs": 3000
+///    },
+///    "remoteCaller.fetch": {
+///      "deadlineMs": 120000
+///    },
+///    "remoteCaller.identity": {
+///      "deadlineMs": 60000
+///    },
+///    "remoteCaller.questionRead": {
+///      "deadlineMs": 40000
+///    },
+///    "remoteCaller.reachability": {
+///      "deadlineMs": 30000
+///    },
+///    "remoteCaller.usageRead": {
+///      "deadlineMs": 90000
+///    },
+///    "ui.action": {
+///      "deadlineMs": 10000
+///    },
+///    "ui.render": {
+///      "deadlineMs": 2000
+///    },
+///    "ui.settings.validate": {
+///      "deadlineMs": 2000
+///    },
+///    "usage.read": {
+///      "deadlineMs": 10000
+///    },
+///    "workflow.definitions": {
+///      "deadlineMs": 10000
+///    }
+///  }
 ///}
 /// ```
 /// </details>
