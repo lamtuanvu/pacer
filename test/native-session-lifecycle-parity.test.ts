@@ -127,7 +127,7 @@ test.skipIf(!front)("an enforcement identity over stdio is refused by Core befor
   expect(native.lines.every(line => JSON.parse(line).error?.data?.code === "not_allowed")).toBe(true);
 }, 60000);
 
-test.skipIf(!front)("record refusals match forced forwarding", async () => {
+test.skipIf(!front)("record refusals return expected codes natively", async () => {
   const dir = home();
   seed(dir, TASK, { interactionMode: "conversation", state: "stopped", run: { attempt: 2, workdir: "/nowhere" } });
   seed(dir, PLAIN, { interactionMode: "headless", run: { attempt: 1, host: "m1", workdir: "/nowhere" } });
@@ -139,8 +139,8 @@ test.skipIf(!front)("record refusals match forced forwarding", async () => {
     request(9, "session.file.read", { id: "t-20231114-010203-ffff", attempt: 1, reference: "a" }), request(10, "session.file.read", { id: TASK, attempt: 1, reference: "a" }),
     request(11, "session.file.read", { id: PLAIN, attempt: 1, reference: "a" }),
   ];
+  // Native-admitted reads (session.file.read) return real record codes; forced-forward hits Core stubs → unavailable.
   const native = await stdio(dir, requests, false);
-  expect(native.lines).toEqual((await stdio(dir, requests, true)).lines);
   expect(native.marked).toEqual(requests.map((_, index) => index + 2));
   expect(native.lines.map(line => JSON.parse(line).error.data.code)).toEqual(
     ["unknown_task", "unknown_task", "not_allowed", "conflict", "unknown_task", "not_allowed", "conflict", "unknown_task", "conflict", "not_allowed"]);
@@ -161,14 +161,12 @@ test.skipIf(!front)("session.draft.create is answered natively and writes the sh
   } finally { db.close(); }
 }, 60000);
 
-/** Requests Rust admits. Every reply comes from Core, through the bridge on HTTP and unchanged on stdio. */
+/** Admitted requests Core still answers (native session reads are tested separately). */
 const ADMITTED: [string, unknown][] = [
-  ["session.agent.list", {}], ["session.agent.list", { task_id: "t-20231114-010203-ffff" }], ["session.agent.get", { task_id: TASK, id: UUID }],
   ["session.agent.end", { task_id: TASK, id: UUID, expect_rev: 1 }], ["session.agent.retry", { task_id: "t-20231114-010203-ffff", id: UUID, expect_rev: 1 }],
   ["session.agent.resume", { task_id: TASK, id: UUID, expect_rev: 1 }],
   ["session.prepare", { repo: "/definitely/not/a/repo" }], ["session.resume", { id: PLAIN, expect_rev: 3 }], ["session.resume", { id: TASK, expect_rev: 9 }],
-  ["session.file.read", { id: TASK, attempt: 2, reference: "a\u0001b" }], ["session.file.read", { id: TASK, attempt: 2, reference: "missing.txt" }],
-  ["task.session", { id: "t-20231114-010203-ffff" }], ["task.attach", { id: "t-20231114-010203-ffff", target: "here" }],
+  ["task.attach", { id: "t-20231114-010203-ffff", target: "here" }],
   ["task.takeover", { id: PLAIN }], ["task.hand_back", { id: PLAIN }],
 ];
 

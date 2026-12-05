@@ -22,7 +22,11 @@ fn golden_rows() -> Vec<Value> {
         ])
         .output()
         .expect("bun golden loader");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     serde_json::from_slice(&out.stdout).expect("golden json")
 }
 const ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -46,7 +50,11 @@ fn seed(row: &Value, home: &tempfile::TempDir) {
             .create(&root)
             .unwrap();
         fs::write(root.join("requests.json"), text).unwrap();
-        fs::set_permissions(root.join("requests.json"), fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(
+            root.join("requests.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
     }
     if let Some(text) = row["seed"]["recordJson"].as_str() {
         let dir = root.join(ID);
@@ -96,6 +104,10 @@ fn shape(home: &tempfile::TempDir) -> Option<Vec<String>> {
 
 #[tokio::test]
 async fn login_shell_goldens() {
+    // Golden was captured on macOS (/bin/zsh account shell). Pin deps so Linux CI matches.
+    let lookup = |_: &[&str]| Ok("UserShell: /bin/zsh\n".into());
+    let read_shells = || Ok("/bin/zsh\n/bin/sh\n".into());
+    let executable = |path: &str| path == "/bin/zsh" || path == "/bin/sh";
     let rows = golden_rows();
     for row in rows.iter().filter(|row| row["op"] == "login_shell") {
         let mut env = BTreeMap::new();
@@ -104,7 +116,15 @@ async fn login_shell_goldens() {
                 env.insert(key.clone(), value.as_str().unwrap().to_owned());
             }
         }
-        let got = terminals::login_shell(&env, None);
+        let deps = terminals::ShellDeps {
+            platform: "darwin",
+            username: "pacer",
+            uid: 501,
+            lookup: &lookup,
+            read_shells: &read_shells,
+            executable: &executable,
+        };
+        let got = terminals::login_shell(&env, Some(deps));
         let expect = row["outcome"]["result"].as_str().unwrap();
         assert_eq!(got, expect, "{}", row["label"]);
     }
@@ -118,7 +138,10 @@ async fn registry_edge_goldens() {
             return false;
         }
         // The TS golden captured host-start failures; native start_run succeeds under `cargo test`.
-        row["outcome"]["error"].as_object().and_then(|error| error.get("message")).and_then(Value::as_str)
+        row["outcome"]["error"]
+            .as_object()
+            .and_then(|error| error.get("message"))
+            .and_then(Value::as_str)
             != Some("Could not start terminal")
     }) {
         let dir = tempfile::tempdir().unwrap();
@@ -147,7 +170,12 @@ async fn registry_edge_goldens() {
                 other => panic!("unknown code {other}"),
             };
             assert_eq!(err.code, expected_code, "{}", row["label"]);
-            assert_eq!(err.message, error["message"].as_str().unwrap(), "{}", row["label"]);
+            assert_eq!(
+                err.message,
+                error["message"].as_str().unwrap(),
+                "{}",
+                row["label"]
+            );
             if let Some(hint) = error.get("hint").and_then(Value::as_str) {
                 assert_eq!(err.hint.as_deref(), Some(hint), "{}", row["label"]);
             }
@@ -159,7 +187,12 @@ async fn registry_edge_goldens() {
         if row["files"].is_null() {
             assert_eq!(shape(&dir), None, "{}", row["label"]);
         } else {
-            assert_eq!(shape(&dir), serde_json::from_value(row["files"].clone()).ok(), "{}", row["label"]);
+            assert_eq!(
+                shape(&dir),
+                serde_json::from_value(row["files"].clone()).ok(),
+                "{}",
+                row["label"]
+            );
         }
     }
 }

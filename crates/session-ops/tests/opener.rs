@@ -5,8 +5,8 @@ use pacer_config::host::shell_quote;
 use pacer_foundation::Ctx;
 use pacer_foundation::api::Code;
 use pacer_session_ops::opener::{
-    NativeTerminalOpener, OpenTarget, TerminalDeps, TerminalOpener, TerminalRequest, launch_script_contents,
-    open_in_terminal,
+    NativeTerminalOpener, OpenTarget, TerminalDeps, TerminalOpener, TerminalRequest,
+    launch_script_contents, open_in_terminal,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -15,14 +15,29 @@ use std::sync::{Arc, Mutex};
 fn ctx(dir: &tempfile::TempDir) -> Ctx {
     let pacer_home = dir.path().join(".pacer");
     std::fs::create_dir_all(&pacer_home).unwrap();
-    Ctx::with(dir.path().into(), pacer_home, HashMap::new(), 1_800_000_000.0)
+    Ctx::with(
+        dir.path().into(),
+        pacer_home,
+        HashMap::new(),
+        1_800_000_000.0,
+    )
 }
 
 fn headless_deps() -> TerminalDeps {
     let noop_run = Arc::new(
         |_argv: Vec<String>, _timeout: u64, _env: BTreeMap<String, String>| {
-            Box::pin(async { pacer_session_ops::opener::RunOutcome { code: 1, stdout: String::new() } })
-                as std::pin::Pin<Box<dyn std::future::Future<Output = pacer_session_ops::opener::RunOutcome> + Send>>
+            Box::pin(async {
+                pacer_session_ops::opener::RunOutcome {
+                    code: 1,
+                    stdout: String::new(),
+                }
+            })
+                as std::pin::Pin<
+                    Box<
+                        dyn std::future::Future<Output = pacer_session_ops::opener::RunOutcome>
+                            + Send,
+                    >,
+                >
         },
     );
     TerminalDeps::for_test(
@@ -144,10 +159,18 @@ async fn darwin_open_writes_launch_script_without_gui() {
     let scripts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let scripts_run = scripts.clone();
     let run: Arc<
-        dyn Fn(Vec<String>, u64, BTreeMap<String, String>) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = pacer_session_ops::opener::RunOutcome> + Send + 'static>,
-        > + Send
-        + Sync,
+        dyn Fn(
+                Vec<String>,
+                u64,
+                BTreeMap<String, String>,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = pacer_session_ops::opener::RunOutcome>
+                        + Send
+                        + 'static,
+                >,
+            > + Send
+            + Sync,
     > = Arc::new(move |argv, _timeout, _env| {
         let scripts = scripts_run.clone();
         Box::pin(async move {
@@ -190,5 +213,8 @@ async fn darwin_open_writes_launch_script_without_gui() {
     assert!(body.contains("CODEX_HOME='/tmp/a b' codex login"));
     assert!(body.contains("unset PACER_ADMISSION_LEASE"));
     use std::os::unix::fs::PermissionsExt;
-    assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
 }

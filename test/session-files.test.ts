@@ -6,7 +6,7 @@ import { fakeCtx, tmpDir } from "./helpers";
 import { writeJsonAtomic } from "../src/fsutil";
 import { reconcileTaskJson } from "../src/tasks/store";
 import { CoreError } from "../src/core/errors";
-import { callOp } from "../src/api/ops";
+import { sessionInfo } from "../src/session/service";
 
 const id = "t-20261027-120000-abcd";
 
@@ -68,15 +68,16 @@ test("reports a missing file separately from a denied target", () => {
 });
 
 test("session API exposes attempt identity and reads through a versioned operation", async () => {
+  // Core callOp stubs throw unavailable (native front door); assert the TS reference readers.
   const { ctx, workdir } = setup();
   writeFileSync(join(workdir, "README.md"), "# Hello\n");
   const dir = join(ctx.pacerHome, "runs", id, "2");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "session.ckpt"), "{}");
-  expect(await callOp(ctx, "task.session", { id })).toMatchObject({ attempt: 2 });
-  expect(await callOp(ctx, "session.file.read", { id, attempt: 2, reference: "README.md" }))
+  expect(await sessionInfo(ctx, id)).toMatchObject({ attempt: 2 });
+  expect(readSessionFile(ctx, { id, attempt: 2, reference: "README.md" }))
     .toMatchObject({ kind: "markdown", text: "# Hello\n" });
-  await expect(callOp(ctx, "session.file.read", { id, attempt: 1, reference: "README.md" })).rejects.toMatchObject({ code: "conflict" });
+  expect(errorCode(() => readSessionFile(ctx, { id, attempt: 1, reference: "README.md" }))).toBe("conflict");
 });
 
 test("reads files in a pacer task worktree but still refuses the rest of private state", () => {

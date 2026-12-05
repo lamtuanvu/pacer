@@ -73,7 +73,11 @@ pub struct TerminalDeps {
     pub env: BTreeMap<String, String>,
     which: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
     run: Arc<
-        dyn Fn(Vec<String>, u64, BTreeMap<String, String>) -> Pin<Box<dyn Future<Output = RunOutcome> + Send>>
+        dyn Fn(
+                Vec<String>,
+                u64,
+                BTreeMap<String, String>,
+            ) -> Pin<Box<dyn Future<Output = RunOutcome> + Send>>
             + Send
             + Sync,
     >,
@@ -88,13 +92,21 @@ pub struct RunOutcome {
 
 impl TerminalDeps {
     pub fn native(ctx: &Ctx) -> Self {
-        let env: BTreeMap<String, String> = ctx.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let env: BTreeMap<String, String> = ctx
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let path = env.get("PATH").cloned().unwrap_or_default();
         let which_path = path.clone();
         let which_orca = path.clone();
         let env_orca = env.clone();
         let run: Arc<
-            dyn Fn(Vec<String>, u64, BTreeMap<String, String>) -> Pin<Box<dyn Future<Output = RunOutcome> + Send>>
+            dyn Fn(
+                    Vec<String>,
+                    u64,
+                    BTreeMap<String, String>,
+                ) -> Pin<Box<dyn Future<Output = RunOutcome> + Send>>
                 + Send
                 + Sync,
         > = Arc::new(|argv, timeout_ms, run_env| Box::pin(run_process(argv, timeout_ms, run_env)));
@@ -119,11 +131,7 @@ impl TerminalDeps {
                         return false;
                     }
                     let outcome = run(
-                        vec![
-                            "orca".into(),
-                            "status".into(),
-                            "--json".into(),
-                        ],
+                        vec!["orca".into(), "status".into(), "--json".into()],
                         15_000,
                         viewer_env(&env),
                     )
@@ -146,7 +154,11 @@ impl TerminalDeps {
         env: BTreeMap<String, String>,
         which: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
         run: Arc<
-            dyn Fn(Vec<String>, u64, BTreeMap<String, String>) -> Pin<Box<dyn Future<Output = RunOutcome> + Send>>
+            dyn Fn(
+                    Vec<String>,
+                    u64,
+                    BTreeMap<String, String>,
+                ) -> Pin<Box<dyn Future<Output = RunOutcome> + Send>>
                 + Send
                 + Sync,
         >,
@@ -175,7 +187,12 @@ impl TerminalDeps {
     }
 }
 
-pub async fn open(ctx: &Ctx, argv: Vec<String>, title: String, app: bool) -> Result<Value, CoreError> {
+pub async fn open(
+    ctx: &Ctx,
+    argv: Vec<String>,
+    title: String,
+    app: bool,
+) -> Result<Value, CoreError> {
     let request = TerminalRequest {
         argv,
         env: BTreeMap::new(),
@@ -198,7 +215,10 @@ pub async fn open_in_terminal(
     deps: &TerminalDeps,
 ) -> Result<Opened, CoreError> {
     if request.argv.is_empty() {
-        return Err(CoreError::new(Code::InvalidInput, "terminal command is empty"));
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            "terminal command is empty",
+        ));
     }
     if request.target == OpenTarget::Builtin {
         return open_builtin(ctx, request).await;
@@ -248,7 +268,11 @@ pub fn launch_script_contents(command: &str, receipt_dir: &str, lease: &str) -> 
     )
 }
 
-async fn open_admitted(ctx: &Ctx, request: TerminalRequest, deps: &TerminalDeps) -> Result<Opened, CoreError> {
+async fn open_admitted(
+    ctx: &Ctx,
+    request: TerminalRequest,
+    deps: &TerminalDeps,
+) -> Result<Opened, CoreError> {
     for name in request.env.keys() {
         if !valid_env_name(name) {
             return Err(CoreError::new(
@@ -272,7 +296,11 @@ async fn open_admitted(ctx: &Ctx, request: TerminalRequest, deps: &TerminalDeps)
     prune_old_scripts(&terminal_dir)?;
 
     let targets = match request.target {
-        OpenTarget::Auto => vec![LaunchTarget::Orca, LaunchTarget::Terminal, LaunchTarget::Tmux],
+        OpenTarget::Auto => vec![
+            LaunchTarget::Orca,
+            LaunchTarget::Terminal,
+            LaunchTarget::Tmux,
+        ],
         OpenTarget::Orca => vec![LaunchTarget::Orca],
         OpenTarget::Terminal => vec![LaunchTarget::Terminal],
         OpenTarget::Tmux => vec![LaunchTarget::Tmux],
@@ -475,11 +503,7 @@ async fn build_local_argv(
                 return Some(argv);
             }
         }
-        return Some(vec![
-            "x-terminal-emulator".into(),
-            "-e".into(),
-            script,
-        ]);
+        return Some(vec!["x-terminal-emulator".into(), "-e".into(), script]);
     }
     None
 }
@@ -496,7 +520,9 @@ fn darwin_terminal_selection(ctx: &Ctx, deps: &TerminalDeps) -> (String, Option<
     let detected = detect_terminal(ctx, deps.platform);
     let mut app = names
         .iter()
-        .find_map(|(preset, app)| (detected.as_deref() == Some(*preset)).then(|| (*app).to_string()))
+        .find_map(|(preset, app)| {
+            (detected.as_deref() == Some(*preset)).then(|| (*app).to_string())
+        })
         .unwrap_or_else(|| "Terminal".into());
     let mut template = None;
     if let Ok(strategy) = pacer_config::strategy::load_strategy(&ctx.pacer_home) {
@@ -543,8 +569,12 @@ fn write_launch_script(
     command: &str,
 ) -> Result<String, CoreError> {
     let session_id = uuid::Uuid::new_v4().to_string();
-    let lease = WorkLease::begin(&ctx.pacer_home, &session_id, &request.title).map_err(admission_conflict)?;
-    let receipt_dir = ctx.pacer_home.join("desktop-updates").join(format!("terminal-{}", lease.id()));
+    let lease = WorkLease::begin(&ctx.pacer_home, &session_id, &request.title)
+        .map_err(admission_conflict)?;
+    let receipt_dir = ctx
+        .pacer_home
+        .join("desktop-updates")
+        .join(format!("terminal-{}", lease.id()));
     if let Err(error) = (|| {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
@@ -610,15 +640,13 @@ async fn open_builtin(ctx: &Ctx, request: TerminalRequest) -> Result<Opened, Cor
 }
 
 fn valid_env_name(name: &str) -> bool {
-    name.chars()
-        .enumerate()
-        .all(|(index, ch)| {
-            if index == 0 {
-                ch.is_ascii_alphabetic() || ch == '_'
-            } else {
-                ch.is_ascii_alphanumeric() || ch == '_'
-            }
-        })
+    name.chars().enumerate().all(|(index, ch)| {
+        if index == 0 {
+            ch.is_ascii_alphabetic() || ch == '_'
+        } else {
+            ch.is_ascii_alphanumeric() || ch == '_'
+        }
+    })
 }
 
 fn shell_command(argv: &[String]) -> String {
@@ -636,14 +664,21 @@ fn viewer_env(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 }
 
 fn has_desktop(env: &BTreeMap<String, String>, platform: &str) -> bool {
-    if env.contains_key("SSH_CONNECTION") || env.contains_key("SSH_CLIENT") || env.contains_key("SSH_TTY") {
+    if env.contains_key("SSH_CONNECTION")
+        || env.contains_key("SSH_CLIENT")
+        || env.contains_key("SSH_TTY")
+    {
         return false;
     }
     platform == "darwin" || env.contains_key("DISPLAY") || env.contains_key("WAYLAND_DISPLAY")
 }
 
 fn detect_terminal(ctx: &Ctx, platform: &str) -> Option<String> {
-    let env: BTreeMap<String, String> = ctx.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let env: BTreeMap<String, String> = ctx
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
     detect_terminal_env(&env, platform)
 }
 
@@ -651,7 +686,10 @@ fn detect_terminal_env(env: &BTreeMap<String, String>, platform: &str) -> Option
     if !has_desktop(env, platform) {
         return None;
     }
-    let program = env.get("TERM_PROGRAM").map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+    let program = env
+        .get("TERM_PROGRAM")
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
     let names = [
         ("ghostty", "ghostty"),
         ("iterm", "iterm"),
@@ -717,16 +755,16 @@ fn prune_old_scripts(dir: &Path) -> Result<(), CoreError> {
     for entry in read.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-            || !name.ends_with(".sh")
-        {
+        if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') || !name.ends_with(".sh") {
             continue;
         }
         let Ok(meta) = entry.metadata() else { continue };
-        let Ok(modified) = meta.modified() else { continue };
-        let Ok(age_ms) = modified.duration_since(UNIX_EPOCH) else { continue };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let Ok(age_ms) = modified.duration_since(UNIX_EPOCH) else {
+            continue;
+        };
         if now.saturating_sub(age_ms.as_millis() as i64) >= 3_600_000 {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -744,7 +782,11 @@ fn resolve_on_path(name: &str, path: &str) -> Option<String> {
     None
 }
 
-async fn run_process(argv: Vec<String>, timeout_ms: u64, env: BTreeMap<String, String>) -> RunOutcome {
+async fn run_process(
+    argv: Vec<String>,
+    timeout_ms: u64,
+    env: BTreeMap<String, String>,
+) -> RunOutcome {
     if argv.is_empty() {
         return RunOutcome {
             code: 1,
@@ -763,7 +805,7 @@ async fn run_process(argv: Vec<String>, timeout_ms: u64, env: BTreeMap<String, S
             return RunOutcome {
                 code: 1,
                 stdout: String::new(),
-            }
+            };
         }
     };
     let output = tokio::time::timeout(
@@ -786,9 +828,7 @@ async fn run_process(argv: Vec<String>, timeout_ms: u64, env: BTreeMap<String, S
 fn admission_conflict(err: pacer_plugin_host::BrokerError) -> CoreError {
     let message = match err {
         pacer_plugin_host::BrokerError::Effect(msg) => msg,
-        pacer_plugin_host::BrokerError::Invalid(_) => {
-            "Desktop work lease owner changed".into()
-        }
+        pacer_plugin_host::BrokerError::Invalid(_) => "Desktop work lease owner changed".into(),
         other => other.to_string(),
     };
     CoreError::new(Code::Conflict, message)

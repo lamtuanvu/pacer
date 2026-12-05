@@ -70,7 +70,6 @@ use pacer_config_ops::repo_ops;
 use pacer_config_ops::runner_check_ops;
 use pacer_config_ops::runner_models_ops;
 use pacer_config_ops::runner_ops;
-pub(crate) use pacer_core_bridge::session_sync;
 pub(crate) use pacer_core_bridge::setup_effects_sync;
 pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
@@ -93,9 +92,9 @@ pub(crate) mod assistant_turn_sync;
 pub(crate) mod task_send_sync;
 pub(crate) use pacer_core_bridge::task_stop_sync;
 pub(crate) use pacer_core_bridge::task_wait_sync;
+pub(crate) use pacer_session_ops::terminal_ops;
 use pacer_task_ops::task_stop_ops;
 use pacer_task_ops::task_wait_ops;
-pub(crate) use pacer_task_ops::terminal_ops;
 use pacer_update::apply;
 
 pub use assistant_ops::assistant_stays_forwarded;
@@ -1279,13 +1278,8 @@ pub async fn call_native(
             _ => unreachable!("needs_snapshot_bridge"),
         }
     } else if needs_session_probe(op.name) {
-        let parts = session_sync.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "session probe bridge unavailable",
-            )
-        })?;
-        let probe = session_ops::parse_probe_parts(parts.await?)?;
+        let _ = session_sync;
+        let probe = session_ops::native_session_probe_parts(ctx)?;
         match op.name {
             "task.list" => session_ops::task_list(ctx, params, probe).await?,
             _ => unreachable!("needs_session_probe"),

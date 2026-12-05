@@ -1045,10 +1045,7 @@ async fn forward_input<
                         request.get("id"),
                         None,
                         None,
-                        Some(Box::pin(crate::native::session_sync::stdio(
-                            &mut core, sync.0, sync.1, sync.2,
-                        ))
-                            as pacer_foundation::api::OpFuture<'_>),
+                        None,
                         None,
                         None,
                         None,

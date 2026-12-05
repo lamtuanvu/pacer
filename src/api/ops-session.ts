@@ -7,7 +7,6 @@ import { callerIdentity } from "../session/send";
 import { createConversation, requireConversation } from "../session/create";
 import { prepareSession } from "../session/capabilities";
 import {
-  createDraft,
   listAttachments,
   claimAttachments,
   resolveAttachments,
@@ -18,21 +17,23 @@ import { withWork } from "../update/desktop/admission";
 import { readTask, withTaskLock, updateTask } from "../tasks/store";
 import { CoreError } from "../core/errors";
 import { pidAlive } from "../link/store";
-import { readSessionFile } from "../session/files";
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
+const unavailable = () => {
+  throw new CoreError("unavailable", "session read operations run in the pacer front door");
+};
 export const sessionOps: Record<string, OpDef> = {
   ...agentSessionOps,
   "session.file.read": op({
     description: "Read a bounded UTF-8 file inside one local session attempt's workspace.",
     params: z.object({ id, attempt: z.number().int().positive(), reference: z.string().min(1).max(4096) }),
-    handler: (ctx, p) => readSessionFile(ctx, p),
+    handler: () => unavailable(),
   }),
   "session.draft.create": op({
     description:
       "Create a private attachment draft, expiring after 24 hours if unclaimed.",
     params: z.object({}),
-    handler: (ctx) => createDraft(ctx),
+    handler: () => unavailable(),
   }),
   "session.prepare": op({
     description:
@@ -218,7 +219,7 @@ export const sessionOps: Record<string, OpDef> = {
   "task.session": op({
     description: "Session host, capabilities and available viewers.",
     params: z.object({ id }),
-    handler: (ctx, p) => sessionInfo(ctx, p.id),
+    handler: () => unavailable(),
   }),
   "task.attach": op({
     description: "Open a task viewer, or return a command when unavailable.",

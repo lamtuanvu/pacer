@@ -66,9 +66,12 @@ test("file read and resume preserve attempt and revision conflicts", async () =>
     interactionMode: "conversation", conversation: { activity: "ended", agentSessionId: "native" },
     run: { attempt: 2, workdir, dir: join(ctx.pacerHome, "runs", id, "2"), host: null, mode: "current" },
   } as any);
-  expect(await callOp(ctx, "session.file.read", { id, attempt: 2, reference: "hello.txt:1:2" })).toMatchObject({ path: "hello.txt", text: "hello\n", line: 1, column: 2 });
-  await expect(callOp(ctx, "session.file.read", { id, attempt: 1, reference: "hello.txt" })).rejects.toMatchObject({ code: "conflict" });
-  await expect(callOp(ctx, "session.file.read", { id, attempt: 2, reference: "../secret" })).rejects.toMatchObject({ code: "not_allowed" });
+  // session.file.read is native; exercise the TS reference reader, not Core callOp.
+  expect(readSessionFile(ctx, { id, attempt: 2, reference: "hello.txt:1:2" })).toMatchObject({ path: "hello.txt", text: "hello\n", line: 1, column: 2 });
+  try { readSessionFile(ctx, { id, attempt: 1, reference: "hello.txt" }); throw Error("accepted stale attempt"); }
+  catch (error) { expect((error as { code?: string }).code).toBe("conflict"); }
+  try { readSessionFile(ctx, { id, attempt: 2, reference: "../secret" }); throw Error("accepted traversal"); }
+  catch (error) { expect((error as { code?: string }).code).toBe("not_allowed"); }
   await expect(callOp(ctx, "session.resume", { id, expect_rev: 1 })).rejects.toMatchObject({ code: "conflict" });
 });
 
