@@ -1,5 +1,5 @@
 import { remedyConsent, remedyProgress, type RemedyConsent, type RemedyPlan } from "@pacer/view-model/diagnostics";
-import type { Remedy } from "../../../src/install/doctor";
+import type { Remedy } from "@pacer/view-model/wire/doctor";
 import type { Platform } from "../platform/types";
 
 export interface PreviewFile { path: string; change: "create" | "update" | "restore" | "unchanged" | "kept"; note: string }

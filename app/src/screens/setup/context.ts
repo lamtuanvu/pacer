@@ -1,5 +1,5 @@
 import { createContext } from 'preact';
-import type { SetupChecklist } from '../../../../src/setup/checklist';
+import type { SetupChecklist } from '@pacer/view-model/wire/setup-checklist';
 import type { SetupHealthSummary } from './SetupHealthGate';
 export const SetupContext = createContext<{
   checklist?: SetupChecklist; refresh: () => void;

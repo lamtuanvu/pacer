@@ -1,10 +1,10 @@
 import { policyWords } from "@pacer/view-model/words";
 import { useContext, useEffect, useRef, useState } from 'preact/hooks';
-import type { SetupChecklist, SetupItem } from '../../../../src/setup/checklist';
-import type { AgentDetection } from '../../../../src/install/detection';
-import type { RunnerRow } from '../../../../src/core/runners';
-import type { Status as RoutingStatus } from '../../../../src/engine/status';
-import type { TaskDetail } from '../../../../src/core/task-detail';
+import type { SetupChecklist, SetupItem } from '@pacer/view-model/wire/setup-checklist';
+import type { AgentDetection } from '@pacer/view-model/wire/install';
+import type { RunnerRow } from '@pacer/view-model/wire/core';
+import type { Status as RoutingStatus } from '@pacer/view-model/wire/engine';
+import type { TaskDetail } from '@pacer/view-model/wire/core';
 import { runnerAgent } from '@pacer/view-model/agents';
 import { Button } from '../../ds/Button';
 import { Disclosure } from '../../ds/Controls';

@@ -2,7 +2,7 @@ import { platform } from "../../platform";
 import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../../workspace/state';
 import { agentKey, markAgent } from "@pacer/view-model/agents";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { AssistantScope, TurnView } from "../../../../src/assistant/types";
+import type { AssistantScope, TurnView } from "@pacer/view-model/wire/assistant";
 import { ApiError } from "../../data/api";
 import { keys } from "../../keys/instance";
 import { AuroraAvatar, AuroraLauncher, AuroraSheet, Thinking } from "../../ds/AuroraSheet";
@@ -218,7 +218,7 @@ function TurnRows({ turn, call, onNewTask, reload }: { turn: TurnView; call: <T>
 }
 
 interface Candidate { runners?: { id: string }[]; account: string; backend?: "pacer" | "executor"; available?: boolean; liveTools?: boolean; cli?: AssistantCli; reason?: string; models: { id: string; name: string }[] }
-interface AccountDetail { name: string; label?: string; usage?: string; connection?: { base_url_host: string }; usageState?: import("../../../../src/types").UsageState }
+interface AccountDetail { name: string; label?: string; usage?: string; connection?: { base_url_host: string }; usageState?: import("@pacer/protocol-schema/shared/usage-types").UsageState }
 function AssistantSetup({ api, refresh }: { api: { call: <T>(op: string, params: unknown) => Promise<T> }; refresh: () => Promise<void> }) {
   const dialogs = useDialogs();
   const [accounts, setAccounts] = useState<(Candidate & { name: string; note: string; local: boolean })[] | null>(null);

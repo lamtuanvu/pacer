@@ -1,4 +1,4 @@
-import type { TaskDetail } from "../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import { userStartedRoot } from "@pacer/view-model/managed-root";
 import { takesMessages } from "@pacer/view-model/words";
 

@@ -5,13 +5,10 @@ import type { Ctx } from "../types";
 import { isObj } from "../util";
 import type { Catalog } from "./catalog";
 import { discoverEndpointModels } from "../plugins/endpoint-adapter";
-import { classify, type UsageClass } from "./recommend";
+import { classify } from "./recommend";
 
-export type CandidateGroup = "signed_in" | "local" | "catalog";
-/** `added` names the account whose executor already uses this provider; `model` is that executor's model id (without
- * the provider prefix), so setup can offer to change it. */
-export interface Candidate { group: CandidateGroup; provider: string; name: string; added: string | null; usage: UsageClass; base_url?: string; models?: number; model?: string | null }
-export interface Detection { candidates: Candidate[]; opencode: boolean; catalog: "fresh" | "stale" | "offline"; notes: string[] }
+export type { Candidate, CandidateGroup, Detection } from "@pacer/view-model/wire/endpoints";
+import type { Candidate, Detection, UsageClass } from "@pacer/view-model/wire/endpoints";
 declare const PACER_COMPONENT_BUILD_ID: string | undefined;
 export const LOCAL_SERVERS = [
   { provider: "ollama" as const, name: "Ollama", port: 11434 },

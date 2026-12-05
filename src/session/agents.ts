@@ -24,10 +24,8 @@ export interface StoredAgentSession {
  rev:number; attempt:number; nativeId?:string; accountKey?:string; model?:string|null;
  state:Attempt['state']; error?:string; attempts:Attempt[];
 }
-export interface AgentSession extends StoredAgentSession {
- ownerTask:ApiTask; live:boolean; activity:string; cols:number; rows:number; controller:string|null;
- attach:{ws:string};
-}
+export type { AgentSession } from "@pacer/view-model/wire/session";
+import type { AgentSession } from "@pacer/view-model/wire/session";
 export interface AgentSessionInput { task_id:string; request_id:string; executor:string; request:string }
 export interface AgentSessionChange { task_id:string; id:string; expect_rev:number }
 export interface AgentLaunch { argv:string[]; cwd:string; env:Record<string,string|undefined>; stdin?:string; identity?:string; accountKey?:string; model?:string|null; umask?:string; keepColor?:string[] }

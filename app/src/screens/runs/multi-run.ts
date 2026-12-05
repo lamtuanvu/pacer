@@ -1,7 +1,7 @@
 /** Board 8: several runs at once. Derivations only: the queue's order, ranks and run identity all come from the service. */
 import type { AttentionItem } from "@pacer/view-model/attention/types";
 import type { ExecutorRow } from "@pacer/view-model/read-model/types";
-import type { SnapshotRun } from "../../../../src/api/read-model/runs";
+import type { SnapshotRun } from "@pacer/view-model/wire/read-model-runs";
 import { executorLabel, executorRowStatus } from "@pacer/view-model/words";
 import { runPriorityLabel, runPriorityOf, RUN_HEADING, type RunPriority } from "@pacer/view-model/runs";
 import type { RunDetailState, RunListRow, RunQuestionView } from "../../data/runs";

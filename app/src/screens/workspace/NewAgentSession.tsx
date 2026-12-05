@@ -1,7 +1,7 @@
 import { useRef, useState } from 'preact/hooks';
-import type { AgentSession } from '../../../../src/session/agents';
-import type { TaskDetail } from '../../../../src/core/task-detail';
-import type { SessionPreparation } from '../../../../src/session/capabilities';
+import type { AgentSession } from '@pacer/view-model/wire/session';
+import type { TaskDetail } from '@pacer/view-model/wire/core';
+import type { SessionPreparation } from '@pacer/view-model/wire/session';
 import { Button } from '../../ds/Button';
 import { ChoicePicker } from '../../ds/ChoicePicker';
 import { Field, TextArea } from '../../ds/Controls';

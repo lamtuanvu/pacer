@@ -3,7 +3,7 @@ import { recordDiagnostics } from "../../data/diagnostics-status";
 import { diagnosticDetail, diagnosticNextStep, settingsText } from "./presentation";
 import { NativeValidationSetup } from "./NativeValidation";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { Check } from "../../../../src/install/doctor";
+import type { Check } from "@pacer/view-model/wire/doctor";
 import { diagnosticEvidence, diagnosticLevel, diagnosticsPage, diagnosticTitle, remedyPlan, remedyProgress, type DiagnosticFixRow, type DiagnosticRowOutcome, type DiagnosticTask, type RemedyPlan } from "@pacer/view-model/diagnostics";
 import { displayName } from "@pacer/view-model/format";
 import { executorLabel } from "@pacer/view-model/words";

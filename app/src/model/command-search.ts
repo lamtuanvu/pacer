@@ -1,4 +1,4 @@
-import type { FilesSearchResult, RepoScanState } from "../../../src/core/files-search";
+import type { FilesSearchResult, RepoScanState } from "@pacer/view-model/wire/core";
 import type { ClientSnapshot, ClientTask } from "@pacer/view-model/snapshot";
 import { agentInfo } from "@pacer/view-model/agents";
 import { ago, elapsed } from "@pacer/view-model/time";

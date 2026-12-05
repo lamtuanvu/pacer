@@ -115,12 +115,14 @@ export async function delegateChild(ctx:Ctx,input:WorkInput,spawn:SpawnRunner=sp
   const current=fresh();return delegateTask({...current,env:{...current.env,PACER_ROLE:undefined,PACER_WORK_GRANT:undefined}},request,spawn,loadStrategy(current));
  });
 }
+import type { ScopedWorkTree } from "@pacer/view-model/wire/core";
+export type { ScopedWorkTree } from "@pacer/view-model/wire/core";
 export function scopedWorkTree(ctx:Ctx,id:string){
  const tree=workTree(ctx,id);if(ctx.env.PACER_WORK_GRANT)requireWorkScope(ctx,ctx.env.PACER_WORK_GRANT,id);
  const visible=new Set<string>([id]);for(const n of tree.nodes)if(n.parentId&&visible.has(n.parentId))visible.add(n.taskId);
  const granted=!!ctx.env.PACER_WORK_GRANT;
  const nodes=tree.nodes.filter(n=>visible.has(n.taskId)).map(n=>granted?{...n,rootId:id,parentId:n.taskId===id?null:n.parentId,dependencies:n.dependencies.filter(dep=>visible.has(dep))}:n);
- return {...tree,rootId:granted?id:tree.rootId,nodes,totals:workTotals(nodes,workWaitTotals(ctx,nodes.map(n=>n.taskId)))};
+ return {...tree,rootId:granted?id:tree.rootId,nodes,totals:workTotals(nodes,workWaitTotals(ctx,nodes.map(n=>n.taskId)))} as ScopedWorkTree;
 }
 export function scopedWorkEvents(ctx:Ctx,id:string,after:number){const tree=scopedWorkTree(ctx,id),visible=new Set(tree.nodes.map(n=>n.taskId)),events=workEvents(ctx,id,after);return{events:events.filter(e=>visible.has(e.task_id)),next:events.at(-1)?.seq??after,hasMore:events.length===500};}
 export async function reviewWork(ctx:Ctx,id:string,accepted:boolean,note?:string,expectRev?:number){

@@ -12,8 +12,8 @@ import { strategyRevision } from "./executor-settings";
 import type { Ctx } from "../types";
 import type { RunnerCfg } from "../config/accounts";
 
-export interface ModelDeclaration { id: string; tier: "small" | "medium" | "frontier" | "unknown"; strengths?: string[]; tools?: boolean; context?: number }
-export interface RunnerModels { revision: string; runner: string; default: string | null; models: ModelDeclaration[] }
+export type { ModelDeclaration, RunnerModels } from "@pacer/view-model/wire/core";
+import type { ModelDeclaration, RunnerModels } from "@pacer/view-model/wire/core";
 export interface RunnerModelsEdit { id: string; default: string; models: ModelDeclaration[] }
 
 /**

@@ -10,7 +10,7 @@ import { SectionHeading } from "../../ds/SectionHeading";
 import { SettingRow } from "../../ds/SettingRow";
 import { CheckList, Stepper } from "../../ds/Stepper";
 import { useState, useEffect, useRef } from "preact/hooks";
-import type { AgentDetection } from "../../../../src/install/detection";
+import type { AgentDetection } from "@pacer/view-model/wire/install";
 import type { Job } from "@pacer/view-model/read-model/types";
 import { Pill } from "../../ds/Pill";
 import { AgentMark } from "../../ds/AgentMark";

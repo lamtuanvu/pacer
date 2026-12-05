@@ -1,6 +1,6 @@
 import { ImmediateSave } from "../../ds/ImmediateSave";
 import { useContext, useState } from "preact/hooks";
-import type { PluginInfo, SurfaceInfo, DoctorReport } from "../../../../src/plugins/registry";
+import type { PluginInfo, SurfaceInfo, DoctorReport } from "@pacer/view-model/wire/plugins";
 import { Page, Skeleton } from "../../ds/Patterns";
 import { DensityContext } from "../../ds/Density";
 import { Switch } from "../../ds/Controls";

@@ -4,7 +4,7 @@ import { useViewActive } from '../../workspace/state';
 import { useState } from "preact/hooks";
 import { NowCard, CostTiles, Acceptance } from "./Overview";
 import { TaskActions } from "./TaskActions";
-import type { TaskDetail } from "../../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import { agentInfo, markAgent } from "@pacer/view-model/agents";
 import { clock, durationWords } from "@pacer/view-model/time";
 import { kindCopy } from "@pacer/view-model/copy";

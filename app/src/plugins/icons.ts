@@ -1,4 +1,4 @@
-import type { UI_ICONS } from "../../../src/plugins/ui-schema";
+import type { UI_ICONS } from "@pacer/protocol-schema/plugin/ui-schema";
 import type { IconName } from "../ds/icons";
 /** Closed host mapping; plugin names never become SVG or CSS. */
 export const PLUGIN_ICONS = {

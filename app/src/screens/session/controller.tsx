@@ -4,7 +4,7 @@ import { Button } from "../../ds/Button";
 import type { ApiTask } from "@pacer/view-model/read-model/types";
 import { sessionTime, timelineCopy } from "@pacer/view-model/copy";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { TaskDetail } from '../../../../src/core/task-detail';
+import type { TaskDetail } from '@pacer/view-model/wire/core';
 import type { ClientTask } from '@pacer/view-model/snapshot';
 import { markAgent } from "@pacer/view-model/agents";
 import { clock } from "@pacer/view-model/time";

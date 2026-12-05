@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import type { TaskDetail } from '../../../../src/core/task-detail';
+import type { TaskDetail } from '@pacer/view-model/wire/core';
 import { Button, ButtonLink } from '../../ds/Button';
 import { Field, TextArea } from '../../ds/Controls';
 import { Dialog } from '../../ds/Dialog';
@@ -24,7 +24,7 @@ export function TaskActions({task:t,query,reload,embedded=false}:{task:TaskDetai
  // A work root a person started keeps the usual task.* verdicts; managed children and planner roots use dispatch.*.
  const userRoot=userStartedRoot(t),managed=!!t.work&&!userRoot;
  const tree=useQuery<WorkResult>('dispatch.tree',{id:t.id});
- const session=useQuery<import('../../../../src/session/service').SessionInfo>('task.session',{id:t.id});
+ const session=useQuery<import('@pacer/view-model/wire/session').SessionInfo>('task.session',{id:t.id});
  // A live built-in session on a 1.2 host is already interactive; the service's session minor says so before any pane connects.
  let shared:boolean|undefined;
  try{shared=sessionRuntime(t.id,session.data?.attach.ws,false,true)?.state.shared;}catch{/* No runtime yet. */}

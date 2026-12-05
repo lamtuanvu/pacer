@@ -16,17 +16,10 @@ test("the src view-model paths re-export the package's functions", async () => {
   expect((await import("../src/dispatch/tier-select")).selectModel).toBe((await import("@pacer/view-model/dispatch/tier-select")).selectModel);
 });
 
-test("app imports no moved module from src", () => {
-  // Every src/ shim that re-exports the package is a moved module; derive the list from the shims.
-  const moved: string[] = [];
-  for (const file of new Glob("**/*.ts").scanSync({ cwd: join(ROOT, "src") })) {
-    const text = readFileSync(join(ROOT, "src", file), "utf8").trim();
-    if (/^export \* from "@pacer\/view-model\/[^"]+";$/.test(text)) moved.push(file.replace(/\.ts$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  }
-  expect(moved.length).toBeGreaterThan(40);
-  const moved_import = new RegExp(`(\\.\\.\\/)+src\\/(${moved.join("|")})(?=["'])`);
+test("app imports nothing from src", () => {
   const bad: string[] = [];
+  const src_import = /(["'])(\.\.\/)+src\//;
   for (const file of new Glob("src/**/*.{ts,tsx}").scanSync({ cwd: join(ROOT, "app") }))
-    if (moved_import.test(readFileSync(join(ROOT, "app", file), "utf8"))) bad.push(file);
+    if (src_import.test(readFileSync(join(ROOT, "app", file), "utf8"))) bad.push(file);
   expect(bad).toEqual([]);
 });

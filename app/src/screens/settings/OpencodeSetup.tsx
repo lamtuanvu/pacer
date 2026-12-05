@@ -1,10 +1,10 @@
 // Settings › Add executor, step 2 for OpenCode: pick a detected provider, accept a model, optionally cap spend.
 import { useState } from "preact/hooks";
-import type { Candidate, Detection } from "../../../../src/endpoints/detect";
+import type { Candidate, Detection } from "@pacer/view-model/wire/endpoints";
 import type {
   ModelChoice,
   UsageClass,
-} from "../../../../src/endpoints/recommend";
+} from "@pacer/view-model/wire/endpoints";
 import { Button } from "../../ds/Button";
 import { TextInput } from "../../ds/Controls";
 import { ChoicePicker } from "../../ds/ChoicePicker";

@@ -1,4 +1,4 @@
-import type { TerminalRecord } from "../../../../src/terminal/workspace";
+import type { TerminalRecord } from "@pacer/view-model/wire/terminal";
 
 type TerminalApi = { call: <T>(op: string, params: Record<string, unknown>) => Promise<T> };
 // Survives a panel unmount while listing/creation is pending (rapid toggles or strict effects).

@@ -20,13 +20,8 @@ export interface SessionExecutor {
   capabilities: AgentSessionCapabilities;
   reason?: string;
 }
-export interface SessionPreparation {
-  repo: RepoRef;
-  branches: string[];
-  base: string;
-  checkouts: { path: string; branch: string; dirty: boolean }[];
-  executors: SessionExecutor[];
-}
+export type { SessionPreparation } from "@pacer/view-model/wire/session";
+import type { SessionPreparation } from "@pacer/view-model/wire/session";
 export async function prepareSession(
   ctx: Ctx,
   input: { repo: string; executor?: string },

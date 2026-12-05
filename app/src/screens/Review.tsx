@@ -10,7 +10,7 @@ import { SectionHeading } from "../ds/SectionHeading";
 import type { ComponentChildren } from "preact";
 import { useEffect, useReducer, useRef, useState } from "preact/hooks";
 import type { AttentionItem } from "@pacer/view-model/read-model/types";
-import type { TaskDetail } from "../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import type { ClientSnapshot } from "@pacer/view-model/snapshot";
 import { clock, elapsed } from "@pacer/view-model/time";
 import { attentionStatus, executorLabel, taskStatus } from "@pacer/view-model/words";

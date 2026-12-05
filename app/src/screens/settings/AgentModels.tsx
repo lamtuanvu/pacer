@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { AvailableModels } from "../../../../src/models/available";
+import type { AvailableModels } from "@pacer/view-model/wire/models";
 import { executorLabel } from "@pacer/view-model/words";
 import { Combobox, type ComboboxOption } from "../../ds/Combobox";
 import { Radio, Switch } from "../../ds/Controls";

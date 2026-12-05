@@ -1,8 +1,8 @@
 import { opencodeQuotaSource } from "../config/accounts";
 import type { CatalogModel, CatalogProvider } from "./catalog";
 
-export interface ModelChoice { id: string; name?: string; context: number; output: number; tools: boolean; costIn: number | null; costOut: number | null }
-export type UsageClass = { usage: "quota" | "metered" | "unmetered"; quota_source?: "arkcli"; known: boolean };
+export type { ModelChoice, UsageClass } from "@pacer/view-model/wire/endpoints";
+import type { ModelChoice, UsageClass } from "@pacer/view-model/wire/endpoints";
 
 const NOT_CHAT = /(embed|image|tts|whisper|vision|rerank|moderation|speech|audio|video)/i;
 const CODING = /(coder|codestral|devstral|code)/i;

@@ -1,4 +1,4 @@
-import type { TaskDetail } from "../../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import { verdictParams } from "../review/model";
 
 /** The service records a shell command as one check; splitting && would invent results. */

@@ -1,4 +1,4 @@
-import type { Message } from "../../../src/messaging/types";
+import type { Message } from "@pacer/view-model/wire/messaging";
 import { clock } from "@pacer/view-model/time";
 import { handBackWords, messageDeliveryWords, messageKindWords, messageRefusalWords, neverDelivered, stalledWords } from "@pacer/view-model/words";
 

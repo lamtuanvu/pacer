@@ -1,8 +1,8 @@
-import type { ModelRecord, TierTargets } from "../../../src/dispatch/types";
+import type { ModelRecord, TierTargets } from "@pacer/protocol-schema/dispatch/types";
 import { selectModel } from "@pacer/view-model/dispatch/tier-select";
 
 // Pure helpers for the Models section on the executor detail (Settings › Executors).
-import type { AvailableModels } from "../../../src/models/available";
+import type { AvailableModels } from "@pacer/view-model/wire/models";
 
 /** "zhipu/glm-4.7" -> "glm-4.7"; also strips the "pacer-<acct>/" prefix of endpoint connections. */
 export function displayModel(id: string): string {
@@ -18,8 +18,8 @@ export function modelWarning(list: AvailableModels, model: string | null, provid
   return list.models.some(m => m.id === model) ? null : `${displayModel(model)} is no longer offered by ${list.provider ?? provider}`;
 }
 
-import type { AvailableModel } from "../../../src/models/available";
-import type { ModelDeclaration, RunnerModels } from "../../../src/core/runner-models";
+import type { AvailableModel } from "@pacer/view-model/wire/models";
+import type { ModelDeclaration, RunnerModels } from "@pacer/view-model/wire/core";
 
 export function suggestTier(model: AvailableModel): "small" | "medium" | "frontier" | null {
   return model.costOut == null ? null : model.costOut < 1 ? "small" : model.costOut < 5 ? "medium" : "frontier";

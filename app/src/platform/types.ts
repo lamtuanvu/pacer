@@ -1,4 +1,4 @@
-import type { ClientAction } from '../../../src/clients/control';
+import type { ClientAction } from '@pacer/protocol-schema/client/params/clients-control';
 import type { SessionSocket } from '../term/client';
 import type { DesktopUpdateConnection, WindowControls } from './native';
 import type { NativeValidationSetupResult } from '../desktop/validation';

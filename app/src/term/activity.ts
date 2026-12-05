@@ -1,4 +1,4 @@
-import type { SessionInfo } from '../../../src/session/service';
+import type { SessionInfo } from '@pacer/view-model/wire/session';
 import type { Delivery, SessionState } from './client';
 import { clockParts } from '@pacer/view-model/time';
 /** `active` labels the client that most recently typed or focused a 1.2 session (ADR 0023). */

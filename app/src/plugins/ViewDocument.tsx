@@ -1,4 +1,4 @@
-import type { ViewNode } from "../../../src/plugins/ui-schema";
+import type { ViewNode } from "@pacer/protocol-schema/plugin/ui-schema";
 import { Button } from "../ds/Button";
 import { Checkbox } from "../ds/Controls";
 import { Stack, Section, TextRow, ListRow, EmptyState } from "../ds/Patterns";

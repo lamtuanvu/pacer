@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { DispatchConfig, TierTargets } from "../../../../src/dispatch/types";
-import type { RunnerModels } from "../../../../src/core/runner-models";
-import { TIERS } from "../../../../src/dispatch/candidates";
+import type { DispatchConfig, TierTargets } from "@pacer/protocol-schema/dispatch/types";
+import type { RunnerModels } from "@pacer/view-model/wire/core";
+import { TIERS } from "@pacer/protocol-schema/dispatch/tiers";
 import { markAgent } from "@pacer/view-model/agents";
 import { executorReadiness } from "@pacer/view-model/capacity";
 import { ago } from "@pacer/view-model/time";
