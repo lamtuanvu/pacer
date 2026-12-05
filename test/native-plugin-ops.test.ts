@@ -470,7 +470,7 @@ test.skipIf(!front)("PACER_NATIVE_PLUGIN_HOST=0 escape leaves serve without host
 // TypeScript plugin consumers (usage refresh, doctor, planners) start children through Core;
 // default serve must not hand ownership to a native host they cannot reach.
 test.skipIf(!front)("default serve lets TypeScript consumers start plugin children", async () => {
-  const s = await service("plugin.doctor");
+  const s = await service("plugin.doctor", "absolute", tsOwner);
   try {
     await s.post("plugin.enable", { id: "fx-ui", grant: true });
     const doctor = await s.post("plugin.doctor", { id: "fx-ui" });

@@ -151,6 +151,8 @@ function tree(root: string, relative = ""): Record<string, unknown> {
     // Bun writes process-local caches in different locations across platforms.
     // Neither cache is pacer state; keep comparing any siblings and other home files.
     if (path === "Library/Caches/bun" || path === ".bun/install/cache") continue;
+    // Native plugin-host sockets and lease files under PACER_HOME/run are not migration state.
+    if (path === "run" || path.startsWith("run/")) continue;
     if (stat.isSymbolicLink()) entries[path] = { link: readlinkSync(absolute) };
     else if (stat.isDirectory()) { const children = tree(root, path); if (Object.keys(children).length || !["Library", "Library/Caches", ".bun", ".bun/install"].includes(path)) { entries[path] = { directory: true, mode: stat.mode & 0o777 }; Object.assign(entries, children); } }
     else if (stat.isFile()) {
