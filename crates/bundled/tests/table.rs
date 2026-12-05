@@ -55,7 +55,10 @@ fn unknown_id_is_not_served() {
 
 #[test]
 fn ordered_matches_bundled_ts_order() {
-    let ids: Vec<_> = pacer_bundled::ordered().into_iter().map(|(id, _, _)| id).collect();
+    let ids: Vec<_> = pacer_bundled::ordered()
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
     assert_eq!(
         ids,
         [

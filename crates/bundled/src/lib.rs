@@ -64,7 +64,10 @@ pub fn ordered() -> Vec<(&'static str, &'static str, Option<&'static str>)> {
     let mut out: Vec<(&'static str, &'static str, Option<&'static str>)> =
         TABLE.iter().map(|b| (b.id, b.manifest, None)).collect();
     for s in SIBLINGS {
-        let pos = out.iter().position(|(id, _, _)| *id == s.after).map(|i| i + 1)
+        let pos = out
+            .iter()
+            .position(|(id, _, _)| *id == s.after)
+            .map(|i| i + 1)
             .unwrap_or(out.len());
         out.insert(pos, (s.id, s.manifest, Some(s.executable)));
     }
