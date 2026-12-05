@@ -6,8 +6,14 @@ import { pluginRegistry, shutdownPlugins } from "../src/plugins";
 import { fakeCtx } from "./helpers";
 
 const driver = join(import.meta.dir, "..", "target", "debug", "examples", "registry_diff");
-const rust = (input: object) =>
-  JSON.parse(spawnSync(driver, [], { input: `${JSON.stringify(input)}\n` }).stdout.toString());
+const rust = (input: object) => {
+  const result = spawnSync(driver, [], { input: `${JSON.stringify(input)}\n`, timeout: 30_000 });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(result.stderr?.toString() || `registry_diff exited ${result.status}`);
+  const text = result.stdout?.toString();
+  if (!text) throw new Error("registry_diff produced no output");
+  return JSON.parse(text);
+};
 const normalizeGrant = (grant: unknown) => {
   if (!grant || typeof grant !== "object" || Array.isArray(grant)) return grant;
   const out = { ...(grant as Record<string, unknown>) };
@@ -209,7 +215,7 @@ test("registry crash ramp parity", async () => {
   );
   const reg = pluginRegistry(ctx);
   for (const at of [1_000, 2_000, 3_000]) {
-    setSystemTime(new Date(at));
+    ctx.now = at / 1000;
     reg.nativeCrash(ctx, "pacer-notify", "exited with code 1");
   }
   const rs = rust({
@@ -225,4 +231,4 @@ test("registry crash ramp parity", async () => {
   });
   expect(normalize(rs.result)).toEqual(normalize(reg.nativeSnapshot(ctx) as never));
   await shutdownPlugins(ctx);
-});
+}, 30_000);
