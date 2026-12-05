@@ -56,30 +56,8 @@ async function localRepo(ctx: Ctx, path: string) {
   return { origin, key: repoKey(origin), name: await git("config", "user.name"), email: await git("config", "user.email") };
 }
 
-export interface HostSummary {
-  /** "full" runs the pacer session host on the host; "recording" (default) mirrors a read-only recording. */
-  session: "recording" | "full";
-  alias: string;
-  ssh: string;
-  maxTasks: number;
-  paused: boolean;
-  state: "paused" | "down" | "checking" | "needs_setup" | "ready";
-  repos: string[];
-  runners: string[];
-  running: number;
-  slots: { used: number; max: number };
-}
-export interface HostDetail extends Omit<HostSummary, "repos"> {
-  checkedAt: number | null;
-  reachableAt: number | null;
-  facts: HostFacts | null;
-  checks: HostCheck["checks"];
-  executors: ExecutorRow[];
-  doneThisWeek: { done: number; accepted: number };
-  repos: { key: string; path: string; origin: "matches" | "differs" | "no_checkout" | "unknown"; identity: "matches" | "differs" | "unknown" }[];
-  accounts: { name: string; home: string; signedIn: boolean | null }[];
-  worktrees: { branch: string; state: string; fate: "will remove" | "in use" | "kept" }[];
-}
+export type { HostDetail, HostSummary } from "@pacer/view-model/wire/remote";
+import type { HostDetail, HostSummary } from "@pacer/view-model/wire/remote";
 function summary(ctx: Ctx, host: HostCfg): HostSummary {
   const s = loadStrategy(ctx), stored = readHostCheck(ctx, host.alias), reachability = readHostReachability(ctx, host);
   const running = listTasksWhere(ctx, { states: ["running"] }).filter(t => t.run?.host === host.alias).length;

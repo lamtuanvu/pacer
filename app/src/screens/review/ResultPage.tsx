@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { SessionInfo } from "../../../../src/session/service";
-import type { TaskDetail } from "../../../../src/core/task-detail";
+import type { SessionInfo } from "@pacer/view-model/wire/session";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import { executorLabel } from "@pacer/view-model/words";
 import { clock } from "@pacer/view-model/time";
 import { Button, ButtonLink, TextAction } from "../../ds/Button";

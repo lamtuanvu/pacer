@@ -1,5 +1,5 @@
 import type { BrowserApi } from '../../data/api';
-import type { SessionInfo } from '../../../../src/session/service';
+import type { SessionInfo } from '@pacer/view-model/wire/session';
 import { interactiveHost } from '../../term/activity';
 export type TakeoverState='starting'|'driving'|'ended';
 /** Take over is offered for a headless run that can be taken over, or a live 1.1 session; a live 1.2 session already types. */

@@ -1,7 +1,7 @@
-import type { AvailableModel } from "../../../src/models/available";
-import type { ModelDeclaration, RunnerModels } from "../../../src/core/runner-models";
-import type { TierTargets } from "../../../src/dispatch/types";
-import { TIERS } from "../../../src/dispatch/candidates";
+import type { AvailableModel } from "@pacer/view-model/wire/models";
+import type { ModelDeclaration, RunnerModels } from "@pacer/view-model/wire/core";
+import type { TierTargets } from "@pacer/protocol-schema/dispatch/types";
+import { TIERS } from "@pacer/protocol-schema/dispatch/tiers";
 import { suggestTier } from "./executor-models";
 
 export type MatrixTier = "small" | "medium" | "frontier" | "unknown";

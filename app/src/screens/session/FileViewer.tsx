@@ -1,6 +1,6 @@
 import { useUniqueId as useId } from '../../ds/useUniqueId';
 import type { ComponentChildren, JSX } from "preact";
-import type { SessionFileResult } from "../../../../src/session/files";
+import type { SessionFileResult } from "@pacer/view-model/wire/session";
 import { Button, IconButton } from "../../ds/Button";
 import { TextInput } from "../../ds/Controls";
 import { NarrowContext } from "../../ds/Density";

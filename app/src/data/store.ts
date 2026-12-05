@@ -1,8 +1,8 @@
 import { restartingUpdate } from "../model/update-job";
 import { platform } from "../platform";
 import { parseEnvelope, reduce, type LinkSnapshot } from "@pacer/view-model/link/envelope";
-import type { ApiEvent } from "../../../src/api/protocol";
-import type { Hello } from "../../../src/api/client-types";
+import type { ApiEvent } from "@pacer/view-model/wire/api";
+import type { Hello } from "@pacer/view-model/wire/api";
 import { ENTITY_EVENT_TYPES, type ActivityEntry, type AttentionItem, type Job } from "@pacer/view-model/read-model/types";
 import type { ClientSnapshot as SnapshotV2 } from "@pacer/view-model/snapshot";
 /** The service's entity events plus pause, which a later service may send as an event. */

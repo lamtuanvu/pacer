@@ -6,7 +6,7 @@ import { OutcomeError } from "@pacer/view-model/run-gate";
 import { settingsPath } from "../router";
 import type { Action } from "@pacer/view-model/attention/types";
 import type { ClientSnapshot } from "@pacer/view-model/snapshot";
-import type { ActivityEntry } from "../../../src/activity/log";
+import type { ActivityEntry } from "@pacer/view-model/wire/activity";
 import type { ExecutorRow } from "@pacer/view-model/read-model/types";
 import { capacity, needsYou, running, counts } from "@pacer/view-model/selectors";
 

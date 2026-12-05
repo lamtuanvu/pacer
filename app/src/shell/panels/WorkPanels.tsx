@@ -1,9 +1,9 @@
 import { StatusDot } from "../../ds/StatusDot";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
-import type { TaskDetail } from "../../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import type { ClientSnapshot } from "@pacer/view-model/snapshot";
-import type { SurfaceInfo } from "../../../../src/plugins/registry";
-import type { ViewDocument as PluginDocument } from "../../../../src/plugins/ui-schema";
+import type { SurfaceInfo } from "@pacer/view-model/wire/plugins";
+import type { ViewDocument as PluginDocument } from "@pacer/protocol-schema/plugin/ui-schema";
 import { reasonCopy } from "@pacer/view-model/copy";
 import { agentInfo, markAgent } from "@pacer/view-model/agents";
 import { executorReadiness } from "@pacer/view-model/capacity";

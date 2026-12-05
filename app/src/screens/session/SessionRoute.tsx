@@ -1,8 +1,8 @@
 import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../../workspace/state';
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { TaskDetail } from '../../../../src/core/task-detail';
-import type { SessionInfo } from '../../../../src/session/service';
+import type { TaskDetail } from '@pacer/view-model/wire/core';
+import type { SessionInfo } from '@pacer/view-model/wire/session';
 import { reasonCopy, sessionTime } from "@pacer/view-model/copy";
 import { markAgent } from "@pacer/view-model/agents";
 import { taskStatus } from "@pacer/view-model/words";

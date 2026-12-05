@@ -11,3 +11,5 @@ export const workOptionsSchema = z.object({
   priority: z.number().int().min(-100).max(100).default(0), expiresAt: z.number().positive().optional(),
   estimatePct: z.number().min(0).max(100).default(0),
 }).strict();
+
+export type WorkOptions = z.infer<typeof workOptionsSchema>;

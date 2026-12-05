@@ -20,3 +20,7 @@ export const scopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("task"), id: z.string().min(1).max(128) }),
   z.object({ kind: z.literal("repo"), repo: z.string().min(1).max(4096) }),
 ]);
+
+export type AssistantLimits = z.infer<typeof assistantLimitsSchema>;
+export type AssistantRetention = z.infer<typeof retentionSchema>;
+export type AssistantScope = z.infer<typeof scopeSchema>;

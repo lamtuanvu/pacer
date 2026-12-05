@@ -4,7 +4,8 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { CoreError } from '../core/errors';
 
-export type ClientAction = z.infer<typeof clientAction>;
+export type { ClientAction } from "@pacer/protocol-schema/client/params/clients-control";
+import type { ClientAction } from "@pacer/protocol-schema/client/params/clients-control";
 interface Worker { client_id: string; kind: 'app' | 'desktop'; window: 'main' | 'tray'; token: string; expires: number }
 interface Request { request_id: string; client_id: string; action: ClientAction; status: 'pending' | 'claimed' | 'complete' | 'failed'; deadline: number; result?: unknown; error?: string }
 

@@ -1,4 +1,4 @@
-import type { ActionCard, AssistantScope, TurnView } from "../../../../src/assistant/types";
+import type { ActionCard, AssistantScope, TurnView } from "@pacer/view-model/wire/assistant";
 
 export interface ScopeChoice { value: string; label: string; scope: AssistantScope }
 

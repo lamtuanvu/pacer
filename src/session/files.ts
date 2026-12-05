@@ -6,8 +6,8 @@ import { CoreError } from "../core/errors";
 import { readWorkspaceFile } from "./openat";
 import { taskWorktreesDir } from "../supervisor/worktree";
 
-export interface SessionFileRequest { id: string; attempt: number; reference: string }
-export interface SessionFileResult { path: string; kind: "code" | "markdown" | "html"; text: string; size: number; modified: string; line?: number; column?: number }
+export type { SessionFileRequest, SessionFileResult } from "@pacer/view-model/wire/session";
+import type { SessionFileRequest, SessionFileResult } from "@pacer/view-model/wire/session";
 
 function inside(root: string, path: string): boolean {
   const rel = relative(root, path);

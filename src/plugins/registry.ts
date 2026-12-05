@@ -126,8 +126,8 @@ interface HostFetchAdmission { grant: PersistedFetchGrant; process: PluginProces
 interface HostCallerFetchAdmission { grant: PersistedFetchGrant;
   claim: (caller: CallAuthority, ticket: ClaimedBundleTicket) => void | Promise<void> }
 export interface PluginCallOptions { /** The turn whose tools `capability.assistant.tool` may run, bound to this `assistant.reply` call's authority and revoked with it. */ assistantTurn?: AssistantToolTurn; plannerResources?: PlannerResources; credentialBindings?: readonly CredentialBinding[]; classifierConfig?: ClassifierConfig; resources?: CallResources; accountHome?: string | null; deadlineMs?: number; signal?: AbortSignal; onProgress?: (event: unknown) => void; onStreamProgress?: (bytes: Buffer) => Promise<void>; onStreamReady?: () => void; spawnAdmission?: (spawn: () => ChildProcess) => ChildProcess; /** Internal host-lease binding: never restart or substitute this provider. */ expectedProcess?: PluginProcess; [HOST_CHECK_ISSUER]?: true; [HOST_FETCH_ISSUER]?: HostFetchAdmission; [HOST_CALL_FETCH_ISSUER]?: HostCallerFetchAdmission; [HOST_CALL_IDENTITY_ISSUER]?: ConfiguredHostIdentityGrant; [HOST_CALL_QUESTION_ISSUER]?: PersistedQuestionGrant; [HOST_CALL_USAGE_ISSUER]?: ConfiguredRemoteUsageGrant; [HOST_CALL_PROBE_ISSUER]?: true; [HOST_PROVIDER_MUTATION_ISSUER]?: true; [HOST_REPORT_ISSUER]?: true; [HOST_PREPARE_RECOVER_ISSUER]?: true; [HOST_SESSION_FILES_ISSUER]?: true; [HOST_ATTEMPT_PREFLIGHT_ISSUER]?: true; [HOST_CALL_PREFLIGHT_ISSUER]?: true; [HOST_READ_FROM_ISSUER]?: true; [HOST_SESSION_STREAM_ISSUER]?: true; [HOST_BINARY_CHECK_ISSUER]?: true; [HOST_RUNTIME_PROBE_ISSUER]?: true; [HOST_BINARY_UPLOAD_ISSUER]?: true }
-export type SurfaceKind = "activity" | "panelTabs" | "settings" | "status";
-export interface SurfaceInfo { plugin: string; surface: SurfaceKind; id: string; title: string; icon: string | null; context: "global" | "task"; visible: boolean; state: PluginState }
+export type { DoctorReport, PluginInfo, SurfaceInfo, SurfaceKind } from "@pacer/view-model/wire/plugins";
+import type { DoctorReport, PluginInfo, SurfaceInfo, SurfaceKind } from "@pacer/view-model/wire/plugins";
 const KINDS: SurfaceKind[] = ["activity", "panelTabs", "settings", "status"];
 /** Surface kinds a manifest contributes. A grant covers a kind, so a version that adds one asks again. */
 export function surfaceKinds(m: PluginManifest | null): SurfaceKind[] {
@@ -161,8 +161,6 @@ function pinnedExecutables(ctx: Ctx, resources: CallResources): CallResources {
 }
 
 export interface RegistryDeps { bundled: BundledPlugin[]; spawnBundled: (ctx: Ctx, id: string) => SpawnSpec; spawn?: typeof nodeSpawn; sleep?: (ms: number) => Promise<void>; eventPumpMs?:number; /** Whether this registry is the long-lived serve process's registry. Only it publishes runtime plugin state transitions and UI invalidations. Defaults to false; the serve startup path opts in explicitly (never through inherited env or argv). */ publishRuntimeState?: boolean }
-export interface PluginInfo { ui: Record<SurfaceKind, number>; surfaces: SurfaceKind[]; id: string; version: string; publisher: string; tier: "free" | "commercial"; bundled: boolean; enabled: boolean; state: PluginState; contributes: string[]; capabilities: { name: string; scopes?: string[] }[]; grant: PluginGrant | null; error: string | null; pid: number | null }
-export interface DoctorReport { id: string; ok: boolean; state: PluginState; served: string[]; protocol: { host: string; plugin: string | null }; pid: number | null; restarts: number; error: string | null; needs: string | null }
 
 interface ClassifierGeneration { fingerprint: string; manifest: PluginManifest; config: Record<string, unknown> }
 

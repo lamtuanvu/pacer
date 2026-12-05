@@ -6,7 +6,7 @@ import { CommandMenu, type CommandMenuGroup } from "../ds/CommandMenu";
 import { Kbd } from "../ds/Kbd";
 import { commands as commandRegistry } from "../keys/instance";
 import { keyCaps, type CommandRegistry } from "../keys/commands";
-import type { FilesSearchResult } from "../../../src/core/files-search";
+import type { FilesSearchResult } from "@pacer/view-model/wire/core";
 import { buildMenu, scopesFor, ASK_ENABLED, parseQuery, wantsServerTasks, type FilesState, type MenuItem, type MenuScope, type TaskSearchState } from "../model/command-search";
 import { useTaskContext } from "../screens/task-shared";
 import type { ClientTask } from "@pacer/view-model/snapshot";

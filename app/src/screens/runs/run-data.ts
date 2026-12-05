@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 import { displayRunLetter, runLettersForList, RUN_HEADING } from "@pacer/view-model/runs";
-import type { SnapshotRun } from "../../../../src/api/read-model/runs";
+import type { SnapshotRun } from "@pacer/view-model/wire/read-model-runs";
 import {
   initialRunsStore, markRunSeen, mergeDetailRefresh, mergeListRefresh, mergeSnapshotRuns, refreshRunDetail, refreshRunsList,
   type RunsStoreState,

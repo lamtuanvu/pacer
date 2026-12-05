@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { ActionCard } from "../../../../src/assistant/types";
+import type { ActionCard } from "@pacer/view-model/wire/assistant";
 import { Button, ButtonLink } from "../../ds/Button";
 import { Field, TextArea, TextInput } from "../../ds/Controls";
 import { cardFailure, cardParams, requestId } from "./model";

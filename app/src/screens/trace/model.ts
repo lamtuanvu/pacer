@@ -1,11 +1,10 @@
-import type { TaskDetail } from "../../../../src/core/task-detail";
-import type { scopedWorkTree } from "../../../../src/core/work";
+import type { ScopedWorkTree, TaskDetail } from "@pacer/view-model/wire/core";
 import { runnerAgent } from "@pacer/view-model/agents";
 import { compactCount } from "@pacer/view-model/task-tree";
 import { kindCopy, reasonCopy, timelineCopy } from "@pacer/view-model/copy";
 import { executorLabel, taskStatus } from "@pacer/view-model/words";
 
-export type TraceTree = ReturnType<typeof scopedWorkTree>;
+export type TraceTree = ScopedWorkTree;
 export type TraceNode = TraceTree["nodes"][number];
 export interface TraceDecision {
   attempt: number;

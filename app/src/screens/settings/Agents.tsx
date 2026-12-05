@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ExecutorRow } from "@pacer/view-model/read-model/types";
-import type { TierTargets } from "../../../../src/dispatch/types";
+import type { TierTargets } from "@pacer/protocol-schema/dispatch/types";
 import { markAgent } from "@pacer/view-model/agents";
 import { executorReadiness, machineHardCap } from "@pacer/view-model/capacity";
 import { ago } from "@pacer/view-model/time";
@@ -28,7 +28,7 @@ import { UsageMeter } from "../../ds/UsageMeter";
 import { useDialogs } from "../../ds/useDialogs";
 import { agentCaption, modelChanges, modelCoverage } from "../../model/agents";
 import { accountRecord, type Account } from "../../model/accounts";
-import type { UsageState } from "../../../../src/types";
+import type { UsageState } from "@pacer/protocol-schema/shared/usage-types";
 import { moveExecutor } from "../../model/executor-settings";
 import { tierLabels } from "../../model/executor-models";
 import type { ConfigData } from "../../model/strategy";

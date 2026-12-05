@@ -1,3 +1,3 @@
 /** Shared routing-preview types for the Dispatch, Delegate and New task screens. `homeModel` went with the v1 budget (ADR 0030). */
-export interface Runner { eligibility?: import("../../../src/evidence/types").EligibilityDecision; id: string; state: "ok" | "blocked" | "broken" | "exhausted"; until: number | null; reason: string | null }
-export interface Routing { policy?: {source:"project";repoKey:string;rev:number;executors:string[]}; ranked: { id: string; verdict: string; reason: string; eligibility?: import("../../../src/evidence/types").EligibilityDecision }[]; excluded: { id: string; reason: string }[] }
+export interface Runner { eligibility?: import("@pacer/protocol-schema/shared/evidence-types").EligibilityDecision; id: string; state: "ok" | "blocked" | "broken" | "exhausted"; until: number | null; reason: string | null }
+export interface Routing { policy?: {source:"project";repoKey:string;rev:number;executors:string[]}; ranked: { id: string; verdict: string; reason: string; eligibility?: import("@pacer/protocol-schema/shared/evidence-types").EligibilityDecision }[]; excluded: { id: string; reason: string }[] }

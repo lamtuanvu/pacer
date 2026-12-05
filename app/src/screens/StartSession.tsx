@@ -10,7 +10,7 @@ import {
 import { SectionHeading } from "../ds/SectionHeading";
 import { agentInfo } from "@pacer/view-model/agents";
 import type { RepoRef } from "@pacer/view-model/read-model/types";
-import type { SessionPreparation } from "../../../src/session/capabilities";
+import type { SessionPreparation } from "@pacer/view-model/wire/session";
 import {
   blankSession,
   sessionCreateParams,

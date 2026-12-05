@@ -10,16 +10,10 @@ import { readCachedCatalog, type CatalogModel } from "../endpoints/catalog";
 import type { SetupDeps } from "../core/opencode-setup";
 import { cliModels, codexModels } from "./agent-listings";
 
-export interface AvailableModel { id: string; name?: string; context?: number; output?: number; tools?: boolean; costIn?: number | null; costOut?: number | null; release?: string }
-/**
- * Where a listing came from. `codex` (Codex's saved model list), `cursor` (`cursor-agent models`) and `agy`
- * (`agy models`) feed only the Add-a-model pick list; clients treat a source they don't know as a plain listing.
- */
-export type ModelSource = "opencode" | "connection" | "codex" | "cursor" | "grok" | "agy" | "discovery" | "none";
+export type { AvailableModel, AvailableModels, ModelSource } from "@pacer/view-model/wire/models";
+import type { AvailableModel, AvailableModels, ModelSource } from "@pacer/view-model/wire/models";
 /** Listings that run a CLI, and so are cached. */
 const CACHED: readonly unknown[] = ["opencode", "cursor", "grok", "agy"];
-/** `provider` names a listing for display: the account's provider for OpenCode accounts, else the account name. */
-export interface AvailableModels { runner: string; source: ModelSource; models: AvailableModel[] | null; fetchedAt: number; note?: string; provider?: string }
 
 /** CLI listings (OpenCode, Cursor, Antigravity) are cached for ten minutes; connection lists and Codex's saved list are read fresh every call. */
 const TTL_S = 600;

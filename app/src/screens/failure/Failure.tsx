@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import type { TaskDetail, RetryOption } from "../../../../src/core/task-detail";
+import type { TaskDetail, RetryOption } from "@pacer/view-model/wire/core";
 import { markAgent } from "@pacer/view-model/agents";
 import { reasonCopy } from "@pacer/view-model/copy";
 import { executorLabel } from "@pacer/view-model/words";

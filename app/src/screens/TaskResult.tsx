@@ -4,7 +4,7 @@ import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../workspace/
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { answerSteps, sendBackSteps, userStartedRoot, withManagedFallback } from "@pacer/view-model/managed-root";
-import type { TaskDetail } from "../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import type { ApiTask } from "@pacer/view-model/read-model/types";
 import { readableBrief } from "@pacer/view-model/brief";
 import { COORDINATES, answerDeliveryWords, executorLabel, managedSkipWords, taskOutcome, taskStatus } from "@pacer/view-model/words";

@@ -11,7 +11,7 @@ import { SetupHealthGate, type SetupHealthSummary } from "./screens/setup/SetupH
 import { render } from "preact";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { createApi } from "./data/api";
-import type { SetupChecklist } from "../../src/setup/checklist";
+import type { SetupChecklist } from "@pacer/view-model/wire/setup-checklist";
 import { TaskContext } from "./screens/task-shared";
 import { createStore } from "./data/store";
 import { inheritQuery, resolveRouteBeforeRender, setupCompleteFrom, titleFor } from "./router";

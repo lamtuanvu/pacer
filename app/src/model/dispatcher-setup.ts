@@ -1,4 +1,4 @@
-import type { DispatchConfig } from "../../../src/dispatch/types";
+import type { DispatchConfig } from "@pacer/protocol-schema/dispatch/types";
 import type { Rule } from "./executors";
 
 export { moveKey, positionAnnouncement } from "../ds/SortableList";

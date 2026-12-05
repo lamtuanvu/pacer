@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
-import type { ViewDocument as PluginDocument } from "../../../src/plugins/ui-schema";
-import type { PluginInfo } from "../../../src/plugins/registry";
+import type { ViewDocument as PluginDocument } from "@pacer/protocol-schema/plugin/ui-schema";
+import type { PluginInfo } from "@pacer/view-model/wire/plugins";
 import { useTaskContext } from "../screens/task-shared";
 import { PluginContext } from "./catalog";
 import { ViewDocument, type ViewAction } from "./ViewDocument";

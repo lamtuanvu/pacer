@@ -6,7 +6,7 @@ import type { Tone } from "@pacer/view-model/words";
 export interface Rule { kinds?: string[]; executors: string[] }
 export interface RoutingRules { rules: Rule[]; available: string[] }
 export function runnerAccount(id: string, accounts: Account[]) { return accounts.find(a => a.runners?.includes(id) || a.name === id.split("#")[1]?.split("@")[0]); }
-export function routingStatus(route?: { verdict?: string; reason?: string; eligibility?: import("../../../src/evidence/types").EligibilityDecision }): {label:string; tone:Tone} {
+export function routingStatus(route?: { verdict?: string; reason?: string; eligibility?: import("@pacer/protocol-schema/shared/evidence-types").EligibilityDecision }): {label:string; tone:Tone} {
   if (route?.eligibility) return eligibilityPresentation(route.eligibility, Date.now()/1000);
   const verdict=route?.verdict?.toUpperCase();
   if (verdict === "AHEAD") return {label:"Ahead of pace",tone:"warn"};

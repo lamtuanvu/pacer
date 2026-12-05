@@ -26,35 +26,8 @@ import { attemptRecording } from "../session/service";
 import type { Ctx } from "../types";
 import { diff, get, userStartedRoot, type DiffFile } from "./tasks";
 
-export interface Cost {
-  executor: { account: string; deltaPct: number | null; window: string | null; reason?: "shared" | "no_reading" } | null;
-  planner: null;
-}
-export interface RetryOption { id: string; state: ExecutorRow["state"]; reason: string }
-export interface TaskDetail extends ApiTask {
-  /** `userStarted`: a root a person started, which keeps the usual task controls; its children use the Work tab. */
-  work?: {rootId:string;parentId:string|null;depth:number;allowDelegation?:boolean;userStarted?:boolean};
-  /** Why a task a person started cannot coordinate sub-agents; copy comes from `managedSkipWords`. */
-  managedSkip?: {reason:string};
-  brief: Brief;
-  attempts: (Attempt & { log: string; recording?: boolean })[];
-  /** Token roll-up for this task, with the split per agent. */
-  tokens?: TokenRollup;
-  routing: RoutingNote | null;
-  cost: Cost;
-  acceptance: { cmd: string | null; state: "pending" | "running" | "passed" | "failed" | "none"; tail: string; durationS?: number; summary?: string; machine: string | null };
-  summary: string | null;
-  branch: string | null;
-  base: string | null;
-  machine: string | null;
-  startedAt: number | null;
-  endedAt: number | null;
-  files: DiffFile[];
-  retryOptions: RetryOption[];
-  policyError?: string;
-  timeline: { at: number; text: string }[];
-  derived?: { files: "ready" | "unavailable"; branch: "ready" | "unavailable"; retryOptions: "cached"; timeline: "ready" | "partial" };
-}
+export type { Cost, RetryOption, TaskDetail } from "@pacer/view-model/wire/core";
+import type { Cost, RetryOption, TaskDetail } from "@pacer/view-model/wire/core";
 
 async function optionsFor(ctx: Ctx, task: TaskRecord, cacheOnly = false): Promise<RetryOption[]> {
   let strategy;

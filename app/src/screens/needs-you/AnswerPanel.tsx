@@ -1,7 +1,7 @@
 import { workActionRequestId } from "@pacer/view-model/work/action-id";
 import { useWorkspaceKey, useWorkspaceState } from '../../workspace/state';
 import { useId, useState } from "preact/hooks";
-import type { TaskDetail } from "../../../../src/core/task-detail";
+import type { TaskDetail } from "@pacer/view-model/wire/core";
 import { agentInfo, markAgent } from "@pacer/view-model/agents";
 import { durationWords } from "@pacer/view-model/time";
 import { AgentMark } from "../../ds/AgentMark";

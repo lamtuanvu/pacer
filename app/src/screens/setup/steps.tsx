@@ -1,7 +1,7 @@
 import type { TargetedKeyboardEvent } from 'preact';
-import type { RunnerRow } from '../../../../src/core/runners';
-import type { ProviderStatus } from '../../../../src/engine/rank';
-import type { TaskDetail } from '../../../../src/core/task-detail';
+import type { RunnerRow } from '@pacer/view-model/wire/core';
+import type { ProviderStatus } from '@pacer/view-model/wire/engine';
+import type { TaskDetail } from '@pacer/view-model/wire/core';
 import { agentInfo, runnerAgent } from '@pacer/view-model/agents';
 import { executorStatus, paceStatus, taskStatus } from '@pacer/view-model/words';
 import { usageView } from '@pacer/view-model/usage';

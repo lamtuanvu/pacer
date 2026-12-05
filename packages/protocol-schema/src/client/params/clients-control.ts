@@ -9,3 +9,4 @@ export const clientAction = z.discriminatedUnion('type', [
   z.object({type: z.literal('launch-at-login'), enabled: z.boolean()}),
   z.object({type: z.literal('quit')}),
 ]);
+export type ClientAction = z.infer<typeof clientAction>;

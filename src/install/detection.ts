@@ -15,7 +15,8 @@ export const AGENT_BINS = {
   cursor: ["cursor-agent", "cursor"],
   opencode: ["opencode"],
 } as const;
-export type AgentId = keyof typeof AGENT_BINS;
+export type { AgentDetection, AgentId } from "@pacer/view-model/wire/install";
+import type { AgentDetection, AgentId } from "@pacer/view-model/wire/install";
 export interface AgentPlan {
   id: AgentId;
   name: string;
@@ -53,13 +54,6 @@ export function agentPlans(
     }));
 }
 
-export interface AgentDetection {
-  agent: AgentId;
-  found: boolean;
-  version: string | null;
-  path: string | null;
-  install_hint: string;
-}
 /** Probe policy/cache stay host-owned; plugin owns detection interpretation and hints. */
 export async function detectAgents(
   ctx: Ctx,

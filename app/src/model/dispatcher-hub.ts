@@ -1,7 +1,7 @@
 import { parse as parseYaml } from "yaml";
-import { dispatchConfigSchema, type ModelRecord, type TierTargets } from "../../../src/dispatch/types";
-import { TIERS } from "../../../src/dispatch/candidates";
-import { fallbackTier } from "../../../src/dispatch/tier-fallback";
+import { dispatchConfigSchema, type ModelRecord, type TierTargets } from "@pacer/protocol-schema/dispatch/types";
+import { TIERS } from "@pacer/protocol-schema/dispatch/tiers";
+import { fallbackTier } from "@pacer/view-model/dispatch/tier-select";
 import { selectModel } from "@pacer/view-model/dispatch/tier-select";
 import { executorLabel } from "@pacer/view-model/words";
 import type { Rule } from "./executors";

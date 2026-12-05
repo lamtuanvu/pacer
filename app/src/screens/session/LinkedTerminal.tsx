@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { SessionFileRequest, SessionFileResult } from "../../../../src/session/files";
+import type { SessionFileRequest, SessionFileResult } from "@pacer/view-model/wire/session";
 import { Button } from "../../ds/Button";
 import { LazyTerminal } from "../../term/LazyTerminal";
 import type { TerminalViewProps } from "../../term/term";

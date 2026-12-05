@@ -3,7 +3,7 @@ import { ImmediateSave } from "../../ds/ImmediateSave";
 import { ImmediateSetting } from "./ImmediateSetting";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { Checkbox, Disclosure, Switch } from "../../ds/Controls";
-import type { UpdateStatus } from "../../../../src/update/desktop/types";
+import type { UpdateStatus } from "@pacer/view-model/wire/update-status";
 import { desktopUpdateView, desktopUpdateFeedback, desktopAdoptionConfirmation, updateIntent, channelCatchUpNote, NIGHTLY_CHANNEL_WARNING, type DesktopAction } from "@pacer/view-model/updates";
 import { SegmentedControl } from "../../ds/Patterns";
 import { useActions } from "../../data/action-context";
