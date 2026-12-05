@@ -2,7 +2,7 @@
 
 The Rust plugin SDK for pacer, implementing the `@pacer/plugin` wire contract.
 
-Version 0.4 supports plugin protocol 1.x. SDK and protocol crate versions are independent of the pacer application version.
+Version 0.8 supports plugin protocol 1.x. SDK and protocol crate versions are independent of the pacer application version.
 
 ## Install
 
