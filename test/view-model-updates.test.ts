@@ -53,6 +53,8 @@ test("desktop view uses authoritative actions for ready, waiting and unavailable
   expect(desktopUpdateView(waiting).detail).toBe("Update will install when 2 running tasks finish. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.");
   expect(desktopUpdateView(desktopStatus({ phase: "waiting", actions: ["cancel"], blockers: [{ kind: "task", id: "t1", label: "One" }] })).detail)
     .toBe("Update will install when 1 running task finishes. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.");
+  expect(desktopUpdateView(desktopStatus({ phase: "waiting", actions: ["cancel"], blockers: [] })).detail)
+    .toBe("The update will start after active work finishes. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.");
   expect(desktopUpdateView(desktopStatus({ phase: "installing", actions: [] }))).toMatchObject({ primary: null, cancellable: false });
   expect(desktopUpdateView(desktopStatus({ ownership: "attached", actions: [] })).primary).toBeNull();
 });

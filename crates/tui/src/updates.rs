@@ -450,3 +450,32 @@ pub(crate) fn wrap_path_units(path: &str, w: usize) -> Vec<Vec<u16>> {
     }
     lines
 }
+
+#[cfg(test)]
+mod tests {
+    use super::view;
+    use serde_json::json;
+
+    /// Same strings as test/view-model-updates.test.ts: the TS and Rust surfaces must agree.
+    #[test]
+    fn waiting_detail_names_the_pause_for_none_one_and_many_blockers() {
+        let waiting = |blockers: serde_json::Value| {
+            view(&json!({ "phase": "waiting", "actions": ["cancel"], "blockers": blockers })).detail
+        };
+        let pause = "After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.";
+        assert_eq!(
+            waiting(json!([])),
+            format!("The update will start after active work finishes. {pause}")
+        );
+        assert_eq!(
+            waiting(json!([{ "kind": "task", "id": "t1", "label": "One" }])),
+            format!("Update will install when 1 running task finishes. {pause}")
+        );
+        assert_eq!(
+            waiting(
+                json!([{ "kind": "task", "id": "t1", "label": "One" }, { "kind": "session", "id": "s1", "label": "Two" }])
+            ),
+            format!("Update will install when 2 running tasks finish. {pause}")
+        );
+    }
+}
