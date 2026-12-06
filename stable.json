@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "version": "0.21.1",
-  "notes": "### Changed\n\n- Desktop updates never wait forever. Work that can survive the update keeps running, as before. After 2 minutes, pacer pauses running tasks that still block the update. It stops them once they are recorded, and resumes them by retry after the update installs, rolls back or is cancelled; each retry keeps its worktree and explains the pause to the agent. After 10 minutes nothing blocks the update. See [Updates never wait forever](docs/desktop-updates.md#updates-never-wait-forever).\n\n### Fixed\n\n- Desktop updates no longer wait on runs left over from before the last restart of the Mac, or on internal queue leases whose release failed while the update database was busy.\n- A waiting update request clears itself once its version is installed another way, for example by hand.",
-  "pub_date": "2026-12-06T07:40:58.000Z",
+  "version": "0.21.2",
+  "notes": "### Changed\n\n- Settings → Dispatcher is now one page, **Who can run what**. It shows the active profile, warnings with their fixes, the order pacer applies its rules (repository, task-kind and default lists, then how it picks), profile switching with an inline comparison, and **Try a task**. The separate Profiles tab is gone; `#/settings/profiles` opens the new page.\n- While a desktop update waits, Settings → Updates and the terminal dashboard say that pacer pauses running tasks after about 2 minutes so the update can install, and that paused work resumes afterwards.\n\n### Fixed\n\n- After the target version was installed by hand, Settings → Updates no longer shows a stale \"Desktop update adapter could not complete the operation\" error; the update status returns to up to date.",
+  "pub_date": "2026-12-06T12:32:18.000Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.1/desktop-pacer-0.21.1-darwin-aarch64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z1RZN2Z4czJQbm9jUExkemlDclRHOTNNRzZ1Y0dqclIrVDgxZk9Ud2RNelQ2QUxOTE12S0JscHpoZ2tlQ2xqQlpWb1hBb3NCSE8xcGZITGxLL09GL1FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTQzNTMxCWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjEtZGFyd2luLWFhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMjEuMQpINWx5MW13OHE2QmRTRHFGbHh5TVlhZEc3aVlNeHFCR3cyS3hXOS9UNVBSdzlidmhwdllKMElFd0xwL21YWTJNd0pCcVV6M2JtS21OVTlaWUlvTENCUT09Cg==",
-      "sha256": "fd877ecd4912e27d07503e8334bfb3d5f7526e2e0843ed04a6e94b2c88415c77",
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.2/desktop-pacer-0.21.2-darwin-aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z1lTTXN0MTNhcFFvOGJFbEpjcldSV2UyM0lqVWQ1cnFUTUVSRTJpS2VCdndQRE00eWYwR1puUmd6TnQ3TW5jOVl2MDRPbmdmZkhxMS9CWlF4MUtGamdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYxMTExCWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjItZGFyd2luLWFhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMjEuMgpkWlJPOEVwd1NKYzFueG1JMEJZYUxmQkdwZ2doWUNJMXExekRYcUF5ZFBpUW9DL0MzZ3RjYkdRSDFpZVZUa0FqMWFyMDd0NlF3OStJZVgrUHF4MmJEQT09Cg==",
+      "sha256": "8313d562c48f9be640f378a169c6c3d818a50942aadd3ce0b148853a5ee0e93b",
       "bundleId": "dev.pacer.desktop",
       "protocolMajors": [
         3
@@ -16,9 +16,9 @@
       "rollbackCompatible": true
     },
     "darwin-x86_64": {
-      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.1/desktop-pacer-0.21.1-darwin-x86_64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z2VwOGR3b1NKU05hQ3pNa25qcUlTdDEwR1BPRXMyWXdKWlFVMWNIKzFoSXZHaDVScmRPbFlqckthTDRvdUtESUVxb09hajZDMWNCWmt1eCtCOFpHQWdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTQzNDkzCWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjEtZGFyd2luLXg4Nl82NC5hcHAudGFyLmd6CXZlcnNpb246MC4yMS4xCkJzMzZtdjFBZytoZVlwY0V4NGI1b25UUTUyYWVaQmx1MEhOZ0RCeFdOZ05JZWVmRXZwMEIyNW5rSVdyRlRHTXJ5UzFSRmVGWVVEcS9qZEZCZFNoNUF3PT0K",
-      "sha256": "03cd8d3166bd1ad94ce2600643356bed5924166a3f109dc5ef31b759e6620af9",
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.2/desktop-pacer-0.21.2-darwin-x86_64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z1FvdWp4TWZXOE9aTWpzSzcyek04WGV0WlpaazRzbFdSLzFZSzNCYjJQRzVBRDFsTU5JNGoyQ3VOam04cFRzb1UyRmRHZktRT0xuQjZtSXpqOUpqUWdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYxMzAzCWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjItZGFyd2luLXg4Nl82NC5hcHAudGFyLmd6CXZlcnNpb246MC4yMS4yCjlXWUpSWVRITzd4QmVid2t2bi9MZUJCY1I0d2l0amNnbm5xMkZEUGRtelVEWkJUNkxHbW9KeWhFMmVnaHgrODB0YXlJakJGc2RqRklXS0gxNS9FVUJ3PT0K",
+      "sha256": "b352fad40416f5903bb73d6da4d6112528efd4b89b2b4f4dc6a2ebb345b708f7",
       "bundleId": "dev.pacer.desktop",
       "protocolMajors": [
         3
