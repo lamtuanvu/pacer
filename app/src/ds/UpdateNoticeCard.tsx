@@ -7,7 +7,7 @@ export function UpdateNoticeCard({ version, restart, later, busy, children }: {
 }) {
   return <aside className="pc-update-notice" aria-label="Desktop update" aria-busy={busy}>
     <div role="status" aria-live="polite"><strong>Update ready · {version}</strong></div>
-    <p>Restart when you’re ready. Active work will finish first.</p>
+    <p>Restart when you’re ready. Running tasks keep going or pause briefly, then resume after the update.</p>
     <div className="row-actions">
       <Button variant="primary" aria-disabled={busy} onClick={() => { if (!busy) restart(); }}>Restart to update</Button>
       <Button aria-disabled={busy} onClick={() => { if (!busy) later(); }}>Later</Button>

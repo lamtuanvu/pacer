@@ -45,7 +45,7 @@ export function DesktopUpdate({ status, showIdentity = false, initialConfig }: {
     if (pending.current || !state.connected) return;
     pending.current = true;
     try {
-      if (action === "restart" && !await dialogs.confirm(`Restart pacer to install ${status.target}? Active work and sessions will be allowed to finish first.`, "Restart to update", "Restart to update")) return;
+      if (action === "restart" && !await dialogs.confirm(`Restart pacer to install ${status.target}? Sessions keep running. Tasks that can't keep running pause after about 2 minutes and resume after the update.`, "Restart to update", "Restart to update")) return;
       if (action === "adopt" && !await dialogs.confirm(desktopAdoptionConfirmation(available), "Use the desktop service", "Use the desktop service")) return;
       const request = intent(available, action, { autoDownload });
       setBusy(true); setError(undefined); setFeedback(undefined);

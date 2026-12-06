@@ -14,6 +14,18 @@ test("notice offers only a ready, authorized version and respects per-installati
   for (const status of [{ ...ready, phase: "downloading" as const }, { ...ready, target: null }, { ...ready, actions: [] }]) expect(updateNotice([status], new Set())).toBeNull();
 });
 
+test("notice never offers a version that is not newer than what runs", () => {
+  const ready = desktopStatus({ phase: "ready", current: "0.20.0", target: "0.21.0", actions: ["restart"] });
+  expect(updateNotice([ready], new Set(), "0.20.0")).toEqual(ready);
+  // A stale entry from before a manual install: the service already runs a newer version.
+  expect(updateNotice([ready], new Set(), "0.21.1")).toBeNull();
+  expect(updateNotice([ready], new Set(), "0.21.0")).toBeNull();
+  expect(updateNotice([{ ...ready, current: "0.21.0" }], new Set())).toBeNull();
+  // Unknown or non-release versions keep the authorized offer.
+  expect(updateNotice([ready], new Set(), null)).toEqual(ready);
+  expect(updateNotice([ready], new Set(), "0.0.0-test")).toEqual(ready);
+});
+
 test("notice uses an accessible nonmodal panel and explicit restart/later controls", () => {
   const html = renderToString(<UpdateNoticeCard version="0.2.4" restart={() => {}} later={() => {}} busy={false}/>);
   expect(html).toContain("Update ready");
