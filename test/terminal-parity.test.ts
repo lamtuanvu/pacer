@@ -48,7 +48,7 @@ async function launch(agent: Agent, mode: "interactive" | "headless") {
   mkdirSync(dump);
   // The agent is reachable only through the profile's PATH, as with a tool manager.
   const report = mode === "interactive" ? `bun "$PACER_TEST_CLI" report --task "$PACER_TASK_ID" --outcome done --summary parity` : "";
-  writeFileSync(join(profileBin, BINARY[agent]), `#!/bin/sh\n[ "$1" = create-chat ] && { echo chat-1; exit 0; }\n[ "$1" = --version ] && { echo "codex-cli 0.164.0"; exit 0; }\n/usr/bin/env -0 > ${JSON.stringify(join(dump, "env"))}\numask > ${JSON.stringify(join(dump, "umask"))}\nprintf '%s\\0' "$@" > ${JSON.stringify(join(dump, "argv"))}\n${report}\n`);
+  writeFileSync(join(profileBin, BINARY[agent]), `#!/bin/sh\n[ "$1" = create-chat ] && { echo chat-1; exit 0; }\n[ "$1" = --version ] && { echo "${agent === "cursor" ? "2026.11.30-6facbbb" : "codex-cli 0.164.0"}"; exit 0; }\n/usr/bin/env -0 > ${JSON.stringify(join(dump, "env"))}\numask > ${JSON.stringify(join(dump, "umask"))}\nprintf '%s\\0' "$@" > ${JSON.stringify(join(dump, "argv"))}\n${report}\n`);
   chmodSync(join(profileBin, BINARY[agent]), 0o755);
   const shell = fakeLoginShell(root, `export PATH="${profileBin}:${dirname(process.execPath)}:$PATH" PROFILE_ONLY=from-profile LANG=en_US.UTF-8 HTTPS_PROXY=http://proxy.invalid:3128 PACER_HOME=/profile/must/not/win NO_COLOR=1 CLAUDE_CONFIG_DIR="${join(root, "profile-claude")}"\numask 027`);
   const ctx = fakeCtx();

@@ -9,7 +9,8 @@ import { loadStrategy } from "../config/strategy";
 import { parseRunnerId } from "../config/runner-id";
 import { providerEnv } from "../exec/launch";
 import { execProcess, executorEnv } from "../exec/process";
-import { profileKeys, terminalEnv } from "../exec/login-env";
+import { compatibleBuildSession, incompatibleTakeover, isCursorFamily, resolveBuildCli } from "../exec/cursor-cli";
+import { cachedLoginPath, profileKeys, strictServiceEnv, terminalEnv } from "../exec/login-env";
 import { stopRun } from "../supervisor/run";
 import { CoreError } from "../core/errors";
 import { validateTaskId } from "./targets";
@@ -26,7 +27,7 @@ export function takeoverAvailability(task: TaskRecord): {available: boolean; rea
     : (task.backend && task.backend !== "direct") || task.result?.backend === "orca" ? "Take over requires the direct backend."
     : !run ? "Take over requires an active run."
     : run.takeover || task.takeover?.state === "starting" || existsSync(join(run.dir, "interactive.json")) ? "This task is already interactive or being taken over."
-    : agent === "agy" || !["codex", "claude-code", "cursor", "opencode"].includes(agent ?? "") ? missingSession(run.executor)
+    : agent === "agy" || !["codex", "claude-code", "cursor", "grok", "opencode"].includes(agent ?? "") ? missingSession(run.executor)
     : !run.agentSession && agent !== "opencode" ? missingSession(run.executor) : undefined;
   return reason ? {available: false, reason} : {available: true};
 }
@@ -93,6 +94,16 @@ async function takeoverTaskAdmitted(ctx: Ctx, id: string, by?: string) {
         if (found) session = {id:found, source:"lookup"};
       }
     } catch { /* no discoverable session: use the same explicit refusal below */ }
+  }
+  const agent = parseRunnerId(run.executor)?.agent ?? run.executor;
+  if (session && isCursorFamily(agent)) {
+    const strict = ctx.env.PACER_ENFORCEMENT_MODE === "strict";
+    const base = strict ? strictServiceEnv(ctx.env) : await terminalEnv(ctx.env,{cwd:ctx.home,workdir:run.workdir});
+    const env = executorEnv(base.env,{},id,profileKeys(base));
+    const path = strict ? ctx.env.PATH : cachedLoginPath(ctx.env,ctx.home) ?? ctx.env.PATH;
+    const identity = await resolveBuildCli(ctx,path,env,agent,false,true);
+    if (identity.reason) throw new CoreError("conflict",identity.reason);
+    if (!compatibleBuildSession(session,agent,identity.kind)) throw new CoreError("conflict",incompatibleTakeover);
   }
   if (!session) throw new CoreError("conflict", missingSession(run.executor));
   const at = Date.now() / 1000, request = {at, ...(by ? {by} : {}), sessionId:session.id};

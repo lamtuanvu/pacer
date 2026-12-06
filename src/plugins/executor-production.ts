@@ -1,6 +1,6 @@
 import { activeDeadlineExpired, humanDriving } from "../supervisor/active-time";
 import { EXECUTOR_ARGV_BYTES } from "../exec/launch";
-import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { CoreError } from "../core/errors";
@@ -28,7 +28,7 @@ import { issueOwnedWorktreeGrant } from "./executor-worktree";
 import { admitOwnedRemotePrepare } from "./executor-remote-prepare";
 import type { CallResources } from "./authority";
 import { checkoutOccupied } from "./executor-checkout";
-import { planOwnedLaunch } from "./executor-launch-plan";
+import { pinOwnedExecutable, planOwnedLaunch } from "./executor-launch-plan";
 import { type RunMonitor, startRunMonitor } from "./executor-run-monitor";
 
 interface ExecutorCaller {
@@ -165,11 +165,7 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
     launch.stdin !== undefined && Buffer.byteLength(launch.stdin, "utf8") > 262144 ||
     plan.files.some(file => file.name === "prompt.md" && Buffer.byteLength(file.content, "utf8") > 8 * 1024 * 1024))
     throw new CoreError("invalid_input", "executor launch exceeds the plugin limits (4096 bytes per argument, 262144 bytes stdin, 8 MiB prompt file)");
-  const selected = ctx.which(launch.argv[0]!);
-  if (!selected) throw new CoreError("plugin_unavailable", "executor binary is unavailable");
-  const executable = realpathSync(selected), stat = statSync(executable);
-  if (!stat.isFile() || !(stat.mode & 0o111))
-    throw new CoreError("plugin_unavailable", "executor binary is not executable");
+  const pin = plan.cursorPin ?? pinOwnedExecutable(ctx.which(launch.argv[0]!));
   const admitted = readTask(ctx, task.id);
   if (!admitted || admitted.state !== "running" || admitted.stopPending ||
     admitted.executorProvider !== providerId || admitted.attempts.length + 1 !== attempt ||
@@ -178,9 +174,7 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
   const resources: CallResources = { reads: [], commands: [], stores: [],
     ...(worktreeGrant ? { worktree: worktreeGrant } : {}),
     executorClaim: { taskId: task.id, attempt, providerId, executor: cfg.id,
-      workdir, launch: { argv: launch.argv, cwd: workdir, executable,
-        executableIdentity: { dev: stat.dev, ino: stat.ino, size: stat.size,
-          mtimeMs: stat.mtimeMs, mode: stat.mode }, env: plan.env,
+      workdir, launch: { argv: launch.argv, cwd: workdir, ...pin, env: plan.env,
         ...(launch.stdin === undefined ? {} : { stdin: launch.stdin }),
         ...(interactive ? { session: "interactive" as const } : {}),
         ...(plan.files.length ? { files: plan.files } : {}),

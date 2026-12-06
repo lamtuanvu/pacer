@@ -1,5 +1,6 @@
 {
   "params": [
+    {"name":"runner.add","input":{"interactive":"runner-add","agent":"grok","worktree":""},"output":{"interactive":"runner-add","worktree":""}},
     {"name":"task.delegate","input":{"title":"x","dispatch":{"model":"m"}},"output":{"title":"x"}},
     {"name":"client.register","input":{"kind":"desktop","capture":true},"output":{"kind":"desktop"}},
     {"name":"client.register","input":{"kind":"desktop","capture":true,"notification_permission":"authorized","notification_alerts":"banner"},"output":{"kind":"desktop"}},

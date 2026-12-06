@@ -1,3 +1,4 @@
+import { cursorCliReason } from "../src/exec/cursor-cli";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { execFileSync } from "node:child_process";
@@ -41,7 +42,7 @@ function executables(dir: string, codexFails = false): string {
   const script = (name: string, body: string) => { writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`); chmodSync(join(dir, name), 0o755); };
   script("claude", 'echo "2.1.281 (Claude Code)"');
   script("codex", codexFails ? 'echo "codex: broken install" >&2; exit 1' : 'echo "codex-cli 0.164.0"');
-  script("cursor-agent", 'echo "2026.11.01-abc"');
+  script("cursor-agent", 'echo "2026.11.01-abcdef0"');
   script("opencode", 'echo "1.2.3"');
   return dir;
 }
@@ -289,6 +290,13 @@ test("Rust previews and explains ladder dispatch like TypeScript", async () => {
     return dir;
   }) as [string, string]);
   const isolated = fresh("pacer-preview-reference-");
+  // These cache-only previews exercise routing with installed, previously verified executors.
+  for (const [i, homes] of twins.entries()) {
+    const bin = cases[i]!.bin ?? BIN;
+    for (const home of homes) {
+      expect(await cursorCliReason(fakeCtx({home, pacerHome: home, now: NOW}), join(bin, "cursor-agent"), bin + ":/usr/bin:/bin")).toBeUndefined();
+    }
+  }
   const expected = JSON.parse(await run([process.execPath, "-e", reference], JSON.stringify(cases.map((c, i) => ({
     op: c.op, params: c.params, home: twins[i]![0], now: NOW, bin: c.bin ?? BIN, env: c.env ?? {}, patch: c.patch ?? {},
     certify: c.certify ?? [], repo: APP, forwarded: !!c.forwarded,
@@ -468,6 +476,10 @@ async function compare(transport: "stdio" | "http" | "mcp", s: Seed, list: Step[
   const ctx = seed(s, home => join(home, ".pacer"));
   cpSync(bin, join(ctx.home, "bin"), { recursive: true });
   const twins = ["native", "forward"].map(side => { const dir = fresh(`pacer-preview-${transport}-${side}-`); cpSync(ctx.home, dir, { recursive: true }); return dir; });
+  for (const dir of twins) {
+    const bin = join(dir,"bin");
+    expect(await cursorCliReason(fakeCtx({home: dir, now: Date.now()/1000}), join(bin, "cursor-agent"), bin + ":/usr/bin:/bin")).toBeUndefined();
+  }
   const [native, forwarded] = await Promise.all(twins.map((dir, i) => ({ stdio, http, mcp })[transport](dir, steps, i === 1, join(dir, cwd))));
   steps.forEach((step, i) => expect(`${step.op} ${JSON.stringify(step.params)}: ${native!.replies[i]}`).toBe(`${step.op} ${JSON.stringify(step.params)}: ${forwarded!.replies[i]}`));
   expect(native!.markers).toEqual(steps.flatMap((step, i) => step.native ? [transport === "stdio" ? `native ${step.op} ${i + 2}` : `native ${step.op}`] : []));

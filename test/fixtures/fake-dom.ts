@@ -38,7 +38,7 @@ export function installFakeDom(): () => void {
     createTextNode: (t: string) => { const n = fakeElement("#text"); n.nodeType = 3; n.data = t; return n; },
     dispatchEvent() {}, addEventListener() {}, removeEventListener() {}, getElementById: () => null, querySelector: () => null, contains: () => false, activeElement: null,
   };
-  g.window = { addEventListener() {}, removeEventListener() {}, innerHeight: 800, innerWidth: 1200, matchMedia: () => ({ matches: false }) };
+  g.window = { addEventListener() {}, removeEventListener() {}, innerHeight: 800, innerWidth: 1200, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
   g.CSSStyleSheet = class { replaceSync() {} };
   g.getComputedStyle = () => ({ getPropertyValue: () => "0px" });
   g.requestAnimationFrame = () => 0;

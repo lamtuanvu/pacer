@@ -1,3 +1,4 @@
+import { resolveBuildVersion } from "../exec/cursor-cli";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Ctx } from "../types";
@@ -44,6 +45,19 @@ export function parseCursorModels(stdout: string): AvailableModel[] {
     const id = line.slice(0, at), name = withoutMarker(trim(line.slice(at + 3)));
     if (!plainId(id)) continue;
     models.push(name ? { id, name } : { id });
+  }
+  return once(models);
+}
+
+/** Grok lists one marked ID per line under "Available models:". Signed-out defaults are public suggestions. */
+export function parseGrokModels(stdout: string): AvailableModel[] {
+  const lines = stdout.split("\n").map(trim);
+  const start = lines.indexOf("Available models:");
+  if (start < 0 || lines.includes("You are not authenticated.")) return [];
+  const models: AvailableModel[] = [];
+  for (const line of lines.slice(start + 1)) {
+    const match = /^[*-] (\S+?)(?: \(default\))?$/.exec(line);
+    if (match && plainId(match[1])) models.push({ id: match[1] });
   }
   return once(models);
 }
@@ -111,6 +125,7 @@ export function codexModels(ctx: Ctx, account: AccountCfg): AgentListing {
 
 const CLI = {
   cursor: { argv: ["cursor-agent", "models"], parse: parseCursorModels, label: "Cursor" },
+  grok: { argv: ["grok", "models"], parse: parseGrokModels, label: "Grok Build" },
   agy: { argv: ["agy", "models"], parse: parseAgyModels, label: "Antigravity" },
 } as const;
 
@@ -118,9 +133,17 @@ const CLI = {
 export async function cliModels(ctx: Ctx, agent: keyof typeof CLI): Promise<AgentListing> {
   const cli = CLI[agent];
   let r;
-  try { r = await ctx.run([...cli.argv], AGENT_LIST_TIMEOUT_MS); } catch { r = null; }
+  let argv: string[] = [...cli.argv];
+  if (agent === "grok" || agent === "cursor") {
+    const identity = await resolveBuildVersion(ctx, undefined, agent);
+    if (!identity)
+      return { models: null, note: `${cli.label} could not list its models` };
+    argv = [identity.path, "models"];
+  }
+  try { r = await ctx.run(argv, AGENT_LIST_TIMEOUT_MS); } catch { r = null; }
   if (!r || r.code !== 0 || r.timedOut) return { models: null, note: `${cli.label} could not list its models` };
-  const models = cli.parse(r.stdout);
+  const models = agent === "cursor" && r.stdout.split("\n").some(line => line.trim() === "Available models:")
+    ? parseGrokModels(r.stdout) : cli.parse(r.stdout);
   if (!models.length) return { models: null, note: `${cli.label} lists no models; check that it is signed in` };
   return { models };
 }

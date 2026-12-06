@@ -55,6 +55,7 @@ import { conversationFallback, type Excluded, rankExecutors, ruleFor } from "../
 import { balanceByLoad } from "../engine/balance";
 import { type Status, computeStatus } from "../engine/status";
 import { terminalEnv } from "../exec/login-env";
+import { isCursorCliRefusal } from "../exec/cursor-cli";
 import { brokenReason, isProviderRetrying, markBroken, readBroken, repoFingerprint } from "../exec/broken";
 import { directBackend, selectBackend } from "../exec/backend";
 import { type AttemptOutcome, resumeAttempt } from "../exec/direct";
@@ -1031,7 +1032,8 @@ async function runTaskOnce(ctx: Ctx, id: string, deps: RunnerDeps, ownership:{cl
         return finish(ctx,id,{status:"needs_input", executor:pick, model:cfg.model, ...v, report:out.report, backend:attemptedBackend, ...(out.worktree ? {worktree:out.worktree} : {})});
       }
       if (out.attempt.brokenReason) {
-        markBroken({ ...ctx, now: Date.now()/1000 }, pick, out.attempt.brokenReason);
+        // Cursor identity is scoped to the executable and is rechecked as soon as it changes.
+        if (!isCursorCliRefusal(out.attempt.brokenReason)) markBroken({ ...ctx, now: Date.now()/1000 }, pick, out.attempt.brokenReason);
         lastBroken = { brokenExecutor: pick, brokenReason: out.attempt.brokenReason };
         if (pick === task.requestedExecutor) requestedUnavailable = `broken: ${out.attempt.brokenReason}`;
         // An owned launch failure settles here; an owned run stopped for a provider retry loop moves on like a limit.

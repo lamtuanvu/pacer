@@ -34,6 +34,7 @@ whichever occurs first. It cannot authorize subsequent changes or deployments.
 
 | Date | Decision | Rules affected | Decided by | Source |
 |------|----------|----------------|------------|--------|
+| 2026-12-03 | Proposed: the native terminal screen is an in-tree xterm-compatible emulator (`pacer-screen`, a port of xterm.js's parser table and decoder; no dependencies), gated by `scripts/replay-gate` against the xterm.js 6 UnicodeV6 oracle; B5-1 and B5-2 add no engine dependency; B5-2 meets the gate except 48 of 2,000 fuzz replay round trips. Published engines are not chosen because each needs a width patch (15,883 code points differ from `unicode-width` 0.2.3, 14,858 from 0.2.2) plus parser and wrap patches; `wezterm-term` is not published. | ARCH-1; RUST-1, RUST-7; CRATE-5, CRATE-9 | Proposed; accepted on maintainer merge | [ADR 0032](../docs/decisions/0032-native-terminal-screen.md) |
 | 2026-11-25 | Runtime desktop OTA Gatekeeper policy recorded in ADR 0001's 2026-11-25 note: assess Team-ID-only and both-pin bridge trust (and fail closed on any other or unknown signer); skip the assessment only for self-signed-only trust. Gatekeeper assesses the downloaded candidate, so a bridge build updates only to a notarized Developer ID release and a self-signed bridge hotfix would be refused — intentionally stricter than release verification, which skips `spctl` for certificate-pinned builds. Records the dated ADR note; no new exception. | ADR 0001 (2026-10-20 addendum); SEC rules unchanged | Proposed with the branch; accepted on merge | [ADR 0001](../docs/decisions/0001-desktop-ota.md); scripts/release/desktop-verify.ts |
 | 2026-11-22 | Proposed amendment 0.26.0: product core values. V1: efficient engine with measured and limited resource use per task and per installation, resource-aware dispatch, automatic safe reclaim and manual cleanup. V2: reliable, cost-efficient dispatch in which every non-terminal task has a visible reason and a liveness signal and pacer acts on any stall. V3: seamless execution across machines over LAN and WAN, aimed at control from a phone or tablet. Priority: security rules are never traded; then no lost work and no silent stall, machine health (V1), cross-machine reach (V3), convenience. Value findings stay advisory until a rule adopts them. No CI or runtime change. | Constitution 0.26.0 (Core values); OD-14 to OD-16 | @lamtuanvu (stated the values; adoption on merge) | Maintainer direction, 2026-11-22 |
 | 2026-11-19 | The release workflow builds and publishes only. It drops the `ci-suite` job, the M1 gate against the built host release artifacts and the Rust plugin SDK testing-feature test, and no longer requires a CI run on the release commit. Validation — the full Bun suite and the M1 gate against the built release artifacts — runs post-merge on `main` in CI (ubuntu and macOS, with the gate log kept as an artifact); CI's Rust job keeps the SDK harness feature test. Prepare release reads the pinned commit's post-merge CI result on `main` (`scripts/release/main-ci-evidence.ts`, read-only via the GitHub API — it never dispatches or re-runs CI) and refuses to tag unless a completed, successful push run on `main` exists for that commit with every required job green: all Linux test shards, the macOS-specific job, Rust, typecheck/build and the post-merge M1 gate; a missing, in-progress, failed or partial run fails with a clear error naming the run URL and offending jobs. Trade-off accepted: a release can only tag a `main` commit whose post-merge CI is green, so a red or still-running `main` post-merge run blocks Prepare release until `main` is fixed or finishes; a path-filtered push run (docs-only or focused) does not count, so such a commit needs a full CI pass on `main` before it can release. Supersedes the 2026-11-13 decision. Motivation: v0.17.5 took 51 minutes to release, 39 of them re-running CI on the release commit. | REL-2; constitution amendment 0.24.0 (proposed); CT-1/3/5; ADR 0004 point 10 (artifact checks retained, in the post-merge gate) | @lamtuanvu (decided in conversation on 2026-11-19; adoption on merge) | [Distribution](../docs/distribution.md); release-prepare.yml; scripts/release/main-ci-evidence.ts; ci.yml post-merge M1 gate |
@@ -94,6 +95,42 @@ Design approved in conversation on 2026-10-19; adopted on 2026-10-19 when the ma
 Draft-readiness clarification in the same proposed amendment: require current report metadata and honest verdicts on drafts, but enforce all-PASS review readiness after leaving draft. Rerun CI on both draft transitions. This lets draft code tests run without misrepresenting incomplete native/manual evidence; no completion criterion or pre-merge requirement is waived.
 
 ## Exceptions
+
+### UI24-1441 — Grok Build executor verification for the first release
+
+On 2026-12-03, @lamtuanvu requested the merge and release of PR #1441 after reviewing its verification results. The maintainer separately requested that the real-account test stay unverified.
+
+This exception covers UI-2, UI-18, UI-24 and CT-11 for the following observations on #1441 and its first stable release. It expires when that release is published.
+
+- An authenticated Grok task and resume remain unverified. Signed Grok 1.x and 2.x binaries were tested signed out. Fixture executors exercised dispatch, resume, account separation and shared-alias exclusion.
+- The native picker, native tray and spoken VoiceOver remain unverified. The signed macOS fixture upgrade failed during service readiness before the candidate window opened. The web picker, browser tray, keyboard, contrast and terminal dashboard checks passed.
+- Direct runner creation through the guarded live proxy remains unverified. The proxy declined the operation before dispatch. Isolated integration tests exercised account creation through the TypeScript and Rust implementations.
+
+The independent reports retain those observations. Their readiness verdict covers the remaining required checks under this exception. The release still requires successful post-merge CI for its pinned commit, including the release artifact gates.
+
+### UI24-1427 — desktop reconnect session reuse, merge before VoiceOver and desktop live checks
+
+Granted by @lamtuanvu on 2026-12-01. The maintainer told the planner to merge PR #1427 ("merge it") after its evidence reported manual VoiceOver and the desktop CT-11 rows as UNVERIFIED.
+
+Scope: PR #1427 only. Two checks may be outstanding at merge:
+- the manual VoiceOver/spoken-output check of the "Reconnecting to pacer…" status. VO-TEMP-2026-10 expired on 2026-11-22.
+- the desktop CT-11 observations: the desktop app keeps its signed-in session across a service stall (no new sign-in, the terminal stays, no red alert), and does a full sign-in after a service restart. The live harness cannot run them: its OTA fixture apps are synthetic 0.2.4 builds that the 0.20.1 sandbox service refuses, and a same-version build collides with the installed app.
+
+What was verified instead:
+- a sandbox service paused for about 20 s, with health recovering and the TUI staying attached;
+- at probe level, a same-identity probe reuses the session and a restart gets a 401 and a full sign-in;
+- desktop unit and stub-server tests (`cargo test`, 296 pass);
+- app and browser tests, and before/after screenshots at 1440 px in light and dark;
+- contrast and keyboard/focus checks, and the accessibility tree showing the polite `role="status"` region.
+
+Independent correctness and UI/accessibility reviews passed on the code. This entry does not turn the outstanding checks into a tested PASS, and it waives nothing else: later edits, failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains #1427, the maintainer confirms that:
+- a slow-service period logs `reusing signed-in session`, with no new sign-in and no red alert;
+- a service restart signs in again;
+- VoiceOver announces the reconnect status.
+
+Expiry: that first installed build, or 2026-12-31, whichever comes first. It cannot authorize other changes.
 
 ### CT11-1092 — nightly channel, live checks deferred to the first nightly
 

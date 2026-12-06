@@ -1,13 +1,14 @@
 /** Agent identity for marks on every surface: the app draws the glyph, the TUI and status line use the colour. */
-export const AGENT_IDS = ["claude-code", "codex", "cursor", "agy", "byteplus", "local", "opencode", "gemini"] as const;
+export const AGENT_IDS = ["claude-code", "codex", "cursor", "grok", "agy", "byteplus", "local", "opencode", "gemini"] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
-export type AgentGlyph = "claude" | "openai" | "cursor" | "antigravity" | "bytedance" | "lmstudio" | "opencode" | "gemini";
+export type AgentGlyph = "claude" | "openai" | "cursor" | "grok" | "antigravity" | "bytedance" | "lmstudio" | "opencode" | "gemini";
 export interface AgentInfo { name: string; glyph: AgentGlyph | null; color: string | "ink"; tile: "tint" | "page-hairline"; monogram: string }
 
 const AGENTS: Record<AgentId, Omit<AgentInfo, "monogram">> = {
   "claude-code": { name: "Claude Code", glyph: "claude", color: "#D97757", tile: "tint" },
   codex: { name: "Codex", glyph: "openai", color: "ink", tile: "page-hairline" },
   cursor: { name: "Cursor", glyph: "cursor", color: "ink", tile: "tint" },
+  grok: { name: "Grok Build", glyph: "grok", color: "ink", tile: "tint" },
   agy: { name: "Antigravity", glyph: "antigravity", color: "#4285F4", tile: "tint" },
   byteplus: { name: "BytePlus", glyph: "bytedance", color: "#3C8CFF", tile: "tint" },
   local: { name: "Local model", glyph: "lmstudio", color: "ink", tile: "tint" },

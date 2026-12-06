@@ -193,6 +193,8 @@ async fn claim_next(
                 .as_str()
                 .ok_or("Missing capture worker credential")?
                 .to_owned();
+            // Keep the rotated credential on the Session so a later resume can restart capture.
+            session.set_capture_token(Some(credential.clone()));
             session
                 .op("desktop.capture.claim", &params(credential))
                 .await

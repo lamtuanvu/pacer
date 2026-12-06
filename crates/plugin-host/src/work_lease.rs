@@ -50,6 +50,83 @@ fn denied() -> BrokerError {
     BrokerError::Invalid("desktop work lease")
 }
 
+fn process_owner() -> String {
+    static OWNER: OnceLock<String> = OnceLock::new();
+    OWNER
+        .get_or_init(|| uuid::Uuid::new_v4().to_string())
+        .clone()
+}
+
+#[cfg(target_os = "macos")]
+fn own_process_identity() -> Option<state::Identity> {
+    use libproc::{bsd_info::BSDInfo, proc_pid::pidinfo};
+
+    static BOOT: OnceLock<Option<String>> = OnceLock::new();
+    let pid = std::process::id();
+    let raw = i32::try_from(pid).ok()?;
+    let info: BSDInfo = pidinfo(raw, 0).ok()?;
+    if info.pbi_pid != pid
+        || info.pbi_status == 5
+        || info.pbi_start_tvsec == 0
+        || info.pbi_start_tvusec >= 1_000_000
+    {
+        return None;
+    }
+    let boot = BOOT
+        .get_or_init(|| {
+            let output = std::process::Command::new("/usr/sbin/sysctl")
+                .args(["-n", "kern.bootsessionuuid"])
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let value = String::from_utf8(output.stdout).ok()?;
+            let value = value.trim();
+            let valid = value.len() == 36
+                && value.bytes().enumerate().all(|(index, byte)| {
+                    if [8, 13, 18, 23].contains(&index) {
+                        byte == b'-'
+                    } else {
+                        byte.is_ascii_hexdigit()
+                    }
+                });
+            valid.then(|| value.to_owned())
+        })
+        .as_ref()?;
+    let birth = format!("{}:{}", info.pbi_start_tvsec, info.pbi_start_tvusec);
+    Some(state::Identity {
+        pid: u64::from(pid),
+        boot_id: boot.encode_utf16().collect(),
+        birth: birth.encode_utf16().collect(),
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn own_process_identity() -> Option<state::Identity> {
+    let stat = fs::read_to_string("/proc/self/stat").ok()?;
+    let after_comm = stat.rfind(')')?.checked_add(2)?;
+    let birth = stat.get(after_comm..)?.split(' ').nth(19)?;
+    if birth.is_empty() || !birth.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let boot = boot.trim();
+    if boot.is_empty() {
+        return None;
+    }
+    Some(state::Identity {
+        pid: u64::from(std::process::id()),
+        boot_id: boot.encode_utf16().collect(),
+        birth: birth.encode_utf16().collect(),
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn own_process_identity() -> Option<state::Identity> {
+    None
+}
+
 /// Validates a file (or directory when `directory`) is private to the current
 /// user: mode has no group/other bits and the owner is us, and it is the real
 /// object (a symlink is rejected via `symlink_metadata` rather than followed).
@@ -64,11 +141,75 @@ fn private(path: &Path, directory: bool) -> Result<fs::Metadata, BrokerError> {
     Ok(m)
 }
 
+fn optional_fence(tx: &rusqlite::Transaction<'_>) -> Result<Option<bool>, BrokerError> {
+    let version: i64 = tx
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|_| denied())?;
+    let table = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reconciliation_fence'",
+            [],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|_| denied())?
+        .is_some();
+    if version == 0 {
+        if table {
+            return Err(denied());
+        }
+        return Ok(None);
+    }
+    if version != 1 || !table {
+        return Err(denied());
+    }
+    let has_tx: Option<bool> = tx
+        .query_row(
+            "SELECT epoch, transaction_id, pid, boot_id, birth FROM reconciliation_fence WHERE id = 1",
+            [],
+            |r| {
+                let epoch = match r.get_ref(0)? {
+                    ValueRef::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => n,
+                    _ => return Ok(None),
+                };
+                let _ = epoch;
+                match r.get_ref(1)? {
+                    ValueRef::Null => {
+                        let clean = matches!(r.get_ref(2)?, ValueRef::Null)
+                            && matches!(r.get_ref(3)?, ValueRef::Null)
+                            && matches!(r.get_ref(4)?, ValueRef::Null);
+                        Ok(clean.then_some(false))
+                    }
+                    ValueRef::Text(tx_id) if !tx_id.is_empty() && std::str::from_utf8(tx_id).is_ok() => {
+                        let pid_ok = matches!(
+                            r.get_ref(2)?,
+                            ValueRef::Integer(n) if (1..=9_007_199_254_740_991).contains(&n)
+                        );
+                        let boot_ok = matches!(
+                            r.get_ref(3)?,
+                            ValueRef::Text(b) if !b.is_empty() && std::str::from_utf8(b).is_ok()
+                        );
+                        let birth_ok = matches!(
+                            r.get_ref(4)?,
+                            ValueRef::Text(b) if !b.is_empty() && std::str::from_utf8(b).is_ok()
+                        );
+                        Ok((pid_ok && boot_ok && birth_ok).then_some(true))
+                    }
+                    _ => Ok(None),
+                }
+            },
+        )
+        .optional()
+        .map_err(|_| denied())?
+        .flatten();
+    has_tx.map(Some).ok_or_else(denied)
+}
+
 /// Runs a mutation inside the desktop `admission.sqlite` transaction, with the
-/// same file-permission, inode and sidecar checks as the TS coordinator.
+/// same file-permission, inode, fence and sidecar checks as the TS coordinator.
 fn mutate<T>(
     home: &Path,
-    action: impl FnOnce(&mut AdmissionState) -> Result<T, BrokerError>,
+    action: impl FnOnce(&mut AdmissionState, bool) -> Result<T, BrokerError>,
 ) -> Result<T, BrokerError> {
     let dir = home.join("desktop-updates");
     match fs::DirBuilder::new().mode(0o700).create(&dir) {
@@ -128,27 +269,48 @@ fn mutate<T>(
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|_| denied())?;
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS admission (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL)").map_err(|_|denied())?;
-    // Row bytes are decoded like Bun (maximal-subpart U+FFFD for invalid
-    // UTF-8); non-TEXT rows reject like TS (plan §3.2). The row classification
-    // and text are owned here so no `ValueRef` borrow escapes the closure.
-    let value: Option<Option<String>> = tx
-        .query_row("SELECT state FROM admission WHERE id=1", [], |r| {
-            match r.get_ref(0)? {
-                ValueRef::Text(bytes) => Ok(Some(String::from_utf8_lossy(bytes).into_owned())),
-                ValueRef::Blob(_) | ValueRef::Null | ValueRef::Integer(_) | ValueRef::Real(_) => {
-                    Ok(None)
-                }
-            }
-        })
+    let fence = optional_fence(&tx)?;
+    let admission_table = tx
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='admission'",
+            [],
+            |_| Ok(()),
+        )
         .optional()
+        .map_err(|_| denied())?
+        .is_some();
+    let mut state = if !admission_table {
+        if fence.is_some() {
+            return Err(denied());
+        }
+        tx.execute_batch(
+            "CREATE TABLE admission (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT NOT NULL)",
+        )
         .map_err(|_| denied())?;
-    let mut state = match value {
-        Some(Some(text)) => AdmissionState::decode(&text).ok_or_else(denied)?,
-        Some(None) => return Err(denied()),
-        None => AdmissionState::empty(),
+        AdmissionState::empty()
+    } else {
+        // Row bytes are decoded like Bun (maximal-subpart U+FFFD for invalid
+        // UTF-8); non-TEXT rows reject like TS (plan §3.2). The row classification
+        // and text are owned here so no `ValueRef` borrow escapes the closure.
+        let value: Option<Option<String>> = tx
+            .query_row("SELECT state FROM admission WHERE id=1", [], |r| {
+                match r.get_ref(0)? {
+                    ValueRef::Text(bytes) => Ok(Some(String::from_utf8_lossy(bytes).into_owned())),
+                    ValueRef::Blob(_)
+                    | ValueRef::Null
+                    | ValueRef::Integer(_)
+                    | ValueRef::Real(_) => Ok(None),
+                }
+            })
+            .optional()
+            .map_err(|_| denied())?;
+        match value {
+            Some(Some(text)) => AdmissionState::decode(&text).ok_or_else(denied)?,
+            Some(None) | None => return Err(denied()),
+        }
     };
-    let result = action(&mut state)?;
+    let fence_reserved = fence == Some(true);
+    let result = action(&mut state, fence_reserved)?;
     let rendered = state.render().map_err(|_| denied())?;
     tx.execute(
         "INSERT INTO admission(id,state) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state",
@@ -179,13 +341,10 @@ pub fn begin_blocker(home: &Path, blocker: Blocker) -> Result<WorkLease, BrokerE
     if blocker.id.is_empty() {
         return Err(BrokerError::Invalid("desktop work blocker"));
     }
-    static OWNER: OnceLock<String> = OnceLock::new();
-    let owner = OWNER
-        .get_or_init(|| uuid::Uuid::new_v4().to_string())
-        .clone();
+    let owner = process_owner();
     let lease = uuid::Uuid::new_v4().to_string();
-    mutate(home, |s| {
-        if s.reservation.is_some() {
+    mutate(home, |s, fence_reserved| {
+        if s.reservation.is_some() || fence_reserved {
             return Err(BrokerError::Effect(
                 "Desktop update maintenance is reserved".into(),
             ));
@@ -235,6 +394,50 @@ impl WorkLease {
         )
     }
 
+    pub fn resume(home: &Path, id: &str) -> Self {
+        Self {
+            home: home.into(),
+            id: id.into(),
+            owner: process_owner(),
+        }
+    }
+
+    pub fn claim(&self) -> Result<bool, BrokerError> {
+        let identity = own_process_identity();
+        mutate(&self.home, |s, fence_reserved| {
+            let Some(pos) = s.leases.iter().position(|l| l.id == self.id) else {
+                return Err(denied());
+            };
+            if s.leases[pos].state == state::Phase::Active && s.leases[pos].owner != self.owner {
+                return Err(denied());
+            }
+            if s.reservation.is_some() || fence_reserved {
+                return Err(BrokerError::Effect(
+                    "Desktop update maintenance is reserved".into(),
+                ));
+            }
+            let lease = &mut s.leases[pos];
+            let newly_claimed = lease.state != state::Phase::Active;
+            lease.owner = self.owner.clone();
+            lease.process = identity;
+            lease.state = state::Phase::Active;
+            Ok(newly_claimed)
+        })
+    }
+
+    pub fn attach_run_evidence(&self, dir: &Path) -> Result<(), BrokerError> {
+        let run_dir = dir.to_string_lossy();
+        mutate(&self.home, |s, _| {
+            let lease = s
+                .leases
+                .iter_mut()
+                .find(|l| l.id == self.id && l.owner == self.owner)
+                .ok_or_else(denied)?;
+            lease.set_run_dir(run_dir.encode_utf16().collect());
+            Ok(())
+        })
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -245,7 +448,7 @@ impl WorkLease {
         alias: &str,
         remote: &str,
     ) -> Result<(), BrokerError> {
-        mutate(home, |s| {
+        mutate(home, |s, _| {
             let leases = &mut s.leases;
             if leases.iter().any(|l| {
                 l.id == nonce
@@ -266,7 +469,7 @@ impl WorkLease {
         terminal: Option<&str>,
         incarnation: Option<&str>,
     ) -> Result<(), BrokerError> {
-        mutate(&self.home, |s| {
+        mutate(&self.home, |s, _| {
             let lease = s
                 .leases
                 .iter_mut()
@@ -282,7 +485,7 @@ impl WorkLease {
     }
 
     pub fn attach_remote(&self, local: &str, alias: &str, remote: &str) -> Result<(), BrokerError> {
-        mutate(&self.home, |s| {
+        mutate(&self.home, |s, _| {
             let lease = s
                 .leases
                 .iter_mut()
@@ -298,7 +501,7 @@ impl WorkLease {
     }
 
     pub fn finish(&self) -> Result<(), BrokerError> {
-        mutate(&self.home, |s| {
+        mutate(&self.home, |s, _| {
             let leases = &mut s.leases;
             if leases
                 .iter()
@@ -312,7 +515,7 @@ impl WorkLease {
     }
 
     pub fn finish_orca(&self, reply: &Value) -> Result<bool, BrokerError> {
-        mutate(&self.home, |s| {
+        mutate(&self.home, |s, _| {
             let leases = &mut s.leases;
             let Some(position) = leases.iter().position(|l| l.id == self.id) else {
                 return Ok(false);

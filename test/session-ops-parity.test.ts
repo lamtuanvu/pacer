@@ -228,9 +228,11 @@ test("account sign-in, strategy planning and host terminal preserve their termin
     prompt: { heading: o.argv.at(-1)!.startsWith("# Build a pacer strategy\n\nHelp 😀"),
       base: o.argv.at(-1)!.includes("Base: default"), approval: o.argv.at(-1)!.includes("Save only after explicit approval") },
   });
+  const cursor = ctx.which("cursor-agent")!;
+  for (const call of calls.filter(c => c.title === "pacer strategy")) expect(call.argv[0]).toBe(cursor);
   golden("terminal-handoff", normalized({ signin, signinMissing, host, unknownHost, strategy, again, changed, unicodeLimit, calls,
     samePrompt: (opened[1] as any).argv.at(-1) === (opened[2] as any).argv.at(-1),
-    intentFiles: readdirSync(join(ctx.pacerHome, "link", "sessions")).sort() }, [[ctx.home, "$HOME"]]));
+    intentFiles: readdirSync(join(ctx.pacerHome, "link", "sessions")).sort() }, [[cursor, "$CURSOR_CLI"], [ctx.home, "$HOME"]]));
 });
 
 test("hook/report handoff preserves attempt credentials, terminal precedence and conversation turns", async () => {

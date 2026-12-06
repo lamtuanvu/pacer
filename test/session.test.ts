@@ -309,7 +309,7 @@ test("attach selects a remote task's local mirror and replays it offline", async
 
 import * as targets from "../src/session/targets";
 import { ViewerHub } from "../src/session/viewers";
-import { viewerMessageFrames } from "../src/serve/session-ws";
+import { viewerMessageFrames } from "../src/session/framing";
 import { EventEmitter } from "node:events";
 import type { Socket } from "node:net";
 

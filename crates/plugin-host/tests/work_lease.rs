@@ -212,3 +212,141 @@ fn native_writes_keep_survivor_class_and_reservation_flag_in_shape_order() {
         assert!(WorkLease::complete_remote(&home.0, &absent, "a", "/r").is_err());
     }
 }
+
+#[test]
+fn resume_claim_and_attach_run_evidence_follow_ts_admission_rules() {
+    let home = Home::new();
+    let _init = WorkLease::begin(&home.0, "init", "init").unwrap();
+    let foreign_owner = "11111111-2222-4333-8444-555555555555";
+    let pending_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let active_foreign_id = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+    let seed = json!({
+        "schema": 1,
+        "reservation": null,
+        "leases": [
+            {
+                "id": pending_id,
+                "blocker": {"kind": "session", "id": "b1", "label": "Executor session"},
+                "owner": foreign_owner,
+                "process": {"pid": 999999, "bootId": "old-boot", "birth": "1:2"},
+                "state": "pending"
+            },
+            {
+                "id": active_foreign_id,
+                "blocker": {"kind": "session", "id": "b2", "label": "Active foreign"},
+                "owner": foreign_owner,
+                "process": {"pid": 999998, "bootId": "old-boot", "birth": "1:3"},
+                "state": "active"
+            }
+        ]
+    });
+    let db = rusqlite::Connection::open(home.0.join("desktop-updates/admission.sqlite")).unwrap();
+    db.execute("UPDATE admission SET state=?", [seed.to_string()])
+        .unwrap();
+
+    let missing = WorkLease::resume(&home.0, "cccccccc-dddd-4eee-8fff-000000000000");
+    assert!(missing.claim().is_err());
+
+    let foreign = WorkLease::resume(&home.0, active_foreign_id);
+    assert!(foreign.claim().is_err());
+    assert!(foreign.attach_run_evidence(&home.0.join("nope")).is_err());
+
+    let claimed = WorkLease::resume(&home.0, pending_id);
+    assert!(claimed.claim().unwrap());
+    assert!(!claimed.claim().unwrap());
+
+    let run_dir = home.0.join("runs/task-1/1");
+    claimed.attach_run_evidence(&run_dir).unwrap();
+
+    let state = home.state();
+    let lease = state["leases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == pending_id)
+        .unwrap();
+    assert_eq!(lease["state"], "active");
+    assert_ne!(lease["owner"], foreign_owner);
+    assert_eq!(lease["runDir"], run_dir.to_string_lossy().as_ref());
+    if cfg!(any(target_os = "macos", target_os = "linux")) {
+        assert_eq!(lease["process"]["pid"], u64::from(std::process::id()));
+        assert!(!lease["process"]["bootId"].as_str().unwrap().is_empty());
+        assert!(!lease["process"]["birth"].as_str().unwrap().is_empty());
+    }
+
+    let mut reserved = home.state();
+    reserved["reservation"] = json!("maint-1");
+    db.execute("UPDATE admission SET state=?", [reserved.to_string()])
+        .unwrap();
+    assert!(claimed.claim().is_err());
+
+    reserved["reservation"] = Value::Null;
+    db.execute("UPDATE admission SET state=?", [reserved.to_string()])
+        .unwrap();
+    claimed.finish().unwrap();
+    assert_eq!(home.state()["leases"].as_array().unwrap().len(), 1);
+    assert_eq!(home.state()["leases"][0]["id"], active_foreign_id);
+}
+
+#[test]
+fn reconciliation_fence_blocks_begin_and_claim_like_ts() {
+    let home = Home::new();
+    let _init = WorkLease::begin(&home.0, "init", "init").unwrap();
+    let pending_id = "11111111-1111-4111-8111-111111111111";
+    let seed = json!({
+        "schema": 1,
+        "reservation": null,
+        "leases": [{
+            "id": pending_id,
+            "blocker": {"kind": "session", "id": "b1", "label": "Pending"},
+            "owner": "22222222-2222-4222-8222-222222222222",
+            "process": null,
+            "state": "pending"
+        }]
+    });
+    let db = rusqlite::Connection::open(home.0.join("desktop-updates/admission.sqlite")).unwrap();
+    db.execute("UPDATE admission SET state=?", [seed.to_string()])
+        .unwrap();
+    db.execute_batch(
+        "CREATE TABLE reconciliation_fence (id INTEGER PRIMARY KEY CHECK (id = 1), epoch INTEGER NOT NULL, transaction_id TEXT, pid INTEGER, boot_id TEXT, birth TEXT);
+         INSERT INTO reconciliation_fence (id, epoch, transaction_id, pid, boot_id, birth) VALUES (1, 1, 'tx-fence-1', 4242, 'boot-1', '100:0');
+         PRAGMA user_version = 1;",
+    )
+    .unwrap();
+
+    let begin_err = WorkLease::begin(&home.0, "new-work", "blocked")
+        .err()
+        .unwrap();
+    assert!(
+        format!("{begin_err:?}").contains("Desktop update maintenance is reserved"),
+        "unexpected begin error: {begin_err:?}"
+    );
+    let pending = WorkLease::resume(&home.0, pending_id);
+    let claim_err = pending.claim().unwrap_err();
+    assert!(
+        format!("{claim_err:?}").contains("Desktop update maintenance is reserved"),
+        "unexpected claim error: {claim_err:?}"
+    );
+    assert_eq!(home.state()["leases"][0]["state"], "pending");
+
+    // Releasing the fence transaction re-enables both begin and claim.
+    db.execute_batch(
+        "UPDATE reconciliation_fence SET epoch = 2, transaction_id = NULL, pid = NULL, boot_id = NULL, birth = NULL WHERE id = 1;",
+    )
+    .unwrap();
+    assert!(pending.claim().unwrap());
+    let created = WorkLease::begin(&home.0, "after-release", "allowed").unwrap();
+    created.finish().unwrap();
+
+    // Corrupt fence row (transaction_id set without owner identity) fails closed.
+    db.execute_batch(
+        "UPDATE reconciliation_fence SET epoch = 3, transaction_id = 'bad-tx', pid = NULL, boot_id = NULL, birth = NULL WHERE id = 1;",
+    )
+    .unwrap();
+    assert!(WorkLease::begin(&home.0, "corrupt-fence", "no").is_err());
+    assert!(pending.claim().is_err());
+
+    // Unversioned reconciliation_fence table (user_version = 0) fails closed too.
+    db.execute_batch("PRAGMA user_version = 0;").unwrap();
+    assert!(WorkLease::begin(&home.0, "unversioned-fence", "no").is_err());
+}

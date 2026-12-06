@@ -31,7 +31,7 @@ def needs_orca_kit(path):
 def get_test_files():
     """Get all test files by scanning the filesystem (faster than bun test --list)."""
     test_files = []
-    for root in ("test", "scripts/spike", "conformance", "plugins"):
+    for root in ("test", "scripts/replay-gate", "conformance", "plugins"):
         root_path = Path(root)
         if root_path.exists():
             for pattern in ("*.test.ts", "*.test.tsx"):

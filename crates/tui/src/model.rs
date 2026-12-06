@@ -166,6 +166,7 @@ pub fn agent(s: &str) -> &str {
         "claude" | "claude-code" => "Claude Code",
         "codex" => "Codex",
         "cursor" => "Cursor",
+        "grok" => "Grok Build",
         "agy" | "antigravity" => "Antigravity",
         "byteplus" => "BytePlus",
         "local" => "Local model",

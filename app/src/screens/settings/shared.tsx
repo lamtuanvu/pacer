@@ -14,6 +14,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact
 import type { ComponentChildren } from 'preact';
 import type { Job } from '../../../../src/api/read-model/types';
 import type { BrowserApi } from '../../data/api';
+import { isConnectingError } from '../../data/api';
 import { useActions } from "../../data/action-context";
 import { Button } from "../../ds/Button";
 import { ErrorMessage, useTaskContext } from "../task-shared";
@@ -102,7 +103,7 @@ export function useOperation(onDone?:()=>void, options: {notifySuccess?: boolean
  useEffect(()=>{if(job&&job.state!=='running'&&pollFailed.current){pollFailed.current=false;setError(undefined);}if(!jobId||job&&job.state!=='running')return;let active=true;let timer:ReturnType<typeof setTimeout>;
  // A job that restarts the service (update.apply) is unreachable for a while; poll again once pacer is back, and clear a failed poll when one succeeds.
  if(!state.connected)return;
- const poll=async()=>{try{const current=await api.call<Job>('job.get',{id:jobId});if(active){setResult(r=>r?{...r,job:current}:r);if(pollFailed.current){pollFailed.current=false;setError(undefined);}}}catch(e){if(active){pollFailed.current=true;setError(e);}}if(active)timer=setTimeout(poll,1500);};void poll();return()=>{active=false;clearTimeout(timer);};},[api,jobId,job?.state,state.connected]);
+ const poll=async()=>{try{const current=await api.call<Job>('job.get',{id:jobId});if(active){setResult(r=>r?{...r,job:current}:r);if(pollFailed.current){pollFailed.current=false;setError(undefined);}}}catch(e){if(active){pollFailed.current=true;setError(isConnectingError(e)?undefined:e);}}if(active)timer=setTimeout(poll,1500);};void poll();return()=>{active=false;clearTimeout(timer);};},[api,jobId,job?.state,state.connected]);
  useEffect(()=>{if(job&&job.state!=='running'&&completed.current!==job.id){completed.current=job.id;if(options.notifyJob!==false)notifications?.notify({key:`job:${job.id}`,tone:job.state==='passed'?'success':'error',title:job.state==='passed'?'Check completed':'Check needs attention',message:job.error?.message ? settingsText(job.error.message) : undefined});onDone?.();}},[job]);
  async function run(op:string,params:unknown,done?:(data:any)=>void) {
   if(pending.current)return;pending.current=true;setBusy(true);setError(undefined);setResult(undefined);

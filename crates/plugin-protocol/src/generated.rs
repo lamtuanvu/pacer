@@ -17126,6 +17126,7 @@ impl<'de> ::serde::Deserialize<'de> for UiSettingsValidateResultVariant1ErrorsIt
 ///                "claude",
 ///                "codex",
 ///                "cursor",
+///                "grok",
 ///                "agy",
 ///                "endpoint"
 ///              ]
@@ -17269,6 +17270,7 @@ pub struct UsageReadParams {
 ///        "claude",
 ///        "codex",
 ///        "cursor",
+///        "grok",
 ///        "agy",
 ///        "endpoint"
 ///      ]
@@ -17309,6 +17311,7 @@ pub struct UsageReadParamsAccount {
 ///    "claude",
 ///    "codex",
 ///    "cursor",
+///    "grok",
 ///    "agy",
 ///    "endpoint"
 ///  ]
@@ -17334,6 +17337,8 @@ pub enum UsageReadParamsAccountKind {
     Codex,
     #[serde(rename = "cursor")]
     Cursor,
+    #[serde(rename = "grok")]
+    Grok,
     #[serde(rename = "agy")]
     Agy,
     #[serde(rename = "endpoint")]
@@ -17350,6 +17355,7 @@ impl ::std::fmt::Display for UsageReadParamsAccountKind {
             Self::Claude => f.write_str("claude"),
             Self::Codex => f.write_str("codex"),
             Self::Cursor => f.write_str("cursor"),
+            Self::Grok => f.write_str("grok"),
             Self::Agy => f.write_str("agy"),
             Self::Endpoint => f.write_str("endpoint"),
         }
@@ -17362,6 +17368,7 @@ impl ::std::str::FromStr for UsageReadParamsAccountKind {
             "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
             "cursor" => Ok(Self::Cursor),
+            "grok" => Ok(Self::Grok),
             "agy" => Ok(Self::Agy),
             "endpoint" => Ok(Self::Endpoint),
             _ => Err("invalid value".into()),

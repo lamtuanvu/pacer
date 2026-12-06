@@ -592,8 +592,14 @@ test("timed out executor with changes stays failed", async () => {
 });
 
  test("a CLI startup error in an isolated worktree still marks the executor broken", async () => {
-  const bin = tmpDir(); writeFileSync(join(bin, "cursor-agent"), "#!/bin/sh\necho 'error: unknown option --force' >&2\nexit 2\n"); chmodSync(join(bin, "cursor-agent"), 0o755);
-  const ctx = fakeCtx({ run: realRun, env: { PATH: `${bin}:${process.env.PATH}` } }), repo = gitRepo();
+  const bin = tmpDir(), path = join(bin, "cursor-agent");
+  writeFileSync(path, "#!/bin/sh\n[ \"$1\" = --version ] && { echo 2026.11.30-6facbbb; exit 0; }\necho 'error: unknown option --force' >&2\nexit 2\n");
+  chmodSync(path, 0o755);
+  const ctx = fakeCtx({
+    run: realRun,
+    env: { PATH: `${bin}:${process.env.PATH}` },
+    which: (name) => (name === "cursor-agent" ? path : null),
+  }), repo = gitRepo();
   writeFileSync(join(repo, "planner-wip.txt"), "planner changes stay in the original repo");
   const t = createTask(ctx, { brief: { goal: "g", repo, worktreeBase: "head" }, kind: null, requestedExecutor: "cursor", timeoutS: 30 });
   const done = await runTask(ctx, t.id, { ...deps({}), runAttempt: (c, cfg, task, spawned) => runAttempt(c, {...cfg, session: "headless"}, task, spawned), computeStatus: async () => status({ codex: { installed: false }, agy: { installed: false } }) });

@@ -76,17 +76,22 @@ export function executorReadiness(executor: ExecutorRow, snapshot: ClientSnapsho
   const record = executor.usageState ?? account?.usageState;
   const decision = executor.eligibility;
   const codes = decision?.reasons.map(r => r.code) ?? [];
+  const off = !executor.enabled || executor.state === "disabled";
+  const missingSubscription = codes.includes("subscription_missing");
+  const needsSignIn = codes.some(code => ["authentication_failed", "signed_out"].includes(code));
+  const blocked = missingSubscription || needsSignIn || decision?.state === "ineligible" || ["down", "blocked", "exhausted"].includes(executor.state);
+  const unresolvedFailure = executor.state === "failing" && decision?.state !== "eligible";
   // Freshness and reading age come from the one usage record (ADR 0030); legacy rows keep their fields as a fallback.
   const stale = record ? record.freshness === "historical" : !!(executor.stale || account?.stale);
   const observedAt = record?.observedAt ?? account?.capturedAt ?? null;
   const age = observedAt != null ? Math.max(0, now - observedAt)
     : decision?.evidenceAgeS == null ? null : Math.max(0, decision.evidenceAgeS + now - decision.evaluatedAt);
   let label = "Ready", tone = "good" as import("./words").StatusTone, reason = "Ready to take work";
-  if (!executor.enabled || executor.state === "disabled") { label = "Off"; tone = "neutral"; reason = "Takes work is turned off"; }
-  else if (codes.includes("subscription_missing")) { label = "Cannot take work"; tone = "bad"; reason = "No active subscription"; }
-  else if (codes.some(code => ["authentication_failed", "signed_out"].includes(code))) { label = "Cannot take work"; tone = "bad"; reason = "Sign-in is required"; }
-  else if (executor.state === "failing" && decision?.state !== "eligible" && executor.recentFailures > 0) { label = "Cannot take work"; tone = "bad"; reason = `${executor.recentFailures} recent failures`; }
-  else if (decision?.state === "ineligible" || (["down", "blocked", "exhausted"].includes(executor.state) || executor.state === "failing" && decision?.state !== "eligible")) {
+  if (off) { label = "Off"; tone = "neutral"; reason = "Takes work is turned off"; }
+  else if (missingSubscription) { label = "Cannot take work"; tone = "bad"; reason = "No active subscription"; }
+  else if (needsSignIn) { label = "Cannot take work"; tone = "bad"; reason = "Sign-in is required"; }
+  else if (unresolvedFailure && executor.recentFailures > 0) { label = "Cannot take work"; tone = "bad"; reason = `${executor.recentFailures} recent failures`; }
+  else if (blocked || unresolvedFailure) {
     label = "Cannot take work"; tone = "bad";
     reason = executor.state === "blocked" || codes.includes("blocked") ? "Blocked by you" : executor.state === "exhausted" || codes.includes("budget_exhausted") ? "Out of quota" : codes.includes("not_installed") ? "Agent needs installing" : executor.reason?.startsWith("Key missing") ? "Key missing" : executor.reason?.startsWith("Not working") || executor.lastCheck?.passed === false ? "Last test task failed" : "Agent needs attention";
   }
@@ -100,14 +105,12 @@ export function executorReadiness(executor: ExecutorRow, snapshot: ClientSnapsho
   if ((label === "Ready" || label === "Ahead of pace") && executor.state === "failing" && executor.recentFailures > 0) reason = `${executor.recentFailures} recent failures`;
   // A key for logic, from the engine facts rather than the label: off and blocked agents are left out of ranking;
   // skipped agents can still be ranked as uncertain fallbacks but are not taking work right now.
-  const blocked = codes.includes("subscription_missing") || codes.some(code => ["authentication_failed", "signed_out"].includes(code))
-    || decision?.state === "ineligible" || ["down", "blocked", "exhausted"].includes(executor.state);
   // A failing agent the engine has not ruled out stays ranked as an uncertain fallback, so it keys as skipped.
-  const availability: "takes" | "skipped" | "off" | "blocked" = !executor.enabled || executor.state === "disabled" ? "off"
+  const availability: "takes" | "skipped" | "off" | "blocked" = off ? "off"
     : blocked ? "blocked"
     : stale || codes.includes("budget_expired_or_unknown") || !decision || decision.state === "uncertain" || executor.state === "full" ? "skipped"
     : "takes";
-  return { label, tone, glyph: tone === "good" ? "✓" : tone === "neutral" ? "■" : "!", reason, availability,
+  return { label, tone, glyph: tone === "good" ? "✓" : tone === "neutral" ? "■" : "!", reason, availability, needsFix: off || blocked || unresolvedFailure,
     tooltip: (() => {
       const segments = [technical.label, technical.detail, technical.age, ...(executor.sub ? executor.sub.split(" · ") : [])].filter(Boolean) as string[];
       const seen = new Set<string>();

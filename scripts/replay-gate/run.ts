@@ -10,7 +10,7 @@ const corpus = await loadCorpus();
 if (args.includes("--rust-input")) {
   console.log(JSON.stringify({corpusSha256:corpus.sha256,streams:corpus.streams}));
 } else {
-  const candidatePath = option("--candidate"), output = resolve(option("--out") ?? ".work/fixtures/vt100-replay/results");
+  const candidatePath = option("--candidate"), output = resolve(option("--out") ?? ".work/fixtures/replay-gate/results");
   const candidate = candidatePath ? parseCandidate(await Bun.file(candidatePath).json(),corpus) : undefined;
   await mkdir(output,{recursive:true});
   let browser:Awaited<ReturnType<typeof browserComparator>>|undefined;
@@ -46,8 +46,8 @@ if (args.includes("--rust-input")) {
       ? "FAIL" : !browser ? "UNVERIFIED" : "PASS";
     const report = {schema:1,corpusSha256:corpus.sha256,
       spikeReferenceSourceSha256:await hashFile(new URL("./replay.ts",import.meta.url)),
-      referenceSourceSha256:await hashFile(new URL("../../../src/session/screen.ts",import.meta.url)),
-      adapterSourceSha256:await hashFile(option("--adapter") ?? new URL("./vt100.rs",import.meta.url)),
+      referenceSourceSha256:await hashFile(new URL("../../src/session/screen.ts",import.meta.url)),
+      adapterSourceSha256:await hashFile(option("--adapter") ?? new URL("./adapters/vt100.rs",import.meta.url)),
       candidateSha256:candidatePath ? await hashFile(candidatePath) : null,dimensions:{cols:120,rows:40},
       engine:candidate ? {name:candidate.engine,version:candidate.version} : null,
       browser:browser ? {version:browser.version,renderer:"xterm default; terminal screenshot, no canvas addon"} : null,

@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs
 import { join } from "node:path";
 import { resolveRunner } from "../config/runner-id";
 import { loadStrategy } from "../config/strategy";
+import { isCursorFamily, resolveBuildCli } from "../exec/cursor-cli";
 import { launchFor, runnerEnv } from "../exec/launch";
 import { execProcess, executorEnv, type ExecSpec, type ExecResult } from "../exec/process";
 import type { Ctx } from "../types";
@@ -31,8 +32,12 @@ async function runInTestRepo(ctx: Ctx, runnerId: string, deps: TestTaskDeps, dir
     if (git.code !== 0) throw Error("could not create test git repo");
     const provider = strategy.providers[runner.id];
     // execution.launch_mode does not apply: a test task has no one to report completion.
-    const launch = launchFor({...provider, session: runner.agent === "claude-code" ? "headless" : provider.session ?? "headless"},
+    const identity = isCursorFamily(runner.agent) ? await resolveBuildCli(ctx,env.PATH,env,runner.agent,false,true) : undefined;
+    const path = identity?.path;
+    if (identity?.reason) throw Error(identity.reason);
+    const launch = launchFor({...provider, ...(identity?.kind === "grok" ? {id:"grok"} : {}), session: runner.agent === "claude-code" ? "headless" : provider.session ?? "headless"},
       "Create a file named hello.txt containing exactly: ok", repo, repo, "endpoint-test");
+    if (path) launch.argv[0] = path;
     if (runner.agent === "claude-code") {
       // Headless sessions do not run status lines. Claude's own stream includes
       // account-scoped quota telemetry after its first API response.

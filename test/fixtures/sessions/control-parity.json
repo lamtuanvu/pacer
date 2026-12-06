@@ -699,6 +699,24 @@
     },
     {
       "task": {
+        "state": "running",
+        "executor": "grok",
+        "run": {
+          "executor": "grok",
+          "dir": "/nonexistent-pacer-fixture",
+          "agentSession": {
+            "id": "s",
+            "source": "assigned",
+            "product": "grok"
+          }
+        }
+      },
+      "result": {
+        "available": true
+      }
+    },
+    {
+      "task": {
         "state": "done",
         "executor": "codex",
         "run": {
@@ -909,6 +927,20 @@
       "result": {
         "available": false,
         "reason": "Take over needs the agent's session id; `cursor` does not report one. Stop the task and retry it interactively instead."
+      }
+    },
+    {
+      "task": {
+        "state": "running",
+        "executor": "grok",
+        "run": {
+          "executor": "grok",
+          "dir": "/nonexistent-pacer-fixture"
+        }
+      },
+      "result": {
+        "available": false,
+        "reason": "Take over needs the agent's session id; `grok` does not report one. Stop the task and retry it interactively instead."
       }
     },
     {

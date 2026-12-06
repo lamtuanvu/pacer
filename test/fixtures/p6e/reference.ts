@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { CoreError } from "../../../src/core/errors";
+import { isCursorFamily } from "../../../src/exec/cursor-cli";
 import { isReviewGate, REVIEW_GATE_STAYS } from "../../../src/view-model/run-gate";
 import { workActionRequestId } from "../../../src/work/action-id";
 import { takesMessages } from "../../../src/view-model/words";
@@ -446,6 +447,9 @@ export async function reference(c: any): Promise<any> {
       const api = load("src/core/runner-check.ts", ["checkRunner"], {
         ...memory,
         AGENT_BINS,
+        isCursorFamily,
+        runnerEnv: async () => ctx.env,
+        resolveBuildCli: async () => c.buildCli,
         loadStrategy: () => ({
           accounts: { [c.account.name]: c.account },
           hosts: {},

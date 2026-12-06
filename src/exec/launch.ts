@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { parseRunnerId, resolveRunner } from "../config/runner-id";
 import { join } from "node:path";
 import { loadStrategy, MissingStrategyError, type ProviderCfg } from "../config/strategy";
@@ -97,8 +98,33 @@ export const INTERACTIVE_PROMPT_BYTES = EXECUTOR_ARGV_BYTES - 512;
 export const promptFileInstruction = (promptFile: string) =>
   `Read the complete task instructions in ${JSON.stringify(promptFile)} and carry them out.`;
 
+/** Grok reads a headless brief directly from its private file. The TUI accepts a positional instruction. */
+export function grokLaunch(cwd: string, model: string | null | undefined, interactive: boolean, file?: string,
+  sessionId?: string, resume = false): Launch {
+  const argv = ["grok", "--cwd", cwd, "--always-approve", ...(model ? ["--model", model] : []),
+    ...(sessionId ? [resume ? "--resume" : "--session-id", sessionId] : [])];
+  if (file) {
+    if (interactive) argv.push("--", promptFileInstruction(file));
+    else argv.push("--output-format", "plain", "--prompt-file", file);
+  }
+  return {cwd, argv};
+}
+
+function writeGrokPrompt(dir: string, text: string): string {
+  mkdirSync(dir, {recursive: true, mode: 0o700});
+  const file = join(dir, "prompt.md");
+  const temp = join(dir, `.pacer-${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, text, {mode: 0o600, flag: "wx"});
+    renameSync(temp, file);
+  } finally { rmSync(temp, {force: true}); }
+  return file;
+}
+
 export function launchFor(cfg: ProviderCfg, prompt: string, repo: string, taskDir: string, taskId: string, sessionId?: string, trustRoot = repo): Launch {
   const model = cfg.model;
+  if (cfg.via !== "opencode" && (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "grok")
+    return grokLaunch(repo, model, cfg.session === "interactive", writeGrokPrompt(taskDir, prompt), sessionId);
   if (cfg.session === "interactive") {
     if (Buffer.byteLength(prompt, "utf8") > INTERACTIVE_PROMPT_BYTES) {
       mkdirSync(taskDir, {recursive: true, mode: 0o700});
@@ -175,13 +201,14 @@ export function resumeLaunchFor(cfg: ProviderCfg, sessionId: string, worktree: s
   const models = cfg.model ? [agent === "codex" || agent === "opencode" ? "-m" : "--model", cfg.model] : [];
   const argv = agent === "codex" ? ["codex", "-c", codexTrust(worktree, trustRoot), "-c", "check_for_update_on_startup=false", "resume", "--no-daemon", "-C", worktree, "--dangerously-bypass-approvals-and-sandbox", "--add-dir", runDir, ...models, sessionId]
     : agent === "claude-code" ? ["claude", "--dangerously-skip-permissions", ...models, "--resume", sessionId]
+    : agent === "grok" ? grokLaunch(worktree, cfg.model, true, undefined, sessionId, true).argv
     : agent === "cursor" ? ["cursor-agent", "--force", "--trust", "--sandbox", "disabled", "--workspace", worktree, ...models, "--resume", sessionId]
     : agent === "opencode" ? ["opencode", "--standalone", "--auto", "--session", sessionId] : null;
   if (!argv) throw Error(`no resume launcher for provider "${cfg.id}"`);
   return {cwd: worktree, argv};
 }
 
-const HEADLESS_RESUME = ["codex", "claude-code", "cursor"], HEADLESS_LAUNCH = [...HEADLESS_RESUME, "agy"];
+const HEADLESS_RESUME = ["codex", "claude-code", "cursor", "grok"], HEADLESS_LAUNCH = [...HEADLESS_RESUME, "agy"];
 /** How a message turn reaches this runner headless: resume its session, replay the thread in a fresh launch, or not at all. */
 export function headlessTurnPath(cfg: Pick<ProviderCfg, "id" | "via">): "resume" | "replay" | null {
   if (parseRunnerId(cfg.id)?.host) return null;
@@ -207,6 +234,8 @@ export function resumeHeadlessFor(cfg: ProviderCfg, sessionId: string, prompt: s
     }
     case "claude-code":
       return {cwd: workdir, argv: ["claude", "-p", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose", "--resume", sessionId, ...(model ? ["--model", model] : []), prompt]};
+    case "grok":
+      return grokLaunch(workdir, model, false, writeGrokPrompt(taskDir, prompt), sessionId, true);
     case "cursor":
       return {cwd: workdir, argv: ["cursor-agent", "-p", "--output-format", "text", "--force", "--trust", "--sandbox", "disabled", "--workspace", workdir, "--resume", sessionId, ...(model ? ["--model", model] : []), prompt]};
     default:

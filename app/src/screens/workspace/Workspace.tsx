@@ -13,15 +13,13 @@ import type { TerminalRecord } from '../../../../src/terminal/workspace';
 import { agentInfo, markAgent } from '../../../../src/view-model/agents';
 import { readableBrief } from '../../../../src/view-model/brief';
 import { conflictRecordFor, gateStatus } from '../../../../src/view-model/run-gate';
-import { agentSessionLabel, executorLabel, taskPageStatus as taskStatus } from '../../../../src/view-model/words';
+import { taskPageStatus as taskStatus } from '../../../../src/view-model/words';
 import { AgentMark } from '../../ds/AgentMark';
-import { Icon } from '../../ds/icons';
 import { Button, IconButton } from '../../ds/Button';
 import { Dialog } from '../../ds/Dialog';
 import { Disclosure, Field, TextArea, TextInput } from '../../ds/Controls';
 import { Tabs, Skeleton, EmptyState } from '../../ds/Patterns';
 import { Pill } from '../../ds/Pill';
-import { Tooltip } from '../../ds/Tooltip';
 import { useAnchoredMenu } from '../../ds/useAnchoredMenu';
 import { useDialogs } from '../../ds/useDialogs';
 import { AppLink, AppButtonLink } from '../../navigation';
@@ -36,10 +34,10 @@ import { HAND_BACK_CONFIRM, handBackSession, takeoverSession } from '../session/
 import { answerRestartsFor, interactiveHost, lastInputWords, sessionActive } from '../../term/activity';
 import { Diff } from '../review/Diff';
 import { NowCard, CostTiles, Acceptance } from '../trace/Overview';
-import { hasTaskExecution, traceSteps, tokenValue, type TraceTree } from '../trace/model';
+import { hasTaskExecution, traceSteps, type TraceTree } from '../trace/model';
 import { changeConversation } from '../../model/conversation';
 import { needsYou } from '../../../../src/view-model/selectors';
-import { taskTree, workTasks, type TaskNodeView, type WorkRow } from '../../../../src/view-model/task-tree';
+import { taskTree, workTasks, type WorkRow } from '../../../../src/view-model/task-tree';
 import type { AgentSession } from '../../../../src/session/agents';
 import { TaskAgentPanel } from './TaskAgentPanel';
 import { NewAgentSession } from './NewAgentSession';
@@ -56,6 +54,7 @@ import { SectionHeading } from '../../ds/SectionHeading';
 import { LazyThread } from '../session/LazyThread';
 import { livenessNotice, type LivenessInput } from '../../model/thread';
 import { QuestionChip } from './QuestionChip';
+import { WorkspaceList } from './WorkspaceList';
 
 interface Panel { id:string; task:string; kind:'session'|'agent'|'shell'|'file'|'diff'|'attempt'; agent?:AgentSession; title:string; shell?:TerminalRecord; file?:SessionFileResult; reference?:string; attempt?:number }
 export function workspaceTasks(tasks:ApiTask[], now:number, selected?:string) {
@@ -224,8 +223,32 @@ export function Workspace({id,panel,query}:{id?:string;panel?:string;query:Route
   if(answerTaskId===selected)detail.reload();
   else void api.call<TaskDetail>('task.get',{id:answerTaskId}).then(rememberDetail).catch(error=>setAnswerLoadError(error));
  };
- const cardNodes=workspaceTaskNodes(tasks,work.data?.tasks??[],state.snapshot?needsYou(state.snapshot,{repo:query.repo}):undefined,Date.now()/1000);
- const left=<div data-scroll-id="pc-workspace-list" className="pc-workspace-list"><div className="pc-workspace-list__head"><b>Workspace</b><AppLink to={routes.tasks(query)}>All tasks</AppLink></div><ErrorMessage error={history.error}/>{visible.map(task=><WorkspaceCard key={task.id} task={task} activePanel={active} node={cardNodes.find(n=>n.id===task.id)!} detail={details.current.get(task.id)} tokens={work.data?.tasks.find(w=>w.id===task.id)?.tokens} members={membersFor(task)} agents={(agents.data??[]).filter(s=>s.task_id===task.id||membersFor(task).some(m=>m.id===s.task_id))} onAgent={openAgent} selected={selected===task.id||membersFor(task).some(t=>t.id===selected)} expanded={!!expanded[task.id]} shells={(shells.data??[]).filter(s=>shellFor(task,s))} onSelect={()=>{setSelected(task.id);setRight('overview');sessionPanel(task);}} onToggle={()=>setExpanded(p=>({...p,[task.id]:!p[task.id]}))} onSession={sessionPanel} onShell={s=>open({id:s.id,task:task.id,kind:'shell',title:`Your shell · ${s.title}`,shell:s})} onAttempt={(n,label)=>{setSelected(task.id);open({id:`attempt:${task.id}:${n}`,task:task.id,kind:'attempt',attempt:n,title:label});}}/>)}</div>;
+ const left=<WorkspaceList
+  id={id}
+  query={query}
+  tasks={visible}
+  work={work.data?.tasks??[]}
+  attention={state.snapshot?needsYou(state.snapshot,{repo:query.repo}):undefined}
+  details={details.current}
+  agents={agents.data??[]}
+  shells={shells.data??[]}
+  selected={selected}
+  expanded={expanded}
+  activePanel={active}
+  historyError={history.error}
+  loading={history.loading}
+  membersFor={membersFor}
+  shellFor={shellFor}
+  onSelect={task=>{setSelected(task.id);setRight('overview');sessionPanel(task);}}
+  onClearSelection={()=>setSelected('')}
+  onRestoreSelection={setSelected}
+  onToggle={taskId=>setExpanded(p=>({...p,[taskId]:!p[taskId]}))}
+  onSession={sessionPanel}
+  onShell={(task,s)=>open({id:s.id,task:task.id,kind:'shell',title:`Your shell · ${s.title}`,shell:s})}
+  onAgent={openAgent}
+  onAttempt={(task,n,label)=>{setSelected(task.id);open({id:`attempt:${task.id}:${n}`,task:task.id,kind:'attempt',attempt:n,title:label});}}
+  onReloadHistory={()=>{history.reload();work.reload();}}
+ />;
  // The snapshot moves first when a message arrives; the detail catches up on its own refresh.
  const unread=(state.snapshot?.tasks.find(x=>x.id===t?.id)??t)?.messages?.unreadForHuman??0;
  const overviewAnswer=answerTask&&answerPending?<WorkspaceOverviewAnswer task={answerTask} asker={askerName} askingTask={askingTask} focus={focusAnswer} query={query} reload={reloadAnswer} onSent={text=>{setAnswered(text);reloadAnswer();}}/>:null;
@@ -249,18 +272,6 @@ export function Workspace({id,panel,query}:{id?:string;panel?:string;query:Route
  {p.kind==='agent'&&p.agent?<TaskAgentPanel session={p.agent} onChanged={agents.reload} openFile={reference=>void openFile(reference,p.task)}/>:p.kind==='session'?<AgentPanel id={p.task} detail={details.current.get(p.task)} work={!!work.data?.tasks.some(w=>w.id===p.task)} openFile={reference=>void openFile(reference,p.task)} selected={selected===p.task} reload={detail.reload} query={query} active={viewActive && active===p.id} onDetail={rememberDetail}/>:p.kind==='shell'&&p.shell?<ShellPanel panel={p}/>:p.kind==='file'?<FilePanel panel={p} detail={details.current.get(p.task)} close={()=>close(p)} refresh={()=>void openFile(p.reference!,p.task)} openFile={r=>void openFile(r,p.task)}/>:p.kind==='diff'?<DiffPanel panel={p}/>:<AttemptPanel panel={p} task={details.current.get(p.task)}/>}</div></ViewActive.Provider></FrameContext.Provider>)}{!current&&<EmptyState title="Open a session, shell or file" description="Select a session on the left, or use + to open a panel."/>}</div>
 
  </div>{frame?.inline&&rightPanel}{filePrompt&&<Dialog title="Open a file" close={()=>setFilePrompt(false)}><form className="pc-form" onSubmit={e=>{e.preventDefault();void openFile(path);}}><Field label="Path in this task’s worktree"><TextInput autoFocus required value={path} onInput={e=>setPath(e.currentTarget.value)}/></Field><Button type="submit" busy={busy}>Open file</Button><ErrorMessage error={error}/></form></Dialog>}</div>;
-}
-function WorkspaceCard({task,activePanel,node,detail,tokens,members,selected,expanded,shells,agents,onAgent,onSelect,onToggle,onSession,onShell,onAttempt}:{task:ApiTask;activePanel:string;node:TaskNodeView;detail?:TaskDetail;tokens?:import('../../../../src/view-model/task-tree').TreeTokens|null;members:ApiTask[];selected:boolean;expanded:boolean;shells:TerminalRecord[];agents:AgentSession[];onAgent:(s:AgentSession)=>void;onSelect:()=>void;onToggle:()=>void;onSession:(task:ApiTask)=>void;onShell:(s:TerminalRecord)=>void;onAttempt:(n:number,label:string)=>void}) {
- const title=node.title,tone=node.attention!=='none'?node.attention:node.state.tone,status=node.attentionLabel??node.state.label,attempts=detail?.attempts??[];
- const sessions=[...agents.map(s=>({id:`agent:${s.id}`,name:agentSessionLabel(s.executor,s.ordinal),agent:markAgent(s.executor),state:s.live?'Live':'Ended',shell:false,open:()=>onAgent(s)})),...(members.length?members:task.executor?[task]:[]).map(member=>({id:`session:${member.id}`,name:executorLabel(member.executor),agent:markAgent(member.executor??'unknown'),state:member.state==='running'?'Live':member.state==='needs_input'?'Needs input':member.state==='queued'?'Waiting':'Ended',shell:false,open:()=>onSession(member)})),...shells.map(s=>({id:s.id,name:`Your shell · ${s.title}`,state:s.live?'Idle':'Ended',agent:'shell',shell:true,open:()=>onShell(s)})),...attempts.slice(0,-1).map((a,n)=>({id:`attempt:${task.id}:${n}`,name:`Attempt ${n+1} · ${executorLabel(a.executor)}`,state:'Ended',agent:markAgent(a.executor),shell:false,open:()=>onAttempt(n,`Attempt ${n+1}`)}))];
- const toggle=<Button className="pc-workspace-session-toggle" variant="quiet" size="sm" aria-label={`${expanded?'Collapse':'Expand'} sessions for ${title}`} aria-expanded={expanded} onClick={onToggle}><span>{sessions.length} {sessions.length===1?'session':'sessions'}</span><Icon name="chevron-down"/></Button>;
- return <article className={`pc-workspace-card pc-workspace-card--${tone}${selected?' pc-workspace-card--selected':''}`}>
- <Button className="pc-workspace-card__select" variant="quiet" aria-label={`Select task: ${title}`} aria-pressed={selected} onClick={onSelect}>
- <span className="pc-workspace-card__heading"><span aria-hidden="true" className={`pc-workspace-dot pc-workspace-dot--${tone}${node.state.live?' pc-status-dot__dot--live':''}`}/><span className="pc-workspace-card__title" title={title}>{title}</span></span>
- <span className="pc-workspace-card__meta"><span className="pc-workspace-host">{task.host??'This Mac'}</span><span className="pc-workspace-repo" title={task.repo?.label}>{task.repo?.label}</span></span>
- <span className="pc-workspace-card__meta"><span className={`pc-workspace-card__status pc-workspace-card__status--${tone}`}>{status}</span><span>{node.tokens?.replace(/ tokens$/,'')??tokenValue(tokens??detail?.tokens)}</span></span>
- </Button>
- <div className={`pc-workspace-card__sessions${expanded?' pc-workspace-card__sessions--expanded':''}`}><div className="pc-workspace-card__session-head">{expanded?<span className="grow">Sessions</span>:<span className="pc-workspace-session-icons">{sessions.map(s=><Tooltip key={s.id} text={`${s.name} · ${s.state}`}><IconButton className="pc-workspace-session-icon" size="sm" variant="quiet" aria-label={`${s.name} · ${s.state}`} onClick={s.open}>{s.shell?<span aria-hidden="true">⌘</span>:<AgentMark agent={s.agent} size={16}/>}<span aria-hidden="true" className={`pc-workspace-dot pc-workspace-dot--${s.state==='Live'?'info':'neutral'}${s.state==='Live'?' pc-status-dot__dot--live':''}`}/></IconButton></Tooltip>)}</span>}{toggle}</div>{expanded&&<div className="pc-workspace-session-rows">{sessions.map(s=><Button key={s.id} className={`pc-workspace-session-row${activePanel===s.id?' pc-workspace-session-row--selected':''}`} aria-pressed={activePanel===s.id} variant="quiet" onClick={s.open}>{s.shell?<span aria-hidden="true">⌘</span>:<AgentMark agent={s.agent} size={16}/>}<span>{s.name}</span><span aria-hidden="true" className={`pc-workspace-dot pc-workspace-dot--${s.state==='Live'?'info':'neutral'}${s.state==='Live'?' pc-status-dot__dot--live':''}`}/><span>{s.state}</span></Button>)}</div>}</div></article>;
 }
 function RecentDecisions({task,tree}:{task:TaskDetail;tree?:TraceTree}) {return <section><h2>Recent decisions</h2>{traceSteps(task,tree).slice(-3).map((s,n)=><p key={n} className="pc-trace__cap">✓ {s.title}</p>)}</section>;}
 function AgentPanel({id,detail:cachedDetail,work,openFile,selected,reload,query,active,onDetail}:{id:string;detail?:TaskDetail;work:boolean;openFile:(r:string)=>void;selected:boolean;reload:()=>void;query:RouteQuery;active:boolean;onDetail?:(task:TaskDetail)=>void}) {

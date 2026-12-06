@@ -39,6 +39,14 @@ struct Window {
     cap_deadline: u64,
     typing: bool,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControlAction {
+    Changed,
+    Marker { kind: &'static str, label: String },
+    Input { bytes: Vec<u8>, delivery: bool },
+    Resize { cols: u16, rows: u16 },
+    Release { label: String },
+}
 #[derive(Default)]
 pub struct Controller {
     viewers: Vec<Viewer>,
@@ -49,6 +57,7 @@ pub struct Controller {
     /// Policy effects in TS call order: markers, `["input", text]`, `["resize", cols, rows]`, `["release", label]`.
     pub events: Vec<Value>,
     pub messages: Vec<Value>,
+    actions: Vec<ControlAction>,
     timing: DeliveryTiming,
     refuse_deliver: bool,
     /// Virtual clock in ms; the characterization driver advances it with `advance`. `None` = never typed (quiet).
@@ -95,7 +104,37 @@ impl Controller {
     pub fn size(&self) -> usize {
         self.viewers.len()
     }
-    fn state(&mut self, id: &str, reason: Option<&str>) {
+    pub fn shared_mode(&self) -> bool {
+        self.shared()
+    }
+    pub fn viewer_minor(&self, id: &str) -> Option<u64> {
+        self.viewer(id).map(|v| v.minor)
+    }
+    pub fn take_actions(&mut self) -> Vec<ControlAction> {
+        std::mem::take(&mut self.actions)
+    }
+    pub fn take_messages_framed(&mut self) -> Vec<(String, u8, Value)> {
+        std::mem::take(&mut self.messages)
+            .into_iter()
+            .filter_map(|msg| {
+                let id = msg.get("id")?.as_str()?.to_owned();
+                let body = msg.get("body")?.clone();
+                let kind = if body.get("windowMs").is_some() {
+                    14
+                } else if body.get("ok").is_some() {
+                    15
+                } else {
+                    5
+                };
+                Some((id, kind, body))
+            })
+            .collect()
+    }
+    pub fn state_body(&mut self, id: &str, reason: Option<&str>) -> Option<Value> {
+        self.viewer(id)?;
+        Some(self.build_state_body(id, reason))
+    }
+    fn build_state_body(&mut self, id: &str, reason: Option<&str>) -> Value {
         let shared = self.shared();
         let you = match self.viewer(id) {
             Some(v) if shared => {
@@ -125,6 +164,10 @@ impl Controller {
             body["versions"] = json!(versions);
             body["pacer"] = json!(pacer);
         }
+        body
+    }
+    fn state(&mut self, id: &str, reason: Option<&str>) {
+        let body = self.build_state_body(id, reason);
         self.messages.push(json!({"id":id,"body":body}));
     }
     fn set(&mut self, holder: Option<&str>, reason: &str) {
@@ -132,13 +175,27 @@ impl Controller {
             return;
         }
         if let Some(old) = self.holder.take() {
-            self.events
-                .push(json!(["control-released", self.label(&old)]));
+            let label = self.label(&old).map(String::from);
+            self.events.push(json!(["control-released", label]));
+            if let Some(label) = label {
+                self.actions.push(ControlAction::Marker {
+                    kind: "control-released",
+                    label,
+                });
+            }
         }
         self.holder = holder.map(String::from);
         if let Some(id) = holder {
-            self.events.push(json!(["control-taken", self.label(id)]));
+            let label = self.label(id).map(String::from);
+            self.events.push(json!(["control-taken", label]));
+            if let Some(label) = label {
+                self.actions.push(ControlAction::Marker {
+                    kind: "control-taken",
+                    label,
+                });
+            }
         }
+        self.actions.push(ControlAction::Changed);
         let ids: Vec<String> = self.viewers.iter().map(|v| v.id.clone()).collect();
         for id in ids {
             self.state(&id, Some(reason));
@@ -149,8 +206,10 @@ impl Controller {
             return;
         }
         self.active = Some(id.into());
+        self.actions.push(ControlAction::Changed);
         if let Some((cols, rows)) = self.viewer(id).and_then(|v| v.size) {
             self.events.push(json!(["resize", cols, rows]));
+            self.actions.push(ControlAction::Resize { cols, rows });
         }
         self.broadcast_active();
     }
@@ -197,8 +256,13 @@ impl Controller {
             size: None,
             expired_unused: false,
         });
+        self.actions.push(ControlAction::Changed);
         self.state(id, None);
         self.events.push(json!(["attach", label]));
+        self.actions.push(ControlAction::Marker {
+            kind: "attach",
+            label: label.into(),
+        });
         true
     }
     pub fn disconnect(&mut self, id: &str) {
@@ -208,6 +272,13 @@ impl Controller {
         if was_holder {
             self.holder = None;
             self.events.push(json!(["control-released", label]));
+            if let Some(label) = &label {
+                self.actions.push(ControlAction::Marker {
+                    kind: "control-released",
+                    label: label.clone(),
+                });
+            }
+            self.actions.push(ControlAction::Changed);
             let peers: Vec<String> = self
                 .viewers
                 .iter()
@@ -234,9 +305,16 @@ impl Controller {
         let joined = self.viewer(id).is_some();
         self.viewers.retain(|v| v.id != id);
         if joined {
+            self.actions.push(ControlAction::Changed);
             self.events.push(json!(["detach", label]));
             if was_active {
                 self.broadcast_active();
+            }
+            if let Some(label) = label {
+                self.actions.push(ControlAction::Marker {
+                    kind: "detach",
+                    label,
+                });
             }
         }
     }
@@ -272,10 +350,15 @@ impl Controller {
             self.state(id, Some("released"));
             if minor < 2 {
                 self.events.push(json!(["release", label]));
+                self.actions.push(ControlAction::Release { label });
             }
         } else if self.holder.as_deref() == Some(id) {
+            let label = self.label(id).map(String::from);
             self.set(None, "released");
-            self.events.push(json!(["release", self.label(id)]));
+            self.events.push(json!(["release", label]));
+            if let Some(label) = label {
+                self.actions.push(ControlAction::Release { label });
+            }
         }
     }
     /// `cursor` is true while the host's own cursor position report is recent.
@@ -313,6 +396,10 @@ impl Controller {
             if !bytes.is_empty() {
                 self.events
                     .push(json!(["input", String::from_utf8_lossy(&bytes)]));
+                self.actions.push(ControlAction::Input {
+                    bytes,
+                    delivery: false,
+                });
             }
         }
     }
@@ -342,6 +429,10 @@ impl Controller {
             }
         }
         self.events.push(json!(["resize", size.0, size.1]));
+        self.actions.push(ControlAction::Resize {
+            cols: size.0,
+            rows: size.1,
+        });
     }
     pub fn set_delivery(&mut self, timing: DeliveryTiming) {
         self.timing = timing;
@@ -354,6 +445,45 @@ impl Controller {
         self.now = self.now.saturating_add(ms);
         self.expire_window();
         self.pump();
+    }
+    pub fn advance_to(&mut self, now_ms: u64) {
+        if now_ms > self.now {
+            self.now = now_ms;
+        }
+        self.expire_window();
+        self.pump();
+    }
+    pub fn next_deadline_ms(&self) -> Option<u64> {
+        let mut next: Option<u64> = None;
+        let mut consider = |t: u64| {
+            next = Some(next.map_or(t, |cur| cur.min(t)));
+        };
+        if let Some(win) = &self.window {
+            if !win.typing {
+                consider(win.window_deadline.min(win.cap_deadline));
+            } else {
+                consider(win.cap_deadline);
+            }
+        }
+        for (_, deadline) in &self.requests {
+            consider(*deadline);
+        }
+        if self.window.is_none()
+            && !self.requests.is_empty()
+            && self.pending_line.is_none()
+            && let Some(last) = self.last_input_at
+        {
+            consider(last.saturating_add(self.timing.quiet_ms));
+        }
+        next
+    }
+    pub fn end(&mut self) {
+        self.requests.clear();
+        self.window = None;
+        self.held.clear();
+        self.set(None, "ended");
+        self.active = None;
+        self.actions.push(ControlAction::Changed);
     }
     /// Deliver request from `src/session/viewers.ts` `deliverFrame`, behind the shared (1.2) minor gate.
     pub fn deliver(&mut self, id: &str, body: &Value) {
@@ -417,7 +547,14 @@ impl Controller {
         let delivery = self.window.as_ref().is_some_and(|w| w.viewer == id);
         if self.author.as_deref() != Some(id) {
             self.author = Some(id.into());
-            self.events.push(json!(["input", self.label(id)]));
+            let label = self.label(id).map(String::from);
+            self.events.push(json!(["input", label]));
+            if let Some(label) = label {
+                self.actions.push(ControlAction::Marker {
+                    kind: "input",
+                    label,
+                });
+            }
         }
         // The window owner's delivery is recorded but neither makes it active nor counts as typing.
         if self.viewer(id).is_some() && !delivery {
@@ -425,6 +562,10 @@ impl Controller {
         }
         self.events
             .push(json!(["input", String::from_utf8_lossy(bytes)]));
+        self.actions.push(ControlAction::Input {
+            bytes: bytes.to_vec(),
+            delivery,
+        });
         let (count, typed) = pending_after(bytes, self.pending_chars);
         self.pending_chars = count;
         self.pending_line = if count == 0 {

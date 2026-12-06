@@ -24,7 +24,7 @@ export function parseDuration(v: unknown): number | null {
 }
 
 export { AGENTS, type AgentId } from "./agent-id";
-export type AccountKind = "claude" | "codex" | "cursor" | "agy" | "endpoint";
+export type AccountKind = "claude" | "codex" | "cursor" | "grok" | "agy" | "endpoint";
 export type KeySource = "keychain" | "file" | `env:${string}` | "none";
 /** Endpoint wire formats pacer's assistant (and OpenCode for openai-compatible) can speak. */
 export type EndpointApi = "openai-compatible" | "anthropic" | "gemini";
@@ -177,7 +177,7 @@ export function parseAccounts(raw: Record<string, unknown>, problems: string[], 
       if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) problems.push(`${at}: connection account name must contain lowercase letters, digits and hyphens`);
       cfg.connection = parseConnection(value.connection, at, problems);
     }
-    if (!["claude", "codex", "cursor", "agy", "endpoint"].includes(cfg.kind)) problems.push(`${at}: unknown account kind`);
+    if (!["claude", "codex", "cursor", "grok", "agy", "endpoint"].includes(cfg.kind)) problems.push(`${at}: unknown account kind`);
     if (value.home !== undefined && (typeof value.home !== "string" || !value.home.trim() || !["claude", "codex"].includes(cfg.kind))) {
       problems.push(`${at}: home requires a non-empty folder on a claude or codex account`);
     }
@@ -187,7 +187,7 @@ export function parseAccounts(raw: Record<string, unknown>, problems: string[], 
     if (value.home !== undefined && value.orca_account !== undefined) problems.push(`${at}: home and orca_account are mutually exclusive`);
     if (!["quota", "metered", "reactive", "unmetered"].includes(cfg.usage)) problems.push(`${at}: unknown usage kind`);
     if (!["native", "orca", "arkcli", "metered", "reactive", "unmetered"].includes(cfg.usageSource)) problems.push(`${at}: unknown usage_source`);
-    if (["cursor", "agy"].includes(cfg.kind) && cfg.usage === "quota" && cfg.usageSource !== "orca") problems.push(`${at}: quota usage is not available for ${cfg.kind}; use reactive`);
+    if (["cursor", "grok", "agy"].includes(cfg.kind) && cfg.usage === "quota" && cfg.usageSource !== "orca") problems.push(`${at}: quota usage is not available for ${cfg.kind}; use reactive`);
     // Only `source: opencode` means something; other source values (external, default, pacer, …) stay ignored on every
     // account kind, as they were before, so existing strategies still load (additive change).
     if (value.source === "opencode") {
@@ -208,7 +208,7 @@ export function parseAccounts(raw: Record<string, unknown>, problems: string[], 
     accounts[name] = cfg;
   }
   // Native defaults are unique; endpoint budgets are always explicitly named.
-  for (const kind of ["claude", "codex", "cursor", "agy"]) {
+  for (const kind of ["claude", "codex", "cursor", "grok", "agy"]) {
     if (Object.values(accounts).filter(a => a.kind === kind && !a.home && !a.orcaAccount).length > 1) problems.push(`accounts: more than one default ${kind} account`);
   }
   const defaults = runnerDefaults(accounts); delete defaults.opencode;

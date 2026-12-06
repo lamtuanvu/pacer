@@ -14,7 +14,8 @@ test("new routes resolve with their ids and sections", () => {
   expect(route("#/settings")).toEqual({ name: "settings", query: q });
   expect(route("#/settings/agents")).toEqual({ name: "settings", section: "agents", query: q });
   expect(route("#/settings/agents?agent=codex%23team")).toEqual({ name: "settings", section: "agents", agent: "codex#team", query: q });
-  for (const section of ["rules", "profiles"]) expect(route(`#/settings/${section}`)).toEqual({ name: "settings", section, query: q });
+  expect(route("#/settings/rules")).toEqual({ name: "settings", section: "rules", query: q });
+  expect(route("#/settings/profiles") as unknown).toEqual({ redirect: "#/settings/rules" });
   expect(route("#/settings/hosts")).toEqual({ name: "hosts", query: q });
   expect(route("#/settings/hosts/devbox")).toEqual({ name: "hosts", alias: "devbox", query: q });
   expect(route("#/settings/add-executor")).toEqual({ name: "add-executor", query: q });
