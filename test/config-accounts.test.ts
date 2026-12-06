@@ -146,3 +146,21 @@ test("legacy usage_source orca loads, is ignored and warns", async () => {
   expect(st.warnings).toContain("account cursor: usage_source orca is no longer read; using reactive");
   expect(st.accounts.find((a) => a.name === "cursor")!.source).toBe("reactive");
 });
+
+test("Grok Build and Cursor have independent reactive accounts in both strategy formats", () => {
+  const legacy = parse({
+    planner: "codex",
+    providers: { codex: {}, cursor: {}, grok: { cooldown: "2h" } },
+    routing: [{ default: ["cursor", "grok"] }],
+  });
+  expect(legacy.runners.grok).toMatchObject({ agent: "grok", account: "grok" });
+  expect(legacy.accounts.grok).toMatchObject({ kind: "grok", usage: "reactive", cooldownS: 7200 });
+  expect(legacy.accounts.cursor.cooldownS).not.toBe(7200);
+
+  const accounts = { codex: { kind: "codex" }, old: { kind: "cursor" }, build: { kind: "grok" } };
+  const config = { planner: "codex", accounts, routing: [{ default: ["cursor", "grok"] }] };
+  expect(parse(config).runners.grok.account).toBe("build");
+  expect(parse(config).runners.cursor.account).toBe("old");
+  expect(() => parse({ ...config, accounts: { ...accounts, other: { kind: "grok" } } })).toThrow("more than one default grok account");
+  expect(() => parse({ ...config, accounts: { ...accounts, build: { kind: "grok", usage: "quota" } } })).toThrow("use reactive");
+});

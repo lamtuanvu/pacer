@@ -9,7 +9,6 @@ export const DISPATCHER_TABS = [
   { section: "dispatcher", label: "Overview" },
   { section: "agents", label: "Agents" },
   { section: "rules", label: "Who can run what" },
-  { section: "profiles", label: "Profiles" },
 ] as const;
 export type DispatcherTab = typeof DISPATCHER_TABS[number]["section"];
 export const isDispatcherTab = (section: string | undefined): section is DispatcherTab => DISPATCHER_TABS.some(tab => tab.section === section);

@@ -255,6 +255,20 @@ pub fn op_schemas(input: &Value) -> Value {
             map.shift_remove(field);
         }
     }
+    // Grok Build is selectable through protocol 3.
+    if let Some(variants) = out
+        .pointer_mut("/runner.add/params/anyOf")
+        .and_then(Value::as_array_mut)
+    {
+        for variant in variants {
+            if let Some(agents) = variant
+                .pointer_mut("/properties/agent/enum")
+                .and_then(Value::as_array_mut)
+            {
+                agents.retain(|agent| agent != "grok");
+            }
+        }
+    }
     // `update_channel` is a protocol 3 addition; 2.x keeps its frozen config.set keys.
     if let Some(keys) = out
         .pointer_mut("/config.set/params/properties/key/enum")

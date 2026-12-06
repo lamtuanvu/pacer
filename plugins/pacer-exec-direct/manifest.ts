@@ -5,7 +5,7 @@ export const manifest = {
   id: "pacer-exec-direct", version: "0.1.0", publisher: "pacer", host: ">=1.9.0",
   contributes: { executor: { backends: ["direct"] } },
   capabilities: [
-    { name: "process.spawn", scopes: ["bun", "codex", "claude", "cursor-agent", "agy", "opencode"] },
+    { name: "process.spawn", scopes: ["bun", "codex", "claude", "cursor-agent", "grok", "agy", "opencode"] },
     { name: "worktree", scopes: ["task-owned"] },
     { name: "hosts", scopes: ["owned-remote-pipe"] },
     { name: "secrets.resolve" },

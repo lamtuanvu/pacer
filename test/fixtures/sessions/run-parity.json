@@ -1,0 +1,219 @@
+[
+  {
+    "name": "empty-dir",
+    "files": {},
+    "mtimes": {},
+    "state": {
+      "lastInputAt": null,
+      "lastHumanInputAt": null,
+      "pid": null,
+      "startedAt": null,
+      "exit": null,
+      "stdoutBytes": 0,
+      "stderrBytes": 0,
+      "lastOutputAt": null,
+      "alive": false
+    }
+  },
+  {
+    "name": "exited-headless-outputs-and-activity",
+    "files": {
+      "pid": "99999999",
+      "started": "1700000000",
+      "exit": "7",
+      "stdout": "hello\n",
+      "stderr": "oops",
+      "session.activity": ""
+    },
+    "mtimes": {
+      "stdout": 1700000010.25,
+      "stderr": 1700000012.5,
+      "session.activity": 1700000015.75
+    },
+    "state": {
+      "lastInputAt": null,
+      "lastHumanInputAt": null,
+      "pid": 99999999,
+      "startedAt": 1700000000,
+      "exit": 7,
+      "stdoutBytes": 6,
+      "stderrBytes": 4,
+      "lastOutputAt": 1700000015.75,
+      "alive": false
+    }
+  },
+  {
+    "name": "zero-byte-stdout-ignored-for-last-output-at",
+    "files": {
+      "stdout": "",
+      "stderr": "x",
+      "session.activity": ""
+    },
+    "mtimes": {
+      "stdout": 1700000500,
+      "stderr": 1700000100.5,
+      "session.activity": 1700000090.25
+    },
+    "state": {
+      "lastInputAt": null,
+      "lastHumanInputAt": null,
+      "pid": null,
+      "startedAt": null,
+      "exit": null,
+      "stdoutBytes": 0,
+      "stderrBytes": 1,
+      "lastOutputAt": 1700000100.5,
+      "alive": false
+    }
+  },
+  {
+    "name": "own-pid-command-mismatch",
+    "useOwnPid": true,
+    "files": {
+      "started": "1700000000.25",
+      "session.activity": ""
+    },
+    "mtimes": {
+      "session.activity": 1700000001.5
+    },
+    "state": {
+      "lastInputAt": null,
+      "lastHumanInputAt": null,
+      "pid": "$OWN_PID",
+      "startedAt": 1700000000.25,
+      "exit": null,
+      "stdoutBytes": 0,
+      "stderrBytes": 0,
+      "lastOutputAt": 1700000001.5,
+      "alive": false
+    }
+  },
+  {
+    "name": "interactive-controller-version-report-and-inputs",
+    "files": {
+      "interactive.json": "{\"interactionMode\":\"task\"}",
+      "session.state": "{\"viewers\":1,\"controller\":\"cli:alice\",\"cols\":120,\"rows\":40}",
+      "session.version": "{\"pacer\":\"0.14.0\",\"versions\":[1,2],\"identity\":{\"pid\":42,\"bootId\":\"b\",\"birth\":\"1\"}}",
+      "report.json": "{\"status\":\"done\",\"summary\":\"Finished\\u0007\\u001b\\tok\\nnext\",\"at\":1700000020,\"source\":\"agent\"}",
+      "session.input": "",
+      "session.human-input": ""
+    },
+    "mtimes": {
+      "session.input": 1700000018.125,
+      "session.human-input": 1700000017.5
+    },
+    "state": {
+      "controller": "cli:alice",
+      "sessionMinor": 2,
+      "interactive": true,
+      "report": {
+        "status": "done",
+        "summary": "Finished\tok\nnext",
+        "at": 1700000020,
+        "source": "agent"
+      },
+      "lastInputAt": 1700000018.125,
+      "lastHumanInputAt": 1700000017.5,
+      "pid": null,
+      "startedAt": null,
+      "exit": null,
+      "stdoutBytes": 0,
+      "stderrBytes": 0,
+      "lastOutputAt": null,
+      "alive": false
+    }
+  },
+  {
+    "name": "interactive-conversation-prefers-session-status-and-skips-empty-controller",
+    "files": {
+      "interactive.json": "{\"interactionMode\":\"conversation\"}",
+      "report.json": "{\"status\":\"done\",\"summary\":\"Ignored in conversation\",\"at\":1700000000}",
+      "session-status.json": "{\"status\":\"turn-ended\",\"summary\":\"Agent finished turn\",\"at\":1700000030.5}",
+      "session.state": "{\"controller\":\"\"}",
+      "session.version": "{\"pacer\":\"0.14.0\",\"versions\":[1,1]}"
+    },
+    "mtimes": {},
+    "state": {
+      "sessionMinor": 1,
+      "interactive": true,
+      "report": {
+        "status": "turn-ended",
+        "summary": "Agent finished turn",
+        "at": 1700000030.5
+      },
+      "lastInputAt": null,
+      "lastHumanInputAt": null,
+      "pid": null,
+      "startedAt": null,
+      "exit": null,
+      "stdoutBytes": 0,
+      "stderrBytes": 0,
+      "lastOutputAt": null,
+      "alive": false
+    }
+  },
+  {
+    "name": "interactive-invalid-metadata-and-null-report",
+    "files": {
+      "interactive.json": "{}",
+      "session.state": "{",
+      "session.version": "{\"pacer\":\"bad\"}",
+      "report.json": "{\"status\":\"invalid\",\"summary\":\"x\",\"at\":1}",
+      "session-status.json": "{\"status\":\"running\",\"summary\":\"   \\t\\n \",\"at\":1}"
+    },
+    "mtimes": {},
+    "state": {
+      "interactive": true,
+      "report": null,
+      "lastInputAt": null,
+      "lastHumanInputAt": null,
+      "pid": null,
+      "startedAt": null,
+      "exit": null,
+      "stdoutBytes": 0,
+      "stderrBytes": 0,
+      "lastOutputAt": null,
+      "alive": false
+    }
+  },
+  {
+    "name": "non-interactive-ignores-controller-version-and-report",
+    "files": {
+      "session.state": "{\"controller\":\"cli:alice\"}",
+      "session.version": "{\"pacer\":\"0.14.0\",\"versions\":[1,2]}",
+      "report.json": "{\"status\":\"done\",\"summary\":\"Ignored\",\"at\":1}"
+    },
+    "mtimes": {},
+    "state": {
+      "lastInputAt": null,
+      "lastHumanInputAt": null,
+      "pid": null,
+      "startedAt": null,
+      "exit": null,
+      "stdoutBytes": 0,
+      "stderrBytes": 0,
+      "lastOutputAt": null,
+      "alive": false
+    }
+  },
+  {
+    "name": "whitespace-and-non-finite-numbers",
+    "files": {
+      "pid": "   \n",
+      "started": "NaN",
+      "exit": "Infinity"
+    },
+    "mtimes": {},
+    "state": {
+      "lastInputAt": null,
+      "lastHumanInputAt": null,
+      "pid": null,
+      "startedAt": null,
+      "exit": null,
+      "stdoutBytes": 0,
+      "stderrBytes": 0,
+      "lastOutputAt": null,
+      "alive": false
+    }
+  }
+]

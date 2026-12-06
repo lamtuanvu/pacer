@@ -11,27 +11,91 @@
 .pc-workspace-question-chip__text{font-size:var(--type-caption-size);line-height:var(--type-caption-line);color:var(--ink-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .pc-workspace-question-chip__action{flex:none;font-size:var(--type-caption-size);line-height:var(--type-caption-line);font-weight:var(--type-body-strong-weight);color:var(--warn-fg)}
 .pc-workspace-content>.pc-terminal-view{flex:1;min-height:0}.pc-workspace-content .pc-terminal-frame{display:flex;flex-direction:column;flex:1;min-height:0;border:0;border-radius:0}.pc-workspace-content .pc-terminal-pane{height:100%;flex:1;min-height:0}
-.pc-workspace-list{display:flex;flex-direction:column;gap:0;padding:0 var(--space-2) var(--space-2);min-height:0;font-size:var(--type-body-size)}
-.pc-workspace-list__head{height:var(--size-36);display:flex;align-items:center;justify-content:space-between;padding:0 var(--space-1);flex:none}
-.pc-workspace-list__head a{font-size:var(--type-caption-size);color:var(--link)}
+/* Toolbar + scrolling body + bar stay bounded by the visible panel height. */
+.pc-workspace-list{display:flex;flex-direction:column;gap:0;padding:0;min-height:0;flex:1;max-height:100%;overflow:hidden;position:relative;font-size:var(--type-body-size)}
+.pc-workspace-list__toolbar{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3) var(--space-3) var(--space-2);border-bottom:1px solid var(--line);flex:none}
+.pc-workspace-list__head{display:flex;align-items:center;gap:var(--space-3);min-height:var(--size-28);padding:0;flex:none}
+.pc-workspace-list__head>b{flex:1;font-size:var(--type-headline-size);font-weight:var(--type-headline-weight);line-height:var(--type-headline-line);min-width:0}
+.pc-workspace-list__head a,.pc-workspace-list__select.pc-btn{font-size:var(--type-caption-size);color:var(--link);min-height:var(--size-28);height:auto;padding:0}
+.pc-workspace-list__group{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.pc-workspace-list__group-label{flex:none;font-size:var(--type-caption-size);color:var(--ink-muted)}
+.pc-workspace-list__group>.pc-segmented{flex:1;min-width:0}
+.pc-workspace-list__filters{display:flex;gap:var(--space-1);flex-wrap:wrap;min-width:0;width:100%}
+.pc-workspace-list__filters>.pc-chip{flex:0 1 auto;min-width:0;justify-content:center;padding-inline:var(--space-1\.5);gap:var(--space-1);white-space:nowrap}
+.pc-workspace-list__chip-count{font-variant-numeric:tabular-nums;flex:none}
+.pc-workspace-list__body{flex:1;min-height:0;overflow-y:auto;padding:var(--space-1) var(--space-2) var(--space-2);overflow-x:hidden}
+.pc-workspace-list__empty{padding:var(--space-8) var(--space-4);text-align:center;color:var(--ink-muted)}
+/* Pinned as the last flex child so long lists never cover the last card. */
+.pc-workspace-list__bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1\.5);margin:0 var(--space-2) var(--space-2);padding:var(--space-2);border-radius:var(--radius-lg);border:1px solid var(--line);background:var(--surface-card);z-index:var(--layer-sticky)}
+.pc-workspace-list__bar>b,.pc-workspace-list__bar>span{flex:1;min-width:0;padding-left:var(--space-1);font-size:var(--type-caption-size)}
+.pc-workspace-list__bar>.pc-workspace-list__bar-reason{flex:1 0 100%;order:1;color:var(--ink-muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* Bound only when the visible left slot hosts the list — a cached [hidden] workspace must not steal Setup/Scope scroll. */
+.pc-side-panel--left:has(.pc-view-slot:not([hidden]) > .pc-workspace-list)>.pc-side-panel__content{flex:1;min-height:0;overflow:hidden}
+.pc-side-panel--left:has(.pc-view-slot:not([hidden]) > .pc-workspace-list) .pc-frame-slot{display:flex;flex-direction:column;flex:1;min-height:0;height:100%;overflow:hidden}
+.pc-workspace-section{display:flex;flex-direction:column;padding-top:var(--space-1\.5)}
+.pc-workspace-section__head{display:flex;align-items:center;gap:var(--space-2);min-height:var(--size-30);padding:0 var(--space-1\.5)}
+.pc-workspace-section__toggle.pc-btn,.pc-workspace-section__toggle.pc-btn[aria-expanded=true]{flex:1;min-width:0;height:auto;min-height:var(--size-30);justify-content:flex-start;gap:var(--space-1\.5);padding:0;font-size:var(--type-label-size);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-muted);background:transparent}
+.pc-workspace-section__toggle.pc-btn:hover{background:transparent;color:var(--ink)}
+.pc-workspace-section__heading{flex:1;min-width:0;display:flex;align-items:center;gap:var(--space-1\.5);margin:0;min-height:var(--size-30);font-size:var(--type-label-size);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink)}
+.pc-workspace-section__count{font-weight:var(--type-body-weight)}
+.pc-workspace-section__chev--closed{display:inline-flex;transform:rotate(-90deg)}
+.pc-workspace-section__clear.pc-btn{flex:none;color:var(--link);min-height:var(--size-28);height:auto;padding:0}
 /* Board 26: task selection is one head; session controls are sibling targets. */
 /* A plain list without dividers; only the task in focus keeps a card frame. */
 .pc-workspace-card{border:1px solid transparent;border-radius:var(--radius-lg);padding:var(--space-half);display:flex;flex-direction:column;min-width:0}
 .pc-workspace-card--selected{border-color:var(--ink-muted);background:var(--surface-card)}.pc-workspace-card--warn:is(.pc-workspace-card--selected,:focus-within){background:var(--warn-tint);border-color:var(--warn-line)}.pc-workspace-card--bad:is(.pc-workspace-card--selected,:focus-within){background:var(--bad-tint);border-color:var(--bad-line)}
-.pc-workspace-card__select.pc-btn{height:auto;min-height:0;width:100%;box-sizing:border-box;padding:var(--size-7) var(--space-2);display:flex;flex-direction:column;text-align:left;white-space:normal;border:0;border-radius:var(--radius-md);background:transparent;color:inherit;gap:var(--space-1);font-size:var(--type-body-size);line-height:var(--type-body-line);font-weight:var(--type-body-weight)}
+.pc-workspace-card__row{display:flex;gap:var(--space-2);align-items:flex-start;min-width:0}
+.pc-workspace-card__row>.pc-checkbox__input{flex:none;margin:var(--size-9) 0 0 var(--space-half)}
+.pc-workspace-card__select.pc-btn{flex:1;min-width:0;width:auto;height:auto;min-height:0;box-sizing:border-box;padding:var(--size-7) var(--space-2) var(--space-1);display:flex;flex-direction:column;text-align:left;white-space:normal;border-radius:var(--radius-md);gap:var(--space-1);font-size:var(--type-body-size);line-height:var(--type-body-line);font-weight:var(--type-body-weight)}
+/* Title-row More is a real flex sibling so the title truncates before it; width is always reserved. */
+/* Width always reserved; opacity hides until hover/focus, but the hit target stays clickable. */
+.pc-workspace-card__more{flex:none;align-self:flex-start;margin-top:var(--size-7);width:var(--size-24);height:var(--size-24);opacity:0}
+.pc-workspace-card:hover .pc-workspace-card__more,.pc-workspace-card:focus-within .pc-workspace-card__more,.pc-workspace-card--selected .pc-workspace-card__more,.pc-workspace-card:has(.pc-action-menu__items) .pc-workspace-card__more{opacity:1}
+.pc-workspace-card__more .pc-action-menu{position:relative;display:grid;place-items:center;width:var(--size-24);height:var(--size-24)}
+/* Desktop: 24px visual and hit. Beat the narrow .pc-btn:is(...):not(.tray .pc-btn) touch min-size (0,4,0). */
+.pc-workspace-card .pc-workspace-card__more .pc-action-menu__trigger.pc-btn.pc-icon-button{width:var(--size-24);height:var(--size-24);min-width:var(--size-24);min-height:0;padding:0}
+.pc-workspace-card__more .pc-action-menu__items{z-index:var(--layer-overlay)}
+@media (hover:none),(pointer:coarse){.pc-workspace-card__more{opacity:1}}
 /* Hover lights the whole row, sessions included, not only the select button. */
-.pc-workspace-card:hover{background:var(--surface-lane)}.pc-workspace-card__select.pc-btn:hover{background:transparent}
+.pc-workspace-card:hover{background:var(--surface-lane)}
 .pc-workspace-card__heading{display:flex;align-items:center;gap:var(--space-2);width:100%;min-width:0}.pc-workspace-card__title{font-size:var(--type-body-size);font-weight:var(--type-body-strong-weight);line-height:var(--type-body-line);color:var(--ink);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc-workspace-dot{display:inline-block;width:var(--size-6);height:var(--size-6);border-radius:var(--radius-full);background:var(--ink-muted);flex:none}.pc-workspace-card__heading>.pc-workspace-dot{width:var(--size-8);height:var(--size-8)}.pc-workspace-dot--info{background:var(--info-fg)}.pc-workspace-dot--warn{background:var(--warn-fg)}.pc-workspace-dot--bad{background:var(--bad-fg)}.pc-workspace-dot--good{background:var(--good-fg)}
-.pc-workspace-card__meta{box-sizing:border-box;width:100%;display:flex;gap:var(--space-1\.5);padding-left:var(--size-16);align-items:center;color:var(--ink-muted);font-size:var(--type-caption-size);line-height:var(--type-caption-line);min-width:0}.pc-workspace-card__meta>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-workspace-card__meta{box-sizing:border-box;width:100%;display:flex;flex-wrap:wrap;gap:var(--space-1\.5);padding-left:var(--size-16);align-items:center;color:var(--ink-muted);font-size:var(--type-caption-size);line-height:var(--type-caption-line);min-width:0}.pc-workspace-card__meta>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-workspace-card__tokens{flex:none;font-variant-numeric:tabular-nums}
+.pc-workspace-card__age{margin-left:auto;flex:none}
 .pc-workspace-host{display:inline-flex;align-items:center;flex:none;height:var(--size-18);padding:0 var(--space-1\.5);border-radius:var(--radius-sm);background:var(--surface-lane);color:var(--ink-secondary);font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight)}.pc-workspace-repo{min-width:0;font-family:var(--font-mono);font-size:var(--type-label-size);color:var(--ink-secondary)}
-.pc-workspace-card__status{flex:1;min-width:0}.pc-workspace-card__status--warn{color:var(--warn-fg)}.pc-workspace-card__status--bad{color:var(--bad-fg)}
+.pc-workspace-card__status{min-width:0}.pc-workspace-card__status--warn{color:var(--warn-fg)}.pc-workspace-card__status--bad{color:var(--bad-fg)}
+.pc-workspace-card__footer{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);padding:0 var(--space-1\.5) var(--space-1) var(--size-24);min-height:var(--size-28);font-size:var(--type-caption-size);color:var(--ink-muted);min-width:0}
+.pc-workspace-card__agent{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:var(--size-32);flex:1 1 0;line-height:var(--size-24)}
+.pc-workspace-tries.pc-btn{flex:none;height:auto;min-height:0;padding:var(--space-half) var(--space-1\.5);border-radius:var(--radius-full);border:1px solid var(--line);background:var(--surface-lane);font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight);color:var(--ink-secondary)}
+/* Raise the card so the ActionMenu surface sits above neighbors without clipping focus rings. */
+.pc-workspace-card:has(.pc-action-menu__items){position:relative;z-index:var(--layer-overlay)}
+.pc-workspace-try.pc-btn{display:flex;gap:var(--space-2);align-items:center;align-self:stretch;box-sizing:border-box;margin:0 var(--space-1\.5) var(--space-1) var(--size-24);padding:var(--space-1) var(--space-2);border-radius:var(--radius-md);border:1px solid var(--line);background:var(--surface-card);font-size:var(--type-caption-size);color:var(--ink-secondary);height:auto;min-height:0;width:auto;justify-content:flex-start;text-align:left}
+.pc-workspace-try__label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.pc-workspace-try__age{flex:none;margin-left:auto;color:var(--ink-muted)}
+.pc-workspace-try--warn{color:var(--warn-fg)}.pc-workspace-try--bad{color:var(--bad-fg)}.pc-workspace-try--info{color:var(--info-fg)}.pc-workspace-try--good{color:var(--good-fg)}
 .pc-workspace-card__sessions{display:flex;flex-direction:column;min-width:0}
-.pc-workspace-card__session-head{display:flex;align-items:center;gap:var(--space-half);padding:0 var(--space-1\.5) var(--space-1) var(--size-22);font-size:var(--type-caption-size);color:var(--ink-muted)}.pc-workspace-card__sessions--expanded>.pc-workspace-card__session-head{padding-bottom:0}
-.pc-workspace-session-toggle.pc-btn{flex:none;gap:var(--space-1);padding:0 var(--space-1\.5);height:var(--size-22);min-height:0;border:0;border-radius:var(--radius-sm);font-size:var(--type-caption-size);font-weight:var(--type-body-weight);color:var(--ink-muted);white-space:nowrap}
-.pc-workspace-session-icons{display:flex;flex:1;min-width:0;gap:var(--space-half);overflow-x:auto;scrollbar-width:none}.pc-workspace-session-icons>.pc-tooltip{flex:none}
-.pc-workspace-session-icon.pc-icon-button{position:relative;flex:none;width:var(--size-26);height:var(--size-26);min-height:0;border:0;border-radius:var(--radius-sm);padding:0}.pc-workspace-session-icon>.pc-workspace-dot{position:absolute;right:var(--space-half);bottom:var(--space-half);box-shadow:0 0 0 var(--stroke-icon) var(--surface-card)}
-.pc-workspace-session-rows{display:flex;flex-direction:column;gap:var(--size-1);padding:0 var(--space-half) var(--space-half) var(--size-14)}
+.pc-workspace-session-toggle.pc-btn{flex:0 0 auto;margin-left:auto;gap:var(--space-1);padding:0 var(--space-1);height:var(--size-22);min-height:0;border:0;border-radius:var(--radius-sm);font-size:var(--type-caption-size);font-weight:var(--type-body-weight);color:var(--ink-muted);white-space:nowrap}
+.pc-workspace-session-icons{display:flex;flex:none;gap:var(--space-half);overflow:visible;scrollbar-width:none;align-items:center}.pc-workspace-session-icons>.pc-tooltip{position:relative;flex:none;width:var(--size-24);height:var(--size-24);overflow:visible}
+.pc-workspace-session-more{flex:none;min-width:var(--size-24);height:var(--size-24);display:inline-grid;place-items:center;font-size:var(--type-label-size);font-weight:var(--type-body-strong-weight);color:var(--ink-muted);font-variant-numeric:tabular-nums}
+/* Keep session marks at 24px; beat narrow .pc-btn:is(...):not(.tray .pc-btn) touch min-size (0,4,0). */
+.pc-workspace-card .pc-workspace-session-icon.pc-btn.pc-btn--sm.pc-icon-button{position:relative;display:inline-grid;place-items:center;flex:none;box-sizing:border-box;width:var(--size-24);height:var(--size-24);min-width:var(--size-24);min-height:0;border:0;border-radius:var(--radius-sm);padding:0;overflow:visible}
+.pc-workspace-session-icon>.pc-workspace-dot{position:absolute;right:0;bottom:0;margin:0;box-shadow:0 0 0 var(--stroke-icon) var(--surface-card)}
+/* Touch/narrow: 44px hit, 24px visual (icon/mark stay size-16); strip stays capped via +N, not max-width:none. */
+@media(max-width:560px),(pointer:coarse){
+  .pc-workspace-card__more{width:var(--control-touch);height:var(--control-touch);display:grid;place-items:center;margin-top:var(--space-half)}
+  .pc-workspace-card__more .pc-action-menu{width:var(--control-touch);height:var(--control-touch)}
+  .pc-workspace-card .pc-workspace-card__more .pc-action-menu__trigger.pc-btn.pc-icon-button{width:var(--control-touch);height:var(--control-touch);min-width:var(--control-touch);min-height:var(--control-touch);padding:0}
+  .pc-workspace-card__more .pc-action-menu__trigger svg{width:var(--size-16);height:var(--size-16)}
+  .pc-workspace-session-icons{gap:var(--space-1)}
+  .pc-workspace-session-icons>.pc-tooltip{width:var(--control-touch);height:var(--control-touch);display:grid;place-items:center}
+  .pc-workspace-card .pc-workspace-session-icon.pc-btn.pc-btn--sm.pc-icon-button{width:var(--control-touch);height:var(--control-touch);min-width:var(--control-touch);min-height:var(--control-touch)}
+  .pc-workspace-session-icon>.pc-agent-mark,.pc-workspace-session-icon>span[aria-hidden=true]:not(.pc-workspace-dot){width:var(--size-16);height:var(--size-16);font-size:var(--size-16);line-height:var(--size-16)}
+  .pc-workspace-session-more{min-width:var(--size-28);height:var(--control-touch)}
+  .pc-workspace-session-icon>.pc-workspace-dot{right:calc((var(--control-touch) - var(--size-24)) / 2);bottom:calc((var(--control-touch) - var(--size-24)) / 2)}
+  .pc-workspace-tries.pc-btn{padding-inline:var(--space-3)}
+}
+.pc-workspace-session-rows{display:flex;flex-direction:column;gap:var(--size-1);padding:0 var(--space-half) var(--space-half) var(--size-22)}
 .pc-workspace-session-row.pc-btn{height:auto;min-height:var(--size-28);width:100%;padding:var(--space-1) var(--space-2);border:0;border-radius:var(--radius-sm);gap:var(--space-2);font-size:var(--type-caption-size);line-height:var(--type-caption-line);font-weight:var(--type-body-weight);justify-content:flex-start;color:var(--ink-secondary)}
 .pc-workspace-session-row>span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;text-align:left}.pc-workspace-session-row>span:last-child{font-size:var(--type-caption-size);color:var(--ink-muted);white-space:nowrap}
 /* The side panel (wide) or work area (inline) owns scrolling, not this wrapper. */
@@ -42,13 +106,15 @@
 .pc-workspace-task h2{margin:0;font-size:var(--type-label-size);font-weight:var(--type-label-weight);line-height:var(--type-label-line);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-muted)}.pc-workspace-task p{margin:0;white-space:pre-wrap}.pc-workspace-task section{display:flex;flex-direction:column;gap:var(--space-1\.5)}
 .pc-workspace-file.pc-btn{justify-content:flex-start;gap:var(--space-2);padding:var(--space-1\.5) 0;border:0;height:auto;font-family:var(--font-mono);font-size:var(--type-caption-size)}.pc-workspace-file>span:first-child{flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .pc-workspace-panel-details{display:flex;align-items:center;gap:var(--space-2);min-width:0;max-width:var(--size-440)}.pc-workspace-panel-details>div{flex:1;display:flex;flex-direction:column;min-width:0;gap:0}.pc-workspace-panel-details b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--type-caption-size);line-height:var(--type-caption-line)}.pc-workspace-panel-details>div>span{font-size:var(--type-label-size);line-height:var(--type-label-line);color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pc-workspace--inline{overflow:visible;flex-direction:column}.pc-workspace--inline .pc-workspace-list{max-height:30vh;flex:none}.pc-workspace--inline .pc-workspace-center{min-height:50vh;flex:none}.pc-workspace--inline .pc-workspace-task{min-height:0;flex:none}
-/* In the narrow frame the header sits above the scrolling main, inside .pc-work, and can wrap. */
-/* Budget the stacked list/session from usable height, leaving task navigation
-   visible on entry instead of placing it beneath bottom navigation/Ask pacer. */
-.pc-app--narrow .pc-workspace--inline .pc-workspace-list{max-height:calc((100dvh - var(--pc-frame-header-height) - max(var(--frame-nav),calc(var(--size-56) + env(safe-area-inset-bottom)))) * .3)}
-.pc-app--narrow .pc-workspace--inline .pc-workspace-center{min-height:calc((100dvh - var(--pc-frame-header-height) - max(var(--frame-nav),calc(var(--size-56) + env(safe-area-inset-bottom)))) * .5)}
-.pc-app--narrow .pc-workspace-task>.pc-tabs{top:var(--pc-frame-header-height)}
+/* Outer frame scrolls (overflow:visible) so sticky task tabs stay in the viewport; do not reintroduce the 30vh list cap (U8). */
+.pc-workspace--inline{overflow:visible;flex-direction:column;min-height:0}.pc-workspace--inline .pc-workspace-list{max-height:none;min-height:0;flex:none;display:flex;overflow:visible}.pc-workspace--inline .pc-workspace-list__toolbar{position:static}.pc-workspace--inline .pc-workspace-list__body{overflow:visible;padding-bottom:var(--space-4);flex:none}.pc-workspace--inline .pc-workspace-center{min-height:50vh;flex:none}.pc-workspace--inline .pc-workspace-task{min-height:0;flex:none}
+/* Narrow: keep outer scroll; pin undo/bulk above the bottom nav and Ask pacer. */
+.pc-app--narrow .pc-workspace--inline{overflow:visible;max-height:none}
+.pc-app--narrow .pc-workspace--inline .pc-workspace-list{max-height:none;min-height:0;flex:none}
+.pc-app--narrow .pc-workspace--inline .pc-workspace-list__body{padding-bottom:calc(var(--size-64) + max(var(--frame-nav, var(--size-56)), var(--frame-launcher-narrow)) + env(safe-area-inset-bottom,0px))}
+.pc-app--narrow .pc-workspace--inline .pc-workspace-list__bar{position:fixed;left:var(--space-2);right:var(--space-2);bottom:max(calc(var(--frame-nav, var(--size-56)) + env(safe-area-inset-bottom,0px)), var(--frame-launcher-narrow));margin:0;z-index:var(--layer-sticky)}
+.pc-app--narrow .pc-workspace--inline .pc-workspace-center{min-height:calc((100dvh - var(--pc-frame-header-height) - max(var(--frame-nav),calc(var(--size-56) + env(safe-area-inset-bottom)))) * .5);flex:none}
+.pc-app--narrow .pc-workspace-task>.pc-tabs{top:var(--pc-frame-header-height);position:sticky;background:var(--surface-card)}
 .pc-workspace-content[hidden]{display:none}
 .pc-workspace-task .pc-trace__cost{display:grid}
 .pc-workspace-panels>.pc-tabs{border-bottom:0}

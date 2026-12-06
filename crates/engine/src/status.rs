@@ -111,6 +111,7 @@ pub fn planner_runner_id(strategy: &Value) -> String {
         "claude-code" => "claude",
         "codex" => "codex",
         "cursor" => "cursor",
+        "grok" => "grok",
         "agy" => "agy",
         _ => "",
     };

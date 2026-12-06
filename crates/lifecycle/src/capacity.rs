@@ -51,7 +51,7 @@ fn runner_host(id: &str) -> Option<&str> {
     }
     let mut parts = runner.split('#');
     let agent = parts.next()?;
-    if !["claude-code", "codex", "cursor", "agy", "opencode"].contains(&agent) {
+    if !["claude-code", "codex", "cursor", "grok", "agy", "opencode"].contains(&agent) {
         return None;
     }
     if let Some(account) = parts.next()

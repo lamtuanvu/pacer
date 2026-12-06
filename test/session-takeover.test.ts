@@ -302,6 +302,7 @@ test("headless launches record assigned Claude and Cursor ids, with failed Curso
   const bin=tmpDir(),ctx=fakeCtx({env:{...process.env,PATH:`${bin}:${process.env.PATH}`}}),repo=tmpDir();
   const executable=join(bin,agent==="claude-code"?"claude":"cursor-agent");
   writeFileSync(executable,`#!/bin/sh
+if [ "$1" = --version ]; then echo 2026.11.30-6facbbb; exit 0; fi
 if [ "$1" = create-chat ]; then
   printf '%s' "$PACER_ROLE" > chat-role
   pwd > chat-cwd

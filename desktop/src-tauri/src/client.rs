@@ -1072,7 +1072,14 @@ pub struct Session {
     pub origin: String,
     service_version: Option<String>,
     hello_identity: std::sync::Arc<std::sync::Mutex<Value>>,
+    /// Origin + owner + hello fields that identify the signed-in service for reuse probes.
+    reuse_fingerprint: std::sync::Arc<std::sync::Mutex<Value>>,
     owner_identity: String,
+    /// Last `client.register` id; reused across transient reconnects until the service forgets it.
+    client_id: Option<String>,
+    /// Capture-worker credential from register / claim rotation; resume must pass it so the
+    /// desktop capture observer restarts after a reused session.
+    capture_token: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     pub cookies: std::sync::Arc<reqwest::cookie::Jar>,
     pub ops: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     #[cfg(feature = "native-socket")]
@@ -1097,7 +1104,26 @@ impl Session {
     pub fn service_version(&self) -> Option<&str> { self.service_version.as_deref() }
     #[cfg(test)]
     pub(crate) fn for_capture_test(client: Client, origin: String) -> Self {
-        Self { client, origin, service_version: None, cookies: Default::default(), ops: Default::default(), hello_identity: Default::default(), owner_identity: String::new(), #[cfg(feature = "native-socket")] native: None }
+        Self {
+            client,
+            origin,
+            service_version: None,
+            cookies: Default::default(),
+            ops: Default::default(),
+            hello_identity: Default::default(),
+            reuse_fingerprint: Default::default(),
+            owner_identity: String::new(),
+            client_id: None,
+            capture_token: Default::default(),
+            #[cfg(feature = "native-socket")]
+            native: None,
+        }
+    }
+    pub(crate) fn set_capture_token(&self, token: Option<String>) {
+        *self.capture_token.lock().unwrap() = token;
+    }
+    pub(crate) fn capture_token(&self) -> Option<String> {
+        self.capture_token.lock().unwrap().clone()
     }
     pub async fn connect(cli: &Cli, auth: &Url) -> Result<Self, String> {
         // Use exactly the home passed to CLI discovery, including PACER_HOME overrides.
@@ -1133,7 +1159,10 @@ impl Session {
             origin: http_session.origin,
             service_version: http_session.service_version,
             hello_identity: http_session.hello_identity,
+            reuse_fingerprint: http_session.reuse_fingerprint,
             owner_identity: http_session.owner_identity,
+            client_id: http_session.client_id,
+            capture_token: http_session.capture_token,
             cookies: http_session.cookies,
             ops: http_session.ops,
             native: Some(native),
@@ -1158,7 +1187,10 @@ impl Session {
             origin,
             service_version: None,
             hello_identity: Default::default(),
+            reuse_fingerprint: Default::default(),
             owner_identity,
+            client_id: None,
+            capture_token: Default::default(),
             cookies,
             ops: Default::default(),
             #[cfg(feature = "native-socket")]
@@ -1203,6 +1235,8 @@ impl Session {
     }
     pub fn replace_ops(&self, hello: &Value) {
         *self.hello_identity.lock().unwrap()=serde_json::json!([hello["instance"],hello["instance_id"],hello["service_id"],hello["service"]["identity"]]);
+        *self.reuse_fingerprint.lock().unwrap() =
+            session_reuse_fingerprint(&self.origin, &self.owner_identity, hello);
         *self.ops.lock().unwrap() = hello["ops"].as_array().map(|ops|ops.iter().filter_map(|v|v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
     }
     pub async fn op(&self, op: &str, params: &Value) -> Result<Value, String> {
@@ -1245,17 +1279,23 @@ impl Session {
             .timeout(Duration::from_secs(15))
             .send()
             .await
-            .map_err(|e| logic::session_error(e.status().map(|status| status.as_u16())))?
+            .map_err(|e| {
+                if e.is_timeout() {
+                    logic::session_end("stopped", format!("{path} timed out"))
+                } else {
+                    logic::session_error(e.status().map(|status| status.as_u16())).to_owned()
+                }
+            })?
             .error_for_status()
-            .map_err(|e| logic::session_error(e.status().map(|status| status.as_u16())))?
+            .map_err(|e| logic::session_error(e.status().map(|status| status.as_u16())).to_owned())?
             .json()
             .await
             .map_err(|error| {
                 if error.is_decode() {
-                    if path == "/v3/hello" { "protocol" } else { "Invalid service response" }
+                    if path == "/v3/hello" { "protocol".into() } else { "Invalid service response".into() }
                 } else {
-                    "stopped"
-                }.into()
+                    logic::session_end("stopped", format!("{path} response body timed out or failed"))
+                }
             })
     }
     #[cfg(feature = "native-socket")]
@@ -1494,8 +1534,17 @@ pub(crate) struct NativeRetention<'a> {
 /// reconnect means the service never sees a native session close and never cancels an
 /// in-flight check or download. Maintenance/adoption hand-offs, an expired session,
 /// an explicit service move, or a dead connection still tear it down.
+///
+/// `reuseFailed` is deliberately *not* retained: it means resume already decided on
+/// full sign-in (identity changed or probe strikes exhausted). The Recover path will
+/// clear the web session and re-authenticate; keeping a native connection bound to the
+/// prior service identity would be stale across that sign-in. Ordinary post-reuse
+/// `stopped` ends (from `keep_session_alive` / `monitor_health`) still retain so a
+/// later successful resume can try reuse once more.
 pub(crate) fn retain_native_on_session_end(input: NativeRetention<'_>) -> bool {
-    input.end_reason == Some("stopped")
+    input
+        .end_reason
+        .is_some_and(|reason| logic::session_end_code(reason) == "stopped")
         && input.connection_alive
         && !input.shell_maintenance
         && !input.shell_adoption
@@ -1963,7 +2012,7 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
         .to_owned();
     reconcile_cursor(app,&session,&cli.pacer_home,&snapshot).await?;
     if logic::local_origin(&web_auth).as_deref() != Some(&session.origin) {
-        return Err("stopped".into());
+        return Err(logic::session_end("stopped", "service origin changed"));
     }
     // Native update authority for an ordinary launch is re-established if it drops.
     let mut supervision = None;
@@ -2043,23 +2092,283 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
             }
         }
     }
+    let mut session = session;
+    session.client_id = Some(client_id.clone());
+    let capture_token = registration["capture_worker"].as_str().map(str::to_owned);
+    session.set_capture_token(capture_token.clone());
     *app.state::<Shell>().session.lock().unwrap() = Some(session.clone());
     crate::activate(app, &session.origin, web_auth)?;
     crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
+    keep_session_alive(app, cli, &session, &client_id, supervision, capture_token, None).await
+}
+/// Fingerprint compared on reuse probes. Includes owner and hello fields that exist on today's
+/// service (`pacer` / `coreBuild` / optional instance keys), not only the cursor hello_identity.
+fn session_reuse_fingerprint(origin: &str, owner: &str, hello: &Value) -> Value {
+    serde_json::json!([
+        origin,
+        owner,
+        hello.get("pacer"),
+        hello.get("protocol"),
+        hello.get("coreBuild"),
+        hello.get("instance"),
+        hello.get("instance_id"),
+        hello.get("service_id"),
+        hello.pointer("/service/identity"),
+    ])
+}
+/// Cheap `/v3/hello` probe with existing cookies: same identity, changed, expired, or transient miss.
+async fn classify_session_reuse_probe(session: &Session) -> Result<logic::SessionReuseProbe, String> {
+    match session.json("/v3/hello").await {
+        Ok(hello) => {
+            if let Err(message) = logic::check_hello(&hello).map_err(str::to_owned) {
+                return Err(message);
+            }
+            let expected = session.reuse_fingerprint.lock().unwrap().clone();
+            let identity =
+                session_reuse_fingerprint(&session.origin, &session.owner_identity, &hello);
+            if identity == expected {
+                session.replace_ops(&hello);
+                Ok(logic::SessionReuseProbe::SameIdentity)
+            } else {
+                Ok(logic::SessionReuseProbe::IdentityChanged)
+            }
+        }
+        Err(message) if logic::session_end_code(&message) == "sessionExpired" => {
+            Ok(logic::SessionReuseProbe::SessionExpired)
+        }
+        Err(message) if matches!(message.as_str(), "protocol" | "oldApp") => Err(message),
+        Err(_) => Ok(logic::SessionReuseProbe::TransientFailure),
+    }
+}
+/// Client id plus optional capture credential after a resume heartbeat or re-register.
+struct RegisteredClient {
+    client_id: String,
+    capture_token: Option<String>,
+}
+/// Prefer a fresh `capture_worker` from re-register; otherwise keep the session's token.
+fn resume_capture_token(prior: Option<String>, registration: Option<&Value>) -> Option<String> {
+    registration
+        .and_then(|value| value["capture_worker"].as_str())
+        .map(str::to_owned)
+        .or(prior)
+}
+/// Reuse the registered client id when the service still knows it; otherwise register again.
+/// Register failures return `reuseFailed` so the Connect arm Recover / full-signs-in instead of
+/// calling resume again in a tight loop with a still-held session.
+async fn ensure_registered_client(
+    session: &Session,
+    client_id: &str,
+) -> Result<RegisteredClient, String> {
+    let beat = session
+        .op_timeout(
+            "client.heartbeat",
+            &heartbeat_params(
+                client_id,
+                crate::approvals::notifications_presentable(),
+                crate::approvals::notification_permission_reported(),
+                crate::approvals::notification_alerts_state(),
+            ),
+            HEARTBEAT_OP_TIMEOUT,
+        )
+        .await;
+    match beat {
+        Ok(_) => Ok(RegisteredClient {
+            client_id: client_id.to_owned(),
+            capture_token: resume_capture_token(session.capture_token(), None),
+        }),
+        Err(message) if logic::session_end_code(&message) == "sessionExpired" => Err(message),
+        Err(message) => {
+            desktop_log!(
+                "pacer lifecycle: client {client_id} not accepted on resume ({message}); re-registering"
+            );
+            let registration = match session
+                .op(
+                    "client.register",
+                    &registration_params(
+                        crate::approvals::notifications_presentable(),
+                        crate::approvals::notification_permission_reported(),
+                        crate::approvals::notification_alerts_state(),
+                    ),
+                )
+                .await
+            {
+                Ok(value) => value,
+                Err(error) if logic::session_end_code(&error) == "sessionExpired" => {
+                    return Err(error);
+                }
+                Err(error) => {
+                    return Err(logic::session_reuse_failed(format!(
+                        "client re-register failed: {error}"
+                    )));
+                }
+            };
+            let new_id = registration["client_id"].as_str().ok_or_else(|| {
+                logic::session_reuse_failed("client re-register failed: Missing client id")
+            })?;
+            Ok(RegisteredClient {
+                client_id: new_id.to_owned(),
+                capture_token: resume_capture_token(
+                    session.capture_token(),
+                    Some(&registration),
+                ),
+            })
+        }
+    }
+}
+/// After a transient end, keep cookies and reopen stream/heartbeat when the service identity matches.
+async fn resume_signed_in_session(
+    app: &AppHandle,
+    cli: &Cli,
+    probe_client: &Client,
+    first_error: &str,
+) -> Result<(), String> {
+    let mut end_reason = first_error.to_owned();
+    let mut probe_strikes = logic::SessionOpStrikes::default();
+    // Consecutive reuse cycles that never open the event stream; reset when connected.
+    let mut cycles_without_stream = 0u8;
+    loop {
+        if !logic::session_reuse_eligible(&end_reason) {
+            return Err(end_reason);
+        }
+        let Some(session) = app.state::<Shell>().session.lock().unwrap().clone() else {
+            return Err(end_reason);
+        };
+        let Some(prior_client_id) = session.client_id.clone() else {
+            return Err(logic::session_reuse_failed("no registered client id"));
+        };
+        desktop_log!(
+            "pacer lifecycle: connection ended ({end_reason}); probing signed-in session reuse"
+        );
+        app.state::<crate::ipc_transport::Bridge>().status(serde_json::json!({
+            "type": "status",
+            "status": "reconnecting",
+            "reason": "session-reuse",
+        }));
+        let probe = match classify_session_reuse_probe(&session).await {
+            Ok(probe) => probe,
+            Err(hard) => return Err(hard),
+        };
+        match logic::session_reuse_decision(&end_reason, probe) {
+            logic::SessionReuseDecision::FullSignIn => {
+                // Terminal for this resume attempt: must not be reuse-eligible, or the
+                // Connect arm would call resume again forever while shell.session is Some.
+                return Err(match probe {
+                    logic::SessionReuseProbe::SessionExpired => "sessionExpired".into(),
+                    logic::SessionReuseProbe::IdentityChanged => {
+                        logic::session_reuse_failed("service identity changed")
+                    }
+                    _ => end_reason,
+                });
+            }
+            logic::SessionReuseDecision::RetryProbe => {
+                let outcome: Result<(), String> =
+                    Err(logic::session_end("stopped", "session reuse probe failed"));
+                if probe_strikes.observe(&outcome) {
+                    return Err(logic::session_reuse_failed(format!(
+                        "session reuse probe failed after {} attempts",
+                        logic::SESSION_OP_STRIKES
+                    )));
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+            logic::SessionReuseDecision::Reuse => {
+                probe_strikes.observe(&Ok(()));
+            }
+        }
+        desktop_log!(
+            "pacer lifecycle: reusing signed-in session; reopening event stream (skipping desktop sign-in)"
+        );
+        let registered = ensure_registered_client(&session, &prior_client_id).await?;
+        let client_id = registered.client_id;
+        let capture_token = registered.capture_token;
+        let mut session = session;
+        session.client_id = Some(client_id.clone());
+        session.set_capture_token(capture_token.clone());
+        *app.state::<Shell>().session.lock().unwrap() = Some(session.clone());
+        // Keep the webview on the service origin; only the stream/heartbeat restart.
+        app.state::<Shell>().diagnosis.lock().unwrap().take();
+        app.state::<Shell>()
+            .main_page
+            .lock()
+            .unwrap()
+            .shell_state("connected");
+        let supervision = if pacer_desktop::ota::trust::ReleaseTrust::configured().is_some()
+            && app.state::<Shell>().navigation.lock().unwrap().ticket().is_none()
+            && app.state::<Shell>().adoption.lock().unwrap().is_none()
+        {
+            match (
+                std::env::var_os("HOME"),
+                pacer_desktop::ota::trust::ReleaseTrust::configured(),
+            ) {
+                (Some(home), Some(trust)) => Some((
+                    PathBuf::from(home),
+                    cli.pacer_home.clone(),
+                    service_port(),
+                    trust,
+                )),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let reached_connected = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let result = tokio::select! {
+            result = keep_session_alive(
+                app,
+                cli,
+                &session,
+                &client_id,
+                supervision,
+                capture_token,
+                Some(reached_connected.clone()),
+            ) => result,
+            result = monitor_health(app, probe_client) => result,
+        };
+        let connected = reached_connected.load(std::sync::atomic::Ordering::SeqCst);
+        match result {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                if logic::observe_reuse_cycle_without_stream(&mut cycles_without_stream, connected)
+                {
+                    return Err(logic::session_reuse_failed(format!(
+                        "reused session did not stay connected after {} attempts",
+                        logic::SESSION_OP_STRIKES
+                    )));
+                }
+                // Back off between failed reuse cycles so a half-up service is not hammered.
+                if !connected {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                end_reason = error;
+            }
+        }
+    }
+}
+/// Listen, heartbeat and related tasks for an already-signed-in session.
+async fn keep_session_alive(
+    app: &AppHandle,
+    cli: &Cli,
+    session: &Session,
+    client_id: &str,
+    supervision: Option<NativeSupervision>,
+    capture_token: Option<String>,
+    reached_connected: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<(), String> {
     let shell = app.state::<Shell>();
     let result = tokio::select! {
-        result = listen(app, &session, &client_id, &cli.pacer_home) => result,
-        result = heartbeat(app, &session, &client_id) => result,
-        result = watch_deferred_service_moves(app, cli, &session) => result,
+        result = listen(app, session, client_id, &cli.pacer_home, reached_connected) => result,
+        result = heartbeat(app, session, client_id) => result,
+        result = watch_deferred_service_moves(app, cli, session) => result,
         _ = async {
-            if let Some(token) = registration["capture_worker"].as_str() {
-                if crate::capture::worker(app, &session, &client_id, token).await.is_err() {
+            if let Some(token) = capture_token.as_deref() {
+                if crate::capture::worker(app, session, client_id, token).await.is_err() {
                     desktop_log!("Desktop capture observer disconnected; normal service session remains active");
                 }
             }
             std::future::pending::<()>().await;
         } => unreachable!(),
-        _ = supervise_native(app, supervision) => Err("stopped".into()),
+        _ = supervise_native(app, supervision) => Err(logic::session_end("stopped", "native supervision ended")),
         _ = shell.expired.notified() => Err(if shell.diagnosis.lock().unwrap().as_ref().is_some_and(|d| d.page == "takeover") { "takeover" } else { "sessionExpired" }.into()),
     };
     let native_state = {
@@ -2168,10 +2477,16 @@ async fn heartbeat(app: &AppHandle, session: &Session, client_id: &str) -> Resul
             .await;
         let outcome = result.as_ref().map(|_| ()).map_err(Clone::clone);
         if strikes.observe(&outcome) {
-            if let Err(message) = &outcome {
-                desktop_log!("pacer lifecycle: heartbeat ending the session after repeated failures: {message}");
-            }
-            return outcome;
+            return match outcome {
+                Ok(()) => Ok(()),
+                Err(message) => {
+                    let ended = logic::heartbeat_terminal_error(message);
+                    desktop_log!(
+                        "pacer lifecycle: heartbeat ending the session after repeated failures: {ended}"
+                    );
+                    Err(ended)
+                }
+            };
         }
     }
 }
@@ -2213,19 +2528,96 @@ fn control_targets_client(value: &Value, client_id: &str) -> bool {
         .unwrap_or_else(|| value.get("client_id").and_then(|v| v.as_str()) == Some(client_id))
 }
 
+/// Observe one listen-path outcome. On sustained failure (or an expired session), return the
+/// ending error; otherwise sleep briefly and let the caller retry without tearing the session down.
+async fn listen_strike(
+    strikes: &mut logic::SessionOpStrikes,
+    outcome: Result<(), String>,
+    detail: &str,
+) -> Result<(), String> {
+    if !strikes.observe(&outcome) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        return Ok(());
+    }
+    match outcome {
+        Ok(()) => Ok(()),
+        Err(message) if logic::session_end_code(&message) == "sessionExpired" => Err(message),
+        Err(message) if logic::session_end_code(&message) == "stopped" => {
+            Err(if message.contains(": ") {
+                message
+            } else {
+                logic::session_end("stopped", detail)
+            })
+        }
+        Err(message) => Err(logic::session_end("stopped", format!("{detail}: {message}"))),
+    }
+}
+
 async fn listen(
     app: &AppHandle,
     session: &Session,
     client_id: &str,
     home: &std::path::Path,
+    reached_connected: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<(), String> {
     // Exactly one owner of the native stream. Reconnect sequentially, never from window callbacks.
+    // Hello, snapshot, stream-open and non-SSE replies can each miss once under load; only a
+    // sustained streak (or sessionExpired) ends the signed-in session.
+    let mut session_strikes = logic::SessionOpStrikes::default();
     loop {
-        let hello=session.json("/v3/hello").await?;
-        logic::check_hello(&hello).map_err(str::to_owned)?;
+        let hello = match session.json("/v3/hello").await {
+            Ok(hello) => {
+                session_strikes.observe(&Ok(()));
+                hello
+            }
+            Err(message) if matches!(message.as_str(), "protocol" | "oldApp") => {
+                return Err(message);
+            }
+            Err(message) => {
+                listen_strike(
+                    &mut session_strikes,
+                    Err(message),
+                    "hello while listening timed out",
+                )
+                .await?;
+                continue;
+            }
+        };
+        if let Err(message) = logic::check_hello(&hello).map_err(str::to_owned) {
+            // Protocol / old-app answers are not transient stalls.
+            return Err(message);
+        }
         session.replace_ops(&hello);
-        let snapshot=wait_for_snapshot(app,session).await?;
-        let mut seq=reconcile_cursor(app,session,home,&snapshot).await?;
+        let snapshot = match wait_for_snapshot(app, session).await {
+            Ok(snapshot) => {
+                session_strikes.observe(&Ok(()));
+                snapshot
+            }
+            Err(message) => {
+                listen_strike(
+                    &mut session_strikes,
+                    Err(message),
+                    "snapshot while listening timed out",
+                )
+                .await?;
+                continue;
+            }
+        };
+        let mut seq = match reconcile_cursor(app, session, home, &snapshot).await {
+            Ok(seq) => {
+                session_strikes.observe(&Ok(()));
+                seq
+            }
+            Err(message) => {
+                listen_strike(
+                    &mut session_strikes,
+                    Err(message),
+                    "cursor reconcile while listening timed out",
+                )
+                .await?;
+                continue;
+            }
+        };
         // Opening the event stream can race the same core stalls as the heartbeat. A single
         // slow or failed attempt reconnects the stream, not the whole session (which would
         // force a full re-sign-in); only a sustained failure -- or an expired session, which
@@ -2249,30 +2641,61 @@ async fn listen(
                         .send(),
                 )
                 .await
-                .map_err(|_| "stopped".to_string())?
+                .map_err(|_| logic::session_end("stopped", "event stream open timed out"))?
                 .map_err(|e| logic::session_error(e.status().map(|status| status.as_u16())).to_string())?
                 .error_for_status()
                 .map_err(|e| logic::session_error(e.status().map(|status| status.as_u16())).to_string())
             }
             .await;
             match attempt {
-                Ok(response) => break response,
+                Ok(response) => {
+                    if response
+                        .headers()
+                        .get("content-type")
+                        .and_then(|v| v.to_str().ok())
+                        .is_some_and(|v| v.starts_with("text/event-stream"))
+                    {
+                        open_strikes.observe(&Ok(()));
+                        break response;
+                    }
+                    let message = logic::session_end(
+                        "stopped",
+                        "event stream returned non-SSE content type",
+                    );
+                    let outcome: Result<(), String> = Err(message.clone());
+                    if open_strikes.observe(&outcome) {
+                        return Err(logic::session_end(
+                            "stopped",
+                            format!(
+                                "event stream open failed after {} attempts (non-SSE content type)",
+                                logic::SESSION_OP_STRIKES
+                            ),
+                        ));
+                    }
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
                 Err(message) => {
                     let outcome: Result<(), String> = Err(message.clone());
                     if open_strikes.observe(&outcome) {
-                        return Err(message);
+                        return Err(if logic::session_end_code(&message) == "sessionExpired" {
+                            message
+                        } else {
+                            logic::session_end(
+                                "stopped",
+                                format!(
+                                    "event stream open timed out after {} attempts",
+                                    logic::SESSION_OP_STRIKES
+                                ),
+                            )
+                        });
                     }
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
         };
-        if !response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.starts_with("text/event-stream"))
-        {
-            return Err("stopped".into());
+        session_strikes.observe(&Ok(()));
+        if let Some(flag) = &reached_connected {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         app.state::<crate::ipc_transport::Bridge>().status(serde_json::json!({"type":"status","status":"connected"}));
         let mut stream = response.bytes_stream();
@@ -2317,25 +2740,66 @@ async fn listen(
                 refresh = true;
             }
             if refresh {
-                let snapshot = wait_for_snapshot(app, session).await?;
-                // A reset invalidates the old sequence space; the fresh snapshot owns the cursor.
-                // Ordinary refreshes preserve the event cursor for alerts arriving during the GET.
-                // Identity/rewind reconciliation belongs to connection setup.
-                // The cached snapshot may lag events on this live connection;
-                // that is not a store rewind and must not manufacture a resync.
-                seq = logic::snapshot_seq(seq, &snapshot, reset);
-                app.state::<crate::ipc_transport::Bridge>().cursor.lock().unwrap().seq = Some(seq);
-                crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
+                match wait_for_snapshot(app, session).await {
+                    Ok(snapshot) => {
+                        session_strikes.observe(&Ok(()));
+                        // A reset invalidates the old sequence space; the fresh snapshot owns the cursor.
+                        // Ordinary refreshes preserve the event cursor for alerts arriving during the GET.
+                        // Identity/rewind reconciliation belongs to connection setup.
+                        // The cached snapshot may lag events on this live connection;
+                        // that is not a store rewind and must not manufacture a resync.
+                        seq = logic::snapshot_seq(seq, &snapshot, reset);
+                        app.state::<crate::ipc_transport::Bridge>().cursor.lock().unwrap().seq = Some(seq);
+                        crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
+                    }
+                    Err(message) => {
+                        // Keep the stream; a single slow snapshot must not drop the session.
+                        listen_strike(
+                            &mut session_strikes,
+                            Err(message),
+                            "snapshot refresh while listening timed out",
+                        )
+                        .await?;
+                    }
+                }
             }
         }
         app.state::<crate::ipc_transport::Bridge>().status(serde_json::json!({"type":"status","status":"reconnecting","reason":"stream-ended"}));
         {
             // Recheck version and session on reconnect, including service upgrades.
-            logic::check_hello(&session.json("/v3/hello").await?).map_err(str::to_owned)?;
+            match session.json("/v3/hello").await {
+                Ok(hello) => {
+                    session_strikes.observe(&Ok(()));
+                    if let Err(message) = logic::check_hello(&hello).map_err(str::to_owned) {
+                        return Err(message);
+                    }
+                }
+                Err(message) => {
+                    listen_strike(
+                        &mut session_strikes,
+                        Err(message),
+                        "hello on stream reconnect timed out",
+                    )
+                    .await?;
+                    continue;
+                }
+            }
             // Check whether the cookie session is still valid before reconnecting.
-            let snapshot = wait_for_snapshot(app, session).await?;
-            crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            match wait_for_snapshot(app, session).await {
+                Ok(snapshot) => {
+                    session_strikes.observe(&Ok(()));
+                    crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                Err(message) => {
+                    listen_strike(
+                        &mut session_strikes,
+                        Err(message),
+                        "snapshot on stream reconnect timed out",
+                    )
+                    .await?;
+                }
+            }
         }
     }
 }
@@ -3124,43 +3588,84 @@ pub async fn run(app: AppHandle) {
                         result = monitor_health(&app, &probe_client) => result,
                     };
                     previously_connected |= app.state::<Shell>().session.lock().unwrap().is_some();
-                    if let Err(error) = result {
-                        if logic::is_service_move_ready(&error) {
-                            // Mutating moves run here, awaited to completion outside select!
-                            // (same pattern as TakeoverConfirm in prepare).
-                            desktop_log!(
-                                "pacer lifecycle: service move due ({error}); running outside the session"
-                            );
-                            if error == "own-link-repair-ready" {
-                                perform_own_link_repair(&app, &cli).await;
-                            } else if error == "owned-service-restart-ready" {
-                                perform_owned_service_restart(&app, &cli).await;
-                            } else {
-                                perform_consent_takeover(&app, &cli, &mut first_run).await;
+                    if let Err(mut error) = result {
+                        // Resume can surface the same move / takeover codes as connected();
+                        // re-dispatch those through this loop instead of the generic recovery page.
+                        let mut continue_lifecycle = false;
+                        loop {
+                            let session_present =
+                                app.state::<Shell>().session.lock().unwrap().is_some();
+                            match logic::classify_connect_error(&error, session_present) {
+                                logic::ConnectErrorKind::ServiceMove => {
+                                    // Mutating moves run here, awaited to completion outside select!
+                                    // (same pattern as TakeoverConfirm in prepare).
+                                    desktop_log!(
+                                        "pacer lifecycle: service move due ({error}); running outside the session"
+                                    );
+                                    if error == "own-link-repair-ready" {
+                                        perform_own_link_repair(&app, &cli).await;
+                                    } else if error == "owned-service-restart-ready" {
+                                        perform_owned_service_restart(&app, &cli).await;
+                                    } else {
+                                        perform_consent_takeover(&app, &cli, &mut first_run).await;
+                                    }
+                                    continue_lifecycle = true;
+                                    break;
+                                }
+                                logic::ConnectErrorKind::WaitForUserChoice => {
+                                    desktop_log!("pacer lifecycle: live service release needs user review; waiting for choice");
+                                    continue_lifecycle = true;
+                                    break;
+                                }
+                                logic::ConnectErrorKind::TrySessionReuse => {
+                                    match resume_signed_in_session(
+                                        &app,
+                                        &cli,
+                                        &probe_client,
+                                        &error,
+                                    )
+                                    .await
+                                    {
+                                        Ok(()) => {
+                                            continue_lifecycle = true;
+                                            break;
+                                        }
+                                        Err(next) => {
+                                            error = next;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                logic::ConnectErrorKind::Recover => {
+                                    app.state::<Shell>().startup.lock().unwrap().failed(
+                                        std::time::Instant::now(),
+                                        logic::startup_error(&error),
+                                    );
+                                    desktop_log!(
+                                        "pacer lifecycle: connection ended ({error}); rechecking automatically"
+                                    );
+                                    if app.state::<Shell>().session.lock().unwrap().is_some() {
+                                        lifecycle.ready();
+                                    }
+                                    let page = update_copy(
+                                        &app,
+                                        logic::recovery_page(&error),
+                                        !matches!(
+                                            logic::session_end_code(&error),
+                                            "stopped" | "diagnose" | "reuseFailed"
+                                        ),
+                                    );
+                                    crate::diagnostic_recovery(
+                                        &app,
+                                        &logic::diagnosis(page, None),
+                                    );
+                                    break;
+                                }
                             }
+                        }
+                        if continue_lifecycle {
                             continue;
                         }
-                        if matches!(error.as_str(), "outdatedService" | "unverifiedService" | "takeover") {
-                            desktop_log!("pacer lifecycle: live service release needs user review; waiting for choice");
-                            continue;
-                        }
-                        app.state::<Shell>()
-                            .startup
-                            .lock()
-                            .unwrap()
-                            .failed(std::time::Instant::now(), logic::startup_error(&error));
-                        desktop_log!(
-                            "pacer lifecycle: connection ended ({error}); rechecking automatically"
-                        );
-                        if app.state::<Shell>().session.lock().unwrap().is_some() {
-                            lifecycle.ready();
-                        }
-                        let page = update_copy(
-                            &app,
-                            logic::recovery_page(&error),
-                            !matches!(error.as_str(), "stopped" | "diagnose"),
-                        );
-                        crate::diagnostic_recovery(&app, &logic::diagnosis(page, None));
                     }
                 } else {
                     desktop_log!(
@@ -3185,6 +3690,218 @@ pub async fn run(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn session_reuse_probe_classifies_same_identity_expired_and_changed() {
+        use std::io::{Read, Write};
+        let hello = r#"{"protocol":"3.0.0","previous":"2.0.0","pacer":"0.20.0","ops":[],"events":[],"coreBuild":{"buildId":"a"}}"#;
+        let changed = r#"{"protocol":"3.0.0","previous":"2.0.0","pacer":"0.20.1","ops":[],"events":[],"coreBuild":{"buildId":"b"}}"#;
+        for (status, body, expected) in [
+            (200, hello, Ok(crate::logic::SessionReuseProbe::SameIdentity)),
+            (401, "", Ok(crate::logic::SessionReuseProbe::SessionExpired)),
+            (200, changed, Ok(crate::logic::SessionReuseProbe::IdentityChanged)),
+            (200, "", Err("protocol")),
+        ] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0; 4096];
+                // Partial read is enough for the request line; assert the amount so clippy
+                // accepts the intentional short read (client is still waiting for our reply).
+                assert!(stream.read(&mut request).unwrap() > 0);
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            });
+            let session = super::Session::for_capture_test(
+                reqwest::Client::builder().no_proxy().build().unwrap(),
+                origin.clone(),
+            );
+            *session.reuse_fingerprint.lock().unwrap() = super::session_reuse_fingerprint(
+                &origin,
+                "",
+                &serde_json::json!({
+                    "protocol":"3.0.0",
+                    "pacer":"0.20.0",
+                    "coreBuild":{"buildId":"a"}
+                }),
+            );
+            let result = super::classify_session_reuse_probe(&session).await;
+            server.join().unwrap();
+            match expected {
+                Ok(probe) => assert_eq!(result, Ok(probe), "HTTP {status}"),
+                Err(code) => assert_eq!(result, Err(code.to_owned()), "HTTP {status}"),
+            }
+        }
+    }
+
+    #[test]
+    fn resume_carries_capture_token_from_session_or_re_register() {
+        // Structural: resume must pass a capture credential into keep_session_alive.
+        // Prefer a fresh capture_worker from re-register; otherwise keep the session's.
+        assert_eq!(
+            super::resume_capture_token(
+                Some("prior-token".into()),
+                Some(&serde_json::json!({"capture_worker":"fresh-token"}))
+            ),
+            Some("fresh-token".into())
+        );
+        assert_eq!(
+            super::resume_capture_token(Some("prior-token".into()), None),
+            Some("prior-token".into())
+        );
+        assert_eq!(
+            super::resume_capture_token(
+                Some("prior-token".into()),
+                Some(&serde_json::json!({}))
+            ),
+            Some("prior-token".into())
+        );
+        assert_eq!(super::resume_capture_token(None, None), None);
+    }
+
+    #[tokio::test]
+    async fn ensure_registered_client_returns_reuse_failed_when_re_register_fails() {
+        // Call-site proof for C1: heartbeat rejected → re-register 500 must be reuseFailed.
+        // A plain "stopped" here would let the Connect arm call resume again forever.
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for expected in [
+                "post /v3/ops/client.heartbeat ",
+                "post /v3/ops/client.register ",
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = Vec::new();
+                loop {
+                    let mut buffer = [0; 1024];
+                    let length = match stream.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(_) => break,
+                    };
+                    request.extend_from_slice(&buffer[..length]);
+                    if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let request = String::from_utf8_lossy(&request).to_lowercase();
+                assert!(
+                    request.starts_with(expected),
+                    "expected {expected:?}, got {}",
+                    request.lines().next().unwrap_or("")
+                );
+                write!(
+                    stream,
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+        });
+        let session = super::Session::for_capture_test(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            origin,
+        );
+        let result = super::ensure_registered_client(&session, "prior-client").await;
+        server.join().unwrap();
+        let Err(err) = result else {
+            panic!("re-register 500 must end resume with reuseFailed");
+        };
+        assert_eq!(crate::logic::session_end_code(&err), "reuseFailed");
+        assert!(
+            err.contains("client re-register failed"),
+            "detail must name the register step: {err}"
+        );
+        assert!(
+            !crate::logic::session_reuse_eligible(&err),
+            "{err} must not re-enter TrySessionReuse"
+        );
+        assert_eq!(
+            crate::logic::classify_connect_error(&err, true),
+            crate::logic::ConnectErrorKind::Recover
+        );
+    }
+
+    #[test]
+    fn session_reuse_decision_matches_probe_outcomes() {
+        use crate::logic::{
+            session_reuse_decision, SessionReuseDecision, SessionReuseProbe,
+        };
+        assert_eq!(
+            session_reuse_decision("stopped", SessionReuseProbe::SameIdentity),
+            SessionReuseDecision::Reuse
+        );
+        assert_eq!(
+            session_reuse_decision("diagnose", SessionReuseProbe::SessionExpired),
+            SessionReuseDecision::FullSignIn
+        );
+        assert_eq!(
+            session_reuse_decision("stopped", SessionReuseProbe::IdentityChanged),
+            SessionReuseDecision::FullSignIn
+        );
+        assert_eq!(
+            session_reuse_decision("stopped", SessionReuseProbe::TransientFailure),
+            SessionReuseDecision::RetryProbe
+        );
+        assert_eq!(
+            session_reuse_decision("sessionExpired", SessionReuseProbe::SameIdentity),
+            SessionReuseDecision::FullSignIn
+        );
+    }
+
+    #[tokio::test]
+    async fn listen_strikes_tolerate_one_miss_and_detail_stopped_on_exhaustion() {
+        let mut strikes = crate::logic::SessionOpStrikes::default();
+        assert!(
+            super::listen_strike(
+                &mut strikes,
+                Err("stopped".into()),
+                "hello while listening timed out",
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            super::listen_strike(
+                &mut strikes,
+                Err(crate::logic::session_end("stopped", "/v3/hello timed out")),
+                "hello while listening timed out",
+            )
+            .await
+            .is_ok()
+        );
+        let ended = super::listen_strike(
+            &mut strikes,
+            Err("stopped".into()),
+            "hello while listening timed out",
+        )
+        .await;
+        assert_eq!(
+            ended,
+            Err(crate::logic::session_end(
+                "stopped",
+                "hello while listening timed out"
+            ))
+        );
+        let mut expired = crate::logic::SessionOpStrikes::default();
+        assert_eq!(
+            super::listen_strike(
+                &mut expired,
+                Err("sessionExpired".into()),
+                "ignored",
+            )
+            .await,
+            Err("sessionExpired".into())
+        );
+    }
+
     #[test]
     fn transient_web_session_end_keeps_the_native_update_connection() {
         use super::{retain_native_on_session_end, NativeRetention};
@@ -3199,11 +3916,27 @@ mod tests {
             }
         }
         // The 15 s event-stream timeout is the observed hiccup; a slow heartbeat
-        // reports the same "stopped" reason.
+        // reports the same "stopped" reason, optionally with a detail suffix.
         assert!(retain_native_on_session_end(ordinary(Some("stopped"))));
+        assert!(retain_native_on_session_end(ordinary(Some(
+            "stopped: event stream open timed out after 3 attempts"
+        ))));
         // A clean end, an expired sign-in, a service move or a native drop is not
         // a transient web-session hiccup.
-        for reason in [None, Some("sessionExpired"), Some("takeover"), Some("outdatedService"), Some("consent-takeover-ready"), Some("diagnose")] {
+        for reason in [
+            None,
+            Some("sessionExpired"),
+            Some("sessionExpired: rejected by service"),
+            Some("takeover"),
+            Some("outdatedService"),
+            Some("consent-takeover-ready"),
+            Some("diagnose"),
+            Some("diagnose: health probes exhausted"),
+            // Resume-terminal: full sign-in follows; do not keep a stale native session.
+            Some("reuseFailed"),
+            Some("reuseFailed: service identity changed"),
+            Some("reuseFailed: session reuse probe failed after 3 attempts"),
+        ] {
             assert!(!retain_native_on_session_end(ordinary(reason)), "{reason:?} must tear down the native connection");
         }
         let mut input = ordinary(Some("stopped"));

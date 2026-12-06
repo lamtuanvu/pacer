@@ -104,7 +104,7 @@ export interface SettingsData {
 /** The footer for pages whose changes reach routing; Overview, App preferences and Diagnostics have none. */
 export function settingsNote(section: string | undefined): string | null {
   if (section === "machine") return "Task limits and launch settings apply on the next routing decision. Discovery changes apply right away.";
-  return ["hosts", "dispatcher", "agents", "rules", "profiles"].includes(section ?? "") ? "Changes apply on the next routing decision." : null;
+  return ["hosts", "dispatcher", "agents", "rules"].includes(section ?? "") ? "Changes apply on the next routing decision." : null;
 }
 /** Mount only the selected editor: inactive pages must not fetch or run effects. */
 export function SettingsGeneral({
@@ -152,9 +152,6 @@ export function SettingsGeneral({
       break;
     case "rules":
       content = <LazyDispatcher query={query} tab="rules" />;
-      break;
-    case "profiles":
-      content = <LazyDispatcher query={query} tab="profiles" />;
       break;
     case "app":
     case "updates":

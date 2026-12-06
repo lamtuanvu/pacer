@@ -12311,6 +12311,7 @@ impl<'de> ::serde::Deserialize<'de> for RepoRemoveParamsKey {
 ///            "claude-code",
 ///            "codex",
 ///            "cursor",
+///            "grok",
 ///            "agy",
 ///            "opencode"
 ///          ]
@@ -12520,6 +12521,7 @@ impl<'de> ::serde::Deserialize<'de> for RunnerAddParamsVariant1Account {
 ///    "claude-code",
 ///    "codex",
 ///    "cursor",
+///    "grok",
 ///    "agy",
 ///    "opencode"
 ///  ]
@@ -12545,6 +12547,8 @@ pub enum RunnerAddParamsVariant1Agent {
     Codex,
     #[serde(rename = "cursor")]
     Cursor,
+    #[serde(rename = "grok")]
+    Grok,
     #[serde(rename = "agy")]
     Agy,
     #[serde(rename = "opencode")]
@@ -12561,6 +12565,7 @@ impl ::std::fmt::Display for RunnerAddParamsVariant1Agent {
             Self::ClaudeCode => f.write_str("claude-code"),
             Self::Codex => f.write_str("codex"),
             Self::Cursor => f.write_str("cursor"),
+            Self::Grok => f.write_str("grok"),
             Self::Agy => f.write_str("agy"),
             Self::Opencode => f.write_str("opencode"),
         }
@@ -12573,6 +12578,7 @@ impl ::std::str::FromStr for RunnerAddParamsVariant1Agent {
             "claude-code" => Ok(Self::ClaudeCode),
             "codex" => Ok(Self::Codex),
             "cursor" => Ok(Self::Cursor),
+            "grok" => Ok(Self::Grok),
             "agy" => Ok(Self::Agy),
             "opencode" => Ok(Self::Opencode),
             _ => Err("invalid value".into()),

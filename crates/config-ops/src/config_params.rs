@@ -64,7 +64,7 @@ fn runner_id(s: &str) -> bool {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
     parts.next().is_none()
-        && ["claude-code", "codex", "cursor", "agy", "opencode"].contains(&agent)
+        && ["claude-code", "codex", "cursor", "grok", "agy", "opencode"].contains(&agent)
         && account.is_none_or(component)
         && host.is_none_or(component)
 }

@@ -42,7 +42,9 @@ type Options = {setup?: (home: string) => void; env?: Record<string, string>; pr
 const write = (path: string, text: string) => (home: string) => { mkdirSync(join(home, path, ".."), {recursive: true}); writeFileSync(join(home, path), text, {mode: 0o600}); };
 const all = (...steps: ((home: string) => void)[]) => (home: string) => steps.forEach(step => step(home));
 const strategy = (text = STRATEGY) => write("strategy.yaml", text);
-const ctxFor = (home: string, o: Options) => fakeCtx({pacerHome: home, home, now: NOW, env: o.env ?? {}, run: async argv => {
+const ctxFor = (home: string, o: Options) => fakeCtx({pacerHome: home, home, now: NOW, env: o.env ?? {},
+  ...(existsSync(join(home,"cursor-agent")) ? {which: (bin: string) => bin === "cursor-agent" ? join(home,bin) : "/usr/bin/fake"} : {}),
+  run: async argv => {
   const key = argv.join(" ");
   return o.probe && Object.hasOwn(o.probe, key) ? {code: 0, stdout: o.probe[key], stderr: ""} : {code: 127, stdout: "", stderr: "not available in tests"};
 }});
@@ -101,7 +103,8 @@ test("runner.list composes blocks, breaks and broker eligibility like TypeScript
   const limited = (paid: boolean) => all(strategy(`planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  cursor: {kind: cursor, allow_paid: ${paid}}\nrunners:\n  claude-code: {}\n  codex: {}\n  cursor: {}\n`),
     write("exhausted.json", `{"cursor":${NOW + 3 * 86400}}`), write("state/exhausted-evidence.json", `{"cursor":{"observedAt":${NOW - 68 * 3600},"until":${NOW + 3 * 86400},"manual":true}}`));
   for (const [params, setup] of [[{}, strategy()], [{a: 1}, all(strategy(), broken)], [null, all(strategy(), write("blocked.json", '{"codex":{"until":null,"reason":"Paused"}}'))], ["x", strategy()],
-    [{}, limited(false)], [{}, limited(true)]] as const)
+    [{}, limited(false)], [{}, limited(true)],
+    [{}, all(strategy(STRATEGY + "  cursor: {}\n"), home => writeFileSync(join(home,"cursor-agent"), "#!/bin/sh\necho grok 2.0.6\n", {mode:0o700}))]] as const)
     await compare("runner.list", params, {setup, bridge});
 }, 120_000);
 
@@ -110,6 +113,7 @@ test("runner.add declares runners and routing like TypeScript; check jobs and te
   const block = strategy(`${STRATEGY}routing:\n  - kinds: [tests]\n    executors: [codex]\n  - default: [codex]\n`);
   const hosts = strategy(`${STRATEGY}hosts:\n  box: {ssh: box}\n`);
   for (const [params, setup] of [
+    [{agent: "grok", test: false}, strategy()],
     [{agent: "cursor", test: false}, strategy()],
     [{agent: "cursor", test: false, kinds: ["docs"], max_tasks: 2}, strategy()],
     [{agent: "cursor", test: false, kinds: ["docs"], rank: 0, model: "m"}, block],

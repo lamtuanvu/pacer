@@ -41,10 +41,11 @@ for (const headlessCursor of [false, true]) {
         ["lms", "ls", "--json", "--port", "41343"],
         ["lms", "ls", "--json", "--port", "41343"],
       ]);
-      expect(calls.filter(argv => argv[1] === "--version")).toEqual([
+      const versions = calls.filter(argv => argv[1] === "--version");
+      expect(versions.some(argv => argv[0] === "/fake/cursor-agent")).toBe(headlessCursor);
+      expect(versions.filter(argv => argv[0] !== "/fake/cursor-agent")).toEqual([
         ["/fake/claude", "--version"],
         ["/fake/codex", "--version"],
-        ...(headlessCursor ? [["/fake/cursor-agent", "--version"]] : []),
         ["/fake/opencode", "--version"],
       ]);
     } finally { request.mockRestore(); }

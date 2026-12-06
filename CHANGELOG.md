@@ -14,7 +14,39 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - The Tasks screen and the Dispatch running ledger no longer list the workflow engine root or a run step. `dispatch.list` with `exclude_run_steps` skips both before the page limit; an unfiltered list and dispatch by id still return them. An engine-owned row carries `engineOwned: true`.
 - A full page of newer queued run steps no longer drops an ordinary task or a still-running step from the snapshot, and no longer zeroes machine or host capacity. Ordinary tasks and run steps each keep their own 200-row window. Running tasks and unanswered questions stay beyond that cap. Capacity counts the running records themselves. The web client keeps the same rows when it applies a task event.
 
+## [0.21.1] - 2026-12-06
+
+### Changed
+
+- Desktop updates never wait forever. Work that can survive the update keeps running, as before. After 2 minutes, pacer pauses running tasks that still block the update. It stops them once they are recorded, and resumes them by retry after the update installs, rolls back or is cancelled; each retry keeps its worktree and explains the pause to the agent. After 10 minutes nothing blocks the update. See [Updates never wait forever](docs/desktop-updates.md#updates-never-wait-forever).
+
+### Fixed
+
+- Desktop updates no longer wait on runs left over from before the last restart of the Mac, or on internal queue leases whose release failed while the update database was busy.
+- A waiting update request clears itself once its version is installed another way, for example by hand.
+
+## [0.21.0] - 2026-12-03
+
+### Added
+
+- Cursor routes keep working when the CLI migrates to Grok Build. Machines with both CLIs can also configure `grok` as a separate executor with its own account and reactive limit tracking.
+
+### Changed
+
+- In the Rust plugin SDK, `UsageReadParamsAccountKind` now includes `Grok`. Plugins that match every account kind must handle this variant when upgrading to `pacer-plugin` 0.7.0 or `pacer-plugin-protocol` 0.6.0.
+
+## [0.20.3] - 2026-12-02
+
+### Fixed
+
+- Desktop stays signed in when the local service answers slowly under load: transient hello/snapshot/event-stream timeouts use the same consecutive-miss tolerance as heartbeats, log a distinct `stopped: …` reason when a session does end, and the task pane no longer shows a red alert for `Service is connecting` while reconnecting. A transient disconnect against the same service identity reopens the event stream with the existing cookie session instead of clearing it and running a full desktop sign-in. When session reuse itself fails (service identity changed, or reuse probes exhausted), the desktop falls back to full sign-in instead of re-probing forever.
+- Dispatcher now lets you add a ready agent to a routing list even if its last test task failed.
+
 ## [0.20.2] - 2026-12-01
+
+### Changed
+
+- The Workspace task list can be searched, grouped by status or project and filtered to Needs you, Running or Stopped. Sections collapse, retries fold into one card with a try count, and one task, a section or a selection can be dismissed with 8 seconds to undo. The card's Dismiss button moved into its More actions menu.
 
 ### Changed
 
