@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Ctx } from "../../types";
 import type { Blocker } from "./types";
@@ -18,6 +18,35 @@ export function runFinished(dir: string): boolean {
   } catch { return false; }
 }
 
+let cachedBoot: number | null | undefined;
+/** Wall-clock seconds when this machine booted, or null when it cannot be read. */
+export function systemBootTime(): number | null {
+  if (cachedBoot !== undefined) return cachedBoot;
+  cachedBoot = null;
+  try {
+    if (process.platform === "darwin") {
+      const out = Bun.spawnSync(["/usr/sbin/sysctl", "-n", "kern.boottime"], { stdout: "pipe", stderr: "ignore" });
+      const sec = /sec = (\d+)/.exec(out.stdout.toString())?.[1];
+      if (out.exitCode === 0 && sec) cachedBoot = Number(sec);
+    } else if (process.platform === "linux") {
+      const sec = /^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1];
+      if (sec) cachedBoot = Number(sec);
+    }
+  } catch { /* Unknown boot time keeps every unfinished run blocking. */ }
+  return cachedBoot;
+}
+
+/** Local processes never survive a reboot: a run whose files were all last written
+ *  before this boot cannot still have a live executor or descendant. The directory's
+ *  own mtime is ignored: removing a socket or lock after boot proves no live writer. */
+function runPredatesBoot(dir: string, bootTime: number | null): boolean {
+  if (bootTime === null || !Number.isFinite(bootTime)) return false;
+  try {
+    const names = readdirSync(dir);
+    return names.length > 0 && names.every(name => statSync(join(dir, name)).mtimeMs / 1000 < bootTime);
+  } catch { return false; }
+}
+
 /** Raw persisted evidence only: taskStatus and sessionInfo have launch side effects. */
 const storedTask = z.object({
   id: z.string(), state: z.enum(["queued", "running", "done", "partial", "failed", "limit", "stopped", "needs_input"]),
@@ -33,7 +62,7 @@ const storedJob = z.object({
   state: z.enum(["running", "passed", "failed", "cancelled"]), pid: z.number().int().positive(),
   startedAt: z.number().finite(), steps: z.array(z.unknown()),
 });
-export function storedBlockers(ctx: Ctx): Blocker[] {
+export function storedBlockers(ctx: Ctx, bootTime: number | null = systemBootTime()): Blocker[] {
   const blockers: Blocker[] = [];
   for (const name of entries(join(ctx.pacerHome, "tasks")).filter(name => name.endsWith(".json"))) {
     const id = name.slice(0, -5);
@@ -53,7 +82,7 @@ export function storedBlockers(ctx: Ctx): Blocker[] {
       // A workflow run's evidence and artifact files are agent data, never attempts.
       if (task.startsWith("run_") && (attempt === "evidence" || attempt === "artifacts")) continue;
       const dir = join(root, attempt);
-      if (runFinished(dir)) continue;
+      if (runFinished(dir) || runPredatesBoot(dir, bootTime)) continue;
       if (existsSync(join(dir, "pid")) || existsSync(join(dir, "session.json"))) {
         // A missing/denied PID query is not proof that the executor's descendants
         // finished. Keep unclosed runs until a completion receipt is available.

@@ -266,7 +266,8 @@ export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, dep
       .forEach((t, i) => updateTask(ctx, t.id, x => {if (x.queue) x.queue.position = i + 1;}));
     return spawned;
   }); } finally {
-    for (const lease of launches.values()) finishUnlaunchedWorkSync(ctx, lease);
-    finishWorkSync(ctx, operation);
+    // Each release is independent: one busy coordination must not leak the others.
+    for (const lease of launches.values()) { try { finishUnlaunchedWorkSync(ctx, lease); } catch { /* deferred */ } }
+    try { finishWorkSync(ctx, operation); } catch { /* deferred */ }
   }
 }
