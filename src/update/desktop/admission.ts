@@ -40,15 +40,45 @@ export function ensureAdmission(db: Database, allowCreate: boolean): AdmissionSt
   catch { /* Retain invalid evidence for recovery. */ }
   throw new CoreError("conflict", "Desktop admission evidence is unavailable");
 }
+/**
+ * Releases this incarnation could not commit (coordination busy). The owner stays
+ * alive, so dead-process pruning never removes them: every later transaction of
+ * this process retries the release until it commits.
+ */
+const deferredReleases = new Map<string, (lease: Lease) => boolean>();
+
+function applyDeferredReleases(state: AdmissionState): string[] {
+  if (!deferredReleases.size) return [];
+  const settled = [...deferredReleases.keys()];
+  state.leases = state.leases.filter(lease => {
+    const release = deferredReleases.get(lease.id);
+    return !(release && lease.owner === incarnation && release(lease));
+  });
+  return settled;
+}
+
+function release(ctx: Ctx, leaseId: string, releasable: (lease: Lease) => boolean): void {
+  try {
+    mutate(ctx, state => { state.leases = state.leases.filter(lease => lease.id !== leaseId || lease.owner !== incarnation || !releasable(lease)); });
+  } catch (error) {
+    deferredReleases.set(leaseId, releasable);
+    throw error;
+  }
+}
+
 function mutate<T>(ctx: Ctx, action: (state: AdmissionState, db: Database) => T): T {
-  return withDesktopCoordinator(ctx, db => {
+  let settled: string[] = [];
+  const result = withDesktopCoordinator(ctx, db => {
     const fence = optionalFence(db);
     const state = ensureAdmission(db, fence === null);
     reconcileStored(state);
+    settled = applyDeferredReleases(state);
     const result = action(state, db);
     db.query("UPDATE admission SET state = ? WHERE id = 1").run(JSON.stringify(state));
     return result;
   });
+  for (const id of settled) deferredReleases.delete(id);
+  return result;
 }
 
 /** Persist before any side effect. A pending lease cannot be reclaimed by age or parent death. */
@@ -83,12 +113,18 @@ export function claimWorkSync(ctx: Ctx, leaseId: string): boolean {
 
 /** Call only after work actually ended, or before any external side effect occurred. */
 export function finishWorkSync(ctx: Ctx, leaseId: string): void {
-  mutate(ctx, state => {
-    const lease = state.leases.find(item => item.id === leaseId);
-    if (!lease) return;
-    if (lease.owner !== incarnation) throw new CoreError("conflict", "Desktop work lease owner changed");
-    state.leases = state.leases.filter(item => item.id !== leaseId);
-  });
+  let ownerChanged = false;
+  try {
+    mutate(ctx, state => {
+      const lease = state.leases.find(item => item.id === leaseId);
+      if (!lease) return;
+      if (lease.owner !== incarnation) { ownerChanged = true; throw new CoreError("conflict", "Desktop work lease owner changed"); }
+      state.leases = state.leases.filter(item => item.id !== leaseId);
+    });
+  } catch (error) {
+    if (!ownerChanged) deferredReleases.set(leaseId, () => true);
+    throw error;
+  }
 }
 export async function finishWork(ctx: Ctx, leaseId: string): Promise<void> { finishWorkSync(ctx, leaseId); }
 
@@ -370,7 +406,7 @@ export function markLaunchStartedSync(ctx: Ctx, leaseId: string): void {
 }
 /** Release an unused preallocation; never release a child handoff or uncertain spawn. */
 export function finishUnlaunchedWorkSync(ctx: Ctx, leaseId: string): void {
-  mutate(ctx, state => { state.leases = state.leases.filter(lease => lease.id !== leaseId || lease.owner !== incarnation || lease.launched || lease.state !== "pending"); });
+  release(ctx, leaseId, lease => !lease.launched && lease.state === "pending");
 }
 
 export function bindOrcaWorkSync(ctx: Ctx, leaseId: string, binding: { dispatchId: string; terminal: string | null; incarnationId?: string }): void {

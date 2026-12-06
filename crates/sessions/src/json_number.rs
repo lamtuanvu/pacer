@@ -34,3 +34,26 @@ pub fn optional_u64_safe<'de, D: Deserializer<'de>>(
         .map(|v| integer(v, 9_007_199_254_740_991.0))
         .transpose()
 }
+
+/// Serialize integral finite JS-safe floats without `.0`, matching `JSON.stringify`.
+pub fn serialize_js_f64<S: serde::Serializer>(
+    value: &f64,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if value.is_finite() && value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0 {
+        let int = if *value == 0.0 { 0 } else { *value as i64 };
+        serializer.serialize_i64(int)
+    } else {
+        serializer.serialize_f64(*value)
+    }
+}
+
+pub fn serialize_optional_js_f64<S: serde::Serializer>(
+    value: &Option<f64>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(v) => serialize_js_f64(v, serializer),
+        None => serializer.serialize_none(),
+    }
+}

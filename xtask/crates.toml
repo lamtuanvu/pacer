@@ -81,6 +81,8 @@ layer = 1
 layer = 1
 [crates.pacer-store]
 layer = 2
+[crates.pacer-screen]
+layer = 2
 [crates.pacer-mdns]
 layer = 2
 [crates.pacer-config]
@@ -162,3 +164,7 @@ heavy = ["ratatui"]
 
 [crates.pacer-plugin-ops]
 layer = 5
+
+[crates.pacer-session-host]
+layer = 5
+heavy = ["portable-pty"]

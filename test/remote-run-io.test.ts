@@ -188,7 +188,7 @@ test("remote viewer admission reports the per-run refusal to the client", async 
   const { ctx, remote, local } = setup();
   enableFull(ctx);
   const { RemoteSession, MAX_SESSION_VIEWERS } = await import("../src/remote/session");
-  const { admitRemoteViewer } = await import("../src/remote/viewer-admission");
+  const { admitRemoteViewer } = await import("../src/session/attach");
   const { createConnection } = await import("node:net");
   const { socketPath } = await import("../src/session/host");
   const registry = pluginRegistry(ctx), original = registry.streamConfiguredHost.bind(registry);
@@ -220,7 +220,7 @@ test("remote viewer admission reports exhausted shared stream capacity", async (
   const { ctx, remote, local } = setup();
   enableFull(ctx);
   const { RemoteSession } = await import("../src/remote/session");
-  const { admitRemoteViewer } = await import("../src/remote/viewer-admission");
+  const { admitRemoteViewer } = await import("../src/session/attach");
   const { createConnection } = await import("node:net");
   const { socketPath } = await import("../src/session/host");
   const registry = pluginRegistry(ctx);

@@ -1,4 +1,4 @@
-# vt100 session replay spike
+# Replay gate and the vt100 spike
 
 Preparation for M2-07 Task 1 only. Sessions remain forwarded. This harness does not activate a Rust session implementation, change production dependencies, or satisfy the session cutover gate.
 
@@ -13,17 +13,17 @@ Chromium renders the reference checkpoint and Rust replay into fresh xterm.js in
 Run from the checkout root with existing Bun dependencies and a Playwright-compatible Chromium installed. `VT100_SPIKE_CHROMIUM` can select an explicit executable; otherwise Playwright uses its installed browser cache. The browser uses a fresh context and no user browser profile.
 
 ```sh
-bun test scripts/spike/vt100-replay
-mkdir -p .work/fixtures/vt100-replay
-bun scripts/spike/vt100-replay/run.ts --rust-input > .work/fixtures/vt100-replay/input.json
+bun test scripts/replay-gate
+mkdir -p .work/fixtures/replay-gate
+bun scripts/replay-gate/run.ts --rust-input > .work/fixtures/replay-gate/input.json
 ```
 
 For the actual native experiment, create a disposable crate outside the production workspace:
 
 ```sh
-mkdir -p .work/fixtures/vt100-replay/rust-current/src
-cp scripts/spike/vt100-replay/vt100.rs .work/fixtures/vt100-replay/rust-current/src/main.rs
-cat > .work/fixtures/vt100-replay/rust-current/Cargo.toml <<'TOML'
+mkdir -p .work/fixtures/replay-gate/rust-current/src
+cp scripts/replay-gate/adapters/vt100.rs .work/fixtures/replay-gate/rust-current/src/main.rs
+cat > .work/fixtures/replay-gate/rust-current/Cargo.toml <<'TOML'
 [package]
 name = "pacer-vt100-replay-spike"
 version = "0.0.0"
@@ -35,8 +35,8 @@ vt100 = "=0.18.1"
 serde_json = "1"
 base64 = "0.22"
 TOML
-cargo run --quiet --manifest-path .work/fixtures/vt100-replay/rust-current/Cargo.toml < .work/fixtures/vt100-replay/input.json > .work/fixtures/vt100-replay/candidate-current.json
-bun scripts/spike/vt100-replay/run.ts --candidate .work/fixtures/vt100-replay/candidate-current.json --out .work/fixtures/vt100-replay/results
+cargo run --quiet --manifest-path .work/fixtures/replay-gate/rust-current/Cargo.toml < .work/fixtures/replay-gate/input.json > .work/fixtures/replay-gate/candidate-current.json
+bun scripts/replay-gate/run.ts --candidate .work/fixtures/replay-gate/candidate-current.json --out .work/fixtures/replay-gate/results
 ```
 
 Scratch Cargo dependencies/lock/target stay untracked. No root Cargo file changes are needed. `--no-browser` runs state checks only. Without `--candidate`, the harness checks the xterm oracle and browser determinism; it cannot establish vt100 parity. Exit codes: 0 PASS, 1 observed FAIL, 2 UNVERIFIED. Reports distinguish reference and native verdicts; a known state failure remains FAIL when browser evidence is unavailable.
@@ -68,7 +68,7 @@ Applicable project context: constitution 0.8.0; ARCH-1/12 (no production host cu
 
 ## Follow-up: distinguish exporters, parsers and the reference
 
-`vt100-public.rs` is a second real native adapter using the same 0.18.1 scratch dependency. Copy it to the scratch crate's `src/main.rs`, rerun Cargo with the same input, then pass `--adapter scripts/spike/vt100-replay/vt100-public.rs` alongside `--candidate` to record the correct adapter source hash.
+`vt100-public.rs` is a second real native adapter using the same 0.18.1 scratch dependency. Copy it to the scratch crate's `src/main.rs`, rerun Cargo with the same input, then pass `--adapter scripts/replay-gate/adapters/vt100-public.rs` alongside `--candidate` to record the correct adapter source hash.
 
 This variant uses `write_contents_formatted_basic(Full(...))`, converts its bare line feeds to raw-terminal CRLF, and restores cursor/attributes/modes afterward. That closes the scrollback mismatch with public APIs. It records unhandled CSI sequences and tracks focus reporting via the documented callback; that closes `input-modes`. These were exporter gaps, not evidence the core parser discarded scrollback or could not preserve a nonvisual mode through an adapter.
 
@@ -121,3 +121,20 @@ force while proposed amendments remain proposals), CT-1–4/11, REPO-1/3–5,
 ARCH-1/9/12 and RUST-7. This is test-only preparation, exempt from CT-11 runtime
 validation; all live session, CLI/API, web/tray and desktop cutover behavior remains
 UNVERIFIED. M2-07 Task 1 and M3-02 stay blocked.
+
+## The schema 2 gate (B5-1)
+
+`gate.ts` replaces the vt100-only comparison for new engines. Any executable that speaks `protocol.ts` (one JSON document on stdin, one on stdout) is a driver; `drivers/xterm-reference.ts` is the identity driver and the control for the gate itself.
+
+```sh
+bun scripts/replay-gate/gate.ts --driver '["bun","scripts/replay-gate/drivers/xterm-reference.ts"]' --out .work/fixtures/replay-gate/results --fuzz-count 2000
+```
+
+It checks H1-H11 of the B5-1 plan: source-state parity, replay restored in xterm, Chromium pixels, restore compatibility with TS checkpoints, continuation after restore, chunk independence, query replies, the xterm UnicodeV6 width table, resize, differential fuzz and plain text. H12 (governance) and the soft scores are recorded by hand in the decision report. Exit codes: 0 PASS, 1 FAIL, 2 UNVERIFIED (no browser).
+
+- Corpus: the 24 synthetic streams (`vt100-synthetic.json`), 15 extended streams (`replay-extended.json`, from `extended.ts`: continuation, resize, query, region, erase and edge cases) and seeded fuzz streams (`fuzz.ts`, seeds 1..N: 40x12 for the first half, 120x40 for the rest).
+- Oracle: `test/fixtures/sessions/replay-oracle.json` and `xterm-unicode-v6-widths.json`, produced by `oracle.ts --write` from `@xterm/headless` 6.0.0 and the production `Screen`. `test/session-replay-oracle.test.ts` fails when they go stale. Fuzz streams get their oracle at run time.
+- xterm.js 6.0.0 throws from its write timer on about 2% of fuzz streams. Those are excluded and listed as `oracleCrashes`.
+- xterm itself depends on chunking for some ZWJ streams (`emoji`), so H6 compares the native state at each chunking with xterm's at the same chunking.
+- The TS checkpoint loses the scroll region unless origin mode is on and the background of erased rows. `test/session-replay-gate.test.ts` records those two defects; `oracle.ts` records `restoredState`, what xterm makes of the TS checkpoint, which H4 holds a native restore of an old recording to.
+- A browser is taken from `VT100_SPIKE_CHROMIUM` or `PACER_TEST_BROWSER`; otherwise Playwright's cache. Pixel parity covers the default renderer only.

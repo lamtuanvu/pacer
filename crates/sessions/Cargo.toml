@@ -7,10 +7,18 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+pacer-screen = { path = "../screen" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tempfile = "3"
+pacer-foundation = { path = "../foundation" }
+pacer-store = { path = "../store" }
+rusqlite = { version = "0.41", features = ["bundled"] }
+tokio.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["signal"] }
 
 [lints]
 workspace = true

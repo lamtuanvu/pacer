@@ -49,3 +49,36 @@ export class WireDecoder {
     return frames;
   }
 }
+const names=new Map<number,string>(Object.entries(FrameType).map(([k,v])=>[v,k]));
+/**
+ * Serialise a session frame for an external wire (WebSocket / long-poll) transport.
+ * Output and input carry raw bytes; every other frame is a JSON envelope headed by
+ * its named type plus the original body fields.
+ */
+export function socketFrameMessage(frame:Frame):string|Buffer{
+ if(frame.type===FrameType.output||frame.type===FrameType.input)return wire(frame.type,frame.data);
+ return JSON.stringify({type:names.get(frame.type),...JSON.parse(frame.data.toString())});
+}
+/**
+ * Turn a WebSocket client message into complete wire frames. Text messages are a
+ * single named JSON frame; binary messages must contain whole wire frames.
+ * Browser clients are tagged as `app` and may never type through `deliver` (API-5, SEC-5).
+ */
+export function viewerMessageFrames(message:string|Buffer,from?:number,bridged=false):Buffer[]{
+ let frames:Frame[];
+ if(typeof message==='string'){
+  const {type,...body}=JSON.parse(message);
+  if(typeof type!=='string'||!Object.hasOwn(FrameType,type))throw Error('unknown session frame');
+  frames=[{type:FrameType[type as keyof typeof FrameType],data:Buffer.from(JSON.stringify(body))}];
+ }else{
+  const decoder=new WireDecoder();frames=decoder.push(message);
+  // Each binary WebSocket message must contain complete wire frames.
+  if(frames.reduce((n,f)=>n+5+f.data.length,0)!==message.length)throw Error('incomplete session frame');
+ }
+ // Only pacer's own delivery path may type through deliver (API-5, SEC-5); browser clients never can.
+ if(frames.some(f=>f.type===FrameType.deliver))throw Error('deliver is not accepted from WebSocket clients');
+ // A viewer reaching a session through an SSH bridge is on a remote host; it is read-only. Paired-machine viewing is not implemented and needs its own check (ADR 0023, decision 2).
+ return frames.map(f=>f.type===FrameType.hello
+  ?wire(f.type,{...JSON.parse(f.data.toString()),client:'app',...(bridged?{readOnly:true}:{}),...(from===undefined?{}:{from})})
+  :wire(f.type,f.data));
+}
