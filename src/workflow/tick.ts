@@ -28,7 +28,7 @@ import {
   defaultEngineDeps, failRun, joinFanout, onTaskSettled, readvanceStep, reconcileOrphanStep, settleChoosePublishDeadEnds,
   settleParentChooseStep, stepRequestId, type EngineDeps,
 } from "./engine";
-import { orchestrateRuns, type OrchestratorDeps } from "./orchestrator";
+import { orchestrateRuns, recoverRejectedResumes, type OrchestratorDeps } from "./orchestrator";
 import { enqueueWakeup, stepWakeRef } from "./wakeups";
 import { awaitsReview } from "./review";
 import { chooseStepChildRunId } from "./wakeups";
@@ -388,6 +388,10 @@ export async function advanceRuns(
   orch: OrchestratorDeps = {},
 ): Promise<{ handled: number; rescanned: boolean; orchestrated: number }> {
   let handled = 0;
+  const orchDeps: OrchestratorDeps = { ...orch, ...(spawn && !orch.spawn ? { spawn } : {}) };
+  // A refused resume must be replaced before step settlement, or the claimed step
+  // fails and the handover can no longer report it.
+  try { handled += await recoverRejectedResumes(ctx, orchDeps); } catch { /* the next tick retries */ }
   // Orphan reconciliation first, on every tick (not only after a gap): a recovered
   // step may then also have its own change waiting in the log below, which is a no-op.
   // A transient error in it never stops the tick: the tick continues to the change
@@ -429,7 +433,6 @@ export async function advanceRuns(
     handled += await startPendingEntries(ctx, { deps, spawn });
   } catch { /* never block the tick */ }
   // Fifth phase: start due orchestrator turns, settle terminal ones, recreate lost wake-ups.
-  const orchDeps: OrchestratorDeps = { ...orch, ...(spawn && !orch.spawn ? { spawn } : {}) };
   const orchestrated = await orchestrateRuns(ctx, orchDeps);
   return { handled, rescanned: walk.rescanned, orchestrated };
 }

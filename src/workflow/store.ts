@@ -154,6 +154,10 @@ export function workflowDatabase(ctx: Ctx): Database {
     // a pre-upgrade run and is treated as human-owned at read time; new runs always
     // record an origin (human, external:..., or unknown:<caller id>). Never backfill.
     if (!runColumns.includes("origin")) db.exec("ALTER TABLE workflow_runs ADD COLUMN origin TEXT");
+    // Project identity recorded once at creation. NULL (a run from before this
+    // column) and the explicit value "unresolved" both fail closed on cross-run
+    // reads. Never backfill.
+    if (!runColumns.includes("project_key")) db.exec("ALTER TABLE workflow_runs ADD COLUMN project_key TEXT");
     // Backfill letters for live letterless rows inside this write transaction only (never on read).
     // Used set includes ALL existing letters (terminal rows too) so the unique index cannot throw.
     {
@@ -363,6 +367,12 @@ export interface RunRow {
   entryLastTransientAt?: number;
   /** Notification owner at start: `human` or `external:<kind>[:<session>]`. NULL = not human-owned. */
   origin?: string;
+  /**
+   * Project key recorded once at creation (the same identity `project.messaging.set`
+   * stores), or the explicit value `unresolved`. Absent on runs created before the
+   * column; those are treated as unresolved. Never refreshed after insert.
+   */
+  projectKey?: string;
 }
 
 /** How long an entry-start owner holds exclusive ownership after claim/renew (seconds). */
@@ -528,6 +538,8 @@ export type NewRun = {
   entrySeed?: { finishedIds: string[]; results: Record<string, unknown> };
   /** Notification owner; children inherit the root's value in startRun. */
   origin?: string;
+  /** Verified project key, or `unresolved` when creation could not establish one. */
+  projectKey?: string;
 };
 
 export type StepKey = { runId: string; stepId: string; attempt: number; branch?: string };
@@ -585,6 +597,7 @@ interface RunDbRow {
   entry_first_transient_at?: number | null;
   entry_last_transient_at?: number | null;
   origin?: string | null;
+  project_key?: string | null;
 }
 interface StepDbRow {
   run_id: string; step_id: string; attempt: number; branch: string | null; task_id: string | null;
@@ -671,12 +684,13 @@ function runFromRow(row: RunDbRow): RunRow {
     out.entryLastTransientAt = row.entry_last_transient_at;
   }
   if (row.origin) out.origin = row.origin;
+  if (row.project_key) out.projectKey = row.project_key;
   return out;
 }
 
 /** Run value published on the entity stream / returned by run.get (orchestrator block). */
 export function runEntityValue(run: RunRow): RunRow & {
-  orchestrator: { state: string; planner?: string; reason?: string; next_wake_at?: number };
+  orchestrator: { state: string; planner?: string; reason?: string; next_wake_at?: number; session_id?: string };
 } {
   return {
     ...run,
@@ -685,6 +699,7 @@ export function runEntityValue(run: RunRow): RunRow & {
       ...(run.planner || run.pendingPlanner ? { planner: run.pendingPlanner ?? run.planner } : {}),
       ...(run.reason ? { reason: run.reason } : {}),
       ...(run.nextWakeAt !== undefined ? { next_wake_at: run.nextWakeAt } : {}),
+      ...(run.sessionId ? { session_id: run.sessionId } : {}),
     },
   };
 }
@@ -915,6 +930,7 @@ export function insertRun(ctx: Ctx, r: NewRun): RunRow {
     if (r.entryOwner) row.entryOwner = r.entryOwner;
     if (r.entrySeed && r.entrySeed.finishedIds.length > 0) row.entrySeed = r.entrySeed;
     if (r.origin) row.origin = r.origin;
+    if (r.projectKey) row.projectKey = r.projectKey;
     row.meaningfulAt = ctx.now;
     const seedJson = row.entrySeed ? JSON.stringify(row.entrySeed) : null;
     const used = db.query<{ letter: string | null }, []>("SELECT letter FROM workflow_runs WHERE letter IS NOT NULL AND letter != ''")
@@ -927,7 +943,7 @@ export function insertRun(ctx: Ctx, r: NewRun): RunRow {
       row.letter = letter;
       try {
         db.query(
-          "INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, reason, loops, rev, created_at, updated_at, parent_run_id, parent_step, planner, orchestrator_task_id, session_id, budget, spent, step_mode, root_task_id, priority, paused_reason, letter, meaningful_at, entry_lease_until, entry_owner, entry_seed, entry_start_attempts, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, reason, loops, rev, created_at, updated_at, parent_run_id, parent_step, planner, orchestrator_task_id, session_id, budget, spent, step_mode, root_task_id, priority, paused_reason, letter, meaningful_at, entry_lease_until, entry_owner, entry_seed, entry_start_attempts, origin, project_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         ).run(
           row.id, row.workflow, row.version, row.repo, row.brief, row.title, row.status, null,
           JSON.stringify(row.loops), row.rev, row.createdAt, row.updatedAt,
@@ -937,7 +953,7 @@ export function insertRun(ctx: Ctx, r: NewRun): RunRow {
           row.stepMode, row.rootTaskId ?? null,
           row.priority, row.pausedReason ?? null, row.letter, row.meaningfulAt,
           row.entryLeaseUntil ?? null, row.entryOwner ?? null, seedJson, 0,
-          row.origin ?? null,
+          row.origin ?? null, row.projectKey ?? null,
         );
         return row;
       } catch (err) {

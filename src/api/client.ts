@@ -10,17 +10,24 @@ import { callOp, type OpDeps } from "./ops";
 import { helloBody, toApiError, type ApiEvent } from "./protocol";
 import { ApiError, type ApiClient, type Hello } from "./client-types";
 import { HttpClient } from "./http-client";
+import { enforcementParticipantRead } from "../workflow/run-grant";
 export { ApiError, type ApiClient, type ApiErrorCode, type Hello } from "./client-types";
 export { HttpClient } from "./http-client";
 export { StdioClient } from "./stdio-client";
 
-export async function connectClient(ctx: Ctx, o: { timeoutMs?: number; opDeps?: OpDeps; protocol?: 2 | 3; allowFallback?: boolean } = {}): Promise<ApiClient> {
+export async function connectClient(ctx: Ctx, o: { timeoutMs?: number; opDeps?: OpDeps; protocol?: 2 | 3; allowFallback?: boolean; op?: string } = {}): Promise<ApiClient> {
   if(ctx.env.PACER_WORK_GRANT){
     return new HttpClient(`http://127.0.0.1:${ctx.env.PACER_PORT??DEFAULT_PORT}`,ctx.env.PACER_WORK_GRANT,{protocol:3});
   }
   // Run grant: HTTP only with the prg_ bearer. Never the operator token file or in-process fallback (API-5b).
   if(ctx.env.PACER_RUN_GRANT){
     return new HttpClient(`http://127.0.0.1:${ctx.env.PACER_PORT??DEFAULT_PORT}`,ctx.env.PACER_RUN_GRANT,{protocol:3});
+  }
+  // Strict step, enforcement credential only: the four reads stay in-process.
+  // Any other op still requires a work grant and never uses the operator token.
+  // The service accepts pet_ only for dispatch.enforcement.denied.
+  if (o.op && enforcementParticipantRead(ctx, o.op)) {
+    return new InProcessClient(() => ctx, { opDeps: o.opDeps, protocol: o.protocol ?? 3 });
   }
   // Orchestrator without a grant must not use the operator token (M1).
   if(ctx.env.PACER_ROLE==="orchestrator") {

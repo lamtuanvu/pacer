@@ -47,6 +47,7 @@ import type { RouteExplanation } from "./core/dispatch-explain";
 import { isExecutorSession, isOrchestratorSession } from "./install/role";
 import { authorizeWorkOperation } from "./core/work";
 import { verifiedStepWorker } from "./workflow/step-identity";
+import { callerRunParticipant } from "./workflow/run-grant";
 import { executorCommand } from "./executors/command";
 import { use as switchStrategy } from "./strategy/service";
 import { hookInput, plannerPolicyApplies } from "./install/role";
@@ -507,6 +508,18 @@ function isStepReport(cmd: string, args: string[]): boolean {
   return cmd === "step" && (args[0] === "result" || args[0] === "artifact") || cmd === "ask" && isStructuredAsk(args);
 }
 
+/**
+ * Read-only run and workflow commands a resolved participant may run under its
+ * work grant. Writes stay on the scoped-dispatch refusal below.
+ */
+function isParticipantRead(cmd: string, args: string[], ctx: Ctx): boolean {
+  if (!callerRunParticipant(ctx)) return false;
+  const sub = args.find(arg => !arg.startsWith("-"));
+  if (cmd === "run") return sub === "show" || sub === "list";
+  if (cmd === "workflow") return sub === "list" || sub === "validate";
+  return false;
+}
+
  export async function main(argv: string[], ctx: Ctx = makeCtx()): Promise<Result> {
   // Only this Core may hold its secrets: no environment it passes on carries them.
   let secretsOnStdin: boolean;
@@ -530,25 +543,31 @@ function isStepReport(cmd: string, args: string[]): boolean {
   const exempt = isAttemptPlumbing(cmd, rest, ctx) || isPlannerGuard(cmd, rest, ctx);
   if (ctx.env.PACER_WORK_GRANT && !exempt && !["dispatch", "mcp", "api", "review"].includes(cmd)
     && !(cmd === "guard" && ctx.env.PACER_ENFORCEMENT_MODE === "strict" && !!ctx.env.PACER_ENFORCEMENT_TOKEN)
-    && !(isStepReport(cmd, rest) && verifiedStepWorker(ctx)))
+    && !(isStepReport(cmd, rest) && verifiedStepWorker(ctx))
+    && !isParticipantRead(cmd, rest, ctx))
     return {code:2,out:"",err:"pacer: work grants only allow scoped dispatch commands"};
   if (ctx.env.PACER_ASSISTANT_GRANT && cmd !== "mcp")
     return {code:2,out:"",err:"pacer: an assistant grant only allows the MCP server"};
   // Orchestrator turns: review/stop/step result|skip|retry|artifact / run decide|choose|submit-graph|sync|publish,
-  // plus structured question answer/escalate/ask (Phase 4). Never delegate or run.answer.
+  // plus run show|list and workflow list|validate (reads may cross runs). Never delegate or run.answer.
   // run.cleanup stays person-only (refused here and in the op).
   if (!exempt && orchestrator) {
     const sub = rest[0];
+    // Flags may precede the subcommand (`run --json show`). Reads are the
+    // participant route; the grant still refuses a write outside its own run.
+    const readSub = rest.find(arg => !arg.startsWith("-"));
     const allowed =
       cmd === "review" || cmd === "stop"
       || (cmd === "step" && (sub === "result" || sub === "skip" || sub === "retry" || sub === "artifact"))
       || (cmd === "run" && (sub === "decide" || sub === "choose" || sub === "submit-graph" || sub === "sync" || sub === "publish"))
+      || (cmd === "run" && (readSub === "show" || readSub === "list"))
+      || (cmd === "workflow" && (readSub === "list" || readSub === "validate"))
       || cmd === "answer" || cmd === "question" || cmd === "ask"
       || cmd === "api" || cmd === "mcp";
     if (!allowed) {
       return {
         code: 2, out: "",
-        err: "pacer: orchestrator role only allows review, stop, step result|skip|retry|artifact, run decide|choose|submit-graph|sync|publish, answer, question, ask --type ...",
+        err: "pacer: orchestrator role only allows review, stop, step result|skip|retry|artifact, run decide|choose|submit-graph|sync|publish|show|list, workflow list|validate, answer, question, ask --type ...",
       };
     }
   }

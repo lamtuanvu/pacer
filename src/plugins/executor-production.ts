@@ -11,7 +11,7 @@ import { parseRunnerId, resolveRunner } from "../config/runner-id";
 import { IDLE_FAIL_S, validateExecution } from "../config/execution";
 import { providerRetryingReason } from "../exec/broken";
 import { launchModeFor } from "../exec/launch";
-import { loadExec, outcome } from "../exec/direct";
+import { discoverAttemptSessionForDir, loadExec, outcome } from "../exec/direct";
 import { buildPrompt } from "../exec/prompt";
 import { resolveWorktreeBase, taskWorktreePath } from "../supervisor/worktree";
 import { readRun, stopRun } from "../supervisor/run";
@@ -22,6 +22,7 @@ import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { pluginRegistry } from "./index";
 import { executorAttemptOutcome } from "./executor-protocol";
+import { nativeResumeRejected } from "../workflow/planner-session";
 import { inspectOwnedExecutorRun } from "./executor-run-state";
 import { issueOwnedWorktreeGrant } from "./executor-worktree";
 import { admitOwnedRemotePrepare } from "./executor-remote-prepare";
@@ -196,12 +197,18 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
     try {
       if (interactive) await stopAtSessionLimit(ctx, task.id, error, {attempt, dir, executor: cfg.id});
       renewed = interactive && renewInteractive(ctx, task.id, error, {attempt, dir, executor: cfg.id});
-    } finally { if (!renewed) await monitor.stop(); }
+    } finally {
+      if (!renewed) {
+        await monitor.stop();
+        await discoverAttemptSessionForDir(ctx, task.id, dir);
+      }
+    }
     if (!renewed) throw error;
     // The resumed observation keeps the same monitor, so one poller sees the whole run.
     try { return await resumeOwned(ctx, cfg, readTask(ctx, task.id)!, caller, monitor); } finally { await monitor.stop(); }
   }
   await monitor.stop();
+  await discoverAttemptSessionForDir(ctx, task.id, dir);
   const parsed = executorAttemptOutcome.safeParse(raw);
   if (!parsed.success) throw new CoreError("plugin_refused", "direct executor returned an invalid attempt outcome");
   const out = parsed.data;
@@ -251,6 +258,14 @@ async function runOwnedDirect(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord,
         startedAt: owned.run!.startedAt, exitCode: out.exec.code };
     });
   });
+  // The human report may be last-message text and omit stderr. The refusal signal
+  // stays on the attempt's own stdout and stderr, after the limit check.
+  if (!interactive && latest && nativeResumeRejected({
+    resumed: latest.kind === "orchestrate" && latest.orchestratorSession?.resume === true,
+    code: out.exec.code, timedOut: out.exec.timedOut, limitHit: out.attempt.limitHit,
+    stdout: out.exec.stdout, stderr: out.exec.stderr,
+    sessionId: latest.orchestratorSession?.id,
+  })) (out as AttemptOutcome).resumeRejected = true;
   return out as AttemptOutcome;
 }
 
@@ -462,6 +477,12 @@ async function observeOwned(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, run: N
         dir: run.dir, startedAt: run.startedAt, exitCode: out.exec.code };
     });
   });
+  if (run.session !== "interactive" && nativeResumeRejected({
+    resumed: task.kind === "orchestrate" && task.orchestratorSession?.resume === true,
+    code: out.exec.code, timedOut: out.exec.timedOut, limitHit: out.attempt.limitHit,
+    stdout: out.exec.stdout, stderr: out.exec.stderr,
+    sessionId: task.orchestratorSession?.id,
+  })) (out as AttemptOutcome).resumeRejected = true;
   return out as AttemptOutcome;
 }
 

@@ -160,7 +160,7 @@ The `discovery.found` event carries `{ discoveryId, name, version }` once for ea
 The `message` entity event (`id` is the message id) carries the stored message `{ id, taskId, rootId, from, to, kind, body, replyTo, requestId, status, createdAt, deliveredAt, readAt, turnId }` when it is sent, claimed by a turn, read, confirmed or closed. A message to or from the human also republishes its task, whose `messages` summary raises the message attention item. Policy plugins can observe it. Messaging is v3-only: message events, like the `msg.*` operations, are not sent to v2 clients.
 The `terminal` entity event (`id` is the terminal id) carries the `terminal.list` record after a tab is created or renamed or after its shell exits; closing a tab publishes `{ id, removed: true }`. Clients that see `terminal` in `hello.events` refetch `terminal.list` on this event and on reconnect; older services that do not announce it keep their two-second fallback poll. Terminal events are v3-only: they are not sent to v2 clients.
 
-The `run` entity event (`id` is the run id, `run_<10 base32 characters>`) carries the workflow run row `{ id, workflow, version, repo, brief, title, status, reason?, rev, createdAt, updatedAt, loops }` after the engine creates the run and after every status or step change it makes (step settlements, fan-out joins, failures, done, answers and stops). `status` is `running`, `waiting`, `done`, `failed` or `stopped`; `reason` explains a failure and is absent otherwise; `rev` is the run's optimistic-concurrency revision (run.answer and run.stop require the current one as `expect_rev`); `createdAt` and `updatedAt` are Unix seconds; `loops` maps `from->to` edge keys to their back-edge counts. Step instances are read with `run.get { id }`, not carried in the event. Workflow runs are v3-only: run events, like the `run.*` and `step.result` operations, are not sent to v2 clients.
+The `run` entity event (`id` is the run id, `run_<10 base32 characters>`) carries the workflow run row `{ id, workflow, version, repo, brief, title, status, reason?, rev, createdAt, updatedAt, loops, projectKey? }` after the engine creates the run and after every status or step change it makes (step settlements, fan-out joins, failures, done, answers and stops). `status` is `running`, `waiting`, `done`, `failed` or `stopped`; `reason` explains a failure and is absent otherwise; `rev` is the run's optimistic-concurrency revision (run.answer and run.stop require the current one as `expect_rev`); `createdAt` and `updatedAt` are Unix seconds; `loops` maps `from->to` edge keys to their back-edge counts. `projectKey` is the repository identity recorded at creation, or `unresolved` when that identity could not be established; runs from before the field omit it and are treated as unresolved for cross-run reads. Step instances are read with `run.get { id }`, not carried in the event. Workflow runs are v3-only: run events, like the `run.*` and `step.result` operations, are not sent to v2 clients.
 
 The `machine` entity event (`id: "self"`) is published when the machine key is rotated (the machine peers design calls it `machine.rotated`). Its value is `{ event: "rotated", oldId, newId, signature }`. `signature` is the base64 ed25519 signature of the old key, whose public key is `oldId`, over `"pacer-machine-sig/v1" 0x00 "pacer" 0x00 "rotate" 0x00 oldId 0x00 newId`, with both ids as ASCII base32. The event is published at most once, after the rotation is committed, including a rotation that pacer completes after an interruption; a stop right after the commit loses it. The statement is always in `machine.get`, as `rotatedFrom` and `rotationSignature`, so a client that missed the event can still read it. Plugins do not receive this event yet. Machine events are not sent to v2 clients.
 
@@ -7105,7 +7105,7 @@ Params JSON Schema:
 
 ### `run.get`
 
-One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, or a live run grant for its own run (expect_rev for sync/publish).
+One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The project key is the one stored on the run at creation (`projectKey`, or `unresolved`). The read uses only that stored key and does not probe the checkout. An unresolved reader or destination, including a run with no stored key, is denied fail-closed instead of the global rules; the error stays `unknown run <id>` with hint `Cross-run read denied: project identity is unresolved`. The decision log is included only for the person.
 
 Params JSON Schema:
 
@@ -7128,7 +7128,7 @@ Params JSON Schema:
 
 ### `run.list`
 
-Runs, oldest first, optionally filtered by status.
+Runs, oldest first, optionally filtered by status. A resolved run participant sees runs in their own tree, and a foreign run only when both their messaging policy and that run's tree or project policy allow run_peer. The decision uses the project key stored at creation. An unresolved reader or destination is omitted (fail closed) instead of using global rules. List and get use the same decision, and neither probes a repository.
 
 Params JSON Schema:
 
@@ -10518,7 +10518,7 @@ Params JSON Schema:
 
 ### `workflow.list`
 
-Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled.
+Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled. A resolved run participant may list them.
 
 Params JSON Schema:
 
@@ -10533,7 +10533,7 @@ Params JSON Schema:
 
 ### `workflow.validate`
 
-Validate a workflow file's text without storing it. Returns every error at once with its path.
+Validate a workflow file's text without storing it. Returns every error at once with its path. A resolved run participant may validate.
 
 Params JSON Schema:
 
