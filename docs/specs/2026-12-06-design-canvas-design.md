@@ -94,7 +94,7 @@ Board HTML is written by agents and counts as untrusted. The layers from ADR 001
 - Each board renders in a sandboxed iframe on the canvas.
 - The service adds a small bridge script to board responses. It reports hit-tested elements (selector, rectangle, text snippet) and applies highlight and scroll requests through a message port the canvas transfers after load. Messages from a board are validated, carry only geometry and short strings, and never count as the person's consent.
 
-**Desktop app.** The desktop window loads only the bundled app origin and its CSP has `frame-src 'none'` (SEC-8 and its proposed replacement). Showing a board there needs a security-rule decision, listed under "Open for the maintainer". Until it is taken, the design assumes the recommended option: the desktop CSP allows framing exactly the service's preview path on the loopback origin and nothing else, with no capability or IPC granted to that frame. The canvas in a browser needs no rule change.
+**Desktop app.** The desktop window loads only the bundled app origin and its CSP has `frame-src 'none'` (SEC-8 and its proposed replacement). The maintainer decided to amend SEC-8: the desktop CSP allows framing exactly the service's preview path on the loopback origin and nothing else, with no capability or IPC granted to that frame. The amendment is proposed with ADR 0033 and reviewed by the security reviewer. The canvas in a browser needs no rule change.
 
 The hostile-surface conformance kit planned in ADR 0016 is built here for board previews, on Chromium, Firefox, WKWebView and WebKitGTK. A probe that fails on an engine is listed as a known gap.
 
@@ -222,8 +222,7 @@ Done for version 1 (phases 1 to 4) means: from each of Claude Code, Codex, Curso
 
 ## Open for the maintainer
 
-1. **Board previews in the desktop app.** SEC-8 keeps the desktop window on the bundled origin with `frame-src 'none'`. Options: (a) recommended, amend SEC-8 so the desktop CSP may frame exactly the service's preview path on loopback, with no capability or IPC for that frame; (b) serve boards through a Tauri-side protocol, which keeps the rule but duplicates the isolation layers and the conformance kit; (c) leave the desktop app without previews in version 1 and open the canvas in a browser.
-2. **Governance.** ADR 0016 is still proposed; ADR 0033 would adopt its tool and command part and reverse its skills row. The recommendation is to propose the constitution amendment for the canvas frame together with ADR 0033 in the first PR.
+1. **Governance.** ADR 0016 is still proposed; ADR 0033 would adopt its tool and command part and reverse its skills row. The recommendation is to propose the constitution amendment for the canvas frame together with ADR 0033 in the first PR.
 
 ## Decisions
 
@@ -233,6 +232,7 @@ Done for version 1 (phases 1 to 4) means: from each of Claude Code, Codex, Curso
 | Bound by existing pacer designs? | No. Quality first; redesign allowed where needed | maintainer |
 | Main way in | The person's own harness first, start-from-app second | maintainer (accepted the proposal) |
 | Architecture | Canvas frame in the core, design as a bundled plugin | maintainer |
+| Board previews in the desktop app | Amend SEC-8 to allow framing only the service's preview path on loopback; rejected a Tauri-side protocol (duplicates isolation and its tests) and browser-only previews | maintainer |
 
 ## Calls made in this design without an explicit decision from the maintainer
 
