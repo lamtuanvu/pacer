@@ -180,7 +180,10 @@ pub fn events_since(
                     "liveness",
                     "activeAgentSessions",
                 ] {
-                    if let Some(v) = t.get(k).filter(|v| !v.is_null()) {
+                    // Identity fields copy through even when null, as TS spreads them.
+                    // Optional facts need a value: absence leaves or clears the key.
+                    let optional = matches!(k, "messages" | "liveness" | "activeAgentSessions");
+                    if let Some(v) = t.get(k).filter(|v| !optional || !v.is_null()) {
                         data[k] = v.clone();
                     } else if k == "liveness" || k == "activeAgentSessions" {
                         // Absence is the clear: a stall or session pin that ended must not linger.
