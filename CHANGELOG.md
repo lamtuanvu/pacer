@@ -13,6 +13,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - A strict workflow step that holds only its enforcement credential can read with `run show`, `run list`, `workflow list` and `workflow validate`. Those reads stay on that credential and do not become a work grant or the person. A write still needs the run's orchestrator or the person. Destination and reader project policy for a cross-run read follow the run's repository when an engine-created workflow root has no resolved repo field, including a run that has no root or step yet.
 - A run participant (a step task, or the run's orchestrator task) can read another run with `run.get`, `run list`, `run show`, `workflow.list` and `workflow.validate`. On the service the step's identity is its work grant, which carries no client-supplied task id, and that grant's CLI allows `run show`, `run list`, `workflow list` and `workflow validate` for the participant. A plain-mode step has no work grant; the same four reads stay on that step's task identity and do not become the person. `run show` without `--json` still prints the run when `question.list` is outside the credential. An orchestrator turn's CLI allows the same four reads; a write to another run stays refused. The decision log is left out for that verified principal, including when the role env is unset. A foreign run is included only when the reader's messaging policy and that run's tree or project policy both allow `run_peer`; list and get use the same decision. Changing a run stays with that run's orchestrator or the person. `task.review` with verdict `retry` stays refused for a run grant, because it would delegate a new task; retrying a failed step is `step.retry`.
 
+### Changed
+
+- Settings → Dispatcher is now one page, **Who can run what**. It shows the active profile, warnings with their fixes, the order pacer applies its rules (repository, task-kind and default lists, then how it picks), profile switching with an inline comparison, and **Try a task**. The separate Profiles tab is gone; `#/settings/profiles` opens the new page.
+- While a desktop update waits, Settings → Updates and the terminal dashboard say that pacer pauses running tasks after about 2 minutes so the update can install, and that paused work resumes afterwards.
+
+### Fixed
+
+- After the target version was installed by hand, Settings → Updates no longer shows a stale "Desktop update adapter could not complete the operation" error; the update status returns to up to date.
+
 ## [0.21.1] - 2026-12-06
 
 ### Changed
