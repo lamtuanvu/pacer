@@ -41,6 +41,7 @@ import {
 } from "../workflow/schema";
 import { requireStepWorker } from "../workflow/step-identity";
 import { spawnRunner, type SpawnRunner } from "../tasks/api";
+import { readTask } from "../tasks/store";
 import { callerRunParticipant, canReadRun, includeRunDecisions, orchestratorTaskIdForGrant, runReadDenial, verifyRunGrant } from "../workflow/run-grant";
 import { PLANNERS } from "../config/strategy";
 import { callerParticipant, localHuman } from "../messaging/participants";
@@ -256,7 +257,7 @@ export const workflowOps: Record<string, OpDef> = {
     },
   }),
   "run.get": op({
-    description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The project key is the one stored on the run at creation (`projectKey`, or `unresolved`). The read uses only that stored key and does not probe the checkout. An unresolved reader or destination, including a run with no stored key, is denied fail-closed instead of the global rules; the error stays `unknown run <id>` with hint `Cross-run read denied: project identity is unresolved`. The decision log is included only for the person.",
+    description: "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The project key is the one stored on the run at creation (`projectKey`, or `unresolved`). The read uses only that stored key and does not probe the checkout. An unresolved reader or destination, including a run with no stored key, is denied fail-closed instead of the global rules; the error stays `unknown run <id>` with hint `Cross-run read denied: project identity is unresolved`. The decision log is included only for the person.",
     params: z.object({ id: runId }),
     handler: (ctx, p) => {
       // Own-tree grants and resolved participants may read. A run they may not
@@ -267,7 +268,14 @@ export const workflowOps: Record<string, OpDef> = {
       }
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
-      const steps = stepsOfRun(ctx, p.id);
+      const steps = stepsOfRun(ctx, p.id).map(step => {
+        const route = step.taskId ? readTask(ctx, step.taskId)?.toolRoute : undefined;
+        if (!route) return step;
+        return {
+          ...step,
+          routing: { chosen: route.chosen, why: route.why, missing: route.missing, qualified: route.qualified },
+        };
+      });
       // Additive graph projection for clients (TUI tree): types + edges from the
       // exact stored definition only — never fall back to another version's graph
       // (clients render a flat startedAt order when the exact def is missing).
