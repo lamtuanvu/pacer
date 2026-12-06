@@ -17,6 +17,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - A Claude session stays with the planner that recorded it, including when that attempt is the turn that ends the run. Another planner does not resume that id. An assigned id that the attempt never recorded is not resumed.
 - A refused resume is replaced before the claimed orchestrator step is failed, including on the last budgeted turn and when startup finds the refused attempt, so the fresh handover can still report that step. One refusal launches one handover.
 
+### Changed
+
+- Settings → Dispatcher is now one page, **Who can run what**. It shows the active profile, warnings with their fixes, the order pacer applies its rules (repository, task-kind and default lists, then how it picks), profile switching with an inline comparison, and **Try a task**. The separate Profiles tab is gone; `#/settings/profiles` opens the new page.
+- While a desktop update waits, Settings → Updates and the terminal dashboard say that pacer pauses running tasks after about 2 minutes so the update can install, and that paused work resumes afterwards.
+
+### Fixed
+
+- After the target version was installed by hand, Settings → Updates no longer shows a stale "Desktop update adapter could not complete the operation" error; the update status returns to up to date.
+
 ## [0.21.1] - 2026-12-06
 
 ### Changed
