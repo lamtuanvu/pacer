@@ -24,6 +24,10 @@ test("notice never offers a version that is not newer than what runs", () => {
   // Unknown or non-release versions keep the authorized offer.
   expect(updateNotice([ready], new Set(), null)).toEqual(ready);
   expect(updateNotice([ready], new Set(), "0.0.0-test")).toEqual(ready);
+  // An installation already newer than the offered target, and non-release targets or installations.
+  expect(updateNotice([{ ...ready, current: "0.22.0" }], new Set(), "0.20.0")).toBeNull();
+  expect(updateNotice([{ ...ready, target: "0.21.0-rc.1" }], new Set(), "0.20.0")).toEqual({ ...ready, target: "0.21.0-rc.1" });
+  expect(updateNotice([{ ...ready, current: "dev" }], new Set(), "0.20.0")).toEqual({ ...ready, current: "dev" });
 });
 
 test("notice uses an accessible nonmodal panel and explicit restart/later controls", () => {
