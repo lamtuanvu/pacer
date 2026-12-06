@@ -63,11 +63,13 @@ export function buildReadModel(ctx:Ctx,input:{status:Status;strategy:Strategy;ta
  // Slot use and host running counts come from every running record, not the
  // capped presentation list. A page of newer queued steps must not zero them.
  const runningRecords = listTasksWhere(ctx, { states: ["running"] }).filter(t => t.kind !== "workflow-root");
+ // A record's host is the run's host, else the host of the runner it runs on.
+ const hostOf = (t: { run?: { host?: string }; executor?: string | null }) => t.run?.host ?? (t.executor ? resolveRunner(input.strategy, t.executor)?.host ?? null : null);
  const slotTasks = [
   ...capacityTasks.filter(t => t.state !== "running"),
-  ...runningRecords.map(t => ({ state: "running" as const, executor: t.executor ?? t.requestedExecutor ?? null, host: t.run?.host ?? null, updatedAt: t.createdAt })),
+  ...runningRecords.map(t => ({ state: "running" as const, executor: t.executor ?? t.requestedExecutor ?? null, host: hostOf(t), updatedAt: t.createdAt })),
  ];
- const {status,strategy}=input,executors=buildExecutors(status,strategy,slotTasks,ctx.now,ctx),accounts=buildAccounts(status,strategy,ctx).map(a=>({...a,signedIn:a.signedIn===false?false:input.signedIn?.find(row=>row.name===a.name)?.signedIn??a.signedIn})),planner=buildPlanner(status),hosts=buildHosts(input.hosts,executors,capacityTasks,ctx).map(host => ({ ...host, running: runningRecords.filter(t => !isEngineOwnedKind(t.kind) && t.run?.host === host.alias).length })),setup=buildSetup(withStatus(input.setup,status,ctx,capacityTasks.some(t=>!!t.review)),policy);
+ const {status,strategy}=input,executors=buildExecutors(status,strategy,slotTasks,ctx.now,ctx),accounts=buildAccounts(status,strategy,ctx).map(a=>({...a,signedIn:a.signedIn===false?false:input.signedIn?.find(row=>row.name===a.name)?.signedIn??a.signedIn})),planner=buildPlanner(status),hosts=buildHosts(input.hosts,executors,capacityTasks,ctx).map(host => ({ ...host, running: runningRecords.filter(t => !isEngineOwnedKind(t.kind) && hostOf(t) === host.alias).length })),setup=buildSetup(withStatus(input.setup,status,ctx,capacityTasks.some(t=>!!t.review)),policy);
  let policies: ProjectStrategyFile | undefined, policyError: string | undefined;
  try { policies = readProjectStrategies(ctx); } catch (error) { policyError = error instanceof Error ? error.message : String(error); }
  // Engine-owned tasks stay out of ordinary attention (D2.12).
