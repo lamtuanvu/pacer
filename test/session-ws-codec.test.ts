@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
-import { socketFrameMessage, viewerMessageFrames } from '../src/serve/session-ws';
-import { FrameType, WireDecoder, wire } from '../src/session/framing';
+import { socketFrameMessage, viewerMessageFrames, FrameType, WireDecoder, wire } from '../src/session/framing';
 test('bridge tags all hello clients and keeps resume offset',()=>{
  for(const message of [JSON.stringify({type:'hello',v:1,client:'cli',from:9}),wire(FrameType.hello,{v:1,client:'cli',from:9})]){
   const f=new WireDecoder().push(viewerMessageFrames(message)[0])[0];

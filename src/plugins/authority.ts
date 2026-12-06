@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import type { ChildProcess } from "node:child_process";
 import { CoreError } from "../core/errors";
+import type { NativeAgentSession } from "../tasks/types";
 import type { Ctx } from "../types";
 
 /** Host-written run files published after the empty run-directory claim and before the wrapper starts. */
@@ -28,7 +29,7 @@ export interface CallResources {
     /** In-place attempts recheck this canonical checkout for another task's work at claim. */
     inPlaceTop?: string;
     /** Host-chosen native session details recorded on the published run. */
-    agentSession?: { id: string; source: "header" | "assigned" | "lookup" }; turnResume?: "replayed" };
+    agentSession?: NativeAgentSession; turnResume?: "replayed" };
   /** Restart may observe only the exact already-persisted wrapper; it cannot start one. */
   executorObserve?: { taskId: string; attempt: number; providerId: string; executor: string;
     workdir: string; dir: string; dirIdentity: { dev: number; ino: number }; startedAt: number };

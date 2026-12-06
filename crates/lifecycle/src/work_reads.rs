@@ -61,7 +61,7 @@ struct Waits {
     provisional: u64,
 }
 
-const AGENTS: &[&str] = &["claude-code", "codex", "cursor", "agy", "opencode"];
+const AGENTS: &[&str] = &["claude-code", "codex", "cursor", "grok", "agy", "opencode"];
 const RESTARTABLE: &[&str] = &[
     "failed",
     "partial",

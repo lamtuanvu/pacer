@@ -90,39 +90,21 @@ const wrap = (node: preact.ComponentChildren) => renderToString(<TaskContext.Pro
 
 test("Who can run what shows the default list, the task-kind lists and the choice method beside the pool", () => {
   const html = wrap(<SetupEditor view={view} eligibility={{ kind: "global", rules: routing.rules, available: routing.available }} onSaved={() => {}} onDirtyChange={() => {}} />);
-  for (const copy of ["Default list · every repository", "By task kind", "How Pacer chooses", "Task kinds: tests", "Only one agent: if Codex cannot take work", "There is no fallback.", "From profile default.", "Add OpenCode", "A capable model with spare capacity", "Any usable fallback", "Nobody fits", "The task waits in the queue until someone can take it", "Edit choice method", "Saved into a new profile you can switch to."]) expect(html).toContain(copy);
-  for (const heading of ["Default list · every repository", "By task kind", "How Pacer chooses"]) expect(html).toMatch(new RegExp(`<h2[^>]*>${heading}</h2>`));
-  expect(html).toContain('role="tablist" aria-label="Task kinds with their own list"');
-  expect(html).toContain('role="tabpanel"');
-  expect(html).toContain('aria-selected="true"');
-  expect(html).toContain('<h3 class="pc-section-heading">Not listed');
-  expect(html).toContain("pc-executor-rank");
-  expect(html).not.toContain("pc-executor-id"); // Plain agent names need no repeated id.
-  expect(html).toContain("pc-sortable--icons");
-  expect(html).toContain("+ Add an agent");
-  // Kinds still on the default list each offer their own list; tests already has one.
-  expect(html).toContain('aria-label="Give docs its own list"');
-  expect(html).not.toContain('aria-label="Give tests its own list"');
-  // The idle save bar is hidden (as on the Agents tab); where lists save is said in the Default list help.
-  expect(html).toContain("pc-save-bar--clean");
-  expect(html).not.toContain("Save lists");
-  expect(html).toContain("Lists save into the active profile, <strong>default</strong>; repository lists are kept separately.");
-  expect(html.match(/pc-btn--primary/g) ?? []).toHaveLength(0);
-  // Try a task has one entry, the section below the editor; neither a save-bar button nor a pacing link.
-  expect(html).not.toContain(">Try a task</button>");
-  expect(html).not.toContain("Planner reserve and pacing");
+  for (const title of ["Active profile", "Right now", "How a task finds its agent", "2 · Task-kind lists", "3 · Default list · every other task", "4 · How Pacer picks", "Capacity steps"]) expect(html).toContain(title);
+  expect(html).toContain('aria-label="Edit list for tests"');
+  expect(html).toContain("Add OpenCode");
+  expect(html).toContain("Edit choice method");
+  expect(html).toContain("No unsaved changes");
+  expect(html).toContain("Save to default");
+  expect(html.match(/pc-btn--primary/g)).toHaveLength(1);
 });
 
-test("saved profiles are marked with an identicon and switch only through an explicit button", () => {
-  const html = wrap(<SavedSetups initialData={[{ name: "default", active: true, summary: "Built in" }, { name: "night", active: false, summary: "Cheap runs" }]} />);
-  expect(html.match(/pc-identicon /g)).toHaveLength(2);
-  expect(html).toContain("night");
-  // The compared profile has one Switch, in the comparison panel; the row offers none.
-  expect(html).toContain(">Switch to night</button>");
-  expect(html).not.toContain('aria-label="Switch to night"');
-  expect(html).not.toContain('aria-label="Switch to default"');
-  expect(html).toContain("Active");
-  expect(html).toContain("Comparing");
+test("saved profiles put the active profile first and expose an inline comparison on request", () => {
+  const html = wrap(<SavedSetups initialData={[{ name: "night", active: false, summary: "Cheap runs" }, { name: "default", active: true, summary: "Built in" }]} />);
+  expect(html.indexOf("<code>default</code>")).toBeLessThan(html.indexOf("<code>night</code>"));
+  expect(html).toContain('aria-label="Compare night"');
+  expect(html).not.toContain("Switch to night");
+  expect(html).toContain("Switch profile · 2 saved");
 });
 
 const base = dispatchConfigSchema.parse({});
@@ -254,6 +236,21 @@ test("executor snapshot supplies account status and unavailable pool recovery", 
   expect(html).not.toContain('aria-label="Add OpenCode"');
 });
 
+test.each(["eligible", "uncertain", "ineligible"] as const)("a failed test task with %s eligibility offers recovery from the expanded pool", eligibility => {
+  const snapshot = { tasks: [], accounts: [], executors: [{
+    id: "codex", account: "codex", enabled: true, state: "failing", recentFailures: 0,
+    lastCheck: { at: 1, passed: false, detail: "Test task failed" },
+    eligibility: { state: eligibility, reasons: [], evidenceAgeS: null },
+  }] };
+  const html = renderToString(<TaskContext.Provider value={{ state: { ...state, snapshot } } as any}>
+    <SetupEditor view={view} eligibility={{ kind: "global", rules: [{ executors: ["cursor"] }], available: ["cursor", "codex"] }} onSaved={() => {}} onDirtyChange={() => {}} />
+  </TaskContext.Provider>);
+  expect(html).toContain("0 switched off · 1 failing");
+  expect(html).toContain("Last test task failed");
+  expect(html).toContain('aria-label="Fix Codex"');
+  expect(html).not.toContain('aria-label="Add Codex"');
+});
+
 test("a full executor pool uses the board empty copy", () => {
   const html = wrap(<SetupEditor view={view} eligibility={{ kind: "global", rules: [{ executors: ["codex"] }], available: ["codex"] }} onSaved={() => {}} onDirtyChange={() => {}} />);
   expect(html).toContain("Every agent is in the list.");
@@ -296,7 +293,7 @@ test("S5: Repository lists say they are loading or failed instead of claiming no
   expect(draw({})).not.toContain("No repository has its own list");
   expect(draw({})).not.toContain("Give a repository its own list");
   expect(draw({ error: new Error("down") })).toContain("Repository lists could not be loaded.");
-  expect(draw({ policies: [] })).toContain("No repository has its own list. Every repository uses the default list.");
+  expect(draw({ policies: [] })).toContain("No repository has its own list. Profile lists apply.");
 });
 
 test("S7: a Skipped agent in the default list is explained and Right now offers Refresh readings", () => {
@@ -305,7 +302,7 @@ test("S7: a Skipped agent in the default list is explained and Right now offers 
   const html = renderToString(<TaskContext.Provider value={{ state: { ...state, snapshot, features: { readModel: true, ops: new Set(["routing.get", "routing.set", "limits.refresh"]) } }, api: { call: async () => ({}) } } as any}>
     <SetupEditor view={view} eligibility={{ kind: "global", rules: [{ executors: ["codex"] }], available: ["codex"] }} onSaved={() => {}} onDirtyChange={() => {}} repoLists={0} />
   </TaskContext.Provider>);
-  expect(html).toContain("No agent in the default list can take work right now.");
-  expect(html).toContain("is skipped until its usage reading is refreshed, so tasks go to Codex as an unconfirmed fallback.");
+  expect(html).toContain("No agent in the saved default list is ready for ordinary delegated work.");
+  expect(html).toContain("1 held back");
   expect(html).toContain(">Refresh readings</button>");
 });

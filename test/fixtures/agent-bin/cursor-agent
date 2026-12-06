@@ -4,6 +4,7 @@
 #   mode    list (default) | empty | fail | hang
 #   models  stdout for `list`
 #   calls.log  one line per call: arguments, $PWD and $PACER_FAKE_OPENCODE_PROBE
+if [ "$1" = --version ]; then echo 2026.11.30-6facbbb; exit 0; fi
 name=$(basename "$0")
 state=$HOME/.fake-$name
 mkdir -p "$state"

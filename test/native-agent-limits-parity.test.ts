@@ -45,7 +45,7 @@ async function reference(steps: Step[], home: string, path = "/usr/bin:/bin") {
 function fakeAgents(home: string) {
   const bin = join(home, "bin");
   mkdirSync(bin, {recursive: true});
-  for (const [name, version] of [["claude", "2.1.0 (Claude Code)"], ["cursor-agent", "2026.01.01"]]) {
+  for (const [name, version] of [["claude", "2.1.0 (Claude Code)"], ["codex", "codex-cli 0.90.0"]]) {
     writeFileSync(join(bin, name), `#!/bin/sh\necho '${version}'\n`);
     chmodSync(join(bin, name), 0o755);
   }
@@ -67,6 +67,13 @@ test("native agent.detect answers a fresh detection cache with TypeScript's rows
   expect(native([detect({host: "box"})], home, path)).toEqual([{forwarded: true}]);
   const later = JSON.stringify({op: "agent.detect", params: {}, home, now: NOW + 3600, env: {PATH: path}}) + "\n";
   expect(execFileSync(driver(), [], {input: later, env: {...process.env, PATH: path}}).toString().trim()).toBe('{"forwarded":true}');
+  // A migrated executable can appear while the planner rows are still cached.
+  const alias = join(home, "bin", "agent");
+  writeFileSync(alias, "#!/bin/sh\necho 'grok 2.0.7'\n", {mode: 0o755});
+  expect(native([detect()], home, path)).toEqual([{forwarded: true}]);
+  expect(await reference([detect()], home, path)).toEqual([
+    {result: expect.arrayContaining([expect.objectContaining({agent: "grok", found: true, path: alias})])},
+  ]);
 }, 600_000);
 
 test("native agent.detect validates params like TypeScript", async () => {

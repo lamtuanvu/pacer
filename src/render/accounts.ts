@@ -1,5 +1,5 @@
 import { parseRunnerId } from "../config/runner-id";
-export const names: Record<string,string> = {"claude-code":"Claude",codex:"Codex",cursor:"Cursor",agy:"Antigravity",byteplus:"BytePlus",local:"Local",opencode:"OpenCode"};
+export const names: Record<string,string> = {"claude-code":"Claude",codex:"Codex",cursor:"Cursor",grok:"Grok Build",agy:"Antigravity",byteplus:"BytePlus",local:"Local",opencode:"OpenCode"};
 const providerName=(id:string)=>(Object.hasOwn(names,id) ? names[id] : undefined) ?? id.charAt(0).toUpperCase()+id.slice(1);
 export function displayName(id: string): string {
   const runner = parseRunnerId(id);

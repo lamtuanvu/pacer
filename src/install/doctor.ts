@@ -3,6 +3,7 @@ import { integrationFreshness } from "./reconcile";
 import { recordedAgent } from "./reconcile-target";
 import { claudeHookChecks, claudeHooksApplicable, probeClaudeHandlers, enforcementProbeScheduleCheck } from "./doctor-hooks";
 import { removableVolumeChecks } from "./removable-volume";
+import { isCursorFamily, resolveBuildCli } from "../exec/cursor-cli";
 import { executorCliCheck } from "./cli-check";
 import { hostSocketCheck } from "./host-socket-check";
 import { serviceBackend, type ServiceStatus } from "../service";
@@ -104,20 +105,37 @@ export async function runDoctor(ctx: Ctx, deps: { status?: (ctx: Ctx) => Promise
           ? remedies.agent(`Models ${runner.id}`) : {kind: "user", label: `Rate ${runner.id} models`} });
     }
 
+    const builds = new Map<string, Awaited<ReturnType<typeof resolveBuildCli>>>();
+    for (const runner of Object.values(strategy.runners)) {
+      if (!runner.host && isCursorFamily(runner.agent))
+        builds.set(runner.id, await resolveBuildCli(ctx, undefined, { ...ctx.env, HOME: ctx.home }, runner.agent));
+    }
     for (const cfg of Object.values(strategy.providers)) {
+      const build = builds.get(cfg.id);
       const bin = binaryFor(cfg);
-      const installed = ctx.which(bin) !== null;
+      const installed = build?.kind ? true : ctx.which(bin) !== null;
       checks.push({ name: `Binary ${cfg.id}`, level: installed ? "ok" : "fail",
         detail: installed ? `${bin} installed` : `${bin} missing`,
         ...(!installed ? { fix: `install ${bin} or remove providers.${cfg.id}` } : {}) });
-      if(installed && cfg.id !== strategy.planner.agent)checks.push(await executorCliCheck(ctx,cfg));
+      if (installed && cfg.id !== strategy.planner.agent) {
+        if (build && !build.kind) checks.push({ name: `CLI ${cfg.id}`, level: "fail", detail: build.reason ?? "CLI identity unknown" });
+        else checks.push(await executorCliCheck(ctx, cfg, build?.kind && build.path ? { kind: build.kind, path: build.path } : undefined));
+      }
 
     }
     const logins = new Map<string, RunnerCfg>();
     for (const runner of Object.values(strategy.runners)) logins.set(runner.id, runner);
     const plannerId = formatRunnerId({...strategy.planner, host: null}, runnerDefaults(strategy.accounts));
     if (!logins.has(plannerId)) logins.set(plannerId, { ...strategy.planner, id: plannerId, name: plannerId, host: null, model: null });
-    for (const runner of logins.values()) checks.push(loginCheck(ctx, runner, strategy));
+    for (const runner of logins.values()) {
+      const build = builds.get(runner.id);
+      if (build?.kind === "grok" || runner.agent === "grok") {
+        checks.push({ name: `Login ${runner.id}`, level: build?.signedIn ? "ok" : build?.signedIn === false ? "warn" : "info",
+          detail: build?.signedIn ? "Grok Build is signed in" : build?.reason ?? "Grok Build sign-in is unknown",
+          ...(build?.signedIn === false ? { fix: `${build.path?.split("/").pop() ?? "grok"} login` } : {}),
+          ...(build?.signedIn === undefined ? { evidence: "unverified" as const } : {}) });
+      } else checks.push(loginCheck(ctx, runner, strategy));
+    }
     if (Object.values(strategy.providers).some(cfg => cfg.quotaSource === "arkcli"))
       checks.push({ name: "Login arkcli", level: "info", evidence: "unverified", detail: "login not cheaply checkable" });
 

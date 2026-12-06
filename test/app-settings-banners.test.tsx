@@ -86,7 +86,7 @@ test("clicking the request remedy shows 'Answer the macOS prompt…' and refetch
     await tick();
     expect(calls).toEqual(["notifications.request"]);
     expect(reloads).toBe(1);
-  } finally { resolveCall(); await unmount(dom); }
+  } finally { resolveCall(); await unmountSafe(dom); }
 });
 
 test("a failed remedy shows an inline error and still refetches nothing", async () => {
@@ -178,6 +178,7 @@ test("Send test schedules a delayed refetch that is cleared on unmount", async (
 async function unmountSafe(dom: ReturnType<typeof installDom>): Promise<void> {
   try {
     await unmount(dom);
-    dom.restore();
   } catch { /* already torn down */ }
+  // Always restore globals: a second unmount can throw after an intentional first tear-down.
+  dom.restore();
 }

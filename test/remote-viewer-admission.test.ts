@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createConnection, createServer } from "node:net";
 import { once } from "node:events";
-import { admitRemoteViewer } from "../src/remote/viewer-admission";
+import { admitRemoteViewer } from "../src/session/attach";
 
 test("viewer admission keeps the first frame when it shares the acknowledgment packet", async () => {
   const server = createServer(peer => {

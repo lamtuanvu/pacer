@@ -25,6 +25,7 @@ pacer-engine = { path = "../engine" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-store = { path = "../store" }
 pacer-read-model = { path = "../read-model" }
+pacer-sessions = { path = "../sessions" }
 pacer-task-ops = { path = "../task-ops" }
 pacer-config-ops = { path = "../config-ops" }
 pacer-models = { path = "../models" }
@@ -70,6 +71,7 @@ socket2 = { version = "0.6", features = ["all"] }
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 [lints]
 workspace = true

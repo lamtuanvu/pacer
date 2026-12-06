@@ -136,12 +136,29 @@ pub fn wire(kind: u8, data: &[u8]) -> Result<Vec<u8>, FrameError> {
     Ok(out)
 }
 
-#[derive(Default)]
 pub struct WireDecoder {
     pending: Vec<u8>,
+    max_frame: usize,
+}
+
+impl Default for WireDecoder {
+    fn default() -> Self {
+        Self::with_max_frame(MAX_FRAME)
+    }
 }
 
 impl WireDecoder {
+    pub fn with_max_frame(max_frame: usize) -> Self {
+        Self {
+            pending: Vec::new(),
+            max_frame: max_frame.min(MAX_FRAME),
+        }
+    }
+
+    pub fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+
     pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<Frame>, FrameError> {
         self.pending.extend_from_slice(bytes);
         let mut frames = Vec::new();
@@ -152,7 +169,7 @@ impl WireDecoder {
                     .try_into()
                     .map_err(|_| FrameError::TooLarge)?,
             ) as usize;
-            if len > MAX_FRAME {
+            if len > self.max_frame {
                 return Err(FrameError::TooLarge);
             }
             if self.pending.len() - pos < 5 + len {

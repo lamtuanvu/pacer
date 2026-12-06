@@ -1,3 +1,4 @@
+import { cursorCliReason } from "../src/exec/cursor-cli";
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -258,6 +259,8 @@ async function capture(mode: "planner" | "grant", native = false) {
   const task = createTask(ctx, { brief: { goal: "golden task", repo: home }, kind: "feature", requestedExecutor: null, timeoutS: 600 });
   registerWork(ctx, task.id, { allowDelegation: true });
   updateTask(ctx, task.id, t => { t.state = "running"; });
+  // The grant service uses this fixture context and clock; the stdio client below has its own PATH.
+  if (mode === "grant") expect(await cursorCliReason(ctx, ctx.which("cursor-agent"), ctx.env.PATH)).toBeUndefined();
   const server = mode === "grant" ? startServer(() => ctx, { port: 0, listener: false, pumpMs: 0 }) : null;
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
   env.HOME = home;
@@ -269,9 +272,11 @@ async function capture(mode: "planner" | "grant", native = false) {
   const bin = join(home, "bin");
   mkdirSync(bin);
   for (const name of ["claude", "codex", "cursor-agent", "opencode"]) {
-    writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const version = name === "cursor-agent" ? '[ "$1" = --version ] && { echo 2026.11.30-6facbbb; exit 0; }\n' : "";
+    writeFileSync(join(bin, name), `#!/bin/sh\n${version}exit 1\n`, { mode: 0o755 });
   }
   env.PATH = bin;
+  expect(await cursorCliReason({...ctx, now: Date.now()/1000}, join(bin, "cursor-agent"), bin)).toBeUndefined();
   env.PACER_PLANNER_SESSION = "claude-code";
   delete env.PACER_ROLE;
   delete env.PACER_TASK_ID;

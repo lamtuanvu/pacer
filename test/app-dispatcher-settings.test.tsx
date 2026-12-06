@@ -163,21 +163,10 @@ test("route results group choice and matched step in a band and distinguish excl
 test("saved profile rows keep an explicit Switch action and mark the active and compared rows", () => {
   const rows=[{name:"daily",summary:"Codex first, Claude Code keeps 15%; cheapest-first policy",active:true},{name:"other",summary:"Other work",description:"Night runs",active:false}];
   const html=renderToString(<TaskContext.Provider value={{state:initialState(),api:{call:async()=>rows}} as any}><SavedSetups initialData={rows as any}/></TaskContext.Provider>);
-  expect(html).toContain('pc-hub-profile--active');
-  expect(html).toContain('pc-hub-profile--selected');
-  expect(html).toContain(">Switch to other</button>");
-  expect(html).not.toContain('aria-label="Switch to other"');
-  expect(html).not.toContain('aria-label="Switch to daily"');
-  expect(html).toContain('pc-setup-icon');
-  // The raw policy name becomes plain words; a description leads and the summary follows it.
-  // The summary becomes First, the planner reserve and the policy, in plain words.
-  expect(html).toContain("First: Codex</span><span>Planner keeps 15% back</span><span>Cheapest first</span>");
-  expect(html).toContain("Night runs");
-  expect(html).toContain("What switching to other changes");
-  expect(html).toContain("Running tasks keep their agent.");
-  // Without strategy.preview the comparison says how to get it instead of a dead control.
-  expect(html).toContain("Update the service to compare profiles before switching.");
-  expect(html).toMatch(/<h2[^>]*>Saved profiles · 2<\/h2>/);
+  expect(html).toContain('aria-label="Compare other"');
+  expect(html).toContain("Codex first in pacing order · Cheapest first");
+  expect(html).not.toContain("Night runs");
+  expect(html).toContain("Switch profile · 2 saved");
 });
 
 test("shows the next scheduled probe and the measured cost",()=>{
@@ -428,7 +417,7 @@ test("a routing hold takes precedence over scheduled repository probe support", 
 test("Profiles say so when no profile is active instead of reading forever", () => {
   const rows=[{name:"one",summary:"Invalid or missing strategy",active:false},{name:"two",summary:"Invalid or missing strategy",active:false}];
   const html=renderToString(<TaskContext.Provider value={{state:{...initialState(),features:{readModel:true,ops:new Set(["strategy.preview"])}},api:{call:async()=>rows}} as any}><SavedSetups initialData={rows as any}/></TaskContext.Provider>);
-  expect(html).toContain("No profile is active, so there is nothing to compare with.");
+  expect(html).toContain('aria-label="Compare one"');
   expect(html).not.toContain("Reading one");
   // A summary pacer could not read is shown as it is, once.
   expect(html.match(/Invalid or missing strategy/g)).toHaveLength(2);

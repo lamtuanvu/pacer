@@ -17,7 +17,10 @@ function setup(executors: Record<string, string>, strategy: string, inheritedEnv
   mkdirSync(bin);
   // Direct-backend fixtures must not read the host Orca account budgets.
   for (const [name, body] of Object.entries({ orca: "exit 127", ...executors })) {
-    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+    const script = name === "cursor-agent"
+      ? `[ "$1" = --version ] && { echo 2026.11.30-6facbbb; exit 0; }\n${body}`
+      : body;
+    writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`);
     chmodSync(join(bin, name), 0o755);
   }
   const repo = join(home, "repo");

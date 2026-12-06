@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ModelRecord, TierTargets } from "../src/dispatch/types";
 import { fallbackTier } from "../src/dispatch/tier-fallback";
-import { addLabel, canTakeWork, compareProfiles, isRankable, joinNames, listAvailability, overviewModel, profileFacts, profileRowFacts, profileSide, rulesSummary, type HubAgent, type ProfilePreview } from "../app/src/model/dispatcher-hub";
+import { canTakeWork, compareProfiles, isRankable, joinNames, listAvailability, overviewModel, profileFacts, listWarnings, repositoryGroups, profileSummary, profileRowFacts, profileSide, rulesSummary, type HubAgent, type ProfilePreview } from "../app/src/model/dispatcher-hub";
 
 const targets: TierTargets = { simple: "small", standard: "medium", complex: "frontier" };
 const record = (runner: string, id: string | null, tier: ModelRecord["tier"]): ModelRecord => ({
@@ -86,8 +86,7 @@ test("S7: a Skipped agent is ranked for the planner fallback but not counted as 
   // The engine ranks the skipped frontier agent, so the planner does not take complex work; the work goes to the
   // skipped agent as an unconfirmed fallback rather than waiting (as `pacer route` shows).
   expect(model.tiles[2]).toMatchObject({ planner: false, nobody: false, count: "1 agent", who: "oc-go (big, unconfirmed)" });
-  expect(rulesSummary({ list: ["opencode#go"], agents: [skipped], available: [], repoLists: 0 }).consequence)
-    .toBe("oc-go is skipped until its usage reading is refreshed, so tasks go to oc-go as an unconfirmed fallback.");
+  expect(rulesSummary({ list: ["opencode#go"], agents: [skipped] }).skipped).toEqual(["opencode#go"]);
 });
 
 test("a planner fallback that is off, or a planner without a sized model, never takes work", () => {
@@ -116,32 +115,20 @@ test("Right now covers no agents, no sizes, waiting work and the steered case", 
   expect(overviewModel({ records: [record("claude-code#claude1", null, "unknown")], targets, agents: [], plannerRunner: null, fallbackOn: true }).rows[0]!.name).toBe("Claude Code · claude1");
 });
 
-test("Who can run what explains the default list, why others are not taking work and who is not listed", () => {
+test("Who can run what explains the default list, why others are not taking work", () => {
   const people = [quota("codex", "Codex"), quota("cursor", "Cursor"), off("agy", "Antigravity"), off("opencode#byteplus", "BytePlus"), ready("opencode#local", "Local model"), ready("opencode#tse", "tse"), ready("opencode#go", "oc-go"), ready("claude-code", "Claude Code"),
     agent("opencode#slow", "slow", "skipped", "Usage reading is 3h old")];
-  const summary = rulesSummary({ list: ["claude-code", "codex", "cursor", "agy", "opencode#byteplus", "opencode#local", "opencode#slow"], agents: people, available: ["codex", "cursor", "agy", "opencode#byteplus", "opencode#local", "opencode#tse", "opencode#go", "claude-code", "opencode#gone"], plannerRunner: "claude-code", repoLists: 1 });
-  // The planner is left out: it takes work only through the fallback.
-  expect(summary.headline).toBe("Only 1 agent of 6 in the default list can take work.");
-  expect(summary.consequence).toBe("Codex and Cursor are out of quota, Antigravity and BytePlus are off and slow is skipped until its usage reading is refreshed, so tasks outside repositories with their own list go to Local model. tse and oc-go can take work but aren't in this list.");
-  expect(summary).toMatchObject({ add: ["opencode#tse", "opencode#go"], skipped: ["opencode#slow"], action: { label: "Add tse and oc-go" } });
-  const all = rulesSummary({ list: ["opencode#tse", "opencode#go"], agents: people, available: ["opencode#tse", "opencode#go"], repoLists: 0 });
-  expect(all.headline).toBe("All 2 agents in the default list can take work.");
-  expect(all.consequence).toBe("Tasks go to tse and oc-go, in the order Pacer chooses.");
-  // S5: while the repository lists are unknown the qualifier stays.
-  expect(rulesSummary({ list: ["opencode#tse"], agents: people, available: [] }).consequence).toBe("Tasks outside repositories with their own list go to tse.");
-  const none = rulesSummary({ list: ["codex"], agents: people, available: ["codex"], repoLists: 0 });
-  expect(none.headline).toBe("No agent in the default list can take work right now.");
-  expect(none.consequence).toBe("Codex is out of quota, so tasks wait in the queue.");
-  expect(rulesSummary({ list: [], agents: people, available: [], repoLists: 0 }).consequence).toBe("Add an agent to it, or tasks wait in the queue.");
-  expect(addLabel(["A", "B", "C", "D"])).toBe("Add 4 agents");
-  expect(addLabel(["oc-go"])).toBe("Add oc-go");
+  const summary = rulesSummary({ list: ["claude-code", "codex", "cursor", "agy", "opencode#byteplus", "opencode#local", "opencode#slow"], agents: people, plannerRunner: "claude-code" });
+  expect(summary.headline).toBe("Local model can take new work from the saved default list.");
+  expect(summary).toMatchObject({ usable: ["opencode#local"], held: 6, text: "1 of 7 can take work", skipped: ["opencode#slow"] });
+  expect(rulesSummary({ list: ["unknown"], agents: people })).toMatchObject({ usable: [], held: 1 });
 });
 
 test("repository lists count who is taking work; Skipped, Off and Cannot take work do not count", () => {
   const people = [ready("a", "A"), off("b", "B"), quota("c", "C"), agent("d", "D", "skipped", "Refresh to confirm availability")];
-  expect(listAvailability(["a", "b", "c", "d"], people)).toEqual({ text: "1 of 4 can take work", tone: "warn" });
-  expect(listAvailability(["b"], people)).toEqual({ text: "0 of 1 can take work", tone: "bad" });
-  expect(listAvailability(["a"], people)).toEqual({ text: "1 of 1 can take work", tone: "good" });
+  expect(listAvailability(["a", "b", "c", "d"], people)).toMatchObject({ text: "1 of 4 can take work", held: 3 });
+  expect(listAvailability(["b"], people)).toMatchObject({ text: "0 of 1 can take work", held: 1 });
+  expect(listAvailability(["a"], people)).toMatchObject({ text: "1 of 1 can take work", tone: "good" });
 });
 
 // Profiles read the YAML strategy.preview returns (Bun.YAML.stringify(raw, null, 2) in src/strategy/service.ts).
@@ -169,7 +156,7 @@ test("B2/S2: the comparison covers the lists by name, the choice method and each
     { what: "Task-kind lists", from: "docs: Codex, Cursor", to: "docs: Local model, Cursor" },
     { what: "Pacing", from: "Priority: Codex, Cursor", to: "Cheapest first: Local model, Codex" },
   ]);
-  expect(result.unchanged).toEqual(["the planner (Claude Code)", "the planner keeps 15% back", "the choice method", "model sizes for each difficulty", "the planner fallback (on)", "each agent's models", "repository lists"]);
+  expect(result.unchanged).toEqual(["the planner keeps 15% back", "the planner (Claude Code)", "the choice method", "model sizes for each difficulty", "the planner fallback (on)", "each agent's models", "repository lists"]);
   // A profile made with Edit choice method differs only in its ladder.
   const ladder = compareProfiles({ active: side(base), target: side({ ...base, dispatch: { steps: [{ id: "usable-fallback" }, { id: "capable-with-headroom" }], onNoMatch: "fail" } }), label });
   expect(ladder.changes).toEqual([{ what: "Choice method", from: "A capable model with spare capacity, then Any usable fallback; if nobody fits, waits", to: "Any usable fallback, then A capable model with spare capacity; if nobody fits, reports it" }]);
@@ -199,5 +186,27 @@ test("NEW-1: a listed frontier agent that is exhausted with a stale reading does
   const model = overviewModel({ records: [planner, record("cursor", "big", "frontier")], targets, agents: [ready("claude-code", "Claude Code"), { runner: "cursor", name: "Cursor", readiness }], plannerRunner: "claude-code", fallbackOn: true, defaultList: ["cursor"] });
   expect(model.tiles[2]).toMatchObject({ planner: true, count: "Planner" });
   expect(model.tiles.map(tile => tile.who).join(" ")).not.toContain("unconfirmed");
-  expect(rulesSummary({ list: ["cursor"], agents: [{ runner: "cursor", name: "Cursor", readiness }], available: [], repoLists: 0 }).skipped).toEqual([]);
+  expect(rulesSummary({ list: ["cursor"], agents: [{ runner: "cursor", name: "Cursor", readiness }] }).skipped).toEqual([]);
+});
+
+test("repository groups preserve ordered references and describe differences using resolved runner IDs", () => {
+  const available = ["cursor", "codex"].map(id => ({ id, reference: id + "@local", label: id }));
+  const repo = (key: string, executors: string[]) => ({ repo: { key, label: key }, rev: 2, executors, available });
+  const groups = repositoryGroups([repo("a", ["cursor@local", "codex@local"]), repo("b", ["codex@local", "cursor@local"]), repo("c", ["cursor@local", "codex@local"]), repo("d", [])], ["cursor","codex","claude-code"]);
+  expect(groups.map(group => group.repos.map(r => r.key))).toEqual([["a","c"],["b"]]);
+  expect(groups.map(group => group.caption)).toEqual(["no Claude Code", "Codex first, no Claude Code"]);
+});
+
+test("Needs you distinguishes a planner-only list, no confirmed agents and a failed test", () => {
+  const agents = [ready("planner", "Planner"), { ...ready("cursor", "Cursor"), failedTest: true }, off("codex", "Codex")];
+  expect(listWarnings(["planner"], agents, "planner")).toEqual({ onlyPlanner: true, noneReady: true, unavailable: [] });
+  expect(listWarnings(["codex"], agents, "planner")).toEqual({ onlyPlanner: false, noneReady: true, unavailable: ["codex"] });
+  expect(listWarnings(["cursor","codex"], agents, "planner")).toEqual({ onlyPlanner: false, noneReady: false, unavailable: ["cursor","codex"] });
+  expect(listWarnings(["cursor"], [], "planner").noneReady).toBe(false);
+});
+
+test("profile summary quotes the service's generated pacing order, policy and actual reserve", () => {
+  expect(profileSummary("Cursor first, Claude Code keeps 10%; even policy")).toBe("Cursor first in pacing order · Even · Claude Code keeps 10%");
+  expect(profileSummary("Codex first, Claude Code keeps 15%", "planner: claude-code\nrouting: [{default: [cursor, codex]}]\npacing: {policy: even, planner_reserve: 10}")).toBe("Cursor first · Even · Claude Code keeps 10%");
+  expect(profileSummary("Configured executors, Codex keeps 0%")).toBe("Priority · Codex keeps 0%");
 });

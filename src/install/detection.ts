@@ -1,3 +1,4 @@
+import { discoverBuildClis } from "./build-clis";
 import { pluginRegistry } from "../plugins";
 import { CoreError } from "../core/errors";
 import { createHash } from "node:crypto";
@@ -141,4 +142,16 @@ export async function detectAgents(
   if (!ctx.readOnly && o.host === undefined && o.agent === undefined)
     writeJsonAtomic(file, { at: ctx.now, rows });
   return rows;
+}
+
+/** The public picker also includes local executor-only Grok Build. Planner installation uses detectAgents. */
+export async function detectAvailableAgents(ctx: Ctx, options: { host?: string }) {
+  const planners = await detectAgents(ctx, options);
+  if (options.host !== undefined) return planners;
+  const build = await discoverBuildClis(ctx);
+  const local = planners.map(row => row.agent === "cursor" && build.cursor && build.cursorVersion
+    ? { ...row, found: true, path: build.cursor, version: build.cursorVersion } : row);
+  if (!build.grok) return local;
+  return [...local, { agent: "grok", found: true, version: build.grokVersion, path: build.grok,
+    install_hint: "Install the Grok Build CLI" }];
 }

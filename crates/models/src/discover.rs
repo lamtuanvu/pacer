@@ -89,12 +89,12 @@ async fn discard<R: AsyncReadExt + Unpin>(reader: Option<R>) {
 async fn finish(
     child: &mut tokio::process::Child,
     out: &mut JoinHandle<Option<Vec<u8>>>,
-    err: &mut JoinHandle<()>,
-) -> Option<(Option<std::process::ExitStatus>, Vec<u8>)> {
+    err: &mut JoinHandle<Option<Vec<u8>>>,
+) -> Option<(Option<std::process::ExitStatus>, Vec<u8>, Vec<u8>)> {
     let stdout = out.await.ok().flatten()?;
     let status = child.wait().await.ok();
-    let _ = err.await;
-    Some((status, stdout))
+    let stderr = err.await.ok().flatten()?;
+    Some((status, stdout, stderr))
 }
 
 /// `execProcess` for `opencode models` in a new process group: stdout when it
@@ -126,6 +126,17 @@ pub(crate) async fn run_program(
     timeout: Duration,
     cap: usize,
 ) -> Option<Vec<u8>> {
+    capture_program(process, argv, timeout, cap, false).await
+}
+
+/// Version commands can write their public banner to stderr. Only these probes capture it.
+pub(crate) async fn capture_program(
+    process: &CoreProcess,
+    argv: &[&str],
+    timeout: Duration,
+    cap: usize,
+    include_stderr: bool,
+) -> Option<Vec<u8>> {
     use std::os::unix::process::CommandExt as _;
     let (program, args) = argv.split_first()?;
     let mut command = std::process::Command::new(program);
@@ -145,12 +156,20 @@ pub(crate) async fn run_program(
     let mut child = command.spawn().ok()?;
     let mut group = Group(child.id());
     let mut out = tokio::spawn(drain(child.stdout.take(), cap));
-    let mut err = tokio::spawn(discard(child.stderr.take()));
+    let stderr = child.stderr.take();
+    let mut err = tokio::spawn(async move {
+        if include_stderr {
+            drain(stderr, cap).await
+        } else {
+            discard(stderr).await;
+            Some(Vec::new())
+        }
+    });
     let finished = tokio::time::timeout(timeout, finish(&mut child, &mut out, &mut err))
         .await
         .ok()
         .flatten();
-    let Some((status, stdout)) = finished else {
+    let Some((status, mut stdout, stderr)) = finished else {
         group.kill();
         // A finished JoinHandle must not be polled again, so the grace waits for the child only.
         let _ = tokio::time::timeout(GRACE, child.wait()).await;
@@ -159,6 +178,10 @@ pub(crate) async fn run_program(
         return None;
     };
     group.0 = None;
+    if !stderr.is_empty() {
+        stdout.push(b'\n');
+        stdout.extend(stderr);
+    }
     status.filter(|s| s.success()).map(|_| stdout)
 }
 

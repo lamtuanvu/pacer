@@ -53,7 +53,7 @@
     },
     {
       "argv": [
-        "cursor-agent",
+        "$CURSOR_CLI",
         "--force",
         "--trust",
         "--sandbox",
@@ -70,7 +70,7 @@
     },
     {
       "argv": [
-        "cursor-agent",
+        "$CURSOR_CLI",
         "--force",
         "--trust",
         "--sandbox",

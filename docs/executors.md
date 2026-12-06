@@ -6,12 +6,17 @@ Install and authenticate executor CLIs yourself. pacer launches existing tools; 
 | --- | --- | --- |
 | codex | `codex exec` | Codex app-server rate-limit query, with local rollout logs as historical fallback. |
 | cursor | `cursor-agent -p` | Reactive limits and cooldown; no quota reader. |
+| grok | `grok --prompt-file <file>` | Its own Grok sign-in and reactive cooldown. |
 | agy | `agy -p` | Reactive limits and cooldown; no quota reader. |
 | claude-code | `claude -p` | Local status-line rate-limit cache. Can execute when another tool is planner. |
 | byteplus (configured ID) | `opencode run --agent build -m <model>` | `arkcli usage plan --product coding-plan` when `quota_source: arkcli`. |
 | Any OpenCode-routed ID | `opencode run --agent build -m <model>` | Metered OpenCode stats, reactive marks, unmetered, or ArkCLI quota according to config. |
 
 The planner itself is excluded from executor ranking. An optional `model` selects the model passed to a native launcher; Cursor Free setups can use `model: auto` as in the starter example.
+
+The existing `cursor` route accepts both the legacy Cursor CLI and its migration to Grok Build. Pacer checks the executable’s version, selects its command-line arguments and checks the Grok sign-in before sending work. The account name and cooldown on an existing Cursor route carry over. [Grok Build migration guide](https://docs.grok.com/build/whats-new)
+
+When both the legacy Cursor CLI and Grok Build are installed, run `pacer runner add grok` or select **Grok Build** in **Dispatcher → Agents → Add an agent**. The `grok` runner uses its own reactive account, so a limit observed on one service leaves the other available. If both commands open the same Grok login, keep one route enabled. To use the new runner name, disable the migrated Cursor runner. Sign in through the CLI’s `login` command.
 
 ## Default and allowed models
 

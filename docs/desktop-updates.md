@@ -147,13 +147,38 @@ and downloads eligible updates automatically by default. Turn off automatic
 downloads to choose when to download; **Check for updates** remains available.
 After the complete package is verified, choose **Restart to update**.
 
-Pacer waits for running work and live terminal sessions. It does not close a
-session to make an update proceed. The waiting screen identifies blockers and
-offers **Cancel update**. Cancelling retains the download and requires a new
-restart request. Quitting the requesting desktop or restarting the machine also
-expires a waiting request. Once installation starts, cancellation is unavailable.
+### Updates never wait forever
 
-Desktop updates still wait for running work. Service updates through `pacer update` or the service's own **Install** button keep running work instead (see [Service management](install.md#terminal-and-servers)). Desktop native updates will use the same runner handover once their own design (part C) lands.
+Work that can survive the swap keeps running: session hosts and runners that
+speak the handover protocol (see [the running-work decision](decisions/2026-11-25-desktop-update-with-running-work.md)).
+Other work gets a grace period, measured on awake time from the first waiting
+check:
+
+- **First 2 minutes:** the update waits, and the screen lists what it waits for.
+- **After 2 minutes:** pacer pauses each running task it waits for. It records the
+  task in `state/desktop-update-paused.json`, then stops it. The update then waits
+  only until the task's processes exit. Records of paused or ended tasks and runs
+  of older attempts stop blocking. Orca-bound work stops blocking too, because its
+  worker runs in Orca, not in the pacer app.
+- **After 10 minutes:** nothing blocks the update.
+
+The native helper accepts a reservation only beside survivor leases, so work it
+no longer waits for is removed from the admission state. That happens only when
+the reservation then succeeds.
+
+Once no update is in flight, pacer retries each paused task that is stopped.
+That applies whether the update committed, rolled back or was cancelled, even
+when the desktop is not connected. The retry keeps the worktree and tells the
+agent it was paused for an update. A task still finishing its stop is retried on
+a later pass. A task you restarted yourself is left alone.
+
+A waiting request whose version is already installed, for example after a
+manual install, clears itself.
+
+The waiting screen offers **Cancel update** until installation starts.
+Cancelling retains the download and requires a new restart request. Quitting
+the requesting desktop or restarting the machine also expires a waiting
+request.
 
 During installation, the managed service holds new work. The replacement desktop
 and service must authenticate, read state successfully and complete desktop

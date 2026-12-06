@@ -14,6 +14,7 @@ reserved and refused in this release. There are no separate runner nicknames.
 | claude-code | claude |
 | codex | codex |
 | cursor | cursor (default only) |
+| grok | grok (default only) |
 | agy | agy (default only) |
 | opencode | endpoint |
 

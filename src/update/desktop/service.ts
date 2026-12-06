@@ -2,18 +2,20 @@ import {createAdoptionRuntime,type AdoptionNative} from "./adoption-service";
 import {readAdoption,listAdoptions} from "./adoption-store";
 import {adoptionPending} from "./adoption-state";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { readdirSync } from "node:fs";
 import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
 import { compareVersions } from "../version";
+import { defaultPauseDeps, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
 import { updateChannel } from "../channel";
 import * as admission from "./admission";
 import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
 import { AdapterError, runAdapterCommand, type AdapterFailure, type AdapterRequest, type PreparedFrame, type VerifiedPipeFactory } from "./adapter";
 import { cancelRestart, checkDue, checksEnabled, reconcileStaleCandidate, rememberRequest, replayRequest, requestRestart, updateStatus } from "./policy";
 import { readUpdate, writeUpdate } from "./store";
-import { assertIdentifier, type Installation, type UpdateRecord, type UpdateRequest, type RestartRequest, type UpdateStatus, type UpdateAction } from "./types";
+import { assertIdentifier, type Installation, type UpdateRecord, type UpdateRequest, type RestartRequest, type UpdateStatus, type UpdateAction, type Blocker } from "./types";
 
 /** Internal proof from local signature/process/service verification. Never construct from public client registration or environment paths. */
 export interface VerifiedNativeSession {
@@ -48,6 +50,8 @@ export interface DesktopUpdateDeps {
   publish?: (status: UpdateStatus) => Promise<void>;
   /** The native commit signal: ask older runners to hand over once (ADR 2026-11-25 point 4). */
   handover?: (ctx: Ctx) => Promise<{ summary: string }>;
+  /** Pause/resume of work that cannot survive an update (never wait forever). */
+  pause?: PauseDeps;
 }
 export interface DesktopUpdateRuntime {
   status(installationId: string): UpdateStatus;
@@ -127,6 +131,10 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const checkRetries = new Map<string, { count: number; retryAt: number }>();
   /** Transactions whose commit already asked older runners to hand over in this service. */
   const handedOver = new Set<string>();
+  /** When each waiting transaction was first seen, on monotonic time; drives the never-wait-forever levels. */
+  const waitStarted = new Map<string, number>();
+  const pauseDeps = deps.pause ?? defaultPauseDeps;
+  let resuming = false;
   const handover = deps.handover ?? (async (c: Ctx) => {
     const { sharedHandover, triggerHandover } = await import("../../tasks/handover-service");
     return sharedHandover(() => triggerHandover(c), "commit");
@@ -472,15 +480,48 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       }
     } finally { if (active.get(id) === operation) active.delete(id); }
   };
+  const storedInstallationIds = (c: Ctx): string[] => {
+    let names: string[] = [];
+    try { names = readdirSync(join(c.pacerHome, "desktop-updates")); } catch { return []; }
+    return names.filter(name => name.endsWith(".json")).map(name => name.slice(0, -5))
+      .filter(id => { try { readUpdate(c, id); return true; } catch { return false; } });
+  };
+  /** Resume tasks paused for an update once no installation has one in flight (committed, rolled back or cancelled). */
+  const resumeWhenSettled = async () => {
+    if (resuming || !hasPaused(ctx())) return;
+    // Stored records count too: a service restarted without its desktop still resumes.
+    for (const id of new Set([...known.keys(), ...storedInstallationIds(ctx())])) {
+      if (active.has(id) || pendingPhase(record(id))) return;
+      const adopted = readAdoption(ctx(), id);
+      if (adopted && adoptionPending(adopted)) return;
+    }
+    resuming = true;
+    try { await resumePaused(ctx(), pauseDeps); } finally { resuming = false; }
+  };
   const advanceWaiting = async (id: string) => {
     let value = record(id);
     if (value.phase !== "waiting" || !value.transactionId) return;
     const tx = value.transactionId, session = liveSession(id);
+    // The target is already installed (by hand or another path): nothing is left to wait for.
+    const installed = session?.installation ?? installation(id);
+    if (value.candidate && compareVersions(value.candidate.version, installed.version) <= 0) {
+      persist(cancelRestart(value)); waitingSessions.delete(tx);
+      await release(id, tx);
+      const released = record(id);
+      if (released.transactionId === tx && released.phase === "ready") persist({ ...released, transactionId: null });
+      refreshStaleCandidate(id);
+      return;
+    }
     if (!session || value.requesterBootId !== clock.bootId() || value.requestedBy !== session.desktopClientId || waitingSessions.get(tx) !== session.sessionId) { revokeWaiting(id); return; }
     await native.reverify(session);
     if (!isCurrent(session) || stopped) { revokeWaiting(id); return; }
     const survivors = admission.survivorSupport(installation(id).version, value.candidate?.version);
-    const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors, target: value.candidate?.version });
+    if (!waitStarted.has(tx)) waitStarted.set(tx, clock.monotonicMs());
+    const level = waitLevel(clock.monotonicMs() - waitStarted.get(tx)!);
+    // Work that cannot survive the swap is paused after the grace period and resumed afterwards.
+    if (level >= 1 && installation(id).ownership !== "attached") await pauseForUpdate(ctx(), value.blockers, pauseDeps);
+    const force = level >= 1 ? { level: level as 1 | 2, ignorable: (blocker: Blocker) => ignorableBlocker(ctx(), blocker, level, pauseDeps) } : undefined;
+    const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors, target: value.candidate?.version, ...(force ? { force } : {}) });
     value = record(id);
     if (value.phase !== "waiting" || value.transactionId !== tx || !isCurrent(session) || stopped) {
       if (reservation.reserved) await release(id, tx);
@@ -652,6 +693,7 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
           } catch { failed(id); }
         }
         for (const id of pendingPublications.keys()) emit(id);
+        await resumeWhenSettled();
       } catch { runtimeError = true; }
       finally { ticking = false; if (!stopped) cancelTimer = schedule(tickSoon, 1000); }
     },

@@ -145,7 +145,7 @@ pub fn parse_runner_ref(reference: &str) -> Option<(&str, Option<&str>, Option<&
         Some(_) => return None,
         None => (body, None),
     };
-    if !["claude-code", "codex", "cursor", "agy", "opencode"].contains(&agent)
+    if !["claude-code", "codex", "cursor", "grok", "agy", "opencode"].contains(&agent)
         || !runner_component(agent)
     {
         return None;
@@ -158,6 +158,7 @@ pub fn default_account<'a>(strategy: &'a Value, agent: &str) -> Option<&'a str> 
         "claude-code" => "claude",
         "codex" => "codex",
         "cursor" => "cursor",
+        "grok" => "grok",
         "agy" => "agy",
         _ => return None,
     };
@@ -487,6 +488,7 @@ pub fn remove_runner(home: &Path, reference: &str) -> Result<Value, StrategyErro
         "claude-code" => "claude",
         "codex" => "codex",
         "cursor" => "cursor",
+        "grok" => "grok",
         "agy" => "agy",
         "opencode" => "endpoint",
         _ => "",

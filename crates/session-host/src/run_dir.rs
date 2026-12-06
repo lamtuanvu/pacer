@@ -1,0 +1,617 @@
+//! Supervised run directory preparation, spawn, and termination (`src/supervisor/run.ts`, `wrapper.ts`).
+use pacer_config::strategy::load_strategy;
+use pacer_plugin_host::WorkLease;
+use pacer_sessions::run::read_run;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Duration,
+};
+use tokio::time::Instant;
+
+pub const WRAPPER_SH: &str = "#!/bin/sh\n\
+# pacer attempt wrapper v1\n\
+D=\"$1\"; shift\n\
+# Bookkeeping files are private; the agent keeps the umask the wrapper was started with.\n\
+pacer_umask=$(umask)\n\
+umask 077\n\
+pacer_admission=\"${PACER_COMPLETION_NONCE:-$PACER_ADMISSION_SESSION}\"\n\
+unset PACER_ADMISSION_SESSION PACER_ADMISSION_DIR PACER_COMPLETION_NONCE\n\
+echo $$ > \"$D/pid.tmp\" && /bin/mv \"$D/pid.tmp\" \"$D/pid\"\n\
+/bin/date +%s > \"$D/started\"\n\
+child=\"\"\n\
+finish() {\n\
+  echo \"$1\" > \"$D/exit.tmp\" && /bin/mv \"$D/exit.tmp\" \"$D/exit\"\n\
+  if [ -n \"$pacer_admission\" ]; then\n\
+    printf '%s\\n' \"$pacer_admission\" > \"$D/admission.complete.$pacer_admission.tmp\" && /bin/mv \"$D/admission.complete.$pacer_admission.tmp\" \"$D/admission.complete\"\n\
+  fi\n\
+  exit \"$1\"\n\
+}\n\
+on_term() { if [ -n \"$child\" ]; then kill -TERM \"$child\" 2>/dev/null; wait \"$child\" 2>/dev/null; fi; finish 143; }\n\
+trap on_term TERM INT HUP\n\
+if [ -f \"$D/stdin\" ]; then (umask \"$pacer_umask\"; exec \"$@\") < \"$D/stdin\" > \"$D/stdout\" 2> \"$D/stderr\" & else (umask \"$pacer_umask\"; exec \"$@\") < /dev/null > \"$D/stdout\" 2> \"$D/stderr\" & fi\n\
+child=$!\n\
+echo \"$child\" > \"$D/child\"\n\
+wait \"$child\"\n\
+finish $?\n";
+
+const STALE_RUN_FILES: &[&str] = &[
+    "pid",
+    "pid.tmp",
+    "child",
+    "started",
+    "exit",
+    "exit.tmp",
+    "stdout",
+    "stderr",
+    "stdin",
+    "session.log",
+    "session.log.1",
+    "session.ckpt",
+    "session.ckpt.tmp",
+    "session.sock",
+    "session.sock.path",
+    "session.host",
+    "session.version",
+    "session.json",
+    "session.activity",
+    "session.input",
+    "session.human-input",
+    "session.ended",
+    "session.state",
+    "session.state.tmp",
+    "interactive.json",
+    "report.json",
+    "held-report.json",
+    "completion.json",
+    "session-status.json",
+    "events.jsonl",
+    "transcript-report.md",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionMode {
+    Pty,
+    Pipe,
+    Interactive,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RunSpec {
+    pub dir: PathBuf,
+    pub argv: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: BTreeMap<String, String>,
+    pub stdin: Option<String>,
+    pub session: Option<SessionMode>,
+    pub session_log_mb: Option<u64>,
+    pub umask: Option<String>,
+    pub keep_color: Vec<String>,
+    pub terminal: bool,
+    pub interaction_mode: Option<String>,
+    pub task_id: Option<String>,
+    pub takeover: Option<bool>,
+    /// Override for the session host launcher argv prefix (`_session <dir>` is appended).
+    /// Defaults to `[current_exe()]`.
+    pub session_command: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopOptions {
+    pub grace_ms: u64,
+    pub pipe_only: bool,
+    pub require_recorded_exit: bool,
+}
+
+impl Default for StopOptions {
+    fn default() -> Self {
+        Self {
+            grace_ms: 5000,
+            pipe_only: false,
+            require_recorded_exit: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopResult {
+    pub code: i64,
+    pub killed: bool,
+}
+
+/// Wraps `argv` with `/bin/sh -c 'umask "$1" && shift && exec "$@"'` when `mask` is a valid 3–4 digit octal string.
+pub fn with_umask(argv: &[String], mask: Option<&str>) -> Vec<String> {
+    let Some(mask) = mask else {
+        return argv.to_vec();
+    };
+    if !(3..=4).contains(&mask.len()) || !mask.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+        return argv.to_vec();
+    }
+    let mut out = Vec::with_capacity(argv.len() + 5);
+    out.push("/bin/sh".into());
+    out.push("-c".into());
+    out.push("umask \"$1\" && shift && exec \"$@\"".into());
+    out.push("pacer-umask".into());
+    out.push(mask.into());
+    out.extend(argv.iter().cloned());
+    out
+}
+
+pub fn start_run(spec: &RunSpec) -> Result<u32, String> {
+    let task_run = spec
+        .dir
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.file_name())
+        .is_some_and(|n| n == "runs");
+
+    let home = resolve_home(&spec.env);
+    let pacer_home = resolve_pacer_home(&spec.dir, task_run, &spec.env, &home);
+
+    let blocker_id = sha256_path(&spec.dir);
+    let lease = WorkLease::begin(&pacer_home, &blocker_id, "Executor session")
+        .map_err(|e| e.to_string())?;
+    let mut attempted = false;
+
+    let result = (|| -> Result<u32, String> {
+        fs::create_dir_all(&spec.dir).map_err(|e| e.to_string())?;
+        for name in STALE_RUN_FILES {
+            let path = spec.dir.join(name);
+            if let Err(err) = fs::remove_file(&path)
+                && err.kind() != io::ErrorKind::NotFound
+            {
+                let _ = fs::remove_dir_all(&path);
+            }
+        }
+
+        let script = spec.dir.join("run.sh");
+        write_private(&script, WRAPPER_SH.as_bytes(), 0o700).map_err(|e| e.to_string())?;
+        if let Some(stdin) = &spec.stdin {
+            write_private(&spec.dir.join("stdin"), stdin.as_bytes(), 0o600)
+                .map_err(|e| e.to_string())?;
+        }
+
+        let (strategy_session, strategy_log_mb) = read_strategy_execution(&pacer_home);
+        let interactive = spec.session == Some(SessionMode::Interactive);
+        let report_token = if interactive {
+            let token = random_hex_32().map_err(|e| e.to_string())?;
+            let mut body = json!({ "reportToken": token });
+            if let Some(mode) = &spec.interaction_mode {
+                body["interactionMode"] = json!(mode);
+            }
+            let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+            write_private(&spec.dir.join("interactive.json"), &bytes, 0o600)
+                .map_err(|e| e.to_string())?;
+            Some(token)
+        } else {
+            None
+        };
+
+        let pty = interactive
+            || spec
+                .session
+                .or(strategy_session)
+                .is_some_and(|mode| mode == SessionMode::Pty);
+        let argv = with_umask(&spec.argv, spec.umask.as_deref());
+        let mut command = vec![
+            "/bin/sh".to_owned(),
+            script.to_string_lossy().into_owned(),
+            spec.dir.to_string_lossy().into_owned(),
+        ];
+        command.extend(argv.clone());
+
+        if pty {
+            set_mode(&spec.dir, 0o700).map_err(|e| e.to_string())?;
+            if task_run && let Some(parent) = spec.dir.parent() {
+                set_mode(parent, 0o700).map_err(|e| e.to_string())?;
+            }
+            let cap_bytes = spec
+                .session_log_mb
+                .or(strategy_log_mb)
+                .unwrap_or(8)
+                .saturating_mul(1024 * 1024);
+            let mut session_json = json!({
+                "interactive": interactive,
+                "argv": argv,
+                "cwd": spec.cwd.to_string_lossy(),
+                "pacerHome": pacer_home.to_string_lossy(),
+                "capBytes": cap_bytes,
+            });
+            if let Some(mode) = &spec.interaction_mode {
+                session_json["interactionMode"] = json!(mode);
+            }
+            if let Some(task_id) = &spec.task_id {
+                session_json["taskId"] = json!(task_id);
+            }
+            if let Some(takeover) = spec.takeover {
+                session_json["takeover"] = json!(takeover);
+            }
+            if spec.terminal {
+                session_json["terminal"] = json!(true);
+            }
+            if !spec.keep_color.is_empty() {
+                session_json["keepColor"] = json!(spec.keep_color);
+            }
+            let bytes = serde_json::to_vec(&session_json).map_err(|e| e.to_string())?;
+            write_private(&spec.dir.join("session.json"), &bytes, 0o600)
+                .map_err(|e| e.to_string())?;
+
+            let mut host_cmd = match &spec.session_command {
+                Some(prefix) if !prefix.is_empty() => prefix.clone(),
+                _ => {
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    vec![exe.to_string_lossy().into_owned()]
+                }
+            };
+            host_cmd.push("_session".into());
+            host_cmd.push(spec.dir.to_string_lossy().into_owned());
+            command = host_cmd;
+        }
+
+        lease
+            .attach_run_evidence(&spec.dir)
+            .map_err(|e| e.to_string())?;
+        let admission_bytes =
+            serde_json::to_vec(&json!({ "lease": lease.id() })).map_err(|e| e.to_string())?;
+        write_private(&spec.dir.join("admission.json"), &admission_bytes, 0o600)
+            .map_err(|e| e.to_string())?;
+
+        let (prog, rest) = command
+            .split_first()
+            .ok_or_else(|| "empty launch command".to_owned())?;
+        let mut cmd = Command::new(prog);
+        cmd.args(rest)
+            .current_dir(&spec.cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env_clear()
+            .envs(&spec.env)
+            .env("HOME", &home)
+            .env("PACER_HOME", &pacer_home)
+            .env("PACER_ADMISSION_SESSION", lease.id())
+            .env("PACER_ADMISSION_DIR", &spec.dir);
+        if let Some(token) = report_token {
+            cmd.env("PACER_REPORT_TOKEN", token);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+
+        attempted = true;
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let pid = child.id();
+        std::thread::Builder::new()
+            .name("pacer-run-reaper".into())
+            .spawn(move || {
+                let _ = child.wait();
+            })
+            .map_err(|e| e.to_string())?;
+        write_private(&spec.dir.join("pid"), pid.to_string().as_bytes(), 0o600)
+            .map_err(|e| e.to_string())?;
+        Ok(pid)
+    })();
+
+    if result.is_err() && !attempted {
+        let _ = lease.finish();
+    }
+    result
+}
+
+pub async fn stop_run(dir: &Path, grace_ms: u64) -> io::Result<StopResult> {
+    stop_run_with(
+        dir,
+        StopOptions {
+            grace_ms,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+pub async fn stop_run_with(dir: &Path, options: StopOptions) -> io::Result<StopResult> {
+    let initial = read_run(dir);
+    if let Some(exit) = initial.exit {
+        return Ok(StopResult {
+            code: exit,
+            killed: false,
+        });
+    }
+
+    let now = Instant::now();
+    let deadline = now
+        .checked_add(Duration::from_millis(options.grace_ms))
+        .unwrap_or_else(|| now + Duration::from_secs(86_400));
+    let no_receipt = || -> io::Result<StopResult> {
+        if options.require_recorded_exit {
+            Err(io::Error::other("detached run stop has no recorded exit"))
+        } else {
+            Ok(StopResult {
+                code: 137,
+                killed: false,
+            })
+        }
+    };
+
+    let Some(pid_i64) = initial.pid else {
+        return no_receipt();
+    };
+    let Some(pid) = i32::try_from(pid_i64).ok().filter(|&p| p > 1) else {
+        return no_receipt();
+    };
+
+    if !initial.alive {
+        if !options.require_recorded_exit {
+            return no_receipt();
+        }
+        return match wait_for_exit(dir, deadline).await {
+            Some(code) => Ok(StopResult {
+                code,
+                killed: false,
+            }),
+            None => no_receipt(),
+        };
+    }
+
+    while !dir.join("child").exists() && Instant::now() < deadline {
+        let now = read_run(dir);
+        if let Some(exit) = now.exit {
+            return Ok(StopResult {
+                code: exit,
+                killed: false,
+            });
+        }
+        if !now.alive {
+            return match wait_for_exit(dir, deadline).await {
+                Some(code) => Ok(StopResult {
+                    code,
+                    killed: false,
+                }),
+                None => no_receipt(),
+            };
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let before_term = read_run(dir);
+    if let Some(exit) = before_term.exit {
+        return Ok(StopResult {
+            code: exit,
+            killed: false,
+        });
+    }
+    if !before_term.alive {
+        return match wait_for_exit(dir, deadline).await {
+            Some(code) => Ok(StopResult {
+                code,
+                killed: false,
+            }),
+            None => no_receipt(),
+        };
+    }
+
+    kill_tree_term(pid);
+    while Instant::now() < deadline {
+        let now = read_run(dir);
+        if let Some(exit) = now.exit {
+            return Ok(StopResult {
+                code: exit,
+                killed: false,
+            });
+        }
+        if !now.alive {
+            return match wait_for_exit(dir, deadline).await {
+                Some(code) => Ok(StopResult {
+                    code,
+                    killed: false,
+                }),
+                None => no_receipt(),
+            };
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let before_kill = read_run(dir);
+    if let Some(exit) = before_kill.exit {
+        return Ok(StopResult {
+            code: exit,
+            killed: false,
+        });
+    }
+    if !before_kill.alive {
+        return no_receipt();
+    }
+
+    let child_pid = read_positive_pid(&dir.join("child"));
+    if !options.pipe_only
+        && let Some(child_pid) = child_pid
+    {
+        kill_tree_kill(child_pid);
+        if before_kill.interactive == Some(true) {
+            let receipt_deadline = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < receipt_deadline {
+                let current = read_run(dir);
+                if let Some(exit) = current.exit {
+                    return Ok(StopResult {
+                        code: exit,
+                        killed: false,
+                    });
+                }
+                if !current.alive {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let current = read_run(dir);
+            if let Some(exit) = current.exit {
+                return Ok(StopResult {
+                    code: exit,
+                    killed: false,
+                });
+            }
+            if current.pid != initial.pid || !current.alive {
+                return no_receipt();
+            }
+        }
+    }
+
+    kill_tree_kill(pid);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let after = read_run(dir);
+    if let Some(exit) = after.exit {
+        return Ok(StopResult {
+            code: exit,
+            killed: false,
+        });
+    }
+    if options.require_recorded_exit {
+        return Err(io::Error::other("detached run stop has no recorded exit"));
+    }
+    write_private(&dir.join("exit"), b"137", 0o600)?;
+    Ok(StopResult {
+        code: 137,
+        killed: true,
+    })
+}
+
+async fn wait_for_exit(dir: &Path, deadline: Instant) -> Option<i64> {
+    loop {
+        if let Some(exit) = read_run(dir).exit {
+            return Some(exit);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[cfg(unix)]
+fn kill_tree_term(pid: i32) {
+    kill_tree(pid, nix::sys::signal::Signal::SIGTERM);
+}
+
+#[cfg(unix)]
+fn kill_tree_kill(pid: i32) {
+    kill_tree(pid, nix::sys::signal::Signal::SIGKILL);
+}
+
+#[cfg(unix)]
+fn kill_tree(pid: i32, signal: nix::sys::signal::Signal) {
+    if pid <= 1 {
+        return;
+    }
+    let raw = nix::unistd::Pid::from_raw(pid);
+    if nix::sys::signal::killpg(raw, signal).is_err() {
+        let _ = nix::sys::signal::kill(raw, signal);
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_tree_term(_pid: i32) {}
+#[cfg(not(unix))]
+fn kill_tree_kill(_pid: i32) {}
+
+fn read_positive_pid(path: &Path) -> Option<i32> {
+    let text = fs::read_to_string(path).ok()?;
+    let pid: i32 = text.trim().parse().ok()?;
+    (pid > 1).then_some(pid)
+}
+
+fn resolve_home(env: &BTreeMap<String, String>) -> PathBuf {
+    env.get("HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
+fn resolve_pacer_home(
+    dir: &Path,
+    task_run: bool,
+    env: &BTreeMap<String, String>,
+    home: &Path,
+) -> PathBuf {
+    if task_run
+        && let Some(root) = dir
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+    {
+        return root.to_path_buf();
+    }
+    env.get("PACER_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".pacer"))
+}
+
+fn read_strategy_execution(pacer_home: &Path) -> (Option<SessionMode>, Option<u64>) {
+    let Ok(strategy) = load_strategy(pacer_home) else {
+        return (None, None);
+    };
+    let execution = &strategy["execution"];
+    let session = match execution.get("session").and_then(Value::as_str) {
+        Some("pty") => Some(SessionMode::Pty),
+        Some("pipe") => Some(SessionMode::Pipe),
+        _ => None,
+    };
+    let log_mb = execution
+        .get("session_log_mb")
+        .or_else(|| execution.get("sessionLogMb"))
+        .and_then(Value::as_u64)
+        .filter(|&mb| (1..=256).contains(&mb));
+    (session, log_mb)
+}
+
+fn sha256_path(path: &Path) -> String {
+    let mut hasher = Sha256::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        hasher.update(path.as_os_str().as_bytes());
+    }
+    #[cfg(not(unix))]
+    {
+        hasher.update(path.to_string_lossy().as_bytes());
+    }
+    hex::encode(hasher.finalize())
+}
+
+fn random_hex_32() -> io::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(hex::encode(bytes))
+}
+
+fn write_private(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(mode);
+    }
+    let mut file = opts.open(path)?;
+    set_mode(path, mode)?;
+    file.write_all(bytes)?;
+    Ok(())
+}
+
+fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = (path, mode);
+    Ok(())
+}

@@ -125,7 +125,8 @@ test.skipIf(!supplied)("released Rust and Bun transports preserve stdio, HTTP au
   try {
     expect(await exchange(front, "rust-stdio")).toEqual(await exchange(core, "bun-stdio"));
     const rust = await serve(front, "rust-http"), bun = await serve(core, "bun-http");
-    const exercise = async (service: typeof rust) => {
+    // The TypeScript session WebSocket handler is gone (B5-3), so only the native front door serves it.
+    const exercise = async (service: typeof rust, websocket: boolean) => {
       const { base, token, port } = service;
       const auth = { Authorization: `Bearer ${token}` };
       const results: unknown[] = [];
@@ -165,6 +166,7 @@ test.skipIf(!supplied)("released Rust and Bun transports preserve stdio, HTTP au
         expect(frame).toBe(connectedFrame);
         results.push({ sse: sse.status, type: sse.headers.get("content-type"), frame });
       } finally { controller.abort(); await reader.cancel().catch(() => {}); }
+      if (!websocket) return results;
       const ctx = fakeCtx({ home: service.env.HOME, pacerHome: service.env.PACER_HOME, env: service.env });
       const task = createTask(ctx, { brief: { goal: "transport parity", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 300 });
       const dir = join(ctx.pacerHome, "runs", task.id, "1"); mkdirSync(dir, { recursive: true });
@@ -207,7 +209,12 @@ test.skipIf(!supplied)("released Rust and Bun transports preserve stdio, HTTP au
       }
       return results;
     };
-    expect(await exercise(rust)).toEqual(await exercise(bun));
+    const native = await exercise(rust, true), reference = await exercise(bun, false);
+    expect(native.slice(0, -1)).toEqual(reference);
+    expect(native.at(-1)).toEqual({ websocket: {
+      received: [{ type: FrameType.hello, data: { v: 1, client: "app", label: "parity", cols: 80, rows: 24, from: 7 } }],
+      messages: [{ type: "snapshot", outputOffset: 10, cols: 120, rows: 40 }, { binary: "030000000300ff1b" }],
+    } });
   } finally {
     for (const child of children) if (child.exitCode === null) child.kill("SIGTERM");
     for (const child of children) {

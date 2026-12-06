@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createSession } from "../src/serve/app-auth";
-import { startServer } from "../src/serve/http";
+import { door, startSessionDoor } from "./session-door";
 import { callOp, opNames } from "../src/api/ops";
 import { fakeCtx } from "./helpers";
 import { createTerminal, listTerminals, terminalDirectory, terminalLivenessEvents } from "../src/terminal/workspace";
@@ -122,23 +122,17 @@ test("terminal operations reject argv and executor-role callers", async () => {
   await expect(callOp(planner, "terminal.create", { request_id: "bad-command", kind: "shell", argv: ["sh", "-c", "touch bad"] })).rejects.toMatchObject({ code: "invalid_input" });
 });
 
-test.skipIf(!canBind)("terminal stream requires auth and same-origin cookie", async () => {
+test.skipIf(!canBind || !door)("terminal stream requires auth and same-origin cookie", async () => {
   const ctx = fakeCtx({ env: { ...process.env } });
   const created = await callOp(ctx, "terminal.create", { request_id: "ws-shell", kind: "shell", cwd: ctx.home }) as { id: string; rev: number };
-  const server = startServer(() => ctx, { port: 0, pumpMs: 3600000 });
+  const server = await startSessionDoor(ctx);
   const url = `http://127.0.0.1:${server.port}/v3/terminals/${created.id}/session`;
   try {
     expect((await fetch(url)).status).toBe(401);
-    const cookie = `pacer_session=${createSession(ctx)}`;
+    const cookie = `pacer_session=${createSession({ ...ctx, now: Date.now() / 1000 })}`;
     expect((await fetch(url, { headers: { cookie } })).status).toBe(403);
     expect((await fetch(url, { headers: { cookie, origin: "http://evil.example" } })).status).toBe(403);
     expect((await fetch(url, { headers: { cookie, origin: new URL(url).origin, "sec-fetch-site": "cross-site" } })).status).toBe(403);
-    let ready = false;
-    for (let attempt = 0; attempt < 40; attempt++) {
-      if ((await fetch(url, { headers: { authorization: `Bearer ${server.token}` } })).status === 426) { ready = true; break; }
-      await Bun.sleep(50);
-    }
-    expect(ready).toBe(true);
     const ws = new WebSocket(url.replace("http:", "ws:"), { headers: { cookie, origin: new URL(url).origin, "sec-fetch-site": "same-origin" } } as any);
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = reject; });
     expect(ws.readyState).toBe(WebSocket.OPEN);
@@ -149,28 +143,29 @@ test.skipIf(!canBind)("terminal stream requires auth and same-origin cookie", as
   }
 });
 
-test.skipIf(!canBind)("terminal stream refuses an executor bearer even for an existing shell", async () => {
+test.skipIf(!canBind || !door)("terminal stream refuses an executor bearer even for an existing shell", async () => {
   const owner = fakeCtx({ env: { ...process.env } });
   const created = await callOp(owner, "terminal.create", { request_id: "owned-shell", kind: "shell", cwd: owner.home }) as { id: string; rev: number };
   const executor = { ...owner, env: { ...owner.env, PACER_ROLE: "executor" } };
-  const server = startServer(() => executor, { port: 0, pumpMs: 3600000 });
+  const server = await startSessionDoor(executor);
   try {
     const url = `http://127.0.0.1:${server.port}/v3/terminals/${created.id}/session`;
-    expect((await fetch(url, { headers: { authorization: `Bearer ${server.token}` } })).status).toBe(403);
+    const upgrade = { authorization: `Bearer ${server.token}`, upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+    expect((await fetch(url, { headers: upgrade })).status).toBe(403);
   } finally {
     await callOp(owner, "terminal.close", { id: created.id, expect_rev: created.rev });
     await server.stop();
   }
 });
 
-test.skipIf(!canBind)("ended terminal stream replays bytes and refuses control or resize",async()=>{
+test.skipIf(!canBind || !door)("ended terminal stream replays bytes and refuses control or resize",async()=>{
   const ctx=fakeCtx({env:{...process.env}});
   const terminal=await createTerminal(ctx,{requestId:"terminal-replay",kind:"action",title:"Replay",argv:["true"]},{start:()=>({pid:99999999})});
   const dir=terminalDirectory(ctx,terminal.id),recording=new Recording(dir);
   await recording.output(Buffer.from("prefix"));recording.checkpoint();
   await recording.output(Buffer.from([0,255,27,65]));await recording.close();
   writeFileSync(join(dir,"exit"),"7");
-  const server=startServer(()=>ctx,{port:0,pumpMs:3600000});
+  const server=await startSessionDoor(ctx);
   const url=`ws://127.0.0.1:${server.port}/v3/terminals/${terminal.id}/session`;
   const ws=new WebSocket(url,{headers:{authorization:`Bearer ${server.token}`}} as any);
   ws.binaryType="arraybuffer";

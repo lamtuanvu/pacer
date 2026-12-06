@@ -432,6 +432,32 @@ pub fn is_service_move_ready(error: &str) -> bool {
     matches!(error, "own-link-repair-ready" | "consent-takeover-ready" | "owned-service-restart-ready")
 }
 
+/// How `run()`'s Connect arm should handle a connection / resume error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectErrorKind {
+    /// Run `perform_*` outside select! (own-link repair, owned restart, consent takeover).
+    ServiceMove,
+    /// Keep waiting on the shell version / takeover page for an explicit user choice.
+    WaitForUserChoice,
+    /// Keep cookies and try `resume_signed_in_session` when a Session is still held.
+    TrySessionReuse,
+    /// Clear / diagnose and fall through to the generic recovery page.
+    Recover,
+}
+
+/// Classify a Connect-arm error the same way for `connected()` and for `resume_signed_in_session()`.
+pub fn classify_connect_error(error: &str, session_present: bool) -> ConnectErrorKind {
+    if is_service_move_ready(error) {
+        ConnectErrorKind::ServiceMove
+    } else if matches!(error, "outdatedService" | "unverifiedService" | "takeover") {
+        ConnectErrorKind::WaitForUserChoice
+    } else if session_present && session_reuse_eligible(error) {
+        ConnectErrorKind::TrySessionReuse
+    } else {
+        ConnectErrorKind::Recover
+    }
+}
+
 pub fn dismiss_relink(url: &Url, current: Option<&Url>) -> bool {
     url.as_str() == "tauri://localhost/index.html?state=starting" && bundled_shell(current)
 }
@@ -1108,8 +1134,100 @@ impl SessionOpStrikes {
     pub fn observe(&mut self, result: &Result<(), String>) -> bool {
         match result {
             Ok(()) => { self.0 = 0; false }
-            Err(message) if message == "sessionExpired" => true,
+            Err(message) if session_end_code(message) == "sessionExpired" => true,
             Err(_) => { self.0 = self.0.saturating_add(1); self.0 >= SESSION_OP_STRIKES }
+        }
+    }
+}
+/// Session-end reason codes that may carry an optional `: detail` suffix in logs while
+/// callers still match on the stable code (`stopped`, `diagnose`, `sessionExpired`,
+/// `reuseFailed`).
+const SESSION_END_CODES: &[&str] = &["stopped", "diagnose", "sessionExpired", "reuseFailed"];
+/// Formats a stable session-end code with an optional detail for desktop.log.
+pub fn session_end(code: &str, detail: impl AsRef<str>) -> String {
+    let detail = detail.as_ref().trim();
+    if detail.is_empty() {
+        code.to_owned()
+    } else {
+        format!("{code}: {detail}")
+    }
+}
+/// The stable reason code from a session-end error (`stopped` from `stopped: …`).
+pub fn session_end_code(error: &str) -> &str {
+    match error.split_once(": ") {
+        Some((code, _)) if SESSION_END_CODES.contains(&code) => code,
+        _ => error,
+    }
+}
+/// Terminal resume failure: identity changed or probe strikes exhausted. Not
+/// reuse-eligible, so `classify_connect_error` maps it to `Recover` / full sign-in
+/// even while `shell.session` is still held. Uses the same recovery copy as `stopped`.
+pub fn session_reuse_failed(detail: impl AsRef<str>) -> String {
+    session_end("reuseFailed", detail)
+}
+/// After heartbeat strikes are exhausted, map the raw op error to a reuse-eligible
+/// `stopped` end. `sessionExpired` stays unchanged so full sign-in still runs.
+pub fn heartbeat_terminal_error(message: String) -> String {
+    if session_end_code(&message) == "sessionExpired" {
+        message
+    } else {
+        session_end(
+            "stopped",
+            format!("heartbeat failed after {SESSION_OP_STRIKES} attempts: {message}"),
+        )
+    }
+}
+/// Count consecutive resume cycles that never opened a connected event stream.
+/// A cycle that reached `connected` resets the count; after `SESSION_OP_STRIKES`
+/// failures without a stream, resume must return `reuseFailed` (full sign-in).
+pub fn observe_reuse_cycle_without_stream(cycles: &mut u8, reached_connected: bool) -> bool {
+    if reached_connected {
+        *cycles = 0;
+        false
+    } else {
+        *cycles = cycles.saturating_add(1);
+        *cycles >= SESSION_OP_STRIKES
+    }
+}
+/// Outcome of a cheap reuse probe (`/v3/hello` with the existing cookie session).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionReuseProbe {
+    /// Same origin and hello/owner identity as the signed-in session.
+    SameIdentity,
+    /// Service instance, owner or identity changed (restart, move, takeover, …).
+    IdentityChanged,
+    /// Cookie session rejected (401 / `sessionExpired`).
+    SessionExpired,
+    /// Timeout or other transient failure talking to the same origin.
+    TransientFailure,
+}
+/// Whether to keep the cookie session or tear down and fully sign in again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionReuseDecision {
+    /// Reopen the event stream and heartbeats; skip `pacer open` / exchange / snapshot / register.
+    Reuse,
+    /// Clear the session and run the full sign-in path.
+    FullSignIn,
+    /// Probe failed transiently; caller retries with strike tolerance before full sign-in.
+    RetryProbe,
+}
+/// Transient session ends that may keep cookies when the service identity is unchanged.
+pub fn session_reuse_eligible(end_reason: &str) -> bool {
+    matches!(session_end_code(end_reason), "stopped" | "diagnose")
+}
+/// Decide whether a signed-in session may be reused after `end_reason`, given one reuse probe.
+pub fn session_reuse_decision(
+    end_reason: &str,
+    probe: SessionReuseProbe,
+) -> SessionReuseDecision {
+    if !session_reuse_eligible(end_reason) {
+        return SessionReuseDecision::FullSignIn;
+    }
+    match probe {
+        SessionReuseProbe::SameIdentity => SessionReuseDecision::Reuse,
+        SessionReuseProbe::TransientFailure => SessionReuseDecision::RetryProbe,
+        SessionReuseProbe::SessionExpired | SessionReuseProbe::IdentityChanged => {
+            SessionReuseDecision::FullSignIn
         }
     }
 }
@@ -1194,10 +1312,12 @@ impl Startup {
 }
 
 pub fn startup_error(error: &str) -> &str {
-    match error {
+    match session_end_code(error) {
         "sessionExpired" => "The desktop sign-in session expired or was rejected",
         "starting" => "The local service is still starting",
-        "stopped" | "diagnose" => "The local service stopped answering",
+        // reuseFailed is a resume-terminal end that falls through to full sign-in;
+        // keep the same user-facing copy as a transient service outage.
+        "stopped" | "diagnose" | "reuseFailed" => "The local service stopped answering",
         _ => error,
     }
 }
@@ -1584,13 +1704,14 @@ pub fn recovery_status(state: &str) -> &'static str {
     }
 }
 pub fn recovery_page(error: &str) -> &'static str {
-    match error {
+    match session_end_code(error) {
         "outdatedService" => "outdatedService",
         "unverifiedService" => "unverifiedService",
         "oldService" => "oldService",
         "oldApp" => "oldApp",
         "protocol" => "protocol",
         "sessionExpired" => "sessionExpired",
+        // stopped / diagnose / reuseFailed (and anything else) → starting page.
         _ => "starting",
     }
 }
@@ -2725,23 +2846,132 @@ mod tests {
         assert!(!strikes.observe(&Err("Operation failed".into())));
         assert!(!strikes.observe(&Ok(())));
         assert!(!strikes.observe(&Err("stopped".into())));
+        assert!(!strikes.observe(&Err(session_end("stopped", "request timed out"))));
     }
     #[test]
     fn consecutive_missed_heartbeats_end_the_session() {
-        for error in ["Operation failed", "stopped", "Invalid service response"] {
+        for error in [
+            "Operation failed".to_string(),
+            "stopped".to_string(),
+            "Invalid service response".to_string(),
+            session_end("stopped", "response body timed out or failed"),
+            session_end("stopped", "event stream returned non-SSE content type"),
+        ] {
             let mut strikes = SessionOpStrikes::default();
             for _ in 1..SESSION_OP_STRIKES {
-                assert!(!strikes.observe(&Err(error.to_string())), "{error}");
+                assert!(!strikes.observe(&Err(error.clone())), "{error}");
             }
-            assert!(strikes.observe(&Err(error.to_string())), "{error}");
+            assert!(strikes.observe(&Err(error.clone())), "{error}");
             // Once it has ended, staying down keeps reporting true (the caller stops polling).
-            assert!(strikes.observe(&Err(error.to_string())), "{error}");
+            assert!(strikes.observe(&Err(error.clone())), "{error}");
         }
+    }
+
+    #[test]
+    fn reuse_cycles_without_a_connected_stream_are_bounded() {
+        let mut cycles = 0u8;
+        for _ in 1..SESSION_OP_STRIKES {
+            assert!(!observe_reuse_cycle_without_stream(&mut cycles, false));
+        }
+        assert!(observe_reuse_cycle_without_stream(&mut cycles, false));
+        // A cycle that opened the stream resets; unbounded reconnects after a live
+        // session are still allowed once (then the bound applies again).
+        assert!(!observe_reuse_cycle_without_stream(&mut cycles, true));
+        assert_eq!(cycles, 0);
+        for _ in 1..SESSION_OP_STRIKES {
+            assert!(!observe_reuse_cycle_without_stream(&mut cycles, false));
+        }
+        assert!(observe_reuse_cycle_without_stream(&mut cycles, false));
+        let failed = session_reuse_failed(format!(
+            "reused session did not stay connected after {SESSION_OP_STRIKES} attempts"
+        ));
+        assert_eq!(
+            classify_connect_error(&failed, true),
+            ConnectErrorKind::Recover
+        );
+    }
+
+    #[test]
+    fn client_re_register_failure_recovers_instead_of_reusing() {
+        // Resume used to return bare "stopped" from ensure_registered_client, which the
+        // Connect arm reclassified as TrySessionReuse → tight loop with fresh probe strikes.
+        let failed = session_reuse_failed("client re-register failed: Operation failed");
+        assert_eq!(session_end_code(&failed), "reuseFailed");
+        assert!(!session_reuse_eligible(&failed));
+        assert_eq!(
+            classify_connect_error(&failed, true),
+            ConnectErrorKind::Recover
+        );
+        assert_eq!(recovery_page(&failed), recovery_page("stopped"));
+        assert_eq!(startup_error(&failed), startup_error("stopped"));
+        let missing = session_reuse_failed("no registered client id");
+        assert_eq!(
+            classify_connect_error(&missing, true),
+            ConnectErrorKind::Recover
+        );
+    }
+
+    #[test]
+    fn heartbeat_terminal_failure_is_reuse_eligible_stopped() {
+        // After SESSION_OP_STRIKES misses, heartbeat must end with stopped+detail so the
+        // Connect arm can TrySessionReuse (raw "Operation failed" would Recover / full sign-in).
+        for raw in ["Operation failed", "Invalid service response", "stopped"] {
+            let ended = heartbeat_terminal_error(raw.to_owned());
+            assert_eq!(session_end_code(&ended), "stopped", "{raw}");
+            assert!(session_reuse_eligible(&ended), "{ended}");
+            assert!(
+                ended.contains("heartbeat failed after"),
+                "{ended} must carry the strike detail"
+            );
+            assert!(ended.contains(raw), "{ended}");
+            assert_eq!(
+                classify_connect_error(&ended, true),
+                ConnectErrorKind::TrySessionReuse
+            );
+        }
+        assert_eq!(
+            heartbeat_terminal_error("sessionExpired".into()),
+            "sessionExpired"
+        );
+        assert_eq!(
+            heartbeat_terminal_error(session_end("sessionExpired", "rejected by service")),
+            session_end("sessionExpired", "rejected by service")
+        );
     }
     #[test]
     fn session_expired_ends_the_session_at_once() {
         let mut strikes = SessionOpStrikes::default();
         assert!(strikes.observe(&Err("sessionExpired".into())));
+        assert!(strikes.observe(&Err(session_end("sessionExpired", "rejected by service"))));
+    }
+    #[test]
+    fn session_end_keeps_a_stable_code_and_adds_detail() {
+        assert_eq!(session_end("stopped", ""), "stopped");
+        assert_eq!(
+            session_end("stopped", "event stream open timed out after 3 attempts"),
+            "stopped: event stream open timed out after 3 attempts"
+        );
+        assert_eq!(session_end_code("stopped"), "stopped");
+        assert_eq!(
+            session_end_code("stopped: event stream open timed out after 3 attempts"),
+            "stopped"
+        );
+        assert_eq!(session_end_code("diagnose: health probes exhausted"), "diagnose");
+        assert_eq!(session_end_code("sessionExpired"), "sessionExpired");
+        // Ordinary errors keep their full text as the code so recovery_page still matches them.
+        assert_eq!(session_end_code("Invalid service response"), "Invalid service response");
+        assert_eq!(
+            recovery_page("stopped: event stream open timed out after 3 attempts"),
+            "starting"
+        );
+        assert_eq!(
+            startup_error("stopped: event stream open timed out after 3 attempts"),
+            "The local service stopped answering"
+        );
+        assert_eq!(
+            recovery_page("diagnose: health probes exhausted"),
+            "starting"
+        );
     }
     #[test]
     fn a_success_between_misses_resets_the_strike_count() {
@@ -2754,6 +2984,152 @@ mod tests {
             assert!(!strikes.observe(&Err("Operation failed".into())));
         }
         assert!(strikes.observe(&Err("Operation failed".into())));
+    }
+    #[test]
+    fn connect_error_dispatch_is_identical_for_connected_and_resume() {
+        // Move-ready and version/takeover ends from a resumed session must classify
+        // like the same codes from connected() — never as Recover.
+        for code in [
+            "own-link-repair-ready",
+            "owned-service-restart-ready",
+            "consent-takeover-ready",
+        ] {
+            assert_eq!(
+                classify_connect_error(code, true),
+                ConnectErrorKind::ServiceMove,
+                "{code}"
+            );
+            assert_eq!(
+                classify_connect_error(code, false),
+                ConnectErrorKind::ServiceMove,
+                "{code}"
+            );
+        }
+        for code in ["outdatedService", "unverifiedService", "takeover"] {
+            assert_eq!(
+                classify_connect_error(code, true),
+                ConnectErrorKind::WaitForUserChoice,
+                "{code}"
+            );
+        }
+        assert_eq!(
+            classify_connect_error("stopped", true),
+            ConnectErrorKind::TrySessionReuse
+        );
+        assert_eq!(
+            classify_connect_error("stopped: event stream open timed out after 3 attempts", true),
+            ConnectErrorKind::TrySessionReuse
+        );
+        assert_eq!(
+            classify_connect_error("diagnose", true),
+            ConnectErrorKind::TrySessionReuse
+        );
+        // No cookie session → transient ends recover (full sign-in) instead of reuse.
+        assert_eq!(
+            classify_connect_error("stopped", false),
+            ConnectErrorKind::Recover
+        );
+        assert_eq!(
+            classify_connect_error("sessionExpired", true),
+            ConnectErrorKind::Recover
+        );
+    }
+
+    #[test]
+    fn resume_terminal_errors_recover_instead_of_reusing() {
+        // (a) Errors resume returns when it decides full sign-in / exhausts probes.
+        let identity = session_reuse_failed("service identity changed");
+        let probes = session_reuse_failed(format!(
+            "session reuse probe failed after {} attempts",
+            SESSION_OP_STRIKES
+        ));
+        assert_eq!(
+            classify_connect_error(&identity, true),
+            ConnectErrorKind::Recover
+        );
+        assert_eq!(
+            classify_connect_error(&probes, true),
+            ConnectErrorKind::Recover
+        );
+        assert!(!session_reuse_eligible(&identity));
+        assert!(!session_reuse_eligible(&probes));
+
+        // (b) Sequence: same identity still reuses; then identity-changed and
+        // exhausted probes must Recover (not TrySessionReuse) even with a session.
+        assert_eq!(
+            session_reuse_decision("stopped", SessionReuseProbe::SameIdentity),
+            SessionReuseDecision::Reuse
+        );
+        assert_eq!(
+            classify_connect_error("stopped", true),
+            ConnectErrorKind::TrySessionReuse
+        );
+        assert_eq!(
+            classify_connect_error(&identity, true),
+            ConnectErrorKind::Recover
+        );
+        assert_eq!(
+            classify_connect_error(&probes, true),
+            ConnectErrorKind::Recover
+        );
+
+        // (c) recovery_page / startup_error match stopped.
+        assert_eq!(recovery_page(&identity), recovery_page("stopped"));
+        assert_eq!(recovery_page(&probes), recovery_page("stopped"));
+        assert_eq!(startup_error(&identity), startup_error("stopped"));
+        assert_eq!(startup_error(&probes), startup_error("stopped"));
+        assert_eq!(session_end_code(&identity), "reuseFailed");
+        assert_eq!(session_end_code(&probes), "reuseFailed");
+    }
+
+    #[test]
+    fn session_reuse_keeps_cookies_only_for_the_same_service_identity() {
+        assert!(session_reuse_eligible("stopped"));
+        assert!(session_reuse_eligible("stopped: event stream open timed out after 3 attempts"));
+        assert!(session_reuse_eligible("diagnose"));
+        assert!(session_reuse_eligible("diagnose: health probes exhausted"));
+        assert!(!session_reuse_eligible("sessionExpired"));
+        assert!(!session_reuse_eligible("protocol"));
+        assert!(!session_reuse_eligible("takeover"));
+
+        assert_eq!(
+            session_reuse_decision("stopped", SessionReuseProbe::SameIdentity),
+            SessionReuseDecision::Reuse
+        );
+        assert_eq!(
+            session_reuse_decision(
+                "stopped: hello while listening timed out",
+                SessionReuseProbe::SameIdentity
+            ),
+            SessionReuseDecision::Reuse
+        );
+        assert_eq!(
+            session_reuse_decision("diagnose", SessionReuseProbe::SameIdentity),
+            SessionReuseDecision::Reuse
+        );
+        assert_eq!(
+            session_reuse_decision("stopped", SessionReuseProbe::SessionExpired),
+            SessionReuseDecision::FullSignIn
+        );
+        assert_eq!(
+            session_reuse_decision("stopped", SessionReuseProbe::IdentityChanged),
+            SessionReuseDecision::FullSignIn
+        );
+        assert_eq!(
+            session_reuse_decision("sessionExpired", SessionReuseProbe::SameIdentity),
+            SessionReuseDecision::FullSignIn
+        );
+        assert_eq!(
+            session_reuse_decision("stopped", SessionReuseProbe::TransientFailure),
+            SessionReuseDecision::RetryProbe
+        );
+        // Repeated transient probe failures exhaust SessionOpStrikes → full sign-in at the caller.
+        let mut strikes = SessionOpStrikes::default();
+        let miss = Err(session_end("stopped", "session reuse probe failed"));
+        for _ in 1..SESSION_OP_STRIKES {
+            assert!(!strikes.observe(&miss));
+        }
+        assert!(strikes.observe(&miss));
     }
     #[test]
     fn automatic_lifecycle_transitions() {

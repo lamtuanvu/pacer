@@ -1,0 +1,267 @@
+{
+  "schema": 1,
+  "cols": 120,
+  "rows": 40,
+  "streams": [
+    {
+      "id": "continue-insert",
+      "tags": [
+        "continuation",
+        "insert-mode"
+      ],
+      "data": "abcdef\r\u001b[2C\u001b[4h",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "continuation": "XY\u001b[4l!"
+    },
+    {
+      "id": "continue-wrap-off",
+      "tags": [
+        "continuation",
+        "autowrap"
+      ],
+      "data": "\u001b[?7laaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "continuation": "bcdef"
+    },
+    {
+      "id": "continue-origin",
+      "tags": [
+        "continuation",
+        "origin-mode"
+      ],
+      "data": "\u001b[5;20r\u001b[?6h\u001b[3;1Hin",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "continuation": "\u001b[Hhome"
+    },
+    {
+      "id": "continue-attrs",
+      "tags": [
+        "continuation",
+        "attributes"
+      ],
+      "data": "\u001b[1;3;4;9;38;5;196mstyled",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "continuation": "more\u001b[0m"
+    },
+    {
+      "id": "continue-alt",
+      "tags": [
+        "continuation",
+        "alternate"
+      ],
+      "data": "main\u001b[?1049halt\u001b[?25l",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "continuation": "\u001b[?1049lback"
+    },
+    {
+      "id": "continue-charset",
+      "tags": [
+        "continuation",
+        "charset"
+      ],
+      "data": "\u001b(0lqqk\u001b(B",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "continuation": "\u001b(0x\u001b(B"
+    },
+    {
+      "id": "resize-shrink",
+      "tags": [
+        "resize",
+        "reflow"
+      ],
+      "data": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\r\n",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "resizes": [
+        {
+          "at": 3100,
+          "cols": 80,
+          "rows": 24
+        }
+      ]
+    },
+    {
+      "id": "resize-grow-alt",
+      "tags": [
+        "resize",
+        "alternate"
+      ],
+      "data": "\u001b[?1049h\u001b[1;1H\u001b[41mrow 1 ####################################################################################################\u001b[0m\u001b[2;1H\u001b[42mrow 2 ####################################################################################################\u001b[0m\u001b[3;1H\u001b[43mrow 3 ####################################################################################################\u001b[0m\u001b[4;1H\u001b[44mrow 4 ####################################################################################################\u001b[0m\u001b[5;1H\u001b[45mrow 5 ####################################################################################################\u001b[0m\u001b[6;1H\u001b[46mrow 6 ####################################################################################################\u001b[0m\u001b[7;1H\u001b[47mrow 7 ####################################################################################################\u001b[0m\u001b[8;1H\u001b[40mrow 8 ####################################################################################################\u001b[0m\u001b[9;1H\u001b[41mrow 9 ####################################################################################################\u001b[0m\u001b[10;1H\u001b[42mrow 10 ####################################################################################################\u001b[0m\u001b[11;1H\u001b[43mrow 11 ####################################################################################################\u001b[0m\u001b[12;1H\u001b[44mrow 12 ####################################################################################################\u001b[0m\u001b[13;1H\u001b[45mrow 13 ####################################################################################################\u001b[0m\u001b[14;1H\u001b[46mrow 14 ####################################################################################################\u001b[0m\u001b[15;1H\u001b[47mrow 15 ####################################################################################################\u001b[0m\u001b[16;1H\u001b[40mrow 16 ####################################################################################################\u001b[0m\u001b[17;1H\u001b[41mrow 17 ####################################################################################################\u001b[0m\u001b[18;1H\u001b[42mrow 18 ####################################################################################################\u001b[0m\u001b[19;1H\u001b[43mrow 19 ####################################################################################################\u001b[0m\u001b[20;1H\u001b[44mrow 20 ####################################################################################################\u001b[0m\u001b[21;1H\u001b[45mrow 21 ####################################################################################################\u001b[0m\u001b[22;1H\u001b[46mrow 22 ####################################################################################################\u001b[0m\u001b[23;1H\u001b[47mrow 23 ####################################################################################################\u001b[0m\u001b[24;1H\u001b[40mrow 24 ####################################################################################################\u001b[0m\u001b[25;1H\u001b[41mrow 25 ####################################################################################################\u001b[0m\u001b[26;1H\u001b[42mrow 26 ####################################################################################################\u001b[0m\u001b[27;1H\u001b[43mrow 27 ####################################################################################################\u001b[0m\u001b[28;1H\u001b[44mrow 28 ####################################################################################################\u001b[0m\u001b[29;1H\u001b[45mrow 29 ####################################################################################################\u001b[0m\u001b[30;1H\u001b[46mrow 30 ####################################################################################################\u001b[0m\u001b[31;1H\u001b[47mrow 31 ####################################################################################################\u001b[0m\u001b[32;1H\u001b[40mrow 32 ####################################################################################################\u001b[0m\u001b[33;1H\u001b[41mrow 33 ####################################################################################################\u001b[0m\u001b[34;1H\u001b[42mrow 34 ####################################################################################################\u001b[0m\u001b[35;1H\u001b[43mrow 35 ####################################################################################################\u001b[0m\u001b[36;1H\u001b[44mrow 36 ####################################################################################################\u001b[0m\u001b[37;1H\u001b[45mrow 37 ####################################################################################################\u001b[0m\u001b[38;1H\u001b[46mrow 38 ####################################################################################################\u001b[0m\u001b[39;1H\u001b[47mrow 39 ####################################################################################################\u001b[0m\u001b[40;1H\u001b[40mrow 40 ####################################################################################################\u001b[0m",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "resizes": [
+        {
+          "at": 2455,
+          "cols": 160,
+          "rows": 50
+        }
+      ]
+    },
+    {
+      "id": "queries",
+      "tags": [
+        "queries"
+      ],
+      "data": "\u001b[c\u001b[>c\u001b[5n\u001b[6n\u001b]10;?\u001b\\\u001b]11;?\u001b\\",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "queries": true
+    },
+    {
+      "id": "tabs",
+      "tags": [
+        "tabs"
+      ],
+      "data": "a\tb\u001bH\r\u001b[3g\tc\u001b[0g",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ]
+    },
+    {
+      "id": "reverse-index-region",
+      "tags": [
+        "region"
+      ],
+      "data": "\u001b[2;5r\u001b[2H\u001bM\u001bMtext",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ]
+    },
+    {
+      "id": "bce-erase",
+      "tags": [
+        "erase",
+        "color"
+      ],
+      "data": "\u001b[44m\u001b[2J\u001b[5;5H\u001b[K",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ]
+    },
+    {
+      "id": "decsc-pen",
+      "tags": [
+        "save-restore",
+        "attributes"
+      ],
+      "data": "\u001b[31m\u001b7\u001b[0mplain\u001b8red",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ]
+    },
+    {
+      "id": "combining-edge",
+      "tags": [
+        "unicode",
+        "wrap"
+      ],
+      "data": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxéz",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ]
+    },
+    {
+      "id": "wide-edge-continue",
+      "tags": [
+        "unicode",
+        "wrap",
+        "continuation"
+      ],
+      "data": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx中",
+      "chunkSizes": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13
+      ],
+      "continuation": "y"
+    }
+  ]
+}

@@ -7654,6 +7654,7 @@ Params JSON Schema:
             "claude-code",
             "codex",
             "cursor",
+            "grok",
             "agy",
             "opencode"
           ]

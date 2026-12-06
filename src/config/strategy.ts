@@ -19,14 +19,14 @@ export const KINDS = [
   "boilerplate", "tests", "docs", "rename", "migration", "feature",
   "debug", "refactor", "performance", "unfamiliar-code", "research",
 ] as const;
-export const NATIVE = ["claude-code", "codex", "cursor", "agy"] as const;
+export const NATIVE = ["claude-code", "codex", "cursor", "grok", "agy"] as const;
 export const PLANNERS = ["claude-code", "codex", "cursor", "opencode"] as const;
 export const POLICIES = ["priority", "even", "burn-before-reset", "cheapest-first"] as const;
 export type Policy = (typeof POLICIES)[number];
 
 const USAGES: UsageKind[] = ["quota", "metered", "reactive", "unmetered"];
-const NATIVE_USAGE: Record<string, UsageKind> = { "claude-code": "quota", codex: "quota", cursor: "reactive", agy: "reactive" };
-const DEFAULT_ORDER = ["codex", "cursor", "agy", "opencode"];
+const NATIVE_USAGE: Record<string, UsageKind> = { "claude-code": "quota", codex: "quota", cursor: "reactive", grok: "reactive", agy: "reactive" };
+const DEFAULT_ORDER = ["codex", "cursor", "grok", "agy", "opencode"];
 
 export interface ProviderCfg {
   session?: "headless" | "interactive";
@@ -171,7 +171,7 @@ export function validateStrategy(raw: unknown, path: string, name = "default"): 
         }
         const usage = (c.usage ?? (native ? NATIVE_USAGE[id] : "metered")) as UsageKind;
         if (!USAGES.includes(usage)) p.push(`providers.${id}: usage must be one of ${USAGES.join(", ")}`);
-        if ((id === "cursor" || id === "agy") && usage === "quota") {
+        if (["cursor", "grok", "agy"].includes(id) && usage === "quota") {
           p.push(`providers.${id}: quota usage is not available for ${id}; use reactive`);
         }
         const quotaSource = c.quota_source === undefined ? null : c.quota_source;
