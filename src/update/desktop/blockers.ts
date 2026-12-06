@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { pidAlive } from "../../link/pid";
 import type { Ctx } from "../../types";
 import type { Blocker } from "./types";
 import { QUEUE_REASONS } from "../../tasks/types";
@@ -18,32 +19,43 @@ export function runFinished(dir: string): boolean {
   } catch { return false; }
 }
 
-let cachedBoot: number | null | undefined;
-/** Wall-clock seconds when this machine booted, or null when it cannot be read. */
+/** Wall-clock seconds when this machine booted, or null when it cannot be read.
+ *  Read on every call: a stepped wall clock moves the value. */
 export function systemBootTime(): number | null {
-  if (cachedBoot !== undefined) return cachedBoot;
-  cachedBoot = null;
   try {
     if (process.platform === "darwin") {
       const out = Bun.spawnSync(["/usr/sbin/sysctl", "-n", "kern.boottime"], { stdout: "pipe", stderr: "ignore" });
       const sec = /sec = (\d+)/.exec(out.stdout.toString())?.[1];
-      if (out.exitCode === 0 && sec) cachedBoot = Number(sec);
-    } else if (process.platform === "linux") {
+      return out.exitCode === 0 && sec ? Number(sec) : null;
+    }
+    if (process.platform === "linux") {
       const sec = /^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1];
-      if (sec) cachedBoot = Number(sec);
+      return sec ? Number(sec) : null;
     }
   } catch { /* Unknown boot time keeps every unfinished run blocking. */ }
-  return cachedBoot;
+  return null;
 }
+
+/** Margin for clock steps between boot and a run's last write. */
+const BOOT_MARGIN_S = 300;
 
 /** Local processes never survive a reboot: a run whose files were all last written
  *  before this boot cannot still have a live executor or descendant. The directory's
- *  own mtime is ignored: removing a socket or lock after boot proves no live writer. */
+ *  own mtime is ignored: removing a socket or lock after boot proves no live writer.
+ *  Within the clock-step margin, every recorded pid must also be gone. */
 function runPredatesBoot(dir: string, bootTime: number | null): boolean {
   if (bootTime === null || !Number.isFinite(bootTime)) return false;
   try {
     const names = readdirSync(dir);
-    return names.length > 0 && names.every(name => statSync(join(dir, name)).mtimeMs / 1000 < bootTime);
+    if (!names.length) return false;
+    const newest = Math.max(...names.map(name => statSync(join(dir, name)).mtimeMs / 1000));
+    if (newest >= bootTime) return false;
+    if (newest < bootTime - BOOT_MARGIN_S) return true;
+    return ["pid", "child"].every(name => {
+      if (!names.includes(name)) return true;
+      const pid = Number(readFileSync(join(dir, name), "utf8").trim());
+      return Number.isSafeInteger(pid) && pid > 1 && !pidAlive(pid);
+    });
   } catch { return false; }
 }
 

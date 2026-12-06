@@ -35,9 +35,17 @@ test("an unfinished run written before this boot no longer blocks a desktop upda
   const ctx = context(), boot = 2_000_000_000;
   unfinishedRun(ctx, "t-20261110-000000-aaaa", boot - 3600);
   unfinishedRun(ctx, "t-20261203-000000-bbbb", boot + 60);
-  expect(storedBlockers(ctx, boot).map(b => b.id)).toEqual(["t-20261203-000000-bbbb/1"]);
+  // Written just before boot: inside the clock-step margin, it blocks only while a recorded pid lives.
+  const near = unfinishedRun(ctx, "t-20261202-000000-dddd", boot - 60);
+  writeFileSync(join(near, "pid"), String(process.pid));
+  utimesSync(join(near, "pid"), boot - 60, boot - 60);
+  expect(storedBlockers(ctx, boot).map(b => b.id).sort()).toEqual(["t-20261202-000000-dddd/1", "t-20261203-000000-bbbb/1"]);
+  const dead = unfinishedRun(ctx, "t-20261202-000000-eeee", boot - 60);
+  writeFileSync(join(dead, "pid"), "2147483646");
+  utimesSync(join(dead, "pid"), boot - 60, boot - 60);
+  expect(storedBlockers(ctx, boot).map(b => b.id)).not.toContain("t-20261202-000000-eeee/1");
   // Unknown boot time stays conservative.
-  expect(storedBlockers(ctx, null).map(b => b.id).sort()).toEqual(["t-20261110-000000-aaaa/1", "t-20261203-000000-bbbb/1"]);
+  expect(storedBlockers(ctx, null).map(b => b.id).sort()).toEqual(["t-20261110-000000-aaaa/1", "t-20261202-000000-dddd/1", "t-20261202-000000-eeee/1", "t-20261203-000000-bbbb/1"]);
 });
 
 test("a run with a file written after boot keeps blocking; a later directory change does not", () => {
