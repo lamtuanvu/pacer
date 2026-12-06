@@ -141,6 +141,13 @@ export interface TaskResult extends Verification {
   executor: string | null;
   model: string | null;
   report: string;
+  /**
+   * The runner set this from the attempt's own stdout and stderr when a native resume
+   * was refused. Settlement must not infer that from `report`, which can drop stderr.
+   */
+  resumeRejected?: boolean;
+  /** Set when one caller has claimed the same-turn handover for this refusal. */
+  resumeClaim?: string;
   backend: string;
   worktree?: string;
   brokenExecutor?: string;
@@ -364,6 +371,11 @@ export interface TaskRecord {
    * when the turn started; `replay` launches fresh with the brief and the thread after a failed resume.
    */
   pendingTurn?: { id: string; executor: string; at: number; session?: NativeAgentSession; replay?: boolean };
+  /**
+   * Set for an orchestrator turn. `resume` asks the planner runner's existing headless
+   * resume path to continue `id`; otherwise the launch assigns `id` as a new session.
+   */
+  orchestratorSession?: { id: string; resume: boolean };
   /** A message turn typed into the live session; `statusAt` is the session status mtime at delivery. */
   liveTurn?: { id: string; at: number; statusAt: number };
   /** Why pending messages are not typed into the live session yet. */

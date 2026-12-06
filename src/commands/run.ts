@@ -151,6 +151,7 @@ interface RunLike {
   reason?: string;
   priority?: string;
   pausedReason?: string;
+  sessionId?: string;
 }
 interface StepLike {
   stepId: string;
@@ -248,10 +249,13 @@ export async function runCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): Promi
       if (pos.length !== 1) throw Error(USAGE);
       const got = await call(ctx, "run.get", { id: pos[0] }, deps) as {
         run: RunLike; steps: StepLike[]; pendingApproval?: { stepId: string };
+        decisions?: { kind: string; reason: string }[];
       };
       if (json) return { code: 0, out: terminalJson(got, 2), err: "" };
       const questions = await openQuestions(ctx, pos[0], deps);
-      return { code: 0, out: [renderRun(got.run, got.steps), ...nextActions(ctx, got.run, got.steps, questions, got.pendingApproval).map(terminalText)].join("\n"), err: "" };
+      const sessionReason = (got.decisions ?? []).filter(d => d.kind === "session_fallback" || d.kind === "session_gone").at(-1)?.reason;
+      const sessionLine = [got.run.sessionId ? `session ${got.run.sessionId}` : "", sessionReason ?? ""].filter(Boolean).join("  ");
+      return { code: 0, out: [renderRun(got.run, got.steps), ...(sessionLine ? [sessionLine] : []), ...nextActions(ctx, got.run, got.steps, questions, got.pendingApproval).map(terminalText)].join("\n"), err: "" };
     }
     if (sub === "answer" || sub === "stop") {
       const { pos } = commandArgs(rest, [], ["json"]);

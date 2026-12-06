@@ -44,6 +44,10 @@ A cross-run read uses the project key stored on each run at creation. That key c
 - **A wider default route for run participants.** The orchestrator and the agents in a run may message any agent, in their own run or another, and may read other runs' state. Only the owning orchestrator, or the person, may change a run's work. The existing rate and cap guardrails still bound every route, and the routing guardrails stay configurable. This applies only to run participants.
 - **Interactive orchestrator turns.** Decision 6 has managed roots default to headless launches. An orchestrator turn for a step that the workflow marks `interactive` (for example, brainstorming with the person) runs in an interactive lane instead. This exception is limited to those turns.
 
+## Note: planner session resume is limited to Claude Code headless (2026-12-02)
+
+Resuming a stored planner session is proved only for Claude Code headless: the same planner kind that assigned the id, and only the id that attempt recorded after it launched. The refusal signal is Claude's structured result naming that id. A refusal continues the same turn with the handover prompt, including across startup, and one refusal launches one handover. Codex, Cursor, OpenCode, interactive launches and every other runner do not resume. Each of their turns starts a fresh session with the handover and records why. Discovering or adopting a session id for those runners is a follow-up, not part of this behavior. See "Wake-ups and turns are durable" in the [spec](../specs/2026-11-19-workflow-frame-design.md).
+
 ## Consequences
 
 - New tables in the task store: workflow definitions, runs, step instances, the change cursor, generated graphs, decisions, questions, wake-ups and turns.

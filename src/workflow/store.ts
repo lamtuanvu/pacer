@@ -690,7 +690,7 @@ function runFromRow(row: RunDbRow): RunRow {
 
 /** Run value published on the entity stream / returned by run.get (orchestrator block). */
 export function runEntityValue(run: RunRow): RunRow & {
-  orchestrator: { state: string; planner?: string; reason?: string; next_wake_at?: number };
+  orchestrator: { state: string; planner?: string; reason?: string; next_wake_at?: number; session_id?: string };
 } {
   return {
     ...run,
@@ -699,6 +699,7 @@ export function runEntityValue(run: RunRow): RunRow & {
       ...(run.planner || run.pendingPlanner ? { planner: run.pendingPlanner ?? run.planner } : {}),
       ...(run.reason ? { reason: run.reason } : {}),
       ...(run.nextWakeAt !== undefined ? { next_wake_at: run.nextWakeAt } : {}),
+      ...(run.sessionId ? { session_id: run.sessionId } : {}),
     },
   };
 }
