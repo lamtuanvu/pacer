@@ -213,6 +213,18 @@ All other accessibility requirements remain mandatory: accessible names and sema
 | 2026-11-11 | UI-24 (all-PASS readiness); failed required-check merge gate (UI review readiness), only for the desktop rows below | PR #870 only (M2 integration of the eight native-operation branches). Extends the 2026-11-02 M2 desktop exception from CT-11 to UI-24 for these rows, which merge as **UNVERIFIED**: the native notification Answer for a managed question without text opening `#/needs-you?answer=<id>` (`desktop/src-tauri/src/actions.rs`, covered by a Rust unit test), and the native tray popover's `tray_open` destinations and focus for tray rows T1, T3, T4 and T5. The browser tray at 340 CSS px, the web app at 1440 light and dark and at 375, CI, and independent UI, QA and compliance reviews remain required. VoiceOver is recorded as WAIVED under VO-TEMP-2026-10. This covers no code, test, security or other live-validation failure, and grants nothing to another PR. | @lamtuanvu (granted in conversation on 2026-11-11 after the open desktop rows were disclosed) | When #870 merges | The live harness has no runnable sandbox desktop build and must not drive the maintainer's installed app; the desktop app reaches these operations through the same HTTP API and web bundle that were verified. |
 | 2026-11-17 | UI-18 (screenshots attached to the PR); CT-11 live evidence (notices, native desktop webview); UI-24 (all-PASS readiness); failed required-check merge gate (UI review readiness), only for these gaps | PR #1067 only (assistant sheet: reading position, expand, in-sheet close). The UI-18 before/after screenshots (1440 light and dark, 375 light and dark, expanded) were captured but are not attached to the PR: the CLI cannot upload images and the automation browser is not signed in to GitHub. Live notices beside an open sheet are **UNVERIFIED** (a sandbox cannot raise an update or discovery notice; notice browser tests cover them), and the native desktop webview is **UNVERIFIED** (the desktop app bundles its own UI and receives this change with the next desktop build; WebKit browser tests pass). Web wide, web 375 and tray live evidence, CI tests, and independent UI and QA reviews pass. VoiceOver is recorded as WAIVED under VO-TEMP-2026-10. This covers no code, test, security or other live-validation failure, and grants nothing to another PR. | @lamtuanvu (instructed "merge all" in conversation on 2026-11-17, after the unattached screenshots and the open notice and desktop rows were disclosed) | When #1067 merges | Screenshot upload needs a signed-in browser session the agent may not create; the remaining rows cannot be exercised in the live harness. |
 
+### UI24-1477 — workflow tool routing, merge before the rendered and desktop checks
+
+Granted by @lamtuanvu on 2026-12-06 in chat ("Yes, grant them"), after the planner reported that the rendered and desktop observations of PR #1477 were not exercised.
+
+Scope: PR #1477 only. It covers UI-2, UI-18, UI-24 and CT-11 for these observations, which stay open at merge:
+- A capable executor launching for a step with `needs`, a busy capable executor being refused, and an in-flight edit that changes the route.
+- Dismissing a fan-out branch, and the planner wake after a refused route.
+- The terminal dashboard run screen and the web and native desktop run view rendering the changed run gate.
+
+The live run on the reviewed head passed five rows and left these open. Unit, interleave and parity tests, the independent code review and typecheck passed. The exception expires when the next release is published.
+
+
 ## Open decisions
 
 Each item awaits a decision from @lamtuanvu. Established rules stay in force in the meantime.
