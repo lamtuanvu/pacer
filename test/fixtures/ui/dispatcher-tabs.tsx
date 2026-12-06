@@ -25,7 +25,7 @@ const executors = [
   row('opencode#byteplus', 2, { enabled: false, state: 'disabled' }),
   row('opencode#local', 3),
   row('opencode#tse', 4),
-  row('opencode#oc-go-free', 5),
+  row('opencode#oc-go-free', 5, { lastCheck: { at: 1800000000, passed: false, detail: 'Test task failed' } }),
 ];
 const record = (runner: string, id: string | null, tier: string) => ({ runner, account: runner.split('#')[1] ?? runner, executor: runner.split('#')[0], binding: id ? { kind: 'exact', id } : { kind: 'executor-default' }, actualModel: null, tier, strengths: [], provenance: 'declared' });
 const models = [
@@ -35,6 +35,9 @@ const models = [
 ];
 const repo = { key: 'github.com/acme/pacer', label: 'github.com/acme/pacer', path: '/work/pacer' };
 const project = { repo, rev: 3, executors: ['codex', 'opencode#tse'], available: executors.slice(1).map(item => ({ id: item.id, reference: item.id, label: item.id })) };
+const projects = [project, ...Array.from({ length: 6 }, (_, i) => ({
+  ...project, repo: { key: 'repo-' + i, label: 'repo-' + i, path: '/work/repo-' + i }, rev: i + 4,
+}))];
 const profiles = [
   { name: 'default', active: true, summary: 'Codex first, Claude Code keeps 15%' },
   { name: 'cheap-first', active: false, summary: 'Local model first, Claude Code keeps 15%; cheapest-first policy', description: 'Routine bulk work: local model and BytePlus before the subscriptions.' },
@@ -46,7 +49,7 @@ const yaml = (policy: string, reserve: number, extra = '') => `planner: claude-c
 const ladder = 'runners: \n  claude-code: \n    models: \n      - id: opus\n        tier: frontier\n      - id: sonnet\n        tier: medium\ndispatch: \n  steps: \n    - id: usable-fallback\n    - id: capable-with-headroom\n  onNoMatch: fail\n';
 const fewer = 'runners: \n  claude-code: \n    models: \n      - id: opus\n        tier: frontier\n';
 let failRefresh = '';
-let routing = { rules: [{ executors: ['codex', 'opencode#byteplus', 'opencode#local'] }], available: executors.map(item => item.id) };
+let routing: {rules: {kinds?: string[]; executors: string[]}[]; available: string[]} = { rules: [{kinds:['tests'],executors:['claude-code']}, { executors: ['codex', 'opencode#byteplus', 'opencode#local', 'claude-code'] }], available: executors.map(item => item.id) };
 const calls: [string, any][] = [];
 Object.assign(window, { hubFixture: { calls: () => calls, routing: () => routing, failRefresh: (runner: string) => { failRefresh = runner; } } });
 const api = { call: async (op: string, params: any) => {
@@ -54,17 +57,17 @@ const api = { call: async (op: string, params: any) => {
   switch (op) {
     case 'dispatch.config.get': return view;
     case 'dispatch.models': return { models, advertised: [], observedAt: 1800000000 };
-    case 'config.get': return { keys: { 'pacing.planner_tier_fallback': { value: 'on' } }, planners: [] };
+    case 'config.get': return { keys: { 'pacing.planner_tier_fallback': { value: 'on' }, 'pacing.policy': {value:'priority'}, 'pacing.planner_reserve': {value:15} }, planners: [] };
     case 'runner.models.get': return { runner: params.id, revision: '1', default: params.id === 'codex' ? 'gpt-5.5' : null, models: [] };
     case 'routing.get': return structuredClone(routing);
     case 'routing.set': routing = { ...routing, rules: params.rules }; return {};
-    case 'project.strategy.list': return [project];
-    case 'project.strategy.get': return project;
+    case 'project.strategy.list': return projects;
+    case 'project.strategy.get': return projects.find(p => p.repo.key === params.repo);
     case 'strategy.list': return profiles;
     case 'strategy.preview': {
       const from = params.draft.from;
       const cheap = from === 'cheap-first';
-      return { ok: true, errors: [], summary: '', yaml: from === 'save-claude' ? yaml('priority', 30) : cheap ? yaml('cheapest-first', 15) : from === 'ladder-night' ? yaml('priority', 15, ladder) : from === 'fewer-models' ? yaml('priority', 15, fewer) : yaml('priority', 15),
+      return { ok: true, errors: [], summary: '', yaml: from === 'save-claude' ? yaml('priority', 30) : cheap ? yaml('cheapest-first', 15, 'runners:\n  opencode#byteplus:\n    enabled: false\n') : from === 'ladder-night' ? yaml('priority', 15, ladder) : from === 'fewer-models' ? yaml('priority', 15, fewer) : yaml('priority', 15),
         ranking: { current: ['codex', 'opencode#local'], draft: cheap ? ['opencode#local', 'opencode#byteplus', 'codex'] : ['codex', 'opencode#local'] },
         routing: { current: routing.rules, draft: cheap ? [{ executors: ['opencode#local', 'opencode#byteplus', 'codex'] }] : routing.rules } };
     }
@@ -77,12 +80,12 @@ const api = { call: async (op: string, params: any) => {
     default: return {};
   }
 } } as any;
-const ops = ['strategy.build', 'dispatch.config.get', 'dispatch.models', 'dispatch.explain', 'dispatch.tierTargets.set', 'routing.get', 'routing.set', 'strategy.list', 'strategy.preview', 'strategy.use', 'strategy.save',
+const ops = ['config.get', 'config.set', 'strategy.build', 'dispatch.config.get', 'dispatch.models', 'dispatch.explain', 'dispatch.tierTargets.set', 'routing.get', 'routing.set', 'strategy.list', 'strategy.preview', 'strategy.use', 'strategy.save',
   'project.strategy.get', 'project.strategy.list', 'project.strategy.set', 'project.strategy.remove', 'limits.refresh'];
 const state = { ...initialState(), connected: true, features: { readModel: true, ops: new Set(ops) },
   snapshot: { ...initialState().snapshot, at: 1800000000, executors, accounts: [], hosts: [], repos: [repo], tasks: [], planner: { agent: 'claude-code', runner: 'claude-code' } } } as any;
 const actions = createActionRunner({ call: api.call, waitFor: async () => true, refetch: () => {}, navigate: () => {} });
-const section = tab === 'rules' ? 'rules' : tab === 'profiles' ? 'profiles' : 'overview';
+const section = tab === 'rules' ? 'rules' : 'overview';
 render(<TaskContext.Provider value={{ state, api }}><ActionContext.Provider value={actions}><DensityContext.Provider value="settings"><SettingsPageContext.Provider value="dispatcher"><SettingsQueryContext.Provider value={{ repo: null, scope: null }}>
   <main className="u3-settings u3-settings-page">
     <DispatcherHead current={tab} />
