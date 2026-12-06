@@ -67,7 +67,7 @@ pub fn view(u: &V) -> UpdateView {
             "Waiting for work to finish",
             "warn",
             "…",
-            "The update will start after active work finishes, or within 2 minutes. Paused work resumes after the update.",
+            "The update will start after active work finishes. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.",
         ),
         "reserved" => (
             "Preparing update",
@@ -137,10 +137,9 @@ pub fn view(u: &V) -> UpdateView {
         let n = arr(&u["blockers"]).len();
         if n > 0 {
             owned_detail = Some(format!(
-                "Update will install when {n} running task{} finish{}, or within 2 minutes by pausing {}. Paused work resumes after the update.",
+                "Update will install when {n} running task{} finish{}. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.",
                 if n == 1 { "" } else { "s" },
                 if n == 1 { "es" } else { "" },
-                if n == 1 { "it" } else { "them" },
             ));
         }
     }
