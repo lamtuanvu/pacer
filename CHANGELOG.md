@@ -4,6 +4,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Changed
+
+- Desktop updates never wait forever. Work that can survive the update keeps running, as before. After 2 minutes, pacer pauses running tasks that still block the update. It stops them once they are recorded, and resumes them by retry after the update installs, rolls back or is cancelled; each retry keeps its worktree and explains the pause to the agent. After 10 minutes nothing blocks the update. See [Updates never wait forever](docs/desktop-updates.md#updates-never-wait-forever).
+
+### Fixed
+
+- Desktop updates no longer wait on runs left over from before the last restart of the Mac, or on internal queue leases whose release failed while the update database was busy.
+- A waiting update request clears itself once its version is installed another way, for example by hand.
+
 ## [0.21.0] - 2026-12-03
 
 ### Added
