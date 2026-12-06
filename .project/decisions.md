@@ -223,6 +223,16 @@ Scope: PR #1480 only. It covers UI-2, UI-18, UI-24 and CT-11 for these observati
 - A real executor run and the native front door on the live service.
 
 The live run on an earlier head passed four rows and left these open. Unit, Rust parity, browser fixture tests (`app-dispatch`), the independent code review and typecheck passed. The exception expires when the next release is published.
+### UI24-1477 — workflow tool routing, merge before the rendered and desktop checks
+
+Granted by @lamtuanvu on 2026-12-06 in chat ("Yes, grant them"), after the planner reported that the rendered and desktop observations of PR #1477 were not exercised.
+
+Scope: PR #1477 only. It covers UI-2, UI-18, UI-24 and CT-11 for these observations, which stay open at merge:
+- A capable executor launching for a step with `needs`, a busy capable executor being refused, and an in-flight edit that changes the route.
+- Dismissing a fan-out branch, and the planner wake after a refused route.
+- The terminal dashboard run screen and the web and native desktop run view rendering the changed run gate.
+
+The live run on the reviewed head passed five rows and left these open. Unit, interleave and parity tests, the independent code review and typecheck passed. The exception expires when the next release is published.
 
 
 ## Open decisions

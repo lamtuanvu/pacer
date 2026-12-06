@@ -7105,7 +7105,7 @@ Params JSON Schema:
 
 ### `run.get`
 
-One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).
+One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, or a live run grant for its own run (expect_rev for sync/publish).
 
 Params JSON Schema:
 
