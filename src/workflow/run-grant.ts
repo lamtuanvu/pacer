@@ -4,10 +4,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
+import { authorizeWorkGrant } from "../dispatch/work";
+import { authorizeEnforcementToken } from "../dispatch/enforcement-token";
 import { dispatchDatabase } from "../dispatch/store";
 import { getQuestion, getRun, rootRunId, stepByTask, workflowDatabase } from "./store";
 import { getTurn } from "./wakeups";
 import { awaitsReview } from "./review";
+import { crossRunReadError, isRunReadOp, runParticipant } from "./run-read";
 
 export const RUN_GRANT_KIND = "run";
 
@@ -208,12 +211,145 @@ export function orchestratorTaskIdForGrant(ctx: Ctx, grant: RunGrant): string | 
   return getTurn(ctx, grant.turnId)?.taskId;
 }
 
-/** Core gate for a `PACER_RUN_GRANT` caller: only RUN_GRANT_OPS on this run. */
+function taskEnv(ctx: Ctx): string | undefined {
+  const id = ctx.env.PACER_TASK_ID;
+  return typeof id === "string" && id ? id : undefined;
+}
+
+/**
+ * The task a work-grant bearer is bound to. An invalid grant is not a
+ * participant and does not fall through to ambient task identity.
+ */
+function workGrantTaskId(ctx: Ctx): string | null {
+  const token = ctx.env.PACER_WORK_GRANT;
+  if (!token) return null;
+  try {
+    return authorizeWorkGrant(ctx, token).taskId;
+  } catch (error) {
+    if (error instanceof CoreError) return null;
+    throw error;
+  }
+}
+
+function enforcementTaskId(ctx: Ctx): string | null {
+  const token = ctx.env.PACER_ENFORCEMENT_TOKEN;
+  if (!token) return null;
+  try {
+    return authorizeEnforcementToken(ctx, token).taskId;
+  } catch (error) {
+    if (error instanceof CoreError) return null;
+    throw error;
+  }
+}
+
+/**
+ * The one verified principal for a run read. A presented credential wins over
+ * ambient `PACER_TASK_ID`. An invalid credential, or a task id that disagrees
+ * with it, is not a participant. With no credential, a plain-mode step's task
+ * id may be. Never forged from the role name alone.
+ */
+export function callerRunParticipant(ctx: Ctx): { taskId: string; runId: string } | null {
+  const envId = taskEnv(ctx);
+  if (ctx.env.PACER_RUN_GRANT) {
+    const grant = verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT);
+    if (!grant) return null;
+    const taskId = orchestratorTaskIdForGrant(ctx, grant);
+    if (!taskId || (envId && envId !== taskId)) return null;
+    return runParticipant(ctx, taskId);
+  }
+  if (ctx.env.PACER_WORK_GRANT) {
+    const granted = workGrantTaskId(ctx);
+    if (!granted || (envId && envId !== granted)) return null;
+    return runParticipant(ctx, granted);
+  }
+  if (ctx.env.PACER_ENFORCEMENT_TOKEN) {
+    const granted = enforcementTaskId(ctx);
+    if (!granted || (envId && envId !== granted)) return null;
+    return runParticipant(ctx, granted);
+  }
+  if (!envId) return null;
+  return runParticipant(ctx, envId);
+}
+
+/**
+ * Decision reasons stay with the person. A presented credential or a resolved
+ * run participant is the same principal the read was authorized as, so the log
+ * is omitted even when the role env is unset.
+ */
+export function includeRunDecisions(ctx: Ctx): boolean {
+  if (ctx.env.PACER_RUN_GRANT || ctx.env.PACER_WORK_GRANT || ctx.env.PACER_ENFORCEMENT_TOKEN || ctx.env.PACER_ASSISTANT_GRANT) return false;
+  if (callerRunParticipant(ctx)) return false;
+  if (ctx.env.PACER_ROLE === "orchestrator" || ctx.env.PACER_ROLE === "executor") return false;
+  return true;
+}
+
+/**
+ * Plain-mode step: an executor with no bearer whose task row is a live step.
+ * The read stays on this ctx so it does not pick up the operator token.
+ */
+export function plainParticipantRead(ctx: Ctx, op: string): boolean {
+  if (ctx.env.PACER_WORK_GRANT || ctx.env.PACER_RUN_GRANT || ctx.env.PACER_ASSISTANT_GRANT || ctx.env.PACER_ENFORCEMENT_TOKEN) return false;
+  if (ctx.env.PACER_ROLE !== "executor") return false;
+  if (!isRunReadOp(op)) return false;
+  return callerRunParticipant(ctx) !== null;
+}
+
+/**
+ * Strict step with only its enforcement credential. The four reads stay on
+ * this principal. A work grant, run grant or assistant grant is a different
+ * credential and does not use this path.
+ */
+export function enforcementParticipantRead(ctx: Ctx, op: string): boolean {
+  if (!ctx.env.PACER_ENFORCEMENT_TOKEN) return false;
+  if (ctx.env.PACER_WORK_GRANT || ctx.env.PACER_RUN_GRANT || ctx.env.PACER_ASSISTANT_GRANT) return false;
+  if (ctx.env.PACER_ROLE !== "executor") return false;
+  if (!isRunReadOp(op)) return false;
+  return callerRunParticipant(ctx) !== null;
+}
+
+/**
+ * Denial for a run.get target, or null when this caller may read it. Own-tree
+ * grant targets stay allowed even when the orchestrator task row cannot be
+ * resolved. Another run requires a resolved participant, a project key stored
+ * at creation on both runs, and an open run_peer route. Missing and narrowed
+ * targets share one not-found text. Unresolved identity adds a hint.
+ */
+export function runReadDenial(ctx: Ctx, targetRunId: string): CoreError | null {
+  const token = ctx.env.PACER_RUN_GRANT;
+  if (token) {
+    const grant = verifyRunGrant(ctx, token);
+    if (grant && runInGrant(ctx, grant, targetRunId)) return null;
+  }
+  const reader = callerRunParticipant(ctx);
+  if (!reader) return new CoreError("not_found", `unknown run ${targetRunId}`);
+  return crossRunReadError(ctx, reader, targetRunId);
+}
+
+/** Whether `runReadDenial` allows this caller to read the target. */
+export function canReadRun(ctx: Ctx, targetRunId: string): boolean {
+  return runReadDenial(ctx, targetRunId) === null;
+}
+
+/** Core gate for a `PACER_RUN_GRANT` caller: writes stay on this run; reads may cross. */
 export function authorizeRunGrantOperation(ctx: Ctx, name: string, params: unknown): void {
   const token = ctx.env.PACER_RUN_GRANT;
   if (!token) throw new CoreError("not_allowed", "A run grant is required");
   const grant = verifyRunGrant(ctx, token);
   if (!grant) throw new CoreError("not_allowed", "Expired or revoked run grant");
+  const envId = taskEnv(ctx);
+  const taskId = orchestratorTaskIdForGrant(ctx, grant);
+  if (envId && taskId && envId !== taskId) {
+    throw new CoreError("not_allowed", "Credential does not match the task identity");
+  }
+  if (isRunReadOp(name)) {
+    if (name === "run.get") {
+      const id = (params as { id?: unknown } | null)?.id;
+      if (typeof id !== "string" || !id) throw new CoreError("invalid_input", "Run id is required");
+      const denial = runReadDenial(ctx, id);
+      if (denial) throw denial;
+    }
+    return;
+  }
   if (!(RUN_GRANT_OPS as readonly string[]).includes(name)) {
     throw new CoreError("not_allowed", "Operation is not allowed by this run grant");
   }

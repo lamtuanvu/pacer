@@ -5,8 +5,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { connectClient } from "../api/client";
+import { ApiError } from "../api/client-types";
 import { assertCallerCanInvoke } from "../api/caller-policy";
 import { callOp, type OpDeps } from "../api/ops";
+import { CoreError } from "../core/errors";
+import { plainParticipantRead } from "../workflow/run-grant";
 import { stepAwaitsReview, WAITING_FOR_REVIEW } from "../view-model/run-tree";
 import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
@@ -25,8 +28,9 @@ const STEP_USAGE = "usage: pacer step result --json '<JSON object>' | --file <pa
 async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps: OpDeps): Promise<unknown> {
   assertCallerCanInvoke(ctx, op, params);
   // Tests force in-process; a run grant otherwise selects HTTP only (API-5b).
-  if (ctx.env.PACER_API === "inprocess") return callOp(ctx, op, params, deps);
-  const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
+  // A plain-mode step has no bearer: the read stays on this participant ctx.
+  if (ctx.env.PACER_API === "inprocess" || plainParticipantRead(ctx, op)) return callOp(ctx, op, params, deps);
+  const client = await connectClient(ctx, { protocol: 3, opDeps: deps, op });
   try {
     return client.kind === "inprocess" ? await callOp(ctx, op, params, deps) : await client.call(op, params);
   } finally { client.close(); }
@@ -161,6 +165,29 @@ interface StepLike {
   routing?: { chosen: string | null; why: string; missing?: string[] };
 }
 
+function errorCode(error: unknown): string {
+  if (error instanceof CoreError || error instanceof ApiError) return error.code;
+  return "";
+}
+
+/** A scoped reader may show a run it was allowed to get even when question.list
+ *  is outside that credential. The question grant is not widened. */
+function scopedRunReader(ctx: Ctx): boolean {
+  return ctx.env.PACER_ROLE === "executor"
+    || ctx.env.PACER_ROLE === "orchestrator"
+    || !!ctx.env.PACER_WORK_GRANT
+    || !!ctx.env.PACER_RUN_GRANT;
+}
+
+async function openQuestions(ctx: Ctx, runId: string, deps: OpDeps): Promise<OpenQuestion[]> {
+  try {
+    return await call(ctx, "question.list", { run: runId, status: "open" }, deps) as OpenQuestion[];
+  } catch (error) {
+    if (scopedRunReader(ctx) && (errorCode(error) === "not_allowed" || errorCode(error) === "not_found")) return [];
+    throw error;
+  }
+}
+
 function runListLine(r: RunLike): string {
   const bits = [r.id, r.status, `${r.workflow}@${r.version}`, r.priority ?? "normal"];
   if (r.pausedReason) bits.push(`paused:${r.pausedReason}`);
@@ -223,7 +250,7 @@ export async function runCmd(args: string[], ctx: Ctx, deps: OpDeps = {}): Promi
         run: RunLike; steps: StepLike[]; pendingApproval?: { stepId: string };
       };
       if (json) return { code: 0, out: terminalJson(got, 2), err: "" };
-      const questions = await call(ctx, "question.list", { run: pos[0], status: "open" }, deps) as OpenQuestion[];
+      const questions = await openQuestions(ctx, pos[0], deps);
       return { code: 0, out: [renderRun(got.run, got.steps), ...nextActions(ctx, got.run, got.steps, questions, got.pendingApproval).map(terminalText)].join("\n"), err: "" };
     }
     if (sub === "answer" || sub === "stop") {
