@@ -133,21 +133,32 @@ export async function finishWork(ctx: Ctx, leaseId: string): Promise<void> { fin
  * survivor leases and the stored work they cover do not block; the native helper verifies
  * each survivor process before it installs. Every other lease, start and stored record blocks.
  */
-export async function reserveIdle(ctx: Ctx, transactionId: string, options: { survivors?: boolean; target?: string } = {}): Promise<{ reserved: boolean; blockers: Blocker[] }> {
+/**
+ * `force` is the never-wait-forever fallback (src/update/desktop/pause.ts): blockers it calls
+ * ignorable do not block, Orca-bound work stops blocking, and at level 2 nothing does. The native
+ * helper accepts a reservation only beside survivor leases, so ignored leases are removed from the
+ * admission state, and only when that lets this reservation succeed.
+ */
+export type ForcedReservation = { level: 1 | 2; ignorable: (blocker: Blocker) => boolean };
+export async function reserveIdle(ctx: Ctx, transactionId: string, options: { survivors?: boolean; target?: string; force?: ForcedReservation } = {}): Promise<{ reserved: boolean; blockers: Blocker[] }> {
   assertIdentifier(transactionId);
   await reconcileAdmission(ctx);
-  const external = await externalBlockers(ctx);
+  const force = options.force;
+  const external = force ? [] : await externalBlockers(ctx);
   return mutate(ctx, (state, db) => {
     pruneDeadLocalLeases(state);
     if (optionalFence(db)?.transaction) throw new CoreError("conflict", "Reconciliation maintenance is reserved");
     if (state.reservation && state.reservation !== transactionId) throw new CoreError("conflict", "Desktop reservation conflict");
     const survivors = options.survivors && options.target ? state.leases.filter(lease => survivorLease(lease, options.target!)) : [];
+    const dropped = force ? state.leases.filter(lease => !survivors.includes(lease)
+      && (force.level >= 2 || !!lease.orca || force.ignorable(lease.blocker))) : [];
     const blockers = [
-      ...state.leases.filter(lease => !survivors.includes(lease)).map(lease => lease.blocker),
-      ...storedBlockers(ctx).filter(blocker => !coveredBySurvivor(ctx, blocker, survivors)),
+      ...state.leases.filter(lease => !survivors.includes(lease) && !dropped.includes(lease)).map(lease => lease.blocker),
+      ...storedBlockers(ctx).filter(blocker => !coveredBySurvivor(ctx, blocker, survivors) && !force?.ignorable(blocker)),
       ...external,
     ];
     if (blockers.length) return { reserved: false, blockers };
+    if (dropped.length) state.leases = state.leases.filter(lease => !dropped.includes(lease));
     state.reservation = transactionId;
     if (survivors.length) state.survivors = true; else delete state.survivors;
     return { reserved: true, blockers: [] };

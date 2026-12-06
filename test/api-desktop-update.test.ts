@@ -18,11 +18,13 @@ import { readUpdate, writeUpdate } from "../src/update/desktop/store";
 import type { Candidate, Installation, UpdateStatus } from "../src/update/desktop/types";
 import { fakeCtx } from "./helpers";
 
+import type { PauseDeps } from "../src/update/desktop/pause";
+import { PAUSE_AFTER_MS, FORCE_AFTER_MS } from "../src/update/desktop/pause";
 const candidate: Candidate = { version: "1.1.0", arch: "aarch64", sha256: "a".repeat(64), signature: "private-signature", url: "https://example.invalid/private-archive", protocolMajors: [3], rollbackCompatible: true, notes: "New release" };
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanups.splice(0)) fn(); });
 function deferred<T>() { let resolve!: (v:T) => void; const promise = new Promise<T>(r=>{resolve=r;}); return {promise,resolve}; }
-function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attached"; hold?: Promise<void>; holdDownload?: Promise<void>; afterAuthorized?: Promise<void>; authorize?: Promise<boolean>; late?: boolean; lostAck?: boolean; reservation?: Promise<void>; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void>; rejectChannel?: boolean } = {}) {
+function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attached"; hold?: Promise<void>; holdDownload?: Promise<void>; afterAuthorized?: Promise<void>; authorize?: Promise<boolean>; late?: boolean; lostAck?: boolean; reservation?: Promise<void>; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void>; rejectChannel?: boolean; reserve?: (options: any) => { reserved: boolean; blockers: any[] }; pause?: PauseDeps } = {}) {
   const ctx = fakeCtx(); mkdirSync(ctx.pacerHome);
   const installation: Installation = { id: "desktop", appPath: "/tmp/private-desktop.app", bundleId:"dev.pacer.desktop", ownerUid:process.getuid?.()??0, arch:"aarch64", pacerHome:ctx.pacerHome, port:7433, serviceLabel:"com.pacer.serve", ownership:options.ownership??"managed", version:"1.0.0" };
   const closed=deferred<void>(); let visible=!options.late; let alive=true, boot="boot-1", now=100, reconnects=0;
@@ -59,7 +61,8 @@ function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attach
   }};
   const runtime=createDesktopUpdateRuntime(()=>ctx,{native,adapter:factory,clock:{nowS:()=>now,monotonicMs:()=>now*1000,bootId:()=>boot},random:()=>0,
     schedule:(callback,delay)=>{scheduled.push({callback,delay});return()=>{};},publish:async status=>{await options.publish?.(status);publications.push(status);},
-    admission:{reserveIdle:async(_ctx,_tx,reserveOptions)=>{calls.push("reserve");reserveOptionsSeen.push(reserveOptions);reserveEntered.resolve();await options.reservation;return{reserved:true,blockers:[]};},releaseReservation:async()=>{calls.push("release");await options.release?.();},reconcileAdmission:async()=>{}},
+    admission:{reserveIdle:async(_ctx,_tx,reserveOptions)=>{calls.push("reserve");reserveOptionsSeen.push(reserveOptions);reserveEntered.resolve();await options.reservation;return options.reserve?options.reserve(reserveOptions):{reserved:true,blockers:[]};},releaseReservation:async()=>{calls.push("release");await options.release?.();},reconcileAdmission:async()=>{}},
+    ...(options.pause?{pause:options.pause}:{}),
     handover:async()=>{handovers.push(readUpdate(ctx,"desktop").phase);handoverAfter.push([...calls]);return{summary:"handed over"};},
   });
   if(options.autoDownload===false){const record=readUpdate(ctx,installation.id);writeUpdate(ctx,{...record,autoDownload:false},record.revision);}
@@ -879,4 +882,57 @@ test("a waiting restart whose version is already installed clears itself instead
   expect(f.calls).not.toContain("reserve");
   expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "idle", candidate: null, transactionId: null });
   expect(f.runtime.status("desktop").phase).toBe("idle");
+});
+
+test("an update never waits forever: work is paused after the grace period, then resumed", async () => {
+  const states = new Map<string, string>([["t-20261206-000000-aaaa", "running"]]);
+  const stopped: string[] = [], resumed: string[] = [];
+  const pause: PauseDeps = { state: (_c, id) => states.get(id) ?? null, stop: (_c, id) => { stopped.push(id); states.set(id, "stopped"); },
+    resume: async (_c, id) => { resumed.push(id); states.set(id, "running"); }, log: () => {} };
+  const blocker = { kind: "task", id: "t-20261206-000000-aaaa", label: "Task" };
+  const levels: unknown[] = [];
+  const f = fixture({ pause, reserve: (options: any) => { levels.push(options?.force?.level ?? 0);
+    return options?.force?.ignorable(blocker) ? { reserved: true, blockers: [] } : { reserved: false, blockers: [blocker] }; } });
+  await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  await f.runtime.tick(); await f.runtime.settled();
+  expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "waiting", blockers: [blocker] });
+  expect(stopped).toEqual([]);
+  f.setNow(100 + PAUSE_AFTER_MS / 1000);
+  await f.runtime.tick(); await f.runtime.settled();
+  expect(stopped).toEqual(["t-20261206-000000-aaaa"]);
+  expect(levels).toEqual([0, 1]);
+  expect(f.runtime.status("desktop")).toMatchObject({ phase: "complete", current: "1.1.0" });
+  // The settled update resumes what it paused, once.
+  await f.runtime.tick(); await f.runtime.tick();
+  expect(resumed).toEqual(["t-20261206-000000-aaaa"]);
+});
+
+test("cancelling an update that paused work resumes it", async () => {
+  const states = new Map<string, string>([["t-20261206-000000-bbbb", "running"]]);
+  const resumed: string[] = [];
+  const pause: PauseDeps = { state: (_c, id) => states.get(id) ?? null, stop: (_c, id) => { states.set(id, "stopped"); },
+    resume: async (_c, id) => { resumed.push(id); }, log: () => {} };
+  const blocker = { kind: "task", id: "t-20261206-000000-bbbb", label: "Task" };
+  // A lease that never goes away keeps the update waiting even at level 1.
+  const f = fixture({ pause, reserve: (options: any) => (options?.force?.level ?? 0) >= 2 ? { reserved: true, blockers: [] } : { reserved: false, blockers: [blocker, { kind: "operation", id: "op", label: "Busy" }] } });
+  await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  await f.runtime.tick();
+  f.setNow(100 + PAUSE_AFTER_MS / 1000); await f.runtime.tick();
+  expect(states.get("t-20261206-000000-bbbb")).toBe("stopped");
+  expect(readUpdate(f.ctx, "desktop").phase).toBe("waiting");
+  expect(resumed).toEqual([]);
+  await f.runtime.cancel(f.request("cancel")); await f.runtime.tick();
+  expect(resumed).toEqual(["t-20261206-000000-bbbb"]);
+});
+
+test("after the force deadline nothing blocks the update", async () => {
+  const pause: PauseDeps = { state: () => null, stop: () => {}, resume: async () => {}, log: () => {} };
+  const f = fixture({ pause, reserve: (options: any) => (options?.force?.level ?? 0) >= 2 ? { reserved: true, blockers: [] } : { reserved: false, blockers: [{ kind: "operation", id: "op", label: "Busy" }] } });
+  await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  await f.runtime.tick();
+  f.setNow(100 + FORCE_AFTER_MS / 1000); await f.runtime.tick(); await f.runtime.settled();
+  expect(f.runtime.status("desktop")).toMatchObject({ phase: "complete", current: "1.1.0" });
 });
