@@ -204,6 +204,8 @@ test.skipIf(!front)("dispatch work-graph reads match forced forwarding with exac
     ["dispatch.list", { limit: 101 }], ["dispatch.list", { limit: 2.5 }], ["dispatch.list", { limit: "5" }],
     ["dispatch.list", { before: "😀".repeat(129), relation: 1 }],
     ["dispatch.list", { relation: null }],
+    ["dispatch.list", { relation: "all", exclude_run_steps: "yes" }],
+    ["dispatch.list", { relation: "all", exclude_run_steps: null }],
     ["dispatch.list", "roots"],
   ];
   const requests = cases.map(([op, params], index) => request(index + 2, op, params));

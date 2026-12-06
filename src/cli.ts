@@ -20,7 +20,7 @@ import { callOp } from "./api/ops";
 import { recheckDiagnostic } from "./core/doctor-fix";
 import { doctor as setupDoctor } from "./core/setup";
 import { readTask } from "./tasks/store";
-import { isEngineOwnedKind } from "./tasks/engine-owned";
+import { pageVisibleTasks } from "./workflow/task-page";
 import { connectClient } from "./api/client";
 import { reportCommand, reportDestination, agentHook } from "./session/reports";
 import { openSession, sessionInfo } from "./session/service";
@@ -105,7 +105,7 @@ const USAGE = `usage: pacer <command>
   review <task-id> --accept|--reject|--send-back|--retry-on <executor> [--note <text>] [--kind <k>] [--json] record review
   task request-review <task-id> --note <text> [--expect-rev <n>] [--json] request a human decision
   dismiss <task-id...>                           hide settled tasks
-  tasks [<task-id>] [--all] [--json]             recent tasks, including archives with --all
+  tasks [<task-id>] [--all] [--json] [--include-run-steps]  recent tasks; --include-run-steps adds workflow step tasks
   tasks prune [--dry-run] [--json]               archive old settled tasks
   tasks restore <task-id> [--json]               restore archived artifacts
   executor set <id> [--enabled true|false] [--model <m>] [--max-tasks <n>]
@@ -369,7 +369,7 @@ async function controlProgress(ctx:Ctx,t:TaskRecord):Promise<string> {
 }
 
 async function tasksCmd(args: string[], ctx: Ctx): Promise<Result> {
-  const { opts, pos } = parseFlags(args, ["json", "all", "dry-run"]);
+  const { opts, pos } = parseFlags(args, ["json", "all", "dry-run", "include-run-steps"]);
   if (pos[0] === "prune" || pos[0] === "restore") {
     const client = await connectTaskClient(ctx);
     try {
@@ -395,8 +395,11 @@ async function tasksCmd(args: string[], ctx: Ctx): Promise<Result> {
       return { code: 0, out: opts.json ? JSON.stringify(summarizeTask(t), null, 1) : [renderTask(t),(await controlProgress(ctx,t))].filter(Boolean).join("\n"), err: "" };
     } catch (e) { return { code: 2, out: "", err: explain(e) }; }
   }
-  const list = core.tasks.list(ctx, { all: opts.all === true, ...(opts.all === true ? { limit: Infinity } : {}) })
-    .filter(t => !isEngineOwnedKind(t.kind));
+  const list = pageVisibleTasks(ctx, {
+    all: opts.all === true,
+    ...(opts.all === true ? { limit: Infinity } : {}),
+    includeRunSteps: opts["include-run-steps"] === true,
+  }).tasks;
   if (opts.json) return { code: 0, out: JSON.stringify(list.map(summarizeTask), null, 1), err: "" };
   if (!list.length) return { code: 0, out: "no tasks yet", err: "" };
   return {

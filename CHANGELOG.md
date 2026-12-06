@@ -24,11 +24,15 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Changed
 
+- Ordinary task lists, the Tasks screen, and running and queued counts omit workflow run step tasks. The snapshot keeps those tasks, marked `runStep`, so a run, the Live board, an open step and host capacity still see the executor and whether it has stalled. `task.list` and `pacer tasks` skip hidden rows before the page limit. `pacer tasks --include-run-steps` and `task.list` with `include_run_steps: true` show them. Opening one by id still works, and Needs you still lists their questions. Orchestrate and workflow-root tasks stay omitted.
 - Settings → Dispatcher is now one page, **Who can run what**. It shows the active profile, warnings with their fixes, the order pacer applies its rules (repository, task-kind and default lists, then how it picks), profile switching with an inline comparison, and **Try a task**. The separate Profiles tab is gone; `#/settings/profiles` opens the new page.
 - While a desktop update waits, Settings → Updates and the terminal dashboard say that pacer pauses running tasks after about 2 minutes so the update can install, and that paused work resumes afterwards.
 
 ### Fixed
 
+- Stopping or reviewing an orchestrate or workflow-root task no longer puts that task back on the Tasks screen or the Dispatch ledger. A task event keeps a run step's stalled state and an open agent session, and clears them when they are over. The Dispatch inspector and repository counts follow the same ordinary-task rule as the ledger. The web client's 200-row window counts pinned rows inside the cap, including when a pinned row settles, so it matches the service.
+- The Tasks screen and the Dispatch running ledger no longer list the workflow engine root or a run step. `dispatch.list` with `exclude_run_steps` skips both before the page limit; an unfiltered list and dispatch by id still return them. An engine-owned row carries `engineOwned: true`.
+- A full page of newer queued run steps no longer drops an ordinary task or a still-running step from the snapshot, and no longer zeroes machine or host capacity. Ordinary tasks and run steps each keep their own 200-row window. Running tasks and unanswered questions stay beyond that cap. Capacity counts the running records themselves. The web client keeps the same rows when it applies a task event.
 - After the target version was installed by hand, Settings → Updates no longer shows a stale "Desktop update adapter could not complete the operation" error; the update status returns to up to date.
 
 ## [0.21.1] - 2026-12-06
@@ -191,7 +195,6 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - A task that a workflow review is waiting on cannot be dismissed, archived or cleaned (also on a remote host) and keeps its worktree, and "Send back to resolve" reports success only when the task actually resumed; a task already dismissed or without its worktree says so and keeps the conflict.
 - A generated run whose code cannot be added to the run branch is shown in Needs you with the reason.
 - Settings › Dispatcher › Overview shows **Native subagent control** again, below the redesigned Overview content: each executor's certification status, **Verify control** and the scheduled-probe consent buttons. The section had not been rendered since 0.13.0, so executors could only be certified or consent answered from the terminal. With no registered repository it now says so and reads nothing, and the "View agents" link is underlined. Each result appears beside its executor and only under the repository it came from; an in-progress line or an old error is cleared, and a "verified" message goes when a later reading says otherwise. Verify and consent buttons stay focusable and ignore repeat presses while a request runs. When the button that had focus goes away during or after its action, focus moves once to that action's status, which shows a focus ring, even if a service update removes the button before the action replies or another action was started in between. A status that holds focus is never emptied. While a check or consent answer is running, its line stays and unavailable buttons say why. The probe and consent operations are unchanged.
-
 
 ## [0.18.8] - 2026-11-26
 

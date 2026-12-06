@@ -242,6 +242,7 @@ pub fn op_schemas(input: &Value) -> Value {
         ("task.delegate", "model"),
         ("task.delegate", "dispatch"),
         ("task.list", "q"),
+        ("task.list", "include_run_steps"),
         ("routing.route", "difficulty"),
         ("client.register", "capture"),
         ("client.register", "notification_permission"),

@@ -200,6 +200,8 @@ JSON contracts:
 The task summary matches MCP task_status; delegate keeps returning the full task record.
 The text form of `pacer tasks` and `pacer tasks <id>` shows `executor · account · model` for the in-flight attempt, else the latest one.
 
+`pacer tasks` omits workflow run step tasks (a workflow step, its retry, or work it delegated) and engine-owned tasks (`orchestrate` and `workflow-root`). `--include-run-steps` adds the step tasks and still omits engine-owned tasks. `--all` includes archived ordinary records; step tasks stay omitted unless `--include-run-steps` is also set. `pacer tasks <id>` shows a step or an engine-owned task by id, including an archived record.
+
 When `--executor` names an executor that cannot run (for example signed out,
 blocked, out of quota or at its limit), pacer keeps its fallback behavior and
 runs the next eligible executor, but records it: `executorFallback` (task record)

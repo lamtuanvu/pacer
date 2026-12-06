@@ -13,6 +13,9 @@ import type { Ctx } from "../types";
 import { requirementsSchema, preferencesSchema } from "./types";
 import { appendWorkEvent, boundedJson, dispatchDatabase } from "./store";
 import { pidAlive } from "../link/pid";
+import { isEngineOwnedKind } from "../tasks/engine-owned";
+import { visibleOnOrdinarySurface } from "../workflow/ordinary-visibility";
+import { isRunStepRecord, loadRunStepIndex } from "../workflow/ordinary-list";
 
 export const workOptionsSchema = z.object({
   requirements: requirementsSchema.default({}), preferences: preferencesSchema.default({models:[], strengths:[]}), model: z.string().min(1).max(256).optional(),
@@ -201,13 +204,41 @@ function listTokens(ctx:Ctx,id:string,attempts:Parameters<typeof attemptsWithTok
  const {total,lowerBound,measuredAttempts,partialAttempts}=rollupTokens(itemsOf(attemptsWithTokens(ctx,id,attempts)));
  return measuredAttempts+partialAttempts?{total,lowerBound,measuredAttempts,partialAttempts}:null;
 }
-export function listWork(ctx:Ctx,filter:{relation?:"roots"|"children"|"all";state?:string;repo?:string;before?:string;limit?:number}={}){
+export function listWork(ctx:Ctx,filter:{relation?:"roots"|"children"|"all";state?:string;repo?:string;before?:string;limit?:number;excludeRunSteps?:boolean}={}){
  const relation=filter.relation??"roots",limit=Math.min(100,Math.max(1,filter.limit??50));
- const rows=dispatchDatabase(ctx).query<NodeRow,[string,string,string,string,string,string,string,string,string,number]>(
+ const index=loadRunStepIndex(ctx);
+ const query=dispatchDatabase(ctx).query<NodeRow,[string,string,string,string,string,string,string,string,string,number]>(
   "SELECT n.* FROM work_nodes n JOIN tasks t ON t.id=n.task_id WHERE (?='all' OR (?='roots' AND n.parent_id IS NULL) OR (?='children' AND n.parent_id IS NOT NULL)) AND (?='' OR (CASE WHEN t.state='running' AND json_extract(t.record,'$.question.text') IS NOT NULL AND json_extract(t.record,'$.question.answer') IS NULL THEN 'needs_input' ELSE t.state END)=?) AND (?='' OR json_extract(t.record,'$.repo.key')=?) AND (?='' OR n.task_id<?) ORDER BY n.task_id DESC LIMIT ?"
- ).all(relation,relation,relation,filter.state??"",filter.state??"",filter.repo??"",filter.repo??"",filter.before??"",filter.before??"",limit+1);
- const page=rows.slice(0,limit);
- return{tasks:page.flatMap(r=>{const task=readTask(ctx,r.task_id);if(!task)return[];const accountModel=taskAccountModel(task);return[{id:task.id,parentId:r.parent_id,rootId:r.root_id,depth:r.depth,title:task.title??task.brief.goal,state:visibleTaskState(task),rev:task.rev,executor:task.executor??task.requestedExecutor,account:accountModel.account,model:accountModel.model,createdAt:task.createdAt,review:task.review??null,branch:listBranch(task),tokens:listTokens(ctx,task.id,task.attempts)}];}),next:rows.length>limit?page.at(-1)?.task_id??null:null};
+ );
+ const fetch=(before:string,count:number)=>query.all(relation,relation,relation,filter.state??"",filter.state??"",filter.repo??"",filter.repo??"",before,before,count);
+ const rowOf=(r:NodeRow)=>{
+  const task=readTask(ctx,r.task_id);if(!task)return null;
+  const accountModel=taskAccountModel(task);
+  const runStep=isRunStepRecord(task,index);
+  const engineOwned=isEngineOwnedKind(task.kind);
+  return{id:task.id,parentId:r.parent_id,rootId:r.root_id,depth:r.depth,title:task.title??task.brief.goal,state:visibleTaskState(task),rev:task.rev,executor:task.executor??task.requestedExecutor,account:accountModel.account,model:accountModel.model,createdAt:task.createdAt,review:task.review??null,branch:listBranch(task),tokens:listTokens(ctx,task.id,task.attempts),...(runStep?{runStep:true as const}:{}),...(engineOwned?{engineOwned:true as const}:{})};
+ };
+ if(!filter.excludeRunSteps){
+  const rows=fetch(filter.before??"",limit+1),page=rows.slice(0,limit);
+  return{tasks:page.flatMap(r=>{const row=rowOf(r);return row?[row]:[];}),next:rows.length>limit?page.at(-1)?.task_id??null:null};
+ }
+ const visible:NonNullable<ReturnType<typeof rowOf>>[]=[];
+ let cursor=filter.before??"";
+ while(visible.length<=limit){
+  const batch=fetch(cursor,Math.max(21,limit+1-visible.length+20));
+  if(!batch.length)break;
+  const last=batch[batch.length-1]!.task_id;
+  if(cursor===last)break;
+  for(const r of batch){
+   const row=rowOf(r);
+   if(!row||!visibleOnOrdinarySurface(row))continue;
+   visible.push(row);
+   if(visible.length>limit)break;
+  }
+  cursor=last;
+  if(visible.length>limit)break;
+ }
+ return{tasks:visible.slice(0,limit),next:visible.length>limit?visible[limit-1]!.id:null};
 }
 export function workTree(ctx:Ctx,id:string){
   const root=getWork(ctx,id);if(!root)throw new CoreError("unknown_task","Unknown work");

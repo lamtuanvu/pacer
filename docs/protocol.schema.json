@@ -2674,6 +2674,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 100
+        },
+        "exclude_run_steps": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -7137,6 +7140,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "include_run_steps": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

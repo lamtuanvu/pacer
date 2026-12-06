@@ -2982,7 +2982,7 @@
     }
   },
   "dispatch.list": {
-    "description": "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`.",
+    "description": "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`. A run step row carries runStep: true. An orchestrate or workflow-root row carries engineOwned: true. exclude_run_steps omits run steps and those engine-owned rows before the page limit, for the ordinary Tasks screen and the Dispatch ledger. An unfiltered list and dispatch by id still return them.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3021,6 +3021,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 100
+        },
+        "exclude_run_steps": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -8109,7 +8112,7 @@
     }
   },
   "task.list": {
-    "description": "Recent tasks, newest first, always returned as a cursor page.",
+    "description": "Recent tasks, newest first, always returned as a cursor page. Run step tasks (a workflow step, its retry, or work it delegated) are omitted unless include_run_steps is true. Orchestrate and workflow-root tasks stay omitted.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -8160,6 +8163,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "include_run_steps": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
