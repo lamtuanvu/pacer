@@ -936,3 +936,24 @@ test("after the force deadline nothing blocks the update", async () => {
   f.setNow(100 + FORCE_AFTER_MS / 1000); await f.runtime.tick(); await f.runtime.settled();
   expect(f.runtime.status("desktop")).toMatchObject({ phase: "complete", current: "1.1.0" });
 });
+
+test("a failed handoff for a version installed by hand clears on reconnect instead of showing an error", async () => {
+  const f = fixture({ late: true });
+  f.seedPending("waiting");
+  const seeded = readUpdate(f.ctx, "desktop");
+  writeUpdate(f.ctx, { ...seeded, phase: "error", requestId: null, requestedBy: null, requesterBootId: null, error: { code: "pre_handoff", message: "Desktop update adapter could not complete the operation" } }, seeded.revision);
+  f.session.installation.version = "1.1.0"; // the user installed the target by hand
+  await f.runtime.start(); f.register(); await f.runtime.tick(); await f.runtime.settled();
+  expect(f.calls).toContain("release");
+  expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "idle", candidate: null, transactionId: null, error: null });
+  expect(f.runtime.status("desktop").phase).toBe("idle");
+});
+
+test("a failed handoff for a newer version keeps its error and transaction", async () => {
+  const f = fixture({ late: true });
+  f.seedPending("waiting");
+  const seeded = readUpdate(f.ctx, "desktop");
+  writeUpdate(f.ctx, { ...seeded, phase: "error", requestId: null, requestedBy: null, requesterBootId: null, error: { code: "pre_handoff", message: "Desktop update adapter could not complete the operation" } }, seeded.revision);
+  await f.runtime.start(); f.register(); await f.runtime.tick(); await f.runtime.settled();
+  expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "error", candidate: { version: "1.1.0" } });
+});
