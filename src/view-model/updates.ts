@@ -173,8 +173,22 @@ export function desktopUpdateModel(current: string | null, report?: UpdateCheck)
 export function updateNoticeKey(status: UpdateStatus): string {
   return JSON.stringify([status.installationId, status.target]);
 }
-export function updateNotice(updates: UpdateStatus[] = [], dismissed: ReadonlySet<string>): UpdateStatus | null {
-  return updates.find(status => status.phase === "ready" && !!status.target && status.actions.includes("restart") && !dismissed.has(updateNoticeKey(status))) ?? null;
+/** Positive when `a` is a newer x.y.z release than `b`; null when either is not a plain version. */
+function newerRelease(a: string, b: string): boolean | null {
+  const parse = (v: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number);
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return null;
+  const d = x.map((part, i) => part - y[i]!).find(part => part !== 0) ?? 0;
+  return d > 0;
+}
+/**
+ * The ready, authorized update to offer, if any. It must be newer than both its installation's
+ * version and the running service (`running`): a stale entry must never offer a downgrade.
+ */
+export function updateNotice(updates: UpdateStatus[] = [], dismissed: ReadonlySet<string>, running?: string | null): UpdateStatus | null {
+  return updates.find(status => status.phase === "ready" && !!status.target && status.actions.includes("restart")
+    && newerRelease(status.target, status.current) !== false && (!running || newerRelease(status.target, running) !== false)
+    && !dismissed.has(updateNoticeKey(status))) ?? null;
 }
 
 const CONNECTION_ERROR_DETAIL: Record<string, string> = {

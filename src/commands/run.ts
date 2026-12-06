@@ -159,6 +159,7 @@ interface StepLike {
   result?: unknown;
   advancedAt?: number;
   trigger?: string;
+  routing?: { chosen: string | null; why: string; missing?: string[] };
 }
 
 function runListLine(r: RunLike): string {
@@ -179,6 +180,7 @@ function renderRun(run: RunLike, steps: StepLike[]): string {
   for (const step of steps) {
     const status = stepAwaitsReview(step) ? WAITING_FOR_REVIEW : step.status;
     lines.push([stepLabel(step), status, step.taskId ?? "-", ...(step.error ? [step.error] : [])].join("  "));
+    if (step.routing) lines.push(`  routing  ${step.routing.chosen || "none"}  ${step.routing.why}`);
   }
   return lines.map(terminalLine).join("\n");
 }

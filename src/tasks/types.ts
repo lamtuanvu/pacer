@@ -308,6 +308,17 @@ export interface TaskRecord {
   requestId?: string;
   /** The host created this task for a workflow step, or as its child or retry: it launches headless. */
   workflowStep?: boolean;
+  /**
+   * Host-only tool route for a workflow step (D9). Set when the step declares `needs`.
+   * `chosen` stays null until a runner that advertises every need is picked.
+   */
+  toolRoute?: {
+    needs: import("../workflow/schema").EvidenceNeed[];
+    qualified: string[];
+    missing: import("../workflow/schema").EvidenceNeed[];
+    chosen: string | null;
+    why: string;
+  };
   repo?: RepoRef;
   client?: string;
   /** Checkpoint for the in-flight attempt, retained when its runner resumes. */

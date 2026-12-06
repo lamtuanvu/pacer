@@ -217,6 +217,18 @@ test('v2 snapshot and events strip workflow attention while leaving other items'
       notify: 'all',
     },
     {
+      id: 'missing_tool:r1:build#1',
+      kind: 'orchestrator_failed',
+      severity: 'blocked',
+      repo: null,
+      title: 'missing browser',
+      detail: 'd',
+      raisedAt: 1,
+      since: 1,
+      actions: [],
+      notify: 'important',
+    },
+    {
       id: 'publish_hold:r1',
       kind: 'question',
       severity: 'blocked',

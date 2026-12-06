@@ -10,7 +10,7 @@ export const isDiscoveryItemId = (id: unknown) => typeof id === "string" && (id.
 const WORKFLOW_ATTENTION_PREFIXES = [
   "budget_warn:", "budget_spent:", "budget_msg_warn:", "budget_msg_spent:",
   "orchestrator_failed:", "step_failed:", "unresolved_wake:", "prompt_wait:", "run_review:",
-  "publish_hold:",
+  "publish_hold:", "missing_tool:",
 ] as const;
 
 export function isWorkflowAttentionId(id: unknown): boolean {
