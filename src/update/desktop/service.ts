@@ -8,7 +8,7 @@ import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
 import { compareVersions } from "../version";
-import { defaultPauseDeps, PAUSED_FILE, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
+import { defaultPauseDeps, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
 import { updateChannel } from "../channel";
 import * as admission from "./admission";
 import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
@@ -483,7 +483,7 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const storedInstallationIds = (c: Ctx): string[] => {
     let names: string[] = [];
     try { names = readdirSync(join(c.pacerHome, "desktop-updates")); } catch { return []; }
-    return names.filter(name => name.endsWith(".json") && name !== PAUSED_FILE).map(name => name.slice(0, -5))
+    return names.filter(name => name.endsWith(".json")).map(name => name.slice(0, -5))
       .filter(id => { try { readUpdate(c, id); return true; } catch { return false; } });
   };
   /** Resume tasks paused for an update once no installation has one in flight (committed, rolled back or cancelled). */

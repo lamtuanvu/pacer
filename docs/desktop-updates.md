@@ -156,7 +156,7 @@ check:
 
 - **First 2 minutes:** the update waits, and the screen lists what it waits for.
 - **After 2 minutes:** pacer pauses each running task it waits for. It records the
-  task in `desktop-updates/paused-tasks.json`, then stops it. The update then waits
+  task in `state/desktop-update-paused.json`, then stops it. The update then waits
   only until the task's processes exit. Records of paused or ended tasks and runs
   of older attempts stop blocking. Orca-bound work stops blocking too, because its
   worker runs in Orca, not in the pacer app.

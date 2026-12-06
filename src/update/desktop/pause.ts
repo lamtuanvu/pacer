@@ -27,8 +27,8 @@ export const RESUME_NOTE = "This task was paused so the pacer desktop app could 
 
 type PausedTask = { id: string; at: number };
 const pausedSchema = z.object({ tasks: z.array(z.object({ id: z.string().min(1), at: z.number().finite() })).max(1000) });
-export const PAUSED_FILE = "paused-tasks.json";
-const pausedFile = (ctx: Ctx) => join(ctx.pacerHome, "desktop-updates", PAUSED_FILE);
+/** Kept out of `desktop-updates/`: every JSON there is read as an update record (`desktopTransactionOpen`). */
+const pausedFile = (ctx: Ctx) => join(ctx.pacerHome, "state", "desktop-update-paused.json");
 
 function readPausedTasks(ctx: Ctx): PausedTask[] {
   try { return pausedSchema.parse(JSON.parse(readFileSync(pausedFile(ctx), "utf8"))).tasks; }
@@ -39,7 +39,7 @@ function writePaused(ctx: Ctx, tasks: PausedTask[]): void {
   const file = pausedFile(ctx);
   if (!tasks.length) { rmSync(file, { force: true }); return; }
   const tmp = `${file}.${process.pid}.tmp`;
-  mkdirSync(join(ctx.pacerHome, "desktop-updates"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true, mode: 0o700 });
   const unique = [...new Map(tasks.map(task => [task.id, task])).values()];
   writeFileSync(tmp, JSON.stringify({ tasks: unique }), { mode: 0o600 });
   renameSync(tmp, file);
