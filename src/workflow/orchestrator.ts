@@ -913,24 +913,8 @@ export function buildTurnPrompt(
       }
     }
     // Answered (or open) question wakes carry the record as DATA so the turn can act.
-    if (w.cause === "question" && w.ref.startsWith("q_")) {
-      const q = getQuestion(ctx, w.ref);
-      if (q) {
-        payload.question = {
-          id: q.id,
-          text: q.text,
-          answerType: q.answerType,
-          ...(q.options ? { options: q.options } : {}),
-          ...(q.recommended ? { recommended: q.recommended } : {}),
-          blocks: q.blocks,
-          answerer: q.answerer,
-          status: q.status,
-          rev: q.rev,
-          ...(q.answer !== undefined ? { answer: q.answer } : {}),
-          ...(q.suggested ? { suggested: q.suggested } : {}),
-        };
-      }
-    }
+    const record = wakeQuestionRecord(ctx, w);
+    if (record) payload.question = record;
     return fenceBlock(nonce, `wake-up ${w.cause} ${w.ref}`, JSON.stringify(payload, null, 2));
   });
   const openBlocks = openOrchestratorBlocks(ctx, nonce, run, wakeups, steps);
@@ -1038,6 +1022,26 @@ function resolvePlanner(ctx: Ctx, run: RunRow): string {
   }
 }
 
+/** The question record a question wake carries as data, answer included once given. */
+function wakeQuestionRecord(ctx: Ctx, w: Wakeup): Record<string, unknown> | undefined {
+  if (w.cause !== "question" || !w.ref.startsWith("q_")) return undefined;
+  const q = getQuestion(ctx, w.ref);
+  if (!q) return undefined;
+  return {
+    id: q.id,
+    text: q.text,
+    answerType: q.answerType,
+    ...(q.options ? { options: q.options } : {}),
+    ...(q.recommended ? { recommended: q.recommended } : {}),
+    blocks: q.blocks,
+    answerer: q.answerer,
+    status: q.status,
+    rev: q.rev,
+    ...(q.answer !== undefined ? { answer: q.answer } : {}),
+    ...(q.suggested ? { suggested: q.suggested } : {}),
+  };
+}
+
 /** Handover prompt when the planner changes: durable state only, data-fenced, capped. */
 export function buildHandoverPrompt(
   ctx: Ctx,
@@ -1072,6 +1076,7 @@ export function buildHandoverPrompt(
       return fenceBlock(nonce, `wake-up ${w.cause} ${w.ref}`, JSON.stringify({
         cause: w.cause, ref: w.ref, createdAt: w.createdAt, byPerson: w.byPerson,
         ...(review ? { review } : {}),
+        ...(wakeQuestionRecord(ctx, w) ? { question: wakeQuestionRecord(ctx, w) } : {}),
       }, null, 2));
     }),
     fenceBlock(nonce, "run summary", [
