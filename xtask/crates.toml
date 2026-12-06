@@ -91,6 +91,8 @@ layer = 3
 layer = 4
 [crates.pacer-machine-ops]
 layer = 3
+[crates.pacer-desktop-admission]
+layer = 3
 [crates.pacer-discovery-ops]
 layer = 2
 [crates.pacer-sessions]
@@ -144,6 +146,8 @@ layer = 6
 [crates.pacer-install]
 layer = 5
 [crates.pacer-update]
+layer = 6
+[crates.pacer-desktop-update]
 layer = 6
 [crates.pacer-account-ops]
 layer = 6

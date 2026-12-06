@@ -5,15 +5,14 @@
 //! executor owner for now.
 mod state;
 use crate::BrokerError;
-use rusqlite::{Connection, OptionalExtension, types::ValueRef};
+use rusqlite::{OptionalExtension, types::ValueRef};
 use serde_json::Value;
 use state::{AdmissionState, Lease, Orca, Remote, Units, same};
+#[cfg(target_os = "linux")]
+use std::fs;
 use std::{
-    fs::{self, OpenOptions},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::OnceLock,
-    time::Duration,
 };
 
 /// Blocker kind matching the TS admission schema exactly
@@ -127,20 +126,6 @@ fn own_process_identity() -> Option<state::Identity> {
     None
 }
 
-/// Validates a file (or directory when `directory`) is private to the current
-/// user: mode has no group/other bits and the owner is us, and it is the real
-/// object (a symlink is rejected via `symlink_metadata` rather than followed).
-fn private(path: &Path, directory: bool) -> Result<fs::Metadata, BrokerError> {
-    let m = fs::symlink_metadata(path).map_err(|_| denied())?;
-    if (if directory { !m.is_dir() } else { !m.is_file() })
-        || m.mode() & 0o077 != 0
-        || m.uid() != nix::unistd::Uid::current().as_raw()
-    {
-        return Err(denied());
-    }
-    Ok(m)
-}
-
 fn optional_fence(tx: &rusqlite::Transaction<'_>) -> Result<Option<bool>, BrokerError> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -205,71 +190,51 @@ fn optional_fence(tx: &rusqlite::Transaction<'_>) -> Result<Option<bool>, Broker
     has_tx.map(Some).ok_or_else(denied)
 }
 
+fn broker_to_admission(e: BrokerError) -> pacer_desktop_admission::AdmissionError {
+    match &e {
+        BrokerError::Effect(msg) => pacer_desktop_admission::AdmissionError {
+            code: "conflict",
+            message: msg.clone(),
+            hint: None,
+        },
+        _ => {
+            pacer_desktop_admission::AdmissionError::conflict("Desktop coordination is unavailable")
+        }
+    }
+}
+fn admission_to_broker(e: pacer_desktop_admission::AdmissionError) -> BrokerError {
+    match e.code {
+        "conflict" => {
+            if e.message == "Desktop coordination is unavailable" {
+                BrokerError::Invalid("desktop work lease")
+            } else if e.message == "Nested desktop coordination transaction" {
+                BrokerError::Invalid("desktop work lease")
+            } else {
+                BrokerError::Effect(e.message)
+            }
+        }
+        "not_allowed" | "invalid_input" => BrokerError::Invalid("desktop work lease"),
+        _ => BrokerError::Invalid("desktop work lease"),
+    }
+}
+
 /// Runs a mutation inside the desktop `admission.sqlite` transaction, with the
 /// same file-permission, inode, fence and sidecar checks as the TS coordinator.
 fn mutate<T>(
     home: &Path,
     action: impl FnOnce(&mut AdmissionState, bool) -> Result<T, BrokerError>,
 ) -> Result<T, BrokerError> {
-    let dir = home.join("desktop-updates");
-    match fs::DirBuilder::new().mode(0o700).create(&dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(_) => return Err(denied()),
-    }
-    private(&dir, true)?;
-    let path = dir.join("admission.sqlite");
-    match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-    {
-        Ok(file) => {
-            file.sync_all().map_err(|_| denied())?;
-            fs::File::open(&dir)
-                .and_then(|f| f.sync_all())
-                .map_err(|_| denied())?;
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(_) => return Err(denied()),
-    }
-    let pinned = private(&path, false)?;
-    for suffix in ["-journal", "-wal", "-shm"] {
-        let p = PathBuf::from(format!("{}{suffix}", path.display()));
-        match fs::symlink_metadata(&p) {
-            Ok(_) => {
-                private(&p, false)?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(denied()),
-        }
-    }
-    // Resolve the already-checked private directory, retaining inode checks on
-    // the logical state path around the transaction. SQLite NOFOLLOW also
-    // rejects symlinked ancestors such as macOS /var.
-    let database_path = fs::canonicalize(&dir)
-        .map_err(|_| denied())?
-        .join("admission.sqlite");
-    let mut db = Connection::open_with_flags(
-        &database_path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
-            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
-            | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )
-    .map_err(|_| denied())?;
-    db.busy_timeout(Duration::from_secs(5))
-        .map_err(|_| denied())?;
-    db.pragma_update(None, "synchronous", "FULL")
-        .map_err(|_| denied())?;
-    let current = private(&path, false)?;
-    if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
-        return Err(denied());
-    }
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|_| denied())?;
-    let fence = optional_fence(&tx)?;
+    pacer_desktop_admission::coordinator::with_coordinator(home, |tx| {
+        mutate_state(tx, action).map_err(broker_to_admission)
+    })
+    .map_err(admission_to_broker)
+}
+
+fn mutate_state<T>(
+    tx: &rusqlite::Transaction<'_>,
+    action: impl FnOnce(&mut AdmissionState, bool) -> Result<T, BrokerError>,
+) -> Result<T, BrokerError> {
+    let fence = optional_fence(tx)?;
     let admission_table = tx
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='admission'",
@@ -289,9 +254,6 @@ fn mutate<T>(
         .map_err(|_| denied())?;
         AdmissionState::empty()
     } else {
-        // Row bytes are decoded like Bun (maximal-subpart U+FFFD for invalid
-        // UTF-8); non-TEXT rows reject like TS (plan §3.2). The row classification
-        // and text are owned here so no `ValueRef` borrow escapes the closure.
         let value: Option<Option<String>> = tx
             .query_row("SELECT state FROM admission WHERE id=1", [], |r| {
                 match r.get_ref(0)? {
@@ -317,11 +279,6 @@ fn mutate<T>(
         [rendered],
     )
     .map_err(|_| denied())?;
-    let current = private(&path, false)?;
-    if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
-        return Err(denied());
-    }
-    tx.commit().map_err(|_| denied())?;
     Ok(result)
 }
 

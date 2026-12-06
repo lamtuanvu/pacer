@@ -1608,12 +1608,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-desktop-admission"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "nix 0.31.3",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "pacer-desktop-protocol"
 version = "0.0.0"
 dependencies = [
  "regress",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pacer-desktop-update"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "nix 0.31.3",
+ "pacer-desktop-admission",
+ "pacer-foundation",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -1941,6 +1967,7 @@ dependencies = [
  "libc",
  "libproc",
  "nix 0.31.3",
+ "pacer-desktop-admission",
  "pacer-js-json",
  "pacer-plugin-policy-protocol",
  "pacer-plugin-protocol",

@@ -1,0 +1,22 @@
+[package]
+name = "pacer-desktop-update"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pacer-foundation = { path = "../foundation" }
+pacer-desktop-admission = { path = "../desktop-admission" }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = "0.10"
+libc = "0.2"
+nix = { version = "0.31", features = ["user"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
