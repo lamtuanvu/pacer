@@ -28,7 +28,7 @@ export type RouteTarget =
   | { name: "settings"; section?: string; agent?: string; account?: string; query?: TargetQuery }
   | { name: "hosts"; alias?: string; query?: TargetQuery }
   | { name: "add-executor"; host?: string; query?: TargetQuery };
-export const SETTINGS_SECTIONS = ["plugins", "apps", "planner", "machine", "dispatcher", "agents", "rules", "profiles", "app", "updates", "notifications", "appearance", "assistant", "diagnostics", "pairing"] as const;
+export const SETTINGS_SECTIONS = ["plugins", "apps", "planner", "machine", "dispatcher", "agents", "rules", "app", "updates", "notifications", "appearance", "assistant", "diagnostics", "pairing"] as const;
 /** Retired Settings pages whose behavior moved to Dispatcher › Agents; their links redirect there. */
 export const AGENTS_ALIASES = ["executors", "accounts", "models"] as const;
 const EMPTY_QUERY: RouteQuery = { repo: null, scope: null };
@@ -130,6 +130,7 @@ export function primaryFor(route: Route): PrimaryRoute {
 /** Map service settings sections to Settings; setup item ids open the Dispatch home. */
 export function settingsPath(section: unknown): string {
   if (typeof section !== "string") return "/settings";
+  if (section === "profiles") return "/settings/rules";
   if (section === "routing" || section === "strategies") return "/settings/dispatcher";
   if ((AGENTS_ALIASES as readonly string[]).includes(section)) return "/settings/agents";
   return (SETTINGS_SECTIONS as readonly string[]).includes(section) ? `/settings/${section}` : "/";
@@ -154,6 +155,7 @@ export function resolveRoute(hash: string, setupComplete: boolean | null = true,
   const [path = "/", search = ""] = raw.split("?");
   const params = new URLSearchParams(search);
   const query: RouteQuery = { repo: params.get("repo"), scope: params.get("scope") };
+  if (path === "/settings/profiles") return { redirect: withQuery("#/settings/rules", query) };
   if (path === "/settings/routing" || path === "/settings/strategies") return {redirect:withQuery("#/settings/dispatcher",query)};
   // Agents, Accounts and the Model matrix are now Dispatcher › Agents; old links keep their selected agent.
   if ((AGENTS_ALIASES as readonly string[]).some(name => path === `/settings/${name}`)) {
