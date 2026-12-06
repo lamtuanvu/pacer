@@ -1,6 +1,7 @@
 /** Pure selectors over the 2.1 snapshot, shared by every surface. They filter and order what the service derived; they decide nothing. */
 import type { AttentionItem, Counts, ExecutorRow, PlannerMeter, RepoRef } from "../api/read-model/types";
 import { visibleOnOrdinarySurface } from "../workflow/ordinary-visibility";
+export { visibleOnOrdinarySurface };
 import type { ClientSnapshot as SnapshotV2, ClientTask as TaskDataV2 } from "./snapshot";
 
 export interface Scope { repo: string | null }

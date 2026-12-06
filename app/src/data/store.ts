@@ -40,12 +40,13 @@ function pinnedTask(task: WindowTask): boolean {
  * Newest 200 including pins, then any pin outside that 200.
  * Ordinary rows and run steps each get their own window, matching the service.
  */
-function capWindow<T extends WindowTask>(items: T[]): T[] {
+function capWindow<T extends WindowTask>(items: T[]): Set<T> {
   const sorted = [...items].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || String(b.id ?? "").localeCompare(String(a.id ?? "")));
   const kept = new Set(sorted.slice(0, TASK_CAP));
   for (const task of sorted) if (pinnedTask(task)) kept.add(task);
-  return sorted.filter(task => kept.has(task));
+  return kept;
 }
+/** Keeps the incoming order; only which rows stay is decided by the windows. */
 function retainTasks<T extends WindowTask>(items: T[]): T[] {
   const ordinary: T[] = [], steps: T[] = [];
   for (const item of items) {
@@ -54,7 +55,8 @@ function retainTasks<T extends WindowTask>(items: T[]): T[] {
     if (visibility === "run-step") steps.push(item);
     else ordinary.push(item);
   }
-  return [...capWindow(ordinary), ...capWindow(steps)].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || String(b.id ?? "").localeCompare(String(a.id ?? "")));
+  const kept = new Set<T>([...capWindow(ordinary), ...capWindow(steps)]);
+  return items.filter(item => kept.has(item));
 }
 export function initialState(): StoreState {
   return { snapshot: null, connectionRevision: 0, connected: false, sessionEnded: false, needsSnapshot: true, invalidations: {}, version: null, desktopBuildDiagnostic: 'unknown', features: { readModel: false, terminalEvents: false, ops: new Set() }, jobs: {}, activity: [], pluginStates: {} };
@@ -97,7 +99,11 @@ function reduceReadModel(state: StoreState, snapshot: SnapshotV2, type: EventTyp
         const tasks = (snapshot.tasks ?? []).filter(task => task.id !== id);
         return tasks.length === (snapshot.tasks ?? []).length ? patch({}) : patch({ tasks });
       }
-      return list("tasks", "id", items => retainTasks(items as SnapshotV2["tasks"]));
+      // A new row goes first; an update keeps its place. Both then apply the windows.
+      const known = (snapshot.tasks ?? []).some(task => task.id === data.id);
+      return list("tasks", "id", known
+        ? items => retainTasks(items as SnapshotV2["tasks"])
+        : items => retainTasks([items.at(-1)!, ...items.slice(0, -1)] as SnapshotV2["tasks"]));
     }
     case "attention": {
       // Re-sort on update too: a changed severity or raisedAt moves the item.

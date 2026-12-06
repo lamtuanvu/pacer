@@ -1,6 +1,5 @@
 /** Sessions: running and recently ended work, with a detail pane for watching, done-when and the timeline. */
-import { visibleOnOrdinarySurface } from "../../workflow/ordinary-visibility";
-import { running } from "../../view-model/selectors";
+import { running, visibleOnOrdinarySurface } from "../../view-model/selectors";
 import { sessionTime, timelineCopy } from "../../view-model/copy";
 import { displayTitle } from "../../view-model/titles";
 import { ago, elapsed } from "../../view-model/time";
