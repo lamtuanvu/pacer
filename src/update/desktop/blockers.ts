@@ -51,8 +51,8 @@ function runPredatesBoot(dir: string, bootTime: number | null): boolean {
     const newest = Math.max(...names.map(name => statSync(join(dir, name)).mtimeMs / 1000));
     if (newest >= bootTime) return false;
     if (newest < bootTime - BOOT_MARGIN_S) return true;
-    return ["pid", "child"].every(name => {
-      if (!names.includes(name)) return true;
+    const recorded = ["pid", "child"].filter(name => names.includes(name));
+    return recorded.length > 0 && recorded.every(name => {
       const pid = Number(readFileSync(join(dir, name), "utf8").trim());
       return Number.isSafeInteger(pid) && pid > 1 && !pidAlive(pid);
     });
