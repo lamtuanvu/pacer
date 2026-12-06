@@ -955,5 +955,15 @@ test("a failed handoff for a newer version keeps its error and transaction", asy
   const seeded = readUpdate(f.ctx, "desktop");
   writeUpdate(f.ctx, { ...seeded, phase: "error", requestId: null, requestedBy: null, requesterBootId: null, error: { code: "pre_handoff", message: "Desktop update adapter could not complete the operation" } }, seeded.revision);
   await f.runtime.start(); f.register(); await f.runtime.tick(); await f.runtime.settled();
-  expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "error", candidate: { version: "1.1.0" } });
+  expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "error", candidate: { version: "1.1.0" }, transactionId: expect.any(String) });
+});
+
+test("a ready record whose version was installed by hand clears on reconnect", async () => {
+  const f = fixture({ late: true });
+  f.seedPending("waiting");
+  const seeded = readUpdate(f.ctx, "desktop");
+  writeUpdate(f.ctx, { ...seeded, phase: "ready", requestId: null, requestedBy: null, requesterBootId: null }, seeded.revision);
+  f.session.installation.version = "1.1.0";
+  await f.runtime.start(); f.register(); await f.runtime.tick(); await f.runtime.settled();
+  expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "idle", candidate: null, transactionId: null });
 });
