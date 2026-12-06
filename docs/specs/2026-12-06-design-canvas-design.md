@@ -151,9 +151,9 @@ MCP tools in pacer's server mirror the agent-facing subset: `canvas_project_open
 
 Authority: an executor calling these tools is limited to projects inside its own worktree. Setting status `approved` and resolving a thread are person-only: they need the existing `human` participant (an app session, or a local terminal outside planner and executor sessions) and are refused for agent callers. As `src/api/caller-policy.ts` notes, this is not a hard boundary against a same-user agent that reads the operator token. Setting `ready` is refused while a `block` finding is open, unless the person overrides it.
 
-**Screenshot.** `canvas.board.screenshot` renders a board at a viewport and theme and returns an image file path, so an agent can look at its own work. It needs a rendering engine: a connected app page or desktop app does it through the existing client-control protocol (an open canvas is itself a renderer), with a locally installed Chromium-family browser run headless as the fallback. When neither exists the operation returns a typed `no_renderer` error.
+**Screenshot.** `canvas.board.screenshot` renders a board at a viewport and theme and returns an image file path, so an agent can look at its own work. It needs a rendering engine. A locally installed Chromium-family browser run headless is tried first, because it gives a fixed, repeatable viewport; a connected desktop app's capture is the fallback. When neither exists the operation returns a typed `no_renderer` error.
 
-**Layout report.** The same renderer produces, per board, viewport and theme, a layout report: for each element its selector, rectangle, computed colours, font, sizes, overflow state and accessible name. The frame writes it to a file and passes its path to checks, so a check plugin never needs a browser. Without a renderer no report exists; render-dependent checks then return a `block` finding "not verified: no renderer", and `ready` needs the person's override like any other `block`.
+**Layout report.** A connected canvas page produces, per board, viewport and theme, a layout report through the bridge script inside the board frame, requested over the existing client-control protocol (an open canvas is itself this renderer): for each element its selector, rectangle, computed colours, font, sizes, overflow state and accessible name. The frame writes it to a file and passes its path to checks, so a check plugin never needs a browser. Without a renderer no report exists; render-dependent checks then return a `block` finding "not verified: no renderer", and `ready` needs the person's override like any other `block`.
 
 ### Plugin protocol additions
 
@@ -165,7 +165,7 @@ Three additive extensions, each with conformance tests and an example plugin:
 
 These land as the next plugin protocol minor after 1.12.0 with a new `host` floor; the "1.7.0" in the ADR 0016 spec was since used for SSH host runners.
 
-**Consent.** `pacer-design` is bundled but off, so a fresh install behaves as before. The person turns Design on once, in the app or with `pacer canvas enable`. That step shows and then applies three things: the plugin's tools are listed to planner sessions and executors; the plugin may read and write only inside registered canvas project folders and the design system sources they link; and the design skill is installed into each detected harness through the installer, undoable like the pacer skill. This replaces ADR 0016's `.pacer/<plugin-id>`-only roots for this plugin's tools.
+**Consent.** `pacer-design` is bundled but off, so a fresh install behaves as before. A check plugin declares a canvas **kind** (`design`, titled "Design"); the core names no kind itself. The person turns the kind on once, in the app or with `pacer canvas enable design`. That step shows and then applies three things: the plugin's tools are listed to planner sessions and executors; the plugin may read and write only inside registered canvas project folders and the design system sources they link; and the design skill is installed into each detected harness through the installer, undoable like the pacer skill. This replaces ADR 0016's `.pacer/<plugin-id>`-only roots for this plugin's tools.
 
 ### The bundled design plugin (`plugins/pacer-design`)
 
@@ -192,7 +192,7 @@ system/
 - broken links between boards and missing assets (`block`);
 - network references (`block`).
 
-**Tools:** `design_system_read`, `design_system_init` (extract, import or create), `design_check` (run checks on demand), `design_critique_rubric` (returns the rubric a critic follows), `design_handoff` (writes a build brief from approved boards: the board files, the tokens used, and measurable acceptance points).
+**Tools** (plugin tool names cannot contain `_`, so they are listed as `plugin__pacer-design__<name>`): `system-read`, `system-init` (extract, import or create), `check` (run checks on demand), `critique-rubric` (returns the rubric a critic follows), `handoff` (writes a build brief from approved boards: the board files, the tokens used, and measurable acceptance points) and `verify` (compares a built screen on a loopback URL with its board).
 
 **Skill.** One design skill, installed per harness. Its loop: open or create the project and attach; read the design system and the brief; explore two or three variants as separate boards; screenshot and self-check each; fix findings; set `ready`; wait for comments; revise and reply; stop when the person approves.
 
@@ -206,7 +206,7 @@ Each phase is independently useful and ends with live validation (CT-11).
 2. **Comments.** Threads, anchoring bridge, attachment, delivery by all three paths, delivery states and attention, the MCP tools.
 3. **Renderer, plugin additions and the design plugin.** Screenshot and layout report first, then plugin tools and commands, `canvas.check`, `agentSkill`, then `pacer-design` with the design system, checks, tools and the skill installed in every supported harness.
 4. **Workflow.** The design workflow and starting design work from the app.
-5. **Handoff and verification.** `design_handoff`, and a check that compares a built screen with its approved board (computed style and screenshot diff).
+5. **Handoff and verification.** `handoff`, and a check that compares a built screen with its approved board (computed style and screenshot diff).
 
 Done for version 1 (phases 1 to 4) means: from each of Claude Code, Codex, Cursor and OpenCode, a session with only the installed skill produces a project with a design system and two variant boards that pass checks; the boards appear live on the canvas; a comment pinned on an element reaches that session, and the reply and the revised board appear on the thread; and the hostile-surface kit passes or lists its gaps.
 
