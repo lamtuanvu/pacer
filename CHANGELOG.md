@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-06
+
 ### Added
 
 - An orchestrator turn resumes a Claude Code headless session only when that same planner assigned the id and the attempt recorded it. The first Claude turn is given the id on the fresh launch; it is not resumed until that attempt has started. Every other runner, including Codex, Cursor, OpenCode and interactive launches, starts a fresh session with the handover prompt on each turn and `pacer run show` records why. Resume for those runners is a follow-up. `run.set_planner` still starts a new session. A refused Claude resume does not drop the wake-up, and the turn is still counted once.
