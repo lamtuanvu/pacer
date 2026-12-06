@@ -891,30 +891,7 @@ export function buildTurnPrompt(
   }).join("\n");
 
   const wakeBlocks = wakeups.map(w => {
-    const parsed = parseWakeRef(w.ref);
-    const payload: Record<string, unknown> = {
-      cause: w.cause,
-      ref: w.ref,
-      runId: parsed?.runId ?? w.runId,
-      createdAt: w.createdAt,
-      byPerson: w.byPerson,
-    };
-    const review = reviewPayload(ctx, w, steps, reviews);
-    if (review) payload.review = review;
-    // A human step or plan approval the planner may answer: name its open question.
-    if (w.cause === "question" && parsed) {
-      const open = listQuestions(ctx, payload.runId as string, "open").find(q => q.askerKind === "human_step"
-        && q.stepId === parsed.stepId && q.attempt === parsed.attempt);
-      if (open) {
-        payload.question = {
-          id: open.id, text: open.text, answerType: open.answerType,
-          ...(open.options ? { options: open.options } : {}), answerer: open.answerer, rev: open.rev,
-        };
-      }
-    }
-    // Answered (or open) question wakes carry the record as DATA so the turn can act.
-    const record = wakeQuestionRecord(ctx, w);
-    if (record) payload.question = record;
+    const payload = wakePayload(ctx, w, steps, reviews);
     return fenceBlock(nonce, `wake-up ${w.cause} ${w.ref}`, JSON.stringify(payload, null, 2));
   });
   const openBlocks = openOrchestratorBlocks(ctx, nonce, run, wakeups, steps);
@@ -1022,6 +999,35 @@ function resolvePlanner(ctx: Ctx, run: RunRow): string {
   }
 }
 
+/** The data one wake-up carries into an orchestrator prompt: its review, and its question once one is open or answered. */
+function wakePayload(ctx: Ctx, w: Wakeup, steps: StepRow[], reviews: ReadonlyMap<string, ReviewRef>): Record<string, unknown> {
+  const parsed = parseWakeRef(w.ref);
+  const payload: Record<string, unknown> = {
+    cause: w.cause,
+    ref: w.ref,
+    runId: parsed?.runId ?? w.runId,
+    createdAt: w.createdAt,
+    byPerson: w.byPerson,
+  };
+  const review = reviewPayload(ctx, w, steps, reviews);
+  if (review) payload.review = review;
+  // A human step or plan approval the planner may answer: name its open question.
+  if (w.cause === "question" && parsed) {
+    const open = listQuestions(ctx, payload.runId as string, "open").find(q => q.askerKind === "human_step"
+      && q.stepId === parsed.stepId && q.attempt === parsed.attempt);
+    if (open) {
+      payload.question = {
+        id: open.id, text: open.text, answerType: open.answerType,
+        ...(open.options ? { options: open.options } : {}), answerer: open.answerer, rev: open.rev,
+      };
+    }
+  }
+  // Answered (or open) question wakes carry the record as DATA so the turn can act.
+  const record = wakeQuestionRecord(ctx, w);
+  if (record) payload.question = record;
+  return payload;
+}
+
 /** The question record a question wake carries as data, answer included once given. */
 function wakeQuestionRecord(ctx: Ctx, w: Wakeup): Record<string, unknown> | undefined {
   if (w.cause !== "question" || !w.ref.startsWith("q_")) return undefined;
@@ -1072,12 +1078,7 @@ export function buildHandoverPrompt(
   // Run summary early (with wake-ups) so the UTF-8 cap cannot drop it (H3).
   const blocks = [
     ...wakeups.map(w => {
-      const review = reviewPayload(ctx, w, steps, reviews);
-      return fenceBlock(nonce, `wake-up ${w.cause} ${w.ref}`, JSON.stringify({
-        cause: w.cause, ref: w.ref, createdAt: w.createdAt, byPerson: w.byPerson,
-        ...(review ? { review } : {}),
-        ...(wakeQuestionRecord(ctx, w) ? { question: wakeQuestionRecord(ctx, w) } : {}),
-      }, null, 2));
+      return fenceBlock(nonce, `wake-up ${w.cause} ${w.ref}`, JSON.stringify(wakePayload(ctx, w, steps, reviews), null, 2));
     }),
     fenceBlock(nonce, "run summary", [
       `run: ${run.id}`,
