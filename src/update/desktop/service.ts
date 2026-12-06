@@ -476,6 +476,16 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     let value = record(id);
     if (value.phase !== "waiting" || !value.transactionId) return;
     const tx = value.transactionId, session = liveSession(id);
+    // The target is already installed (by hand or another path): nothing is left to wait for.
+    const installed = session?.installation ?? installation(id);
+    if (value.candidate && compareVersions(value.candidate.version, installed.version) <= 0) {
+      persist(cancelRestart(value)); waitingSessions.delete(tx);
+      await release(id, tx);
+      const released = record(id);
+      if (released.transactionId === tx && released.phase === "ready") persist({ ...released, transactionId: null });
+      refreshStaleCandidate(id);
+      return;
+    }
     if (!session || value.requesterBootId !== clock.bootId() || value.requestedBy !== session.desktopClientId || waitingSessions.get(tx) !== session.sessionId) { revokeWaiting(id); return; }
     await native.reverify(session);
     if (!isCurrent(session) || stopped) { revokeWaiting(id); return; }

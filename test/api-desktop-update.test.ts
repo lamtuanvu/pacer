@@ -869,3 +869,14 @@ test("a candidate newer than the registered version survives status reads unchan
   expect(f.runtime.status("desktop")).toMatchObject({phase:"error",target:candidate.version,current:"1.0.0"});
   expect(readUpdate(f.ctx,"desktop")).toEqual(before);
 });
+
+test("a waiting restart whose version is already installed clears itself instead of waiting", async () => {
+  const f = fixture(); await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  expect(readUpdate(f.ctx, "desktop").phase).toBe("waiting");
+  f.session.installation.version = "1.1.0"; // installed by hand while the request waited
+  await f.runtime.tick(); await f.runtime.settled();
+  expect(f.calls).not.toContain("reserve");
+  expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "idle", candidate: null, transactionId: null });
+  expect(f.runtime.status("desktop").phase).toBe("idle");
+});
