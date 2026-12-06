@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "version": "0.21.0",
-  "notes": "### Added\n\n- Cursor routes keep working when the CLI migrates to Grok Build. Machines with both CLIs can also configure `grok` as a separate executor with its own account and reactive limit tracking.\n\n### Changed\n\n- In the Rust plugin SDK, `UsageReadParamsAccountKind` now includes `Grok`. Plugins that match every account kind must handle this variant when upgrading to `pacer-plugin` 0.7.0 or `pacer-plugin-protocol` 0.6.0.",
-  "pub_date": "2026-12-03T03:06:04.000Z",
+  "version": "0.21.1",
+  "notes": "### Changed\n\n- Desktop updates never wait forever. Work that can survive the update keeps running, as before. After 2 minutes, pacer pauses running tasks that still block the update. It stops them once they are recorded, and resumes them by retry after the update installs, rolls back or is cancelled; each retry keeps its worktree and explains the pause to the agent. After 10 minutes nothing blocks the update. See [Updates never wait forever](docs/desktop-updates.md#updates-never-wait-forever).\n\n### Fixed\n\n- Desktop updates no longer wait on runs left over from before the last restart of the Mac, or on internal queue leases whose release failed while the update database was busy.\n- A waiting update request clears itself once its version is installed another way, for example by hand.",
+  "pub_date": "2026-12-06T07:40:58.000Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.0/desktop-pacer-0.21.0-darwin-aarch64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z1JlVGVOSFFDTDZpVVU1bjdreG1HLzd1ZHRmUDFtSDNDOGw1RFBZZFlaMU1uekN1Zkw3Y1dkMjNORElKWkZmY0xyNklYVFYxZUE1d3RiMi9rMTl4OEFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzYzMjQ2CWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjAtZGFyd2luLWFhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMjEuMApCa250amJVeDJiQXZBV2tkVzQ1cDlmQUZNdmloeXp1VFhwaG5kQk1NVHJFSzk3Z3dQT1FsQlpNM01EL1NleDU2K1pFR2c1dFlhM0tXc29TWUtFN2tCUT09Cg==",
-      "sha256": "d0fd09f57d8a1129cfe3ee66fd2674c4862210a44462979a45d9c542361d33f8",
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.1/desktop-pacer-0.21.1-darwin-aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z1RZN2Z4czJQbm9jUExkemlDclRHOTNNRzZ1Y0dqclIrVDgxZk9Ud2RNelQ2QUxOTE12S0JscHpoZ2tlQ2xqQlpWb1hBb3NCSE8xcGZITGxLL09GL1FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTQzNTMxCWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjEtZGFyd2luLWFhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMjEuMQpINWx5MW13OHE2QmRTRHFGbHh5TVlhZEc3aVlNeHFCR3cyS3hXOS9UNVBSdzlidmhwdllKMElFd0xwL21YWTJNd0pCcVV6M2JtS21OVTlaWUlvTENCUT09Cg==",
+      "sha256": "fd877ecd4912e27d07503e8334bfb3d5f7526e2e0843ed04a6e94b2c88415c77",
       "bundleId": "dev.pacer.desktop",
       "protocolMajors": [
         3
@@ -16,9 +16,9 @@
       "rollbackCompatible": true
     },
     "darwin-x86_64": {
-      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.0/desktop-pacer-0.21.0-darwin-x86_64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z2R4aUxJNkVNTDZLTEpzT3NnY3B0bDN5QVpPRk84S2pQZjhBZnBFUFdldXdOeDlLTVlXK0RSTXlUNnA0dk0zNEZaYWNVdHdlSVBwMTJNZVU4cGpjZWcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MzYyNzk2CWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjAtZGFyd2luLXg4Nl82NC5hcHAudGFyLmd6CXZlcnNpb246MC4yMS4wCmhGNFBkZnVWYkdsSWV4eG9mdDE0cTlUaFpGMzJMSFY3N1FPbEFZTzhzTTQ4ZWhiZ3BvQ2g5d29pQytQOFovM2dmRTk1ekFmRzlzSW1lemErdlNVbkRBPT0K",
-      "sha256": "37b495feeb0e51dd551017937d381ea29c59bd0e26141fb4edda4ee263b6f082",
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.1/desktop-pacer-0.21.1-darwin-x86_64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z2VwOGR3b1NKU05hQ3pNa25qcUlTdDEwR1BPRXMyWXdKWlFVMWNIKzFoSXZHaDVScmRPbFlqckthTDRvdUtESUVxb09hajZDMWNCWmt1eCtCOFpHQWdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTQzNDkzCWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjEtZGFyd2luLXg4Nl82NC5hcHAudGFyLmd6CXZlcnNpb246MC4yMS4xCkJzMzZtdjFBZytoZVlwY0V4NGI1b25UUTUyYWVaQmx1MEhOZ0RCeFdOZ05JZWVmRXZwMEIyNW5rSVdyRlRHTXJ5UzFSRmVGWVVEcS9qZEZCZFNoNUF3PT0K",
+      "sha256": "03cd8d3166bd1ad94ce2600643356bed5924166a3f109dc5ef31b759e6620af9",
       "bundleId": "dev.pacer.desktop",
       "protocolMajors": [
         3
