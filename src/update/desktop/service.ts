@@ -567,6 +567,14 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       track(id, install(id, session, true));
     } else if (value.transactionId && (value.phase === "ready" && !value.requestId || value.phase === "error" && value.error?.code === "pre_handoff" || value.phase === "complete" || value.phase === "restored")) {
       await release(id, value.transactionId);
+      // A ready or never-started transaction whose target is already installed (by hand) is
+      // stale: forget it so the candidate and its error clear instead of showing as a failure.
+      const released = record(id), installed = session.installation;
+      if (released.transactionId === value.transactionId && released.candidate && compareVersions(released.candidate.version, installed.version) <= 0
+        && (released.phase === "ready" && !released.requestId || released.phase === "error" && released.error?.code === "pre_handoff")) {
+        persist({ ...released, transactionId: null });
+        refreshStaleCandidate(id);
+      }
     }
     initialized.add(id);
     coordinationErrors.delete(id);
