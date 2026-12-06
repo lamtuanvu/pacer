@@ -1,19 +1,23 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Ctx } from "../../types";
 import type { Blocker } from "./types";
 
 /**
- * Desktop updates never wait forever (see docs/desktop-updates.md, "Updates never wait forever").
- * Survivors keep running through the swap. Work that cannot survive gets a grace period, then:
- * - level 1 (after PAUSE_AFTER_MS): running tasks are paused (stopped and recorded here), then
- *   resumed by retry with a note once the update settles; Orca-bound work and stored records of
- *   paused or settled tasks stop blocking;
+ * Desktop updates never wait forever (docs/desktop-updates.md, "Updates never wait forever";
+ * docs/decisions/2026-12-06-desktop-updates-never-wait-forever.md). Survivors keep running
+ * through the swap. Work that cannot survive gets a grace period, then:
+ * - level 1 (after PAUSE_AFTER_MS): running tasks are paused (stopped and recorded here) and
+ *   resumed by retry with a note once the update settles. Their leases keep blocking until their
+ *   processes exit; stored runs of paused or settled tasks, older attempts and Orca-bound work
+ *   stop blocking;
  * - level 2 (after FORCE_AFTER_MS): nothing blocks any more.
  */
 export const PAUSE_AFTER_MS = 120_000;
 export const FORCE_AFTER_MS = 600_000;
+/** How long a paused task may still be settling its stop before resume gives up on it. */
+export const STOP_SETTLE_S = 300;
 export type WaitLevel = 0 | 1 | 2;
 export function waitLevel(elapsedMs: number): WaitLevel {
   return elapsedMs >= FORCE_AFTER_MS ? 2 : elapsedMs >= PAUSE_AFTER_MS ? 1 : 0;
@@ -21,88 +25,115 @@ export function waitLevel(elapsedMs: number): WaitLevel {
 
 export const RESUME_NOTE = "This task was paused so the pacer desktop app could update. Continue where the previous attempt left off; its changes are still in the worktree.";
 
-const pausedSchema = z.object({ tasks: z.array(z.string().min(1)).max(1000) });
-const pausedFile = (ctx: Ctx) => join(ctx.pacerHome, "desktop-updates", "paused-tasks.json");
+type PausedTask = { id: string; at: number };
+const pausedSchema = z.object({ tasks: z.array(z.object({ id: z.string().min(1), at: z.number().finite() })).max(1000) });
+export const PAUSED_FILE = "paused-tasks.json";
+const pausedFile = (ctx: Ctx) => join(ctx.pacerHome, "desktop-updates", PAUSED_FILE);
 
-export function readPaused(ctx: Ctx): string[] {
+function readPausedTasks(ctx: Ctx): PausedTask[] {
   try { return pausedSchema.parse(JSON.parse(readFileSync(pausedFile(ctx), "utf8"))).tasks; }
   catch { return []; }
 }
-function writePaused(ctx: Ctx, tasks: string[]): void {
-  const file = pausedFile(ctx), tmp = `${file}.${process.pid}.tmp`;
+export function readPaused(ctx: Ctx): string[] { return readPausedTasks(ctx).map(task => task.id); }
+function writePaused(ctx: Ctx, tasks: PausedTask[]): void {
+  const file = pausedFile(ctx);
+  if (!tasks.length) { rmSync(file, { force: true }); return; }
+  const tmp = `${file}.${process.pid}.tmp`;
   mkdirSync(join(ctx.pacerHome, "desktop-updates"), { recursive: true, mode: 0o700 });
-  writeFileSync(tmp, JSON.stringify({ tasks: [...new Set(tasks)] }), { mode: 0o600 });
+  const unique = [...new Map(tasks.map(task => [task.id, task])).values()];
+  writeFileSync(tmp, JSON.stringify({ tasks: unique }), { mode: 0o600 });
   renameSync(tmp, file);
 }
 export function hasPaused(ctx: Ctx): boolean { return existsSync(pausedFile(ctx)); }
 
-/** The task a blocker stands for: a task lease or record, or a run dir `task/attempt`. */
-export function blockerTask(blocker: Blocker): string | null {
-  if (blocker.kind === "task") return blocker.id;
-  if (blocker.kind === "session" && /^t-[\w-]+\/\d+$/.test(blocker.id)) return blocker.id.split("/")[0]!;
-  return null;
-}
-
 export interface PauseDeps {
   /** Current state of a stored task, or null when there is no such task. */
   state(ctx: Ctx, id: string): string | null;
+  /** The attempt number of the task's current run, or null. */
+  currentAttempt(ctx: Ctx, id: string): number | null;
   stop(ctx: Ctx, id: string): void | Promise<void>;
   resume(ctx: Ctx, id: string): Promise<void>;
   log(message: string): void;
+  now(): number;
 }
 
 const ACTIVE = new Set(["running", "queued", "needs_input"]);
 
-/** Stop every active task behind `blockers` and remember it for resume. Returns the paused ids. */
+/** A run blocker `task/attempt`, split; null for other blockers. */
+function runOf(blocker: Blocker): { task: string; attempt: number } | null {
+  if (blocker.kind !== "session") return null;
+  const match = /^(t-[\w-]+)\/(\d+)$/.exec(blocker.id);
+  return match ? { task: match[1]!, attempt: Number(match[2]) } : null;
+}
+
+/** The task to pause for a blocker: a task lease or record, or a run of the task's current attempt. */
+export function blockerTask(ctx: Ctx, blocker: Blocker, deps: Pick<PauseDeps, "currentAttempt">): string | null {
+  if (blocker.kind === "task") return blocker.id;
+  const run = runOf(blocker);
+  return run && deps.currentAttempt(ctx, run.task) === run.attempt ? run.task : null;
+}
+
+/** Stop every active task behind `blockers`, recording it first so a stopped task is never lost. Returns the paused ids. */
 export async function pauseForUpdate(ctx: Ctx, blockers: readonly Blocker[], deps: PauseDeps): Promise<string[]> {
-  const paused = new Set(readPaused(ctx)), now: string[] = [];
-  for (const id of new Set(blockers.map(blockerTask).filter((id): id is string => !!id))) {
-    if (paused.has(id) || !ACTIVE.has(deps.state(ctx, id) ?? "")) continue;
-    try { await deps.stop(ctx, id); paused.add(id); now.push(id); }
-    catch (error) { deps.log(`pacer: could not pause ${id} for the desktop update: ${error instanceof Error ? error.message : String(error)}`); }
+  const recorded = readPausedTasks(ctx), known = new Set(recorded.map(task => task.id));
+  const targets = [...new Set(blockers.map(blocker => blockerTask(ctx, blocker, deps)).filter((id): id is string => !!id))]
+    .filter(id => !known.has(id) && ACTIVE.has(deps.state(ctx, id) ?? ""));
+  if (!targets.length) return [];
+  writePaused(ctx, [...recorded, ...targets.map(id => ({ id, at: deps.now() }))]);
+  const paused: string[] = [], failed = new Set<string>();
+  for (const id of targets) {
+    try { await deps.stop(ctx, id); paused.push(id); }
+    catch (error) { failed.add(id); deps.log(`pacer: could not pause ${id} for the desktop update: ${error instanceof Error ? error.message : String(error)}`); }
   }
-  if (now.length) { writePaused(ctx, [...paused]); deps.log(`pacer: paused ${now.length} task(s) for the desktop update: ${now.join(", ")}`); }
-  return now;
+  if (failed.size) writePaused(ctx, readPausedTasks(ctx).filter(task => !failed.has(task.id)));
+  if (paused.length) deps.log(`pacer: paused ${paused.length} task(s) for the desktop update: ${paused.join(", ")}`);
+  return paused;
 }
 
 /**
- * At level 1 a record or lease stops blocking when its task is paused for this update, or a stored
- * run when its task already settled (its executor ended without a completion receipt). Orca-bound
- * work is handled by `reserveIdle` itself. At level 2 nothing blocks.
+ * Stored records that stop blocking: at level 1 a record or run of a paused task, a run of a
+ * settled task (its executor ended without a completion receipt) and a run of an older attempt;
+ * at level 2 everything. Leases are not judged here (see `reserveIdle`).
  */
-export function ignorableBlocker(ctx: Ctx, blocker: Blocker, level: WaitLevel, deps: Pick<PauseDeps, "state">): boolean {
+export function ignorableBlocker(ctx: Ctx, blocker: Blocker, level: WaitLevel, deps: Pick<PauseDeps, "state" | "currentAttempt">): boolean {
   if (level >= 2) return true;
   if (level < 1) return false;
-  const task = blockerTask(blocker);
-  if (!task) return false;
-  if (readPaused(ctx).includes(task)) return true;
-  if (blocker.kind !== "session") return false;
-  const state = deps.state(ctx, task);
-  return state === null || !ACTIVE.has(state);
+  if (blocker.kind === "task") return readPaused(ctx).includes(blocker.id);
+  const run = runOf(blocker);
+  if (!run) return false;
+  if (readPaused(ctx).includes(run.task)) return true;
+  const state = deps.state(ctx, run.task);
+  return state === null || !ACTIVE.has(state) || deps.currentAttempt(ctx, run.task) !== run.attempt;
 }
 
-/** Resume paused tasks once no update is in flight. Each task is attempted once; failures are logged. */
+/**
+ * Resume paused tasks once no update is in flight. A stopped task is retried once; a task still
+ * settling its stop stays recorded for a later pass; anything else (restarted by the user, settled
+ * another way) is dropped. The record shrinks after each task, so a crash loses no pending id.
+ */
 export async function resumePaused(ctx: Ctx, deps: PauseDeps): Promise<string[]> {
-  const tasks = readPaused(ctx);
-  rmSync(pausedFile(ctx), { force: true });
   const resumed: string[] = [];
-  for (const id of tasks) {
-    if (deps.state(ctx, id) !== "stopped") continue;
-    try { await deps.resume(ctx, id); resumed.push(id); }
-    catch (error) { deps.log(`pacer: could not resume ${id} after the desktop update: ${error instanceof Error ? error.message : String(error)}`); }
+  for (const task of readPausedTasks(ctx)) {
+    const state = deps.state(ctx, task.id);
+    if (state && ACTIVE.has(state) && deps.now() - task.at < STOP_SETTLE_S) continue; // stop still settling
+    writePaused(ctx, readPausedTasks(ctx).filter(item => item.id !== task.id));
+    if (state !== "stopped") continue;
+    try { await deps.resume(ctx, task.id); resumed.push(task.id); }
+    catch (error) { deps.log(`pacer: could not resume ${task.id} after the desktop update: ${error instanceof Error ? error.message : String(error)}`); }
   }
   if (resumed.length) deps.log(`pacer: resumed ${resumed.length} task(s) paused for the desktop update: ${resumed.join(", ")}`);
   return resumed;
 }
 
+function storedTask(ctx: Ctx, id: string): { state?: unknown; run?: { attempt?: unknown } | null } | null {
+  try { return JSON.parse(readFileSync(join(ctx.pacerHome, "tasks", `${id}.json`), "utf8")); }
+  catch { return null; }
+}
+
 /** Production wiring, loaded lazily so the desktop update module keeps no static task-engine dependency. */
 export const defaultPauseDeps: PauseDeps = {
-  state(ctx, id) {
-    try {
-      const raw = JSON.parse(readFileSync(join(ctx.pacerHome, "tasks", `${id}.json`), "utf8")) as { state?: unknown };
-      return typeof raw.state === "string" ? raw.state : null;
-    } catch { return null; }
-  },
+  state(ctx, id) { const state = storedTask(ctx, id)?.state; return typeof state === "string" ? state : null; },
+  currentAttempt(ctx, id) { const attempt = storedTask(ctx, id)?.run?.attempt; return typeof attempt === "number" ? attempt : null; },
   async stop(ctx, id) {
     const [{ getWork }, { stopWork }, core] = await Promise.all([import("../../dispatch/work"), import("../../core/work"), import("../../core")]);
     if (getWork(ctx, id)) stopWork(ctx, id); else core.tasks.stop(ctx, id);
@@ -115,4 +146,5 @@ export const defaultPauseDeps: PauseDeps = {
     else await core.tasks.retry(ctx, id, { expectRev: task.rev, feedback: RESUME_NOTE }, { delegate: (c, input) => core.tasks.delegate(c, input) });
   },
   log(message) { console.error(message); },
+  now: () => Date.now() / 1000,
 };

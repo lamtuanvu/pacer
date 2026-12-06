@@ -155,20 +155,22 @@ Other work gets a grace period, measured on awake time from the first waiting
 check:
 
 - **First 2 minutes:** the update waits, and the screen lists what it waits for.
-- **After 2 minutes:** pacer pauses each running task it waits for. It stops the
-  task and records it in `desktop-updates/paused-tasks.json`. Runs of tasks that
-  already ended stop blocking, and so does Orca-bound work, whose worker runs in
-  Orca, not in the pacer app.
+- **After 2 minutes:** pacer pauses each running task it waits for. It records the
+  task in `desktop-updates/paused-tasks.json`, then stops it. The update then waits
+  only until the task's processes exit. Records of paused or ended tasks and runs
+  of older attempts stop blocking. Orca-bound work stops blocking too, because its
+  worker runs in Orca, not in the pacer app.
 - **After 10 minutes:** nothing blocks the update.
 
 The native helper accepts a reservation only beside survivor leases, so work it
 no longer waits for is removed from the admission state. That happens only when
 the reservation then succeeds.
 
-Once no update is in flight, pacer retries each paused task that is still
-stopped. That applies whether the update committed, rolled back or was
-cancelled. The retry keeps the worktree and tells the agent it was paused for an
-update. A task you restarted yourself in the meantime is left alone.
+Once no update is in flight, pacer retries each paused task that is stopped.
+That applies whether the update committed, rolled back or was cancelled, even
+when the desktop is not connected. The retry keeps the worktree and tells the
+agent it was paused for an update. A task still finishing its stop is retried on
+a later pass. A task you restarted yourself is left alone.
 
 A waiting request whose version is already installed, for example after a
 manual install, clears itself.

@@ -134,7 +134,7 @@ export async function finishWork(ctx: Ctx, leaseId: string): Promise<void> { fin
  * each survivor process before it installs. Every other lease, start and stored record blocks.
  */
 /**
- * `force` is the never-wait-forever fallback (src/update/desktop/pause.ts): blockers it calls
+ * `force` is the never-wait-forever fallback (src/update/desktop/pause.ts): stored records it calls
  * ignorable do not block, Orca-bound work stops blocking, and at level 2 nothing does. The native
  * helper accepts a reservation only beside survivor leases, so ignored leases are removed from the
  * admission state, and only when that lets this reservation succeed.
@@ -150,8 +150,9 @@ export async function reserveIdle(ctx: Ctx, transactionId: string, options: { su
     if (optionalFence(db)?.transaction) throw new CoreError("conflict", "Reconciliation maintenance is reserved");
     if (state.reservation && state.reservation !== transactionId) throw new CoreError("conflict", "Desktop reservation conflict");
     const survivors = options.survivors && options.target ? state.leases.filter(lease => survivorLease(lease, options.target!)) : [];
-    const dropped = force ? state.leases.filter(lease => !survivors.includes(lease)
-      && (force.level >= 2 || !!lease.orca || force.ignorable(lease.blocker))) : [];
+    // A live lease keeps blocking at level 1 (a paused task's process may still be stopping);
+    // dead-process pruning removes it once the process exits. Orca work runs in Orca.
+    const dropped = force ? state.leases.filter(lease => !survivors.includes(lease) && (force.level >= 2 || !!lease.orca)) : [];
     const blockers = [
       ...state.leases.filter(lease => !survivors.includes(lease) && !dropped.includes(lease)).map(lease => lease.blocker),
       ...storedBlockers(ctx).filter(blocker => !coveredBySurvivor(ctx, blocker, survivors) && !force?.ignorable(blocker)),

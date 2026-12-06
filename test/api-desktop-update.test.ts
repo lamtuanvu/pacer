@@ -887,7 +887,7 @@ test("a waiting restart whose version is already installed clears itself instead
 test("an update never waits forever: work is paused after the grace period, then resumed", async () => {
   const states = new Map<string, string>([["t-20261206-000000-aaaa", "running"]]);
   const stopped: string[] = [], resumed: string[] = [];
-  const pause: PauseDeps = { state: (_c, id) => states.get(id) ?? null, stop: (_c, id) => { stopped.push(id); states.set(id, "stopped"); },
+  const pause: PauseDeps = { currentAttempt: () => null, now: () => 0, state: (_c, id) => states.get(id) ?? null, stop: (_c, id) => { stopped.push(id); states.set(id, "stopped"); },
     resume: async (_c, id) => { resumed.push(id); states.set(id, "running"); }, log: () => {} };
   const blocker = { kind: "task", id: "t-20261206-000000-aaaa", label: "Task" };
   const levels: unknown[] = [];
@@ -911,7 +911,7 @@ test("an update never waits forever: work is paused after the grace period, then
 test("cancelling an update that paused work resumes it", async () => {
   const states = new Map<string, string>([["t-20261206-000000-bbbb", "running"]]);
   const resumed: string[] = [];
-  const pause: PauseDeps = { state: (_c, id) => states.get(id) ?? null, stop: (_c, id) => { states.set(id, "stopped"); },
+  const pause: PauseDeps = { currentAttempt: () => null, now: () => 0, state: (_c, id) => states.get(id) ?? null, stop: (_c, id) => { states.set(id, "stopped"); },
     resume: async (_c, id) => { resumed.push(id); }, log: () => {} };
   const blocker = { kind: "task", id: "t-20261206-000000-bbbb", label: "Task" };
   // A lease that never goes away keeps the update waiting even at level 1.
@@ -928,7 +928,7 @@ test("cancelling an update that paused work resumes it", async () => {
 });
 
 test("after the force deadline nothing blocks the update", async () => {
-  const pause: PauseDeps = { state: () => null, stop: () => {}, resume: async () => {}, log: () => {} };
+  const pause: PauseDeps = { currentAttempt: () => null, now: () => 0, state: () => null, stop: () => {}, resume: async () => {}, log: () => {} };
   const f = fixture({ pause, reserve: (options: any) => (options?.force?.level ?? 0) >= 2 ? { reserved: true, blockers: [] } : { reserved: false, blockers: [{ kind: "operation", id: "op", label: "Busy" }] } });
   await f.ready();
   await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });

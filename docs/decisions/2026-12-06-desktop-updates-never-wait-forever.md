@@ -22,10 +22,10 @@ On 2026-12-06 a desktop update waited on 19 such entries while no task was runni
 The maintainer set the requirement: never block an update to the latest version. Waiting is now bounded, and part C is kept:
 
 1. **Survivors are unchanged.** Work that can hand over keeps running.
-2. **Pause after 2 minutes.** Running tasks that still block are stopped and recorded. Stored runs of paused or settled tasks, and Orca-bound work, stop blocking.
+2. **Pause after 2 minutes.** Running tasks that still block are recorded, then stopped. Their leases keep blocking until their processes exit. Stored records of paused or settled tasks, runs of older attempts and Orca-bound work stop blocking.
 3. **Nothing blocks after 10 minutes.**
 4. **The helper contract is unchanged.** Ignored leases are removed from the admission state only when the reservation then succeeds, so the native helper still sees a reservation beside survivor leases only.
-5. **Resume once nothing is in flight.** After the update commits, rolls back or is cancelled, each paused task that is still stopped is retried once. The retry keeps its worktree and gets a note saying why it was paused.
+5. **Resume once nothing is in flight.** After the update commits, rolls back or is cancelled, each paused task is retried once it has stopped. This also happens when no desktop is connected. The retry keeps its worktree and gets a note saying why it was paused.
 
 This narrows part C's "Pause agents, update, resume them" rejection. Pausing is a bounded fallback for work that cannot survive, not the default path.
 

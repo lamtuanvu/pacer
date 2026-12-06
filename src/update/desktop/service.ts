@@ -2,12 +2,13 @@ import {createAdoptionRuntime,type AdoptionNative} from "./adoption-service";
 import {readAdoption,listAdoptions} from "./adoption-store";
 import {adoptionPending} from "./adoption-state";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { readdirSync } from "node:fs";
 import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
 import { compareVersions } from "../version";
-import { defaultPauseDeps, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
+import { defaultPauseDeps, PAUSED_FILE, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
 import { updateChannel } from "../channel";
 import * as admission from "./admission";
 import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
@@ -479,10 +480,17 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       }
     } finally { if (active.get(id) === operation) active.delete(id); }
   };
+  const storedInstallationIds = (c: Ctx): string[] => {
+    let names: string[] = [];
+    try { names = readdirSync(join(c.pacerHome, "desktop-updates")); } catch { return []; }
+    return names.filter(name => name.endsWith(".json") && name !== PAUSED_FILE).map(name => name.slice(0, -5))
+      .filter(id => { try { readUpdate(c, id); return true; } catch { return false; } });
+  };
   /** Resume tasks paused for an update once no installation has one in flight (committed, rolled back or cancelled). */
   const resumeWhenSettled = async () => {
-    if (resuming || !known.size || !hasPaused(ctx())) return;
-    for (const id of known.keys()) {
+    if (resuming || !hasPaused(ctx())) return;
+    // Stored records count too: a service restarted without its desktop still resumes.
+    for (const id of new Set([...known.keys(), ...storedInstallationIds(ctx())])) {
       if (active.has(id) || pendingPhase(record(id))) return;
       const adopted = readAdoption(ctx(), id);
       if (adopted && adoptionPending(adopted)) return;
