@@ -1004,6 +1004,22 @@ function sessionOwnerPlanner(ctx: Ctx, runId: string, sessionId: string, exceptT
   return row?.planner;
 }
 
+/**
+ * run.set_planner always starts a new session (spec). A stored id created before any
+ * set_planner decision on the run is therefore never resumed, even when the switch is
+ * queued, reverted or points back at the planner that created the id.
+ */
+function plannerSwitchedSince(ctx: Ctx, runId: string, sessionId: string, exceptTurnId: string): boolean {
+  const db = workflowDatabase(ctx);
+  const owner = db.query<{ started_at: number }, [string, string, string]>(
+    "SELECT started_at FROM workflow_turns WHERE run_id = ? AND session_id = ? AND id != ? ORDER BY started_at ASC, seq ASC LIMIT 1",
+  ).get(runId, sessionId, exceptTurnId);
+  if (!owner) return false;
+  return !!db.query<{ id: string }, [string, number]>(
+    "SELECT id FROM workflow_decisions WHERE run_id = ? AND kind = 'set_planner' AND at >= ? LIMIT 1",
+  ).get(runId, owner.started_at);
+}
+
 /** A switch queued during another planner's turn stays queued until the intended planner's turn succeeds. */
 function appliedPlannerSwitch(turn: TurnRow, current: RunRow | null | undefined): { planner: string; pendingPlanner: null } | Record<string, never> {
   if (current?.pendingPlanner && turn.planner === current.pendingPlanner) {
@@ -1192,7 +1208,8 @@ export async function startTurn(ctx: Ctx, runId: string, opts: OrchestratorDeps 
     // The id belongs to the planner that created it. A queued switch back to the
     // run's current planner must not resume a handover that another planner just started.
     const sessionOwner = storedSession ? sessionOwnerPlanner(ctx, runId, storedSession, turnId) : undefined;
-    const ownsStored = !!storedSession && sessionOwner === planner;
+    const ownsStored = !!storedSession && sessionOwner === planner
+      && !plannerSwitchedSince(ctx, runId, storedSession, turnId);
     const foreignSession = !!storedSession && !!sessionOwner && sessionOwner !== planner;
     const plannerChanging = !!run.pendingPlanner && run.pendingPlanner !== run.planner;
     const switching = foreignSession || (plannerChanging && !ownsStored);

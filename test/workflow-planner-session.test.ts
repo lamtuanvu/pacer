@@ -803,7 +803,7 @@ exit 0
     expect(getRun(ctx, runId)!.sessionId ?? "").not.toBe("discovered-but-unwritable");
   });
 
-  test("switching back during a handover does not resume the other planner's session", async () => {
+  test("switching away and back never resumes the earlier session", async () => {
     const ctx = fakeCtx({ now: NOW });
     const { runId, turn } = await firstTurn(ctx);
     const owned = recordAssignedSession(ctx, runId, turn)!;
@@ -836,9 +836,11 @@ exit 0
     const third = await startTurn({ ...ctx, now: READY + 2 }, runId, { spawn: () => 1, plannerEligible: () => true });
     const task = readTask(ctx, third!.taskId!)!;
     expect(third!.planner).toBe("claude-code");
-    expect(task.orchestratorSession).toEqual({ id: owned, resume: true });
+    // run.set_planner always starts a new session: the original id is never resumed again.
+    expect(task.orchestratorSession?.resume).not.toBe(true);
+    expect(task.orchestratorSession?.id).not.toBe(owned);
     expect(task.orchestratorSession?.id).not.toBe(native);
-    expect(task.brief.goal).not.toContain("planner handover");
+    expect(task.brief.goal).toContain("planner handover");
   });
 
   test("a failed handover keeps the session for the planner that created it", async () => {
