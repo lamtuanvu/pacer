@@ -231,7 +231,7 @@ function Steps({ repoLists, hasRepos }: { repoLists?: number; hasRepos: boolean 
       {index || hasRepos ? <Button variant="quiet" onClick={() => {
         const target = document.getElementById(id); target?.focus(); target?.scrollIntoView({ block: "start" });
       }}>{index + 1} · {title}</Button> : <span>1 · Repository list</span>}
-      <span className="u3-muted">{index === 0 && !hasRepos ? "Unavailable on this service" : details[index]}</span>
+      <span className="u3-muted">{index === 0 && !hasRepos ? "This service has no repository lists" : details[index]}</span>
     </li>)}</ol></section>;
 }
 
