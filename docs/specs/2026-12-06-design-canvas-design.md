@@ -181,7 +181,7 @@ system/
 
 - Three ways to get one: extract it from an existing codebase, import an existing token file or `DESIGN.md`, or create it from a brief. Each is a guided procedure in the skill backed by tools; the agent does the reading and writing.
 - The format above is the plugin's own and is what boards load: a CSS-level bundle plus optional prebuilt scripts. The frame runs no build step and serves nothing outside the project folder.
-- A project may link a source elsewhere in the repository (product code tokens and components). `design_system_init` generates `system/` from it through an adapter and records the source and its hash. A freshness check raises a `warn` finding when the source has changed since, and regenerating is one tool call. Several projects can link one source. For pacer itself the source is `app/src/ds/`, whose token schema the adapter reads as is; its Preact components are mirrored at CSS level from `components.css`.
+- A project may link a source elsewhere in the repository (product code tokens and components). `system-init` generates `system/` from it through an adapter and records the source and its hash. A freshness check raises a `warn` finding when the source has changed since, and regenerating is one tool call. Several projects can link one source. For pacer itself the source is `app/src/ds/`, whose token schema the adapter reads as is; its Preact components are mirrored at CSS level from `components.css`.
 - The canvas shows it as a panel of tokens and components. A token change re-renders every board. It takes comments like a board.
 
 **Checks** (`canvas.check`), deterministic and model-free:
