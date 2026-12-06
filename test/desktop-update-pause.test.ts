@@ -131,3 +131,13 @@ test("level 1 drops an Orca lease and ignores stored runs it is told to", async 
   expect(await reserveIdle(ctx, "tx-2", { force: { level: 1, ignorable: b => b.id === "t-20261206-000000-dddd/1" } })).toEqual({ reserved: true, blockers: [] });
   expect(admission(ctx).leases).toEqual([]);
 });
+
+test("a pause record never looks like an open desktop transaction", async () => {
+  const { desktopTransactionOpen } = await import("../src/update/desktop/store");
+  const ctx = context();
+  mkdirSync(join(ctx.pacerHome, "desktop-updates"), { recursive: true });
+  const deps = fakeDeps(ctx, new Map([["t-1-a", "running"]]));
+  await pauseForUpdate(ctx, [{ kind: "task", id: "t-1-a", label: "a" }], deps);
+  expect(readPaused(ctx)).toEqual(["t-1-a"]);
+  expect(desktopTransactionOpen(ctx)).toBe(false);
+});
