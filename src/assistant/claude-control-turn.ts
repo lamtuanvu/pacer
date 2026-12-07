@@ -13,6 +13,8 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import type { AssistantHarness } from "./harness";
+import { harnessResult } from "./harness-result";
 
 /** Kept here (not imported from ask-mode) to avoid a cycle; keep wording aligned with ASK_TOOLS_UNAVAILABLE. */
 const TOOLS_UNAVAILABLE_NOTE =
@@ -575,3 +577,11 @@ export async function runClaudeControlTurn(
     try { child.stdin.end(); } catch { /* ignore */ }
   }
 }
+
+/** Claude control-protocol harness: resumes sessions and reports models; context usage is not emitted yet. */
+export const harness: AssistantHarness<ClaudeControlPlan> = {
+  id: "claude",
+  capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: true, contextUsage: false, models: "reported" }),
+  parsePlan: parseClaudeControlPlan,
+  run: async (plan, child, events, signal) => harnessResult(await runClaudeControlTurn(child, plan, { signal, onDelta: events.text })),
+};

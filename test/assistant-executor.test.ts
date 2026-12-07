@@ -248,11 +248,12 @@ describe("the fail-closed ask-mode check", () => {
   test("admission and candidates require a passing check for today's opencode", async () => {
     const { ctx, deps } = setup();
     expect(await admit(ctx, deps)).toMatchObject({ ok: false, reason: "oc has not passed the ask-mode check yet." });
-    expect(candidates(ctx, deps).find(r => r.backend === "executor")).toMatchObject({ account: "oc", available: false, liveTools: false });
+    expect(candidates(ctx, deps).find(r => r.backend === "executor")).toMatchObject({ account: "oc", available: false, liveTools: false, capabilities: { liveTools: false, resume: true, contextUsage: false, models: "none" } });
     expect((await assistantStatus(ctx, deps)).liveTools).toBe(false);
+    expect((await assistantStatus(ctx, deps)).capabilities).toEqual({ liveTools: false, resume: true, contextUsage: false, models: "none" });
     expect((await selfTest(ctx, "oc", deps)).passed).toBe(true);
     expect((await admit(ctx, deps)).ok).toBe(true);
-    expect(candidates(ctx, deps).find(r => r.backend === "executor")).toMatchObject({ account: "oc", available: true, liveTools: true });
+    expect(candidates(ctx, deps).find(r => r.backend === "executor")).toMatchObject({ account: "oc", available: true, liveTools: true, capabilities: { liveTools: true, resume: true, contextUsage: false, models: "none" } });
     expect(candidates(ctx, deps).find(r => r.backend === "executor")).not.toHaveProperty("reason");
     expect((await assistantStatus(ctx, deps)).liveTools).toBe(true);
   }, 60_000);

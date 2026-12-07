@@ -6,6 +6,8 @@
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import type { AssistantHarness } from "./harness";
+import { harnessResult } from "./harness-result";
 
 /** Kept here (not imported from ask-mode) to avoid a cycle; keep wording aligned with ASK_TOOLS_UNAVAILABLE. */
 const TOOLS_UNAVAILABLE_NOTE =
@@ -491,3 +493,11 @@ export async function runCodexTurn(
     try { child.stdin.end(); } catch { /* ignore */ }
   }
 }
+
+/** Codex app-server harness: resumes threads and reports models; context usage is not emitted yet. */
+export const harness: AssistantHarness<CodexPlan> = {
+  id: "codex",
+  capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: true, contextUsage: false, models: "reported" }),
+  parsePlan: parseCodexPlan,
+  run: async (plan, child, events, signal, env) => harnessResult(await runCodexTurn(child, plan, env, { signal, onDelta: events.text })),
+};
