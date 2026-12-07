@@ -542,9 +542,9 @@ describe("assistant-pacer native host routing", () => {
       expect(admission).toMatchObject({ ok: false, reason });
       expect(admission.hint).toContain("Update or repair pacer");
       const rows = candidates(ctx, withStrategy);
-      expect(rows.find(r => r.account === "ep" && r.backend === "pacer")).toMatchObject({ available: false, liveTools: false, reason });
+      expect(rows.find(r => r.account === "ep" && r.backend === "pacer")).toMatchObject({ available: false, liveTools: false, capabilities: { liveTools: false }, reason });
       const status = await assistantStatus(ctx, withStrategy);
-      expect(status).toMatchObject({ available: false, configured: true, reason });
+      expect(status).toMatchObject({ available: false, configured: true, reason, liveTools: false, capabilities: { liveTools: false } });
       expect(status.hint).toContain("Update or repair pacer");
       // Admission refuses before a turn starts: there is no legacy path left to fall into.
       await expect(ask(ctx, { text: "hi", scope, requestId: req() }, withStrategy)).rejects.toThrow(/native binary is missing or outdated/);

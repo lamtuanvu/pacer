@@ -578,7 +578,7 @@ export async function runClaudeControlTurn(
   }
 }
 
-/** Claude control-protocol harness: resumes sessions and reports models; context usage is not emitted yet. */
+/** Claude control-protocol harness: resumes sessions; the model list comes from the CLI, but this wrapper does not emit models or context usage yet. */
 export const harness: AssistantHarness<ClaudeControlPlan> = {
   id: "claude",
   capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: true, contextUsage: false, models: "reported" }),

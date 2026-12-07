@@ -129,6 +129,8 @@ test("native assistant settings, history and cards match TypeScript results, err
     ["assistant.status", {}],
     ["assistant.status", {}, all(settings(null), history)],
     ["assistant.status", {}, all(settings("gone"), strategy, history)],
+    // An account without a connection has no pacer row, so no capabilities.
+    ["assistant.status", {}, all(settings("bare"), strategy, history)],
     ["assistant.status", {x: 1}],
     ["assistant.conversations", {}, history],
     ["assistant.conversations", {before: 1699999000.5, limit: 1}, history],
