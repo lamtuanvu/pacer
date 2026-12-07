@@ -29,8 +29,9 @@ export function useKeptText(key: string): [string, (next: string) => void] {
 }
 export const textKey = (project: string, thread = "new") => `${project}/${thread}`;
 
-/** What takes typing. */
-const FIELD = "textarea,input,select,[contenteditable]:not([contenteditable=false])";
+/** What takes typing, and where the person is writing: stepping between a box and its buttons is part of it. */
+const FIELD = "textarea,input,select,[contenteditable]:not([contenteditable=false])", WRITING = ".cv-thread-item.is-open,[data-composer]";
+const isWriting = (el: HTMLElement | null) => !!el && (!!el.matches?.(FIELD) || !!el.closest?.(WRITING));
 /** How often a moving pointer asks a board what is under it, and how often a board is asked where its pins are. */
 const HOVER_MS = 100, LOCATE_MS = 250;
 
@@ -67,7 +68,7 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
   /** Boards whose frame went to another page, and how often each was brought back. */
   const [away, setAway] = useState<ReadonlySet<string>>(new Set<string>());
   const [returns, setReturns] = useState<Record<string, number>>({});
-  /** A text box of the page has the focus. */
+  /** The person is writing in the page. */
   const [writing, setWriting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   /** Writes under way, by what they write: each once at a time, however often or wherever its button is pressed. */
@@ -158,24 +159,24 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
     return false;
   };
 
-  // A board's script can focus its own frame and would then get what the person types. While they type in the page no
+  // A board's script can focus its own frame and would then get what the person types. While they write in the page no
   // frame takes the pointer, a tab stop or focus, so what takes it is a board: focus goes back. Otherwise it goes back
   // unless the pointer is on the frame, or Tab was pressed and landed nowhere in the page.
   useEffect(() => {
     if (!enabled) return;
     let last: HTMLElement | null = null, tabbed = 0;
-    const isField = (el: HTMLElement | null) => !!el?.matches?.(FIELD);
-    const focused = (e: Event) => { const el = e.target as HTMLElement; if (el.tagName !== "IFRAME") { last = el; tabbed = 0; setWriting(isField(el)); } };
+    const focused = (e: Event) => { const el = e.target as HTMLElement; if (el.tagName !== "IFRAME") { last = el; tabbed = 0; setWriting(isWriting(el)); } };
     const key = (e: KeyboardEvent) => { if (e.key === "Tab") tabbed = Date.now(); };
+    // Only once the browser has settled where focus went: moving it back any earlier leaves the keys with the board.
     const blurred = () => setTimeout(() => {
       const el = document.activeElement as HTMLElement | null;
       if (el?.tagName !== "IFRAME" || !stageRef.current?.contains(el)) {
-        if (!isField(el)) setWriting(false);
+        if (!isWriting(el)) setWriting(false);
         // Focus went nowhere: the box it left has no claim to what comes next.
         if (!el || el === document.body) last = null;
         return;
       }
-      const typing = isField(last) && last!.isConnected;
+      const typing = isWriting(last) && last!.isConnected;
       if (!latest.current.on && !typing && (el.matches(":hover") || Date.now() - tabbed < 500)) return;
       if (last?.isConnected) last.focus({ preventScroll: true }); else el.blur();
     });
@@ -217,6 +218,8 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
     if (!b || at.x < 0 || at.y < 0 || at.x > b.w || at.y > b.h) return;
     select(key);
     if (!commentableBoard(key)) return;
+    // A frame closed off for the composer already open says nothing of what is in it.
+    if (writing) { setWriting(false); await new Promise(done => setTimeout(done, 50)); }
     const hit = await bridges.current.get(key)?.probe(at) ?? null;
     if (mine !== ticket.current || !commentableBoard(key)) return;
     const scroll = scrollOf(key);
@@ -328,7 +331,7 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
 
   const composedBoard = composing && boards.find(b => b.key === composing.key);
   return {
-    enabled, store, threads, threadsError, attachments, person, projectId, sendMode: state?.project.sendMode ?? "batch", now, announce, say: setAnnounce, once, busy, saveError, away, bringBack, returns, writing: writing && !on, heldGroup,
+    enabled, store, threads, threadsError, attachments, person, projectId, sendMode: state?.project.sendMode ?? "batch", now, announce, say: setAnnounce, once, busy, saveError, away, bringBack, returns, writing, heldGroup,
     on, setMode, filter, setFilter, openId, openThread, byBoard, geometry, changed, reasonFor, authorOf, plan: sendPlan(threads, attachments),
     composing, composedBoard, closeComposer, save, place, placeBoard, point, unpoint: () => setHover(null), enter, endPick, onKey, reveal, attach,
     /** What is outlined on its board: the element, or the whole board; a bare point has only its pin. */
