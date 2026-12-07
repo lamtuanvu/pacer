@@ -55,7 +55,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   useEffect(() => watchAssistantPreferences(() => setPreferences(assistantPreferences())), []);
   const [status, setStatus] = useState<Status | null>(null);
   const [open, setOpen] = useState(false);
-  const [turns, setTurns] = useState<TurnView[]>([]);
+  const [turns, setTurns] = useState<TurnView[]>([]), turnsRef = useRef(turns); turnsRef.current = turns;
   const [conversationId, setConversationId] = useState<string | undefined>();
   const [pending, setPending] = useState<Pending | null>(null);
   // The journal items streamed for the turn being followed; they join `turns` rows until the turn is read from the service.
@@ -176,7 +176,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   }, [active, connected]);
   // The list follows what other windows and finished answers change.
   const revision = context?.state.invalidations?.assistant ?? 0;
-  useEffect(() => { if (active && revision) listChats(); }, [active, revision]);
+  useEffect(() => { if (active && revision) { listChats(); void catchUp(); } }, [active, revision]);
 
   useEffect(() => { if (active && connected) resumeStalled(); }, [connected]);
   const failure = (error: unknown) => error instanceof ApiError ? (error.hint ? `${error.message} ${error.hint}` : error.message) : "The assistant could not be reached. Try again.";
@@ -205,6 +205,19 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     // A question taken after these turns were read.
     if (before && !known) void trackRef.current(before.turnId, before.question, [], id);
     else if (running?.state === "running") void trackRef.current(running.id, running.question, running.items, id);
+  };
+  /** Adds the turns another window asked in the chat on screen. What this window already shows of it stays as it is here. */
+  const catchUp = async () => {
+    const id = conversationRef.current, started = epoch.current;
+    const idle = () => conversationRef.current === id && epoch.current === started && !follower.current && !asking.current && !loadRef.current && !stalled.current;
+    if (!api || !id || !idle()) return;
+    const all = (await api.call<{ turns: TurnView[] }>("assistant.conversation", { id }).catch(() => null))?.turns;
+    if (!all || !idle()) return;
+    const fresh = all.filter(t => !turnsRef.current.some(x => x.id === t.id)), last = fresh[fresh.length - 1];
+    if (!last) return;
+    setTurns(now => [...now, ...fresh.filter(t => t.state !== "running" && !now.some(x => x.id === t.id))]);
+    if (last.state === "running") void trackRef.current(last.id, last.question, last.items, id);
+    else setAnnouncement((last.state === "done" ? last.answer : stateLine(last.state, last.error)) ?? "");
   };
   const openChat = async (id: string) => {
     if (!api || (id === conversationRef.current && !loadRef.current && !stalled.current)) return;

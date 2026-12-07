@@ -2419,6 +2419,38 @@ browserTest("assistant_one_follower_and_one_sender_serve_the_sheet_and_the_full_
   });
 }, 50_000);
 
+browserTest("assistant_an_answer_asked_in_another_window_joins_the_chat_on_screen", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await draft(page).fill("half a question");
+    // The other window's turn ends: the service announces it, and this window reads the chat again.
+    const other = (id: string, conv: string, text: string) => page.evaluate(([id, conv, text]) => { const w = window as any; w.texts[id!] = text; w.convOf[id!] = conv; w.finishTurn(id); w.bump(); }, [id, conv, text]);
+    await other("turn-other", "conv-a", "asked in window two");
+    await transcript(page).getByText("asked in window two", { exact: true }).waitFor();
+    expect(await transcript(page).getByText(A).count()).toBe(1);
+    expect(await announced(page)).toContain("Three tasks need you.");
+    await expect(draft(page).inputValue()).resolves.toBe("half a question");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    // Another chat's answer, or one this window has already, changes nothing here.
+    await other("turn-elsewhere", "conv-b", "asked in another chat");
+    await page.evaluate(() => (window as any).bump());
+    await page.waitForTimeout(300);
+    expect(await transcript(page).getByText("asked in another chat").count()).toBe(0);
+    expect(await transcript(page).getByText("asked in window two", { exact: true }).count()).toBe(1);
+    // A turn of this window's own is never shown twice.
+    await draft(page).fill("");
+    await ask(page, "mine");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.evaluate(() => (window as any).bump());
+    await finish(page, "turn-1");
+    await page.evaluate(() => (window as any).bump());
+    await page.getByRole("button", { name: "Stop answer" }).waitFor({ state: "detached" });
+    await page.waitForTimeout(300);
+    expect(await transcript(page).getByText("mine", { exact: true }).count()).toBe(1);
+    expect(await streams(page)).toEqual(["turn-1"]);
+  });
+}, 40_000);
+
 browserTest("assistant_switching_chats_mid_turn_detaches_and_following_resumes_on_return", async () => {
   await inSheet("?hold&chats", async page => {
     await transcript(page).getByText(A).waitFor();
