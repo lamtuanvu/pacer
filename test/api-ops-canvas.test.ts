@@ -238,6 +238,7 @@ test("export writes canvas.json, the boards and the assets folder and nothing el
   expect(result).toEqual({ out, files: 6 });
   const comments = JSON.parse(readFileSync(join(out, "comments.json"), "utf8")) as { threads: { comments: { text: string }[] }[] };
   expect(comments.threads.map(t => t.comments.map(c => c.text))).toEqual([["first", "second"]]);
+  expect(statSync(join(out, "comments.json")).mode & 0o777).toBe(0o600);
   expect(readFileSync(join(out, "a.html"), "utf8")).toBe("<p>a one</p>");
 });
 

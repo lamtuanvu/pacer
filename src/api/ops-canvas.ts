@@ -337,7 +337,7 @@ const moved = (path: string) => new CoreError("conflict", `export target changed
  * folder's real path: before each file it must still resolve to itself, and each folder made
  * under it must resolve to where it was made, so a folder swapped for a link is refused.
  */
-function createOut(out: string, rel: string): number {
+function createOut(out: string, rel: string, mode = 0o644): number {
   if (realRootOf(out) !== out) throw moved(out);
   const parts = rel.split("/");
   let dir = out;
@@ -350,7 +350,7 @@ function createOut(out: string, rel: string): number {
     }
     if (realRootOf(dir) !== dir) throw moved(dir);
   }
-  return openSync(join(dir, parts.at(-1)!), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+  return openSync(join(dir, parts.at(-1)!), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
 }
 
 const writeAll = (fd: number, bytes: Uint8Array): void => {
@@ -429,7 +429,7 @@ function exportProject(ctx: Ctx, projectId: string, root: string, outPath: strin
       throw e;
     }
   }
-  const fd = createOut(out, COMMENTS_FILE);
+  const fd = createOut(out, COMMENTS_FILE, 0o600);
   try { writeAll(fd, new TextEncoder().encode(`${JSON.stringify(exportThreads(ctx, projectId), null, 2)}\n`)); } finally { closeSync(fd); }
   return { out, files: written + 1 };
 }

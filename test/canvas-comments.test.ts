@@ -103,3 +103,38 @@ test("project revision is untouched by comment writes and the phase 2 tables exi
   const tables = canvasDatabase(ctx).query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(r => r.name);
   for (const n of ["canvas_threads", "canvas_comments", "canvas_batches", "canvas_attachments"]) expect(tables).toContain(n);
 });
+
+test("only the human resolves or reopens; agents may only mark addressed", () => {
+  const { ctx, id } = setup();
+  const t = addThread(ctx, id, anchor(), "x", "human");
+  expect(code(() => setThreadState(ctx, t.id, "resolved", "agent-1", {}))).toBe("not_allowed");
+  expect(code(() => setThreadState(ctx, t.id, "open", "agent-1", {}))).toBe("not_allowed");
+  setThreadState(ctx, t.id, "addressed", "agent-1", { revision: "r1" });
+  expect(code(() => setThreadState(ctx, t.id, "open", "agent-1", {}))).toBe("not_allowed");
+  expect(setThreadState(ctx, t.id, "open", "human", {}).state).toBe("open");
+  expect(setThreadState(ctx, t.id, "resolved", "human", {}).state).toBe("resolved");
+});
+
+test("addressed sets delivery to addressed", () => {
+  const { ctx, id } = setup();
+  const t = addThread(ctx, id, anchor(), "x", "human");
+  setDelivery(ctx, [t.id], "read");
+  expect(setThreadState(ctx, t.id, "addressed", "agent-1", { revision: "r1" }).delivery).toBe("addressed");
+});
+
+test("setDelivery bumps rev and updatedAt of each affected thread", () => {
+  const { ctx, id } = setup();
+  const a = addThread(ctx, id, anchor(), "x", "human");
+  const b = addThread(ctx, id, anchor(), "y", "human");
+  ctx.now += 5;
+  setDelivery(ctx, [a.id], "queued");
+  const [ta, tb] = listThreads(ctx, id);
+  expect([ta!.rev, ta!.updatedAt, tb!.rev, tb!.updatedAt]).toEqual([1, ctx.now, 0, b.updatedAt]);
+});
+
+test("addThread validates the anchor with anchorSchema", () => {
+  const { ctx, id } = setup();
+  expect(code(() => addThread(ctx, id, { ...anchor(), selector: "x".repeat(513) }, "x", "human"))).toBe("invalid_input");
+  expect(code(() => addThread(ctx, id, { ...anchor(), text: "x".repeat(201) }, "x", "human"))).toBe("invalid_input");
+  expect(code(() => addThread(ctx, id, { ...anchor(), boardX: Number.NaN }, "x", "human"))).toBe("invalid_input");
+});

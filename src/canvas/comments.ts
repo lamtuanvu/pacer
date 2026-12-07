@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { CoreError } from "../core/errors";
 import type { Ctx } from "../types";
-import type { Anchor } from "./anchor";
+import { anchorSchema, type Anchor } from "./anchor";
 import { canvasDatabase, getProject } from "./store";
 
 export type { Anchor } from "./anchor";
@@ -55,13 +55,10 @@ function checkText(text: string): void {
 function checkAuthor(author: string): void {
   if (typeof author !== "string" || author === "") throw new CoreError("invalid_input", "a comment needs an author");
 }
-function checkAnchor(a: Anchor): void {
-  const bad = (m: string) => new CoreError("invalid_input", `anchor ${m}`);
-  if (!a || typeof a !== "object") throw bad("is required");
-  for (const k of ["board", "view", "file"] as const) if (typeof a[k] !== "string" || a[k] === "") throw bad(`needs ${k}`);
-  for (const k of ["boardX", "boardY"] as const) if (typeof a[k] !== "number" || !Number.isFinite(a[k])) throw bad(`needs a finite ${k}`);
-  for (const k of ["relX", "relY"] as const) if (a[k] !== undefined && (typeof a[k] !== "number" || !Number.isFinite(a[k]))) throw bad(`${k} must be a finite number`);
-  for (const k of ["selector", "text"] as const) if (a[k] !== undefined && typeof a[k] !== "string") throw bad(`${k} must be a string`);
+function checkAnchor(a: Anchor): Anchor {
+  const parsed = anchorSchema.safeParse(a);
+  if (!parsed.success) throw new CoreError("invalid_input", `anchor ${parsed.error.issues.map(i => `${i.path.join(".") || "value"}: ${i.message}`).join("; ")}`);
+  return parsed.data;
 }
 
 function load(db: ReturnType<typeof canvasDatabase>, id: string): Thread {
@@ -82,7 +79,7 @@ function checkRev(t: Thread, expectRev: number | undefined): void {
 
 /** A new open draft thread with its first comment. Does not move the project revision. */
 export function addThread(ctx: Ctx, projectId: string, anchor: Anchor, text: string, author: string): Thread {
-  checkAnchor(anchor);
+  anchor = checkAnchor(anchor);
   checkText(text);
   checkAuthor(author);
   if (!getProject(ctx, projectId)) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
@@ -119,24 +116,27 @@ export function replyThread(ctx: Ctx, threadId: string, text: string, author: st
 export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, by: string, opts: { revision?: string; expectRev?: number } = {}): Thread {
   if (!THREAD_STATES.includes(state)) throw new CoreError("invalid_input", `unknown thread state ${String(state)}`);
   checkAuthor(by);
+  if (by !== HUMAN && state !== "addressed") {
+    throw new CoreError("not_allowed", "Resolving or reopening a comment thread is for the person; agents can only mark it addressed.");
+  }
   if (state === "addressed" && !opts.revision) throw new CoreError("invalid_input", "marking a thread addressed needs the revision that addresses it");
   const db = canvasDatabase(ctx);
   return db.transaction((): Thread => {
     const cur = load(db, threadId);
     checkRev(cur, opts.expectRev);
     const addressed = state === "addressed";
-    db.query("UPDATE canvas_threads SET state = ?, addressed_by = ?, addressed_revision = ?, rev = rev + 1, updated_at = ? WHERE id = ?")
-      .run(state, addressed ? by : null, addressed ? opts.revision! : null, ctx.now, threadId);
+    db.query("UPDATE canvas_threads SET state = ?, delivery = ?, addressed_by = ?, addressed_revision = ?, rev = rev + 1, updated_at = ? WHERE id = ?")
+      .run(state, addressed ? "addressed" : cur.delivery, addressed ? by : null, addressed ? opts.revision! : null, ctx.now, threadId);
     return load(db, threadId);
   }).immediate();
 }
 
-/** Sets the delivery state of several threads at once. Unknown ids are ignored; the thread revision does not move. */
+/** Sets the delivery state of several threads at once. Unknown ids are ignored; each affected thread's revision moves. */
 export function setDelivery(ctx: Ctx, threadIds: string[], state: DeliveryState): void {
   if (!DELIVERY_STATES.includes(state)) throw new CoreError("invalid_input", `unknown delivery state ${String(state)}`);
   const db = canvasDatabase(ctx);
   db.transaction(() => {
-    for (const id of threadIds) db.query("UPDATE canvas_threads SET delivery = ?, updated_at = ? WHERE id = ?").run(state, ctx.now, id);
+    for (const id of threadIds) db.query("UPDATE canvas_threads SET delivery = ?, rev = rev + 1, updated_at = ? WHERE id = ?").run(state, ctx.now, id);
   }).immediate();
 }
 
@@ -149,7 +149,14 @@ export function listThreads(ctx: Ctx, projectId: string, filter: { board?: strin
   if (filter.state !== undefined) { where.push("state = ?"); args.push(filter.state); }
   if (filter.delivery !== undefined) { where.push("delivery = ?"); args.push(filter.delivery); }
   const rows = db.query<RawThread, string[]>(`SELECT * FROM canvas_threads WHERE ${where.join(" AND ")} ORDER BY rowid`).all(...args);
-  return rows.map(r => toThread(r, commentsOf(db, r.id)));
+  const byThread = new Map<string, Comment[]>();
+  for (const c of db.query<RawComment, [string]>(
+    `SELECT c.id, c.thread_id, c.author, c.text, c.at, c.revision FROM canvas_comments c
+     JOIN canvas_threads t ON t.id = c.thread_id WHERE t.project_id = ? ORDER BY c.thread_id, c.seq`).all(projectId).map(toComment)) {
+    const list = byThread.get(c.threadId);
+    if (list) list.push(c); else byThread.set(c.threadId, [c]);
+  }
+  return rows.map(r => toThread(r, byThread.get(r.id) ?? []));
 }
 
 /** The comments.json document: every thread with its comments in order. */
