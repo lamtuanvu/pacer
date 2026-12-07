@@ -8,8 +8,8 @@ import type { Ctx } from "../types";
 export const DELIVERY_ATTENTION_S = 300;
 
 const SQL = `SELECT b.project_id AS project, b.view AS view, p.name AS name, MIN(b.at) AS at, COUNT(DISTINCT t.id) AS n
-  FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id, json_each(b.thread_ids) j
-  JOIN canvas_threads t ON t.id = j.value AND t.delivery = 'queued'
+  FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id
+  JOIN canvas_threads t ON t.batch_id = b.id AND t.delivery = 'queued' AND t.state <> 'resolved'
   WHERE b.state = 'queued' AND ? - b.at >= ${DELIVERY_ATTENTION_S}
   GROUP BY b.project_id, b.view ORDER BY b.project_id, b.view`;
 

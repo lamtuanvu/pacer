@@ -68,7 +68,7 @@ export function canvasDatabase(ctx: Ctx): Database {
       -- Phase 2 tables. Unlike the phase 1 tables above, their times are unix SECONDS (ctx.now), like messaging and attention.
       CREATE TABLE IF NOT EXISTS canvas_threads(
         id TEXT PRIMARY KEY, project_id TEXT NOT NULL, view TEXT NOT NULL, file TEXT NOT NULL, board TEXT NOT NULL,
-        anchor TEXT NOT NULL, state TEXT NOT NULL, delivery TEXT NOT NULL, addressed_by TEXT NULL, addressed_revision TEXT NULL, sent_to TEXT NULL,
+        anchor TEXT NOT NULL, state TEXT NOT NULL, delivery TEXT NOT NULL, addressed_by TEXT NULL, addressed_revision TEXT NULL, sent_to TEXT NULL, batch_id TEXT NULL,
         rev INTEGER NOT NULL DEFAULT 0, published_rev INTEGER NOT NULL DEFAULT -1, created_at REAL NOT NULL, updated_at REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS canvas_threads_project ON canvas_threads(project_id, created_at);
       CREATE TABLE IF NOT EXISTS canvas_comments(

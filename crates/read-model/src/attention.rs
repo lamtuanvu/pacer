@@ -1416,8 +1416,8 @@ fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
     // The statement does not prepare until the canvas tables exist.
     let Ok(mut stmt) = db.prepare(
         "SELECT b.project_id, b.view, p.name, MIN(b.at), COUNT(DISTINCT t.id)
-         FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id, json_each(b.thread_ids) j
-         JOIN canvas_threads t ON t.id = j.value AND t.delivery = 'queued'
+         FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id
+         JOIN canvas_threads t ON t.batch_id = b.id AND t.delivery = 'queued' AND t.state <> 'resolved'
          WHERE b.state = 'queued' AND ?1 - b.at >= 300
          GROUP BY b.project_id, b.view ORDER BY b.project_id, b.view",
     ) else {

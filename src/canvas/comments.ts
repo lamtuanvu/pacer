@@ -154,18 +154,17 @@ export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, b
 }
 
 /**
- * Sets the delivery state of several threads at once. Unknown ids, and with `from` threads in another
- * delivery state, are ignored; each affected thread's revision moves. `sentTo` records the recipient.
+ * Sets the delivery state of several threads at once and returns the ids it changed. Unknown ids,
+ * and threads that do not match `from` or `ofBatch`, are ignored; each changed thread's revision moves.
+ * `sentTo` records the recipient, `batch` the batch that now carries the thread.
  */
-export function setDelivery(ctx: Ctx, threadIds: string[], state: DeliveryState, opts: { from?: DeliveryState; sentTo?: string } = {}): void {
+export function setDelivery(ctx: Ctx, threadIds: string[], state: DeliveryState, opts: { from?: DeliveryState; ofBatch?: string; sentTo?: string; batch?: string } = {}): string[] {
   if (!DELIVERY_STATES.includes(state)) throw new CoreError("invalid_input", `unknown delivery state ${String(state)}`);
   const db = canvasDatabase(ctx);
-  db.transaction(() => {
-    for (const id of threadIds) {
-      db.query("UPDATE canvas_threads SET delivery = ?1, sent_to = COALESCE(?2, sent_to), rev = rev + 1, updated_at = ?3 WHERE id = ?4 AND (?5 IS NULL OR delivery = ?5)")
-        .run(state, opts.sentTo ?? null, ctx.now, id, opts.from ?? null);
-    }
-  }).immediate();
+  return db.transaction(() => threadIds.filter(id => db.query(
+    `UPDATE canvas_threads SET delivery = ?1, sent_to = COALESCE(?2, sent_to), batch_id = COALESCE(?3, batch_id), rev = rev + 1, updated_at = ?4
+     WHERE id = ?5 AND (?6 IS NULL OR delivery = ?6) AND (?7 IS NULL OR batch_id = ?7)`,
+  ).run(state, opts.sentTo ?? null, opts.batch ?? null, ctx.now, id, opts.from ?? null, opts.ofBatch ?? null).changes > 0)).immediate();
 }
 
 /** Threads of a project, oldest first, with their comments in order. */
