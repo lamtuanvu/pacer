@@ -50,9 +50,25 @@ describe("harnessFor", () => {
     (child.stdout as unknown as PassThrough).end();
     child.emit("close", 0);
     const r = await run;
-    expect(Object.keys(r).sort()).toEqual(["error", "session", "text", "toolsHealthy", "usage"]);
+    expect(Object.keys(r).sort()).toEqual(["error", "session", "text", "tools", "toolsHealthy", "usage"]);
     expect(r.text).toBe("");
     expect(r.session).toBeNull();
     expect(r.toolsHealthy).toBe(false);
+  });
+});
+
+describe("production runs turns through the harness", () => {
+  test("only the harness files import the per-CLI turn runners", async () => {
+    const { Glob } = await import("bun");
+    const { readFileSync } = await import("node:fs");
+    const own = new Set(["src/assistant/acp-turn.ts", "src/assistant/codex-turn.ts", "src/assistant/claude-control-turn.ts"]);
+    const runner = /\b(runAcpTurn|runCodexTurn|runClaudeControlTurn|parseAcpPlan|parseCodexPlan|parseClaudeControlPlan)\b/;
+    const offenders: string[] = [];
+    for (const f of new Glob("src/**/*.{ts,tsx}").scanSync(".")) {
+      if (own.has(f) || /\.test\.tsx?$/.test(f)) continue;
+      if (runner.test(readFileSync(f, "utf8"))) offenders.push(f);
+    }
+    expect(offenders).toEqual([]);
+    expect(readFileSync("src/plugins/capability-spawn.ts", "utf8")).toContain("harness.run(");
   });
 });
