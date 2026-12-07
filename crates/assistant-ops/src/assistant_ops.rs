@@ -188,6 +188,11 @@ fn put(out: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
     }
 }
 
+/// What the pacer backend declares (the TypeScript `harnessFor("pacer")`).
+fn pacer_capabilities() -> Value {
+    json!({"liveTools":true,"resume":false,"contextUsage":false,"models":"configured"})
+}
+
 /// `candidates`: endpoint accounts with their models and runners.
 fn candidates(strategy: &Value) -> Vec<Value> {
     let empty = Map::new();
@@ -225,7 +230,7 @@ fn candidates(strategy: &Value) -> Vec<Value> {
             let planner = strategy.pointer("/planner/account").and_then(Value::as_str);
             // Every pacer-backend row needs the native reply plugin; the core's plugin registry is
             // the authority on whether it is present, so the native rows are only a fallback shape.
-            json!({"account":name,"backend":"pacer","available":false,"liveTools":false,"reason":NATIVE_UNAVAILABLE,"models":models,"runners":runners,"isPlanner":planner == Some(name)})
+            json!({"account":name,"backend":"pacer","available":false,"liveTools":false,"capabilities":pacer_capabilities(),"reason":NATIVE_UNAVAILABLE,"models":models,"runners":runners,"isPlanner":planner == Some(name)})
         })
         .collect()
 }
@@ -291,6 +296,7 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
     let turns_per_day = settings.limit("turnsPerDay");
     // Match TypeScript: liveTools follows the chosen pacer candidate (always true for endpoint rows).
     let mut live_tools = false;
+    let mut has_row = false;
     let refusal = match account {
         None => (NOT_SET_UP.0.to_owned(), NOT_SET_UP.1),
         Some(account) => {
@@ -299,6 +305,10 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
             };
             let pacer_ok = endpoint_ok(&strategy, account, settings.runner.as_deref());
             live_tools = pacer_ok;
+            has_row = strategy["accounts"].get(account).is_some_and(|e| {
+                e.get("kind").and_then(Value::as_str) == Some("endpoint")
+                    && e.get("connection").is_some_and(truth)
+            });
             if !pacer_ok {
                 (
                     "The account chosen for the assistant is no longer available.".to_owned(),
@@ -333,6 +343,10 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
     );
     // Match TypeScript key order: liveTools after account/runner.
     out.insert("liveTools".into(), json!(live_tools));
+    // TypeScript names the chosen row's capabilities; a pacer row exists for every endpoint account with a connection.
+    if has_row {
+        out.insert("capabilities".into(), pacer_capabilities());
+    }
     out.insert("reason".into(), json!(refusal.0));
     out.insert("hint".into(), json!(refusal.1));
     out.insert("limits".into(), settings.limits_json());

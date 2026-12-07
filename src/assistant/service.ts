@@ -23,6 +23,7 @@ import { ASK_CONFIG_REF, ASK_GRANT_REF, askAdapterFor, askAdapterLiveTools, askS
 import { runSelfTest, selfTestStatus, type SelfTestRecord } from "./selftest";
 import { buildDigest } from "./digest";
 import { createRedactor, type Redactor } from "./redact";
+import { harnessFor, type HarnessCapabilities } from "./harness";
 import { assistantDatabase, checkpoint, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, getTurn, readBackendSession, readSettings, settleInterruptedTurns, startTurn, turnsToday, updateCard, usageToday, writeBackendSession, writeSettings } from "./store";
 import { type ReadOp, READ_TOOLS, runReadTool, toolDefinitions } from "./tools";
 import { openAssistantTurnFor, type AssistantToolState, type AssistantToolTurn } from "./turn-tools";
@@ -236,10 +237,12 @@ export async function assistantStatus(ctx: Ctx, deps: AssistantDeps = {}) {
   // liveTools needs the chosen candidate; match admit and never fail the status read when strategy is missing.
   let liveTools = false;
   let cli: AskAdapter | undefined;
+  let capabilities: HarnessCapabilities | undefined;
   if (configured) {
     try {
       const chosen = candidates(ctx, deps).find(r => r.account === settings.account && r.backend === settings.backend);
       liveTools = chosen?.liveTools ?? false;
+      capabilities = chosen?.capabilities;
       if (chosen && "cli" in chosen && typeof chosen.cli === "string") cli = chosen.cli as AskAdapter;
     } catch { /* admission already recorded the failure */ }
     // When the chosen executor row was filtered out (disabled/blocked), still name its CLI from the account.
@@ -247,6 +250,7 @@ export async function assistantStatus(ctx: Ctx, deps: AssistantDeps = {}) {
       try {
         const account = (deps.strategy ?? loadStrategy)(ctx).accounts[settings.account];
         cli = account ? askAdapterFor(ctx, account) ?? undefined : undefined;
+        if (cli) capabilities = harnessFor(cli).capabilities({ liveToolsProved: false });
       } catch { /* strategy missing */ }
     }
   }
@@ -254,6 +258,7 @@ export async function assistantStatus(ctx: Ctx, deps: AssistantDeps = {}) {
     available: configured && admission.ok, configured, account: settings.account ?? undefined, runner: settings.runner ?? undefined,
     liveTools,
     ...(cli ? { cli } : {}),
+    ...(capabilities ? { capabilities } : {}),
     ...(admission.ok ? {} : { reason: admission.reason, ...(admission.hint ? { hint: admission.hint } : {}) }),
     limits: settings.limits, retention: settings.retention, rev: settings.rev, today: usageToday(ctx),
   };
@@ -651,16 +656,16 @@ export function candidates(ctx: Ctx, deps: AssistantDeps = {}) {
     };
     // A non-default Claude/Codex account without its own config dir must not fall back to the default.
     if (account.kind === "claude" && !claudeAskConfigDir(ctx, account)) {
-      return [{ ...row, cli: "claude-code" as const, available: false, liveTools: false, reason: `${name} has no Claude config directory.` }];
+      return [{ ...row, cli: "claude-code" as const, available: false, liveTools: false, capabilities: harnessFor("claude-code").capabilities({ liveToolsProved: false }), reason: `${name} has no Claude config directory.` }];
     }
     if (account.kind === "codex" && !codexAskConfigDir(ctx, account)) {
-      return [{ ...row, cli: "codex" as const, available: false, liveTools: false, reason: `${name} has no Codex home.` }];
+      return [{ ...row, cli: "codex" as const, available: false, liveTools: false, capabilities: harnessFor("codex").capabilities({ liveToolsProved: false }), reason: `${name} has no Codex home.` }];
     }
     const adapter = askAdapterFor(ctx, account);
     if (!adapter) return [];
     const check = deps.selfTest ? deps.selfTest(ctx, name) : selfTestStatus(ctx, name, adapter);
     const liveTools = check.ok && (check.liveTools ?? askAdapterLiveTools(adapter));
-    return [{ ...row, cli: adapter, available: check.ok, liveTools, ...(check.ok ? {} : { reason: check.reason }) }];
+    return [{ ...row, cli: adapter, available: check.ok, liveTools, capabilities: harnessFor(adapter).capabilities({ liveToolsProved: liveTools }), ...(check.ok ? {} : { reason: check.reason }) }];
   }) : [];
   return [...pacerRows(ctx, strategy, deps), ...executor];
 }
@@ -693,6 +698,7 @@ function pacerRows(ctx: Ctx, strategy: Strategy, deps: AssistantDeps = {}) {
       backend: "pacer" as AssistantBackend,
       available,
       liveTools: available,
+      capabilities: harnessFor("pacer").capabilities({ liveToolsProved: available }),
       ...(available ? {} : { reason: nativePacerUnavailableReason() }),
       models: account.connection.models.map(m => ({ id: m.id, name: m.name ?? m.id })),
       runners: Object.values(strategy.runners).filter(r => r.account === name).map(r => ({ id: r.id, model: r.model })),

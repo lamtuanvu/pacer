@@ -426,7 +426,7 @@ describe("backend choice", () => {
     const { ctx, deps } = setup();
     const rows = candidates(ctx, deps);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ account: "ep", backend: "pacer", available: true, isPlanner: false, liveTools: true });
+    expect(rows[0]).toMatchObject({ account: "ep", backend: "pacer", available: true, isPlanner: false, liveTools: true, capabilities: { liveTools: true, resume: false, contextUsage: false, models: "configured" } });
     expect(rows[0]).not.toHaveProperty("reason");
   });
 });
