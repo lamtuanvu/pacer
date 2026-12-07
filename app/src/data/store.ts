@@ -220,8 +220,10 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
       if (event.type === "attention" || event.type === "counts") return { ...state, needsSnapshot: true };
       const envelope = parseEnvelope({ v: 1, type: event.type, data: event.data });
       if (!envelope) return state;
+      // An assistant event says only that its chats changed.
+      const area = envelope.type === "config" ? envelope.data.area : envelope.type === "assistant" ? "assistant" : null;
       const snapshot = { ...state.snapshot, ...reduce(state.snapshot as LinkSnapshot, envelope, event.at), seq: event.seq } as SnapshotV2;
-      return { ...state, snapshot, needsSnapshot: state.needsSnapshot, invalidations: envelope.type === "config" ? { ...state.invalidations, [envelope.data.area]: (state.invalidations[envelope.data.area] ?? 0) + 1 } : state.invalidations };
+      return { ...state, snapshot, needsSnapshot: state.needsSnapshot, invalidations: area ? { ...state.invalidations, [area]: (state.invalidations[area] ?? 0) + 1 } : state.invalidations };
     }
   }
 }

@@ -9,6 +9,7 @@ import { LazySetup } from "./setup/LazySetup";
 import { SetupContext } from "./setup/context";
 import type { Route } from '../router';
 import { LazyTrace } from "./trace/LazyTrace";
+import { AssistantSlot } from "./assistant/AssistantSlot";
 import { LazyInsights } from "./LazyInsights";
 import { LazyDispatch } from "./dispatch/LazyDispatch";
 import { LazyNewTask } from "./new-task/LazyNewTask";
@@ -27,6 +28,7 @@ function RouteScreen({route}:{route:Route}) {
  case 'plugin': return <LazyActivity key={`${route.plugin}/${route.id}`} plugin={route.plugin} id={route.id}/>;
  case 'new-task': return <LazyNewTask query={route.query}/>;
  case 'setup': return <LazySetup query={route.query}/>;
+ case 'assistant': return <AssistantSlot/>;
  case 'insights': return <LazyInsights query={route.query}/>;
  case 'dispatch': return <LazyDispatch view="home" query={route.query}/>;
  case 'review': return <LazyDispatch view="needs-you" query={route.query}/>;

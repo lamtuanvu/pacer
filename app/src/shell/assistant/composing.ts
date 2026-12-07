@@ -27,7 +27,7 @@ export function useDrafting(open: boolean) {
  * nothing because the control that had focus in the sheet was just removed or disabled. Returns whether the user was
  * last in the sheet.
  */
-export function useSheetKeys(layer: RefObject<HTMLElement>, open: boolean): RefObject<boolean> {
+export function useSheetKeys(layer: { readonly current: HTMLElement | null }, open: boolean): RefObject<boolean> {
   const inSheet = useRef(false);
   useLayoutEffect(() => {
     if (!open) return;

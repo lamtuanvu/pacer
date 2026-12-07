@@ -227,3 +227,9 @@ test('a fresh snapshot or a reset forgets remembered plugin state', () => {
   expect(reduceStore(withPlugin, { type: 'snapshot', snapshot: fixture as never }).pluginStates).toEqual({});
   expect(reduceStore(withPlugin, { type: 'event', event: { type: 'reset', seq: 0, at: 1, data: {} } }).pluginStates).toEqual({});
 });
+test('assistant events invalidate the chat list', () => {
+  const state = ready();
+  const next = reduceStore(state,{type:'event',event:{type:'assistant',seq:state.snapshot!.seq+1,at:1,data:{turnId:'turn-1',conversationId:'conv-1',state:'done'}}});
+  expect(next.needsSnapshot).toBe(false);
+  expect(next.invalidations.assistant).toBe(1);
+});

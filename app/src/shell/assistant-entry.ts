@@ -30,6 +30,15 @@ export const assistantEntry = {
   },
 };
 
+/** Where the full view (`#/assistant`) is drawn: the route mounts the place, and the assistant's lazy host fills it. */
+let place: HTMLElement | null = null;
+const placeWatchers = new Set<() => void>();
+export const assistantPage = {
+  element: (): HTMLElement | null => place,
+  mount(element: HTMLElement | null): void { place = element; placeWatchers.forEach(w => w()); },
+  watch(watcher: () => void): () => void { placeWatchers.add(watcher); return () => { placeWatchers.delete(watcher); }; },
+};
+
 /** Appearance is local to this browser/window; account selection remains service-owned. */
 export interface AssistantPreferences { showButton: boolean; stillAurora: boolean }
 const preferenceKey = "pacer.assistant.preferences";

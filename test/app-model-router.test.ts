@@ -8,6 +8,10 @@ test("new routes resolve with their ids and sections", () => {
   expect(route("#/")).toEqual({ name: "dispatch", query: q });
   expect(route("")).toEqual({ name: "dispatch", query: q });
   expect(route("#/needs-you")).toEqual({ name: "review", query: q });
+  expect(route("#/assistant")).toEqual({ name: "assistant", query: q });
+  expect(hrefFor(routes.assistant())).toBe("#/assistant");
+  expect(titleFor(route("#/assistant"))).toBe("Assistant");
+  expect(primaryFor(route("#/assistant"))).toBeNull();
   expect(route("#/tasks/t-0412")).toEqual({ name: "sessions", id: "t-0412", query: q });
   expect(route("#/tasks")).toEqual({ name: "sessions", query: q });
   expect(route("#/tasks/a%20b")).toEqual({ name: "sessions", id: "a b", query: q });
