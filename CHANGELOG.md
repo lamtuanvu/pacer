@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- The assistant can be set to a Claude Code or Codex account again. Choosing a checked account no longer fails with "Choose an endpoint account with a model."
+
 ## [0.21.4] - 2026-12-07
 
 ### Fixed

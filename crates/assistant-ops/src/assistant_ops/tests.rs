@@ -114,16 +114,11 @@ fn strategy_endpoints_and_candidates_follow_endpoint_for() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("strategy.yaml"), STRATEGY).unwrap();
     let strategy = strategy(&ctx(&dir, &[])).unwrap();
-    assert!(endpoint_ok(&strategy, "ep", None, false));
-    assert!(endpoint_ok(&strategy, "ep", Some("opencode#ep"), false));
-    assert!(!endpoint_ok(&strategy, "bare", None, false));
-    assert!(!endpoint_ok(&strategy, "claude", None, false));
-    assert!(!endpoint_ok(&strategy, "missing", None, false));
-    // The executor backend's agent CLI holds the connection: any endpoint account qualifies.
-    assert!(endpoint_ok(&strategy, "ep", None, true));
-    assert!(endpoint_ok(&strategy, "bare", None, true));
-    assert!(!endpoint_ok(&strategy, "claude", None, true));
-    assert!(!endpoint_ok(&strategy, "missing", None, true));
+    assert!(endpoint_ok(&strategy, "ep", None));
+    assert!(endpoint_ok(&strategy, "ep", Some("opencode#ep")));
+    assert!(!endpoint_ok(&strategy, "bare", None));
+    assert!(!endpoint_ok(&strategy, "claude", None));
+    assert!(!endpoint_ok(&strategy, "missing", None));
     assert_eq!(
         Value::Array(candidates(&strategy)).to_string(),
         r#"[{"account":"ep","backend":"pacer","available":false,"liveTools":false,"reason":"Pacer's assistant needs an update or repair: its native binary is missing or outdated.","models":[{"id":"m1","name":"Model One"},{"id":"m2","name":"m2"}],"runners":[{"id":"opencode#ep","model":"pacer-ep/m2"}],"isPlanner":false}]"#
@@ -243,5 +238,40 @@ async fn callers_settings_and_status_route_like_typescript() {
         &plain,
         "assistant.delete",
         &json!({})
+    ));
+}
+
+#[tokio::test]
+async fn saving_an_account_on_the_executor_backend_stays_with_the_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = ctx(&dir, &[("TZ", "UTC")]);
+    std::fs::write(dir.path().join("strategy.yaml"), STRATEGY).unwrap();
+    let stays =
+        |params: Value| assistant_stays_forwarded(&plain, "assistant.settings.set", &params);
+    // Which accounts an agent CLI can drive depends on adapters only the core knows.
+    for account in ["claude", "ep", "missing"] {
+        assert!(
+            stays(json!({"runner":null,"account":account,"backend":"executor","expect_rev":1})),
+            "{account}"
+        );
+    }
+    assert!(!stays(
+        json!({"runner":null,"account":"ep","backend":"pacer","expect_rev":1})
+    ));
+    assert!(!stays(
+        json!({"runner":null,"account":null,"backend":"executor","expect_rev":1})
+    ));
+    // Without a backend, the stored one decides.
+    let set = json!({"runner":null,"account":"claude","expect_rev":1});
+    assert!(!stays(set.clone()));
+    assistant_settings_set(
+        &plain,
+        json!({"runner":null,"account":null,"backend":"executor","expect_rev":1}),
+    )
+    .await
+    .unwrap();
+    assert!(stays(set));
+    assert!(!stays(
+        json!({"runner":null,"account":"ep","backend":"pacer","expect_rev":2})
     ));
 }
