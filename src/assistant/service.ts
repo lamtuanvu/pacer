@@ -547,11 +547,12 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
   usage.coverage = reported ?? "unknown";
   const citations: Citation[] = [...seenTasks].filter(id => answer.includes(id)).slice(0, 6).map(id => ({ label: id, href: `#/tasks/${encodeURIComponent(id)}` }));
   if (state === "cancelled") answer = "";
-  finishTurn(ctx, turn.turnId, { state, answer: answer || null, error, cards, citations, toolCalls: toolLog, usage });
   // Nothing may stay "running" once the turn is over, whatever its final state.
   for (const it of entry.items.values()) if (it.kind === "tool" && it.state === "running") upsertItem(turn.turnId, { ...it, state: "failed" });
   for (const card of cards) upsertItem(turn.turnId, { id: `${turn.turnId}:p:${card.id}`, turnId: turn.turnId, kind: "proposal", cardId: card.id });
   upsertItem(turn.turnId, { id: `${turn.turnId}:a`, turnId: turn.turnId, kind: "answer", text: answer, state });
+  // The journal is stored with the final state in one write, after the last item has settled.
+  finishTurn(ctx, turn.turnId, { state, answer: answer || null, error, cards, citations, toolCalls: toolLog, usage, items: turnItems(turn.turnId) ?? [] });
   // A backend that streamed text already showed it; replaying the whole answer would show it twice.
   if (answer && !entry.streamed) emit(turn.turnId, { delta: answer });
   emit(turn.turnId, { done: { state, ...(error ? { error } : {}) } });

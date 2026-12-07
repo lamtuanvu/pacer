@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { buildCard } from "../src/assistant/actions";
 import { createRedactor } from "../src/assistant/redact";
-import { conversationTurns, deleteConversations, enforceRetention, finishTurn, getTurn, listConversations, readSettings, settleInterruptedTurns, startTurn, turnsToday, usageToday, writeSettings } from "../src/assistant/store";
+import { assistantDatabase, conversationTurns, deleteConversations, enforceRetention, finishTurn, getTurn, listConversations, readSettings, settleInterruptedTurns, startTurn, turnsToday, usageToday, writeSettings } from "../src/assistant/store";
 import { RESULT_CAP_BYTES, READ_TOOLS, runReadTool, type ReadOp } from "../src/assistant/tools";
 import type { AssistantScope } from "../src/assistant/types";
+import type { JournalItem } from "../src/assistant/journal";
 import { fakeCtx } from "./helpers";
 
 const dispatch: AssistantScope = { kind: "dispatch", days: 7 };
@@ -198,5 +199,57 @@ describe("history", () => {
     deleteConversations(ctx);
     expect(listConversations(ctx)).toEqual([]);
     expect(turnsToday(ctx)).toBeGreaterThan(0);
+  });
+
+  describe("journal items", () => {
+    const itemsOf = (turnId: string): JournalItem[] => {
+      const t = (id: string, seq: number, over: object): JournalItem => ({ id, turnId, seq, rev: 1, ...over } as JournalItem);
+      return [
+        t(`${turnId}:q`, 0, { kind: "question", text: "How?" }),
+        t(`${turnId}:t1`, 1, { kind: "tool", name: "snapshot", category: "read", verb: "Read", target: "status", state: "done", ms: 12, output: "{}", truncated: false }),
+        t(`${turnId}:a`, 2, { kind: "answer", text: "Fine.", state: "done" }),
+      ];
+    };
+    test("a finished turn reads back the items it was given, in seq order", () => {
+      const ctx = fakeCtx();
+      const t = startTurn(ctx, { question: "How?", scope: dispatch, account: "a" });
+      const items = itemsOf(t.turnId);
+      finishTurn(ctx, t.turnId, { state: "done", answer: "Fine.", items: [...items].reverse() });
+      expect(getTurn(ctx, t.turnId)!.items).toEqual(items);
+      expect(conversationTurns(ctx, t.conversationId)[0]!.items).toEqual(items);
+    });
+    test("a turn stored before items existed gets a question, its tools by name, and an answer", () => {
+      const ctx = fakeCtx();
+      const t = startTurn(ctx, { question: "How?", scope: dispatch, account: "a" });
+      finishTurn(ctx, t.turnId, { state: "done", answer: "Fine.", toolCalls: [{ name: "snapshot", ok: true }, { name: "mystery\n tool", ok: true }, { nope: 1 }] });
+      expect(getTurn(ctx, t.turnId)!.items).toEqual([
+        { id: `${t.turnId}:q`, turnId: t.turnId, seq: 0, rev: 1, kind: "question", text: "How?" },
+        { id: `${t.turnId}:t1`, turnId: t.turnId, seq: 1, rev: 1, kind: "tool", name: "snapshot", category: "read", verb: "Read", target: "status", state: "done", ms: null, output: null, truncated: false },
+        { id: `${t.turnId}:t2`, turnId: t.turnId, seq: 2, rev: 1, kind: "tool", name: "mystery\n tool", category: "other", verb: "Ran", target: "mystery tool", state: "done", ms: null, output: null, truncated: false },
+        { id: `${t.turnId}:a`, turnId: t.turnId, seq: 3, rev: 1, kind: "answer", text: "Fine.", state: "done" },
+      ]);
+    });
+    test("a running turn with nothing stored has only its question", () => {
+      const ctx = fakeCtx();
+      const t = startTurn(ctx, { question: "How?", scope: dispatch, account: "a" });
+      expect(getTurn(ctx, t.turnId)!.items.map(i => i.kind)).toEqual(["question"]);
+    });
+    test("deleting a conversation and retention remove item rows", () => {
+      const ctx = fakeCtx();
+      const count = () => assistantDatabase(ctx).query<{ n: number }, []>("SELECT COUNT(*) AS n FROM assistant_items").get()!.n;
+      const mk = (now: number) => { const c = { ...ctx, now }; const t = startTurn(c, { question: "q", scope: dispatch, account: "a" }); finishTurn(c, t.turnId, { state: "done", answer: "ok", items: itemsOf(t.turnId) }); return t; };
+      mk(ctx.now - 40 * 86400);
+      const keep = mk(ctx.now - 10);
+      expect(count()).toBe(6);
+      enforceRetention(ctx, { days: 30, conversations: 200 });
+      expect(count()).toBe(3);
+      deleteConversations(ctx, keep.conversationId);
+      expect(count()).toBe(0);
+      const again = mk(ctx.now - 5);
+      expect(count()).toBe(3);
+      deleteConversations(ctx);
+      expect(count()).toBe(0);
+      expect(again.turnId).toBeTruthy();
+    });
   });
 });

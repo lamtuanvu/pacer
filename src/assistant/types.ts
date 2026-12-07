@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { JournalItem } from "./journal";
 import { ASSISTANT_BACKENDS, type AssistantBackend } from "../plugins/protocol";
 
 export { type AssistantBackend };
@@ -50,5 +51,7 @@ export interface Citation { label: string; href: string }
 export interface TurnView {
   id: string; conversationId: string; at: number; question: string; answer: string | null; state: "running" | "done" | "error" | "cancelled" | "refused";
   error: string | null; account: string | null; usage: AssistantUsage | null; cards: ActionCard[]; citations: Citation[]; scope: AssistantScope;
+  /** The turn's journal, in `seq` order: always at least its question. */
+  items: JournalItem[];
 }
 export interface ConversationView { id: string; title: string; updatedAt: number; turns: number }

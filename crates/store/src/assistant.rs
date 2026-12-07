@@ -9,6 +9,8 @@ use rusqlite::{
 };
 use serde_json::{Map, Value, json};
 
+mod tool_lines;
+
 type Result<T> = std::result::Result<T, StoreError>;
 
 const SCHEMA: &str = "
@@ -21,6 +23,8 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS assistant_usage(turn_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, at REAL NOT NULL, account TEXT, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
       cache_read INTEGER, cache_write INTEGER, coverage TEXT NOT NULL DEFAULT 'unknown' CHECK(coverage IN ('measured','partial','unknown')));
     CREATE INDEX IF NOT EXISTS assistant_usage_at ON assistant_usage(at);
+    CREATE TABLE IF NOT EXISTS assistant_items(id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES assistant_turns(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS assistant_items_turn ON assistant_items(turn_id, seq);
   ";
 
 /// One integer setting: `z.number().int().min(min).max(max).default(default)`.
@@ -337,7 +341,7 @@ pub fn conversations(db: &Connection, before: f64, limit: i64) -> Result<Vec<Val
     Ok(rows)
 }
 
-const TURN: &str = "SELECT id,conversation_id,at,question,answer,state,error,account,scope,cards,citations FROM assistant_turns";
+const TURN: &str = "SELECT id,conversation_id,at,question,answer,state,error,account,scope,cards,citations,tool_calls FROM assistant_turns";
 
 fn usage(db: &Connection, id: &Value) -> Result<Value> {
     let Some(id) = id.as_str() else {
@@ -366,9 +370,48 @@ fn usage(db: &Connection, id: &Value) -> Result<Value> {
 }
 
 fn raw_turn(r: &Row<'_>) -> rusqlite::Result<Vec<Value>> {
-    (0..11)
+    (0..12)
         .map(|i| r.get::<_, SqlValue>(i).map(sql_json))
         .collect()
+}
+
+/// `itemsOf`: the stored journal items in `seq` order, or, for a turn stored before items
+/// existed, a question, one done tool line per named `tool_calls` entry, and an answer
+/// unless the turn is still running.
+fn items(db: &Connection, row: &[Value]) -> Result<Value> {
+    let id = row[0].as_str().unwrap_or("");
+    let mut stmt = db.prepare("SELECT body FROM assistant_items WHERE turn_id=? ORDER BY seq")?;
+    let bodies = stmt
+        .query_map([id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !bodies.is_empty() {
+        return bodies
+            .iter()
+            .map(|body| js_parse(body))
+            .collect::<Result<Vec<_>>>()
+            .map(Value::Array);
+    }
+    let mut out = vec![
+        json!({"id":format!("{id}:q"),"turnId":id,"seq":0,"rev":1,"kind":"question","text":row[3]}),
+    ];
+    let calls = js_parse(row[11].as_str().unwrap_or("[]")).unwrap_or(Value::Null);
+    for call in calls.as_array().into_iter().flatten() {
+        let Some(name) = call.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let n = out.len();
+        let (category, verb, target) = tool_lines::tool_line(name);
+        out.push(json!({"id":format!("{id}:t{n}"),"turnId":id,"seq":n,"rev":1,"kind":"tool","name":name,"category":category,"verb":verb,"target":target,"state":"done","ms":null,"output":null,"truncated":false}));
+    }
+    if row[5].as_str() != Some("running") {
+        let answer = if row[4].is_null() {
+            json!("")
+        } else {
+            row[4].clone()
+        };
+        out.push(json!({"id":format!("{id}:a"),"turnId":id,"seq":out.len(),"rev":1,"kind":"answer","text":answer,"state":row[5]}));
+    }
+    Ok(Value::Array(out))
 }
 
 /// `toView`: the turn, its usage and its parsed cards, citations and scope.
@@ -394,6 +437,7 @@ fn turn_view(db: &Connection, row: Vec<Value>) -> Result<Value> {
     out.insert("cards".into(), parse(&row[9])?);
     out.insert("citations".into(), parse(&row[10])?);
     out.insert("scope".into(), parse(&row[8])?);
+    out.insert("items".into(), items(db, &row)?);
     Ok(Value::Object(out))
 }
 

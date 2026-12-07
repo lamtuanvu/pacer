@@ -20,6 +20,9 @@ const TABLE: Record<string, { category: ToolCategory; verb: string; fallback: st
 // Every read tool must be in the table; a new one without a line fails the module load, not a user's turn.
 for (const t of READ_TOOLS) if (!TABLE[t.name]) throw new Error(`tool-lines: no line for ${t.name}`);
 
+/** Every tool name with a fixed line; the native twin (crates/store/src/assistant/tool_lines.rs) must list the same ones. */
+export const TOOL_LINE_NAMES: string[] = Object.keys(TABLE);
+
 const TARGET_MAX = 80;
 /** Model-supplied text becomes one clean line: control characters and whitespace runs collapse to a space, then clip by code point. */
 const oneLine = (text: string): string => Array.from(text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim()).slice(0, TARGET_MAX).join("");

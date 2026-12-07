@@ -248,6 +248,18 @@ describe("journal items", () => {
     const answer = frames.find(f => f.item?.kind === "answer").item;
     expect(answer).toMatchObject({ id: `${id}:a`, text: "ok", state: "done" });
   });
+  test("the stored turn holds the same items the stream last sent, in seq order", async () => {
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await tools(c, o); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await finished(ctx, s.turnId);
+    const last = new Map<string, any>();
+    for (const f of frames) { for (const i of f.snapshot ?? []) last.set(i.id, i); if (f.item) last.set(f.item.id, f.item); }
+    const streamed = [...last.values()].sort((a, b) => a.seq - b.seq);
+    expect(streamed.map(i => i.kind)).toEqual(["question", "tool", "tool", "answer"]);
+    expect(getTurn(ctx, s.turnId)!.items).toEqual(streamed);
+  });
   test("a tool result holding a secret reaches the item redacted", async () => {
     const { ctx, deps } = setup({ read: async () => ({ title: "key endpoint-key-123456" }), reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" }); return { message: "ok", usage }; } });
     const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
