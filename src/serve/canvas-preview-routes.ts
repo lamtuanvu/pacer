@@ -55,16 +55,27 @@ const empty = (status: number): Response => new Response(null, { status, headers
 const notFound = (): Response => empty(404);
 
 const BRIDGE_TAG = Buffer.from(`<script>${BRIDGE_SOURCE}</script>`);
-const SKIP = String.raw`(?:\s|<!--[\s\S]*?-->)*`;
+// An HTML comment as the tokenizer reads it: `<!-->` and `<!--->` end at once; otherwise `-->` or `--!>`.
+const COMMENT = String.raw`<!--(?:-?>|[\s\S]*?--!?>)`;
+const SKIP = String.raw`(?:\s|${COMMENT})*`;
 const DOCTYPE = new RegExp(String.raw`^(?:\xEF\xBB\xBF)?${SKIP}<!doctype(?=[\s>])[^>]*>`, "i");
+const LEADING = new RegExp(String.raw`^(?:\xEF\xBB\xBF)?${SKIP}`);
 const HEAD_OPEN = new RegExp(String.raw`^${SKIP}(?:<html(?=[\s>/])[^>]*>${SKIP})?<head(?=[\s>/])[^>]*>`, "i");
+const SCAN_LIMIT = 64 * 1024;
 
 /** Where the bridge goes: right after the head open tag, else right after the doctype, never before
- *  a doctype (that would put the board in quirks mode). With no doctype it goes first, after any BOM. */
+ *  a doctype (that would put the board in quirks mode). With no doctype it goes first, after any BOM.
+ *  Returns -1 when the bridge must not be added: a UTF-16 or UTF-32 BOM (the splice would garble the
+ *  board) or leading comments so long that the doctype cannot be located. */
 function bridgeOffset(html: Uint8Array): number {
-  const prefix = Buffer.from(html.subarray(0, 8192)).toString("latin1");
+  if (html.length >= 2 && ((html[0] === 0xff && html[1] === 0xfe) || (html[0] === 0xfe && html[1] === 0xff))) return -1;
+  const prefix = Buffer.from(html.subarray(0, SCAN_LIMIT)).toString("latin1");
   const doctype = DOCTYPE.exec(prefix);
-  if (!doctype) return prefix.startsWith("\xEF\xBB\xBF") ? 3 : 0;
+  if (!doctype) {
+    const end = LEADING.exec(prefix)![0].length;
+    if (html.length > prefix.length && (end === prefix.length || prefix.startsWith("<!--", end))) return -1;
+    return prefix.startsWith("\xEF\xBB\xBF") ? 3 : 0;
+  }
   const after = doctype[0].length;
   const head = HEAD_OPEN.exec(prefix.slice(after));
   return head ? after + head[0].length : after;
@@ -72,6 +83,7 @@ function bridgeOffset(html: Uint8Array): number {
 
 function withBridge(html: Uint8Array): Uint8Array {
   const at = bridgeOffset(html);
+  if (at < 0) return html;
   return Buffer.concat([html.subarray(0, at), BRIDGE_TAG, html.subarray(at)]);
 }
 

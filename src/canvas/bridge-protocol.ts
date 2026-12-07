@@ -3,7 +3,7 @@
 // geometry and short strings, and never counts as the person's consent. The pure helpers at the
 // bottom (`buildSelector`, `parseToFrame`) are embedded into the injected script by bridge.ts via
 // `Function.prototype.toString`, so each one is self-contained: no imports, no module constants,
-// no helper calls.
+// no helper calls; they may read the `LIMITS` object, which the script declares before them.
 import { z } from "zod";
 import { SELECTOR_MAX, TEXT_MAX, type ElementHit } from "./anchor";
 
@@ -14,6 +14,9 @@ export const BRIDGE_INIT_TYPE = "pacer-canvas-init";
 export const FRAME_MESSAGE_RATE = 60;
 export const LOCATE_MAX = 200;
 export const KEY_MAX = 128;
+/** The one place the bounds live: the schema below uses them, and BRIDGE_SOURCE embeds this object
+ *  as `LIMITS` for the self-contained helpers (so the two cannot drift). */
+export const LIMITS = { selector: SELECTOR_MAX, text: TEXT_MAX, items: LOCATE_MAX, key: KEY_MAX } as const;
 
 export type LocateAnchor = { key: string; selector?: string; text?: string };
 
@@ -90,10 +93,10 @@ export function buildSelector(el: ElementLike, count: (selector: string) => numb
     cur = parent;
   }
   const full = segs.join(" > ");
-  if (full.length <= 512) return full;
+  if (full.length <= LIMITS.selector) return full;
   for (let i = segs.length - 1; i >= 0; i--) {
     const tail = segs.slice(i).join(" > ");
-    if (tail.length > 512) break;
+    if (tail.length > LIMITS.selector) break;
     if (count(tail) === 1) return tail;
   }
   return null;
@@ -108,21 +111,21 @@ export function parseToFrame(data: unknown): ToFrame | null {
   if (!data || typeof data !== "object") return null;
   const d = data as Record<string, unknown>;
   if (d.t === "pick") return typeof d.on === "boolean" ? { t: "pick", on: d.on } : null;
-  if (d.t === "scroll") return str(d.selector, 512) ? { t: "scroll", selector: d.selector } : null;
+  if (d.t === "scroll") return str(d.selector, LIMITS.selector) ? { t: "scroll", selector: d.selector } : null;
   if (d.t === "highlight") {
     if (d.selector === null) return { t: "highlight", selector: null };
-    return str(d.selector, 512) ? { t: "highlight", selector: d.selector } : null;
+    return str(d.selector, LIMITS.selector) ? { t: "highlight", selector: d.selector } : null;
   }
   if (d.t === "locate") {
-    if (typeof d.id !== "number" || !Number.isInteger(d.id) || !Array.isArray(d.anchors) || d.anchors.length > 200) return null;
+    if (typeof d.id !== "number" || !Number.isInteger(d.id) || !Array.isArray(d.anchors) || d.anchors.length > LIMITS.items) return null;
     const anchors: { key: string; selector?: string; text?: string }[] = [];
     for (const a of d.anchors as unknown[]) {
       if (!a || typeof a !== "object") return null;
       const r = a as Record<string, unknown>;
-      if (!str(r.key, 128)) return null;
+      if (!str(r.key, LIMITS.key)) return null;
       const out: { key: string; selector?: string; text?: string } = { key: r.key };
-      if (r.selector !== undefined) { if (!str(r.selector, 512)) return null; out.selector = r.selector; }
-      if (r.text !== undefined) { if (!str(r.text, 200)) return null; out.text = r.text; }
+      if (r.selector !== undefined) { if (!str(r.selector, LIMITS.selector)) return null; out.selector = r.selector; }
+      if (r.text !== undefined) { if (!str(r.text, LIMITS.text)) return null; out.text = r.text; }
       anchors.push(out);
     }
     return { t: "locate", id: d.id, anchors };

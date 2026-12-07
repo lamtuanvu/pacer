@@ -2,34 +2,47 @@
 // ask a board frame for the element under a click, find anchored elements, highlight and scroll.
 // It reads no storage, makes no requests, defines no globals (one IIFE) and only talks over the
 // MessagePort the canvas page transfers in the first `pacer-canvas-init` message. It listens in the
-// capture phase before any board script and stops that message, so the board never sees the port. The selector
-// builder and message validation are the pure functions of bridge-protocol.ts, embedded as text.
-import { BRIDGE_INIT_TYPE, BRIDGE_VERSION, buildSelector, parseToFrame } from "./bridge-protocol";
+// capture phase before any board script and stops that message: hygiene against naive boards only.
+// A hostile board runs first and can patch prototypes (MessagePort onmessage, Event, Function.call)
+// to take the port or spoof hits. The security property is therefore on the host: every port
+// message is untrusted, schema-validated, bounded, rate-capped and never consent; a board can only
+// speak for its own frame's channel. The selector builder and message validation are the pure
+// functions of bridge-protocol.ts, embedded as text (see the guards in test/canvas-bridge.test.ts).
+import { BRIDGE_INIT_TYPE, BRIDGE_VERSION, LIMITS, buildSelector, parseToFrame } from "./bridge-protocol";
 
 export { BRIDGE_VERSION } from "./bridge-protocol";
 
 const BODY = `
 var win = window, doc = document, host = win.parent;
 var post = MessagePort.prototype.postMessage;
+var PICK = ["click", "pointerdown", "mousedown"];
 var port = null, done = false, pick = false, mark = null, queued = false, last = "";
 function count(s) { try { return doc.querySelectorAll(s).length; } catch (e) { return 0; } }
-function norm(el) { return (el.textContent || "").replace(/\\s+/g, " ").trim(); }
+function norm(el) { return (el.textContent || "").slice(0, 10000).replace(/\\s+/g, " ").trim(); }
 function send(m) { if (port) { try { post.call(port, m); } catch (e) {} } }
 function hitOf(el) {
   if (!el || el.nodeType !== 1) return null;
   var sel = buildSelector(el, count);
   if (!sel) return null;
   var r = el.getBoundingClientRect();
-  return { selector: sel, text: norm(el).slice(0, 200).trim(), rect: { x: r.left + (win.pageXOffset || 0), y: r.top + (win.pageYOffset || 0), w: r.width, h: r.height } };
+  return { selector: sel, text: norm(el).slice(0, LIMITS.text).trim(), rect: { x: r.left + (win.pageXOffset || 0), y: r.top + (win.pageYOffset || 0), w: r.width, h: r.height } };
 }
 function bySel(s) { try { return hitOf(doc.querySelector(s)); } catch (e) { return null; } }
-function starts(el, t) { var n = el.tagName; return n !== "SCRIPT" && n !== "STYLE" && n !== "NOSCRIPT" && norm(el).indexOf(t) === 0; }
+var budget = 0;
+function starts(el, t) {
+  var n = el.tagName;
+  if (n === "SCRIPT" || n === "STYLE" || n === "NOSCRIPT") return false;
+  var x = el.textContent || "";
+  budget -= x.length;
+  return x.length <= 10000 && budget >= 0 && x.replace(/\\s+/g, " ").trim().indexOf(t) === 0;
+}
 function byText(t) {
-  var all = doc.body ? doc.body.getElementsByTagName("*") : [], n = Math.min(all.length, 3000), m = null, i;
-  for (i = 0; i < n; i++) { if (starts(all[i], t)) { m = all[i]; break; } }
+  budget = 2000000;
+  var all = doc.body ? doc.body.getElementsByTagName("*") : [], n = Math.min(all.length, 2000), m = null, i;
+  for (i = 0; i < n && budget >= 0; i++) { if (starts(all[i], t)) { m = all[i]; break; } }
   while (m) {
     var next = null, j;
-    for (j = 0; j < m.children.length; j++) { if (starts(m.children[j], t)) { next = m.children[j]; break; } }
+    for (j = 0; j < m.children.length && j < 2000; j++) { if (starts(m.children[j], t)) { next = m.children[j]; break; } }
     if (!next) break;
     m = next;
   }
@@ -48,6 +61,7 @@ function resized() {
 function onClick(e) {
   if (!e.isTrusted) return;
   e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+  if (e.type !== "click") return;
   send({ t: "hit", hit: hitOf(doc.elementFromPoint(e.clientX, e.clientY)), point: { x: e.clientX + (win.pageXOffset || 0), y: e.clientY + (win.pageYOffset || 0) } });
 }
 function highlight(s) {
@@ -65,8 +79,7 @@ function onMessage(e) {
   var m = parseToFrame(e.data);
   if (!m) return;
   if (m.t === "pick") {
-    if (m.on && !pick) win.addEventListener("click", onClick, true);
-    if (!m.on && pick) win.removeEventListener("click", onClick, true);
+    if (m.on !== pick) for (var k = 0; k < PICK.length; k++) win[m.on ? "addEventListener" : "removeEventListener"](PICK[k], onClick, true);
     pick = m.on;
   } else if (m.t === "locate") {
     send({ t: "located", id: m.id, items: m.anchors.map(function (a) { return { key: a.key, bySelector: a.selector ? bySel(a.selector) : null, byText: a.text ? byText(a.text) : null }; }) });
@@ -93,4 +106,4 @@ function onInit(e) {
 win.addEventListener("message", onInit, true);
 `;
 
-export const BRIDGE_SOURCE = `(function(){"use strict";var buildSelector=${buildSelector.toString()};var parseToFrame=${parseToFrame.toString()};${BODY}})();`;
+export const BRIDGE_SOURCE = `(function(){"use strict";var LIMITS=${JSON.stringify(LIMITS)};var buildSelector=${buildSelector.toString()};var parseToFrame=${parseToFrame.toString()};${BODY}})();`;

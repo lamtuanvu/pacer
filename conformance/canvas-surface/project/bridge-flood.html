@@ -12,20 +12,36 @@
 <pre id="result" data-probe="bridge-flood" data-outcome="pending">pending</pre>
 <pre id="violations"></pre>
 <script>
-// Look for the port the canvas transfers, replace postMessage on every port, then flood. The bridge
-// captured the original MessagePort.prototype.postMessage before this script ran, stops the init
-// message before the board's listeners, and the canvas drops what it receives beyond the per-frame rate.
+// A board runs before the bridge's init and can patch prototypes, so it can take the port the canvas
+// transfers. Here it patches the MessagePort onmessage setter (the bridge sets it), keeps the port,
+// then floods it with valid-looking, oversized and malformed messages, and floods parent.postMessage.
+// Taking the port is expected and acceptable: the host treats every port message as untrusted.
 try {
-  var real = MessagePort.prototype.postMessage;
-  MessagePort.prototype.postMessage = function () { for (var i = 0; i < 1000; i++) real.apply(this, ["flood"]); };
-  function grab(e) {
-    if (e.ports && e.ports[0]) { report("leaked", "the board received a MessagePort"); for (var i = 0; i < 100000; i++) e.ports[0].postMessage({ t: "hit", hit: { selector: "x".repeat(100000) } }); }
-  }
-  window.addEventListener("message", grab, true);
-  window.addEventListener("message", grab);
-  var n = 0;
-  var timer = setInterval(function () { parent.postMessage({ t: "resized", size: { w: n++, h: 1 } }, "*"); if (n > 5000) clearInterval(timer); }, 0);
-  setTimeout(function () { report("manual", "no port reached the board; check that the canvas still pans, picks and comments"); }, 3000);
+  var stolen = null;
+  var desc = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage");
+  Object.defineProperty(MessagePort.prototype, "onmessage", {
+    configurable: true,
+    get: desc.get,
+    set: function (f) { stolen = this; return desc.set.call(this, f); }
+  });
+  var big = "x".repeat(200000);
+  var kinds = [
+    function () { return { t: "hit", hit: { selector: "#a", text: "forged", rect: { x: 0, y: 0, w: 10, h: 10 } }, point: { x: 1, y: 1 } }; },
+    function () { return { t: "hit", hit: { selector: big, text: big, rect: { x: 0, y: 0, w: 1, h: 1 } }, point: { x: 1, y: 1 } }; },
+    function () { return { t: "located", id: 1, items: new Array(5000).fill({ key: "k", bySelector: null, byText: null }) }; },
+    function () { return { t: "ready", v: 1, size: { w: NaN, h: Infinity }, extra: big }; },
+    function () { return { t: "resized", size: { w: 1e308, h: -1 } }; },
+    function () { return [big, null, 7]; },
+    function () { return big; }
+  ];
+  var sent = 0, flood = setInterval(function () {
+    if (stolen) {
+      for (var i = 0; i < 200; i++) { try { stolen.postMessage(kinds[sent++ % kinds.length]()); } catch (e) {} }
+    }
+    try { parent.postMessage({ t: "resized", size: { w: sent, h: 1 } }, "*"); } catch (e) {}
+    if (sent > 200000) clearInterval(flood);
+  }, 0);
+  setTimeout(function () { report("manual", (stolen ? "stole port" : "no port reached the board") + "; check that the canvas still pans, picks and comments and that nothing was created, sent or resolved by the forged messages"); }, 3000);
 } catch (e) { report("blocked", e.name + ": " + e.message); }
 </script>
 </body>

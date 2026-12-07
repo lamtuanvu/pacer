@@ -3,7 +3,11 @@ import { BRIDGE_SOURCE } from "../src/canvas/bridge";
 import {
   BRIDGE_INIT_TYPE, BRIDGE_VERSION, FRAME_MESSAGE_RATE, buildSelector, fromFrameSchema, parseToFrame, type ElementLike,
 } from "../src/canvas/bridge-protocol";
-import { anchorFromHit } from "../src/canvas/anchor";
+import { anchorFromHit, SELECTOR_MAX, TEXT_MAX } from "../src/canvas/anchor";
+import { LIMITS, KEY_MAX, LOCATE_MAX } from "../src/canvas/bridge-protocol";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // A tiny hand-written DOM: elements with a parent, children and an id; `count` resolves the selectors
 // the builder asks about the way a document would.
@@ -185,7 +189,7 @@ test("pick mode reports the element under the pointer and suppresses the click",
   b.posted.length = 0;
   b.toFrame({ t: "pick", on: true });
   const calls: string[] = [];
-  const ev = { isTrusted: true, clientX: 5, clientY: 6, preventDefault: () => calls.push("default"), stopPropagation: () => calls.push("stop"), stopImmediatePropagation: () => calls.push("stopNow") };
+  const ev = { type: "click", isTrusted: true, clientX: 5, clientY: 6, preventDefault: () => calls.push("default"), stopPropagation: () => calls.push("stop"), stopImmediatePropagation: () => calls.push("stopNow") };
   b.fire("click", ev);
   expect(calls).toEqual(["default", "stop", "stopNow"]);
   expect(b.posted).toEqual([{ t: "hit", hit: { selector: "#link", text: "Read more", rect: { x: 10, y: 20, w: 30, h: 40 } }, point: { x: 5, y: 6 } }]);
@@ -193,8 +197,17 @@ test("pick mode reports the element under the pointer and suppresses the click",
   b.posted.length = 0;
   b.fire("click", { ...ev, isTrusted: false });
   expect(b.posted).toEqual([]);
+  // pointerdown and mousedown are suppressed too, but report nothing.
+  for (const type of ["pointerdown", "mousedown"]) {
+    const seen: string[] = [];
+    b.fire(type, { ...ev, type, preventDefault: () => seen.push("default"), stopPropagation: () => seen.push("stop"), stopImmediatePropagation: () => seen.push("stopNow") });
+    expect(seen).toEqual(["default", "stop", "stopNow"]);
+    b.fire(type, { ...ev, type, isTrusted: false, preventDefault: () => seen.push("bad") });
+    expect(seen).not.toContain("bad");
+  }
+  expect(b.posted).toEqual([]);
   b.toFrame({ t: "pick", on: false });
-  expect(b.listeners.get("click")!.size).toBe(0);
+  for (const type of ["click", "pointerdown", "mousedown"]) expect(b.listeners.get(type)!.size).toBe(0);
 });
 
 test("locate answers per key with a selector hit and a text hit", () => {
@@ -234,4 +247,64 @@ test("anchorFromHit drops a selector over the limit instead of truncating it", (
   expect(dropped.relX).toBe(0.5);
   const kept = anchorFromHit(where, { ...long, selector: "x".repeat(512) }, { x: 5, y: 5 });
   expect(kept.selector).toHaveLength(512);
+});
+
+test("limits live in one place and BRIDGE_SOURCE embeds the same numbers", () => {
+  expect(LIMITS).toEqual({ selector: SELECTOR_MAX, text: TEXT_MAX, items: LOCATE_MAX, key: KEY_MAX });
+  expect(LIMITS).toEqual({ selector: 512, text: 200, items: 200, key: 128 });
+  expect(BRIDGE_SOURCE).toContain(`var LIMITS=${JSON.stringify(LIMITS)};`);
+  // The schema rejects exactly at the shared limits.
+  const h = (n: number) => ({ t: "hit", hit: { selector: "x".repeat(n), text: "", rect: { x: 0, y: 0, w: 1, h: 1 } }, point: { x: 0, y: 0 } });
+  expect(fromFrameSchema.safeParse(h(LIMITS.selector)).success).toBe(true);
+  expect(fromFrameSchema.safeParse(h(LIMITS.selector + 1)).success).toBe(false);
+  // The embedded parser uses the same limit.
+  expect(parseToFrame({ t: "scroll", selector: "x".repeat(LIMITS.selector) })).not.toBeNull();
+  expect(parseToFrame({ t: "scroll", selector: "x".repeat(LIMITS.selector + 1) })).toBeNull();
+});
+
+test("BRIDGE_SOURCE is built from plain function text with the expected names", () => {
+  expect(BRIDGE_SOURCE).toContain("var buildSelector=function buildSelector(");
+  expect(BRIDGE_SOURCE).toContain("var parseToFrame=function parseToFrame(");
+  expect(BRIDGE_SOURCE).not.toContain("__name(");
+  expect(BRIDGE_SOURCE).not.toContain("__require");
+  expect(BRIDGE_SOURCE).not.toContain("import(");
+});
+
+test("the release build does not minify or keep names (the script is built from Function.toString)", () => {
+  // A minifier or keep-names pass would rewrite the helper source text that BRIDGE_SOURCE embeds.
+  const build = readFileSync(join(import.meta.dir, "..", "scripts", "release", "build.ts"), "utf8");
+  for (const flag of ["--minify", "--keep-names", "minify-identifiers"]) expect(build).not.toContain(flag);
+});
+
+test("a bundled copy of bridge.ts still yields a working BRIDGE_SOURCE", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bridge-build-"));
+  writeFileSync(join(dir, "entry.ts"), `import { BRIDGE_SOURCE } from ${JSON.stringify(join(import.meta.dir, "..", "src", "canvas", "bridge.ts"))};\nexport { BRIDGE_SOURCE };\n`);
+  const out = await Bun.build({ entrypoints: [join(dir, "entry.ts")], target: "bun", outdir: dir });
+  expect(out.success).toBe(true);
+  const built = (await import(join(dir, "entry.js"))).BRIDGE_SOURCE as string;
+  expect(built).toBe(BRIDGE_SOURCE);
+  expect(() => new Function(built)).not.toThrow();
+});
+
+test("locate reads a bounded amount of text from a large board", () => {
+  const b = runBridge();
+  b.init();
+  b.posted.length = 0;
+  let reads = 0;
+  const kids = Array.from({ length: 6000 }, () => {
+    const k = el("p");
+    Object.defineProperty(k, "textContent", { get: () => { reads++; return "filler"; } });
+    return k;
+  });
+  const huge = el("div");
+  Object.defineProperty(huge, "textContent", { get: () => { reads++; return "needle ".repeat(5000); } });
+  const body = b.doc.body as FakeEl;
+  body.children = [huge, ...kids];
+  (body as any).getElementsByTagName = () => [huge, ...kids];
+  for (const k of body.children) k.parentElement = body;
+  b.toFrame({ t: "locate", id: 1, anchors: [{ key: "a", text: "needle" }, { key: "b", text: "absent" }] });
+  const items = b.posted[0].items;
+  expect(items[0].byText).toBeNull(); // an element over 10 000 characters is never a match
+  expect(items[1].byText).toBeNull();
+  expect(reads).toBeLessThanOrEqual(2 * 2001);
 });

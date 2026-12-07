@@ -379,3 +379,40 @@ test("HEAD reports the injected length, and non-HTML responses are untouched", a
   const svg = await (await fetch(url("system/icon.svg"))).text();
   expect(svg).toBe("<svg xmlns='http://www.w3.org/2000/svg'/>");
 });
+
+test("the splice keeps the bridge after the doctype for long, odd or hostile leading comments", async () => {
+  const { root, url } = await serve();
+  const get = async (board: string | Uint8Array) => {
+    writeFileSync(join(root, "a.html"), board);
+    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await (await fetch(url("a.html"))).arrayBuffer());
+  };
+  // A license comment far longer than 8 KiB before the doctype.
+  const long = `<!-- ${"x".repeat(40_000)} -->\n<!doctype html><html><head></head><body></body></html>`;
+  let text = await get(long);
+  expect(text.indexOf(BRIDGE_TAG)).toBeGreaterThan(text.toLowerCase().indexOf("<!doctype"));
+  expect(unbridged(text)).toBe(long);
+  // Comment forms: `<!-->`, `<!--->` and `--!>` end a comment as the tokenizer reads them.
+  for (const lead of ["<!-->", "<!--->", "<!-- a --!>", "<!-- a <!-- b -->"]) {
+    const board = `${lead}<!doctype html><html><head></head><body></body></html>`;
+    text = await get(board);
+    expect(text.startsWith(`${lead}<!doctype html><html><head>${"<script>"}`)).toBe(true);
+    expect(unbridged(text)).toBe(board);
+  }
+  // A crafted prefix cannot push the bridge into the middle of the board's markup.
+  const crafted = "<!--><title>t</title><!-- --><!doctype html><p>x</p>";
+  text = await get(crafted);
+  expect(text.startsWith("<!--><title>t</title><!-- --><!doctype html><script>")).toBe(true);
+  // A comment so long that the doctype cannot be found gets no bridge, rather than one before it.
+  const huge = `<!-- ${"x".repeat(70_000)} --><!doctype html><p>x</p>`;
+  expect(await get(huge)).toBe(huge);
+});
+
+test("a UTF-16 board is served untouched", async () => {
+  const { root, url } = await serve();
+  const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("<!doctype html><p>hi</p>", "utf16le")]);
+  const be = Buffer.from(le); be.swap16(); // FE FF + big-endian text
+  for (const bytes of [le, be]) {
+    writeFileSync(join(root, "a.html"), bytes);
+    expect(Buffer.from(await (await fetch(url("a.html"))).arrayBuffer()).equals(bytes)).toBe(true);
+  }
+});
