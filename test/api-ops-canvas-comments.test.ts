@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventsSince } from "../src/api/events";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
+import { handleV2 } from "../src/api/http";
 import { callOp } from "../src/api/ops";
 import { helloBody } from "../src/api/protocol";
 import { v2Hello } from "../src/api/v2-compat";
@@ -333,6 +334,35 @@ test("the lease appears only in the attach reply", async () => {
   expect(JSON.stringify(seen)).not.toContain(lease);
   expect(JSON.stringify(seen)).toContain("canvas_attachment");
   expect(readFileSync(outboxPath(ctx), "utf8")).not.toContain(lease);
+});
+
+test("a wait whose client goes away stops, clears waiting and is handed nothing", async () => {
+  const { ctx, agent, id, add } = await setup();
+  const { attachment: { lease } } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
+  const t = await add();
+  const handed = () => canvasDatabase(ctx).query<{ handed_to: string | null }, []>("SELECT handed_to FROM canvas_batches").all().map(b => b.handed_to);
+  const waitingUntil = () => canvasDatabase(ctx).query<{ waiting_until: number | null }, []>("SELECT waiting_until FROM canvas_attachments").get()!.waiting_until;
+  let ended: Promise<Response> | undefined;
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => ended = handleV2(req, { getCtx: () => agent }) });
+  try {
+    const client = new AbortController();
+    const gone = fetch(`http://127.0.0.1:${server.port}/v3/ops/canvas.comment.wait`, { method: "POST", body: JSON.stringify({ id, lease, timeout_s: 60 }), signal: client.signal }).catch(() => "gone");
+    for (let i = 0; i < 100 && waitingUntil() === null; i++) await Bun.sleep(20);
+    expect(waitingUntil()).not.toBeNull();
+    client.abort();
+    expect(await gone).toBe("gone");
+    expect((await ended!).status).toBe(409);
+    expect(waitingUntil()).toBeNull();
+    expect((events(ctx, "canvas_attachment").at(-1)!.data as PublicAttachment).waiting).toBe(false);
+    await call(ctx, "canvas.comment.send", { id }, HUMAN);
+    await Bun.sleep(700);
+    expect(handed()).toEqual([null]);
+    // Comments already queued are not handed to a call aborted before it read them.
+    const aborted = { ...agent, operation: { signal: AbortSignal.abort() } };
+    await rejects(call(aborted, "canvas.comment.wait", { id, lease, timeout_s: 60 }), "conflict");
+    expect([handed(), waitingUntil()]).toEqual([[null], null]);
+    expect((await call(agent, "canvas.comment.wait", { id, lease, timeout_s: 1 })).threads.map((x: Thread) => x.id)).toEqual([t.id]);
+  } finally { server.stop(true); }
 });
 
 test("a wait ends without consuming comments when its project closes or its lease is replaced", async () => {

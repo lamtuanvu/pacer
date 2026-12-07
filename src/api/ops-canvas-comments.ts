@@ -40,7 +40,13 @@ const WAIT_POLL_MS = 500;
 const WAIT_RENEW_MS = 30_000;
 const PERSON = "human";
 
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** Resolves after `ms`, or as soon as the signal aborts. */
+const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
+  if (signal?.aborted) return resolve();
+  const done = () => { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
+  const timer = setTimeout(done, ms);
+  signal?.addEventListener("abort", done, { once: true });
+});
 /** A long call's context at the present time. */
 const atNow = (ctx: Ctx): Ctx => ({ ...ctx, now: ctx.clock?.() ?? Date.now() / 1000 });
 
@@ -276,7 +282,8 @@ export const canvasCommentOps: Record<string, OpDef> = {
       };
       const start = atNow(ctx);
       const held = check(start);
-      markWaiting(start, p.id, held.view, p.lease, start.now + timeoutS);
+      const waitingUntil = start.now + timeoutS, signal = ctx.operation?.signal;
+      markWaiting(start, p.id, held.view, p.lease, waitingUntil);
       await publishAttachment(start, p.id, held.view);
       let renewed = Date.now();
       try {
@@ -284,6 +291,8 @@ export const canvasCommentOps: Record<string, OpDef> = {
         for (;;) {
           const c = atNow(ctx);
           check(c);
+          // Nothing is handed to a caller that went away. No await between here and handOverId.
+          if (signal?.aborted) throw new CoreError("conflict", "The caller stopped waiting.");
           const changes = commentChanges();
           const taken = takeComments(c, p.id, held.view, p.lease, { changed: changes.changed });
           const result = { participant: held.participant, threads: taken, hand_over: handOverId(c, taken) };
@@ -295,11 +304,13 @@ export const canvasCommentOps: Record<string, OpDef> = {
             renew(c, p.id, held.view, p.lease);
             await publishAttachment(c, p.id, held.view);
           }
-          await sleep(Math.min(WAIT_POLL_MS, Math.max(1, until - Date.now())));
+          await sleep(Math.min(WAIT_POLL_MS, Math.max(1, until - Date.now())), signal);
         }
       } finally {
         const c = atNow(ctx);
-        try { markWaiting(c, p.id, held.view, p.lease, null); } catch { /* the lease was replaced or released meanwhile */ }
+        // Only this call's own mark: the lease may be gone, or a newer wait may have set another.
+        const now = attachmentOf(c, p.id, held.view);
+        if (now?.lease === p.lease && now.waitingUntil === waitingUntil) markWaiting(c, p.id, held.view, p.lease, null);
         if (getProject(c, p.id)?.token) await publishAttachment(c, p.id, held.view);
       }
     },
