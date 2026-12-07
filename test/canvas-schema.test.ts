@@ -54,3 +54,10 @@ test("invalid json and bad status are rejected", () => {
   expect(parseIndex("{").ok).toBe(false);
   expect(parseIndex(JSON.stringify(index([board("a", { status: "done" })]))).ok).toBe(false);
 });
+
+test("defence in depth: absolute file, self variant, non-positive size", () => {
+  expect(parseIndex(JSON.stringify(index([board("a", { file: "/etc/a.html" })]))).ok).toBe(false);
+  expect(parseIndex(JSON.stringify(index([board("a", { variantOf: "a" })]))).ok).toBe(false);
+  expect(parseIndex(JSON.stringify(index([board("a", { w: 0 })]))).ok).toBe(false);
+  expect(parseIndex(JSON.stringify(index([board("a", { h: -1 })]))).ok).toBe(false);
+});

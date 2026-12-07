@@ -33,12 +33,13 @@ const boardSchema = z.object({
   id: z.string().regex(BOARD_ID, "board id must match /^[a-z0-9][a-z0-9-]{0,63}$/"),
   file: z.string().min(1)
     .refine(f => f.toLowerCase().endsWith(".html"), "board file must end in .html")
-    .refine(f => !f.split(/[/\\]/).includes(".."), "board file must not contain a .. segment"),
+    .refine(f => !f.split(/[/\\]/).includes(".."), "board file must not contain a .. segment")
+    .refine(f => !f.startsWith("/") && !f.startsWith("\\") && !/^[A-Za-z]:/.test(f), "board file must be a relative path"),
   title: z.string(),
   x: z.number().finite(),
   y: z.number().finite(),
-  w: z.number().finite(),
-  h: z.number().finite(),
+  w: z.number().finite().positive(),
+  h: z.number().finite().positive(),
   section: z.string().optional(),
   viewport: z.enum(["phone", "tablet", "desktop"]).optional(),
   status: z.enum(BOARD_STATUSES),
@@ -58,8 +59,8 @@ export const canvasIndexSchema = z.object({
     ids.add(board.id);
   });
   value.boards.forEach((board, i) => {
-    if (board.variantOf !== undefined && !ids.has(board.variantOf)) {
-      ctx.addIssue({ code: "custom", path: ["boards", i, "variantOf"], message: `variantOf names unknown board ${board.variantOf}` });
+    if (board.variantOf !== undefined && (board.variantOf === board.id || !ids.has(board.variantOf))) {
+      ctx.addIssue({ code: "custom", path: ["boards", i, "variantOf"], message: `variantOf must name a different existing board: ${board.variantOf}` });
     }
   });
 }) as unknown as z.ZodType<CanvasIndex>;

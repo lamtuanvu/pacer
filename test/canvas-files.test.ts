@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, existsSync, readFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -86,4 +86,43 @@ test("project root directory is created 0700 when missing", () => {
   writeIndexFile(root, { v: 1, name: "demo", boards: [] });
   expect(statSync(root).mode & 0o777).toBe(0o700);
   mkdirSync(join(root, "x"), { recursive: true });
+});
+
+test("dangling symlinks are refused (leaf and directory)", () => {
+  const root = tmp(), outside = tmp();
+  symlinkSync(join(outside, "new.html"), join(root, "leaf.html"));
+  symlinkSync(join(outside, "missing-dir"), join(root, "dir"));
+  expect(code(() => resolveInProject(root, "leaf.html"))).toBe("invalid_input");
+  expect(code(() => resolveInProject(root, "dir/x.html"))).toBe("invalid_input");
+});
+
+test("writeIndexFile replaces a canvas.json symlink, not its target", () => {
+  const root = tmp();
+  writeFileSync(join(root, "target.txt"), "keep");
+  symlinkSync(join(root, "target.txt"), join(root, "canvas.json"));
+  writeIndexFile(root, { v: 1, name: "demo", boards: [] });
+  expect(readFileSync(join(root, "target.txt"), "utf8")).toBe("keep");
+  expect(readIndexFile(root).ok).toBe(true);
+  expect(readdirSync(root).sort()).toEqual(["canvas.json", "target.txt"]);
+});
+
+test("writeIndexFile leaves an existing root's mode alone", () => {
+  const root = tmp();
+  require("node:fs").chmodSync(root, 0o755);
+  writeIndexFile(root, { v: 1, name: "demo", boards: [] });
+  expect(statSync(root).mode & 0o777).toBe(0o755);
+});
+
+test("hard-linked board files are refused", () => {
+  const root = tmp(), outside = tmp();
+  writeFileSync(join(outside, "o.html"), "x");
+  linkSync(join(outside, "o.html"), join(root, "h.html"));
+  expect(code(() => readBoardFile(root, "h.html"))).toBe("invalid_input");
+});
+
+test("a directory as board file is invalid_input", () => {
+  const root = tmp();
+  mkdirSync(join(root, "d.html"));
+  expect(code(() => readBoardFile(root, "d.html"))).toBe("invalid_input");
+  expect(existsSync(join(root, "d.html"))).toBe(true);
 });

@@ -2,7 +2,7 @@
 // realpath; board files open with O_NOFOLLOW and a hard byte cap; the index is
 // written atomically (O_EXCL temp then rename), mode 0600, directories 0700 (SEC-7).
 import {
-  closeSync, constants, fstatSync, mkdirSync, openSync, readSync, realpathSync,
+  closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync,
   renameSync, unlinkSync, writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
@@ -47,6 +47,13 @@ export function resolveInProject(root: string, rel: string): string {
       if (e instanceof CoreError) throw e;
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "ELOOP") escape();
+      if (code === "ENOENT") {
+        // A link whose target is missing still exists: refuse it rather than walk past it.
+        try { lstatSync(existing); escape(); } catch (le) {
+          if (le instanceof CoreError) throw le;
+          if ((le as NodeJS.ErrnoException).code !== "ENOENT" && (le as NodeJS.ErrnoException).code !== "ENOTDIR") escape();
+        }
+      }
       if (code !== "ENOENT" && code !== "ENOTDIR") throw new CoreError("invalid_input", "path cannot be resolved");
       const parent = dirname(existing);
       if (parent === existing) escape();
@@ -63,11 +70,13 @@ function readCapped(path: string, limit: number): Uint8Array | { tooLarge: true 
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT") throw new CoreError("not_found", "file not found");
-    throw new CoreError("invalid_input", "file must be a regular file inside the project");
+    if (code === "ELOOP" || code === "EISDIR" || code === "EMLINK") throw new CoreError("invalid_input", "file must be a regular file inside the project");
+    throw e;
   }
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) throw new CoreError("invalid_input", "file must be a regular file inside the project");
+    if (st.nlink > 1) throw new CoreError("invalid_input", "file has multiple hard links and may point outside the project");
     if (st.size > limit) return { tooLarge: true };
     const chunks: Buffer[] = [];
     let total = 0;
@@ -106,16 +115,22 @@ export function readIndexFile(root: string): ReturnType<typeof parseIndex> | { o
 }
 
 export function writeIndexFile(root: string, index: CanvasIndex): void {
+  // The project folder belongs to the user: create it 0700 if missing, never chmod an existing one.
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const dest = resolveInProject(root, INDEX_FILE);
-  const tmp = join(dirname(dest), `.${INDEX_FILE}.${randomBytes(6).toString("hex")}.tmp`);
+  const realRoot = realpathSync(root);
+  // Rename replaces a canvas.json symlink itself, never its target.
+  const dest = join(realRoot, INDEX_FILE);
+  const tmp = join(realRoot, `.${INDEX_FILE}.${randomBytes(6).toString("hex")}.tmp`);
+  const data = Buffer.from(`${JSON.stringify(index, null, 2)}\n`);
   const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
   try {
-    const data = Buffer.from(`${JSON.stringify(index, null, 2)}\n`);
     let off = 0;
     while (off < data.length) off += writeSync(fd, data, off);
+    fsyncSync(fd);
     closeSync(fd);
     renameSync(tmp, dest);
+    const dfd = openSync(realRoot, "r");
+    try { fsyncSync(dfd); } finally { closeSync(dfd); }
   } catch (e) {
     try { closeSync(fd); } catch { /* already closed */ }
     try { unlinkSync(tmp); } catch { /* */ }
