@@ -282,7 +282,10 @@ are the person's and work only from a terminal outside executor and planner
 sessions. An agent attaches, which prints a lease; `wait`, `comments` and `reply`
 take it with `--lease`. `wait` returns the comments with a `hand_over`; pass it back
 as `--confirm` on the next wait, before editing, or list or reply with the lease.
-Unconfirmed comments come back. Keep the lease private. The MCP tools
+`comments <id> --lease <lease>` (the MCP `canvas_comments_list` with the lease)
+confirms the comments it lists without blocking; `wait --confirm` also waits for new
+comments. Unconfirmed comments come back. Text that looks like a flag, such as a reply
+of `--json`, goes after a bare `--`: `pacer canvas reply <thread> --lease <lease> -- <text>`. Keep the lease private. The MCP tools
 `canvas_attach`, `canvas_comments_wait`, `canvas_comments_list`,
 `canvas_comment_reply` and `canvas_comment_addressed` do the same for agent sessions.
 

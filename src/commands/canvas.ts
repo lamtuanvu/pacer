@@ -16,7 +16,7 @@ import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
 import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 
-const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>]";
+const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 
 /** Test hook: sees every operation call in order. */
 export interface CanvasDeps extends OpDeps {
@@ -92,37 +92,40 @@ const num = (flags: Record<string, string | true>, key: string): number | undefi
 };
 
 export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {}): Promise<Result> {
-  const [sub, ...rest] = args;
+  // Everything after a bare `--` is positional, so a comment or reply that looks like a flag can be sent.
+  const cut = args.indexOf("--"), tail = cut < 0 ? [] : args.slice(cut + 1);
+  const [sub, ...rest] = cut < 0 ? args : args.slice(0, cut);
+  const parse = (a: string[], values: string[], booleans: string[]) => { const r = commandArgs(a, values, booleans); r.pos.push(...tail); return r; };
   const json = rest.includes("--json");
   const ok = (value: unknown, text: string): Result =>
     ({ code: 0, out: json ? terminalJson(value, 2) : text, err: "" });
   try {
     if (sub === "list") {
-      const { pos } = commandArgs(rest, [], ["json"]);
+      const { pos } = parse(rest, [], ["json"]);
       if (pos.length) throw Error(USAGE);
       const got = await call(ctx, "canvas.project.list", {}, deps) as { projects: (ProjectRow & { boards?: number })[] };
       return ok(got, got.projects.map(p => projectLine(p, p.boards === undefined ? [] : [`${p.boards} boards`])).join("\n"));
     }
     if (sub === "open") {
-      const { pos } = commandArgs(rest, [], ["json"]);
+      const { pos } = parse(rest, [], ["json"]);
       if (pos.length !== 1) throw Error(USAGE);
       const state = await call(ctx, "canvas.project.open", { path: resolve(pos[0]!) }, deps) as ProjectState;
       return ok(state, renderState(state));
     }
     if (sub === "create") {
-      const { pos, flags } = commandArgs(rest, ["name"], ["json"]);
+      const { pos, flags } = parse(rest, ["name"], ["json"]);
       if (pos.length !== 1 || typeof flags.name !== "string") throw Error(USAGE);
       const state = await call(ctx, "canvas.project.create", { path: resolve(pos[0]!), name: flags.name }, deps) as ProjectState;
       return ok(state, renderState(state));
     }
     if (sub === "show") {
-      const { pos } = commandArgs(rest, [], ["json"]);
+      const { pos } = parse(rest, [], ["json"]);
       if (pos.length !== 1) throw Error(USAGE);
       const state = await call(ctx, "canvas.project.get", { id: pos[0] }, deps) as ProjectState;
       return ok(state, renderState(state));
     }
     if (sub === "boards") {
-      const { pos } = commandArgs(rest, [], ["json"]);
+      const { pos } = parse(rest, [], ["json"]);
       if (pos.length !== 1) throw Error(USAGE);
       const got = await call(ctx, "canvas.board.list", { id: pos[0] }, deps) as { boards: BoardState[] };
       return ok(got, got.boards.map(boardLine).join("\n"));
@@ -130,13 +133,13 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
     if (sub === "board") {
       const [action, ...more] = rest;
       if (action === "get") {
-        const { pos, flags } = commandArgs(more, ["view"], ["json"]);
+        const { pos, flags } = parse(more, ["view"], ["json"]);
         if (pos.length !== 2) throw Error(USAGE);
         const b = await call(ctx, "canvas.board.get", { id: pos[0], board: pos[1], ...(typeof flags.view === "string" ? { view: flags.view } : {}) }, deps) as BoardState & { preview_url?: string };
         return ok(b, [boardLine(b), terminalLine(`hash ${b.hash ?? "-"}`), terminalLine(`preview ${b.preview_url ?? "-"}`)].join("\n"));
       }
       if (action === "set") {
-        const { pos, flags } = commandArgs(more, ["title", "status", "x", "y", "w", "h", "section", "viewport", "variant-of"], ["json"]);
+        const { pos, flags } = parse(more, ["title", "status", "x", "y", "w", "h", "section", "viewport", "variant-of"], ["json"]);
         if (pos.length !== 2) throw Error(USAGE);
         if (flags.status !== undefined && !["draft", "ready", "approved"].includes(String(flags.status))) throw Error(USAGE);
         if (flags.viewport !== undefined && !["phone", "tablet", "desktop"].includes(String(flags.viewport))) throw Error(USAGE);
@@ -149,7 +152,7 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
         return ok(state, renderState(state));
       }
       if (action === "remove") {
-        const { pos } = commandArgs(more, [], ["json"]);
+        const { pos } = parse(more, [], ["json"]);
         if (pos.length !== 2) throw Error(USAGE);
         const state = await call(ctx, "canvas.board.remove", { id: pos[0], board: pos[1], expect_rev: await rev(ctx, pos[0]!, deps) }, deps) as ProjectState;
         return ok(state, renderState(state));
@@ -157,75 +160,75 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
       throw Error(USAGE);
     }
     if (sub === "revisions") {
-      const { pos } = commandArgs(rest, [], ["json"]);
+      const { pos } = parse(rest, [], ["json"]);
       if (pos.length !== 2) throw Error(USAGE);
       const got = await call(ctx, "canvas.board.revisions", { id: pos[0], board: pos[1] }, deps) as { revisions: RevisionRow[] };
       return ok(got, got.revisions.map(r => terminalLine(`${r.hash}  ${r.author}  ${isoOrRaw(r.at)}`)).join("\n"));
     }
     if (sub === "restore") {
-      const { pos } = commandArgs(rest, [], ["json"]);
+      const { pos } = parse(rest, [], ["json"]);
       if (pos.length !== 3) throw Error(USAGE);
       const state = await call(ctx, "canvas.board.restore", { id: pos[0], board: pos[1], hash: pos[2], expect_rev: await rev(ctx, pos[0]!, deps) }, deps) as ProjectState;
       return ok(state, renderState(state));
     }
     if (sub === "export") {
-      const { pos, flags } = commandArgs(rest, ["out"], ["json"]);
+      const { pos, flags } = parse(rest, ["out"], ["json"]);
       if (pos.length !== 1 || typeof flags.out !== "string") throw Error(USAGE);
       // In this process: the export lists the comments the caller may see, and the person sees their own drafts.
       const got = await local(ctx, "canvas.project.export", { id: pos[0], out: resolve(flags.out) }, deps) as { out: string; files: number };
       return ok(got, terminalLine(`${got.out}  ${got.files} files`));
     }
     if (sub === "close") {
-      const { pos } = commandArgs(rest, [], ["json"]);
+      const { pos } = parse(rest, [], ["json"]);
       if (pos.length !== 1) throw Error(USAGE);
       const got = await call(ctx, "canvas.project.close", { id: pos[0] }, deps);
       return ok(got, terminalLine(`${pos[0]}  closed`));
     }
     if (sub === "set") {
-      const { pos, flags } = commandArgs(rest, ["send-mode"], ["json"]);
+      const { pos, flags } = parse(rest, ["send-mode"], ["json"]);
       if (pos.length !== 1 || !SEND_MODES.includes(String(flags["send-mode"]))) throw Error(USAGE);
       const state = await local(ctx, "canvas.project.set", { id: pos[0], send_mode: flags["send-mode"] }, deps) as ProjectState;
       return ok(state, renderState(state));
     }
     if (sub === "attach") {
-      const { pos, flags } = commandArgs(rest, ["view", "lease"], ["json"]);
+      const { pos, flags } = parse(rest, ["view", "lease"], ["json"]);
       if (pos.length !== 1) throw Error(USAGE);
       const got = await local(ctx, "canvas.attach", { id: pos[0], ...(typeof flags.view === "string" ? { view: flags.view } : {}), ...(typeof flags.lease === "string" ? { lease: flags.lease } : {}) }, deps) as { attachment: Attachment };
       const a = got.attachment;
       return ok(got, terminalLine(`lease ${a.lease}  view ${a.view}  ${a.participant}`));
     }
     if (sub === "detach") {
-      const { pos, flags } = commandArgs(rest, ["view", "lease"], ["json"]);
+      const { pos, flags } = parse(rest, ["view", "lease"], ["json"]);
       if (pos.length !== 1 || typeof flags.lease !== "string") throw Error(USAGE);
       const got = await local(ctx, "canvas.detach", { id: pos[0], lease: flags.lease, ...(typeof flags.view === "string" ? { view: flags.view } : {}) }, deps) as { detached: boolean };
       return ok(got, terminalLine(`${pos[0]}  ${got.detached ? "detached" : "not attached"}`));
     }
     if (sub === "comments") {
-      const { pos, flags } = commandArgs(rest, ["board", "state", "lease"], ["json"]);
+      const { pos, flags } = parse(rest, ["board", "state", "lease"], ["json"]);
       if (pos.length !== 1 || (flags.state !== undefined && !THREAD_STATES.includes(String(flags.state)))) throw Error(USAGE);
       const got = await local(ctx, "canvas.comment.list", { id: pos[0], ...(typeof flags.board === "string" ? { board: flags.board } : {}), ...(typeof flags.state === "string" ? { state: flags.state } : {}), ...(typeof flags.lease === "string" ? { lease: flags.lease } : {}) }, deps) as { threads: Thread[]; more: boolean };
       return ok(got, renderThreads(got.threads) + (got.more ? "\n(more)" : ""));
     }
     if (sub === "reply") {
-      const { pos, flags } = commandArgs(rest, ["lease"], ["json"]);
+      const { pos, flags } = parse(rest, ["lease"], ["json"]);
       if (pos.length !== 2) throw Error(USAGE);
       const got = await local(ctx, "canvas.comment.reply", { thread: pos[0], text: pos[1], ...(typeof flags.lease === "string" ? { lease: flags.lease } : {}) }, deps) as { thread: Thread };
       return ok(got, renderThreads([got.thread]));
     }
     if (sub === "addressed") {
-      const { pos, flags } = commandArgs(rest, ["revision"], ["json"]);
+      const { pos, flags } = parse(rest, ["revision"], ["json"]);
       if (pos.length !== 1 || typeof flags.revision !== "string") throw Error(USAGE);
       const got = await local(ctx, "canvas.comment.setState", { thread: pos[0], state: "addressed", revision: flags.revision }, deps) as { thread: Thread };
       return ok(got, renderThreads([got.thread]));
     }
     if (sub === "resolve" || sub === "reopen") {
-      const { pos } = commandArgs(rest, [], ["json"]);
+      const { pos } = parse(rest, [], ["json"]);
       if (pos.length !== 1) throw Error(USAGE);
       const got = await local(ctx, "canvas.comment.setState", { thread: pos[0], state: sub === "resolve" ? "resolved" : "open" }, deps) as { thread: Thread };
       return ok(got, renderThreads([got.thread]));
     }
     if (sub === "comment") {
-      const { pos, flags } = commandArgs(rest, ["at", "view"], ["json"]);
+      const { pos, flags } = parse(rest, ["at", "view"], ["json"]);
       if (pos.length !== 3) throw Error(USAGE);
       const at = flags.at === undefined ? [0, 0] : String(flags.at).split(",").map(n => n.trim() === "" ? NaN : Number(n));
       if (at.length !== 2 || !at.every(Number.isFinite)) throw Error(USAGE);
@@ -235,13 +238,13 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
       return ok(got, renderThreads([got.thread]));
     }
     if (sub === "send") {
-      const { pos, flags } = commandArgs(rest, ["view"], ["json", "new-agent"]);
+      const { pos, flags } = parse(rest, ["view"], ["json", "new-agent"]);
       if (pos.length !== 1) throw Error(USAGE);
       const got = await local(ctx, "canvas.comment.send", { id: pos[0], ...(typeof flags.view === "string" ? { view: flags.view } : {}), ...(flags["new-agent"] ? { new_agent: true } : {}) }, deps) as { batches: { id: string; view: string; path: string; reason?: string }[]; threads: Thread[] };
       return ok(got, [...got.batches.map(b => terminalLine(`${b.id}  ${b.view}  ${b.path}${b.reason ? `  (${b.reason})` : ""}`)), renderThreads(got.threads)].join("\n"));
     }
     if (sub === "wait") {
-      const { pos, flags } = commandArgs(rest, ["lease", "view", "confirm", "timeout"], ["json"]);
+      const { pos, flags } = parse(rest, ["lease", "view", "confirm", "timeout"], ["json"]);
       if (pos.length !== 1 || typeof flags.lease !== "string") throw Error(USAGE);
       const timeout = num(flags, "timeout");
       if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > 3000)) throw Error(USAGE);

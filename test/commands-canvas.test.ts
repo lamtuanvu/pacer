@@ -9,7 +9,7 @@ import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
 import { createTask, updateTask } from "../src/tasks/store";
 
-const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>]";
+const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 const HUMAN = { participant: "human" };
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, file: `${id}.html`, title: id.toUpperCase(), x: 0, y: 0, w: 400, h: 300, status: "draft", ...extra });
 
@@ -266,6 +266,18 @@ test("attach prints the lease; comments, reply, addressed and detach take it", a
   expect((await canvasCmd(["resolve", thread], bot)).code).toBe(2);
   expect(parse(await canvasCmd(["detach", id, "--lease", lease, "--json"], bot)).detached).toBe(true);
   expect((await canvasCmd(["detach", id], bot)).code).toBe(2);
+});
+
+test("after -- the rest is text, so a comment or reply that looks like a flag can be sent", async () => {
+  const { ctx, id } = await fixture();
+  const bot = agent(ctx);
+  const lease = parse(await canvasCmd(["attach", id, "--json"], bot)).attachment.lease as string;
+  expect((await canvasCmd(["comment", id, "a", "--hello"], ctx, person)).code).toBe(2);
+  const thread = parse(await canvasCmd(["comment", id, "a", "--json", "--", "--hello"], ctx, person)).thread;
+  expect(thread.comments[0].text).toBe("--hello");
+  expect((await canvasCmd(["send", id], ctx, person)).code).toBe(0);
+  const replied = parse(await canvasCmd(["reply", thread.id, "--lease", lease, "--json", "--", "--json"], bot));
+  expect(replied.thread.comments.at(-1).text).toBe("--json");
 });
 
 test("wait prints the threads as JSON with a hand_over, and --confirm settles them", async () => {
