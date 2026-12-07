@@ -2,7 +2,7 @@
 import type { BoardEntry } from "../../../../src/canvas/schema";
 
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 4;
-/** Fit may go below ZOOM_MIN so that wide boards on a narrow screen are still all in view (zooming out by hand stops at ZOOM_MIN). */
+/** Fit may go below ZOOM_MIN so that wide boards on a narrow screen are still all in view (zooming out by hand goes as low as a fit can, so a fitted canvas never jumps in). */
 export const FIT_ZOOM_MIN = 0.02;
 /** Space kept around the boards when fitting, in screen pixels. */
 export const FIT_PAD = 48;
@@ -17,7 +17,6 @@ export interface Camera { x: number; y: number; zoom: number }
 /** A section's display title: its known title, else its id with dashes and underscores read as spaces. */
 export const sectionTitle = (titles: Map<string, string>, id: string): string => titles.get(id) ?? id.replace(/[-_]+/g, " ").trim();
 
-export const clampCanvasZoom = (zoom: number): number => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom));
 const round = (n: number): number => Math.round(n * 100) / 100;
 
 /**
