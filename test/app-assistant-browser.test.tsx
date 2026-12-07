@@ -3031,6 +3031,28 @@ browserTest("assistant_focuses_the_composer_whenever_its_status_arrives", async 
   } finally { await browser.close(); }
 }, 60_000);
 
+browserTest("assistant_notice_holds_focus_only_until_the_reader_moves_and_again_after_reopening", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  const notice = "[data-assistant-refusal]";
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => { (window as any).statusDelay = 4000; });
+    await open(page, built);
+    await page.getByRole("button", { name: "Open assistant" }).waitFor();
+    // Closed and opened again while the status is still out: nothing left from the first time decides where focus goes.
+    await page.keyboard.press("Meta+j"); await focused(page, notice);
+    await page.getByRole("button", { name: "Close assistant" }).click();
+    await page.evaluate(() => { const b = [...document.querySelectorAll<HTMLElement>("#main-content button")].find(b => b.textContent === "Sample action")!; b.id = "sample"; b.focus(); });
+    await page.keyboard.press("Meta+j"); await focused(page, notice);
+    // A screen reader moves focus without a key or a press: the status then leaves it there.
+    await page.evaluate(() => document.getElementById("sample")!.focus());
+    await page.locator(notice).waitFor({ state: "detached", timeout: 8000 });
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe("sample");
+  } finally { await browser.close(); }
+}, 30_000);
+
 // D3 on a cold start: the sheet opens, then a lazy screen arrives and claims its heading, and the service's status is late.
 browserTest("assistant_keeps_focus_when_a_lazy_screen_mounts_or_status_arrives_after_it_opened", async () => {
   const built = await build();
