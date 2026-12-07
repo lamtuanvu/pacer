@@ -401,9 +401,12 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
   stopped.catch(() => undefined);
   live.set(started.turnId, { frames: [], items: new Map(), toolCount: 0, listeners: new Set(), closed: false, cancelled: false, streamed: false, stop, stopped, abort: new AbortController() });
   upsertItem(started.turnId, { id: `${started.turnId}:q`, turnId: started.turnId, kind: "question", text: stored });
-  void runTurn(ctx, started, text, scope, settings, deps).finally(() => { inflight.delete(ctx.pacerHome); });
+  void runTurn(ctx, started, text, scope, settings, deps).finally(() => release(ctx, started.turnId));
   return started;
 }
+
+/** Frees the one-turn slot if this turn still holds it: the next turn may have taken it since. */
+function release(ctx: Ctx, turnId: string): void { if (inflight.get(ctx.pacerHome) === turnId) inflight.delete(ctx.pacerHome); }
 
 export function cancel(ctx: Ctx, turnId: string): { cancelled: boolean } {
   const entry = live.get(turnId);
@@ -567,6 +570,9 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
   upsertItem(turn.turnId, { id: `${turn.turnId}:a`, turnId: turn.turnId, kind: "answer", text: answer, state });
   // The journal is stored with the final state in one write, after the last item has settled.
   finishTurn(ctx, turn.turnId, { state, answer: answer || null, error, cards, citations, toolCalls: toolLog, usage, items: turnItems(turn.turnId) ?? [] });
+  // The turn is over once it is stored. Free its slot before anyone hears so: publishing below can wait seconds on a lock,
+  // and a follow-up asked the moment the answer ends must not be refused as "still answering".
+  release(ctx, turn.turnId);
   // A backend that streamed text already showed it; replaying the whole answer would show it twice.
   if (answer && !entry.streamed) emit(turn.turnId, { delta: answer });
   emit(turn.turnId, { done: { state, ...(error ? { error } : {}) } });
