@@ -7,7 +7,7 @@ import { AuroraAvatar } from "../../ds/AuroraSheet";
 import { Button } from "../../ds/Button";
 import { Disclosure } from "../../ds/Controls";
 import { useDialogs } from "../../ds/useDialogs";
-import { candidateMark, type Candidate } from "./chats";
+import { placeAgent, type Candidate } from "./chats";
 import { confirmExecutorTrust } from "./executor-trust";
 
 interface AccountDetail { name: string; label?: string; usage?: string; connection?: { base_url_host: string }; usageState?: import("../../../../src/types").UsageState }
@@ -74,7 +74,7 @@ export function AssistantSetup({ api, refresh }: { api: { call: <T>(op: string, 
       const note = executor ? (ready ? tools.note : plain) : account.note;
       const noteTitle = executor && ready ? tools.title : note;
       return <div className="pc-assistant-setup__account" key={rowKey(account)}>
-        <AgentMark agent={candidateMark(account)} size={16} labelled={false} />
+        <AgentMark agent={placeAgent(account).agent} size={16} labelled={false} />
         <div className="pc-assistant-setup__name"><strong>{executor ? `${account.name} · via ${assistantCliName(cli)}` : account.name}</strong><span title={noteTitle}>{note}</span></div>
         {ready
           ? <Button size="sm" variant={account === primary ? "primary" : "secondary"} busy={busy === rowKey(account)} disabled={!!busy} onClick={() => void choose(account)}>Use {account.name}</Button>

@@ -2269,6 +2269,10 @@ browserTest("assistant_chats_menu_lists_newest_first_with_marks_and_opens_the_ch
     expect(await rows.nth(1).locator(".pc-agent-mark--claude-code").count()).toBe(1);
     expect(texts[1]).toContain("Claude Code");
     expect(texts[2]).toContain("gone-account");
+    // pacer's agent on an endpoint is not OpenCode, even when OpenCode also runs on that account.
+    await page.evaluate(() => { const w = window as any; w.chats[2].account = "localmodel"; w.bump(); });
+    await rows.nth(2).getByText("localmodel").waitFor();
+    expect(await rows.nth(2).locator(".pc-agent-mark--unknown").textContent()).toBe("LO");
     await menu(page).getByText("Kept for 30 days").waitFor();
     // The chat on screen is marked, and has focus; arrows move between chats.
     await focused(page, '[data-chat="conv-a"][aria-current="true"]');
