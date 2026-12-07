@@ -5,7 +5,7 @@ import type { UsageState } from "../../../../src/types";
 import { askModeCheckCopy, assistantCliName, isAskModeCheckReason } from "../../../../src/view-model/copy";
 import { resetWords, usageView } from "../../../../src/view-model/usage";
 import { ApiError } from "../../data/api";
-import { candidateMark, type Candidate } from "./chats";
+import { placeAgent, type Candidate } from "./chats";
 
 /** A place the assistant can answer from: one account through one backend (an account can answer through both). */
 export interface Place { account: string; backend: "pacer" | "executor" }
@@ -65,7 +65,7 @@ export function placeRow(candidate: PlaceCandidate, account: AccountDetail | und
   const back = out ? resetWords(state?.limit?.until ?? state?.figure?.resetsAt ?? null, now) : "";
   const tools = live ? "Live tools" : needsCheck ? "Live tools if its check proves them" : "Answers from a summary only";
   return {
-    place, candidate, agent: candidateMark(candidate), label,
+    place, candidate, agent: placeAgent(candidate).agent, label,
     name: cli ? assistantCliName(candidate.cli ?? "opencode") : `pacer’s agent · ${label}`,
     account: [cli ? label : where, usage].filter(Boolean).join(" · "),
     can: !ready && !needsCheck ? "" : candidate.capabilities?.resume ? `${tools} · resumes after a restart` : tools,

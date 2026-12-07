@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { agentKey, markAgent } from "../../../../src/view-model/agents";
+import { agentKey, runnerAgent } from "../../../../src/view-model/agents";
 import { assistantCliName, type AssistantCli } from "../../../../src/view-model/copy";
 import { clock, clockParts } from "../../../../src/view-model/time";
 import type { ConversationView } from "../../../../src/assistant/types";
@@ -12,20 +12,27 @@ interface Caller { call: <T>(op: string, params: unknown) => Promise<T> }
 /** How many chats one read brings; the service sends no more at a time. */
 export const CHATS_PAGE = 100;
 
-/** The mark of a place the assistant can answer from: the agent CLI's own, or the endpoint account's. */
-export const candidateMark = (c: Candidate): string => c.backend === "executor" ? agentKey(c.cli ?? "opencode") ?? "opencode" : agentKey(markAgent(c.runners?.[0]?.id ?? c.account)) ?? "opencode";
+/**
+ * Who answers at a place: an agent CLI under its own mark and name, or pacer's agent under the endpoint account's (a vendor's
+ * mark when the account carries its name, else the account's initials). pacer's agent calls the endpoint itself, so a runner
+ * set up on the same account, such as OpenCode, is not shown for it.
+ */
+export const placeAgent = (c: Pick<Candidate, "account" | "backend" | "cli">): { agent: string; name: string } => c.backend === "executor"
+  ? { agent: agentKey(c.cli ?? "opencode") ?? "opencode", name: assistantCliName(c.cli ?? "opencode") }
+  : { agent: agentKey(c.account) ?? c.account, name: c.account };
 
 /**
- * Who answered a chat last, from the account its row names. An account offered both through pacer's agent and through its
- * CLI takes the way the assistant is set to use it now (`current`), since the row does not say which one answered.
+ * Who answered a chat last, from the account its row names and, where that is known, the `backend`. Otherwise an account
+ * offered both through pacer's agent and through its CLI takes the way the assistant is set to use it now (`current`).
  */
-export function answeredBy(account: string, candidates: Candidate[], current?: { account?: string; cli?: string }, executors: { id: string; account: string }[] = []): { agent: string; name: string } {
-  const rows = candidates.filter(c => c.account === account);
-  const viaCli = current?.account === account && !!current.cli;
-  const row = rows.find(c => (c.backend === "executor") === viaCli) ?? rows[0];
-  // An account the assistant cannot use now still has its agent, as long as pacer knows it.
-  if (!row) { const runner = executors.find(e => e.account === account); return { agent: agentKey(runner ? markAgent(runner.id, account) : account) ?? account, name: account }; }
-  return { agent: candidateMark(row), name: row.backend === "executor" ? assistantCliName(row.cli ?? "opencode") : account };
+export function answeredBy(account: string, candidates: Candidate[], current?: { account?: string; cli?: string }, executors: { id: string; account: string }[] = [], backend?: "pacer" | "executor" | null): { agent: string; name: string } {
+  const rows = candidates.filter(c => c.account === account), way = backend ?? (current?.account === account && current.cli ? "executor" : "pacer");
+  const row = rows.find(c => (c.backend ?? "pacer") === way) ?? (backend ? undefined : rows[0]);
+  if (row) return placeAgent(row);
+  // An account the assistant cannot use now still has its agent, as long as pacer knows it. OpenCode's accounts are also pacer's
+  // agent's, so there it is named only when it is known to have answered.
+  const runner = backend === "pacer" ? undefined : executors.find(e => e.account === account), agent = runner && runnerAgent(runner.id);
+  return { agent: agentKey(agent && (agent !== "opencode" || backend === "executor") ? agent : account) ?? account, name: account };
 }
 
 /** "Claude Code · answering now", "localmodel · Yesterday 11:02". */
