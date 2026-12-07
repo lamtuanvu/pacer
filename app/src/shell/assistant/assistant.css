@@ -110,6 +110,7 @@
 .pc-aurora-composer.pc-assistant-composer .pc-input{flex:none;width:100%}
 .pc-assistant-composer__row,.pc-assistant-tools{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1\.5);min-width:0}
 .pc-assistant-tools{position:relative;flex:none;padding:var(--space-2);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-card)}
+.pc-assistant-tools>.pc-assistant-composer__row{flex:1}
 .pc-btn.pc-assistant-pill{flex:none;gap:var(--space-1\.5);border-radius:var(--radius-full);background:var(--surface-page)}
 .pc-btn.pc-assistant-pill svg{flex:none;width:var(--size-14);height:var(--size-14)}
 .pc-btn.pc-assistant-pill--title{max-width:100%}
@@ -118,7 +119,7 @@
 .pc-aurora--narrow .pc-assistant-composer .pc-aurora-send,.pc-assistant-page--narrow .pc-assistant-composer .pc-aurora-send{order:1}
 .pc-aurora--narrow .pc-assistant-composer__row>.grow,.pc-assistant-page--narrow .pc-assistant-composer__row>.grow{display:none}
 
-/* The chats: a panel over the composer in the sheet, under the head of a narrow full view, and a column in a wide one. */
+/* The chats: a panel over the composer in the sheet, under the head of a narrow full view, and the left side panel of a wide one. */
 .pc-assistant-chats{display:flex;flex:0 1 auto;min-width:0;max-width:var(--size-220)}
 .pc-aurora--narrow .pc-assistant-chats{flex:1 1 var(--size-100);max-width:none}
 .pc-aurora--narrow .pc-assistant-pill--title{width:100%;justify-content:flex-start}
@@ -139,18 +140,25 @@
 .pc-assistant-chat__meta{color:var(--ink-secondary);font-weight:var(--type-body-weight);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
 @media (forced-colors:active){.pc-btn.pc-assistant-chat[aria-current=true]{border:var(--stroke-icon) solid currentColor}}
 
-/* The full view (AssistantFull board). It fills the work area; the list and the conversation scroll inside it. */
+/* The full view (AssistantFull board). It fills the work area; the conversation scrolls inside it, and the chats in the side panel. */
 .pc-assistant-slot{flex:1;min-height:0;min-width:0;display:flex;overflow:hidden}
+.pc-assistant-wait{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-5)}
+.pc-assistant-wait :is(h1,p){margin:0}
+.pc-assistant-wait h1{font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight)}
 .pc-assistant-page{flex:1;min-width:0;min-height:0;display:flex}
-.pc-assistant-page__chats{flex:none;box-sizing:border-box;width:calc(var(--size-240) + var(--size-24));display:flex;flex-direction:column;gap:var(--space-4);min-height:0;padding:var(--space-4) var(--space-3);border-right:1px solid var(--line);background:var(--surface-card)}
+.pc-side-panel--left:has(.pc-assistant-page__chats){flex-basis:calc(var(--size-240) + var(--size-24));width:calc(var(--size-240) + var(--size-24))}
+.pc-side-panel--left:has(.pc-assistant-page__chats)>.pc-frame-slot{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.pc-assistant-page__chats{flex:1;box-sizing:border-box;display:flex;flex-direction:column;gap:var(--space-4);min-height:0;padding:var(--space-4) var(--space-3);background:var(--surface-card)}
 .pc-assistant-page__brand{display:flex;flex:none;align-items:center;gap:var(--space-2);padding:0 var(--space-1);font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight)}
 .pc-assistant-page__list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-4)}
 .pc-assistant-page__chats .pc-search-input{flex:none}
 .pc-assistant-page__chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
-.pc-assistant-page__head{position:relative;flex:none;display:flex;align-items:center;gap:var(--space-2\.5);padding:var(--space-3) var(--space-6);border-bottom:1px solid var(--line)}
-.pc-assistant-page__head h1{margin:0;min-width:0;font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pc-assistant-page__head>:not(h1){flex-shrink:0}
-.pc-assistant-page__head>.pc-pill{align-self:center}
+.pc-assistant-page__head{position:relative;flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2\.5);padding:var(--space-3) var(--space-6);border-bottom:1px solid var(--line)}
+/* The title gives way to the buttons down to this width; then they take a row of their own. */
+.pc-assistant-page__title{flex:1 1 var(--size-240);min-width:0;display:flex;align-items:center;gap:var(--space-2\.5)}
+.pc-assistant-page__title h1{margin:0;min-width:0;font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-assistant-page__title>.pc-pill{flex:none;align-self:center}
+.pc-assistant-page__actions{flex:none;display:flex;align-items:center;gap:var(--space-2\.5)}
 .pc-assistant-page__log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--space-6)}
 .pc-assistant-page__log:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:calc(-1 * var(--stroke-focus))}
 .pc-assistant-page__foot{flex:0 1 auto;min-height:0;display:flex;padding:0 var(--space-6) var(--space-5)}
@@ -159,8 +167,6 @@
 .pc-assistant-page__log .pc-aurora-reply>.pc-aurora-avatar{display:none}
 .pc-assistant-page__log .pc-aurora-reply__body{padding:0;border:0;background:transparent}
 .pc-assistant-page__log .pc-assistant-turn{gap:var(--space-4)}
-.pc-assistant-page--narrow .pc-assistant-page__head{flex-wrap:wrap;padding:var(--space-2) var(--space-4)}
-.pc-assistant-page--narrow .pc-assistant-page__head h1{order:1;flex:1 1 60%}
-.pc-assistant-page--narrow .pc-assistant-page__head .pc-pill{order:1}
+.pc-assistant-page--narrow .pc-assistant-page__head{padding:var(--space-2) var(--space-4)}
 .pc-assistant-page--narrow .pc-assistant-page__log{padding:var(--space-4)}
 .pc-assistant-page--narrow .pc-assistant-page__foot{padding:0 var(--space-4) var(--space-3)}

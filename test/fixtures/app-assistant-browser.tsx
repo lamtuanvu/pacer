@@ -210,6 +210,8 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       controllers.set(id, { send, close: () => c.close() });
       send({ snapshot: question }); send({ status: "Thinking…" });
       if (finished.has(id)) w.finishTurn(id, w.turnStates[id]);
+      // `?hold&stall`: each stream drops at once, so the poll limit set below is soon reached while the turn still runs.
+      else if (mode("stall")) setTimeout(() => { if (controllers.delete(id)) c.close(); }, 50);
     } else if (mode("deltas")) {
       send({ status: "Thinking…" });
       for (let n = 1; n <= 5; n++) setTimeout(() => send({ delta: `piece ${n} ` }), n * 120);
@@ -248,12 +250,14 @@ function App() {
   const [current, setCurrent] = useState<typeof api>(api);
   w.swapApi = () => setCurrent({ ...api, call: (op: string, params: any) => { w.swapped.push(op); return api.call(op, params); } });
   const [hash, setHash] = useState(location.hash || "#/dispatch");
-  useEffect(() => { const update = () => setHash(location.hash); addEventListener("hashchange", update); keys.setScope((resolveRoute(hash) as Route).name); return () => removeEventListener("hashchange", update); }, [hash]);
+  useEffect(() => { const update = () => setHash(location.hash); addEventListener("hashchange", update); update(); keys.setScope((resolveRoute(hash) as Route).name); return () => removeEventListener("hashchange", update); }, [hash]);
   const route = resolveRoute(hash) as Route;
   const [connected, setConnected] = useState(true);
   w.setConnected = setConnected;
   w.hash = hash;
-  const shown = connected ? state : { ...state, connected };
+  const [ended, setEnded] = useState(false), [ops, setOps] = useState(state.features.ops);
+  w.endSession = () => setEnded(true); w.setOps = (names: string[]) => setOps(new Set(names));
+  const shown = { ...state, connected, sessionEnded: ended, features: { ...state.features, ops } };
   return <TaskContext.Provider value={{ api: current as any, state: shown }}><NavigationProvider route={route}>
     <Layout route={route} state={shown} title="Dispatch">
       {route.name === "assistant" ? <AssistantSlot /> : <Page width="full"><PageBody><Section title="Work" description="Sample page."><Button>Sample action</Button></Section></PageBody></Page>}

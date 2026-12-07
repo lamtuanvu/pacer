@@ -1,9 +1,11 @@
 import { useRef } from "preact/hooks";
 import { createPortal } from "preact/compat";
 import { AuroraLauncher, AuroraSheet } from "../../ds/AuroraSheet";
-import { ButtonLink, IconButton } from "../../ds/Button";
+import { IconButton } from "../../ds/Button";
 import { DensityContext } from "../../ds/Density";
 import { Icon } from "../../ds/icons";
+import { AppButtonLink } from "../../navigation";
+import { hrefFor, routes, type Route } from "../../router";
 import { AssistantScreen } from "../../screens/assistant/AssistantScreen";
 import { ChatsMenu } from "./ChatsMenu";
 import { ChatMessages, suggestions } from "./ChatMessages";
@@ -14,12 +16,12 @@ const isMac = () => typeof navigator !== "undefined" && /Mac/i.test(navigator.pl
 
 /** The assistant: one engine, drawn as the sheet over every page or, on `#/assistant`, as the full view in the page itself. */
 export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTask }: {
-  route: { name: string; id?: string }; narrow: boolean; repo: string | null; repoLabel: string | null; onNewTask: () => void;
+  route: Route; narrow: boolean; repo: string | null; repoLabel: string | null; onNewTask: () => void;
 }) {
   const assistant = useAssistant({ route, repo, repoLabel, onNewTask });
   const { layer, open, onPage, slot, setup, available, preferences, maximized, setMaximized, toggle } = assistant;
   // Where "Back to sheet" returns: the last page that was not the full view.
-  const back = useRef("#/");
+  const back = useRef(hrefFor(routes.dispatch(), route.query));
   // The address changes a moment before the route does.
   if (!onPage && !location.hash.startsWith("#/assistant")) back.current = location.hash || "#/";
   if (!assistant.api) return null;
@@ -35,7 +37,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       messages={<ChatMessages assistant={assistant} />}
       suggestions={suggestions(assistant)}
       composer={<Composer assistant={assistant} chats={<ChatsMenu assistant={assistant} />}
-        leave={<ButtonLink size="sm" className="pc-assistant-pill" href="#/assistant"><Icon name="full-view" />Full view</ButtonLink>} />} />}
+        leave={<AppButtonLink size="sm" className="pc-assistant-pill" to={routes.assistant()}><Icon name="full-view" />Full view</AppButtonLink>} />} />}
     <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-assistant-announcer>{assistant.announcement}</div>
     {preferences.showButton && !open && !onPage && <AuroraLauncher open={false} onClick={() => toggle()} shortcut={!narrow ? isMac() ? "⌘J" : "Ctrl J" : undefined} />}
   </div></div>

@@ -7,7 +7,8 @@ import { ApiError } from "../../data/api";
 import { keys } from "../../keys/instance";
 import { useTaskContext } from "../../screens/task-shared";
 import type { AssistantCli } from "../../../../src/view-model/copy";
-import { assistantPreferences, watchAssistantPreferences, assistantEntry, assistantPage } from "../assistant-entry";
+import { assistantEntry, assistantPage } from "../assistant-entry";
+import { assistantPreferences, watchAssistantPreferences } from "../assistant-preferences";
 import type { QueueHold } from "./QueueCard";
 import { QUEUE_FULL, QUEUE_LIMIT, enqueue, list as listQueue, mark as markQueued, remove as removeQueued, toHead, type QueuedFollowUp } from "./queue";
 import { cardLabel, type ScopeChoice, defaultScope, reduceItems, requestId, rowsFor, scopeChoices, stateLine, type Row } from "./model";
@@ -29,6 +30,8 @@ interface Pending { turnId: string | null; question: string; status: string }
 interface ChatLoad { id: string; error: string | null }
 interface ChatState { hold: Hold | null; armed: boolean }
 const IDLE: ChatState = { hold: null, armed: false };
+const SCOPE_KEY = "pacer.assistant.scope";
+const savedScope = () => { try { return sessionStorage.getItem(SCOPE_KEY) ?? "dispatch"; } catch { return "dispatch"; } };
 const draftField = (chat?: string) => chat ? `draft:assistant:${chat}` : "draft:assistant";
 
 /**
@@ -73,7 +76,9 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   const { drafting, typed, end: endDraft } = useDrafting(active);
   const inSheet = useSheetKeys(surface, active);
   const [notice, setNotice] = useState<string | null>(null);
-  const [scopeValue, setScopeValue] = useState("dispatch");
+  // The chosen context outlives a reload of this window, as the repository in the address does.
+  const [scopeValue, setScopeValue] = useState(savedScope);
+  useEffect(() => { try { sessionStorage.setItem(SCOPE_KEY, scopeValue); } catch { /* kept for this page only */ } }, [scopeValue]);
   const [maximized, setMaximized] = useState(false);
   // Counts questions sent, so the log returns to the newest message even when the reader had scrolled up.
   const [sent, setSent] = useState(0);
@@ -182,8 +187,8 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   }, []);
   /** Leaves the chat on screen as it is: its turn keeps running, its draft, queue and proposals stay with it. */
   const leave = useCallback(() => {
-    const chat = conversationRef.current;
-    if (chat && follower.current) left.current[chat] = { turnId: follower.current.turnId, question: "" };
+    const chat = conversationRef.current, running = follower.current ?? stalled.current;
+    if (chat && running) left.current[chat] = { turnId: running.turnId, question: "" };
     // Text queued for a chat that has no name yet goes back to the new chat's draft: it is neither lost nor asked in another chat.
     const unsent = earlyRef.current.map(i => i.text).join(" ");
     if (unsent) { changeEarly([]); setDraft(undefined, now => join(now, unsent)); }
@@ -210,6 +215,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       const conversation = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id });
       if (epoch.current !== mine) return;
       changeLoad(null); showChat(id, conversation.turns);
+      return true;
     } catch (error) { if (epoch.current === mine) changeLoad({ id, error: failure(error) }); }
   };
   /** Copies the chat on screen and shows the copy, unless the user has moved on meanwhile. */
@@ -221,7 +227,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     try {
       const copy = await api.call<{ conversationId: string }>("assistant.fork", { id });
       listChats();
-      if (epoch.current === started && conversationRef.current === id) { await openChat(copy.conversationId); setAnnouncement("Copied. You are in the copy now."); }
+      if (epoch.current === started && conversationRef.current === id) { if (await openChat(copy.conversationId)) setAnnouncement("Copied. You are in the copy now."); }
     } catch (error) { if (epoch.current === started) setForkError(failure(error)); }
     finally { setForking(false); }
   };
@@ -295,8 +301,8 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       const draft = o.draft;
       // The question comes back to be sent again, unless the user has typed something else since.
       if (draft !== undefined) { setDraft(from, now => now || draft); if (conversationRef.current === from) typed(draft); }
-      if (epoch.current !== mine) return { sent: false };
       const message = failure(error);
+      if (epoch.current !== mine) return { sent: false, error: message };
       // A failed ask pauses the queue, or leaves it paused as it was.
       patchChat(o.conversationId ?? conversationId, now => ({ hold: now.hold ?? { kind: "failed", itemId: null, error: message } }));
       setNotice(message);
@@ -473,7 +479,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const head = listQueue(chat)[0];
     // An item marked as sending may already have been taken (the page reloaded mid-ask): only "Send now" asks it again.
     if (head && !head.sending) void sendQueuedRef.current(head);
-  }, [armed, hold, pending, asks, followUps, available, connected, chatLoad]);
+  }, [armed, hold, pending, asks, followUps, available, connected, chatLoad, claiming]);
   const hasCard = proposals.length > 0;
   const queueHold: QueueHold = hold ?? (early.length && !pending ? { kind: "failed", itemId: null, error: "" } : null) ?? (asks ? { kind: "proposal" } : connected && !available ? { kind: "unavailable" } : pending || armed ? { kind: "turn" } : !connected ? { kind: "offline" } : { kind: "idle" });
   const sendBlocked = chatLoad ? "This chat is still loading." : !connected ? "Reconnecting… Send when pacer reconnects." : !available ? "The assistant is unavailable." : early.length ? pending ? "Your first question is being sent." : "Send your first question again first." : claiming ? "Another follow-up is being sent." : undefined;

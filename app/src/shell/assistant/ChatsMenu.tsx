@@ -32,7 +32,7 @@ export function ChatList({ assistant, grouped = false, query = "", onChosen }: {
   })}</ul>;
   return <>
     {failed}
-    {!chats.rows.length ? !failed && <p className="pc-assistant-chats__note">No chats yet.</p> : !found.length ? <p className="pc-assistant-chats__note" role="status">No chat matches.</p>
+    {!chats.rows.length ? !failed && <p className="pc-assistant-chats__note">No chats yet.</p> : !found.length ? <p className="pc-assistant-chats__note" role="status">{chats.more ? "No match in the chats shown." : "No chat matches."}</p>
       : grouped ? chatGroups(found, now).map(group => <div key={group.label} role="group" aria-label={group.label}><span className="pc-assistant-chats__group" aria-hidden="true">{group.label}</span>{list(group.chats)}</div>) : list(found)}
     {chats.more && <Button size="sm" variant="ghost" onClick={() => void chats.loadMore()}>Show older chats</Button>}
   </>;
@@ -51,6 +51,9 @@ export function ChatsMenu({ assistant, placement = "above", label }: { assistant
     document.addEventListener("pointerdown", away);
     return () => document.removeEventListener("pointerdown", away);
   }, [open]);
+  // A row that had focus when the list was drawn in a new order has it still.
+  const at = useRef<string>();
+  useEffect(() => { if (open && at.current && document.activeElement === document.body) panel.current?.querySelector<HTMLElement>(`[data-chat="${CSS.escape(at.current)}"]`)?.focus(); });
   // The chat on screen takes focus once its row is drawn, unless the user has moved on inside the panel.
   useEffect(() => {
     if (open && document.activeElement === panel.current) (panel.current?.querySelector<HTMLElement>('[aria-current="true"]') ?? panel.current?.querySelector<HTMLElement>("[data-chat]"))?.focus();
@@ -68,7 +71,7 @@ export function ChatsMenu({ assistant, placement = "above", label }: { assistant
   // As in the composer's menu: only a real focus target outside closes it (WebKit focuses no button on a click).
   const onBlur = (event: FocusEvent) => { const next = event.relatedTarget as Node | null; if (open && next && !root.current?.contains(next)) setOpen(false); };
   const kept = keptFor(assistant);
-  return <div ref={root} className="pc-assistant-chats" data-placement={placement} data-assistant-chats={open ? "" : undefined} onKeyDown={onKey} onFocusOut={onBlur}>
+  return <div ref={root} className="pc-assistant-chats" data-placement={placement} data-assistant-chats={open ? "" : undefined} onKeyDown={onKey} onFocusIn={event => { at.current = (event.target as HTMLElement).dataset.chat; }} onFocusOut={onBlur}>
     <Button size="sm" className="pc-assistant-pill pc-assistant-pill--title" aria-label={`Chats: ${assistant.title}`} title={assistant.title} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(o => !o)}><Icon name="tasks" /><span>{label ?? assistant.title}</span></Button>
     {open && <div ref={panel} role="dialog" aria-label="Chats" tabIndex={-1} className="pc-assistant-chats__panel">
       <div className="pc-assistant-chats__head"><strong className="grow">Chats</strong><Button size="sm" onClick={() => { assistant.newChat(); chosen(); }}>New chat</Button></div>
