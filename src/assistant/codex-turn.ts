@@ -8,6 +8,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { AssistantHarness } from "./harness";
 import { harnessResult } from "./harness-result";
+import { cleanModels, type AssistantModel } from "./reported";
 
 /** Kept here (not imported from ask-mode) to avoid a cycle; keep wording aligned with ASK_TOOLS_UNAVAILABLE. */
 const TOOLS_UNAVAILABLE_NOTE =
@@ -66,10 +67,18 @@ export interface CodexTurnResult {
   toolsHealthy: boolean;
   error?: string;
   deltas: string[];
+  /** The visible model list `model/list` reported, validated. Absent when not asked for or not answered. */
+  models?: AssistantModel[];
 }
+
+/** How long the model list request after the turn may take; it never fails the turn. */
+const MODEL_LIST_MS = 1500;
 
 export interface CodexTurnHooks {
   onDelta?: (text: string) => void;
+  /** Ask the CLI for its model list once the turn has ended. */
+  wantModels?: boolean;
+  modelsTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -467,6 +476,20 @@ export async function runCodexTurn(
       error = error ?? (status === "interrupted" ? "The turn was cancelled." : "The Codex turn failed.");
     }
 
+    // The turn is over and its answer streamed: read-only `model/list`, briefly. Refusal, silence or nonsense is no failure.
+    let models: AssistantModel[] | undefined;
+    if (hooks.wantModels && !error && !hooks.signal?.aborted) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const listed = await Promise.race([
+          request("model/list", {}),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("model list timed out")), hooks.modelsTimeoutMs ?? MODEL_LIST_MS); }),
+        ]);
+        const found = cleanModels(isRecord(listed) ? listed.data : undefined, m => [m.hidden === true ? null : m.model, m.displayName]);
+        if (found.length) models = found;
+      } catch { pending.clear(); } finally { clearTimeout(timer); }
+    }
+
     return {
       text: textParts.join(""),
       session: threadId,
@@ -475,6 +498,7 @@ export async function runCodexTurn(
       toolsHealthy: preflightHealthy,
       ...(error ? { error } : {}),
       deltas,
+      ...(models ? { models } : {}),
     };
   } catch (e) {
     const message = e && typeof e === "object" && "message" in e ? String((e as Error).message) : String(e);
@@ -494,10 +518,10 @@ export async function runCodexTurn(
   }
 }
 
-/** Codex app-server harness: resumes threads; the model list comes from the CLI, but this wrapper does not emit models or context usage yet. */
+/** Codex app-server harness: resumes threads and reports the model list from `model/list` (recorded with codex-cli 0.173.0). It reports no context figure: no `thread/tokenUsage/updated` notification was recorded, so `contextUsage` stays false. */
 export const harness: AssistantHarness<CodexPlan> = {
   id: "codex",
   capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: true, contextUsage: false, models: "reported" }),
   parsePlan: parseCodexPlan,
-  run: async (plan, child, events, signal, env) => harnessResult(await runCodexTurn(child, plan, env, { signal, onDelta: events.text })),
+  run: async (plan, child, events, signal, env) => harnessResult(await runCodexTurn(child, plan, env, { signal, onDelta: events.text, wantModels: true })),
 };

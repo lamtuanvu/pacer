@@ -38,9 +38,24 @@ agent answers from the host-built summary for the turn and says when it needs da
 unhealthy MCP turn can still fall back to digest-only even after a proving self-test.
 
 Status and candidate rows also carry `capabilities`, declared by the backend's harness: `liveTools`, `resume` (a stored
-session continues the conversation), `contextUsage` (reports context-window use; false until a harness emits it) and
-`models` (`reported`, `configured` or `none`). Clients branch on these, never on the agent name. A client that ignores
-the field keeps working.
+session continues the conversation), `contextUsage` (the CLI reports its own context-window figure after the answer) and
+`models` (`reported`: the CLI's own model list; `configured`: the account's; or `none`). A harness declares `contextUsage`
+or `reported` only with a recorded CLI run to back it, and a test fails when the declaration and the recording disagree.
+Today Claude Code reports both (`get_context_usage` after the result, and the `models` of its `initialize` response,
+recorded with Claude Code 2.1.332). Codex reports its model list (`model/list`, recorded with codex-cli 0.173.0) but no
+context figure: its `thread/tokenUsage/updated` notification is in the app-server schema, yet no run of it was recorded.
+OpenCode reports neither. Clients branch on these, never on the agent name. A client that ignores the field keeps working.
+
+### Context figure and model list
+
+The turn stream carries `{ "context": { "used", "max", "estimated" } }`. Every turn first shows the host's estimate
+(`estimated: true`: system, digest, question and the history sent, over the account's input limit). A figure the CLI reports
+replaces it (`estimated: false`, `max` is the model's window). The host asks Claude Code for the figure once, after the
+result, for at most 1.5 seconds; a refusal, silence or an invalid number (not finite, negative, or a window over 100 million
+tokens) is ignored and never fails the turn. The last figure is stored with the conversation and returned as `context` by
+`assistant.conversation` (`null` before any turn). A model list a CLI reports is kept per account, replacing the last one,
+with ids limited to 100 plain characters and names to one line of 80, and it is offered as `models` on that account's
+executor row in `assistant.candidates`; until the CLI has reported once, the row shows the configured model.
 
 ## Four backends
 
@@ -154,7 +169,7 @@ executor, an Insights row for assistant use, and a native agent CLI backend.
 
 `assistant.ask` returns `{ conversationId, turnId }`; the answer follows on `GET /v3/assistant/turns/<turnId>/stream`
 (Server-Sent Events, same authentication as every route, in memory only, at most ten frames a second). Each `data:` line is
-JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journal item> }`, `{ "snapshot": [<journal item>, …] }` or
+JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journal item> }`, `{ "snapshot": [<journal item>, …] }`, `{ "context": { "used", "max", "estimated" } }` or
 `{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`. Other windows
 learn that History changed from an `assistant` event that carries no text.
 

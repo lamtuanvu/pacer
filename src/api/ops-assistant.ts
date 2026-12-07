@@ -17,7 +17,12 @@ export const assistantOps: Record<string, OpDef> = {
   "assistant.cancel": op({ description: "Cancel a turn that is still being answered.", params: z.object({ turnId: id }), handler: async (ctx, p) => (await svc()).cancel(ctx, p.turnId) }),
   "assistant.conversations": op({ description: "A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.", params: z.object({ before: z.number().optional(), limit: z.number().int().min(1).max(100).optional() }),
     handler: async (ctx, p) => ({ conversations: (await svc()).listHistory(ctx, p) }) }),
-  "assistant.conversation": op({ description: "The turns of one conversation, with action cards and their outcomes.", params: z.object({ id }), handler: async (ctx, p) => ({ id: p.id, turns: (await store()).conversationTurns(ctx, p.id) }) }),
+  "assistant.conversation": op({ description: "The turns of one conversation, with action cards and their outcomes, and its last context figure (`{used,max,estimated}`, or null).", params: z.object({ id }), handler: async (ctx, p) => {
+    const db = await store();
+    // The turns first: an unknown conversation is refused there. The figure is the last one the chat showed, or null.
+    const turns = db.conversationTurns(ctx, p.id);
+    return { id: p.id, turns, context: db.readConversationContext(ctx, p.id) };
+  } }),
   "assistant.turn": op({ description: "One turn, for reading its final state after a stream ends.", params: z.object({ turnId: id }), handler: async (ctx, p) => {
     const turn = (await store()).getTurn(ctx, p.turnId);
     if (!turn) throw new CoreError("not_found", "Unknown turn.");

@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { harnessFor, type HarnessEvents } from "../src/assistant/harness";
+import { spawn } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { harnessFor, type HarnessCli, type HarnessEvents } from "../src/assistant/harness";
+import { replayClaude } from "./assistant-replay";
 
 const events = (): HarnessEvents & { text_: string[] } => {
   const text_: string[] = [];
@@ -20,7 +25,7 @@ describe("harnessFor", () => {
   test("declares capabilities", () => {
     expect(harnessFor("pacer").capabilities({ liveToolsProved: false })).toEqual({ liveTools: false, resume: false, contextUsage: false, models: "configured" });
     expect(harnessFor("pacer").capabilities({ liveToolsProved: true }).liveTools).toBe(true);
-    expect(harnessFor("claude-code").capabilities({ liveToolsProved: true })).toEqual({ liveTools: true, resume: true, contextUsage: false, models: "reported" });
+    expect(harnessFor("claude-code").capabilities({ liveToolsProved: true })).toEqual({ liveTools: true, resume: true, contextUsage: true, models: "reported" });
     expect(harnessFor("claude-code").capabilities({ liveToolsProved: false }).liveTools).toBe(false);
     expect(harnessFor("codex").capabilities({ liveToolsProved: true })).toEqual({ liveTools: true, resume: true, contextUsage: false, models: "reported" });
     expect(harnessFor("opencode").capabilities({ liveToolsProved: true })).toEqual({ liveTools: true, resume: true, contextUsage: false, models: "none" });
@@ -59,7 +64,7 @@ describe("harnessFor", () => {
     (child.stdout as unknown as PassThrough).end();
     child.emit("close", 0);
     const r = await run;
-    expect(Object.keys(r).sort()).toEqual(["error", "session", "text", "tools", "toolsHealthy", "usage"]);
+    expect(Object.keys(r).sort()).toEqual(["error", "models", "session", "text", "tools", "toolsHealthy", "usage"]);
     expect(r.text).toBe("");
     expect(r.session).toBeNull();
     expect(r.toolsHealthy).toBe(false);
@@ -80,4 +85,63 @@ describe("production runs turns through the harness", () => {
     expect(offenders).toEqual([]);
     expect(readFileSync("src/plugins/capability-spawn.ts", "utf8")).toContain("preparedTurn(");
   });
+});
+
+/**
+ * Capabilities are evidence, not intent: a harness declares `contextUsage` only when running it against its
+ * recorded CLI output calls `events.context`, and `models: "reported"` only when that run returns models.
+ */
+describe("declared capabilities are backed by recorded fixtures", () => {
+  const clis: HarnessCli[] = ["pacer", "claude-code", "codex", "opencode"];
+  const codexPlan = { v: 1 as const, prompt: "q", system: "s", mcpName: "pacer", mcpCommand: "pacer", mcpArgs: ["mcp"], mcpEnvKeys: [], tools: false };
+  const claudePlan = { v: 1 as const, prompt: "q", allowedTools: [], tools: false, permissionMode: "dontAsk", cwd: "/tmp/ask", expectVersion: "2.1.332" };
+
+  /** Run the harness for `cli` against its recorded fixture; null when no fixture exists. */
+  async function runRecorded(cli: HarnessCli, codexMode = "deny") {
+    const figures: [number, number][] = [];
+    const ev: HarnessEvents = { text: () => {}, note: () => {}, context: (used, max) => { figures.push([used, max]); } };
+    const ac = new AbortController();
+    if (cli === "claude-code") {
+      const { child } = replayClaude();
+      return { figures, result: await harnessFor(cli).run(claudePlan, child, ev, ac.signal, {}) };
+    }
+    if (cli === "codex") {
+      const dir = mkdtempSync(join(tmpdir(), "pacer-harness-codex-"));
+      writeFileSync(join(dir, "mode"), codexMode);
+      const child = spawn(process.execPath, [join(import.meta.dir, "fixtures", "codex-app-server.mjs")], { env: { ...process.env, FAKE_DIR: dir, FAKE_LOG: join(dir, "calls.jsonl") }, stdio: ["pipe", "pipe", "pipe"], cwd: dir });
+      const result = await harnessFor(cli).run(codexPlan, child, ev, ac.signal, { PWD: dir });
+      child.kill("SIGTERM");
+      return { figures, result };
+    }
+    return null;
+  }
+
+  for (const cli of clis) {
+    test(`${cli}: contextUsage and models match what its recording shows`, async () => {
+      const caps = harnessFor(cli).capabilities({ liveToolsProved: true });
+      const run = cli === "pacer" ? null : await runRecorded(cli).catch(() => null);
+      if (caps.contextUsage) expect(run?.figures.length).toBe(1);
+      else expect(run?.figures ?? []).toEqual([]);
+      if (caps.models === "reported") expect(run?.result.models?.length).toBeGreaterThan(0);
+      else expect(run?.result.models ?? null).toBeNull();
+    }, 30_000);
+  }
+
+  test("Codex reports its model list and no context figure (no turn was recorded)", async () => {
+    const run = await runRecorded("codex");
+    expect(run!.figures).toEqual([]);
+    expect(run!.result.models).toContainEqual({ id: "gpt-6.2-sol", name: "GPT-6.2-Sol" });
+    expect(harnessFor("codex").capabilities({ liveToolsProved: true }).contextUsage).toBe(false);
+  }, 30_000);
+
+  test("a refused or hostile Codex model list never fails the turn or reaches the app unclean", async () => {
+    const refused = await runRecorded("codex", "no-models");
+    expect(refused!.result.error).toBeNull();
+    expect(refused!.result.text).not.toBe("");
+    expect(refused!.result.models).toBeNull();
+    const hostile = await runRecorded("codex", "hostile-models");
+    expect(hostile!.result.models!.map(m => m.id)).toEqual(["ok", "gpt-6.2-sol"]);
+    expect(hostile!.result.models![0]!.name).toHaveLength(80);
+    expect(hostile!.result.models![0]!.name).not.toContain("\n");
+  }, 30_000);
 });

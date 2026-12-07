@@ -9,7 +9,7 @@ import { secretReference } from "./http-protocol";
 import { writeOwnerBytes } from "./capability-write";
 import { isClaudeControlArgv } from "../assistant/claude-control-turn";
 import { harnessFor, preparedTurn, type HarnessEvents, type HarnessResult } from "../assistant/harness";
-import { forwardAssistantDelta } from "../assistant/delta";
+import { forwardAssistantDelta, forwardAssistantFact } from "../assistant/delta";
 
 const MAX_OUTPUT = 1048576, MAX_CHUNK = 262144;
 export const CODEX_LIVE_ARGV = ["codex", "-s", "read-only", "-a", "never", "app-server"];
@@ -302,9 +302,18 @@ function validatePin(pin: Pin): void {
   }
 }
 
-/** Turn events the host forwards: text deltas stream to the turn's subscribers. */
+/** Turn events the host forwards: text deltas stream to the turn's subscribers, and the CLI's own context figure reaches the service. */
 function hostEvents(turnId: string | undefined): HarnessEvents {
-  return { text: (text) => { if (turnId) forwardAssistantDelta(turnId, "text", text); }, note: () => {}, context: () => {} };
+  return {
+    text: (text) => { if (turnId) forwardAssistantDelta(turnId, "text", text); },
+    note: () => {},
+    context: (used, max) => { if (turnId) forwardAssistantFact(turnId, { context: { used, max } }); },
+  };
+}
+
+/** The model list a harness run reported (already validated) goes to the service with the turn's other facts. */
+function reportModels(turnId: string | undefined, result: HarnessResult): void {
+  if (turnId && result.models?.length) forwardAssistantFact(turnId, { models: result.models });
 }
 
 async function runClaudeControl(
@@ -378,6 +387,7 @@ async function runClaudeControl(
     // Pin stdin is the CONTROL plan (host metadata), not bytes for the child.
     const turnId = plan.turnId;
     result = await plan.run(child as import("node:child_process").ChildProcessWithoutNullStreams, hostEvents(turnId), turnAbort.signal, env);
+    reportModels(turnId, result);
     stop();
   } catch (error) {
     failure ??= error instanceof Error ? error : new CoreError("plugin_unavailable", String(error));
@@ -463,6 +473,7 @@ async function runJsonRpcAsk(
   try {
     // Pin stdin is the host plan (metadata), not bytes for the child: the child's stdin is JSON-RPC.
     result = await plan.run(child as import("node:child_process").ChildProcessWithoutNullStreams, hostEvents(plan.turnId), authority.signal, env);
+    reportModels(plan.turnId, result);
     stop();
   } catch (error) {
     failure ??= error instanceof Error ? error : new CoreError("plugin_unavailable", String(error));

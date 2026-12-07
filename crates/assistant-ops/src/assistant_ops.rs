@@ -296,7 +296,6 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
     let turns_per_day = settings.limit("turnsPerDay");
     // Match TypeScript: liveTools follows the chosen pacer candidate (always true for endpoint rows).
     let mut live_tools = false;
-    let mut has_row = false;
     let refusal = match account {
         None => (NOT_SET_UP.0.to_owned(), NOT_SET_UP.1),
         Some(account) => {
@@ -305,7 +304,7 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
             };
             let pacer_ok = endpoint_ok(&strategy, account, settings.runner.as_deref());
             live_tools = pacer_ok;
-            has_row = strategy["accounts"].get(account).is_some_and(|e| {
+            let has_row = strategy["accounts"].get(account).is_some_and(|e| {
                 e.get("kind").and_then(Value::as_str) == Some("endpoint")
                     && e.get("connection").is_some_and(truth)
             });
@@ -347,10 +346,6 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
     );
     // Match TypeScript key order: liveTools after account/runner.
     out.insert("liveTools".into(), json!(live_tools));
-    // TypeScript names the chosen row's capabilities; a pacer row exists for every endpoint account with a connection.
-    if has_row {
-        out.insert("capabilities".into(), pacer_capabilities(live_tools));
-    }
     out.insert("reason".into(), json!(refusal.0));
     out.insert("hint".into(), json!(refusal.1));
     out.insert("limits".into(), settings.limits_json());
@@ -488,9 +483,14 @@ pub fn assistant_conversation(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             unreachable!("id params")
         };
         let id = id.unwrap_or_default();
-        let turns = with_db(ctx, |db| assistant::conversation_turns(db, &id))?
-            .ok_or_else(|| not_found("Unknown conversation."))?;
-        Ok(json!({"id":id,"turns":turns}))
+        let (turns, context) = with_db(ctx, |db| {
+            Ok(match assistant::conversation_turns(db, &id)? {
+                Some(turns) => Some((turns, assistant::conversation_context(db, &id)?)),
+                None => None,
+            })
+        })?
+        .ok_or_else(|| not_found("Unknown conversation."))?;
+        Ok(json!({"id":id,"turns":turns,"context":context}))
     })
 }
 

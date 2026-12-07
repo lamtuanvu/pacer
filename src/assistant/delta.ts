@@ -1,3 +1,5 @@
+import type { AssistantModel } from "./reported";
+
 /** The kind of one `assistant.delta`: answer text, or an activity line such as "Reading tasks…". */
 export type AssistantDeltaKind = "text" | "activity";
 /** Where a forwarded delta goes: the turn's ephemeral stream, the frames `subscribeTurn` delivers. */
@@ -17,4 +19,20 @@ export function setAssistantDeltaSink(next: AssistantDeltaSink): void {
  */
 export function forwardAssistantDelta(turnId: string, kind: AssistantDeltaKind, text: string): void {
   sink?.(turnId, kind, text);
+}
+
+/** Something the host learned about a running turn from its agent CLI: a context figure, or the model list. */
+export type AssistantTurnFact = { context: { used: number; max: number } } | { models: AssistantModel[] };
+export type AssistantFactSink = (turnId: string, fact: AssistantTurnFact) => void;
+
+let factSink: AssistantFactSink | null = null;
+
+/** The assistant service registers where facts land, as it does for deltas. */
+export function setAssistantFactSink(next: AssistantFactSink): void {
+  factSink = next;
+}
+
+/** Forward one fact of a turn the host is driving; a turn that is not running drops it. */
+export function forwardAssistantFact(turnId: string, fact: AssistantTurnFact): void {
+  factSink?.(turnId, fact);
 }

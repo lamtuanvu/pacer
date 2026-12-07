@@ -3,6 +3,7 @@ import { taskDatabase } from "../tasks/store";
 import { CoreError } from "../core/errors";
 import type { Ctx } from "../types";
 import type { JournalItem } from "./journal";
+import { cleanModels, storedContext, type AssistantModel, type ContextFigure } from "./reported";
 import { toolLine } from "./tool-lines";
 import { type ActionCard, type AssistantBackend, type AssistantLimits, type AssistantRetention, type AssistantScope, type AssistantSettings, type AssistantUsage, type Citation, type ConversationView, type TurnView, assistantLimitsSchema, retentionSchema } from "./types";
 
@@ -22,6 +23,7 @@ export function assistantDatabase(ctx: Ctx) {
     CREATE INDEX IF NOT EXISTS assistant_usage_at ON assistant_usage(at);
     CREATE TABLE IF NOT EXISTS assistant_items(id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES assistant_turns(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS assistant_items_turn ON assistant_items(turn_id, seq);
+    CREATE TABLE IF NOT EXISTS assistant_models(account TEXT PRIMARY KEY, models TEXT NOT NULL, at REAL NOT NULL);
   `);
   // A store written before `backend` gained it at the end; the column is nullable and reads as `pacer`.
   if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_settings)").all().some(column => column.name === "backend"))
@@ -29,6 +31,9 @@ export function assistantDatabase(ctx: Ctx) {
   // The backend's resume handle per conversation (spec §6), added the same way; never shown to clients.
   if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_conversations)").all().some(column => column.name === "backend_session"))
     db.run("ALTER TABLE assistant_conversations ADD COLUMN backend_session TEXT");
+  // The last context figure of a conversation (`{used,max,estimated}` as JSON), added the same way.
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_conversations)").all().some(column => column.name === "context"))
+    db.run("ALTER TABLE assistant_conversations ADD COLUMN context TEXT");
   db.run("PRAGMA foreign_keys = ON");
   return db;
 }
@@ -130,6 +135,29 @@ export function readBackendSession(ctx: Ctx, conversationId: string): BackendSes
 /** Store or clear a conversation's resume handle. */
 export function writeBackendSession(ctx: Ctx, conversationId: string, value: BackendSession | null): void {
   assistantDatabase(ctx).query("UPDATE assistant_conversations SET backend_session=? WHERE id=?").run(value ? JSON.stringify(value) : null, conversationId);
+}
+
+/** The last context figure of a conversation, or null when none was stored or the stored one does not validate. */
+export function readConversationContext(ctx: Ctx, conversationId: string): ContextFigure | null {
+  return storedContext(assistantDatabase(ctx).query<{ context: string | null }, [string]>("SELECT context FROM assistant_conversations WHERE id=?").get(conversationId)?.context ?? null);
+}
+
+/** Store a conversation's last context figure. A conversation deleted meanwhile has no row to update. */
+export function writeConversationContext(ctx: Ctx, conversationId: string, figure: ContextFigure): void {
+  assistantDatabase(ctx).query("UPDATE assistant_conversations SET context=? WHERE id=?").run(JSON.stringify({ used: figure.used, max: figure.max, estimated: figure.estimated }), conversationId);
+}
+
+/** The latest model list a CLI reported for an account, or none. */
+export function readAccountModels(ctx: Ctx, account: string): AssistantModel[] {
+  const row = assistantDatabase(ctx).query<{ models: string }, [string]>("SELECT models FROM assistant_models WHERE account=?").get(account);
+  if (!row) return [];
+  try { return cleanModels(JSON.parse(row.models), m => [m.id, m.name]); } catch { return []; }
+}
+
+/** Keep the latest reported model list of an account; an empty list leaves the stored one alone. */
+export function writeAccountModels(ctx: Ctx, account: string, models: AssistantModel[]): void {
+  if (!models.length) return;
+  assistantDatabase(ctx).query("INSERT INTO assistant_models(account,models,at) VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET models=excluded.models,at=excluded.at").run(account, JSON.stringify(models), ctx.now);
 }
 
 export function updateCard(ctx: Ctx, turnId: string, cardId: string, patch: Partial<Pick<ActionCard, "state" | "result" | "params" | "summary" | "title" | "editable" | "facts" | "question" | "decidedAt">>): ActionCard {

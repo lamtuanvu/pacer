@@ -12,6 +12,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - The assistant chat shows its work and takes your answers in place. Tool calls fold into one line you can open, an action it proposes is answered where you type and leaves a one-line record (with **Try again** if it failed), and you can queue up to five follow-ups while it answers. See [the assistant guide](docs/assistant.md#follow-ups-while-it-answers).
 - The assistant keeps several chats. A menu in the sheet lists them with the agent that answered each, and **Full view** opens the same chat as a page with the list beside it, where **Fork chat** copies one. Each chat keeps its own draft, queue and proposals. See [the assistant guide](docs/assistant.md#chats-and-the-full-view).
 
+- The assistant shows how full its context is. The turn stream sends `{ "context": { "used", "max", "estimated" } }`: Claude Code's own figure when it reports one, otherwise pacer's estimate, marked `estimated`. `assistant.conversation` returns the last figure as `context`. A Claude Code or Codex account also lists the models its CLI reports in `assistant.candidates`, once a turn has run. See [the assistant guide](docs/assistant.md#context-figure-and-model-list).
+
 ## [0.21.5] - 2026-12-07
 
 ### Fixed
