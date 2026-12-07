@@ -8,7 +8,7 @@ import { resolveBoundCredential } from "./credential-bindings";
 import { secretReference } from "./http-protocol";
 import { writeOwnerBytes } from "./capability-write";
 import { isClaudeControlArgv } from "../assistant/claude-control-turn";
-import { harnessFor, type HarnessEvents, type HarnessResult } from "../assistant/harness";
+import { harnessFor, preparedTurn, type HarnessEvents, type HarnessResult } from "../assistant/harness";
 import { forwardAssistantDelta } from "../assistant/delta";
 
 const MAX_OUTPUT = 1048576, MAX_CHUNK = 262144;
@@ -316,8 +316,7 @@ async function runClaudeControl(
   env: Record<string, string>,
   secrets: string[],
 ): Promise<unknown> {
-  const harness = harnessFor("claude-code");
-  const plan = harness.parsePlan(pin.stdin ?? "") as { turnId?: string } | null;
+  const plan = preparedTurn(harnessFor("claude-code"), pin.stdin ?? "");
   if (!plan) throw new CoreError("invalid_input", "Claude control ask-mode plan was not issued by the host");
   let child: ChildProcess;
   let failure: Error | undefined, cleanupFailure: Error | undefined, terminationFailure: Error | undefined, timedOut = false, exited = false, closed = false;
@@ -378,7 +377,7 @@ async function runClaudeControl(
   try {
     // Pin stdin is the CONTROL plan (host metadata), not bytes for the child.
     const turnId = plan.turnId;
-    result = await harness.run(plan, child as import("node:child_process").ChildProcessWithoutNullStreams, hostEvents(turnId), turnAbort.signal, env);
+    result = await plan.run(child as import("node:child_process").ChildProcessWithoutNullStreams, hostEvents(turnId), turnAbort.signal, env);
     stop();
   } catch (error) {
     failure ??= error instanceof Error ? error : new CoreError("plugin_unavailable", String(error));
@@ -414,8 +413,7 @@ async function runJsonRpcAsk(
   authority: CallAuthority, state: State, pin: Pin, argv: string[], timeoutMs: number, env: Record<string, string>, secrets: string[],
   kind: "acp" | "codex-ask",
 ): Promise<unknown> {
-  const harness = harnessFor(kind === "acp" ? "opencode" : "codex");
-  const plan = harness.parsePlan(pin.stdin ?? "") as { turnId?: string } | null;
+  const plan = kind === "acp" ? preparedTurn(harnessFor("opencode"), pin.stdin ?? "") : preparedTurn(harnessFor("codex"), pin.stdin ?? "");
   if (!plan) throw new CoreError("invalid_input", `${kind === "acp" ? "ACP" : "Codex"} ask-mode plan was not issued by the host`);
   let child: ChildProcess;
   let failure: Error | undefined, cleanupFailure: Error | undefined, terminationFailure: Error | undefined, timedOut = false, exited = false, closed = false;
@@ -464,7 +462,7 @@ async function runJsonRpcAsk(
   let result: HarnessResult | undefined;
   try {
     // Pin stdin is the host plan (metadata), not bytes for the child: the child's stdin is JSON-RPC.
-    result = await harness.run(plan, child as import("node:child_process").ChildProcessWithoutNullStreams, hostEvents(plan.turnId), authority.signal, env);
+    result = await plan.run(child as import("node:child_process").ChildProcessWithoutNullStreams, hostEvents(plan.turnId), authority.signal, env);
     stop();
   } catch (error) {
     failure ??= error instanceof Error ? error : new CoreError("plugin_unavailable", String(error));

@@ -189,8 +189,8 @@ fn put(out: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
 }
 
 /// What the pacer backend declares (the TypeScript `harnessFor("pacer")`).
-fn pacer_capabilities() -> Value {
-    json!({"liveTools":true,"resume":false,"contextUsage":false,"models":"configured"})
+fn pacer_capabilities(live_tools: bool) -> Value {
+    json!({"liveTools":live_tools,"resume":false,"contextUsage":false,"models":"configured"})
 }
 
 /// `candidates`: endpoint accounts with their models and runners.
@@ -230,7 +230,7 @@ fn candidates(strategy: &Value) -> Vec<Value> {
             let planner = strategy.pointer("/planner/account").and_then(Value::as_str);
             // Every pacer-backend row needs the native reply plugin; the core's plugin registry is
             // the authority on whether it is present, so the native rows are only a fallback shape.
-            json!({"account":name,"backend":"pacer","available":false,"liveTools":false,"capabilities":pacer_capabilities(),"reason":NATIVE_UNAVAILABLE,"models":models,"runners":runners,"isPlanner":planner == Some(name)})
+            json!({"account":name,"backend":"pacer","available":false,"liveTools":false,"capabilities":pacer_capabilities(false),"reason":NATIVE_UNAVAILABLE,"models":models,"runners":runners,"isPlanner":planner == Some(name)})
         })
         .collect()
 }
@@ -309,6 +309,10 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
                 e.get("kind").and_then(Value::as_str) == Some("endpoint")
                     && e.get("connection").is_some_and(truth)
             });
+            if !pacer_ok && has_row {
+                // Whether the native reply plugin serves this account is the core's to say.
+                return Ok(None);
+            }
             if !pacer_ok {
                 (
                     "The account chosen for the assistant is no longer available.".to_owned(),
@@ -345,7 +349,7 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
     out.insert("liveTools".into(), json!(live_tools));
     // TypeScript names the chosen row's capabilities; a pacer row exists for every endpoint account with a connection.
     if has_row {
-        out.insert("capabilities".into(), pacer_capabilities());
+        out.insert("capabilities".into(), pacer_capabilities(live_tools));
     }
     out.insert("reason".into(), json!(refusal.0));
     out.insert("hint".into(), json!(refusal.1));

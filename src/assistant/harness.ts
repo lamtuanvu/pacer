@@ -4,9 +4,9 @@
  * This is a wrapper: argv, permission decisions and health checks stay in the turn runners.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { harness as acpHarness } from "./acp-turn";
-import { harness as claudeHarness } from "./claude-control-turn";
-import { harness as codexHarness } from "./codex-turn";
+import { harness as acpHarness, type AcpPlan } from "./acp-turn";
+import { harness as claudeHarness, type ClaudeControlPlan } from "./claude-control-turn";
+import { harness as codexHarness, type CodexPlan } from "./codex-turn";
 import type { AskAdapter } from "./ask-mode";
 import type { AssistantUsage } from "./types";
 
@@ -50,19 +50,34 @@ export interface AssistantHarness<Plan> {
 /** The pacer backend runs in the native reply plugin; it has no child process to drive. */
 const pacerHarness: AssistantHarness<never> = {
   id: "pacer",
-  capabilities: () => ({ liveTools: true, resume: false, contextUsage: false, models: "configured" }),
+  capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: false, contextUsage: false, models: "configured" }),
   parsePlan: () => null,
   run: async () => { throw new Error("The pacer backend has no child process to drive."); },
 };
 
 export type HarnessCli = AskAdapter | "pacer";
 
-/** The harness for an ask-mode adapter (or the pacer backend). */
-export function harnessFor(cli: HarnessCli): AssistantHarness<unknown> {
+/** The harness for an ask-mode adapter (or the pacer backend); each overload pairs the adapter with its own plan type. */
+export function harnessFor(cli: "pacer"): AssistantHarness<never>;
+export function harnessFor(cli: "claude-code"): AssistantHarness<ClaudeControlPlan>;
+export function harnessFor(cli: "codex"): AssistantHarness<CodexPlan>;
+export function harnessFor(cli: "opencode"): AssistantHarness<AcpPlan>;
+export function harnessFor(cli: HarnessCli): AssistantHarness<never> | AssistantHarness<ClaudeControlPlan> | AssistantHarness<CodexPlan> | AssistantHarness<AcpPlan>;
+export function harnessFor(cli: HarnessCli) {
   switch (cli) {
-    case "pacer": return pacerHarness as AssistantHarness<unknown>;
-    case "claude-code": return claudeHarness as AssistantHarness<unknown>;
-    case "codex": return codexHarness as AssistantHarness<unknown>;
-    case "opencode": return acpHarness as AssistantHarness<unknown>;
+    case "pacer": return pacerHarness;
+    case "claude-code": return claudeHarness;
+    case "codex": return codexHarness;
+    case "opencode": return acpHarness;
   }
+}
+
+/** Parse a host plan and bind it to its harness so the plan and the runner cannot be mismatched. */
+export function preparedTurn<Plan extends { turnId?: string }>(harness: AssistantHarness<Plan>, stdin: string) {
+  const plan = harness.parsePlan(stdin);
+  if (!plan) return null;
+  return {
+    turnId: plan.turnId,
+    run: (child: ChildProcessWithoutNullStreams, events: HarnessEvents, signal: AbortSignal, env: Record<string, string>) => harness.run(plan, child, events, signal, env),
+  };
 }
