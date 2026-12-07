@@ -362,3 +362,18 @@ test("a preview frame remounts on a new hash and not when the board moves", asyn
   expect(iframes(container)[1]).not.toBe(before);
   expect(attr(must(iframes(container)[1], "frame"), "title")).toBe("Pricing");
 });
+
+test("a restore names the latest earlier revision with the same content, in any list order", async () => {
+  const { restoredFrom } = await import("../app/src/screens/canvas/SidePanel");
+  const rev = (n: number, hash: string, author = "codex") => ({ projectId: PROJECT_ID, view: "base", file: "a.html", hash, author, at: n, n });
+  const list = [rev(1, "x"), rev(2, "y"), rev(3, "x"), rev(4, "z"), rev(5, "x", "restore")];
+  expect(restoredFrom(list[4]!, list)).toBe(3);
+  expect(restoredFrom(list[4]!, [...list].reverse())).toBe(3);
+  expect(restoredFrom(list[1]!, list)).toBeNull();
+});
+
+test("the stage scopes color-scheme with its theme", () => {
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  expect(css).toContain('.cv-stage[data-theme="light"] { color-scheme: light; }');
+  expect(css).toContain('.cv-stage[data-theme="dark"] { color-scheme: dark; }');
+});

@@ -44,6 +44,8 @@
 
 /* Stage. Its data-theme scopes the colour tokens, so the Light/Dark choice holds whatever the app's theme is. */
 .cv-stage { position: relative; color: var(--ink); flex-grow: 1; min-width: 0; min-height: var(--size-360); overflow: hidden; background-color: var(--surface-lane); background-image: radial-gradient(var(--line) var(--size-1), transparent var(--size-1)); background-size: var(--space-5) var(--space-5); touch-action: none; cursor: grab; user-select: none; }
+.cv-stage[data-theme="light"] { color-scheme: light; }
+.cv-stage[data-theme="dark"] { color-scheme: dark; }
 .cv-stage.is-dragging { cursor: grabbing; }
 .cv-stage--center { display: flex; align-items: center; justify-content: center; padding: var(--space-8); cursor: auto; user-select: text; }
 .cv-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }

@@ -94,7 +94,9 @@ function SelectedBoard({ board, revisions, onStatus, onShowRevisions, busy }: {
 /** A restore records the restored content again: it names the earlier revision with the same content. */
 export function restoredFrom(r: NumberedRevision, all: NumberedRevision[]): number | null {
   if (r.author !== "restore") return null;
-  return all.filter(o => o.n < r.n && o.hash === r.hash).at(-1)?.n ?? null;
+  // The latest earlier revision with that content, whatever order `all` is in.
+  const earlier = all.filter(o => o.n < r.n && o.hash === r.hash).map(o => o.n);
+  return earlier.length ? Math.max(...earlier) : null;
 }
 
 function Revisions({ board, revisions, error, onCompare, onRestore, busy, compareRef }: {
