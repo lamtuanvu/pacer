@@ -57,7 +57,8 @@ export function requestId(): string { return globalThis.crypto?.randomUUID?.() ?
  * Folds one stream frame into a turn's journal items. A snapshot replaces them; an item upserts when its `rev` is newer.
  * A delta grows the turn's answer only until the real answer item arrives (rev 1 or more): a late subscriber gets that
  * item in its snapshot and then the replayed deltas, which must not double the text. With no answer item yet, a delta
- * starts a local one (rev 0, so any server item replaces it); its turn id comes from `turnId` or the items held.
+ * starts a local one (rev 0, last in order, so any server item replaces it); its turn id comes from `turnId` or the items
+ * held. `done` settles that local answer, carrying the frame's state and, for a failed turn with no text, its error.
  */
 export function reduceItems(items: JournalItem[], frame: StreamFrame, turnId?: string): JournalItem[] {
   if ("snapshot" in frame) return frame.snapshot;
@@ -67,13 +68,20 @@ export function reduceItems(items: JournalItem[], frame: StreamFrame, turnId?: s
     if (next.rev <= items[at]!.rev) return items;
     return items.map((i, n) => (n === at ? next : i));
   }
-  if ("delta" in frame) {
-    const turn = turnId ?? items[0]?.turnId;
-    if (!turn) return items;
-    const id = `${turn}:a`, at = items.findIndex(i => i.id === id), held = items[at];
-    if (!held) return [...items, { id, turnId: turn, kind: "answer", seq: Math.max(0, ...items.map(i => i.seq)) + 1, rev: 0, text: frame.delta, state: "running" }];
-    if (held.kind !== "answer" || held.rev > 0) return items;
-    return items.map((i, n) => (n === at ? { ...held, text: held.text + frame.delta } : i));
+  const turn = turnId ?? items[0]?.turnId;
+  if (!turn) return items;
+  const id = `${turn}:a`, at = items.findIndex(i => i.id === id), held = items[at];
+  // Only a local answer (rev 0) is edited here; a server answer item is final and wins.
+  if (held && (held.kind !== "answer" || held.rev > 0)) return items;
+  // The local answer sorts after every server item, which the server's own answer item then replaces.
+  const local = (text: string, state: TurnView["state"]): JournalItem => ({ id, turnId: turn, kind: "answer", seq: Number.MAX_SAFE_INTEGER, rev: 0, text, state });
+  const put = (item: JournalItem) => (held ? items.map((i, n) => (n === at ? item : i)) : [...items, item]);
+  if ("delta" in frame) return put(local((held?.kind === "answer" ? held.text : "") + frame.delta, "running"));
+  if ("done" in frame) {
+    // A delta/status/done client never gets an answer item: settle the local one, and give a failed or cancelled turn a row.
+    const text = held?.kind === "answer" ? held.text : "", { state, error } = frame.done;
+    if (!held && state === "done") return items;
+    return put(local(text || (state === "error" || state === "refused" ? error ?? "" : ""), state));
   }
   return items;
 }
@@ -110,7 +118,11 @@ export function rowsFor(turns: TurnView[], live: JournalItem[]): Row[] {
       if (item.kind === "proposal") {
         const card = turn?.cards.find(c => c.id === item.cardId);
         if (card && (card.state === "done" || card.state === "failed" || card.state === "dismissed")) rows.push({ kind: "receipt", card });
-      } else rows.push({ kind: item.kind, item } as Row);
+      } else if (item.kind === "answer") {
+        // An empty answer is no row, unless it ended in an error, a refusal or a cancel, which the row can say.
+        if (item.text || (item.state !== "done" && item.state !== "running")) rows.push({ kind: "answer", item });
+      } else if (item.kind === "question") rows.push({ kind: "question", item });
+      else rows.push({ kind: "notice", item });
     }
   }
   return rows;

@@ -76,10 +76,55 @@ describe("assistant journal reducer", () => {
     const held = reduceItems([q()], { snapshot: [q(), answer()] });
     expect(reduceItems(held, { delta: "Because." })).toEqual(held);
   });
-  test("status and done frames leave items alone", () => {
+  test("a status frame leaves items alone", () => {
     const held = [q()];
     expect(reduceItems(held, { status: "x" })).toBe(held);
+  });
+  test("done settles the local answer so it no longer reads as running", () => {
+    const streamed = reduceItems([q()], { delta: "Hi" });
+    expect(reduceItems(streamed, { done: { state: "done" } }).at(-1)).toMatchObject({ text: "Hi", state: "done", rev: 0 });
+    expect(reduceItems(streamed, { done: { state: "cancelled" } }).at(-1)).toMatchObject({ text: "Hi", state: "cancelled" });
+  });
+  test("done of a failed turn with no text makes a visible answer carrying the error", () => {
+    const items = reduceItems([q()], { done: { state: "error", error: "It broke." } });
+    expect(items.at(-1)).toMatchObject({ id: "t1:a", kind: "answer", text: "It broke.", state: "error" });
+    expect(rowsFor([turn("t1", items)], []).map(r => r.kind)).toEqual(["question", "answer"]);
+  });
+  test("done of a plain finished turn with no answer adds nothing; a cancelled one keeps a row", () => {
+    const held = [q()];
     expect(reduceItems(held, { done: { state: "done" } })).toBe(held);
+    expect(reduceItems(held, { done: { state: "cancelled" } }).at(-1)).toMatchObject({ kind: "answer", text: "", state: "cancelled" });
+  });
+  test("done does not touch a server answer item", () => {
+    const held = [q(), answer()];
+    expect(reduceItems(held, { done: { state: "error", error: "x" } })).toBe(held);
+  });
+  test("the turnId argument names the local answer when no item is held", () => {
+    expect(reduceItems([], { delta: "Hi" }, "t7")).toEqual([{ id: "t7:a", turnId: "t7", kind: "answer", seq: Number.MAX_SAFE_INTEGER, rev: 0, text: "Hi", state: "running" }]);
+  });
+  test("a delta with no known turn is dropped", () => {
+    const none: JournalItem[] = [];
+    expect(reduceItems(none, { delta: "Hi" })).toBe(none);
+  });
+  test("the local answer sorts after tools that arrive later and yields to the server item", () => {
+    const items = reduceItems(reduceItems([q()], { delta: "Hi" }), { item: tool(1) });
+    expect(rowsFor([turn("t1", items)], []).map(r => r.kind)).toEqual(["question", "work", "answer"]);
+    const final = reduceItems(items, { item: answer({ seq: 3 }) });
+    expect(final.filter(i => i.kind === "answer")).toHaveLength(1);
+  });
+  test("a reconnect shows each tool and the answer text once", () => {
+    let items = reduceItems([], { snapshot: [q()] });
+    items = reduceItems(items, { item: tool(1, { state: "running", ms: null }) });
+    items = reduceItems(items, { delta: "Bec" });
+    // New connection: the snapshot holds the finished items, then the frames replay.
+    items = reduceItems(items, { snapshot: [q(), tool(1), answer()] });
+    items = reduceItems(items, { delta: "Bec" });
+    items = reduceItems(items, { delta: "ause." });
+    items = reduceItems(items, { item: tool(1) });
+    const rows = rowsFor([], items);
+    expect(rows.map(r => r.kind)).toEqual(["question", "work", "answer"]);
+    expect(rows[1]).toMatchObject({ tools: [{ id: "t1:t1" }] });
+    expect(rows[2]).toMatchObject({ item: { text: "Because." } });
   });
 });
 
@@ -110,6 +155,16 @@ describe("assistant rows", () => {
     );
     expect(rows.map(r => r.kind)).toEqual(["question", "answer", "question", "work", "answer"]);
     expect(rows[3]).toMatchObject({ kind: "work", live: false, tools: [{ state: "done", rev: 2 }] });
+  });
+  test("an answer with no text is dropped unless it is an error, cancelled or refused", () => {
+    const kinds = (state: TurnView["state"]) => rowsFor([turn("t1", [q(), answer({ text: "", state })])], []).map(r => r.kind);
+    expect(kinds("done")).toEqual(["question"]);
+    expect(kinds("running")).toEqual(["question"]);
+    for (const state of ["error", "cancelled", "refused"] as const) expect(kinds(state)).toEqual(["question", "answer"]);
+  });
+  test("on a rev tie the turn's own item is kept", () => {
+    const rows = rowsFor([turn("t1", [q(), tool(1, { state: "done" })])], [tool(1, { state: "running" })]);
+    expect(rows[1]).toMatchObject({ live: false, tools: [{ state: "done" }] });
   });
   test("live items of a turn not yet listed follow the listed turns", () => {
     const rows = rowsFor([turn("t1", [q()])], [q("t9"), tool(1, { id: "t9:t1", turnId: "t9" })]);
