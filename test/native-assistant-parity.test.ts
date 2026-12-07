@@ -174,20 +174,20 @@ test("native assistant settings, history and cards match TypeScript results, err
   for (const item of cases) await compare(item);
 }, 600_000);
 
-/** A conversation to fork: an open card with its proposal item, a settled one, a failed one, a running turn, and a turn from before items existed. */
+/** A conversation to fork: open cards with their proposal items, a link card, a settled one, a failed one, a running turn, and a turn from before items existed. */
 function forkable(home: string) {
   const d = db(home);
   d.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at,backend_session) VALUES('c-f','Fork me \u{1F600} é',1699990000,1699999500,'{\"handle\":\"h\",\"account\":\"ep\",\"backend\":\"pacer\"}'),('c-g','Other',1699990000,1699999000,NULL)").run();
   const turn = d.query("INSERT INTO assistant_turns(id,conversation_id,seq,at,question,answer,state,error,account,scope,cards,citations,tool_calls) VALUES(?,?,?,?,?,?,?,NULL,'ep','{\"kind\":\"dispatch\",\"days\":7}',?,'[]',?)");
   const card = (id: string, state: string) => ({...CARD, id, state});
-  turn.run("turn-f1", "c-f", 1, 1699999000, "One", "A1", "done", JSON.stringify([card("card-1", "pending"), card("card-2", "stale")]), "[]");
+  turn.run("turn-f1", "c-f", 1, 1699999000, "One", "A1", "done", JSON.stringify([card("card-1", "pending"), card("card-2", "stale"), {...card("card-6", "pending"), op: "navigate", params: {to: "tasks"}, href: "#/tasks"}]), "[]");
   turn.run("turn-f2", "c-f", 2, 1699999100, "Two", "A2", "done", JSON.stringify([card("card-3", "done"), card("card-4", "failed"), card("card-5", "dismissed")]), "[]");
   turn.run("turn-f3", "c-f", 3, 1699999200, "Three", null, "cancelled", "[]", JSON.stringify([{name: "snapshot"}]));
   turn.run("turn-f4", "c-f", 4, 1699999300, "Four", null, "running", "[]", "[]");
   turn.run("turn-g1", "c-g", 1, 1699999000, "Other", "A", "done", "[]", "[]");
   const item = d.query("INSERT INTO assistant_items(id,turn_id,seq,body) VALUES(?,?,?,?)");
   const body = (turnId: string, id: string, seq: number, over: object) => JSON.stringify({id, turnId, seq, rev: 2, ...over});
-  for (const [t, cards] of [["turn-f1", ["card-1", "card-2"]], ["turn-f2", ["card-3", "card-4", "card-5"]]] as const) {
+  for (const [t, cards] of [["turn-f1", ["card-1", "card-2", "card-6"]], ["turn-f2", ["card-3", "card-4", "card-5"]]] as const) {
     item.run(`${t}:q`, t, 1, body(t, `${t}:q`, 1, {kind: "question", text: "Q"}));
     cards.forEach((c, i) => item.run(`${t}:p${i}`, t, 2 + i, body(t, `${t}:p${i}`, 2 + i, {kind: "proposal", cardId: c})));
     item.run(`${t}:a`, t, 9, body(t, `${t}:a`, 9, {kind: "answer", text: "Yes ✓ é", state: "done"}));

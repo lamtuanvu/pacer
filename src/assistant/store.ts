@@ -172,7 +172,7 @@ export function listConversations(ctx: Ctx, o: { before?: number; limit?: number
 /**
  * Copies a conversation, up to and including `uptoTurnId`, into a new one titled "<title> (copy)": its turns and journal
  * items under new ids, and nothing else. No backend session (the copy starts a fresh one), no usage rows (a copy is not a
- * question asked), no running turn, and no card still waiting for an answer, so a proposal is never runnable twice.
+ * question asked), no running turn, and no proposal still waiting for an answer, so none waits in two chats.
  * A conversation column added later is copied here by adding it to `copied`.
  */
 export function forkConversation(ctx: Ctx, id: string, uptoTurnId?: string): { conversationId: string } {
@@ -192,8 +192,8 @@ export function forkConversation(ctx: Ctx, id: string, uptoTurnId?: string): { c
     const turns = db.query<TurnRow, [string, number]>("SELECT * FROM assistant_turns WHERE conversation_id=? AND seq<=? AND state!='running' ORDER BY seq").all(id, upto);
     for (const turn of turns) {
       const turnId = `turn-${randomUUID().slice(0, 12)}`;
-      // A card still open (pending or stale) stays with the original; its proposal item goes with it.
-      const cards = (JSON.parse(turn.cards) as ActionCard[]).filter(card => card.state !== "pending" && card.state !== "stale");
+      // A proposal still open (pending or stale) stays with the original, with its item. A link card runs nothing: it is copied.
+      const cards = (JSON.parse(turn.cards) as ActionCard[]).filter(card => card.op === "navigate" || card.state !== "pending" && card.state !== "stale");
       db.query("INSERT INTO assistant_turns(id,conversation_id,seq,at,question,answer,state,error,account,scope,tool_calls,cards,citations) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .run(turnId, conversationId, turn.seq, turn.at, turn.question, turn.answer, turn.state, turn.error, turn.account, turn.scope, turn.tool_calls, JSON.stringify(cards), turn.citations);
       const kept = new Set(cards.map(card => card.id));

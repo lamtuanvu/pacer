@@ -352,6 +352,13 @@ describe("fork", () => {
     expect(conversationTurns(ctx, a.conversationId)[0]!.cards[0]!.state).toBe("pending");
     expect(b.turnId).toBeTruthy();
   });
+  test("link cards are not proposals: the copy keeps them", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "Where?", [{ ...card("card-n", "pending"), op: "navigate", params: { to: "tasks" }, href: "#/tasks" }, card("card-p", "pending"), { ...card("card-s", "stale"), op: "navigate" }]);
+    const copy = conversationTurns(ctx, forkConversation(ctx, a.conversationId).conversationId);
+    expect(copy[0]!.cards.map(c => [c.id, c.state])).toEqual([["card-n", "pending"], ["card-s", "stale"]]);
+    expect(copy[0]!.items.filter(i => i.kind === "proposal").map(i => i.kind === "proposal" && i.cardId)).toEqual(["card-n"]);
+  });
   test("unknown conversation or turn is not_found, and nothing is created", () => {
     const ctx = fakeCtx();
     const a = make(ctx, undefined, "One"), other = make(ctx, undefined, "Other");

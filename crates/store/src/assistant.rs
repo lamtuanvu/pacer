@@ -518,7 +518,7 @@ fn short_id() -> String {
 
 /// `forkConversation`: copy a conversation, up to and including `upto`, into a new one titled
 /// "<title> (copy)". Turns and journal items get new ids; there is no backend session, no usage, no
-/// running turn and no card still waiting for an answer (pending or stale), with its proposal item.
+/// running turn and no proposal still waiting for an answer (pending or stale), with its item.
 /// A conversation column added later is copied in the INSERT of the conversation row.
 pub fn fork_conversation(
     db: &Connection,
@@ -581,10 +581,12 @@ pub fn fork_conversation(
         })?;
         if let Some(list) = cards.as_array_mut() {
             list.retain(|card| {
-                !matches!(
-                    card.get("state").and_then(Value::as_str),
-                    Some("pending" | "stale")
-                )
+                // A link card runs nothing, so it is not a proposal.
+                card.get("op").and_then(Value::as_str) == Some("navigate")
+                    || !matches!(
+                        card.get("state").and_then(Value::as_str),
+                        Some("pending" | "stale")
+                    )
             });
         }
         let kept: Vec<String> = cards
