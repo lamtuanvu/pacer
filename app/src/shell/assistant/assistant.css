@@ -56,3 +56,17 @@
 .pc-assistant-receipt{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
 .pc-assistant-receipt__title{color:var(--ink);font-weight:var(--type-label-weight)}
 @media (forced-colors:active){.pc-assistant-tool__result pre{border:var(--stroke-icon) solid currentColor}}
+.pc-assistant-receipt svg{width:var(--size-14);height:var(--size-14);flex:none}
+
+/* A proposal takes the composer's place (AssistantPrompt board). It scrolls inside the sheet when its fields are tall. */
+.pc-assistant-prompt{display:flex;flex-direction:column;gap:var(--space-3);flex:0 1 auto;min-height:0;overflow-y:auto;padding:var(--space-4);border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card)}
+.pc-assistant-prompt:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus)}
+.pc-assistant-prompt__head{display:flex;align-items:flex-start;gap:var(--space-2\.5)}
+.pc-assistant-prompt__title{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--size-2)}
+.pc-assistant-prompt__eyebrow{font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-muted)}
+.pc-assistant-prompt h2{margin:0;font-size:var(--type-session-title-size);line-height:var(--type-session-title-line);font-weight:var(--type-session-title-weight);overflow-wrap:anywhere}
+.pc-assistant-prompt__summary{margin:0;overflow-wrap:anywhere}
+.pc-assistant-prompt__actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2)}
+.pc-assistant-prompt__spacer{flex:1}
+.pc-assistant-prompt__note{margin:0;color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
+.pc-assistant-waiting{align-self:flex-start}

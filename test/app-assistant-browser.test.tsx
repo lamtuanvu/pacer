@@ -133,6 +133,157 @@ browserTest("assistant_card_is_the_only_primary_control_and_runs_only_after_a_cl
   } finally { await browser.close(); }
 }, 20_000);
 
+const ask = async (page: Page, text = "please retry the failed task") => { await page.keyboard.type(text); await page.keyboard.press("Enter"); };
+const recordedCount = (page: Page) => page.evaluate(() => (window as any).recorded.length);
+
+browserTest("assistant_proposal_takes_the_composer_and_focus_and_dismissing_returns_the_composer_with_a_receipt", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built);
+    await openSheet(page);
+    await ask(page);
+    const prompt = page.getByRole("region", { name: "Retry task" });
+    await prompt.waitFor();
+    expect(await page.locator('input[aria-label="Ask pacer"]').count()).toBe(0);
+    // Focus goes to the prompt itself, never to a button, and the keys a reader may still be typing confirm nothing.
+    await focused(page, "[data-assistant-prompt]");
+    await page.keyboard.press("Enter"); await page.keyboard.press(" ");
+    expect(await recordedCount(page)).toBe(0);
+    await expect(prompt.getByText("1 of 1").isVisible()).resolves.toBe(true);
+    await expect(prompt.getByText("The assistant's note").isVisible()).resolves.toBe(true);
+    await prompt.getByRole("button", { name: "Dismiss" }).click();
+    await page.locator('input[aria-label="Ask pacer"]').waitFor();
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await transcript(page).getByText("You dismissed").waitFor();
+    await expect(transcript(page).getByText("Retry task").isVisible()).resolves.toBe(true);
+    expect((await page.evaluate(() => (window as any).recorded)).at(-1)).toMatchObject({ cardId: "card-1", state: "dismissed" });
+    expect(await page.getByRole("region", { name: "Retry task" }).count()).toBe(0);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_proposal_arriving_while_typing_keeps_the_draft_and_reply_instead_sets_it_aside", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?deltas");
+    await openSheet(page);
+    await ask(page);
+    // While the turn runs the composer stays, with Stop reachable and no prompt yet.
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    expect(await page.getByRole("region", { name: "Retry task" }).count()).toBe(0);
+    await page.keyboard.type("and also the budget ");
+    const prompt = page.getByRole("region", { name: "Retry task" });
+    await prompt.waitFor();
+    await focused(page, "[data-assistant-prompt]");
+    await page.keyboard.press("Enter"); await page.keyboard.press(" ");
+    expect(await recordedCount(page)).toBe(0);
+    await prompt.getByRole("button", { name: "Reply instead" }).click();
+    const input = page.locator('input[aria-label="Ask pacer"]');
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    expect(await input.inputValue()).toBe("and also the budget ");
+    // The card stays pending; a small control brings it back.
+    expect(await recordedCount(page)).toBe(0);
+    await page.getByRole("button", { name: "1 proposal waiting" }).click();
+    await page.getByRole("region", { name: "Retry task" }).waitFor();
+    await page.getByRole("button", { name: "Reply instead" }).click();
+    expect(await input.inputValue()).toBe("and also the budget ");
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_two_proposals_are_answered_oldest_first", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?two");
+    await openSheet(page);
+    await ask(page);
+    await page.getByRole("region", { name: "Retry task" }).getByText("1 of 2").waitFor();
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    const second = page.getByRole("region", { name: "Stop task" });
+    await second.getByText("1 of 1").waitFor();
+    await focused(page, "[data-assistant-prompt]");
+    expect(await page.locator('input[aria-label="Ask pacer"]').count()).toBe(0);
+    await second.getByRole("button", { name: "Stop task", exact: true }).click();
+    await page.locator('input[aria-label="Ask pacer"]').waitFor();
+    await transcript(page).getByText("You dismissed").waitFor();
+    await transcript(page).getByText("Done.").waitFor();
+    expect((await page.evaluate(() => (window as any).recorded)).filter((r: any) => r.op).map((r: any) => r.op)).toEqual(["dispatch.stop"]);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_conflict_shows_the_stale_copy_with_refresh_card_and_edits_reach_the_action", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?conflict");
+    await openSheet(page);
+    await ask(page);
+    const prompt = page.getByRole("region", { name: "Retry task" });
+    await prompt.getByLabel("Feedback for the new attempt").fill("use the other worktree");
+    await prompt.getByRole("button", { name: "Retry", exact: true }).click();
+    await prompt.getByText("This changed after the assistant suggested it. Refresh the card to use the current state.").waitFor();
+    expect(await page.locator('input[aria-label="Ask pacer"]').count()).toBe(0);
+    expect(await prompt.getByRole("button", { name: "Retry", exact: true }).count()).toBe(0);
+    await prompt.getByRole("button", { name: "Refresh card" }).click();
+    await prompt.getByRole("button", { name: "Retry", exact: true }).waitFor();
+    expect(await page.evaluate(() => (window as any).refreshes)).toEqual([{ turnId: "turn-1", cardId: "card-1" }]);
+    await prompt.getByRole("button", { name: "Retry", exact: true }).click();
+    await transcript(page).getByText("Done.").waitFor();
+    await page.locator('input[aria-label="Ask pacer"]').waitFor();
+    expect(await page.evaluate(() => (window as any).recorded.filter((r: any) => r.op === "dispatch.retry").map((r: any) => r.params.feedback))).toEqual(["use the other worktree"]);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_escape_closes_the_sheet_but_never_dismisses_a_proposal", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built);
+    await openSheet(page);
+    await ask(page);
+    await page.getByRole("region", { name: "Retry task" }).waitFor();
+    await focused(page, "[data-assistant-prompt]");
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("closed");
+    await page.keyboard.press("Meta+j");
+    await focused(page, "[data-assistant-prompt]");
+    expect(await recordedCount(page)).toBe(0);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_proposal_fits_phone_width_with_touch_sized_controls", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 375, height: 780 } });
+    await open(page, built, "?two");
+    await openSheet(page);
+    await ask(page);
+    const prompt = page.getByRole("region", { name: "Retry task" });
+    await prompt.waitFor();
+    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= document.scrollingElement!.clientWidth)).toBe(true);
+    const box = (await prompt.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(375);
+    for (const name of ["Retry", "Dismiss", "Reply instead"]) {
+      const button = (await prompt.getByRole("button", { name, exact: true }).boundingBox())!;
+      expect(button.height).toBeGreaterThanOrEqual(36);
+    }
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
 browserTest("assistant_sheet_fits_phone_width_with_a_visible_input_and_forced_colors_drops_the_aurora", async () => {
   const built = await build();
   const browser = await chromium.launch({ executablePath: browserPath!, headless: true });

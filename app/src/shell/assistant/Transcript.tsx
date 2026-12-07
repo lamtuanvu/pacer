@@ -8,16 +8,11 @@ import { WorkRun } from "./WorkRun";
 import { memo } from "preact/compat";
 import { stateLine, type Row } from "./model";
 
-type Call = <T>(op: string, params: unknown) => Promise<T>;
-
 /** The sheet's conversation as chat rows: each question, then one reply holding the turn's tool work, answer and proposals. */
-export function Transcript({ rows, turns, liveTurnId, status, call, onNewTask, reload }: {
-  rows: Row[]; turns: TurnView[]; liveTurnId: string | null; status: string;
-  call: Call; onNewTask: (goal: string, turn: TurnView) => void; reload: (turn: TurnView) => Promise<void>;
-}) {
+export function Transcript({ rows, turns, liveTurnId, status }: { rows: Row[]; turns: TurnView[]; liveTurnId: string | null; status: string }) {
   return <>{groups(rows).map(({ turnId, rows: mine }) => {
     const live = turnId === liveTurnId;
-    return <TurnGroup key={turnId} rows={mine} turn={turns.find(t => t.id === turnId)} live={live} status={live ? status : ""} call={call} onNewTask={onNewTask} reload={reload} />;
+    return <TurnGroup key={turnId} rows={mine} turn={turns.find(t => t.id === turnId)} live={live} status={live ? status : ""} />;
   })}</>;
 }
 
@@ -27,23 +22,28 @@ const same = (a: Row, b: Row): boolean =>
   : a.kind === "receipt" ? b.kind === "receipt" && a.card === b.card
   : a.kind === b.kind && "item" in b && a.item === b.item;
 
-interface GroupProps { rows: Row[]; turn: TurnView | undefined; live: boolean; status: string; call: Call; onNewTask: (goal: string, turn: TurnView) => void; reload: (turn: TurnView) => Promise<void> }
+interface GroupProps { rows: Row[]; turn: TurnView | undefined; live: boolean; status: string }
 
-/** One turn. It re-renders only when its own rows, turn, live status or handlers change, not on every delta of another turn. The host keeps the handlers stable while the api is. */
-const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, call, onNewTask, reload }: GroupProps) {
+const SETTLED = ["done", "failed", "dismissed"];
+
+/** One turn. It re-renders only when its own rows, turn or live status change, not on every delta of another turn. */
+const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status }: GroupProps) {
   const question = mine.find(row => row.kind === "question");
   const reply = mine.filter(row => row.kind !== "question");
   const answered = reply.some(row => row.kind === "answer" && !!row.item.text);
   const working = reply.some(row => row.kind === "work" && row.live);
-  // Proposals not shown as receipts stay as cards until the proposal prompt takes them over.
+  // Pending proposals are answered in the composer's place, so only link cards stay here. A settled proposal of a turn
+  // saved before journals has no proposal item to draw its receipt from; it gets one here.
   const receipted = new Set(reply.flatMap(row => row.kind === "receipt" ? [row.card.id] : []));
   const cards = (turn?.cards ?? []).filter((card: ActionCard) => !receipted.has(card.id));
+  const links = cards.filter(card => card.op === "navigate");
+  const older = cards.filter(card => card.op !== "navigate" && SETTLED.includes(card.state) && !turn?.items.some(i => i.kind === "proposal" && i.cardId === card.id));
   // A stopped or failed turn whose journal holds no answer item still says so in words.
   const missing = !live && turn && !reply.some(row => row.kind === "answer") ? stateLine(turn.state, turn.error) : null;
   // The log announces nothing from a turn: the sheet's announcer says the finished answer once. Only streaming text is hidden from reading.
   return <div className="pc-assistant-turn" aria-live="off">
     {question?.kind === "question" && <div className="pc-aurora-msg">{question.item.text}</div>}
-    {(reply.length > 0 || live || cards.length > 0) && <div className="pc-aurora-reply"><AuroraAvatar /><div className="pc-aurora-reply__body">
+    {(reply.length > 0 || live || links.length > 0 || older.length > 0) && <div className="pc-aurora-reply"><AuroraAvatar /><div className="pc-aurora-reply__body">
       {reply.map(row => {
         if (row.kind === "work") return <WorkRun key={`${row.turnId}:work:${row.tools[0]!.id}`} tools={row.tools} running={row.live} turnLive={live} />;
         if (row.kind === "answer") {
@@ -61,12 +61,11 @@ const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, call
       {live && !answered && !working && <Thinking label={status} />}
       {missing && <p className="pc-assistant-state">{missing}</p>}
       {turn && turn.citations.length > 0 && <div className="pc-aurora-reply__actions">{turn.citations.map(c => <ButtonLink key={c.href} size="sm" href={c.href}>{c.label}</ButtonLink>)}</div>}
-      {turn && cards.map(card => <ActionCardView key={card.id} card={card} call={call} onNewTask={goal => onNewTask(goal, turn)}
-        record={async (state, result) => { await call("assistant.card.record", { turnId: turn.id, cardId: card.id, state, ...(result ? { result } : {}) }); }}
-        onRefresh={async () => { await call("assistant.card.refresh", { turnId: turn.id, cardId: card.id }); await reload(turn); }} />)}
+      {older.map(card => <Receipt key={card.id} card={card} />)}
+      {links.map(card => <ActionCardView key={card.id} card={card} />)}
     </div></div>}
   </div>;
-}, (a, b) => a.turn === b.turn && a.live === b.live && a.status === b.status && a.call === b.call && a.onNewTask === b.onNewTask && a.reload === b.reload && a.rows.length === b.rows.length && a.rows.every((row, i) => same(row, b.rows[i]!)));
+}, (a, b) => a.turn === b.turn && a.live === b.live && a.status === b.status && a.rows.length === b.rows.length && a.rows.every((row, i) => same(row, b.rows[i]!)));
 
 /** Rows come in turn order. A question or a row of another turn starts a group; a receipt joins the turn before it. */
 function groups(rows: Row[]): { turnId: string; rows: Row[] }[] {

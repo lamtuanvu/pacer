@@ -2,7 +2,7 @@ import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../../workspa
 import { agentKey, markAgent } from "../../../../src/view-model/agents";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JournalItem } from "../../../../src/assistant/journal";
-import type { AssistantScope, TurnView } from "../../../../src/assistant/types";
+import type { ActionCard, AssistantScope, TurnView } from "../../../../src/assistant/types";
 import { ApiError } from "../../data/api";
 import { keys } from "../../keys/instance";
 import { AuroraAvatar, AuroraLauncher, AuroraSheet } from "../../ds/AuroraSheet";
@@ -18,6 +18,7 @@ import { askModeCheckCopy, assistantCliName, executorSetupToolsCopy, isAskModeCh
 import { usageView } from "../../../../src/view-model/usage";
 import { assistantPreferences, watchAssistantPreferences, assistantEntry } from "../assistant-entry";
 import { ComposerMenu } from "./ComposerMenu";
+import { ProposalPrompt } from "./ProposalPrompt";
 import { Transcript } from "./Transcript";
 import { confirmExecutorTrust } from "./executor-trust";
 import { type ScopeChoice, type StreamFrame, defaultScope, reduceItems, requestId, rowsFor, scopeChoices, stateLine, type Row } from "./model";
@@ -189,14 +190,37 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     if (pending && !live.some(i => i.kind === "question") && !turns.some(t => t.id === liveTurnId)) next.push({ kind: "question", item: { id: "pending:q", turnId: liveTurnId!, kind: "question", seq: 0, rev: 0, text: pending.question } });
     return next;
   }, [turns, live, pending?.question, liveTurnId]);
-  // Stable for as long as the api is: the transcript compares them, so a replaced api reaches every turn and nothing else re-renders.
-  const call = useCallback(<T,>(op: string, params: unknown) => api!.call<T>(op, params), [api]);
-  const openNewTask = useCallback((goal: string, turn: TurnView) => { saveDraft(goal, turn); onNewTaskRef.current(); }, []);
-  const reload = useCallback(async (turn: TurnView) => { const c = await api!.call<{ turns: TurnView[] }>("assistant.conversation", { id: turn.conversationId }); if (conversationRef.current === turn.conversationId) setTurns(c.turns.filter(t => t.state !== "running")); }, [api]);
-  const conversation = useMemo(() => api ? <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} call={call} onNewTask={openNewTask} reload={reload} /> : null,
-    [rows, turns, liveTurnId, pending?.status, api, call, openNewTask, reload]);
+  const conversation = useMemo(() => api ? <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} /> : null, [rows, turns, liveTurnId, pending?.status, api]);
+
+  // Proposals still waiting for an answer, oldest first. Link cards are not proposals. A card is readable here only once
+  // its turn is in `turns`, which a running turn is not until it ends.
+  const proposals = useMemo(() => turns.flatMap(turn => turn.cards.filter(card => card.op !== "navigate" && (card.state === "pending" || card.state === "stale")).map(card => ({ turn, card }))), [turns]);
+  // "Reply instead" sets a card aside for this session only; it stays pending on the service.
+  const [aside, setAside] = useState<string[]>([]);
+  const [edits, setEdits] = useState<Record<string, Record<string, string>>>({});
+  const queue = proposals.filter(p => !aside.includes(p.card.id));
+  // While a turn runs the composer stays, so Stop is always reachable; the prompt takes over when it ends.
+  const current = pending ? undefined : queue[0];
+  const waiting = proposals.length - queue.length;
+  const settle = (turnId: string, cardId: string, state: ActionCard["state"], result?: string) => setTurns(all => all.map(t => t.id !== turnId ? t : { ...t, cards: t.cards.map(c => {
+    if (c.id !== cardId) return c;
+    const { result: _old, ...rest } = c;
+    return { ...rest, state, ...(result === undefined ? {} : { result }) };
+  }) }));
+  const shown = useRef<string | undefined>(undefined);
+  const currentId = current?.card.id;
+  useEffect(() => {
+    // The prompt takes focus itself, never its buttons: a key the user was typing must not confirm anything. When it
+    // goes, focus returns to the composer. Focus is moved only from inside the sheet; elsewhere the proposal is announced.
+    if (!open) return;
+    const before = shown.current; shown.current = currentId;
+    if (before === currentId) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !layer.current?.contains(active)) { if (currentId) setAnnouncement(`pacer needs your answer: ${current!.card.title}`); return; }
+    layer.current?.querySelector<HTMLElement>(currentId ? "[data-assistant-prompt]" : "[data-autofocus]")?.focus({ preventScroll: true });
+  }, [currentId, open]);
   if (!api) return null;
-  const hasCard = turns.some(t => t.cards.some(c => c.state === "pending" || c.state === "stale"));
+  const hasCard = proposals.length > 0;
   const account = status?.account ?? "";
   const pickerOptions = choices.map(c => ({ value: c.value, label: account ? `${c.label} · ${account}` : c.label }));
   return <DensityContext.Provider value={narrow ? "touch" : "compact"}><div ref={layer} data-setup={setup ? "true" : "false"} data-available={available ? "true" : "false"} data-still={preferences.stillAurora ? "true" : "false"} className={narrow ? "pc-aurora-layer pc-aurora-layer--narrow" : "pc-aurora-layer"}><div className="pc-assistant-positioner">
@@ -217,15 +241,27 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
             : `${status.reason ?? "The assistant could not be reached."}${status.hint ? ` ${status.hint}` : ""}`
           : "Waiting for the service. Try reopening the sheet if this continues."}</Alert></div>}
       </>}
-      suggestions={!pending && available ? SUGGESTIONS.map(s => <Button key={s} size="sm" className="pc-aurora-chip" onClick={() => void send(s)}>{s}</Button>) : undefined}
-      composer={!setup && <form className="pc-aurora-composer" onSubmit={event => { event.preventDefault(); void send(text); }}>
+      suggestions={!pending && !current && available ? SUGGESTIONS.map(s => <Button key={s} size="sm" className="pc-aurora-chip" onClick={() => void send(s)}>{s}</Button>) : undefined}
+      composer={!setup && (current ? <ProposalPrompt key={current.card.id} card={current.card} position={queue.indexOf(current) + 1} total={queue.length}
+        edits={edits[current.card.id] ?? {}} onEdit={(name, value) => setEdits(all => ({ ...all, [current.card.id]: { ...all[current.card.id], [name]: value } }))}
+        call={(op, params) => api.call(op, params)}
+        record={async (state, result) => { await api.call("assistant.card.record", { turnId: current.turn.id, cardId: current.card.id, state, ...(result ? { result } : {}) }); }}
+        onRefresh={async () => {
+          await api.call("assistant.card.refresh", { turnId: current.turn.id, cardId: current.card.id });
+          const c = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id: current.turn.conversationId });
+          if (conversationRef.current === current.turn.conversationId) setTurns(c.turns.filter(t => t.state !== "running"));
+        }}
+        onNewTask={goal => { saveDraft(goal, current.turn); onNewTaskRef.current(); }}
+        settle={(state, result) => settle(current.turn.id, current.card.id, state, result)}
+        onReply={() => setAside(ids => [...ids, current.card.id])} />
+      : <>{waiting > 0 && <Button size="sm" variant="quiet" className="pc-assistant-waiting" onClick={() => setAside([])}>{waiting} {waiting === 1 ? "proposal" : "proposals"} waiting</Button>}<form className="pc-aurora-composer" onSubmit={event => { event.preventDefault(); void send(text); }}>
         <ComposerMenu sheetOpen={open} canStartNew={turns.length > 0 || !!conversationId} busy={!!pending} onNew={startConversation} onContext={() => scopeButton.current?.click()} />
         {!context?.state.connected&&<span id="assistant-offline-reason" className="muted">Reconnecting… Send when pacer reconnects.</span>}<TextInput id="assistant-draft" disabled={!available} aria-describedby={!available?"assistant-unavailable-reason":undefined} data-autofocus value={text} aria-label="Ask pacer" placeholder="Ask about your tasks, dispatch or budget" onInput={event => setText(event.currentTarget.value)} />
         <ChoicePicker ref={scopeButton} className="pc-aurora-scope" aria-label="Change context" value={choices.some(c => c.value === scopeValue) ? scopeValue : "dispatch"} options={pickerOptions} onValueChange={setScopeValue} />
         {pending
           ? <IconButton icon="end-session" size="sm" className="pc-aurora-send" variant="secondary" aria-label="Stop answer" onClick={stop} />
           : <IconButton type="submit" icon="send" size="sm" className="pc-aurora-send" variant={hasCard ? "secondary" : "primary"} aria-label="Send" aria-describedby={!available?"assistant-unavailable-reason":!context?.state.connected?"assistant-offline-reason":undefined} disabled={!context?.state.connected || !available || !text.trim()} title={!context?.state.connected ? "Reconnecting… Send when pacer reconnects." : undefined} />}
-      </form>} />
+      </form></>)} />
     <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-assistant-announcer>{announcement}</div>
     {preferences.showButton && !open && <AuroraLauncher open={false} onClick={() => toggle()} shortcut={!narrow ? isMac() ? "⌘J" : "Ctrl J" : undefined} />}
   </div></div></DensityContext.Provider>;

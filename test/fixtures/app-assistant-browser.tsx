@@ -17,11 +17,13 @@ import { followLimits } from "../../app/src/shell/assistant/follow";
 
 // Browser fixture for the assistant sheet: the real Layout and lazy host, with a stub service and a stub per-turn stream.
 const w = window as any;
+w.refreshes = [] as any[]; w.refreshed = false;
 w.settingsCalls = []; w.asked = [] as any[]; w.recorded = [] as any[]; w.selftestCalls = [] as any[];
 w.assistantStatus = { available: !location.search.includes("unconfigured"), configured: !location.search.includes("unconfigured"), account: "localmodel", limits: {}, today: { turns: 0, input: 0, output: 0 } };
 w.assistantSettings = { rev: 4, backend: "pacer", account: null };
 const withExecutors = location.search.includes("executors");
 const card = { id: "card-1", op: "dispatch.retry", params: { id: "t-20261028-101010-ab12", expect_rev: 3 }, title: "Retry task", summary: "Retry “ota: stale plan” as a new attempt in the same worktree, on the executor pacer routes it to.", editable: [{ name: "feedback", label: "Feedback for the new attempt", value: "" }], why: "It failed on a removed worktree.", state: "pending" };
+const card2 = { ...card, id: "card-2", op: "dispatch.stop", params: { id: "t-20261028-101010-cd34", expect_rev: 1 }, title: "Stop task", summary: "Stop “ota: stale plan” and free its worktree.", editable: [], why: "" };
 const mode = (name: string) => location.search.includes(name);
 const tool = (turnId: string, seq: number, o: Record<string, unknown> = {}) => ({ id: `${turnId}:t${seq}`, turnId, seq, rev: 1, kind: "tool", name: "snapshot.get", category: "read", verb: "Read", target: "3 tasks that need you", state: "done", ms: 600, output: "Fix updater banner  failed twice", truncated: false, ...o });
 const journal = (id: string, question: string, answer: string | null, tools: unknown[] = []) => [
@@ -31,7 +33,7 @@ const journal = (id: string, question: string, answer: string | null, tools: unk
 const finishedTools = (id: string) => mode("tools") ? [tool(id, 2), tool(id, 3, { verb: "Checked", target: "Claude weekly usage", category: "usage", ms: 200, output: "21% used" })] : mode("drop") ? [tool(id, 2)] : [];
 const turn = (text: string, id = "turn-1") => {
   const answer = /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
-  return { id, conversationId: "conv-1", at: 1, question: text, answer, state: "done", error: null, account: "localmodel", usage: null, cards: /retry/i.test(text) ? [card] : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: journal(id, text, answer, finishedTools(id)) };
+  return { id, conversationId: "conv-1", at: 1, question: text, answer, state: "done", error: null, account: "localmodel", usage: null, cards: /retry/i.test(text) ? (mode("two") ? [card, card2] : [card]) : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: journal(id, text, answer, finishedTools(id)) };
 };
 const running = (id: string, question: string) => ({ ...turn(question, id), answer: null, state: "running", cards: [], citations: [], items: journal(id, question, null) });
 const finished = new Set<string>();
@@ -75,8 +77,9 @@ const api = { async call(op: string, params: any) {
     return w.assistantStatus;
   }
   // `?history` loads a conversation long enough to scroll.
-  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") || mode("race") || mode("slowopen") ? [{ id: "conv-1" }] : [] };
+  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") || mode("race") || mode("slowopen") || mode("conflict") ? [{ id: "conv-1" }] : [] };
   if (op === "assistant.conversation" && (mode("race") || mode("slowopen"))) { await new Promise(r => setTimeout(r, mode("slowopen") ? 1500 : 500)); return { turns: [running("turn-1", "What needs me today?")] }; }
+  if (op === "assistant.conversation" && mode("conflict")) return { turns: w.refreshed ? [turn("please retry the failed task", "turn-1")] : [] };
   if (op === "assistant.conversation" && mode("running")) return { turns: [turn("Earlier question", "turn-old"), running("turn-run", "What is still running?")] };
   if (op === "assistant.conversation") return { turns: Array.from({ length: 12 }, (_, i) => { const answer = `Answer ${i}\n${"- a line of detail\n".repeat(6)}`; return { ...turn(`Question ${i}`, `turn-h${i}`), answer, items: journal(`turn-h${i}`, `Question ${i}`, answer) }; }) };
   if (op === "assistant.ask") { last = params.text; w.asked.push(params); return { conversationId: "conv-1", turnId: "turn-1" }; }
@@ -88,8 +91,10 @@ const api = { async call(op: string, params: any) {
     return turn(last, params.turnId);
   }
   if (op === "assistant.cancel") { w.cancelled.push(params.turnId); return {}; }
+  if (op === "assistant.card.refresh") { w.refreshes.push(params); w.refreshed = true; return {}; }
   if (op === "assistant.card.record") { w.recorded.push(params); return {}; }
-  if (op === "dispatch.retry") { w.recorded.push({ op, params }); return {}; }
+  if (op === "dispatch.retry" && mode("conflict") && !w.refreshed) throw Object.assign(new Error("changed"), { code: "conflict" });
+  if (op === "dispatch.retry" || op === "dispatch.stop") { w.recorded.push({ op, params }); return {}; }
   if (op === "account.list") return [
     { name: "localmodel", label: "Local model", usage: "unmetered", connection: { base_url_host: "localhost:1234" } },
     { name: "cloud", label: "Cloud", usage: "metered", connection: { base_url_host: "api.example.test" } },
