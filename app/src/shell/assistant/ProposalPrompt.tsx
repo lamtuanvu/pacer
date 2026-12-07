@@ -1,4 +1,4 @@
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { ActionCard } from "../../../../src/assistant/types";
 import { Button } from "../../ds/Button";
 import { Field, TextArea, TextInput } from "../../ds/Controls";
@@ -32,6 +32,18 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
   // The next proposal, and a refreshed one, put their buttons where these are: each must be pressed on its own.
   const guard = usePressGuard(`${card.id}:${card.state}:${String(card.params.expect_rev)}`);
   const acting = useRef(false);
+  // The scrolling part takes a tab stop only while it has something to scroll to, so a keyboard user can reach all of it.
+  const body = useRef<HTMLDivElement>(null), [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    const measure = () => setScrolls(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    watch?.observe(el); for (const child of Array.from(el.children)) watch?.observe(child);
+    window.addEventListener("resize", measure);
+    return () => { watch?.disconnect(); window.removeEventListener("resize", measure); };
+  }, [card.id, card.state]);
   /** One action at a time, whatever the last render's `busy` says. */
   const once = async (action: () => Promise<void>) => {
     if (acting.current) return;
@@ -76,7 +88,7 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
   const heading = `proposal-${card.id}`;
   return <section {...guard.handlers} className="pc-assistant-prompt" data-assistant-prompt data-autofocus tabIndex={-1} aria-labelledby={heading} data-state={card.state}>
     {/* The body gives way and scrolls when the space is short; the answer, its buttons and the note stay in view. */}
-    <div className="pc-assistant-prompt__body">
+    <div ref={body} className="pc-assistant-prompt__body" {...(scrolls ? { tabIndex: 0, role: "region", "aria-label": "Proposal details" } : {})}>
     <div className="pc-assistant-prompt__head">
       <div className="pc-assistant-prompt__title"><span className="pc-assistant-prompt__eyebrow">pacer needs your answer</span><h2 id={heading}>{card.question ?? card.title}</h2></div>
       <Pill tone="neutral">{position} of {total}</Pill>

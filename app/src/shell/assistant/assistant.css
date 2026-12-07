@@ -44,7 +44,8 @@
 /* Live work (AssistantSheet2 board): a spinner beside the heading and the lines in one bordered box. A finished run keeps the quiet rule. The state is also in words. */
 .pc-assistant-run__spinner{flex:none;box-sizing:border-box;width:var(--size-12);height:var(--size-12);border:var(--size-2) solid var(--line);border-top-color:var(--ink);border-radius:var(--radius-full)}
 @media (prefers-reduced-motion:no-preference){.pc-assistant-run__spinner{animation:pc-icon-spin var(--motion-loading) linear infinite}}
-.pc-assistant-run[data-live=true] .pc-assistant-run__lines{margin:0;padding:0;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-page);overflow:hidden}
+.pc-assistant-run[data-live=true] .pc-assistant-run__lines{margin:0;padding:0;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-page)}
+.pc-assistant-run[data-live=true] .pc-btn.pc-assistant-tool__head:focus-visible{outline-offset:calc(-1*var(--stroke-focus))}
 .pc-assistant-run[data-live=true] .pc-assistant-tool+.pc-assistant-tool{border-top:1px solid var(--surface-lane)}
 .pc-assistant-run[data-live=true] .pc-assistant-tool__head{padding-inline:var(--space-2\.5)}
 .pc-assistant-run[data-live=true] .pc-btn.pc-assistant-tool__head{padding-inline:var(--space-2\.5)}
@@ -72,7 +73,9 @@
    still short its body scrolls, and the result, the buttons and the note stay in view. */
 .pc-aurora__column>.pc-aurora__log{flex-shrink:50}
 .pc-assistant-prompt{display:flex;flex-direction:column;gap:var(--space-3);flex:0 1 auto;min-height:0;overflow:hidden;padding:var(--space-4);border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card)}
-.pc-assistant-prompt__body{display:flex;flex-direction:column;gap:var(--space-3);flex:1 1 auto;min-height:var(--size-56);overflow-y:auto;overscroll-behavior:contain}
+/* The padding is room for the fields' focus rings, which a scrolling box would cut; the negative margin keeps the layout where it was. */
+.pc-assistant-prompt__body{display:flex;flex-direction:column;gap:var(--space-3);flex:1 1 auto;min-height:var(--size-56);overflow-y:auto;overscroll-behavior:contain;padding:var(--size-4);margin:calc(-1*var(--size-4))}
+.pc-assistant-prompt__body:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:calc(-1*var(--stroke-focus))}
 .pc-assistant-prompt__body>*{flex:none}
 .pc-assistant-prompt>:not(.pc-assistant-prompt__body){flex:none}
 .pc-assistant-prompt:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus)}

@@ -2138,3 +2138,87 @@ browserTest("assistant_receipt_pill_is_level_with_its_text_and_live_work_is_boxe
     expect(level.drift).toBeLessThan(1.5);
   });
 }, 30_000);
+
+/** For each control, with keyboard focus: its focus ring must lie inside every scrolling or clipping ancestor, and inside its own box for rows that touch their neighbours. */
+const ringProblems = (page: Page, selectors: string[]) => page.evaluate(async list => {
+  const out: string[] = [];
+  for (const selector of list) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
+      el.focus({ preventScroll: true });
+      if (!el.matches(":focus-visible")) { out.push(`${selector}: not focus-visible`); continue; }
+      const style = getComputedStyle(el), grow = (parseFloat(style.outlineOffset) || 0) + (parseFloat(style.outlineWidth) || 0), r = el.getBoundingClientRect();
+      const ring = { top: r.top - grow, left: r.left - grow, right: r.right + grow, bottom: r.bottom + grow };
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const o = getComputedStyle(up);
+        if (o.overflowX === "visible" && o.overflowY === "visible") continue;
+        const p = up.getBoundingClientRect();
+        const clippedX = o.overflowX !== "visible", clippedY = o.overflowY !== "visible";
+        // The scroller's own scrolled-away part is not clipping: only the sides a ring could be cut on while in view.
+        if ((clippedX && (ring.left < p.left - 0.5 || ring.right > p.right + 0.5)) || (clippedY && up.scrollHeight <= up.clientHeight && (ring.top < p.top - 0.5 || ring.bottom > p.bottom + 0.5))) out.push(`${selector} "${(el.textContent ?? "").slice(0, 20)}" ring cut by ${up.className.toString().slice(0, 40)}`);
+      }
+      if (el.closest(".pc-assistant-run__lines") && (parseFloat(style.outlineOffset) || 0) > 0) out.push(`${selector}: ring outside its row`);
+    }
+  }
+  return out;
+}, selectors);
+
+for (const scheme of ["light", "dark"] as const) {
+  browserTest(`assistant_focus_rings_are_whole_on_live_tool_lines_and_in_the_prompt_body_${scheme}`, async () => {
+    const built = await build();
+    const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+    try {
+      for (const search of ["?live", "?longwhy&facts"]) {
+        const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
+        await open(page, built, search);
+        await openSheet(page);
+        if (search === "?live") {
+          await page.getByRole("button", { name: "What needs me today?" }).click();
+          await transcript(page).getByText("Reading pacer").waitFor();
+          await page.keyboard.press("Shift");
+          expect(await ringProblems(page, [".pc-assistant-run__lines button", ".pc-assistant-run__toggle"]), search).toEqual([]);
+        } else {
+          await ask(page);
+          await page.locator("[data-assistant-prompt]").waitFor();
+          await page.keyboard.press("Shift");
+          expect(await ringProblems(page, [".pc-assistant-prompt__body input", ".pc-assistant-prompt__body textarea", ".pc-assistant-prompt__body"]), search).toEqual([]);
+        }
+        await page.close();
+      }
+    } finally { await browser.close(); }
+  }, 30_000);
+}
+
+browserTest("assistant_a_tall_proposal_scrolls_to_its_end_by_keyboard_and_a_short_one_adds_no_tab_stop", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+    await open(page, built, "?longwhy&two");
+    await openSheet(page);
+    await ask(page);
+    const prompt = page.locator("[data-assistant-prompt]");
+    await prompt.waitFor();
+    await focused(page, "[data-assistant-prompt]");
+    const body = page.getByRole("region", { name: "Proposal details" });
+    await body.waitFor();
+    // The prompt keeps focus on arrival; one Tab reaches the scrolling part, and its keys scroll it to the end.
+    await page.keyboard.press("Tab");
+    await focused(page, ".pc-assistant-prompt__body");
+    await page.keyboard.press("End");
+    await page.waitForFunction(() => { const b = document.querySelector(".pc-assistant-prompt__body") as HTMLElement; return b.scrollTop + b.clientHeight >= b.scrollHeight - 1; });
+    // The keys stay the sheet's: none reached the page's shortcuts, and the prompt is still there, unanswered.
+    expect(await ranOps(page)).toEqual([]);
+    expect(await prompt.count()).toBe(1);
+    await page.close();
+    // A short proposal in a roomy window has nothing to scroll: no extra tab stop, no extra landmark.
+    const roomy = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(roomy, built, "");
+    await openSheet(roomy);
+    await ask(roomy);
+    await roomy.locator("[data-assistant-prompt]").waitFor();
+    await roomy.waitForTimeout(300);
+    expect(await roomy.locator(".pc-assistant-prompt__body").evaluate(el => el.hasAttribute("tabindex"))).toBe(false);
+    expect(await roomy.getByRole("region", { name: "Proposal details" }).count()).toBe(0);
+    await roomy.close();
+  } finally { await browser.close(); }
+}, 30_000);
