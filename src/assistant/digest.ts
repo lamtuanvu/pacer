@@ -120,3 +120,11 @@ export async function buildDigest(ctx: Ctx, o: { read: ReadOp; scope: AssistantS
   const rest = parts.length && DIGEST_MAX_CHARS - used - 1 > 0 ? `\n${clip(parts.join("\n"), DIGEST_MAX_CHARS - used - 1)}` : "";
   return `${head.join("\n")}${rest}`;
 }
+
+/**
+ * The digest's `Mentioned:` blocks alone, or "". They are already redacted, escaped and capped with the digest. A CLI that
+ * resumes a session may keep the system text it first saw, so a resumed turn also sends these in its user message.
+ */
+export function mentionedBlocks(digest: string): string {
+  return /^Mentioned:\n(?:<data mention="[a-z]+">\n[\s\S]*?\n<\/data>\n?)+/m.exec(digest)?.[0].trimEnd() ?? "";
+}

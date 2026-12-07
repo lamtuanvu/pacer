@@ -129,8 +129,12 @@ mentions together get 6,000 bytes, so five mentions get 1,200 bytes each and the
 8,000-character digest. A mention that fails or takes over 3 seconds is marked "could not be read" and never fails or
 delays the turn.
 
-The digest is rebuilt for every turn and goes to every backend in its system text, including a resumed CLI session, so the
-mentions of this question reach pacer's agent, Claude Code, Codex and OpenCode alike.
+The digest is rebuilt for every turn and goes to every backend in its system text. A resumed CLI session may keep the
+system text it first saw (Claude Code does), so a turn that resumes a Claude Code, Codex or OpenCode session also sends its
+`<data mention>` blocks in the message to the CLI, ahead of the question and marked as untrusted data, with the same
+redaction, escaping and caps. A fresh session and pacer's own agent get them in the system text only. If a resume fails
+and the session is reseeded, the message carries them as well, so they can then appear in both. The question shown and stored
+is the user's own text.
 
 ## Four backends
 

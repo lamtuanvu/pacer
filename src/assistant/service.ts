@@ -22,7 +22,7 @@ import { toolLine } from "./tool-lines";
 import { ASK_CONFIG_REF, ASK_GRANT_REF, askAdapterFor, askAdapterLiveTools, askSystem, askTurnFor, claudeAskConfigDir, codexAskConfigDir, claudeNeedsGrant, type AskAdapter, type AskTurn } from "./ask-mode";
 
 import { runSelfTest, selfTestStatus, type SelfTestRecord } from "./selftest";
-import { buildDigest } from "./digest";
+import { buildDigest, mentionedBlocks } from "./digest";
 import { listRepos } from "../core/repos";
 import { SUMMARY_STATUS, summariseIfFull, summaryHistory } from "./summarise";
 import { createRedactor, type Redactor } from "./redact";
@@ -634,7 +634,7 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
         const claudeTools = adapter === "claude-code";
         let listModels = false;
         try { listModels = adapter === "codex" && !freshAccountModels(ctx, endpoint.name, adapter); } catch { /* the list can wait */ }
-        ask = askCallFor(ctx, endpoint, { turnId: turn.turnId, conversationId: turn.conversationId, grant, ...(session ? { session } : {}), priorTurns,
+        ask = askCallFor(ctx, endpoint, { turnId: turn.turnId, conversationId: turn.conversationId, grant, ...(session ? { session, mentioned: mentionedBlocks(digest) } : {}), priorTurns,
           system: askSystem(system, digest, { tools: claudeTools }), question, history: transcript, deadlineMs, listModels });
       }
       emit(turn.turnId, { status: "Thinking…" });
