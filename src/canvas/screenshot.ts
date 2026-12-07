@@ -21,6 +21,7 @@ import { canvasPreviewRoute } from "../serve/canvas-preview-routes";
 import type { Ctx } from "../types";
 import { findBrowser } from "./browser-find";
 import { pruneOldest, reportKey, unavailable, type ReportOptions } from "./report";
+import { forgetStored, pruneBytes } from "./stored";
 import { BASE_VIEW } from "./views";
 
 export const SCREENSHOT_TIMEOUT_MS = 20000;
@@ -94,10 +95,9 @@ const profilesDir = (): string => process.platform === "linux" ? "/tmp" : tmpdir
 
 /** The browser puts a socket 45 bytes below its temporary directory, which is `<profile>/tmp`; macOS allows 104 bytes, Linux 107. */
 const socketLimit = (): number => process.platform === "darwin" ? 104 : 107;
-const homeProfilesDir = (ctx: Ctx): string => join(ctx.pacerHome, "run");
 /** Where this run's profile goes: under PACER_HOME when the socket path fits, else the system's temporary directory. */
 function profilesFor(ctx: Ctx): string {
-  const dir = homeProfilesDir(ctx);
+  const dir = join(ctx.pacerHome, "run");
   if (Buffer.byteLength(join(dir, `${PROFILE}${process.pid}-xxxxxx`, "tmp")) + 45 >= socketLimit()) return profilesDir();
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -108,9 +108,12 @@ function profilesFor(ctx: Ctx): string {
   } catch { return profilesDir(); }
 }
 
-/** Removes this user's profiles of services that were killed, in each directory given (both places a profile can be). A profile is named after the process that made it. */
-export function sweepProfiles(dirs: string | string[] = profilesDir()): void {
-  for (const dir of typeof dirs === "string" ? [dirs] : dirs) sweepDir(dir);
+/** Both places a profile can be. */
+export const profileDirs = (pacerHome: string): string[] => [profilesDir(), join(pacerHome, "run")];
+
+/** Removes this user's profiles of services that were killed, in each directory given. A profile is named after the process that made it. */
+export function sweepProfiles(dirs: string[]): void {
+  for (const dir of dirs) sweepDir(dir);
 }
 function sweepDir(dir: string): void {
   let names: string[];
@@ -243,7 +246,7 @@ const isShot = (bytes: Buffer, { w, h }: { w: number; h: number }): boolean => {
 
 /** Runs one browser for one job. Every way out goes through `dispose`. */
 async function runBrowser(ctx: Ctx, browser: string, job: Job, spawn: SpawnFn, deadline: number): Promise<Buffer> {
-  sweepProfiles([profilesDir(), homeProfilesDir(ctx)]);
+  sweepProfiles(profileDirs(ctx.pacerHome));
   const base = mkdtempSync(join(profilesFor(ctx), `${PROFILE}${process.pid}-`));
   let stop!: (error: CoreError) => void, finished!: () => void, left!: () => void;
   const stopped = new Promise<never>((_, reject) => { stop = e => { job.over = true; reject(e); }; }), exited = new Promise<void>(resolve => { left = resolve; });
@@ -320,22 +323,10 @@ function leave(): void { const next = queue.shift(); if (next) next.resolve(); e
 const shotsDir = (pacerHome: string): string => join(pacerHome, "canvas", "shots");
 
 /** Removes the oldest pictures of any board until the rest fit; never `keep`. */
-export function pruneShots(pacerHome: string, keep: string, max = MAX_STORED_BYTES): void {
-  const files: { path: string; size: number; at: number }[] = [];
-  try {
-    for (const name of readdirSync(shotsDir(pacerHome), { recursive: true })) {
-      const path = join(shotsDir(pacerHome), String(name)), st = lstatSync(path, { throwIfNoEntry: false });
-      if (st?.isFile()) files.push({ path, size: st.size, at: path === keep ? Infinity : st.mtimeMs });
-    }
-  } catch { /* another cleanup got there first */ }
-  let total = 0;
-  for (const f of files.sort((a, b) => b.at - a.at)) if ((total += f.size) > max && f.path !== keep) rmSync(f.path, { force: true });
-}
+export const pruneShots = (pacerHome: string, keep: string, max = MAX_STORED_BYTES): void => pruneBytes(shotsDir(pacerHome), keep, max);
 
 /** Removes the pictures of a project, or of one of its boards. */
-export function forgetShots(ctx: Ctx, projectId: string, board = ""): void {
-  try { rmSync(join(shotsDir(ctx.pacerHome), projectId, board), { recursive: true, force: true }); } catch { /* pruneShots gets them */ }
-}
+export const forgetShots = (ctx: Ctx, projectId: string, board = ""): void => forgetStored(shotsDir(ctx.pacerHome), projectId, board);
 
 function store(pacerHome: string, path: string, bytes: Buffer): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });

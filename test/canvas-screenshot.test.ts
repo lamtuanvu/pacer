@@ -12,7 +12,7 @@ import { callOp } from "../src/api/ops";
 import { findBrowser } from "../src/canvas/browser-find";
 import { reportKey } from "../src/canvas/report";
 import type { ProjectState } from "../src/canvas/scan";
-import { SCREENSHOT_TIMEOUT_MS, screenshotBoard, stopScreenshots, pruneShots, sweepProfiles } from "../src/canvas/screenshot";
+import { SCREENSHOT_TIMEOUT_MS, screenshotBoard, stopScreenshots, pruneShots, profileDirs, sweepProfiles } from "../src/canvas/screenshot";
 import { canvasPreviewRoute } from "../src/serve/canvas-preview-routes";
 import { createTask, updateTask } from "../src/tasks/store";
 import type { Ctx } from "../src/types";
@@ -197,7 +197,7 @@ test("a killed service's profiles are removed later; a live one's are not", asyn
   const dir = tmpDir();
   const dead = Bun.spawnSync(["true"]).pid;
   for (const name of [`pacer-shot-${dead}-abc`, `pacer-shot-${process.ppid}-abc`, `${dead}-abc`]) mkdirSync(join(dir, name), { recursive: true });
-  sweepProfiles(dir);
+  sweepProfiles([dir]);
   expect(readdirSync(dir).sort()).toEqual([`pacer-shot-${process.ppid}-abc`, `${dead}-abc`].sort());
 });
 
@@ -489,4 +489,8 @@ test("the profile is under PACER_HOME (0700) when the socket path fits, in the t
   await failure(screenshotBoard(ctx, id, "a", opts, { timeoutMs: 300 }));
   expect(readdirSync(here)).toEqual([]);
   rmSync(short, { recursive: true, force: true });
+});
+
+test("the service start-up sweep covers PACER_HOME/run as well as the temporary directory", () => {
+  expect(profileDirs("/h/.pacer")).toEqual([TEMP, "/h/.pacer/run"]);
 });

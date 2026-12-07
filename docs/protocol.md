@@ -2608,7 +2608,7 @@ Params JSON Schema:
 
 ### `client.control.claim`
 
-Page worker polls for an action; renews its 60-second lease. Worker credential must remain private.
+Page worker polls for an action; renews its lease (60 seconds, 150 for a canvas page). Worker credential must remain private.
 
 Params JSON Schema:
 

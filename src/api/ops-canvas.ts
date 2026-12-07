@@ -35,7 +35,7 @@ import {
 } from "../canvas/store";
 import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
-import { requestReport, type ReportOptions } from "../canvas/report";
+import { forgetReports, requestReport, type ReportOptions } from "../canvas/report";
 import { forgetShots, screenshotBoard } from "../canvas/screenshot";
 import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
@@ -152,9 +152,14 @@ export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, 
   if (typeof params?.id === "string" && name.startsWith("canvas.") && name !== "canvas.project.list") {
     // A client never creates the canvas tables: it peeks read-only, and the service decides.
     const place = clientSide ? peekProject(ctx, params.id) : getProject(ctx, params.id);
-    if (place !== null) projectFolder(ctx, place);
+    if (place !== null) {
+      const access = projectFolder(ctx, place);
+      // A board in another task's view is not the executor's to read or picture.
+      if (VIEW_READS.has(name) && typeof params.view === "string" && !seesView(access, params.view)) throw new CoreError("not_found", `unknown board ${String(params.board)} in view ${params.view}`);
+    }
   }
 }
+const VIEW_READS = new Set(["canvas.board.get", "canvas.board.report", "canvas.board.screenshot"]);
 
 type Place = Pick<ProjectRow, "root" | "repo" | "relPath" | "commonDir">;
 
@@ -624,6 +629,7 @@ export const canvasOps: Record<string, OpDef> = {
       closeProject(ctx, p.id);
       forgetProjectState(ctx, p.id);
       forgetShots(ctx, p.id);
+      forgetReports(ctx, p.id);
       // A project removal implies its boards' removal; both are said, for subscribers that track boards.
       await publish(ctx, [
         ...boards.map(b => ({ type: "entity" as const, data: { kind: "canvas_board" as const, id: `${p.id}/${boardKey(b)}`, removed: true as const } })),
@@ -719,7 +725,7 @@ export const canvasOps: Record<string, OpDef> = {
         return rest;
       });
       writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards }), root, { base: access.view === BASE_VIEW });
-      if (access.view === BASE_VIEW) { clearApproval(ctx, p.id, p.board); forgetShots(ctx, p.id, p.board); }
+      if (access.view === BASE_VIEW) { clearApproval(ctx, p.id, p.board); forgetShots(ctx, p.id, p.board); forgetReports(ctx, p.id, p.board); }
       return settled(ctx, access, p.id);
     },
   }),

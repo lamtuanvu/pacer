@@ -11,6 +11,7 @@ import { writeJsonAtomic } from "../fsutil";
 import { publish } from "../link/publish";
 import type { Ctx } from "../types";
 import { readIndexFile, resolveInProject } from "./files";
+import { forgetStored, pruneBytes } from "./stored";
 import { layoutReportSchema, REPORT_MAX_BYTES, REPORT_TIMEOUT_MS, REPORT_UNCLAIMED_MS, reportUploadSchema, type LayoutReport } from "./report-schema";
 import { projectState, type BoardState } from "./scan";
 import { getProject, viewIndex } from "./store";
@@ -41,7 +42,7 @@ function assetsDigest(root: string, dirs: Iterable<string>): string {
       const path = join(dir, name), st = lstatSync(path, { bigint: true, throwIfNoEntry: false });
       if (st?.isDirectory()) walk(path, `${rel}/${name}`);
       else if (st?.isFile()) {
-        if (++files > ASSET_FILES_MAX) throw new CoreError("too_large", `a layout report is limited to projects with ${ASSET_FILES_MAX} shared files`);
+        if (++files > ASSET_FILES_MAX) throw new CoreError("too_large", `a board render is limited to projects with ${ASSET_FILES_MAX} shared files`);
         digest.update(JSON.stringify([`${rel}/${name}`, ...[st.ino, st.size, st.mtimeNs, st.ctimeNs].map(String)]));
       }
     }
@@ -71,7 +72,7 @@ export function reportKey(ctx: Ctx, projectId: string, board: string, view: stri
 
 /** Where a report is stored. `hash` is the board's `reportKey`. */
 export function reportPath(ctx: Ctx, projectId: string, board: string, hash: string, viewport: Viewport, theme: string): string {
-  return join(ctx.pacerHome, "canvas", "reports", projectId, board, `${hash}-${viewport.w}x${viewport.h}-${theme}.json`);
+  return join(reportsDir(ctx.pacerHome), projectId, board, `${hash}-${viewport.w}x${viewport.h}-${theme}.json`);
 }
 
 type Meta = Omit<LayoutReport, "truncated" | "elements">;
@@ -84,6 +85,14 @@ function stored(path: string, meta: Meta): LayoutReport | null {
     return Bun.deepEquals(rest, meta) ? { ...rest, truncated, elements } : null;
   } catch { return null; }
 }
+
+const reportsDir = (pacerHome: string): string => join(pacerHome, "canvas", "reports");
+/** Stored reports of all projects together. */
+const MAX_STORED_BYTES = 256 * 1024 * 1024;
+/** Removes the oldest reports of any board until the rest fit; never `keep`. */
+export const pruneReports = (pacerHome: string, keep: string, max = MAX_STORED_BYTES): void => pruneBytes(reportsDir(pacerHome), keep, max);
+/** Removes the reports of a project, or of one of its boards. */
+export const forgetReports = (ctx: Ctx, projectId: string, board = ""): void => forgetStored(reportsDir(ctx.pacerHome), projectId, board);
 
 /** Keeps the newest files beside `path`, and `path` itself. */
 export function pruneOldest(path: string): void {
@@ -168,5 +177,6 @@ function accept(ctx: Ctx, id: string, job: Pending, body: Uint8Array): void {
   const report = JSON.parse(JSON.stringify({ ...job.meta, truncated: parsed.data.truncated, elements: parsed.data.elements }).replaceAll(now.token, "[token]")) as LayoutReport;
   writeJsonAtomic(job.path, report);
   pruneOldest(job.path);
+  pruneReports(ctx.pacerHome, job.path);
   job.report = report;
 }

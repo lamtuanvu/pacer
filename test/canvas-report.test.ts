@@ -1,13 +1,13 @@
 // The layout report's service side: the broker's internal action, the upload route and the stored file.
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InProcessClient } from "../src/api/client";
 import { eventsSince } from "../src/api/events";
 import { callOp } from "../src/api/ops";
 import { clientControl } from "../src/clients/control";
-import { REPORT_MAX_BYTES, reportKey, reportPath, requestReport, type ReportElement } from "../src/canvas/report";
+import { pruneReports, REPORT_MAX_BYTES, reportKey, reportPath, requestReport, type ReportElement } from "../src/canvas/report";
 import { REPORT_POLL_MS, REPORT_TIMEOUT_MS, REPORT_UNCLAIMED_MS } from "../src/canvas/report-schema";
 import type { ProjectState } from "../src/canvas/scan";
 import { canvasReportRoute } from "../src/serve/canvas-report";
@@ -323,4 +323,23 @@ test("an executor gets no report of another task's view or of a project that is 
 test("a page that finds the request by its own poll is not dropped: poll and unclaimed limit fit inside the deadline", () => {
   expect(REPORT_POLL_MS * 1.5).toBeLessThanOrEqual(REPORT_UNCLAIMED_MS);
   expect(REPORT_UNCLAIMED_MS + 8000).toBeLessThanOrEqual(REPORT_TIMEOUT_MS);
+});
+
+test("stored reports are kept within a size, and go with their board or project, as pictures do", async () => {
+  const { ctx, id } = await fixture(), reports = join(ctx.pacerHome, "canvas", "reports");
+  const add = (project: string, board: string, name: string, size: number, age: number) => {
+    const path = join(reports, project, board, name);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, ""); truncateSync(path, size); utimesSync(path, Date.now() / 1000 - age, Date.now() / 1000 - age);
+    return path;
+  };
+  const oldest = add("cnv_gone", "x", "1.json", 60, 300), older = add(id, "p", "2.json", 60, 200), kept = add(id, "a", "3.json", 60, 100), now = add(id, "a", "4.json", 60, 400);
+  pruneReports(ctx.pacerHome, now, 130);
+  expect([oldest, older, kept, now].map(p => existsSync(p))).toEqual([false, false, true, true]);
+  const rev = async () => (await callOp(ctx, "canvas.project.get", { id }) as ProjectState).project.rev;
+  add(id, "p", "5.json", 1, 0);
+  await callOp(ctx, "canvas.board.remove", { id, board: "a", expect_rev: await rev() }, HUMAN);
+  expect(readdirSync(join(reports, id))).toEqual(["p"]);
+  await callOp(ctx, "canvas.project.close", { id }, HUMAN);
+  expect(existsSync(join(reports, id))).toBe(false);
 });
