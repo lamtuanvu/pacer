@@ -15,6 +15,8 @@ import { Prose } from "../../app/src/ds/Prose";
 import { assistantEntry } from "../../app/src/shell/assistant-entry";
 import { options } from "preact";
 import { ApiError } from "../../app/src/data/api";
+import { workspaceKey } from "../../app/src/workspace/manager";
+import { useViewPosition } from "../../app/src/workspace/activation";
 import { followLimits } from "../../app/src/shell/assistant/follow";
 
 // Browser fixture for the assistant sheet: the real Layout and lazy host, with a stub service and a stub per-turn stream.
@@ -120,6 +122,8 @@ const api = { async call(op: string, params: any) {
     return { passed: false, reason: "opencode is not installed or did not report its version" };
   }
   if (op === "assistant.status") {
+    // `statusDelay`: the service answers late, as on a cold start.
+    if (w.statusDelay) await new Promise(r => setTimeout(r, w.statusDelay));
     if (location.search.includes("unavailable-ask")) {
       return { available: false, configured: true, account: "oc", reason: "oc failed the ask-mode check: a tool other than pacer's ran: bash", hint: "Run the ask-mode check in Settings › Assistant." };
     }
@@ -245,7 +249,18 @@ const state = { ...initialState(), connected: true, snapshot: fixture as any, fe
 if (mode("stall")) followLimits.rounds = 2;
 if (mode("deadreads")) Object.assign(followLimits, { readFailures: 2, backoffMs: 50 });
 w.swapped = [] as string[];
+// `?latescreen`: a hosted view that mounts when the page calls `showScreen` (a lazy screen chunk arriving), and that
+// keeps claiming its heading, as the workspace's position restore does for a second after it activates.
+const lateKey = workspaceKey("late-screen");
+function LateScreen() {
+  useViewPosition(lateKey, true);
+  const [extra, setExtra] = useState(0);
+  w.mutateScreen = () => setExtra(n => n + 1);
+  return <div data-workspace-root={lateKey}><h1>Late screen</h1>{Array.from({ length: extra }, (_, n) => <p key={n}>more {n}</p>)}</div>;
+}
 function App() {
+  const [late, setLate] = useState(false);
+  w.showScreen = () => setLate(true);
   // `swapApi` replaces the api object, as a reconnect does; calls through the new one are listed in `swapped`.
   const [current, setCurrent] = useState<typeof api>(api);
   w.swapApi = () => setCurrent({ ...api, call: (op: string, params: any) => { w.swapped.push(op); return api.call(op, params); } });
@@ -263,7 +278,7 @@ function App() {
   const shown = { ...state, invalidations: { assistant: changes }, connected, sessionEnded: ended, features: { ...state.features, ops } };
   return <TaskContext.Provider value={{ api: current as any, state: shown }}><NavigationProvider route={route}>
     <Layout route={route} state={shown} title="Dispatch">
-      {route.name === "assistant" ? <AssistantSlot /> : <Page width="full"><PageBody><Section title="Work" description="Sample page."><Button>Sample action</Button></Section></PageBody></Page>}
+      {route.name === "assistant" ? <AssistantSlot /> : <Page width="full">{late && <LateScreen />}<PageBody><Section title="Work" description="Sample page."><Button>Sample action</Button></Section></PageBody></Page>}
     </Layout>
   </NavigationProvider></TaskContext.Provider>;
 }
