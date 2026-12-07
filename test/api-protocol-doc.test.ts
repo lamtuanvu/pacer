@@ -48,3 +48,9 @@ test("run entity events are v3-only: v2 conversion drops them and only v3 hello 
   expect(doc).toContain("The `run` entity event");
   expect(doc).toContain("not sent to v2 clients");
 });
+
+test("the canvas preview section does not claim that every rewritten script keeps its meaning", () => {
+  const doc = renderProtocolDoc();
+  expect(doc).not.toContain("(which keep their meaning)");
+  expect(doc).toContain("JSX, text templates and `String.raw` do not");
+});
