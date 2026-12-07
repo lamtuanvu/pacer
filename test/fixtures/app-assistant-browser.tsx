@@ -18,7 +18,20 @@ w.assistantStatus = { available: !location.search.includes("unconfigured"), conf
 w.assistantSettings = { rev: 4, backend: "pacer", account: null };
 const withExecutors = location.search.includes("executors");
 const card = { id: "card-1", op: "dispatch.retry", params: { id: "t-20261028-101010-ab12", expect_rev: 3 }, title: "Retry task", summary: "Retry “ota: stale plan” as a new attempt in the same worktree, on the executor pacer routes it to.", editable: [{ name: "feedback", label: "Feedback for the new attempt", value: "" }], why: "It failed on a removed worktree.", state: "pending" };
-const turn = (text: string) => ({ id: "turn-1", conversationId: "conv-1", at: 1, question: text, answer: /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed", state: "done", error: null, account: "localmodel", usage: null, cards: /retry/i.test(text) ? [card] : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 } });
+const mode = (name: string) => location.search.includes(name);
+const tool = (turnId: string, seq: number, o: Record<string, unknown> = {}) => ({ id: `${turnId}:t${seq}`, turnId, seq, rev: 1, kind: "tool", name: "snapshot.get", category: "read", verb: "Read", target: "3 tasks that need you", state: "done", ms: 600, output: "Fix updater banner  failed twice", truncated: false, ...o });
+const journal = (id: string, question: string, answer: string | null, tools: unknown[] = []) => [
+  { id: `${id}:q`, turnId: id, seq: 1, rev: 1, kind: "question", text: question }, ...tools,
+  ...(answer ? [{ id: `${id}:a`, turnId: id, seq: 90, rev: 1, kind: "answer", text: answer, state: "done" }] : []),
+];
+const finishedTools = (id: string) => mode("tools") ? [tool(id, 2), tool(id, 3, { verb: "Checked", target: "Claude weekly usage", category: "usage", ms: 200, output: "21% used" })] : mode("drop") ? [tool(id, 2)] : [];
+const turn = (text: string, id = "turn-1") => {
+  const answer = /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
+  return { id, conversationId: "conv-1", at: 1, question: text, answer, state: "done", error: null, account: "localmodel", usage: null, cards: /retry/i.test(text) ? [card] : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: journal(id, text, answer, finishedTools(id)) };
+};
+const running = (id: string, question: string) => ({ ...turn(question, id), answer: null, state: "running", cards: [], citations: [], items: journal(id, question, null) });
+const finished = new Set<string>();
+w.streams = [] as string[];
 let last = "";
 const api = { async call(op: string, params: any) {
   if (op === "assistant.settings.get") return w.assistantSettings;
@@ -54,10 +67,15 @@ const api = { async call(op: string, params: any) {
     return w.assistantStatus;
   }
   // `?history` loads a conversation long enough to scroll.
-  if (op === "assistant.conversations") return { conversations: location.search.includes("history") ? [{ id: "conv-1" }] : [] };
-  if (op === "assistant.conversation") return { turns: Array.from({ length: 12 }, (_, i) => ({ ...turn(`Question ${i}`), id: `turn-h${i}`, answer: `Answer ${i}\n${"- a line of detail\n".repeat(6)}` })) };
+  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") ? [{ id: "conv-1" }] : [] };
+  if (op === "assistant.conversation" && mode("running")) return { turns: [turn("Earlier question", "turn-old"), running("turn-run", "What is still running?")] };
+  if (op === "assistant.conversation") return { turns: Array.from({ length: 12 }, (_, i) => { const answer = `Answer ${i}\n${"- a line of detail\n".repeat(6)}`; return { ...turn(`Question ${i}`, `turn-h${i}`), answer, items: journal(`turn-h${i}`, `Question ${i}`, answer) }; }) };
   if (op === "assistant.ask") { last = params.text; w.asked.push(params); return { conversationId: "conv-1", turnId: "turn-1" }; }
-  if (op === "assistant.turn") return turn(last);
+  if (op === "assistant.turn") {
+    if (params.turnId === "turn-run") return finished.has("turn-run") ? { ...turn("What is still running?", "turn-run"), answer: "Finished the check.", items: journal("turn-run", "What is still running?", "Finished the check.") } : running("turn-run", "What is still running?");
+    if (mode("drop") && !finished.has(params.turnId)) return running(params.turnId, last);
+    return turn(last, params.turnId);
+  }
   if (op === "assistant.card.record") { w.recorded.push(params); return {}; }
   if (op === "dispatch.retry") { w.recorded.push({ op, params }); return {}; }
   if (op === "account.list") return [
@@ -73,13 +91,35 @@ const api = { async call(op: string, params: any) {
 const realFetch = window.fetch.bind(window);
 window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
-  if (!/\/v3\/assistant\/turns\/[^/]+\/stream$/.test(url)) return realFetch(input, init);
+  const match = /\/v3\/assistant\/turns\/([^/]+)\/stream$/.exec(url);
+  if (!match) return realFetch(input, init);
+  const id = decodeURIComponent(match[1]!);
+  w.streams.push(id);
+  const attempt = w.streams.filter((s: string) => s === id).length;
   const enc = new TextEncoder();
   const body = new ReadableStream({ start(c) {
     const send = (f: unknown) => c.enqueue(enc.encode(`data: ${JSON.stringify(f)}\n\n`));
-    send({ status: "Thinking…" });
-    setTimeout(() => { send({ delta: "partial text that must not be announced" }); }, 300);
-    setTimeout(() => { send({ done: { state: "done" } }); c.close(); }, 900);
+    const end = (at: number, state = "done") => setTimeout(() => { finished.add(id); send({ done: { state } }); c.close(); }, at);
+    const question = journal(id, last || "What is still running?", null);
+    if (mode("live")) {
+      // One finished line, one still running, one failed; the turn stays live long enough to look at.
+      send({ snapshot: [...question, tool(id, 2), tool(id, 3, { state: "running", ms: null, output: null, verb: "Checked", target: "Claude weekly usage", category: "usage" }), tool(id, 4, { state: "failed", verb: "Read", target: "task Fix updater banner", output: "The task could not be read." })] });
+      end(2500);
+    } else if (mode("drop") && attempt === 1) {
+      send({ snapshot: [...question, tool(id, 2)] });
+      setTimeout(() => c.close(), 150);
+    } else if (mode("drop")) {
+      send({ snapshot: [...question, tool(id, 2)] });
+      setTimeout(() => send({ delta: "Back again." }), 100);
+      end(300);
+    } else if (mode("running")) {
+      send({ snapshot: [...question, tool(id, 2, { state: "running", ms: null, output: null })] });
+      end(700);
+    } else {
+      send({ status: "Thinking…" });
+      setTimeout(() => { send({ delta: "partial text that must not be announced" }); }, 300);
+      end(900);
+    }
   } });
   return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
 }) as typeof fetch;

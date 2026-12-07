@@ -128,9 +128,13 @@ export function rowsFor(turns: TurnView[], live: JournalItem[]): Row[] {
   return rows;
 }
 
+/** "0.6s", "4s": a tool's time, whole seconds from 10. */
+export function toolTime(ms: number): string {
+  const seconds = ms / 1000;
+  return seconds >= 10 ? `${Math.round(seconds)}s` : `${Number(seconds.toFixed(1))}s`;
+}
+
 /** "Checked 3 things · 4s": the count of tool calls and their summed time. */
 export function workSummary(tools: ToolItem[]): string {
-  const seconds = tools.reduce((n, t) => n + (t.ms ?? 0), 0) / 1000;
-  const time = seconds >= 10 ? `${Math.round(seconds)}s` : `${Number(seconds.toFixed(1))}s`;
-  return `Checked ${tools.length} ${tools.length === 1 ? "thing" : "things"} · ${time}`;
+  return `Checked ${tools.length} ${tools.length === 1 ? "thing" : "things"} · ${toolTime(tools.reduce((n, t) => n + (t.ms ?? 0), 0))}`;
 }

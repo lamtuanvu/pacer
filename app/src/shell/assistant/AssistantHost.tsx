@@ -2,15 +2,15 @@ import { platform } from "../../platform";
 import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../../workspace/state';
 import { agentKey, markAgent } from "../../../../src/view-model/agents";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { JournalItem } from "../../../../src/assistant/journal";
 import type { AssistantScope, TurnView } from "../../../../src/assistant/types";
 import { ApiError } from "../../data/api";
 import { keys } from "../../keys/instance";
-import { AuroraAvatar, AuroraLauncher, AuroraSheet, Thinking } from "../../ds/AuroraSheet";
+import { AuroraAvatar, AuroraLauncher, AuroraSheet } from "../../ds/AuroraSheet";
 import { Alert } from "../../ds/Alert";
-import { Button, ButtonLink, IconButton } from "../../ds/Button";
+import { Button, IconButton } from "../../ds/Button";
 import { ChoicePicker } from "../../ds/ChoicePicker";
 import { Disclosure, TextInput } from "../../ds/Controls";
-import { Prose } from "../../ds/Prose";
 import { DensityContext } from "../../ds/Density";
 import { useDialogs } from "../../ds/useDialogs";
 import { useTaskContext, TaskContext } from "../../screens/task-shared";
@@ -19,18 +19,19 @@ import { askModeCheckCopy, assistantCliName, executorSetupToolsCopy, isAskModeCh
 import { usageView } from "../../../../src/view-model/usage";
 import { assistantPreferences, watchAssistantPreferences, assistantEntry } from "../assistant-entry";
 import { ComposerMenu } from "./ComposerMenu";
-import { ActionCardView } from "./ActionCardView";
+import { Transcript } from "./Transcript";
 import { confirmExecutorTrust } from "./executor-trust";
-import { type ScopeChoice, defaultScope, parseFrames, requestId, scopeChoices } from "./model";
+import { type ScopeChoice, type StreamFrame, defaultScope, parseFrames, reduceItems, requestId, rowsFor, scopeChoices, type Row } from "./model";
 
 interface Status { available: boolean; configured: boolean; account?: string; cli?: AssistantCli; reason?: string; hint?: string }
-interface Pending { question: string; status: string; partial: string }
+/** The turn being followed. `turnId` is null until the service has accepted the question. */
+interface Pending { turnId: string | null; question: string; status: string }
 
 const SUGGESTIONS = ["What needs me today?", "Summarise today’s dispatch", "How much of my week is left?"];
 const isMac = () => typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
 
 /** Reads the per-turn SSE stream until it ends. Rejects when streaming is unavailable, so the caller can poll instead. */
-async function follow(turnId: string, onFrame: (frame: ReturnType<typeof parseFrames>["frames"][number]) => void, signal: AbortSignal): Promise<void> {
+async function follow(turnId: string, onFrame: (frame: StreamFrame) => void, signal: AbortSignal): Promise<void> {
   const response = await platform.request(`/v3/assistant/turns/${encodeURIComponent(turnId)}/stream`, { credentials: "same-origin", signal });
   if (!response.ok || !response.body) throw new Error("no stream");
   const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -58,6 +59,8 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   const [turns, setTurns] = useState<TurnView[]>([]);
   const [conversationId, setConversationId] = useState<string | undefined>();
   const [pending, setPending] = useState<Pending | null>(null);
+  // The journal items streamed for the turn being followed; they join `turns` rows until the turn is read from the service.
+  const [live, setLive] = useState<JournalItem[]>([]);
   const [text, setText] = useWorkspaceState(useWorkspaceKey(undefined, "assistant"), "draft:assistant", "");
   const [notice, setNotice] = useState<string | null>(null);
   const [scopeValue, setScopeValue] = useState("dispatch");
@@ -89,32 +92,51 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       if (!id) return;
       const conversation = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id });
       setConversationId(id); setTurns(conversation.turns.filter(t => t.state !== "running"));
+      // A turn still running in this conversation (another window, or before a reload) is followed, not hidden.
+      const running = conversation.turns[conversation.turns.length - 1];
+      if (running?.state === "running") void trackRef.current(running.id, running.question, running.items);
     }).catch(() => undefined);
   }, [open]);
+
+  /** Follows one turn to its end and then reads it from the service. A stream that drops mid-turn is joined again (the snapshot rebuilds the rows); with no stream, the turn is polled. */
+  const track = useCallback(async (turnId: string, question: string, seed: JournalItem[] = []) => {
+    if (!api) return;
+    setPending(p => ({ question, status: "Thinking…", ...p, turnId })); setLive(seed);
+    turnRef.current = turnId; abort.current = new AbortController();
+    const onFrame = (frame: StreamFrame) => {
+      if ("status" in frame) setPending(p => p && { ...p, status: frame.status });
+      setLive(items => reduceItems(items, frame, turnId));
+    };
+    try {
+      let settled: TurnView | null = null, failures = 0;
+      for (let round = 0; round < 180 && !settled; round++) {
+        if (failures < 3) await follow(turnId, onFrame, abort.current.signal).catch(() => { failures++; });
+        // The answers come from the service on `done`, not from the answer item, which streams before the store says done.
+        const turn = await api.call<TurnView>("assistant.turn", { turnId });
+        if (turn.state !== "running") settled = turn;
+        else await new Promise(r => setTimeout(r, failures < 3 ? 300 : 700));
+      }
+      if (settled) { const turn = settled; setTurns(t => t.some(x => x.id === turn.id) ? t.map(x => x.id === turn.id ? turn : x) : [...t, turn]); }
+      else setNotice("The assistant is still working. Reopen the sheet to follow it.");
+    } finally { setPending(null); setLive([]); turnRef.current = null; abort.current = null; void refresh(); }
+  }, [api, refresh]);
+  const trackRef = useRef(track); trackRef.current = track;
 
   const send = useCallback(async (question: string, o: { newConversation?: boolean } = {}) => {
     const asked = question.trim();
     if (!asked || pending || !api || !context?.state.connected || !status?.available) return;
     setNotice(null);
     if (o.newConversation) { setTurns([]); setConversationId(undefined); }
-    setPending({ question: asked, status: "Thinking…", partial: "" }); setSent(n => n + 1);
+    setPending({ turnId: null, question: asked, status: "Thinking…" }); setLive([]); setSent(n => n + 1);
     try {
       const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(o.newConversation ? {} : { conversationId }), text: asked, scope, requestId: requestId() });
-      setText(""); setConversationId(started.conversationId); turnRef.current = started.turnId;
-      abort.current = new AbortController();
-      await follow(started.turnId, frame => {
-        if ("status" in frame) setPending(p => p && { ...p, status: frame.status });
-        else if ("delta" in frame) setPending(p => p && { ...p, partial: p.partial + frame.delta });
-      }, abort.current.signal).catch(async () => {
-        // No stream: read the turn until it settles.
-        for (let i = 0; i < 180; i++) { const t = await api.call<TurnView>("assistant.turn", { turnId: started.turnId }); if (t.state !== "running") return; await new Promise(r => setTimeout(r, 700)); }
-      });
-      const turn = await api.call<TurnView>("assistant.turn", { turnId: started.turnId });
-      setTurns(t => [...t, turn]);
+      setText(""); setConversationId(started.conversationId);
+      await track(started.turnId, asked);
     } catch (error) {
       setNotice(error instanceof ApiError ? (error.hint ? `${error.message} ${error.hint}` : error.message) : "The assistant could not be reached. Try again.");
-    } finally { setPending(null); turnRef.current = null; abort.current = null; void refresh(); }
-  }, [api, conversationId, pending, scope, refresh, status?.available, context?.state.connected]);
+      setPending(null); setLive([]); void refresh();
+    }
+  }, [api, conversationId, pending, scope, refresh, status?.available, context?.state.connected, track]);
 
   const stop = () => { if (turnRef.current) void api?.call("assistant.cancel", { turnId: turnRef.current }).catch(() => undefined); };
   const sendRef = useRef(send); sendRef.current = send;
@@ -147,13 +169,20 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   }, [open, setup, available]);
   const onNewTaskRef = useRef(onNewTask); onNewTaskRef.current = onNewTask;
   // The service pushes live updates that re-render the whole app; rebuild (and re-parse) the conversation only when it changes.
+  const liveTurnId = pending ? pending.turnId ?? "pending" : null;
+  const rows = useMemo(() => {
+    const next: Row[] = rowsFor(turns, live);
+    // Until the stream's snapshot brings the question, show the one just sent.
+    if (pending && !live.some(i => i.kind === "question") && !turns.some(t => t.id === liveTurnId)) next.push({ kind: "question", item: { id: "pending:q", turnId: liveTurnId!, kind: "question", seq: 0, rev: 0, text: pending.question } });
+    return next;
+  }, [turns, live, pending?.question, liveTurnId]);
   const conversation = useMemo(() => {
     if (!api) return null;
     const call = <T,>(op: string, params: unknown) => api.call<T>(op, params);
-    return turns.map(turn => <TurnRows key={turn.id} turn={turn} call={call} onNewTask={goal => { saveDraft(goal, turn); onNewTaskRef.current(); }} reload={async () => {
-      const c = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id: turn.conversationId }); setTurns(c.turns.filter(t => t.state !== "running"));
-    }} />);
-  }, [turns, api]);
+    return <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} call={call}
+      onNewTask={(goal, turn) => { saveDraft(goal, turn); onNewTaskRef.current(); }}
+      reload={async turn => { const c = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id: turn.conversationId }); setTurns(c.turns.filter(t => t.state !== "running")); }} />;
+  }, [rows, turns, liveTurnId, pending?.status, api]);
   if (!api) return null;
   const hasCard = turns.some(t => t.cards.some(c => c.state === "pending" || c.state === "stale"));
   const account = status?.account ?? "";
@@ -169,10 +198,6 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       </>}
       messages={setup ? <AssistantSetup api={api} refresh={refresh} /> : <>
         {conversation}
-        {pending && <>
-          <div className="pc-aurora-msg">{pending.question}</div>
-          <div className="pc-aurora-reply" aria-hidden="true"><AuroraAvatar /><div className="pc-aurora-reply__body">{pending.partial ? <Prose text={pending.partial} /> : <Thinking label={pending.status} />}</div></div>
-        </>}
         {notice && <Alert tone="error" title="The assistant could not answer">{notice}</Alert>}
         {!available && <div id="assistant-unavailable-reason" data-assistant-refusal tabIndex={-1}><Alert tone="warning" title={status ? "The assistant is unavailable" : "Connecting to the assistant"}>{status
           ? isAskModeCheckReason(status.reason)
@@ -200,21 +225,6 @@ function saveDraft(goal: string, turn: TurnView): void {
     const key = "pacer.delegate.v2", saved = JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, unknown>;
     localStorage.setItem(key, JSON.stringify({ ...saved, goal, ...(typeof card?.params.repo === "string" ? { repo: card.params.repo } : {}) }));
   } catch { /* the composer opens empty */ }
-}
-
-function TurnRows({ turn, call, onNewTask, reload }: { turn: TurnView; call: <T>(op: string, params: unknown) => Promise<T>; onNewTask: (goal: string) => void; reload: () => Promise<void> }) {
-  return <>
-    <div className="pc-aurora-msg">{turn.question}</div>
-    <div className="pc-aurora-reply"><AuroraAvatar /><div className="pc-aurora-reply__body">
-      {turn.state === "done" && turn.answer ? <Prose text={turn.answer} />
-        : turn.state === "cancelled" ? <p>Stopped.</p>
-        : <p>{turn.error ?? "The assistant could not answer."}</p>}
-      {turn.citations.length > 0 && <div className="pc-aurora-reply__actions">{turn.citations.map(c => <ButtonLink key={c.href} size="sm" href={c.href}>{c.label}</ButtonLink>)}</div>}
-      {turn.cards.map(card => <ActionCardView key={card.id} card={card} call={call} onNewTask={goal => onNewTask(goal)}
-        record={async (state, result) => { await call("assistant.card.record", { turnId: turn.id, cardId: card.id, state, ...(result ? { result } : {}) }); }}
-        onRefresh={async () => { await call("assistant.card.refresh", { turnId: turn.id, cardId: card.id }); await reload(); }} />)}
-    </div></div>
-  </>;
 }
 
 interface Candidate { runners?: { id: string }[]; account: string; backend?: "pacer" | "executor"; available?: boolean; liveTools?: boolean; cli?: AssistantCli; reason?: string; models: { id: string; name: string }[] }

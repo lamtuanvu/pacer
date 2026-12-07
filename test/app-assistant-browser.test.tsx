@@ -222,6 +222,105 @@ browserTest("assistant_plus_menu_offers_only_what_works_and_the_sheet_never_depe
   } finally { await browser.close(); }
 }, 30_000);
 
+const transcript = (page: Page) => page.getByRole("log", { name: "Conversation" });
+
+browserTest("assistant_folds_a_finished_turns_tool_work_into_one_button_that_opens_its_lines", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?tools");
+    await openSheet(page);
+    await page.getByRole("button", { name: "What needs me today?" }).click();
+    const run = transcript(page).getByRole("button", { name: "Checked 2 things · 0.8s" });
+    await run.waitFor();
+    await expect(run.getAttribute("aria-expanded")).resolves.toBe("false");
+    expect(await transcript(page).locator(".pc-assistant-tool").count()).toBe(0);
+    await run.click();
+    await expect(run.getAttribute("aria-expanded")).resolves.toBe("true");
+    expect(await transcript(page).locator(".pc-assistant-tool").count()).toBe(2);
+    // A line opens to its result in selectable text.
+    const line = transcript(page).getByRole("button", { name: /Read 3 tasks that need you/ });
+    await line.click();
+    await expect(line.getAttribute("aria-expanded")).resolves.toBe("true");
+    expect(await transcript(page).locator("pre").first().textContent()).toContain("Fix updater banner");
+    expect(await transcript(page).locator("pre").first().evaluate(el => getComputedStyle(el).userSelect)).not.toBe("none");
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_shows_a_live_turns_tool_work_open_with_failed_in_words", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?live");
+    await openSheet(page);
+    await page.getByRole("button", { name: "What needs me today?" }).click();
+    const log = transcript(page);
+    await log.getByText("Reading pacer").waitFor();
+    expect(await log.locator(".pc-assistant-tool").count()).toBe(3);
+    await expect(log.locator(".pc-assistant-run button[aria-expanded]").first().getAttribute("aria-expanded")).resolves.toBe("true");
+    expect(await log.locator(".pc-assistant-tool", { hasText: "Read task Fix updater banner" }).textContent()).toContain("Failed");
+    expect(await log.locator(".pc-assistant-tool", { hasText: "Claude weekly usage" }).textContent()).toContain("Running");
+    // The question is shown once, and the live work is hidden from the polite announcement.
+    expect(await log.locator(".pc-aurora-msg").count()).toBe(1);
+    expect(await page.evaluate(() => !!document.querySelector('.pc-aurora__log [aria-hidden="true"] .pc-assistant-run'))).toBe(true);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_with_only_legacy_stream_frames_still_shows_the_answer", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built);
+    await openSheet(page);
+    await page.getByRole("button", { name: "What needs me today?" }).click();
+    // The stream carries only status, delta and done: the partial text shows, then the finished answer.
+    await page.getByText("partial text that must not be announced").waitFor();
+    await transcript(page).getByText("Three tasks need you.").waitFor();
+    expect(await transcript(page).locator(".pc-aurora-msg").count()).toBe(1);
+    expect(await transcript(page).locator(".pc-assistant-run").count()).toBe(0);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_reconnects_to_a_dropped_stream_without_duplicate_rows", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?drop");
+    await openSheet(page);
+    await page.getByRole("button", { name: "What needs me today?" }).click();
+    await transcript(page).getByText("Three tasks need you.").waitFor({ timeout: 10_000 });
+    expect(await page.evaluate(() => (window as any).streams.length)).toBe(2);
+    expect(await transcript(page).locator(".pc-aurora-msg").count()).toBe(1);
+    expect(await transcript(page).getByRole("button", { name: /Checked 1 thing/ }).count()).toBe(1);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_opened_on_a_running_turn_follows_it_without_a_second_question", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?running");
+    await openSheet(page);
+    const log = transcript(page);
+    await log.getByText("Earlier question").waitFor();
+    await log.getByText("Reading pacer").waitFor();
+    expect(await log.getByText("What is still running?").count()).toBe(1);
+    await log.getByText("Finished the check.").waitFor({ timeout: 10_000 });
+    expect(await log.getByText("What is still running?").count()).toBe(1);
+    expect(await page.evaluate(() => (window as any).streams)).toEqual(["turn-run"]);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
 webkitTest("assistant_sheet_is_drawn_in_webkit_with_the_desktop_frame_and_its_close_button_below_the_top_bar", async () => {
   const built = await build();
   const browser = await webkit.launch();
