@@ -3,13 +3,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeCtx, tmpDir } from "./helpers";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
+import * as policy from "../src/plugins/policy";
 import { issueWorkGrant, registerWork } from "../src/dispatch/work";
-import { answer, retry } from "../src/core/tasks";
+import { answer, retry, review } from "../src/core/tasks";
 import { brokerTick } from "../src/messaging/broker";
 import * as callerReach from "../src/messaging/caller-reach";
 import { getLiveness } from "../src/messaging/liveness-store";
 import { sendMessage } from "../src/messaging/send";
-import { claimTurnMessages, onRunEnded, report } from "../src/messaging/turns";
+import { beginTurn, claimTurnMessages, deliver, onRunEnded, report } from "../src/messaging/turns";
 import * as store from "../src/messaging/store";
 import type { Ctx } from "../src/types";
 
@@ -47,6 +48,7 @@ function running(ctx: Ctx, o: { origin?: string; parentWork?: string; repo?: str
 }
 
 function ask(ctx: Ctx, id: string, to: string): void {
+  ctx.now += 1; // Later than what was sent while it ran.
   updateTask(ctx, id, x => {
     x.state = "needs_input"; x.settledAt = ctx.now; x.question = { text: "Which blue?", at: ctx.now };
     x.result = { status: "needs_input", executor: "codex", model: null, files: "", report: "asked", backend: "direct" };
@@ -236,4 +238,81 @@ test("a planner that messaged the task while it ran is still woken to answer its
   expect([spawned, wakes.length]).toEqual([[], 3]);
   expect(wakes[0]).toContain(`task ${id} asked a question`);
   expect(getLiveness(ctx, `task:${id}`)).toBeNull();
+});
+
+test("a direct message that could not start its turn at once is retried by the broker", async () => {
+  const ctx = home(), { spawned, spawnRunner } = runner();
+  const id = running(ctx, { origin: PLANNER });
+  ask(ctx, id, PLANNER);
+  ctx.now += 5;
+  put(ctx, id, PLANNER, "use navy");
+  for (let i = 0; i < 3; i++) { ctx.now += 60; await brokerTick(ctx, { mode, spawnRunner }); }
+  expect(spawned).toEqual([id]);
+});
+
+test("a sent-back task is no longer replaced by its settled retry: it gets what was sent while it ran", async () => {
+  for (const dismissed of [false, true]) {
+    const ctx = home(), { spawned, spawnRunner } = runner(), ids: string[] = [];
+    const id = running(ctx);
+    settle(ctx, id);
+    ctx.now += 10;
+    await retry(ctx, id, {}, { delegate: delegateTo(ids) as never });
+    updateTask(ctx, ids[0]!, x => { x.state = "failed"; if (dismissed) x.dismissed = true; });
+    ctx.now += 10;
+    await review(ctx, id, { verdict: "send_back", note: "tighten" }, { spawnRunner });
+    expect(spawned).toEqual([id]);
+    claimTurnMessages(ctx, readTask(ctx, id)!);
+    updateTask(ctx, id, x => { x.state = "running"; });
+    put(ctx, id, "human", "also handle X");
+    ctx.now += 10;
+    settle(ctx, id);
+    await onRunEnded(ctx, id, spawnRunner);
+    expect([spawned, bodies(ctx, id), bodies(ctx, ids[0]!)]).toEqual([[id, id], ["also handle X"], []]);
+  }
+});
+
+test("a retried task that ran again still starts nothing on its own beside an active retry", async () => {
+  const ctx = home(), { spawned, spawnRunner } = runner();
+  const id = running(ctx), next = running(ctx);
+  updateTask(ctx, id, x => { x.retriedBy = next; });
+  store.recordTurn(ctx, { id: "turn", taskId: id, rootId: `task:${id}`, at: ctx.now + 5 });
+  store.endTurn(ctx, "turn", "done", ctx.now + 6);
+  ctx.now += 10;
+  put(ctx, id, "human", "also handle X");
+  // Still running: its messages stay with it.
+  expect((await deliver(ctx, `task:${id}`, spawnRunner, { automatic: true })).delivery).toBe("queued");
+  expect(bodies(ctx, id)).toEqual(["also handle X"]);
+  settle(ctx, id);
+  await onRunEnded(ctx, id, spawnRunner);
+  await beginTurn(ctx, id, spawnRunner, { automatic: true });
+  expect([spawned, bodies(ctx, next)]).toEqual([[], ["also handle X"]]);
+});
+
+test("a message a guardrail holds moves to the retry too", async () => {
+  const ctx = home(), ids: string[] = [];
+  const id = running(ctx);
+  store.insertMessage(ctx, { taskId: id, rootId: `task:${id}`, from: "human", to: `task:${id}`, kind: "message", body: "x", replyTo: null, requestId: "h", status: "held" });
+  ask(ctx, id, "human");
+  await retry(ctx, id, {}, { delegate: delegateTo(ids) as never });
+  expect(store.thread(ctx, ids[0]!).map(m => [m.to, m.status])).toEqual([[`task:${ids[0]}`, "held"]]);
+});
+
+test("a retry or a question that lands while an automatic turn is admitted stops it", async () => {
+  for (const change of ["retry", "ask"]) {
+    const ctx = home(), { spawned, spawnRunner } = runner();
+    const id = running(ctx), next = running(ctx);
+    settle(ctx, id);
+    put(ctx, id, "human", "also handle X");
+    ctx.now += 10;
+    const real = policy.applyPolicy;
+    const spy = spyOn(policy, "applyPolicy").mockImplementation(((c: Ctx, decision: string, ...rest: unknown[]) => {
+      if (decision === "route") {
+        if (change === "ask") ask(ctx, id, "human");
+        else updateTask(ctx, id, x => { x.retriedBy = next; });
+      }
+      return (real as (...a: unknown[]) => unknown)(c, decision, ...rest);
+    }) as never);
+    try { await brokerTick(ctx, { mode, spawnRunner }); } finally { spy.mockRestore(); }
+    expect([change, spawned]).toEqual([change, []]);
+  }
 });

@@ -159,6 +159,9 @@ export function endTurn(ctx: Ctx, id: string, outcome: string, at: number): void
 export function lastTurnEndedAt(ctx: Ctx, taskId: string): number | null {
   return messagesDatabase(ctx).query<{ ended_at: number | null }, [string]>("SELECT ended_at FROM msg_turns WHERE task_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(taskId)?.ended_at ?? null;
 }
+export function lastTurnStartedAt(ctx: Ctx, taskId: string): number | null {
+  return messagesDatabase(ctx).query<{ at: number | null }, [string]>("SELECT MAX(started_at) AS at FROM msg_turns WHERE task_id=?").get(taskId)?.at ?? null;
+}
 export function lastTurnOutcome(ctx: Ctx, taskId: string): string | null {
   return messagesDatabase(ctx).query<{ outcome: string | null }, [string]>("SELECT outcome FROM msg_turns WHERE task_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1").get(taskId)?.outcome ?? null;
 }

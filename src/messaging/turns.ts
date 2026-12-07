@@ -16,9 +16,9 @@ import { restartWorkForTurn } from "../core/work";
 import { headlessTurnPath } from "../exec/launch";
 import { withoutPlannerSession } from "../exec/process";
 import { readTask, updateTask, withTaskLock } from "../tasks/store";
-import { awaitsAnswer, type TaskRecord } from "../tasks/types";
+import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
-import { isClosed } from "./closed";
+import { isClosed, waitsForAnswer } from "./closed";
 import { parentOf, participantKind, rootOf, taskOf } from "./participants";
 import { effectivePolicy } from "./policy";
 import * as store from "./store";
@@ -74,8 +74,8 @@ export interface TurnSource { automatic?: boolean }
 
 /**
  * Why no turn can start for this task now, or null when one can. Checked again under the task lock.
- * A turn drops the task's open question and takes over its worktree, so an automatic one starts neither on a task that
- * waits for an answer (its messages go out with the answer's turn) nor beside the retry that replaced the task.
+ * A turn drops the task's open question and takes over its worktree, so an automatic one starts neither for messages that
+ * wait for the question's answer (they go out with its turn) nor on a task that a retry replaced.
  */
 function turnBlocked(ctx: Ctx, t: TaskRecord | null, o: TurnSource = {}): Delivery | null {
   if (!t || isClosed(t)) return "closed";
@@ -85,8 +85,9 @@ function turnBlocked(ctx: Ctx, t: TaskRecord | null, o: TurnSource = {}): Delive
   if (t.interactionMode === "conversation") return t.state === "running" && t.run ? "live" : "live_unavailable";
   if (getWork(ctx, t.id) && ["queued", "running"].includes(t.state)) return "pull";
   if (t.state === "queued" || t.state === "running") return "queued";
-  if (o.automatic && (t.retriedBy || awaitsAnswer(t))) return "queued";
-  if (!store.pendingFor(ctx, `task:${t.id}`).length) return "queued";
+  const pending = store.pendingFor(ctx, `task:${t.id}`);
+  if (!pending.length) return "queued";
+  if (o.automatic && (replacedByRetry(ctx, t) || pending.every(m => waitsForAnswer(t, m)))) return "queued";
   if (!sessionAgent(t) || !turnCapable(ctx, t)) return "no_session";
   const work = getWork(ctx, t.id);
   if (work && t.attempts.length >= (work.options.maxAttempts ?? 3)) return "cap";
@@ -291,32 +292,45 @@ export async function beginTurn(ctx: Ctx, id: string, spawn: SpawnRunner = defau
 /** A local interactive run whose terminal remains under pacer control. */
 export const liveRun = (t: TaskRecord) => !!t.run && !t.run.host && !t.run.takeover && t.takeover?.state !== "driving" && existsSync(join(t.run.dir, "interactive.json"));
 
-/** The last task in this task's chain of retries, or null when it was not retried or that one takes no more messages. */
-function currentRetry(ctx: Ctx, id: string): string | null {
+/** The last task in this task's chain of retries, or null when it was not retried. */
+function lastRetry(ctx: Ctx, id: string): TaskRecord | null {
   const seen = new Set([id]);
   let last: TaskRecord | null = null;
   for (let next = readTask(ctx, id)?.retriedBy; next && !seen.has(next); next = last?.retriedBy) {
     seen.add(next);
     last = readTask(ctx, next);
   }
-  return last && !isClosed(last) ? last.id : null;
+  return last;
+}
+
+/** A retry took the task's place. A task that was sent back or messaged since the retry, and so ran again, has it back once the retry ends. */
+function replacedByRetry(ctx: Ctx, t: TaskRecord): boolean {
+  if (!t.retriedBy) return false;
+  if (["queued", "running"].includes(lastRetry(ctx, t.id)?.state ?? "")) return true;
+  const retry = readTask(ctx, t.retriedBy);
+  return !retry || (store.lastTurnStartedAt(ctx, t.id) ?? 0) <= retry.createdAt;
 }
 
 /** A retry replaced the task: its undelivered messages now wait for the retry. Returns the retry, or null when none takes them. */
 export function moveMessagesToRetry(ctx: Ctx, id: string): string | null {
-  const next = currentRetry(ctx, id);
-  if (!next) return null;
-  for (const m of store.moveUndelivered(ctx, id, next, rootOf(ctx, `task:${next}`))) void notifyMessage(ctx, m);
-  return next;
+  const next = lastRetry(ctx, id);
+  if (!next || isClosed(next)) return null;
+  for (const m of store.moveUndelivered(ctx, id, next.id, rootOf(ctx, `task:${next.id}`))) void notifyMessage(ctx, m);
+  return next.id;
 }
 
 export function deliver(ctx: Ctx, to: string, spawn?: SpawnRunner, o: TurnSource = {}): Promise<TurnDelivery> {
   const id = taskOf(to);
   if (!id) return Promise.resolve({ delivery: "pull" });
   const t = readTask(ctx, id);
-  if (o.automatic && t?.retriedBy && !["queued", "running"].includes(t.state)) {
-    const next = moveMessagesToRetry(ctx, id);
-    return next ? deliver(ctx, `task:${next}`, spawn, o) : Promise.resolve({ delivery: "closed" });
+  if (o.automatic && t?.retriedBy) {
+    // Under the lock, so a turn that someone starts on this task meanwhile keeps its messages.
+    const moved = withTaskLock(ctx, id, () => {
+      const now = readTask(ctx, id);
+      if (!now || ["queued", "running"].includes(now.state) || !replacedByRetry(ctx, now)) return undefined;
+      return { to: moveMessagesToRetry(ctx, id) };
+    });
+    if (moved) return moved.to ? deliver(ctx, `task:${moved.to}`, spawn, o) : Promise.resolve({ delivery: "closed" });
   }
   const blocked = turnBlocked(ctx, t, o);
   if (t && blocked !== "closed" && isPlannerTask(ctx, t)) return Promise.resolve({ delivery: "held", hold: { reason: PLANNER_HOLD } });

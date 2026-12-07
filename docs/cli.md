@@ -139,8 +139,8 @@ separator: `pacer answer <task-id> -- "--flag off"` treats `--flag off` as the a
 not as options. Answering twice or answering a task that is
 not waiting for input returns a conflict. `pacer stop <id>` closes a waiting question.
 Messages already waiting for the task, pacer's nudges and other tasks' run-end reports
-do not close the question: they are delivered with the answer, or move to the retry if
-the task is retried. A message sent to the waiting task with `pacer msg send` resumes it
+do not close the question: they are delivered with the answer, or after the retry's run
+if the task, or its answer, becomes a retry. A message sent to the waiting task with `pacer msg send` resumes it
 at once without an answer and closes the question.
 API clients use `task.answer { id, text, expect_rev? }`; MCP planners use
 `task_answer { task_id, text, expect_rev? }`. Both return `{ task, retry }`. Task summaries (including MCP `task_status`)
