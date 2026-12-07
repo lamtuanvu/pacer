@@ -1,8 +1,10 @@
 // Board screenshots: finding the browser, its argument vector and life cycle, and (with a browser installed) what a board can reach.
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, truncateSync, utimesSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { createSocket } from "node:dgram";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { InProcessClient } from "../src/api/client";
@@ -10,7 +12,8 @@ import { callOp } from "../src/api/ops";
 import { findBrowser } from "../src/canvas/browser-find";
 import { reportKey } from "../src/canvas/report";
 import type { ProjectState } from "../src/canvas/scan";
-import { SCREENSHOT_TIMEOUT_MS, screenshotBoard, stopScreenshots, sweepProfiles } from "../src/canvas/screenshot";
+import { SCREENSHOT_TIMEOUT_MS, screenshotBoard, stopScreenshots, pruneShots, sweepProfiles } from "../src/canvas/screenshot";
+import { canvasPreviewRoute } from "../src/serve/canvas-preview-routes";
 import { createTask, updateTask } from "../src/tasks/store";
 import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
@@ -18,7 +21,8 @@ import { fakeCtx, tmpDir } from "./helpers";
 const HUMAN = { participant: "human" };
 const opts = { viewport: { w: 390, h: 844 }, theme: "light" as const };
 const failure = async (p: Promise<unknown>) => { try { await p; } catch (e) { return e as { code: string; message: string; hint?: string; data?: unknown }; } throw new Error("did not fail"); };
-const profiles = (ctx: Ctx): string[] => { try { return readdirSync(join(ctx.pacerHome, "canvas", "browser")); } catch { return []; } };
+const TEMP = process.platform === "linux" ? "/tmp" : tmpdir();
+const profiles = (pid = process.pid): string[] => readdirSync(TEMP).filter(n => n.startsWith(`pacer-shot-${pid}-`));
 const running = (text: string): string[] => Bun.spawnSync(["ps", "-axww", "-o", "pid=,command="]).stdout.toString().split("\n").filter(l => l.includes(text));
 const reason = (r: string) => ({ code: "unavailable", message: r, data: { reason: r } });
 
@@ -78,7 +82,7 @@ test("a program that cannot start or ends at once is no renderer, and leaves not
     if (body === null) writeFileSync(path, "\x7fELF not a program");
     const { ctx, id } = await fixture({ a: "x" }, withBrowser(path));
     expect(await failure(screenshotBoard(ctx, id, "a", opts))).toMatchObject(reason("no_renderer"));
-    expect(profiles(ctx)).toEqual([]);
+    expect(profiles()).toEqual([]);
   }
 });
 
@@ -90,14 +94,14 @@ test("the argument vector and environment are exact, hold no token or address, a
   await failure(screenshotBoard(ctx, id, "a", { ...opts, theme: "dark" }, { spawn: r.spawn, timeoutMs: 200 }));
   const [{ command, args, options }] = r.calls as [typeof r.calls[0]];
   const base = args.find(a => a.startsWith("--user-data-dir="))!.slice("--user-data-dir=".length).replace(/\/profile$/, "");
-  expect(base.startsWith(join(ctx.pacerHome, "canvas", "browser", `${process.pid}-`))).toBe(true);
+  expect(base.startsWith(join(TEMP, `pacer-shot-${process.pid}-`))).toBe(true);
   expect(command).toBe(path);
   expect(args).toEqual([
     "--headless=new", "--remote-debugging-pipe", `--user-data-dir=${base}/profile`, "--no-first-run", "--no-default-browser-check",
     "--use-mock-keychain", "--password-store=basic", "--disable-extensions", "--disable-component-extensions-with-background-pages", "--disable-sync",
     "--disable-component-update", "--disable-background-networking", "--disable-breakpad", "--hide-scrollbars",
     "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND",
-    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "about:blank",
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "about:blank",
   ]);
   expect(options).toEqual({ detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], cwd: base, env: { PATH: "/usr/bin:/bin", HOME: base, TMPDIR: `${base}/tmp`, MAC_CHROMIUM_TMPDIR: `${base}/tmp` } });
   for (const s of [JSON.stringify(args), JSON.stringify(options)]) for (const no of [token, root, "canvas-preview", "secret", "--no-sandbox"]) expect(s).not.toContain(no);
@@ -109,14 +113,14 @@ test("a browser that never answers is killed with its children at the deadline, 
   const { ctx, id, token } = await fixture({ a: "x" }, withBrowser(program(`trap '' TERM\nsleep ${mark} &\nsleep ${mark}`)));
   const r = recorder(), shot = failure(screenshotBoard(ctx, id, "a", opts, { spawn: r.spawn, timeoutMs: 3000 }));
   for (let i = 0; i < 40 && running(`sleep ${mark}`).length < 2; i++) await Bun.sleep(50);
-  expect(profiles(ctx)).toHaveLength(1);
-  expect(statSync(join(ctx.pacerHome, "canvas", "browser", profiles(ctx)[0]!)).mode & 0o777).toBe(0o700);
+  expect(profiles()).toHaveLength(1);
+  expect(statSync(join(TEMP, profiles()[0]!)).mode & 0o777).toBe(0o700);
   expect(running(`sleep ${mark}`)).toHaveLength(2);
   const e = await shot;
   expect(e).toMatchObject(reason("timeout"));
   expect(JSON.stringify([e, e.message, e.hint])).not.toContain(token);
   expect(running(`sleep ${mark}`)).toEqual([]);
-  expect(profiles(ctx)).toEqual([]);
+  expect(profiles()).toEqual([]);
 });
 
 test("a caller that goes away and a service that stops end the browser", async () => {
@@ -124,14 +128,14 @@ test("a caller that goes away and a service that stops end the browser", async (
   const gone = new AbortController(), { ctx, id } = await fixture({ a: "x" }, withBrowser(path));
   const one = failure(screenshotBoard({ ...ctx, operation: { signal: gone.signal } }, id, "a", opts));
   await Bun.sleep(100);
-  expect(profiles(ctx)).toHaveLength(1);
+  expect(profiles()).toHaveLength(1);
   gone.abort();
   expect(await one).toMatchObject({ code: "unavailable" });
-  expect(profiles(ctx)).toEqual([]);
+  expect(profiles()).toEqual([]);
   const two = failure(screenshotBoard(ctx, id, "a", opts));
   await Bun.sleep(100);
   await stopScreenshots();
-  expect(profiles(ctx)).toEqual([]);
+  expect(profiles()).toEqual([]);
   expect(await two).toMatchObject({ code: "unavailable" });
 });
 
@@ -143,15 +147,58 @@ test("at most two browsers run at once, and the others wait inside their own dea
   expect(r.calls).toHaveLength(2);
   for (const e of await Promise.all(all)) expect(e).toMatchObject(reason("timeout"));
   expect(r.calls).toHaveLength(2);
-  expect(profiles(ctx)).toEqual([]);
+  expect(profiles()).toEqual([]);
+});
+
+test("a service that stops, and a caller that goes away, leave no screenshot waiting", async () => {
+  const { ctx, id } = await fixture({ a: "x" }, withBrowser(program("sleep 60")));
+  const r = recorder(), gone = new AbortController(), take = (c: Ctx = ctx) => failure(screenshotBoard(c, id, "a", opts, { spawn: r.spawn, timeoutMs: 5000 }));
+  const start = Date.now(), all = [take(), take()], aborted = take({ ...ctx, operation: { signal: gone.signal } }), waiting = take();
+  await Bun.sleep(100);
+  gone.abort();
+  expect(await aborted).toMatchObject(reason("screenshot_failed"));
+  await stopScreenshots();
+  for (const e of await Promise.all([...all, waiting])) expect(e).toMatchObject(reason("screenshot_failed"));
+  expect(Date.now() - start).toBeLessThan(4000);
+  expect(r.calls).toHaveLength(2);
+  expect(profiles()).toEqual([]);
+  // The places are free again.
+  expect(await failure(screenshotBoard(ctx, id, "a", opts, { spawn: r.spawn, timeoutMs: 100 }))).toMatchObject(reason("timeout"));
+  expect(r.calls).toHaveLength(3);
+});
+
+test("a browser that does not start is told apart from none", async () => {
+  const none = await fixture({ a: "x" }, withBrowser("none"));
+  expect((await failure(screenshotBoard(none.ctx, none.id, "a", opts))).hint).toContain("Screenshots need");
+  const path = program("exit 1"), broken = await fixture({ a: "x" }, withBrowser(path));
+  expect((await failure(screenshotBoard(broken.ctx, broken.id, "a", opts))).hint).toContain("did not start");
+});
+
+test("pictures are kept within a size, and go with their board or project", async () => {
+  const { ctx, id } = await fixture({ a: "x", b: "x" }), shots = join(ctx.pacerHome, "canvas", "shots");
+  const add = (project: string, board: string, name: string, size: number, age: number) => {
+    const path = join(shots, project, board, name);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, ""); truncateSync(path, size); utimesSync(path, Date.now() / 1000 - age, Date.now() / 1000 - age);
+    return path;
+  };
+  const oldest = add("cnv_gone", "x", "1.png", 60, 300), older = add(id, "b", "2.png", 60, 200), kept = add(id, "a", "3.png", 60, 100), now = add(id, "a", "4.png", 60, 400);
+  pruneShots(ctx.pacerHome, now, 130);
+  expect([oldest, older, kept, now].map(p => existsSync(p))).toEqual([false, false, true, true]);
+  const rev = async () => (await callOp(ctx, "canvas.project.get", { id }) as ProjectState).project.rev;
+  add(id, "b", "5.png", 1, 0);
+  await callOp(ctx, "canvas.board.remove", { id, board: "a", expect_rev: await rev() }, HUMAN);
+  expect(readdirSync(join(shots, id))).toEqual(["b"]);
+  await callOp(ctx, "canvas.project.close", { id }, HUMAN);
+  expect(existsSync(join(shots, id))).toBe(false);
 });
 
 test("a killed service's profiles are removed later; a live one's are not", async () => {
-  const ctx = fakeCtx(), dir = join(ctx.pacerHome, "canvas", "browser");
+  const dir = tmpDir();
   const dead = Bun.spawnSync(["true"]).pid;
-  for (const name of [`${dead}-abc`, `${process.ppid}-abc`, "notes"]) mkdirSync(join(dir, name), { recursive: true });
-  sweepProfiles(ctx.pacerHome);
-  expect(readdirSync(dir).sort()).toEqual([`${process.ppid}-abc`, "notes"].sort());
+  for (const name of [`pacer-shot-${dead}-abc`, `pacer-shot-${process.ppid}-abc`, `${dead}-abc`]) mkdirSync(join(dir, name), { recursive: true });
+  sweepProfiles(dir);
+  expect(readdirSync(dir).sort()).toEqual([`pacer-shot-${process.ppid}-abc`, `${dead}-abc`].sort());
 });
 
 for (const how of ["SIGTERM", "exit"] as const) test(`a service ended by ${how} in the middle leaves no browser or profile`, async () => {
@@ -170,7 +217,7 @@ for (const how of ["SIGTERM", "exit"] as const) test(`a service ended by ${how} 
   if (how === "SIGTERM") expect(proc.signalCode).toBe("SIGTERM");
   await Bun.sleep(100);
   expect(running(`sleep ${mark}`)).toEqual([]);
-  expect(profiles(ctx)).toEqual([]);
+  expect(profiles(proc.pid)).toEqual([]);
 });
 
 test("an executor may only screenshot a project in its own worktree", async () => {
@@ -216,6 +263,13 @@ function pixels(path: string) {
   }
   return { w, h, at: (x: number, y: number) => [...out.subarray((y * w + x) * n, (y * w + x) * n + 3)] };
 }
+/** Counts the UDP packets that reach this machine. */
+async function udpListener() {
+  let packets = 0;
+  const socket = createSocket("udp4", () => { packets++; });
+  await new Promise<void>(done => socket.bind(0, "127.0.0.1", done));
+  return { port: socket.address().port, count: () => packets, close: () => socket.close() };
+}
 /** Listens on this machine and counts what connects. */
 async function listener() {
   let connections = 0;
@@ -232,7 +286,7 @@ real("a board is shown at the viewport asked for, and the stored picture is used
   // What anyone on this machine can see of the browser names neither the token nor the board.
   const seen: string[] = [];
   let on = true;
-  const watch = (async () => { while (on) { seen.push(...running(ctx.pacerHome)); await Bun.sleep(50); } })();
+  const watch = (async () => { while (on) { seen.push(...running(`pacer-shot-${process.pid}-`)); await Bun.sleep(50); } })();
   const got = await shot;
   on = false; await watch;
   expect(seen.length).toBeGreaterThan(0);
@@ -245,8 +299,8 @@ real("a board is shown at the viewport asked for, and the stored picture is used
   expect(p.at(5, 5)).toEqual([255, 0, 0]);
   expect(statSync(got.path).mode & 0o777).toBe(0o600);
   expect(statSync(join(got.path, "..")).mode & 0o777).toBe(0o700);
-  expect(running(ctx.pacerHome)).toEqual([]);
-  expect(profiles(ctx)).toEqual([]);
+  expect(running(`pacer-shot-${process.pid}-`)).toEqual([]);
+  expect(profiles()).toEqual([]);
   expect(await screenshotBoard(ctx, id, "a", opts, { spawn: r.spawn })).toEqual(got);
   expect(r.calls).toHaveLength(1);
   // A change to a shared file makes a new picture; so does a damaged stored one.
@@ -296,7 +350,7 @@ real("a hostile board reaches no port, file or other address, and stays on the p
       expect([board, got]).toEqual([board, ["port", "late", "refresh", "blank"].includes(board) ? "screenshot_failed: The board left its own page." : [0, 255, 0]]);
     }
     expect(l.count()).toBe(0);
-    expect(profiles(ctx)).toEqual([]);
+    expect(profiles()).toEqual([]);
   } finally { l.close(); }
 });
 
@@ -320,6 +374,51 @@ real("with pacer's own guards gone, the browser still connects nowhere", async (
     expect(l.count()).toBe(0);
     expect(asked).toHaveLength(1);
   } finally { l.close(); }
+});
+
+real("a long PACER_HOME is no obstacle", async () => {
+  const home = tmpDir(), { ctx, id } = await fixture({ a: "x" }, fakeCtx({ home, pacerHome: join(home, "x".repeat(200)), env: { PACER_CANVAS_BROWSER: browser! } }));
+  expect(await screenshotBoard(ctx, id, "a", opts)).toMatchObject({ width: 390, height: 844 });
+});
+
+real("with pacer's own guards gone, WebRTC sends nothing", async () => {
+  const u = await udpListener();
+  try {
+    const { ctx, id } = await fixture({ a: "x" }, realCtx());
+    const to = `127.0.0.1:${u.port}`;
+    // STUN, TURN over UDP, and a connection check of a candidate the board names. The slow picture gives them time.
+    const bare = `<!doctype html><body><img src="system/slow.svg"><script>(async()=>{
+      var p=new RTCPeerConnection({iceServers:[{urls:"stun:${to}"},{urls:"turn:${to}?transport=udp",username:"a",credential:"b"}]}),q=new RTCPeerConnection();
+      p.createDataChannel("x");await p.setLocalDescription(await p.createOffer());await q.setRemoteDescription(p.localDescription);
+      await q.setLocalDescription(await q.createAnswer());await p.setRemoteDescription(q.localDescription);
+      await p.addIceCandidate({candidate:"candidate:1 1 udp 2122260223 127.0.0.1 ${u.port} typ host",sdpMid:"0"});
+      document.body.style.background="rgb(0,255,0)"})()</script>`;
+    const slow = new ReadableStream({ async start(c) { await Bun.sleep(2500); c.enqueue(new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>")); c.close(); } });
+    const got = await screenshotBoard(ctx, id, "a", opts, { preview: req => req.url.includes("slow") ? new Response(slow, { headers: { "Content-Type": "image/svg+xml" } }) : new Response(bare, { headers: { "Content-Type": "text/html" } }) });
+    // Green: every attempt was made.
+    expect(pixels(got.path).at(380, 800)).toEqual([0, 255, 0]);
+    expect(u.count()).toBe(0);
+  } finally { u.close(); }
+});
+
+real("a board's large files are read one at a time, within the bound, and not after it fails", async () => {
+  const { ctx, id, root } = await fixture({ a: `<script>for(let i=0;i<60;i++)document.write('<img src="system/big.png?'+i+'">')</script>` }, realCtx());
+  writeFileSync(join(root, "system", "big.png"), "");
+  truncateSync(join(root, "system", "big.png"), 63 * 1024 * 1024);
+  let read = 0, asked = 0;
+  const preview = (req: Request, limit: number) => {
+    const res = canvasPreviewRoute(req, ctx, limit)!;
+    asked++;
+    if (res.ok && req.url.includes("big")) read++;
+    return res;
+  };
+  const e = await failure(screenshotBoard(ctx, id, "a", opts, { preview }));
+  expect([e.message, e.hint]).toEqual(["screenshot_failed", "The board's files are too large."]);
+  expect(read).toBe(1);
+  // The board, the file once, and the refusal that ended it.
+  expect(asked).toBe(3);
+  await Bun.sleep(300);
+  expect(asked).toBe(3);
 });
 
 real("a board sees only its own view, under an address that holds no token", async () => {
@@ -357,8 +456,8 @@ real("a board that never ends, crashes or floods fails inside the deadline and l
   }, realCtx());
   for (const board of ["loop", "late"]) expect(await failure(screenshotBoard(ctx, id, board, opts, { timeoutMs: 4000 }))).toMatchObject(reason("timeout"));
   expect(await failure(screenshotBoard(ctx, id, "flood", opts))).toMatchObject(reason("screenshot_failed"));
-  expect(running(ctx.pacerHome)).toEqual([]);
-  expect(profiles(ctx)).toEqual([]);
+  expect(running(`pacer-shot-${process.pid}-`)).toEqual([]);
+  expect(profiles()).toEqual([]);
 });
 
 real("a board that changes while it is shown is a conflict, and a missing one fails", async () => {

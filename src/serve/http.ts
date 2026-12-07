@@ -107,7 +107,7 @@ export function startServer(
       .then(({ syncAllPluginWorkflows }) => syncAllPluginWorkflows(getCtx()))
       .catch(() => { /* workflow sync is best-effort */ });
   }, 0);
-  setTimeout(() => sweepProfiles(initialCtx.pacerHome), 0);
+  setTimeout(() => sweepProfiles(), 0);
   recoverJobs(initialCtx, undefined, async () => recoverFixtureHandover(initialCtx.pacerHome, compiledNativeFixture(),
     async () => (await triggerHandover({ ...getCtx(), now: Date.now() / 1000 })).summary));
   // Serving diagnostics must not wait on account configuration writes. New local

@@ -8,7 +8,7 @@ import { timingSafeEqual } from "node:crypto";
 import { posix } from "node:path";
 import { BRIDGE_SOURCE } from "../canvas/bridge";
 import { GUARD_SOURCE, defuse } from "../canvas/guard";
-import { ASSET_FILE_LIMIT, readBoardFile, readIndexFile } from "../canvas/files";
+import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile } from "../canvas/files";
 import type { CanvasIndex } from "../canvas/schema";
 import { listProjects, listRevisions, listViews, readBlob, viewIndex, type ProjectRow } from "../canvas/store";
 import { VIEW_PATTERN } from "../canvas/views";
@@ -156,7 +156,7 @@ function servable(index: CanvasIndex, rel: string): { board: string | null } | n
   return null;
 }
 
-function serve(req: Request, ctx: Ctx, url: URL): Response {
+function serve(req: Request, ctx: Ctx, url: URL, limit: number): Response {
   // The prefix and the empty first segment have already been matched.
   const raw = url.pathname.slice(PREFIX.length + 1).split("/");
   if (raw.length < 3) return notFound();
@@ -191,20 +191,21 @@ function serve(req: Request, ctx: Ctx, url: URL): Response {
     return blob ? ok(blob, type, true, head, theme) : notFound();
   }
   // Boards keep the 5 MiB board cap; shared assets use the 64 MiB asset cap, as export does.
-  const file = target.board === null ? readBoardFile(view.root, rel, ASSET_FILE_LIMIT) : readBoardFile(view.root, rel);
-  if ("tooLarge" in file) return notFound();
+  const file = target.board === null ? readBoardFile(view.root, rel, Math.min(limit, ASSET_FILE_LIMIT)) : readBoardFile(view.root, rel, Math.min(limit, BOARD_FILE_LIMIT));
+  if ("tooLarge" in file) return limit < ASSET_FILE_LIMIT ? empty(413) : notFound();
   return ok(file.bytes, type, target.board !== null, head, theme);
 }
 
 /** GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>]. No cookie or bearer auth: the token is the key.
- *  The Host header check still applies (the service runs it first). Returns null when the path is not a preview path. */
-export function canvasPreviewRoute(req: Request, ctx: Ctx): Response | null {
+ *  The Host header check still applies (the service runs it first). Returns null when the path is not a preview path.
+ *  `limit`, for a caller in this process, is the largest file it can take: a larger one is not read, and is a 413. */
+export function canvasPreviewRoute(req: Request, ctx: Ctx, limit = Infinity): Response | null {
   const url = new URL(req.url);
   if (url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
   if (req.method !== "GET" && req.method !== "HEAD") return empty(405);
   if (url.pathname === PREFIX) return notFound();
   try {
-    return serve(req, ctx, url);
+    return serve(req, ctx, url, limit);
   } catch {
     // Jail refusals, missing files, hard links and unreadable roots all look the same.
     return notFound();

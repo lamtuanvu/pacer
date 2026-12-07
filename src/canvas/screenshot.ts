@@ -6,11 +6,12 @@
 // it intercepts itself, from the preview route, and only those for the board's own view. They are made under a made-up
 // address, so the project's preview token never reaches the browser, let alone a command line or the picture.
 //
-// Each screenshot has a new profile under PACER_HOME/canvas/browser and its own process group, both gone before it
-// returns. When the service dies, its browser sees the pipe close and ends, and the profile is removed later.
+// Each screenshot has a new profile in the system's temporary directory (a browser's socket path must be short, so not
+// under PACER_HOME) and its own process group, both gone before it returns. When the service dies, its browser sees the pipe close and ends, and the profile is removed later.
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CoreError } from "../core/errors";
@@ -26,16 +27,20 @@ const MAX_RUNNING = 2;
 /** After the board has loaded: time for its fonts and first animation frames. */
 const SETTLE_MS = 400;
 /** What one screenshot may ask of the service: a board decides how often its files are read. */
-const MAX_REQUESTS = 2000, MAX_SERVED_BYTES = 256 * 1024 * 1024, MAX_MESSAGE_BYTES = 256 * 1024 * 1024;
+const MAX_REQUESTS = 2000, MAX_SERVED_BYTES = 96 * 1024 * 1024;
+/** A picture: the browser's answer that holds it, the file, and all stored ones together. */
+const MAX_MESSAGE_BYTES = 128 * 1024 * 1024, MAX_SHOT_BYTES = 64 * 1024 * 1024, MAX_STORED_BYTES = 512 * 1024 * 1024;
 
 export type SpawnFn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 /** `preview` answers for the preview route, and `timeoutMs` is the whole call's limit; both for tests. */
-export interface ScreenshotDeps { spawn?: SpawnFn; timeoutMs?: number; preview?: (req: Request) => Response | null }
+export interface ScreenshotDeps { spawn?: SpawnFn; timeoutMs?: number; preview?: (req: Request, limit: number) => Response | null }
 export interface Screenshot { path: string; width: number; height: number }
 
 const noBrowser = () => unavailable("no_renderer", "Screenshots need Chrome, Chromium, Edge or Brave on the machine that runs pacer. PACER_CANVAS_BROWSER names one that is somewhere else.");
+const notStarting = () => unavailable("no_renderer", "The browser on the machine that runs pacer did not start. PACER_CANVAS_BROWSER names another one.");
 const timedOut = () => unavailable("timeout", "The browser did not show the board in time.");
 const failed = (why: string) => unavailable("screenshot_failed", why);
+const stopping = () => failed("pacer is stopping."), callerGone = () => failed("The caller stopped waiting.");
 
 // ---- The browser process ----
 
@@ -75,21 +80,26 @@ function watchExit(on: boolean): void {
 
 /** Ends every screenshot under way and waits until its browser and profile are gone. */
 export async function stopScreenshots(): Promise<void> {
+  for (const waiting of queue.splice(0)) waiting.reject(stopping());
   const all = [...running];
-  for (const run of all) run.stop(failed("pacer is stopping."));
+  for (const run of all) run.stop(stopping());
   await Promise.all(all.map(run => run.done));
 }
 
-const profilesDir = (pacerHome: string): string => join(pacerHome, "canvas", "browser");
+const PROFILE = "pacer-shot-";
+/** Linux allows a socket path of 107 bytes, and the browser adds 45 to its temporary directory's. */
+const profilesDir = (): string => process.platform === "linux" ? "/tmp" : tmpdir();
 
-/** Removes the profiles of services that were killed. A profile is named after the process that made it. */
-export function sweepProfiles(pacerHome: string): void {
+/** Removes this user's profiles of services that were killed. A profile is named after the process that made it. */
+export function sweepProfiles(dir = profilesDir()): void {
   let names: string[];
-  try { names = readdirSync(profilesDir(pacerHome)); } catch { return; }
+  try { names = readdirSync(dir); } catch { return; }
   for (const name of names) {
-    const pid = Number(/^([1-9]\d*)-/.exec(name)?.[1]);
+    const pid = name.startsWith(PROFILE) && Number(/^([1-9]\d*)-/.exec(name.slice(PROFILE.length))?.[1]);
     if (!pid) continue;
-    try { process.kill(pid, 0); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") removeProfile(join(profilesDir(pacerHome), name)); }
+    const st = lstatSync(join(dir, name), { throwIfNoEntry: false });
+    if (!st?.isDirectory() || st.uid !== process.getuid?.()) continue;
+    try { process.kill(pid, 0); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") removeProfile(join(dir, name)); }
   }
 }
 
@@ -100,7 +110,8 @@ function browserArgs(base: string): string[] {
     "--disable-component-update", "--disable-background-networking", "--disable-breakpad", "--hide-scrollbars",
     // No network: nothing listens on the proxy's port, loopback goes to it too, and no name (its own included) resolves.
     "--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>", "--host-resolver-rules=MAP * ~NOTFOUND",
-    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "about:blank",
+    // UDP does not go through a proxy: WebRTC may send none. The second spelling is an older one, which Chrome 158 ignores.
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp", "about:blank",
   ];
 }
 
@@ -146,7 +157,7 @@ function devtools(child: ChildProcess, fail: (error: CoreError) => void): Devtoo
   };
 }
 
-interface Job { viewport: { w: number; h: number }; theme: "light" | "dark"; /** The board's address, as the browser knows it. */ url: string; /** A request's answer; null refuses it. */ answer(url: string, method: string): Response | null }
+interface Job { viewport: { w: number; h: number }; theme: "light" | "dark"; /** The board's address, as the browser knows it. */ url: string; /** A request's answer, from a file of at most `limit` bytes; null refuses it, and 413 is a larger file. */ answer(url: string, method: string, limit: number): Response | null; /** The screenshot is over: nothing more is read. */ over: boolean }
 
 /** Shows the board in a fresh page and returns the PNG. Never waits longer than `fail` takes to be called. */
 async function photograph(dt: Devtools, job: Job, fail: (error: CoreError) => void): Promise<Buffer> {
@@ -156,15 +167,17 @@ async function photograph(dt: Devtools, job: Job, fail: (error: CoreError) => vo
   const { sessionId } = await dt.send("Target.attachToTarget", { targetId, flatten: true });
   const page = (method: string, params: Json = {}) => dt.send(method, params, sessionId);
   let shown = false, pages = 0, requests = 0, bytes = 0;
+  let served: Promise<unknown> = Promise.resolve();
   const loaded = new Set<string>();
   let onLoaded = () => {};
 
   const serve = async ({ requestId, request, resourceType }: Json) => {
-    if (++requests > MAX_REQUESTS) return fail(failed("The board asks for too many files."));
+    if (job.over) return;
     let res: Response | null = null;
     // One document, the board, and no frame loads one. A navigation refused here leaves the page as it is.
     const document = resourceType === "Document";
-    if (!document || (!shown && request.url === job.url)) res = job.answer(request.url, request.method);
+    if (!document || (!shown && request.url === job.url)) res = job.answer(request.url, request.method, MAX_SERVED_BYTES - bytes);
+    if (res?.status === 413) return fail(failed("The board's files are too large."));
     if (document) {
       if (!shown && res?.status !== 200) return fail(failed("The board could not be read."));
       shown = true;
@@ -172,11 +185,15 @@ async function photograph(dt: Devtools, job: Job, fail: (error: CoreError) => vo
     if (!res) return page("Fetch.failRequest", { requestId, errorReason: "Aborted" });
     const body = Buffer.from(await res.arrayBuffer());
     if ((bytes += body.length) > MAX_SERVED_BYTES) return fail(failed("The board's files are too large."));
+    // The browser's reply to this says it has taken the body, so one is in memory at a time.
     return page("Fetch.fulfillRequest", { requestId, responseCode: res.status, responseHeaders: [...res.headers].map(([name, value]) => ({ name, value })), body: body.toString("base64") });
   };
   dt.on((method, params, session) => {
-    // A request can be gone by the time it is answered.
-    if (method === "Fetch.requestPaused" && session === sessionId) serve(params).catch(() => {});
+    if (method === "Fetch.requestPaused" && session === sessionId) {
+      if (++requests > MAX_REQUESTS) fail(failed("The board asks for too many files."));
+      // One after another. A request can be gone by the time it is answered.
+      else if (!job.over) served = served.then(() => serve(params)).catch(() => {});
+    }
     // The preview's own headers refuse an address elsewhere with an error page, and about:blank is never requested.
     else if (method === "Page.frameNavigated" && session === sessionId && !params.frame.parentId) { if (++pages > 1) fail(failed("The board left its own page.")); }
     // `networkIdle` stands in for the load event of a board that tried to leave while it was loading.
@@ -205,17 +222,16 @@ const isShot = (bytes: Buffer, { w, h }: { w: number; h: number }): boolean => {
 
 /** Runs one browser for one job. Every way out goes through `dispose`. */
 async function runBrowser(ctx: Ctx, browser: string, job: Job, spawn: SpawnFn, deadline: number): Promise<Buffer> {
-  sweepProfiles(ctx.pacerHome);
-  mkdirSync(profilesDir(ctx.pacerHome), { recursive: true, mode: 0o700 });
-  const base = mkdtempSync(join(profilesDir(ctx.pacerHome), `${process.pid}-`));
+  sweepProfiles();
+  const base = mkdtempSync(join(profilesDir(), `${PROFILE}${process.pid}-`));
   let stop!: (error: CoreError) => void, finished!: () => void, left!: () => void;
-  const stopped = new Promise<never>((_, reject) => { stop = reject; }), exited = new Promise<void>(resolve => { left = resolve; });
+  const stopped = new Promise<never>((_, reject) => { stop = e => { job.over = true; reject(e); }; }), exited = new Promise<void>(resolve => { left = resolve; });
   stopped.catch(() => {});
   const run: Running = { child: null, base, stop, done: new Promise<void>(resolve => { finished = resolve; }) };
   if (!running.size) watchExit(true);
   running.add(run);
   const timer = setTimeout(() => stop(timedOut()), Math.max(0, deadline - Date.now()));
-  const signal = ctx.operation?.signal, aborted = () => stop(failed("The caller stopped waiting."));
+  const signal = ctx.operation?.signal, aborted = () => stop(callerGone());
   signal?.addEventListener("abort", aborted, { once: true });
   if (signal?.aborted) aborted();
   try {
@@ -228,21 +244,22 @@ async function runBrowser(ctx: Ctx, browser: string, job: Job, spawn: SpawnFn, d
           env: { PATH: "/usr/bin:/bin", HOME: base, TMPDIR: join(base, "tmp"), MAC_CHROMIUM_TMPDIR: join(base, "tmp") },
         });
         // A program that ends before it has said anything is no browser that works here.
-        child.on("error", () => { left(); stop(noBrowser()); });
-        child.on("exit", () => { left(); stop(answered ? failed("The browser ended early.") : noBrowser()); });
+        child.on("error", () => { left(); stop(notStarting()); });
+        child.on("exit", () => { left(); stop(answered ? failed("The browser ended early.") : notStarting()); });
         const dt = devtools(child, stop);
         await dt.send("Browser.getVersion");
         answered = true;
         return await photograph(dt, job, stop);
       } catch (e) {
         if (e instanceof CoreError) throw e;
-        throw run.child ? failed("The browser could not be used.") : noBrowser();
+        throw run.child ? failed("The browser could not be used.") : notStarting();
       }
     };
     const made = work();
     made.catch(() => {});
     return await Promise.race([made, stopped]);
   } finally {
+    job.over = true;
     clearTimeout(timer);
     signal?.removeEventListener("abort", aborted);
     await dispose(run, exited);
@@ -255,21 +272,51 @@ async function runBrowser(ctx: Ctx, browser: string, job: Job, spawn: SpawnFn, d
 // ---- The operation ----
 
 let busy = 0;
-const queue: (() => void)[] = [];
+interface Waiting { resolve(): void; reject(error: CoreError): void }
+const queue: Waiting[] = [];
 
-/** A place among the running browsers, or a failure when the deadline comes first. */
-function place(deadline: number): Promise<void> {
+/** A place among the running browsers, or a failure when the deadline comes first or the caller goes away. */
+function place(deadline: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(callerGone());
   if (busy < MAX_RUNNING) { busy++; return Promise.resolve(); }
   return new Promise((resolve, reject) => {
-    const take = () => { clearTimeout(timer); resolve(); };
-    const timer = setTimeout(() => { queue.splice(queue.indexOf(take), 1); reject(timedOut()); }, Math.max(0, deadline - Date.now()));
-    queue.push(take);
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", aborted);
+      const at = queue.indexOf(me);
+      if (at >= 0) queue.splice(at, 1);
+    };
+    const me: Waiting = { resolve: () => { done(); resolve(); }, reject: e => { done(); reject(e); } };
+    const aborted = () => me.reject(callerGone());
+    const timer = setTimeout(() => me.reject(timedOut()), Math.max(0, deadline - Date.now()));
+    signal?.addEventListener("abort", aborted, { once: true });
+    queue.push(me);
   });
 }
 /** Hands the place on. */
-function leave(): void { const next = queue.shift(); if (next) next(); else busy--; }
+function leave(): void { const next = queue.shift(); if (next) next.resolve(); else busy--; }
 
-function store(path: string, bytes: Buffer): void {
+const shotsDir = (pacerHome: string): string => join(pacerHome, "canvas", "shots");
+
+/** Removes the oldest pictures of any board until the rest fit; never `keep`. */
+export function pruneShots(pacerHome: string, keep: string, max = MAX_STORED_BYTES): void {
+  const files: { path: string; size: number; at: number }[] = [];
+  try {
+    for (const name of readdirSync(shotsDir(pacerHome), { recursive: true })) {
+      const path = join(shotsDir(pacerHome), String(name)), st = lstatSync(path, { throwIfNoEntry: false });
+      if (st?.isFile()) files.push({ path, size: st.size, at: path === keep ? Infinity : st.mtimeMs });
+    }
+  } catch { /* another cleanup got there first */ }
+  let total = 0;
+  for (const f of files.sort((a, b) => b.at - a.at)) if ((total += f.size) > max && f.path !== keep) rmSync(f.path, { force: true });
+}
+
+/** Removes the pictures of a project, or of one of its boards. */
+export function forgetShots(ctx: Ctx, projectId: string, board = ""): void {
+  try { rmSync(join(shotsDir(ctx.pacerHome), projectId, board), { recursive: true, force: true }); } catch { /* pruneShots gets them */ }
+}
+
+function store(pacerHome: string, path: string, bytes: Buffer): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   const fd = openSync(tmp, "wx", 0o600);
@@ -281,6 +328,7 @@ function store(path: string, bytes: Buffer): void {
     throw e;
   }
   pruneOldest(path);
+  pruneShots(pacerHome, path);
 }
 
 /**
@@ -292,30 +340,32 @@ export async function screenshotBoard(ctx: Ctx, projectId: string, board: string
   const deadline = Date.now() + (deps.timeoutMs ?? SCREENSHOT_TIMEOUT_MS);
   const { viewport: { w, h }, theme, view = BASE_VIEW } = opts;
   const now = reportKey(ctx, projectId, board, view);
-  const path = join(ctx.pacerHome, "canvas", "shots", projectId, board, `${now.key}-${w}x${h}-${theme}.png`);
+  const path = join(shotsDir(ctx.pacerHome), projectId, board, `${now.key}-${w}x${h}-${theme}.png`);
   const shot: Screenshot = { path, width: w, height: h };
   const stored = () => { try { return isShot(readFileSync(path), { w, h }); } catch { return false; } };
   if (stored()) return shot;
   const browser = findBrowser(ctx.env, process.platform);
   if (!browser) throw noBrowser();
-  await place(deadline);
+  await place(deadline, ctx.operation?.signal);
   try {
     // Another caller may have made it meanwhile.
     if (stored()) return shot;
-    const preview = deps.preview ?? (req => canvasPreviewRoute(req, ctx));
+    const preview = deps.preview ?? ((req, limit) => canvasPreviewRoute(req, ctx, limit));
     const own = (secret: string) => `http://127.0.0.1/canvas-preview/${secret}/${encodeURIComponent(view)}/`;
     const outside = own(randomBytes(32).toString("hex")), inside = own(now.token);
     const bytes = await runBrowser(ctx, browser, {
       viewport: { w, h }, theme, url: `${outside}${now.board.file.split(/[/\\]/).map(encodeURIComponent).join("/")}?theme=${theme}`,
-      answer(url, method) {
+      over: false,
+      answer(url, method, limit) {
         if (!url.startsWith(outside)) return null;
         const real = new URL(inside + url.slice(outside.length));
-        return real.href.startsWith(inside) && method === "GET" ? preview(new Request(real)) : null;
+        return real.href.startsWith(inside) && method === "GET" ? preview(new Request(real), limit) : null;
       },
     }, deps.spawn ?? nodeSpawn, deadline);
+    if (bytes.length > MAX_SHOT_BYTES) throw failed("The picture is too large.");
     if (!isShot(bytes, { w, h })) throw failed("The browser made no picture of that size.");
     if (reportKey(ctx, projectId, board, view).key !== now.key) throw new CoreError("conflict", "the board changed while it was rendered", "Ask for the screenshot again.");
-    store(path, bytes);
+    store(ctx.pacerHome, path, bytes);
     return shot;
   } finally { leave(); }
 }

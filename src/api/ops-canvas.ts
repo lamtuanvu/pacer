@@ -36,7 +36,7 @@ import {
 import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
 import { requestReport, type ReportOptions } from "../canvas/report";
-import { screenshotBoard } from "../canvas/screenshot";
+import { forgetShots, screenshotBoard } from "../canvas/screenshot";
 import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
@@ -623,6 +623,7 @@ export const canvasOps: Record<string, OpDef> = {
       try { boards = scanProject(ctx, p.id, { commit: false }).state.boards; } catch { /* a gone folder: no boards to report */ }
       closeProject(ctx, p.id);
       forgetProjectState(ctx, p.id);
+      forgetShots(ctx, p.id);
       // A project removal implies its boards' removal; both are said, for subscribers that track boards.
       await publish(ctx, [
         ...boards.map(b => ({ type: "entity" as const, data: { kind: "canvas_board" as const, id: `${p.id}/${boardKey(b)}`, removed: true as const } })),
@@ -718,7 +719,7 @@ export const canvasOps: Record<string, OpDef> = {
         return rest;
       });
       writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards }), root, { base: access.view === BASE_VIEW });
-      if (access.view === BASE_VIEW) clearApproval(ctx, p.id, p.board);
+      if (access.view === BASE_VIEW) { clearApproval(ctx, p.id, p.board); forgetShots(ctx, p.id, p.board); }
       return settled(ctx, access, p.id);
     },
   }),
