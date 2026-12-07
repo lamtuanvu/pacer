@@ -238,6 +238,30 @@ the default Stop hook can block a planner twice for the same message set. Set
 `messaging.hooks.stop` to `inject_only` or `off` to opt out of blocking. Hooks
 do not mark messages read; answer or mark them read after handling them.
 
+## Design canvas
+
+`pacer canvas` manages design canvas projects (a folder with `canvas.json` and
+standard HTML boards) and does everything the canvas screen does except show the
+picture. Every subcommand accepts `--json`; paths are resolved to absolute paths.
+
+```
+pacer canvas list
+pacer canvas open <path>
+pacer canvas create <path> --name <name>
+pacer canvas show <id>
+pacer canvas boards <id>
+pacer canvas board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop]
+pacer canvas board remove <id> <board>
+pacer canvas revisions <id> <board>
+pacer canvas restore <id> <board> <hash>
+pacer canvas export <id> --out <dir>
+pacer canvas close <id>
+```
+
+`show` prints one line per board: id, status, view, problem (`-` when none) and title.
+Writes read the project's current revision first and send it as `expect_rev`, so a
+concurrent change returns `conflict`. Setting `approved` is for the person.
+
 ## Setup
 
 `pacer init [--planner <id>] [--yes] [--agents a,b] [--no-dashboard] [--json]`
