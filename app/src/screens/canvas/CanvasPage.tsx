@@ -1,0 +1,268 @@
+/** The design canvas screen (boards 29 and 29b): a project's boards as live previews, incoming boards from tasks, status and revisions. */
+import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import styles from "./canvas.css" with { type: "text" };
+import { Alert } from "../../ds/Alert";
+import { Button, IconButton } from "../../ds/Button";
+import { SegmentedControl } from "../../ds/Patterns";
+import { Pill } from "../../ds/Pill";
+import { canvasStore, type Signal } from "../../data/canvas";
+import { hrefFor, routes, type RouteQuery } from "../../router";
+import { FrameSlot, useFrame, useFrameHeading } from "../../shell/slots";
+import { TaskContext } from "../task-shared";
+import { usePanZoom } from "../use-pan-zoom";
+import { ZOOM_STEP, type BoardView } from "../runs/live-board-view";
+import type { BoardState } from "../../../../src/canvas/scan";
+import type { BoardStatus } from "../../../../src/canvas/schema";
+import type { ApiEvent } from "../../../../src/api/protocol";
+import { clampCanvasZoom, fitToBoards, LABEL_ROOM, ZOOM_MAX, ZOOM_MIN } from "./canvas-layout";
+import { boardKeyOf, CanvasStage, layoutBoards } from "./CanvasStage";
+import { CREATE_COMMAND, OpenFolderForm, ProjectPicker } from "./ProjectPicker";
+import { CanvasSidePanel, type CanvasPanelTab, type NumberedRevision } from "./SidePanel";
+import { RevisionCompare } from "./RevisionCompare";
+
+const styledDocuments = new WeakSet<Document>();
+function useCanvasStyles() {
+  useEffect(() => {
+    if (styledDocuments.has(document)) return;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(styles);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    styledDocuments.add(document);
+  }, []);
+}
+
+/** Re-render when a store signal changes. */
+function useSignal<T>(s: Signal<T>): T {
+  const [value, setValue] = useState(s.value);
+  useEffect(() => { setValue(() => s.value); return s.subscribe(next => setValue(() => next)); }, [s]);
+  return value;
+}
+
+/** Frame widths for the viewport toggle (phone, tablet, desktop). */
+export const VIEWPORT_WIDTHS = { phone: 375, tablet: 768, desktop: 1440 } as const;
+type Viewport = keyof typeof VIEWPORT_WIDTHS;
+const VIEWPORT_ICONS: Record<Viewport, string> = {
+  desktop: "M3 4h18v12H3zM8 20h8M12 16v4",
+  tablet: "M5 3h14v18H5zM11 18h2",
+  phone: "M7 3h10v18H7zM11 18h2",
+};
+/** Used when the stage cannot be measured (before layout, or a test DOM). */
+const FALLBACK_STAGE = { width: 1200, height: 800 };
+
+/** The chrome theme (stage backdrop) is remembered per project on this device; previews are not themed. */
+const THEME_KEY = "pacer.canvas.theme";
+function savedThemes(): Record<string, "light" | "dark"> {
+  try { const v = JSON.parse(globalThis.localStorage?.getItem(THEME_KEY) ?? "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+function saveTheme(project: string, theme: "light" | "dark") {
+  try { globalThis.localStorage?.setItem(THEME_KEY, JSON.stringify({ ...savedThemes(), [project]: theme })); } catch { /* storage unavailable: the choice lasts this visit */ }
+}
+
+const go = (hash: string) => { location.hash = hash; };
+/** Selecting a board records it in the address without a new history entry or a route change. */
+function recordBoard(href: string) {
+  try { if (typeof history !== "undefined" && history.replaceState) history.replaceState(history.state, "", href); } catch { /* address bar is informational */ }
+}
+
+function EmptyCanvas({ projects, onChoose, onOpenFolder }: { projects: { id: string; name: string; boards: number }[]; onChoose: (id: string) => void; onOpenFolder: (path: string) => Promise<void> }) {
+  const [copied, setCopied] = useState("");
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(CREATE_COMMAND); setCopied("Command copied"); } catch { setCopied("Copy failed; select the command and copy it"); }
+  };
+  return <div className="cv-stage cv-stage--center">
+    <section className="cv-card" aria-labelledby="cv-empty-title">
+      <svg className="cv-card__icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18M17 3v18M3 7h18M3 17h18" /></svg>
+      <h2 id="cv-empty-title" className="cv-card__title">No canvas project open</h2>
+      <p className="cv-card__text">A canvas project is a folder with a <code className="cv-mono">canvas.json</code> and one HTML file per board. Agents create one when they start design work. To make one yourself, run:</p>
+      <div className="cv-command"><code className="cv-mono">{CREATE_COMMAND}</code><IconButton size="sm" variant="quiet" aria-label="Copy command" title="Copy command" onClick={() => void copy()}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9zM5 15V5a2 2 0 0 1 2-2h10" /></svg></IconButton></div>
+      <p className="sr-only" role="status" aria-live="polite">{copied}</p>
+      {projects.length > 0 && <div className="cv-card__projects" role="group" aria-label="Open projects">
+        {projects.map(p => <Button key={p.id} size="sm" onClick={() => onChoose(p.id)}>{p.name} · {p.boards} {p.boards === 1 ? "board" : "boards"}</Button>)}
+      </div>}
+      <OpenFolderForm onOpen={onOpenFolder} />
+      <span className="cv-cap">A folder that already has a canvas.json</span>
+    </section>
+  </div>;
+}
+
+export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?: string; board?: string; query: RouteQuery }) {
+  useCanvasStyles();
+  const { state: app, api } = useContext(TaskContext);
+  const store = useMemo(() => canvasStore(api), [api]);
+  const projects = useSignal(store.projects), state = useSignal(store.state), message = useSignal(store.message);
+  const frame = useFrame(), side = !!frame && !frame.inline;
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [tab, setTab] = useState<CanvasPanelTab>("boards");
+  const [viewports, setViewports] = useState<Record<string, Viewport>>({});
+  const [theme, setTheme] = useState<"light" | "dark">(() => (projectId && savedThemes()[projectId]) || "light");
+  const [busy, setBusy] = useState(false);
+  const [revisions, setRevisions] = useState<NumberedRevision[] | null>(null);
+  const [revisionsError, setRevisionsError] = useState<string | null>(null);
+  const [compare, setCompare] = useState<{ older: NumberedRevision; newer: NumberedRevision } | null>(null);
+  const supported = !app.features.ops.size || app.features.ops.has("canvas.project.get");
+  const name = state?.project.name ?? null;
+  useFrameHeading(name ? { title: `Canvas · ${name}` } : null);
+
+  // The project list and the open project load on arrival and again after a reconnect (events may have been missed).
+  const applied = useRef(0);
+  useEffect(() => {
+    if (!supported) return;
+    let active = true;
+    setLoadError(null);
+    applied.current = Math.max(0, ...(app.canvas ?? []).map(e => e.seq));
+    void store.list().catch(() => { /* the picker shows what it has; the project load reports errors */ });
+    if (!projectId) { setLoaded(true); return; }
+    store.open(projectId).then(() => { if (active) setLoaded(true); }, (e: unknown) => {
+      if (active) { setLoadError(e instanceof Error ? e.message : String(e)); setLoaded(true); }
+    });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- app.canvas is read for its cursor only
+  }, [store, projectId, app.connectionRevision, supported]);
+
+  // Live updates: apply canvas events newer than the last one applied, once the project state is here.
+  useEffect(() => {
+    if (!state) return;
+    const fresh = (app.canvas ?? []).filter((e: ApiEvent) => e.seq > applied.current);
+    for (const e of fresh) store.applyEvent(e);
+    if (fresh.length) applied.current = fresh.at(-1)!.seq;
+  }, [app.canvas, state, store]);
+
+  const boards = state?.boards ?? [];
+  const frameWidth = (b: BoardState) => viewports[boardKeyOf(b)] ? VIEWPORT_WIDTHS[viewports[boardKeyOf(b)]!] : b.w;
+  const laidOut = useMemo(() => layoutBoards(boards, frameWidth), [boards, viewports]);
+  const sections = useMemo(() => new Map<string, string>(), []);
+
+  // Selection: the route's board (base first) on arrival; a board that disappears drops the selection.
+  useEffect(() => {
+    if (!routeBoard || !state) return;
+    const match = boards.find(b => b.id === routeBoard && !b.incoming) ?? boards.find(b => b.id === routeBoard);
+    if (match) setSelected(boardKeyOf(match));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per route board and project load
+  }, [routeBoard, !!state]);
+  const current = boards.find(b => boardKeyOf(b) === selected) ?? null;
+  const select = (key: string) => {
+    setSelected(key);
+    const b = boards.find(x => boardKeyOf(x) === key);
+    if (b && !b.incoming && projectId) recordBoard(hrefFor(routes.canvas(projectId, b.id), query));
+  };
+
+  // Revisions of the selected board, refetched when its content changes.
+  useEffect(() => {
+    setRevisions(null); setRevisionsError(null); setCompare(null);
+    if (!current) return;
+    let active = true;
+    store.revisions(current.id, current.view).then(
+      list => { if (active) setRevisions(list.map((r, i) => ({ ...r, n: i + 1 }))); },
+      (e: unknown) => { if (active) setRevisionsError(e instanceof Error ? e.message : String(e)); });
+    return () => { active = false; };
+  }, [store, current?.view, current?.id, current?.hash]);
+
+  // Camera: fit once per project when its boards arrive; the person's view is kept after that.
+  const stageRef = useRef<HTMLElement>(null);
+  const fit = (s: { width: number; height: number }): BoardView => { const c = fitToBoards(laidOut, { w: s.width, h: s.height - LABEL_ROOM }); return { x: c.x, y: c.y + LABEL_ROOM, k: c.zoom }; };
+  const zoom = (v: BoardView, factor: number, cx: number, cy: number): BoardView => {
+    const k = clampCanvasZoom(v.k * factor);
+    if (k === v.k) return v;
+    const ratio = k / v.k, round = (n: number) => Math.round(n * 100) / 100;
+    return { x: round(cx - (cx - v.x) * ratio), y: round(cy - (cy - v.y) * ratio), k: Math.round(k * 10000) / 10000 };
+  };
+  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: "All boards fitted to the window", zoom, skipDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan" });
+  const fittedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!state || !laidOut.length || fittedFor.current === state.project.id) return;
+    fittedFor.current = state.project.id;
+    pan.setView(fit(pan.size()));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fit once per project
+  }, [state?.project.id, laidOut.length]);
+
+  const setStatus = async (status: BoardStatus) => {
+    if (!current) return;
+    setBusy(true);
+    try { await store.setBoard(current.id, { status }); } finally { setBusy(false); }
+  };
+  const restore = async (r: NumberedRevision) => {
+    if (!current) return;
+    setBusy(true);
+    try { if (await store.restore(current.id, r.hash)) setCompare(null); } finally { setBusy(false); }
+  };
+  const openFolder = async (path: string) => { const id = await store.openFolder(path); go(hrefFor(routes.canvas(id), query)); };
+  const choose = (id: string) => go(hrefFor(routes.canvas(id), query));
+  const chooseTheme = (t: "light" | "dark") => { setTheme(t); if (projectId) saveTheme(projectId, t); };
+
+  const pct = Math.round(pan.view.k * 100);
+  const baseView = state?.views.find(v => v.view === "base");
+  const incoming = boards.filter(b => b.incoming).length;
+  const stageLabel = `Boards, ${pct}% zoom. Arrow keys pan, plus and minus zoom, 0 fits.`;
+  const viewportChoice: Viewport | "" = current ? viewports[boardKeyOf(current)] ?? current.viewport ?? "" : "";
+
+  const panel = state && <CanvasSidePanel boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}
+    revisions={revisions} revisionsError={revisionsError} onStatus={s => void setStatus(s)} busy={busy}
+    onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} />;
+
+  const toolbar = <div className="cv-toolbar" role="group" aria-label="Canvas tools">
+    <ProjectPicker projects={projects} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
+    {state && <code className="cv-mono cv-muted cv-toolbar__where">{state.project.relPath ?? state.project.root}</code>}
+    {state && <><span className="cv-sep" aria-hidden="true" />
+      <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">base</code>
+        {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap">· base checkout{incoming ? `, ${incoming} incoming from ${incoming === 1 ? "a task" : "tasks"}` : ""}</span>}</span></>}
+    <span className="cv-grow" />
+    {state && boards.length > 0 && !compare && <>
+      <div className="cv-toolbar__group" role="group" aria-label="Zoom">
+        <IconButton size="sm" variant="quiet" aria-label="Zoom out (−)" title="Zoom out (−)" disabled={pan.view.k <= ZOOM_MIN} onClick={() => pan.act({ type: "zoom", factor: 1 / ZOOM_STEP })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></IconButton>
+        <span className="cv-zoom" aria-hidden="true">{pct}%</span>
+        <IconButton size="sm" variant="quiet" aria-label="Zoom in (+)" title="Zoom in (+)" disabled={pan.view.k >= ZOOM_MAX} onClick={() => pan.act({ type: "zoom", factor: ZOOM_STEP })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></IconButton>
+        <Button size="sm" variant="quiet" aria-label="Fit all boards (0)" title="Fit all boards (0)" onClick={() => pan.act({ type: "fit" })}>Fit</Button>
+      </div>
+      <span className="cv-sep" aria-hidden="true" />
+      <SegmentedControl label="Canvas theme" value={theme} onChange={v => chooseTheme(v as "light" | "dark")}
+        options={[{ value: "light", label: "Light", buttonProps: { title: "Light canvas background" } }, { value: "dark", label: "Dark", buttonProps: { title: "Dark canvas background" } }]} />
+      {current && <SegmentedControl label={`Viewport of ${current.title || current.id}`} value={viewportChoice}
+        onChange={v => setViewports(all => ({ ...all, [boardKeyOf(current)]: v as Viewport }))}
+        options={(["desktop", "tablet", "phone"] as const).map(v => ({ value: v,
+          label: <><svg viewBox="0 0 24 24" aria-hidden="true"><path d={VIEWPORT_ICONS[v]} /></svg><span className="sr-only">{v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"}</span></>,
+          buttonProps: { title: `${v === "desktop" ? "Desktop" : v === "tablet" ? "Tablet" : "Phone"} · ${VIEWPORT_WIDTHS[v]} wide` } }))} />}
+    </>}
+  </div>;
+
+  let body;
+  if (!supported) body = <div className="cv-stage cv-stage--center"><Alert tone="warning" title="Canvas needs a newer pacer service">Update pacer, then reopen this screen.</Alert></div>;
+  else if (!projectId) body = <EmptyCanvas projects={projects} onChoose={choose} onOpenFolder={openFolder} />;
+  else if (loadError && !state) body = <div className="cv-stage cv-stage--center"><Alert tone="error" title="The canvas project could not be opened">{loadError}</Alert></div>;
+  else if (!state) body = <div className="cv-stage cv-stage--center"><p className="cv-cap">{loaded ? "" : "Loading the canvas…"}</p></div>;
+  else if (baseView?.state === "missing") body = <div className="cv-stage cv-stage--center">
+    <section className="cv-card" aria-labelledby="cv-missing-title">
+      <h2 id="cv-missing-title" className="cv-card__title">This view's folder is missing</h2>
+      <p className="cv-card__text"><code className="cv-mono">{state.project.relPath ?? state.project.root}</code> is no longer where it was{state.project.repo ? " in the main checkout" : ""}. It was moved, deleted or is on another branch. Revisions are kept.</p>
+      <OpenFolderForm onOpen={openFolder} />
+      <div><Button size="sm" onClick={() => setTab("revisions")}>Show revisions</Button></div>
+      <span className="cv-cap">Reopening the folder recovers the view. A missing task worktree marks only that task's incoming boards.</span>
+    </section>
+  </div>;
+  else if (compare && current) body = <RevisionCompare board={current} previewBase={state.preview_base} older={compare.older} newer={compare.newer}
+    currentN={revisions?.length ?? compare.newer.n} onRestore={r => void restore(r)} onClose={() => setCompare(null)} busy={busy} />;
+  else if (!boards.length) body = <div className="cv-stage cv-stage--center"><section className="cv-card" aria-labelledby="cv-noboards-title">
+    <h2 id="cv-noboards-title" className="cv-card__title">No boards yet</h2>
+    <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p>
+  </section></div>;
+  else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} view={pan.view} viewport={pan.size()} stageRef={stageRef} handlers={pan.handlers}
+    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} dark={theme === "dark"} />;
+
+  return <div className="cv">
+    <h1 className="sr-only">{name ? `Canvas · ${name}` : "Canvas"}</h1>
+    {toolbar}
+    {state?.project.indexError && <div className="cv-banner" role="status" data-index-error="">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 16H3zM12 10v4M12 17h.01" /></svg>
+      <span className="cv-banner__text"><span><strong>canvas.json could not be read:</strong> <code className="cv-mono">{state.project.indexError}</code>. Showing the last good version.</span>
+        <span className="cv-cap">The canvas updates on its own once the file is valid again. Board files still update live.</span></span>
+    </div>}
+    {message && <Alert tone="warning" title="Not saved" compact>{message}</Alert>}
+    <p className="sr-only" role="status" aria-live="polite">{pan.announce}</p>
+    <div className="cv-body">
+      {body}
+      {panel && (side ? <FrameSlot name="right">{panel}</FrameSlot> : <div className="cv-inline-panel">{panel}</div>)}
+    </div>
+  </div>;
+}

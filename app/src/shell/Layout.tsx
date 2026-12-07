@@ -142,8 +142,10 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
   // Dispatcher › Agents puts its agent list, and Who can run what its profiles and task preview, in the right panel.
   const agentsPanels = !narrow && wide && route.name === "settings" && (route.section === "agents" || route.section === "rules");
   const setupPanels = !narrow && wide && route.name === "setup";
+  // The canvas lists its boards and revisions in the right panel.
+  const canvasPanels = !narrow && wide && route.name === "canvas";
   const taskPanels = !narrow && wide && route.name === "terminal" && !!context && !state.sessionEnded;
-  const rightInspector = workPanels || newTaskPanels || tasksPanels || tracePanels || agentsPanels;
+  const rightInspector = workPanels || newTaskPanels || tasksPanels || tracePanels || agentsPanels || canvasPanels;
   // Both panels start open only where the session keeps room beside them; a saved choice always wins.
   const roomy = typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches;
   const [tasksOpen, setTasksOpen] = usePanelState("tasks", roomy);
@@ -152,9 +154,9 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
   const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null), [leftSlot, setLeftSlot] = useState<HTMLElement | null>(null);
   const [rightSlot, setRightSlot] = useState<HTMLElement | null>(null), [heading, setHeading] = useState<FrameHeading | null>(null);
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
-  const slots = useMemo(() => ({ title: titleSlot, actions: actionSlot, left: leftSlot, right: rightSlot, header: headerSlot, inline: !taskPanels && !workPanels && !newTaskPanels && !tasksPanels && !tracePanels && !agentsPanels && !setupPanels, heading: setHeading,
+  const slots = useMemo(() => ({ title: titleSlot, actions: actionSlot, left: leftSlot, right: rightSlot, header: headerSlot, inline: !taskPanels && !workPanels && !newTaskPanels && !tasksPanels && !tracePanels && !agentsPanels && !setupPanels && !canvasPanels, heading: setHeading,
     sessions: workPanels ? { open: scopeOpen, toggle: () => setScopeOpen(!scopeOpen) } : taskPanels ? { open: tasksOpen, toggle: () => setTasksOpen(!tasksOpen) } : undefined,
-    details: rightInspector ? { open: inspectorOpen, toggle: () => setInspectorOpen(!inspectorOpen) } : taskPanels ? { open: detailsOpen, toggle: () => setDetailsOpen(!detailsOpen) } : undefined }), [titleSlot, actionSlot, leftSlot, rightSlot, headerSlot, taskPanels, tasksOpen, detailsOpen, workPanels, scopeOpen, inspectorOpen, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, rightInspector, route.name]);
+    details: rightInspector ? { open: inspectorOpen, toggle: () => setInspectorOpen(!inspectorOpen) } : taskPanels ? { open: detailsOpen, toggle: () => setDetailsOpen(!detailsOpen) } : undefined }), [titleSlot, actionSlot, leftSlot, rightSlot, headerSlot, taskPanels, tasksOpen, detailsOpen, workPanels, scopeOpen, inspectorOpen, newTaskPanels, tasksPanels, tracePanels, agentsPanels, setupPanels, canvasPanels, rightInspector, route.name]);
   // One terminal screen at a time, and only where the full desktop frame (and a service connection) exists.
   const dockAvailable = showStatusBar && wide && !!context && route.name !== "terminal" && !state.sessionEnded;
   const toggleDock = () => {
@@ -233,7 +235,7 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
     left={settings || setupRail || tasks || (workPanels && scopeOpen && <aside className="pc-side-panel pc-side-panel--left pc-side-panel--wide pc-scope-panel" aria-label="Scope"><div id="pc-side-panel-left" ref={setLeftSlot} className="pc-frame-slot" /></aside>)}
     right={details || (rightInspector && inspectorOpen && <aside className="pc-side-panel pc-side-panel--right" aria-label="Inspector"><div id="pc-side-panel-right" ref={setRightSlot} className="pc-frame-slot" /></aside>)}
     live={offlineBanner && !state.connected && state.snapshot ? <OfflineNotice lastUpdate={state.snapshot.at} updating={updateInProgress(state.jobs)} /> : desktopWarning ? <DesktopWarningBar warning={desktopWarning} /> : state.connected && state.snapshot?.service?.waiting?.kind === "folder" ? <div className="connection-bar"><span className="connection-bar__glyph" aria-hidden="true">◐</span><span>pacer is waiting to read {state.snapshot.service.waiting.path}. The app remains available while it waits.</span></div> : null}
-    mainClass={`pc-main${taskPanels?" pc-main--workbench":""}${loading || !outdated && ["task-failure","task-review","new-task","insights","dispatch","review","settings","hosts","add-executor","sessions","terminal","setup"].includes(route.name)?" pc-main--canvas":""}`}
+    mainClass={`pc-main${taskPanels?" pc-main--workbench":""}${loading || !outdated && ["task-failure","task-review","new-task","insights","canvas","dispatch","review","settings","hosts","add-executor","sessions","terminal","setup"].includes(route.name)?" pc-main--canvas":""}`}
     main={loading ? <Skeleton layout={SETTINGS.has(loadingRoute.name) ? "settings" : ["task-review", "task-failure"].includes(loadingRoute.name) ? "task" : loadingRoute.name === "sessions" ? (loadingRoute.id ? "task" : "list") : loadingRoute.name === "review" ? "list" : "dashboard"} label={loadingRoute.name === "sessions" && loadingRoute.id ? "Loading the task" : `Loading ${loadingRoute.name === "sessions" ? "tasks" : loadingRoute.name === "review" ? "Needs you" : SETTINGS.has(loadingRoute.name) ? "settings" : "Dispatch"}`} /> : route.name === "loading" ? <p role="status">Checking setup…</p> : outdated ? <section className="pc-notice"><SectionHeading>Update pacer to use this view</SectionHeading><p>This screen needs a newer pacer service. Run <code>pacer update</code>, then reload this page.</p></section> : <DensityContext.Provider value={SETTINGS.has(route.name) ? "settings" : density}>{children}</DensityContext.Provider>}
     overlay={assistantAvailable && <AssistantLoader route={route} narrow={narrow} repo={repo} repoLabel={repoLabel} onNewTask={onDelegate} />}
     dock={dockAvailable && dockOpen && <TerminalDock query={route.query} folder={(route.name === "sessions" && route.id ? state.snapshot?.tasks.find(task => task.id === route.id)?.worktree : undefined) ?? state.snapshot?.repos?.find(item => item.key === repo)?.path} close={toggleDock} />}

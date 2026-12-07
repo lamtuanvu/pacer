@@ -1,0 +1,95 @@
+/** One board on the canvas: title, status and origin in words, and its live preview in a sandboxed frame. */
+import type { JSX } from "preact";
+import { AgentMark } from "../../ds/AgentMark";
+import { Pill } from "../../ds/Pill";
+import { executorLabel } from "../../../../src/view-model/words";
+import type { BoardState } from "../../../../src/canvas/scan";
+import type { BoardStatus } from "../../../../src/canvas/schema";
+
+/**
+ * The one place a board preview URL is built: `<preview_base><view>/<file>`, plus `?rev=<hash>` for a recorded
+ * revision. The browser app loads it from its own origin; the desktop app (Task 10) changes only this function.
+ */
+export function previewSrc(previewBase: string, board: Pick<BoardState, "view" | "file">, rev?: string): string {
+  const path = board.file.split(/[/\\]/).map(encodeURIComponent).join("/");
+  return `${previewBase}${encodeURIComponent(board.view)}/${path}${rev ? `?rev=${encodeURIComponent(rev)}` : ""}`;
+}
+
+export const STATUS_WORDS: Record<BoardStatus, { label: string; tone: "neutral" | "info" | "good" }> = {
+  draft: { label: "Draft", tone: "neutral" },
+  ready: { label: "Ready", tone: "info" },
+  approved: { label: "Approved", tone: "good" },
+};
+export const PROBLEM_WORDS = {
+  missing_file: { label: "File missing", short: "File missing", tone: "bad" as const },
+  too_large: { label: "Too large to preview", short: "Too large", tone: "warn" as const },
+};
+/** "codex" reads Codex; an incoming board from an unknown task reads "a task". */
+export const authorLabel = (author: string | undefined): string => !author || author === "task" ? "a task" : executorLabel(author);
+export const taskOf = (view: string): string | null => view.startsWith("task:") ? view.slice(5) : null;
+
+/** The board's accessible name: title, origin, status, problem and selection, in words. */
+export function boardLabel(board: BoardState, selected: boolean, baseTitle?: string): string {
+  const parts = [board.title || board.id];
+  if (board.incoming) parts.push(`incoming from ${authorLabel(board.author)}`);
+  parts.push(STATUS_WORDS[board.status]?.label ?? board.status);
+  if (board.variantOf && baseTitle) parts.push(`variant of ${baseTitle}`);
+  if (board.problem) parts.push(PROBLEM_WORDS[board.problem].label.toLowerCase());
+  if (selected) parts.push("selected");
+  return parts.join(", ");
+}
+
+export function BoardProblem({ board }: { board: BoardState }) {
+  if (!board.problem) return null;
+  const words = PROBLEM_WORDS[board.problem];
+  return <div className={`cv-problem cv-problem--${words.tone}`}>
+    <strong>{words.label}</strong>
+    <span className="cv-cap"><code className="cv-mono">{board.file}</code>{board.problem === "missing_file" ? " is listed in canvas.json but is not in the folder." : " is over 5 MiB. It is listed but not shown or recorded."}</span>
+  </div>;
+}
+
+/** The sandboxed preview frame. Never add allow-same-origin: the board is untrusted HTML. */
+export function PreviewFrame({ src, title, width, height, scale, interactive = true }: { src: string; title: string; width: number; height: number; scale: number; interactive?: boolean }) {
+  return <iframe className="cv-frame" src={src} title={title} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"
+    width={width} height={height} tabIndex={interactive ? 0 : -1} style={{ transform: `scale(${scale})` }} />;
+}
+
+export function BoardFrame({ board, previewBase, zoom, frameWidth, live, selected, baseTitle, onSelect, position }: {
+  board: BoardState;
+  previewBase: string;
+  zoom: number;
+  /** The width the frame renders at (the viewport preset, or the board's own width). */
+  frameWidth: number;
+  /** In or near the view: mount the frame. Off screen: a placeholder keeps the board's place and name. */
+  live: boolean;
+  selected: boolean;
+  baseTitle?: string;
+  onSelect: () => void;
+  /** Screen position of the board's box, relative to the camera origin. */
+  position: { x: number; y: number };
+}) {
+  const key = `${board.view}/${board.id}`, status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft;
+  const task = taskOf(board.view);
+  const onKeyDown = (e: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); }
+  };
+  return <div className={`cv-board${selected ? " is-selected" : ""}${board.incoming ? " is-incoming" : ""}`} data-board={key} tabIndex={0} role="group"
+    aria-label={boardLabel(board, selected, baseTitle)} aria-current={selected ? "true" : undefined}
+    style={{ transform: `translate(${position.x}px, ${position.y}px)` }} onClick={onSelect} onKeyDown={onKeyDown}>
+    <div className="cv-board__head">
+      {board.incoming && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
+      <span className="cv-board__title">{board.title || board.id}</span>
+      {board.incoming && <span className="cv-incoming">Incoming</span>}
+      <span className="cv-grow" />
+      <Pill tone={status.tone}>{status.label}</Pill>
+    </div>
+    <div className="cv-board__box">
+      {/* SVG width/height attributes size the box to the board at this zoom without inline lengths. */}
+      <svg className="cv-sizer" aria-hidden="true" width={Math.max(1, frameWidth * zoom)} height={Math.max(1, board.h * zoom)} />
+      {board.problem ? <BoardProblem board={board} />
+        : live && board.hash ? <PreviewFrame key={board.hash} src={previewSrc(previewBase, board)} title={board.title || board.id} width={frameWidth} height={board.h} scale={zoom} interactive={selected} />
+        : <div className="cv-placeholder" data-placeholder=""><span className="cv-cap">{live ? "Loading…" : "Preview loads when in view"}</span></div>}
+    </div>
+    {board.incoming && <span className="cv-cap cv-board__origin">{authorLabel(board.author)}{task ? <> · task <code className="cv-mono">{task}</code></> : null}{board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}</span>}
+  </div>;
+}

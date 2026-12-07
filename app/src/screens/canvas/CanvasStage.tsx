@@ -1,0 +1,61 @@
+/** The pannable canvas: boards at their index positions, incoming boards beside their base, frames only for boards in view. */
+import type { JSX, RefObject } from "preact";
+import type { BoardState } from "../../../../src/canvas/scan";
+import { Kbd } from "../../ds/Kbd";
+import type { BoardView } from "../runs/live-board-view";
+import { BoardFrame } from "./BoardFrame";
+import { placeIncoming, sectionTitle, visibleBoards } from "./canvas-layout";
+
+export type LaidOutBoard = BoardState & { key: string; frameWidth: number };
+export const boardKeyOf = (b: Pick<BoardState, "view" | "id">): string => `${b.view}/${b.id}`;
+
+/**
+ * Canvas positions: base boards where the index puts them, at their frame width; each incoming board beside the base
+ * board it changes or varies (same id, else variantOf), or right of everything when it has none.
+ */
+export function layoutBoards(boards: BoardState[], frameWidth: (b: BoardState) => number): LaidOutBoard[] {
+  const out: LaidOutBoard[] = boards.filter(b => !b.incoming).map(b => ({ ...b, key: boardKeyOf(b), frameWidth: frameWidth(b), w: frameWidth(b) }));
+  const base = (b: BoardState) => out.find(o => !o.incoming && o.id === b.id) ?? (b.variantOf ? out.find(o => !o.incoming && o.id === b.variantOf) : undefined);
+  for (const b of boards.filter(b => b.incoming)) {
+    const w = frameWidth(b), at = placeIncoming(base(b), out, { w, h: b.h });
+    out.push({ ...b, ...at, w, key: boardKeyOf(b), frameWidth: w });
+  }
+  return out;
+}
+
+/** One label per section, above its first board. */
+function sectionAnchors(boards: LaidOutBoard[], titles: Map<string, string>): { id: string; title: string; count: number; x: number; y: number }[] {
+  const groups = new Map<string, LaidOutBoard[]>();
+  for (const b of boards) if (!b.incoming && b.section) groups.set(b.section, [...(groups.get(b.section) ?? []), b]);
+  return [...groups].map(([id, list]) => ({ id, title: sectionTitle(titles, id), count: list.length, x: Math.min(...list.map(b => b.x)), y: Math.min(...list.map(b => b.y)) }));
+}
+
+export function CanvasStage({ boards, previewBase, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, dark }: {
+  boards: LaidOutBoard[];
+  previewBase: string;
+  view: BoardView;
+  viewport: { width: number; height: number };
+  stageRef: RefObject<HTMLElement>;
+  handlers: Pick<JSX.HTMLAttributes<HTMLElement>, "onKeyDown" | "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onWheel">;
+  dragging: boolean;
+  selected: string | null;
+  onSelect: (key: string) => void;
+  sections: Map<string, string>;
+  label: string;
+  dark: boolean;
+}) {
+  const live = new Set(visibleBoards(boards, { x: view.x, y: view.y, zoom: view.k }, { w: viewport.width, h: viewport.height }).map(b => b.key));
+  const titles = new Map(boards.filter(b => !b.incoming).map(b => [b.id, b.title || b.id]));
+  return <section ref={stageRef} className={`cv-stage${dragging ? " is-dragging" : ""}${dark ? " cv-stage--dark" : ""}`} data-stage="" tabIndex={0}
+    aria-label={label} aria-roledescription="canvas" {...handlers}>
+    <div className="cv-world" data-world="" style={{ transform: `translate(${view.x}px, ${view.y}px)` }}>
+      {sectionAnchors(boards, sections).map(s => <div key={s.id} className="cv-section" style={{ transform: `translate(${s.x * view.k}px, ${s.y * view.k}px)` }}>
+        <span className="cv-section__label"><span className="cv-label">{s.title}</span><span className="cv-cap"> · {s.count} {s.count === 1 ? "board" : "boards"}</span></span>
+      </div>)}
+      {boards.map(b => <BoardFrame key={b.key} board={b} previewBase={previewBase} zoom={view.k} frameWidth={b.frameWidth} live={live.has(b.key)}
+        selected={selected === b.key} baseTitle={b.variantOf ? titles.get(b.variantOf) : b.incoming ? titles.get(b.id) : undefined}
+        onSelect={() => onSelect(b.key)} position={{ x: b.x * view.k, y: b.y * view.k }} />)}
+    </div>
+    <p className="cv-hint cv-cap" aria-hidden="true">Drag or arrow keys to pan · <Kbd size="sm">+</Kbd> <Kbd size="sm">−</Kbd> zoom · <Kbd size="sm">0</Kbd> fits</p>
+  </section>;
+}

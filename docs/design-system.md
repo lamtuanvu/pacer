@@ -679,7 +679,8 @@ Tooltip uses `text`, optional `shortcut` and one VNode trigger. Hover or focus o
 ### Canvas shell icons and refresh feedback
 
 `Icon` retains the 24-unit viewBox and 1.8 stroke. Activity navigation uses
-`activity-dispatch`, `needs-you`, `task-checklist`, `activity-insights` and
+`activity-dispatch`, `needs-you`, `task-checklist`, `activity-insights`,
+`activity-canvas` (the Canvas entry, desktop rail only) and
 `activity-terminal` from
 `docs/design/project/ActivityBar.dc.html`. Rail icons remain 20px through the
 existing size token; `add-plugin` remains 18px. The plugin check-square uses
