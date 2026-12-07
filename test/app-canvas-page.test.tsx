@@ -498,3 +498,25 @@ test("a task view whose canvas.json is unreadable says so (I2)", async () => {
   expect(text(banner)).toContain("task t-1205");
   expect(text(banner)).toContain("canvas.json is not valid JSON");
 });
+
+test("the page offers layout reports for the project it shows, from its load until it is left", async () => {
+  const handlers = { "canvas.project.get": () => spread(), "client.control.enroll": () => ({ client_id: "c", worker_token: "t" }), "client.control.claim": () => null };
+  const ops = new Set([...CANVAS_OPS, "canvas.board.report"]);
+  const state = (control: number) => stateWith({ features: { ...initialState().features, ops }, invalidations: { control } });
+  const page = await open(handlers, undefined, state(0));
+  const claims = () => page.calls.filter(c => c.op === "client.control.claim").length;
+  await until(() => claims() === 1, 3000);
+  expect(page.calls.filter(c => c.op === "client.control.enroll").map(c => c.params)).toEqual([{ kind: "app", window: "main", features: [`canvas.report:${PROJECT_ID}`] }]);
+  await page.rerender(state(1));
+  await until(() => claims() === 2, 3000);
+  await unmount(dom!); dom!.restore(); dom = null;
+  expect(claims()).toBe(2);
+  for (const [props, with_] of [[{}, handlers], [{ projectId: PROJECT_ID }, { ...handlers, "canvas.project.get": () => { throw Error("could not"); } }]] as const) {
+    const other = await open(with_, props, state(2));
+    expect(other.calls.map(c => c.op)).not.toContain("client.control.enroll");
+    await unmount(dom!); dom!.restore(); dom = null;
+  }
+  // An older service has no reports.
+  const old = await open(handlers);
+  expect(old.calls.map(c => c.op)).not.toContain("client.control.enroll");
+});

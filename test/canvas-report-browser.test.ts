@@ -76,10 +76,10 @@ beforeAll(async () => {
 }, 30000);
 afterAll(async () => { await browser?.close(); server?.stop(true); }, 15000);
 
-async function report(board: string, o: { w?: number; theme?: string; hash?: string; timeoutMs?: number } = {}) {
-  const action = { type: "canvas.report", project: "cnv_aaaaaaaaaa", view: "base", board, hash: o.hash ?? hashes[board], viewport: { w: o.w ?? 400, h: 300 }, theme: o.theme ?? "light" };
+async function report(board: string, o: { w?: number; theme?: string; hash?: string; timeoutMs?: number; leaveMs?: number } = {}) {
+  const action = { type: "canvas.report", project: "cnv_aaaaaaaaaa", view: "base", board, hash: o.hash ?? hashes[board], viewport: { w: o.w ?? 400, h: 300 }, theme: o.theme ?? "light", timeout_ms: o.timeoutMs ?? 10000 };
   uploads.length = 0;
-  const answer = await page.evaluate(([state, action, ms]) => (window as any).answerReport({ request_id: "req", action }, "worker", { call: async () => state }, () => "", ms).then(() => "ok", (e: Error) => `failed: ${e.message}`), [projectState, action, o.timeoutMs ?? 10000] as const) as string;
+  const answer = await page.evaluate(([state, action, leaveMs]) => (window as any).answerReport({ request_id: "req", action }, "worker", { call: async () => state }, () => "", leaveMs ? AbortSignal.timeout(leaveMs) : new AbortController().signal).then(() => "ok", (e: Error) => `failed: ${e.message}`), [projectState, action, o.leaveMs ?? 0] as const) as string;
   expect(await page.evaluate("document.querySelectorAll('iframe').length")).toBe(0);
   if (answer !== "ok") return { answer, elements: [] as ReportElement[], truncated: false, by: {} as Record<string, ReportElement> };
   expect(uploads).toMatchObject([{ id: "req", worker: "worker" }]);
@@ -130,6 +130,10 @@ browserTest("a board that hangs, forges a bad report or goes elsewhere fails, an
   expect((await report("leave")).by["#title"]).toBeUndefined();
   expect((await report("loop", { timeoutMs: 1500 })).answer).toBe("failed: report_failed");
   expect((await report("main", { hash: "0".repeat(64) })).answer).toBe("failed: board_changed");
+  // Leaving the canvas ends it at once.
+  const start = Date.now();
+  expect((await report("loop", { leaveMs: 300 })).answer).toBe("failed: left");
+  expect(Date.now() - start).toBeLessThan(3000);
   // Sandboxed frames share a process, so a frame made right after the hung one was removed may wait for the browser to end it.
   let answer = "";
   for (let i = 0; i < 8 && answer !== "ok"; i++) answer = (await report("main", { timeoutMs: 2000 })).answer;

@@ -13,10 +13,14 @@ export const clientAction = z.discriminatedUnion('type', [
 ]);
 export type ClientAction = z.infer<typeof clientAction>;
 /** Internal: only the service asks for a layout report (src/canvas/report.ts), so it is not in the public union above. */
-export interface ReportAction { type: 'canvas.report'; project: string; view: string; board: string; hash: string; viewport: { w: number; h: number }; theme: 'light' | 'dark' }
-/** A page enrolls with this feature when it can render a board and report its layout. */
-export const REPORT_FEATURE = 'canvas.report';
-interface Worker { client_id: string; kind: 'app' | 'desktop'; window: 'main' | 'tray'; token: string; expires: number; reports: boolean }
+export interface ReportAction { type: 'canvas.report'; project: string; view: string; board: string; hash: string; viewport: { w: number; h: number }; theme: 'light' | 'dark'; /** What is left of the caller's wait when a page claims it. */ timeout_ms: number }
+/** A canvas screen enrolls a worker of its own with `canvas.report:<project id>` while it shows that project. Such a
+ *  worker gets report requests for that project, and is no target for a page's own actions. */
+const REPORT_FEATURE = /^canvas\.report:(cnv_[a-z2-7]{10})$/;
+/** Longer than a page's: a hidden tab's timers may run once a minute. */
+const REPORT_LEASE = 150000, REPORTS_MAX = 32;
+interface Worker { client_id: string; kind: 'app' | 'desktop'; window: 'main' | 'tray'; token: string; expires: number; /** The canvas project it reports on. */ project: string | null }
+/** A report request has no `client_id` until a page claims it. */
 interface Request { request_id: string; client_id: string; action: ClientAction | ReportAction; status: 'pending' | 'claimed' | 'complete' | 'failed'; deadline: number; result?: unknown; error?: string }
 
 /** Bounded transient requests; workers acknowledge after applying an allowlisted action. */
@@ -37,34 +41,45 @@ export class ClientControl {
     this.prune();
     if (this.workers.size >= 64) throw new CoreError('conflict', 'Too many client control workers');
     const client_id = randomUUID(), token = randomBytes(32).toString('hex');
-    this.workers.set(client_id, {client_id, kind, window, token, expires: this.now() + 60000, reports: window === 'main' && features.includes(REPORT_FEATURE)});
+    const project = window === 'main' ? features.map(f => REPORT_FEATURE.exec(f)?.[1]).find(Boolean) ?? null : null;
+    this.workers.set(client_id, {client_id, kind, window, token, project, expires: this.now() + (project ? REPORT_LEASE : 60000)});
     return {client_id, worker_token: token};
   }
   private authorize(client_id: string, token: string) {
     this.prune();
     const worker = this.workers.get(client_id);
     if (!worker || token.length !== worker.token.length || !timingSafeEqual(Buffer.from(token), Buffer.from(worker.token))) throw new CoreError('not_allowed', 'Client control credential rejected');
-    worker.expires = this.now() + 60000;
+    worker.expires = this.now() + (worker.project ? REPORT_LEASE : 60000);
     return worker;
   }
   targets() {
     this.prune();
-    return [...this.workers.values()].map(({token: _, expires: __, reports: ___, ...worker}) => worker);
+    return [...this.workers.values()].filter(w => !w.project).map(({token: _, expires: __, project: ___, ...worker}) => worker);
   }
   private busy(client_id: string) { return [...this.requests.values()].some(r => r.client_id === client_id && ['pending', 'claimed'].includes(r.status)); }
-  /** The page to ask for a layout report: the one heard from last that has nothing else to do; null when none can. */
-  reportPage(): string | 'busy' | null {
+  /** The pages that show a project's canvas, as far as is known: one that was closed stays until its lease ends. */
+  reportPages(project: string): string[] {
     this.prune();
-    const pages = [...this.workers.values()].filter(w => w.reports).sort((a, b) => b.expires - a.expires);
-    return pages.find(w => !this.busy(w.client_id))?.client_id ?? (pages.length ? 'busy' : null);
+    return [...this.workers.values()].filter(w => w.project === project).map(w => w.client_id);
   }
-  /** `done` is called when the page acknowledges; the caller keeps the deadline and calls `forget`. */
-  requestReport(client_id: string, action: ReportAction, timeoutMs: number, done: () => void): string {
+  private reports(project: string, status: Request['status']) { return [...this.requests.values()].filter(r => r.status === status && r.action.type === 'canvas.report' && r.action.project === project); }
+  /** Leaves a report request for the first page on that canvas to claim it, so a page that is gone holds nothing up. `done`
+   *  is called when the page acknowledges; the caller keeps the deadline and calls `forget`. */
+  requestReport(action: Omit<ReportAction, 'timeout_ms'>, timeoutMs: number, done: () => void): string {
+    this.prune();
+    if (this.reports(action.project, 'pending').length >= REPORTS_MAX) throw new CoreError('conflict', 'Too many reports are waiting', 'Try again when some have finished.');
     const request_id = randomUUID();
-    this.requests.set(request_id, {request_id, client_id, action, status: 'pending', deadline: this.now() + timeoutMs});
+    this.requests.set(request_id, {request_id, client_id: '', action: {...action, timeout_ms: timeoutMs}, status: 'pending', deadline: this.now() + timeoutMs});
     this.acknowledged.set(request_id, done);
     return request_id;
   }
+  /** No page has claimed this report request, and none is busy with another one of its project. */
+  unclaimed(id: string): boolean {
+    const request = this.requests.get(id);
+    return request?.status === 'pending' && request.action.type === 'canvas.report' && !this.reports(request.action.project, 'claimed').length;
+  }
+  /** Drops a project's pages that were last heard from before `since`. One that is there after all enrolls again. */
+  dropSilent(project: string, since: number) { for (const [id, w] of this.workers) if (w.project === project && w.expires - REPORT_LEASE < since) this.workers.delete(id); }
   forget(id: string) { this.requests.delete(id); this.acknowledged.delete(id); }
   /** Refuses anyone but the page that claimed this report request. */
   authorizeReport(id: string, token: string) {
@@ -74,7 +89,7 @@ export class ClientControl {
   request(client_id: string, action: ClientAction) {
     this.prune();
     const worker = this.workers.get(client_id);
-    if (!worker) throw new CoreError('not_found', 'Client is unavailable', 'Use client.control.targets to choose a connected client.');
+    if (!worker || worker.project) throw new CoreError('not_found', 'Client is unavailable', 'Use client.control.targets to choose a connected client.');
     if (worker.window === 'tray' && action.type === 'navigate') throw new CoreError('not_allowed', 'Navigation requires a main page target', 'Select a main target to preserve unsaved-form confirmation; use pacer open to launch a screen.');
     const parsed = clientAction.safeParse(action);
     if (!parsed.success) throw new CoreError('invalid_input', 'Unsupported client action');
@@ -85,8 +100,9 @@ export class ClientControl {
   }
   claim(client_id: string, token: string) {
     this.authorize(client_id, token);
-    const request = [...this.requests.values()].find(r => r.client_id === client_id && r.status === 'pending');
+    const request = this.nextPending(client_id);
     if (!request) return null;
+    if (request.action.type === 'canvas.report') { request.client_id = client_id; request.action = {...request.action, timeout_ms: Math.max(1, request.deadline - this.now())}; }
     request.status = 'claimed'; return {...request};
   }
   complete(id: string, token: string, result?: unknown, error?: string) {
@@ -104,7 +120,11 @@ export class ClientControl {
   }
   result(id: string) { return {...this.get(id)}; }
   /** The request a claim would hand out, without claiming it. */
-  nextPending(client_id: string) { this.prune(); return [...this.requests.values()].find(r => r.client_id === client_id && r.status === 'pending'); }
+  nextPending(client_id: string) {
+    this.prune();
+    const project = this.workers.get(client_id)?.project;
+    return [...this.requests.values()].find(r => r.status === 'pending' && (r.action.type === 'canvas.report' ? r.action.project === project : r.client_id === client_id));
+  }
   /** The stored request, or undefined; unlike `result` a missing id is not an error. */
   stored(id: string) { this.prune(); return this.requests.get(id); }
 }

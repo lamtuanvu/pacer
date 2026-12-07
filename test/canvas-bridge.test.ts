@@ -423,6 +423,31 @@ test("a board of 6000 elements yields 5000, truncated, in chunks of at most 200 
   expect(chunks[1]!.elements[0].selector).toMatch(/^html > body > p:nth-of-type\(\d+\)$/);
 }, 20000);
 
+test("a board that keeps growing and scrolling while it reports sends nothing else until it is done", async () => {
+  const b = runBridge();
+  const root = el("html", {}, el("body", {}, ...Array.from({ length: 1000 }, () => el("p"))));
+  reportable(b, walk(root));
+  b.init();
+  let h = 500;
+  const timer = setInterval(() => { (b.doc.documentElement as any).scrollHeight = ++h; b.observers[0]!(); for (const f of b.frames.splice(0)) f(); b.fire("scroll", {}); }, 5);
+  b.fire("scroll", {}); // one is waiting to be sent when the report starts
+  try {
+    b.posted.length = 0;
+    b.toFrame({ t: "report", id: 9 });
+    while (!b.posted.some(m => m.last)) await new Promise(r => setTimeout(r, 5));
+  } finally { clearInterval(timer); }
+  const sent = b.posted.slice(0, b.posted.findIndex(m => m.last) + 1);
+  expect(new Set(sent.map(m => m.t))).toEqual(new Set(["report"]));
+  expect(sent.length).toBeGreaterThan(3);
+  expect(sent.flatMap(m => m.elements)).toHaveLength(1002);
+  await new Promise(r => setTimeout(r, 80)); // a scroll that was waiting
+  (b.doc.documentElement as any).scrollHeight = ++h;
+  // The host still learns the size it ended with.
+  b.observers[0]!();
+  for (const f of b.frames.splice(0)) f();
+  expect(b.posted.at(-1)).toEqual({ t: "resized", size: { w: 300, h } });
+}, 20000);
+
 test("large elements stay under the report's and a chunk's size", async () => {
   const b = runBridge();
   const kids = Array.from({ length: 4000 }, () => Object.assign(el("p"), { firstChild: { nodeType: 3, data: "x".repeat(500), nextSibling: null } }));

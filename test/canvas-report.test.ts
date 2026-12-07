@@ -1,5 +1,6 @@
 // The layout report's service side: the broker's internal action, the upload route and the stored file.
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InProcessClient } from "../src/api/client";
@@ -9,6 +10,7 @@ import { clientControl } from "../src/clients/control";
 import { REPORT_MAX_BYTES, reportKey, reportPath, requestReport, type ReportElement } from "../src/canvas/report";
 import type { ProjectState } from "../src/canvas/scan";
 import { canvasReportRoute } from "../src/serve/canvas-report";
+import { createTask, updateTask } from "../src/tasks/store";
 import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
 
@@ -37,8 +39,8 @@ const post = (ctx: Ctx, id: string, worker: string, body: string) => canvasRepor
   method: "POST", headers: { "X-Pacer-Client-Worker": worker }, body }), ctx);
 
 type Claimed = { request_id: string; action: Record<string, any> };
-/** A fake connected page: claims report requests and answers each with `answer`. */
-async function page(ctx: Ctx, answer: (claimed: Claimed, worker: string, n: number) => Promise<string | undefined>, features = ["canvas.report"], window = "main") {
+/** A fake page showing a project's canvas: claims report requests and answers each with `answer`. */
+async function page(ctx: Ctx, project: string, answer: (claimed: Claimed, worker: string, n: number) => Promise<string | undefined>, features = [`canvas.report:${project}`], window = "main") {
   const { client_id, worker_token } = await callOp(ctx, "client.control.enroll", { kind: "app", window, ...(features.length ? { features } : {}) }) as { client_id: string; worker_token: string };
   const claims: Claimed[] = [];
   let on = true;
@@ -59,19 +61,20 @@ const upload = (ctx: Ctx, elements: unknown[] = [element()], truncated = false) 
 };
 const failure = async (p: Promise<unknown>) => { try { await p; } catch (e) { return e as { code: string; message: string; data?: unknown }; } throw new Error("did not fail"); };
 
-test("no connected page: no_renderer, also when only a tray or an older page is open", async () => {
+test("no page on the project's canvas: no_renderer, also when a tray, an older page, another screen or another canvas is open", async () => {
   const { ctx, id } = await fixture();
   expect(await failure(requestReport(ctx, id, "a", opts))).toMatchObject({ code: "unavailable", message: "no_renderer", data: { reason: "no_renderer" } });
-  const tray = await page(ctx, upload(ctx), ["canvas.report"], "tray"), old = await page(ctx, upload(ctx), []);
+  const tray = await page(ctx, id, upload(ctx), [`canvas.report:${id}`], "tray"), old = await page(ctx, id, upload(ctx), []), bare = await page(ctx, id, upload(ctx), ["canvas.report"]);
+  const elsewhere = await page(ctx, (await fixture(ctx)).id, upload(ctx));
   try {
     expect(await failure(requestReport(ctx, id, "a", opts))).toMatchObject({ message: "no_renderer" });
     expect(await failure(callOp(ctx, "canvas.board.report", { id, board: "a" }))).toMatchObject({ code: "unavailable", message: "no_renderer" });
-  } finally { await tray.stop(); await old.stop(); }
+  } finally { for (const p of [tray, old, bare, elsewhere]) { await p.stop(); expect(p.claims).toEqual([]); } }
 });
 
 test("a connected page's report is stored 0600 and served again without a second request", async () => {
   const { ctx, id, token } = await fixture();
-  const p = await page(ctx, upload(ctx));
+  const p = await page(ctx, id, upload(ctx));
   try {
     const first = await requestReport(ctx, id, "a", opts);
     expect(first.report).toMatchObject({ v: 1, board: "a", viewport: V, theme: "light", truncated: false, elements: [element()] });
@@ -81,7 +84,7 @@ test("a connected page's report is stored 0600 and served again without a second
     expect(first.path).toBe(reportPath(ctx, id, "a", reportKey(ctx, id, "a").key, V, "light"));
     expect(await requestReport(ctx, id, "a", opts)).toEqual(first);
     expect(p.claims).toHaveLength(1);
-    expect(p.claims[0]!.action).toEqual({ type: "canvas.report", project: id, view: "base", board: "a", hash: first.report.hash, viewport: V, theme: "light" });
+    expect(p.claims[0]!.action).toEqual({ type: "canvas.report", project: id, view: "base", board: "a", hash: first.report.hash, viewport: V, theme: "light", timeout_ms: expect.any(Number) });
     expect((await requestReport(ctx, id, "a", { ...opts, theme: "dark" })).path).not.toBe(first.path);
     expect(p.claims).toHaveLength(2);
     // The page is told at once, and neither the event nor the action carries the preview token or a credential.
@@ -94,7 +97,7 @@ test("a connected page's report is stored 0600 and served again without a second
 
 test("a damaged stored report is made again", async () => {
   const { ctx, id } = await fixture();
-  const p = await page(ctx, upload(ctx));
+  const p = await page(ctx, id, upload(ctx));
   try {
     const first = await requestReport(ctx, id, "a", opts);
     for (const bad of ["{", JSON.stringify({ ...first.report, theme: "dark" }), JSON.stringify({ ...first.report, elements: [{}] })]) {
@@ -107,7 +110,7 @@ test("a damaged stored report is made again", async () => {
 
 test("changing the board or a shared asset makes a new report", async () => {
   const { ctx, root, id } = await fixture();
-  const p = await page(ctx, upload(ctx));
+  const p = await page(ctx, id, upload(ctx));
   try {
     const paths = [(await requestReport(ctx, id, "a", opts)).path];
     writeFileSync(join(root, "system", "tokens.css"), ":root{--x:22}");
@@ -121,14 +124,14 @@ test("changing the board or a shared asset makes a new report", async () => {
 
 test("a report of a board that changed while it rendered is refused", async () => {
   const { ctx, root, id } = await fixture();
-  const p = await page(ctx, async (c, worker) => { writeFileSync(join(root, "a.html"), "<p>changed</p>"); return upload(ctx)(c, worker); });
+  const p = await page(ctx, id, async (c, worker) => { writeFileSync(join(root, "a.html"), "<p>changed</p>"); return upload(ctx)(c, worker); });
   try { expect(await failure(requestReport(ctx, id, "a", opts))).toMatchObject({ code: "conflict" }); } finally { await p.stop(); }
 });
 
 test("callers asking for the same report share one request, and other requests wait their turn on the page", async () => {
   const { ctx, id } = await fixture();
   let at = 0, most = 0;
-  const p = await page(ctx, async (c, worker) => { most = Math.max(most, ++at); await Bun.sleep(30); const r = await upload(ctx)(c, worker); at--; return r; });
+  const p = await page(ctx, id, async (c, worker) => { most = Math.max(most, ++at); await Bun.sleep(30); const r = await upload(ctx)(c, worker); at--; return r; });
   try {
     const all = await Promise.all([opts, opts, { ...opts, theme: "dark" as const }, { ...opts, viewport: { w: 500, h: 300 } }].map(o => requestReport(ctx, id, "a", o)));
     expect(all[0]).toEqual(all[1]!);
@@ -139,7 +142,7 @@ test("callers asking for the same report share one request, and other requests w
 
 test("a request nobody answers times out, and the page is free for the next one", async () => {
   const { ctx, id } = await fixture();
-  const p = await page(ctx, async (c, worker, n) => { if (n === 1) await Bun.sleep(400); return n === 1 ? undefined : upload(ctx)(c, worker); });
+  const p = await page(ctx, id, async (c, worker, n) => { if (n === 1) await Bun.sleep(400); return n === 1 ? undefined : upload(ctx)(c, worker); });
   try {
     expect(await failure(requestReport(ctx, id, "a", opts, { timeoutMs: 150 }))).toMatchObject({ code: "unavailable", message: "timeout", data: { reason: "timeout" } });
     expect((await requestReport(ctx, id, "a", opts)).report.elements).toHaveLength(1);
@@ -149,7 +152,7 @@ test("a request nobody answers times out, and the page is free for the next one"
 test("a page that fails, or says it is done without a report, fails the request at once", async () => {
   const { ctx, id } = await fixture();
   let answer: string | undefined = "client_failed";
-  const p = await page(ctx, async () => answer);
+  const p = await page(ctx, id, async () => answer);
   try {
     expect(await failure(requestReport(ctx, id, "a", opts))).toMatchObject({ code: "unavailable", message: "report_failed" });
     answer = undefined;
@@ -165,7 +168,7 @@ test("an upload is checked: credential, schema, size and JSON", async () => {
   const bodies = ["{", JSON.stringify({ v: 1, truncated: false, elements: [{ ...element(), extra: 1 }] }), JSON.stringify({ v: 1, truncated: false, elements: [element({ text: "x".repeat(201) })] }),
     JSON.stringify({ v: 1, truncated: false, elements: Array.from({ length: 5001 }, () => 1) }), " ".repeat(REPORT_MAX_BYTES + 1)];
   const other = await callOp(ctx, "client.control.enroll", { kind: "app", window: "tray" }) as { worker_token: string };
-  const p = await page(ctx, async (c, worker) => {
+  const p = await page(ctx, id, async (c, worker) => {
     got.push((await post(ctx, c.request_id, other.worker_token, "{}"))!.status, (await post(ctx, c.request_id, "", "{}"))!.status, (await post(ctx, crypto.randomUUID(), worker, "{}"))!.status);
     for (const body of bodies) got.push((await post(ctx, c.request_id, worker, body))!.status);
     return "client_failed";
@@ -176,7 +179,7 @@ test("an upload is checked: credential, schema, size and JSON", async () => {
     expect(existsSync(reportPath(ctx, id, "a", reportKey(ctx, id, "a").key, V, "light"))).toBe(false);
   } finally { await p.stop(); }
   // The preview token a board can write into its own text is not stored.
-  const q = await page(ctx, upload(ctx, [element({ text: `/canvas-preview/${token}/x` })]));
+  const q = await page(ctx, id, upload(ctx, [element({ text: `/canvas-preview/${token}/x` })]));
   try {
     const { path, report } = await requestReport(ctx, id, "a", opts);
     expect(readFileSync(path, "utf8")).not.toContain(token);
@@ -186,7 +189,7 @@ test("an upload is checked: credential, schema, size and JSON", async () => {
 
 test("canvas.board.report answers with the path and counts, at the board's own size unless told otherwise", async () => {
   const { ctx, id } = await fixture();
-  const p = await page(ctx, upload(ctx, [element(), element()], true));
+  const p = await page(ctx, id, upload(ctx, [element(), element()], true));
   try {
     expect(await callOp(ctx, "canvas.board.report", { id, board: "a" })).toEqual({ path: expect.stringContaining("400x300-light"), truncated: true, elements: 2 });
     expect(await callOp(ctx, "canvas.board.report", { id, board: "p", theme: "dark" })).toMatchObject({ path: expect.stringContaining("375x700-dark") });
@@ -199,8 +202,13 @@ test("canvas.board.report answers with the path and counts, at the board's own s
 
 test("nobody can ask for a report through client.control.request", async () => {
   const { ctx, id } = await fixture();
-  const { client_id } = await callOp(ctx, "client.control.enroll", { kind: "app", window: "main", features: ["canvas.report", "later"] }) as { client_id: string };
+  const { client_id } = await callOp(ctx, "client.control.enroll", { kind: "app", window: "main", features: [`canvas.report:${id}`, "later"] }) as { client_id: string };
   expect(await failure(callOp(ctx, "client.control.request", { client_id, action: { type: "canvas.report", project: id, view: "base", board: "a", hash: "x", viewport: V, theme: "light" } }))).toMatchObject({ code: "invalid_input" });
+  // The canvas's report worker is no target for the actions a page takes.
+  expect(await callOp(ctx, "client.control.targets", {})).toEqual([]);
+  expect(await failure(callOp(ctx, "client.control.request", { client_id, action: { type: "theme.get" } }))).toMatchObject({ code: "not_found" });
+  const main = await callOp(ctx, "client.control.enroll", { kind: "app", window: "main" }) as { client_id: string };
+  expect(await failure(callOp(ctx, "client.control.request", { client_id: main.client_id, action: { type: "canvas.report", project: id, view: "base", board: "a", hash: "x", viewport: V, theme: "light" } }))).toMatchObject({ code: "invalid_input" });
 });
 
 test("without a running service the operation is refused", async () => {
@@ -214,7 +222,7 @@ test("the upload route sits behind the service's own authentication", async () =
   const server = startServer(() => ctx, { port: 0, listener: false });
   const url = (r: string) => `http://127.0.0.1:${server.port}/v3/canvas/report/${r}`;
   const statuses: number[] = [];
-  const p = await page(ctx, async (c, worker) => {
+  const p = await page(ctx, id, async (c, worker) => {
     const body = JSON.stringify({ v: 1, truncated: false, elements: Array.from({ length: 2000 }, () => element()) });
     statuses.push((await fetch(url(c.request_id), { method: "POST", headers: { "X-Pacer-Client-Worker": worker }, body })).status);
     statuses.push((await fetch(url(c.request_id), { headers: { Authorization: `Bearer ${server.token}` } })).status);
@@ -225,4 +233,88 @@ test("the upload route sits behind the service's own authentication", async () =
     expect((await requestReport(ctx, id, "a", opts)).report.elements).toHaveLength(2000); // more than the 256 KiB an operation may carry
     expect(statuses).toEqual([401, 405, 200]);
   } finally { await p.stop(); server.stop(); }
+});
+
+test("a closed or reloaded tab takes no report from the page that is there", async () => {
+  const { ctx, id } = await fixture();
+  await callOp(ctx, "client.control.enroll", { kind: "app", window: "main", features: [`canvas.report:${id}`] }); // gone, its lease still runs
+  const p = await page(ctx, id, async (c, worker) => { await Bun.sleep(300); return upload(ctx)(c, worker); });
+  await callOp(ctx, "client.control.enroll", { kind: "app", window: "main", features: [`canvas.report:${id}`] });
+  try {
+    await Promise.all((["light", "dark"] as const).map(theme => requestReport(ctx, id, "a", { ...opts, theme }, { timeoutMs: 5000, unclaimedMs: 100 })));
+    expect(p.claims).toHaveLength(2);
+  } finally { await p.stop(); }
+});
+
+test("only closed tabs left: no_renderer soon, and at once the next time", async () => {
+  const { ctx, id } = await fixture();
+  await callOp(ctx, "client.control.enroll", { kind: "app", window: "main", features: [`canvas.report:${id}`] });
+  expect(await failure(requestReport(ctx, id, "a", opts, { unclaimedMs: 100 }))).toMatchObject({ message: "no_renderer" });
+  expect(await failure(requestReport(ctx, id, "a", opts, { unclaimedMs: 60000 }))).toMatchObject({ message: "no_renderer" });
+});
+
+test("a page is told how long it has, less what the request waited, and a late upload changes nothing", async () => {
+  const { ctx, id } = await fixture();
+  const path = reportPath(ctx, id, "a", reportKey(ctx, id, "a").key, V, "light"), late: number[] = [];
+  const p = await page(ctx, id, async (c, worker, n) => {
+    if (n === 1) { await Bun.sleep(300); return "client_failed"; }
+    await Bun.sleep(c.action.timeout_ms + 100);
+    late.push((await post(ctx, c.request_id, worker, JSON.stringify({ v: 1, truncated: false, elements: [element()] })))!.status);
+    return undefined;
+  });
+  try {
+    const first = failure(requestReport(ctx, id, "a", { ...opts, theme: "dark" }, { timeoutMs: 2000 }));
+    expect(await failure(requestReport(ctx, id, "a", opts, { timeoutMs: 900 }))).toMatchObject({ message: "timeout" });
+    await first;
+    while (!late.length) await Bun.sleep(10);
+    expect(p.claims[1]!.action.timeout_ms).toBeLessThanOrEqual(650);
+    expect(late).toEqual([404]);
+    expect(existsSync(path)).toBe(false);
+  } finally { await p.stop(); }
+});
+
+test("an upload whose body ends after the deadline is refused and stores nothing", async () => {
+  const { ctx, id } = await fixture();
+  const path = reportPath(ctx, id, "a", reportKey(ctx, id, "a").key, V, "light");
+  let status = 0;
+  const p = await page(ctx, id, async (c, worker) => {
+    const body = new ReadableStream<Uint8Array>({ async pull(out) { await Bun.sleep(500); out.enqueue(new TextEncoder().encode(JSON.stringify({ v: 1, truncated: false, elements: [element()] }))); out.close(); } });
+    status = (await canvasReportRoute(new Request(`http://127.0.0.1/v3/canvas/report/${c.request_id}`, { method: "POST", headers: { "X-Pacer-Client-Worker": worker }, body, duplex: "half" } as RequestInit), ctx))!.status;
+    return undefined;
+  });
+  try {
+    expect(await failure(requestReport(ctx, id, "a", opts, { timeoutMs: 200 }))).toMatchObject({ message: "timeout" });
+    while (!status) await Bun.sleep(10);
+    expect(status).toBe(404);
+    expect(existsSync(path)).toBe(false);
+  } finally { await p.stop(); }
+});
+
+test("an executor gets no report of another task's view or of a project that is not its own", async () => {
+  const { ctx, id } = await fixture();
+  const repo = realpathSync(tmpDir()), git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.com", ...args], { stdio: "pipe" });
+  mkdirSync(join(repo, "design"));
+  writeFileSync(join(repo, "design", "canvas.json"), JSON.stringify({ v: 1, name: "R", boards: [{ id: "a", file: "a.html", title: "A", x: 0, y: 0, w: 400, h: 300, status: "draft" }] }));
+  writeFileSync(join(repo, "design", "a.html"), "<p>base</p>");
+  git("init", "-q"); git("add", "."); git("commit", "-qm", "x");
+  const shared = (await callOp(ctx, "canvas.project.open", { path: join(repo, "design") }, HUMAN) as ProjectState).project.id;
+  const [mine, theirs] = ["mine", "theirs"].map(name => {
+    const worktree = join(realpathSync(tmpDir()), "wt");
+    git("worktree", "add", "-q", "--detach", worktree);
+    writeFileSync(join(worktree, "design", "a.html"), `<p>${name}</p>`);
+    const task = createTask(ctx, { brief: { goal: name, repo }, kind: null, requestedExecutor: null, timeoutS: 600 });
+    updateTask(ctx, task.id, t => { t.state = "running"; t.worktree = worktree; });
+    return task.id;
+  }) as [string, string];
+  const executor: Ctx = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: mine } };
+  const p = await page(ctx, shared, upload(ctx)), q = await page(ctx, id, upload(ctx));
+  try {
+    expect(await failure(callOp(executor, "canvas.board.report", { id: shared, board: "a", view: `task:${theirs}` }))).toMatchObject({ code: "not_found" });
+    expect(await failure(callOp(executor, "canvas.board.report", { id, board: "a" }))).toMatchObject({ code: "not_allowed" });
+    expect([...p.claims, ...q.claims]).toEqual([]);
+    // That view does have the board: the person gets it. The executor gets its own.
+    await callOp(ctx, "canvas.board.report", { id: shared, board: "a", view: `task:${theirs}` }, HUMAN);
+    await callOp(executor, "canvas.board.report", { id: shared, board: "a" });
+    expect(p.claims.map(c => c.action.view)).toEqual([`task:${theirs}`, `task:${mine}`]);
+  } finally { await p.stop(); await q.stop(); }
 });

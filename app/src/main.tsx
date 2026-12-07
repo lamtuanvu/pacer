@@ -89,11 +89,9 @@ function App() {
       history.replaceState(null, '', to);
       changeScreen(from, to, () => setHash(to));
       return true;
-    }, undefined, (request, worker) => import("./screens/canvas/report").then(m => m.answerReport(request, worker, api, () => store.getState().desktopServiceOrigin)));
-    let asked: number | undefined;
-    const unpoke = store.subscribe(() => { const { control } = store.getState().invalidations; if (control !== asked) { asked = control; stopControl.poke(); } });
+    });
     window.addEventListener("hashchange", navigate);
-    return () => { stopControl(); unpoke(); unsubscribe(); stop(); window.removeEventListener("hashchange", navigate); };
+    return () => { stopControl(); unsubscribe(); stop(); window.removeEventListener("hashchange", navigate); };
   }, []);
   useEffect(() => { void import("./shell/UpdateNotice").then(module => setUpdateNotice(() => module.UpdateNotice)); }, []);
   useEffect(() => { void import("./shell/DiscoveryNotice").then(module => setDiscoveryNotice(() => module.DiscoveryNotice)); }, []);

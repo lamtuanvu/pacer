@@ -726,7 +726,7 @@ impl<'de> ::serde::Deserialize<'de> for ClientControlCompleteParamsWorkerToken {
 ///  ],
 ///  "properties": {
 ///    "features": {
-///      "description": "What else the page can do: canvas.report renders a board and uploads its layout. Unknown ones are ignored.",
+///      "description": "What the worker is for: canvas.report:<project id> renders boards of the canvas project the page shows and uploads their layout; such a worker is no target for other actions. Unknown ones are ignored.",
 ///      "type": "array",
 ///      "items": {
 ///        "type": "string",
@@ -756,7 +756,7 @@ impl<'de> ::serde::Deserialize<'de> for ClientControlCompleteParamsWorkerToken {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ClientControlEnrollParams {
-    ///What else the page can do: canvas.report renders a board and uploads its layout. Unknown ones are ignored.
+    ///What the worker is for: canvas.report:<project id> renders boards of the canvas project the page shows and uploads their layout; such a worker is no target for other actions. Unknown ones are ignored.
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub features: ::std::vec::Vec<ClientControlEnrollParamsFeaturesItem>,
     pub kind: ClientControlEnrollParamsKind,

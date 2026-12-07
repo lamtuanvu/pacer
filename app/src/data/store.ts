@@ -201,7 +201,7 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
       if (event.type === "discovery.found") return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, invalidations: { ...state.invalidations, discovery: (state.invalidations.discovery ?? 0) + 1 } };
       // A terminal tab changed (create, rename, close or shell exit); the Terminal screen
       // refetches terminal.list on this counter instead of polling.
-      // A request for a page's control worker: main.tsx looks for it at once.
+      // A request for a canvas page: CanvasPage looks for it at once.
       if (event.type === "terminal" || event.type === "control") return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, invalidations: { ...state.invalidations, [event.type]: (state.invalidations[event.type] ?? 0) + 1 } };
       // Canvas entities are not in the snapshot; the Canvas screen applies them to its own project state.
       if (event.type.startsWith("canvas_")) {

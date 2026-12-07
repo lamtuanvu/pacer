@@ -1798,7 +1798,7 @@ Params JSON Schema:
 
 ### `canvas.board.report`
 
-Have a connected pacer page render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page is open, timeout, report_failed.
+Have a pacer page that shows this project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page shows the canvas, timeout, report_failed.
 
 Params JSON Schema:
 
@@ -2673,7 +2673,7 @@ Params JSON Schema:
       ]
     },
     "features": {
-      "description": "What else the page can do: canvas.report renders a board and uploads its layout. Unknown ones are ignored.",
+      "description": "What the worker is for: canvas.report:<project id> renders boards of the canvas project the page shows and uploads their layout; such a worker is no target for other actions. Unknown ones are ignored.",
       "maxItems": 16,
       "type": "array",
       "items": {
@@ -11457,7 +11457,7 @@ HTTP `subscribe` reconnects with `Last-Event-ID` to resume from the last seen ev
 
 ## Canvas layout reports
 
-`canvas.board.report` asks an open pacer page to render a board out of sight. A page offers this by enrolling with `client.control.enroll` and `features: ["canvas.report"]` (main window only); a `control` event with `{ action: "canvas.report", recipients, client_id }` tells it to claim at once, and the claimed action is `{ type: "canvas.report", project, view, board, hash, viewport, theme }`. The page uploads the result before it acknowledges:
+`canvas.board.report` asks a pacer page that shows the project's canvas to render a board out of sight; without one it fails with `unavailable` (`no_renderer`). Such a page offers this, while it shows the project, with a worker of its own: `client.control.enroll` with `features: ["canvas.report:<project id>"]` (main window only). The first page to claim a request gets it; a `control` event with `{ action: "canvas.report", recipients }` tells it to claim at once, and the claimed action is `{ type: "canvas.report", project, view, board, hash, viewport, theme, timeout_ms }`. The page uploads the result before it acknowledges:
 
 `POST /v3/canvas/report/<request_id>` with `X-Pacer-Client-Worker: <worker_token>` and a JSON body `{ v: 1, truncated, elements }` of at most 2 MiB and 5,000 elements. Only the page that claimed the request may upload, once; the normal authentication, Host and Origin checks apply. Returns `{ result: { ok: true } }`.
 

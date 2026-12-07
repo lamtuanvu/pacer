@@ -646,7 +646,7 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.board.report": op({
-    description: "Have a connected pacer page render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page is open, timeout, report_failed.",
+    description: "Have a pacer page that shows this project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page shows the canvas, timeout, report_failed.",
     params: z.object({ id: projectId, board: boardId, view: view.optional(), viewport: z.object({ w: z.number().int().min(1).max(4096), h: z.number().int().min(1).max(8192) }).optional(), theme: z.enum(["light", "dark"]).optional() }),
     handler: async (ctx, p) => {
       const { board } = boardFor(ctx, p);

@@ -49,11 +49,13 @@ function byText(t) {
   }
   return hitOf(m);
 }
+// While a report goes out nothing else does: the host's rate limit could drop a part of it.
+var reporting = false;
 var scrolling = false;
 function scrolled() {
   if (scrolling) return;
   scrolling = true;
-  setTimeout(function () { scrolling = false; send({ t: "scrolled", x: win.pageXOffset || 0, y: win.pageYOffset || 0 }); }, 50);
+  setTimeout(function () { scrolling = false; if (!reporting) send({ t: "scrolled", x: win.pageXOffset || 0, y: win.pageYOffset || 0 }); }, 50);
 }
 function stop(el) {
   var n = el.tagName.toUpperCase(), r = el.getBoundingClientRect(), c = el.firstChild, i;
@@ -80,7 +82,7 @@ function resized() {
   win.requestAnimationFrame(function () {
     queued = false;
     var s = size(), k = s.w + "x" + s.h;
-    if (k !== last) { last = k; send({ t: "resized", size: s }); }
+    if (k !== last && !reporting) { last = k; send({ t: "resized", size: s }); }
   });
 }
 function onClick(e) {
@@ -173,7 +175,6 @@ function walker() {
     return s;
   } };
 }
-var reporting = false;
 function report(id) {
   if (reporting) return;
   reporting = true;
@@ -192,7 +193,7 @@ function report(id) {
         els.push(one); out++; size += len; total += len;
       }
       if (at >= w.n || els.length) send({ t: "report", id: id, seq: seq++, last: at >= w.n, truncated: cut, elements: els });
-      if (at >= w.n) reporting = false; else setTimeout(tick, 40);
+      if (at >= w.n) { reporting = false; resized(); } else setTimeout(tick, 40);
     }
     tick();
   }

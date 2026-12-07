@@ -1847,7 +1847,7 @@
           ]
         },
         "features": {
-          "description": "What else the page can do: canvas.report renders a board and uploads its layout. Unknown ones are ignored.",
+          "description": "What the worker is for: canvas.report:<project id> renders boards of the canvas project the page shows and uploads their layout; such a worker is no target for other actions. Unknown ones are ignored.",
           "maxItems": 16,
           "type": "array",
           "items": {

@@ -1,4 +1,4 @@
-// Layout reports: a connected page renders a board and uploads its computed layout, which is stored under
+// Layout reports: a page showing the project's canvas renders a board and uploads its computed layout, which is stored under
 // PACER_HOME/canvas/reports (0600 in 0700 directories, SEC-7) for later checks. The request goes over client control as an
 // internal action (nobody can make one through client.control.request); the report comes back over its own upload route,
 // because an operation's body may not be that large (SEC-4). Runs in the service's main thread, where the pages connect.
@@ -23,6 +23,8 @@ const REPORT_VERSION = 1;
 const ASSET_FILES_MAX = 10_000;
 /** Stored reports per board; the oldest go first. */
 const KEEP = 24;
+/** How long a free page has to claim a request; it is told at once. */
+const UNCLAIMED_MS = 5000;
 
 type Viewport = { w: number; h: number };
 type Theme = "light" | "dark";
@@ -99,9 +101,9 @@ const inFlight = new Map<string, Promise<{ path: string; report: LayoutReport }>
 
 /**
  * The layout of a board as it is now, at a viewport and theme: the stored report, else a connected page makes one. Fails
- * with `unavailable`: `no_renderer` when no page is connected, `timeout` when none answered in time.
+ * with `unavailable`: `no_renderer` when no page shows this project's canvas, `timeout` when none answered in time.
  */
-export async function requestReport(ctx: Ctx, projectId: string, board: string, opts: ReportOptions, o: { timeoutMs?: number } = {}): Promise<{ path: string; report: LayoutReport }> {
+export async function requestReport(ctx: Ctx, projectId: string, board: string, opts: ReportOptions, o: { timeoutMs?: number; unclaimedMs?: number } = {}): Promise<{ path: string; report: LayoutReport }> {
   const { viewport: { w, h }, theme, view = BASE_VIEW } = opts;
   const now = reportKey(ctx, projectId, board, view);
   const path = reportPath(ctx, projectId, board, now.key, { w, h }, theme);
@@ -110,38 +112,39 @@ export async function requestReport(ctx: Ctx, projectId: string, board: string, 
   if (report) return { path, report };
   let made = inFlight.get(path);
   if (!made) {
-    made = render(ctx, { projectId, view, key: now.key, path, meta, uploading: false }, o.timeoutMs ?? REPORT_TIMEOUT_MS).finally(() => inFlight.delete(path));
+    made = render(ctx, { projectId, view, key: now.key, path, meta, uploading: false }, o.timeoutMs ?? REPORT_TIMEOUT_MS, o.unclaimedMs ?? UNCLAIMED_MS).finally(() => inFlight.delete(path));
     inFlight.set(path, made);
   }
   return made;
 }
 
-async function render(ctx: Ctx, job: Pending, timeoutMs: number): Promise<{ path: string; report: LayoutReport }> {
-  const broker = clientControl(ctx.pacerHome), deadline = Date.now() + timeoutMs;
-  const late = () => unavailable("timeout", "The open pacer page did not render the board in time. Bring it to the front, then try again.");
-  // One action at a time per page: wait until one is free.
-  let page: ReturnType<typeof broker.reportPage>;
-  while ((page = broker.reportPage()) === "busy") {
-    if (Date.now() >= deadline) throw late();
-    await Bun.sleep(50);
-  }
-  if (!page) throw unavailable("no_renderer", "Open pacer in a browser or the desktop app, then try again.");
-  const { hash, board, viewport, theme } = job.meta, left = Math.max(1, deadline - Date.now());
-  // No preview token: the page gets it by reading the project, and client control's requests can be read by any caller.
-  const action: ReportAction = { type: "canvas.report", project: job.projectId, view: job.view, board, hash, viewport, theme };
+function render(ctx: Ctx, job: Pending, timeoutMs: number, unclaimedMs: number): Promise<{ path: string; report: LayoutReport }> {
+  const broker = clientControl(ctx.pacerHome), start = Date.now(), project = job.projectId;
+  const nobody = () => unavailable("no_renderer", "Open this project's canvas in pacer, in a browser or the desktop app, then try again.");
   return new Promise((resolve, reject) => {
-    const client_id = page as string;
-    const id = broker.requestReport(client_id, action, left, () => settle(unavailable("report_failed", "The open pacer page could not render the board.")));
-    const timer = setTimeout(() => settle(late()), left);
+    // Only a page whose person is on this canvas may run one of its boards.
+    const pages = broker.reportPages(project);
+    if (!pages.length) return reject(nobody());
+    const { hash, board, viewport, theme } = job.meta;
+    // No preview token: the page gets it by reading the project, and client control's requests can be read by any caller.
+    const id = broker.requestReport({ type: "canvas.report", project, view: job.view, board, hash, viewport, theme }, timeoutMs, () => settle(unavailable("report_failed", "The open pacer page could not render the board.")));
+    const timer = setTimeout(() => settle(unavailable("timeout", "The open pacer page did not render the board in time. Bring it to the front, then try again.")), timeoutMs);
+    // A page that is there claims a request as soon as it is free.
+    let quiet = start;
+    const watch = setInterval(() => {
+      if (!broker.unclaimed(id)) quiet = Date.now();
+      else if (Date.now() - quiet >= unclaimedMs) { broker.dropSilent(project, quiet); settle(nobody()); }
+    }, 50);
     const settle = (error: CoreError) => {
       clearTimeout(timer);
+      clearInterval(watch);
       pending.delete(id);
       broker.forget(id);
       if (job.report) resolve({ path: job.path, report: job.report }); else reject(job.error ?? error);
     };
     pending.set(id, job);
-    // Tells the page to look at once rather than at its next poll.
-    void publish(ctx, [{ type: "entity", data: { kind: "control", id: `canvas.report:${id}`, value: { action: "canvas.report", recipients: [client_id], client_id } } }]);
+    // Tells the pages to look at once rather than at their next poll.
+    void publish(ctx, [{ type: "entity", data: { kind: "control", id: `canvas.report:${id}`, value: { action: "canvas.report", recipients: pages } } }]);
   });
 }
 
