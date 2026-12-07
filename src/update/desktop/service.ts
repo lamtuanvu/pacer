@@ -144,7 +144,7 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   /** When each waiting transaction was first seen, on monotonic time; drives the never-wait-forever levels. */
   const waitStarted = new Map<string, number>();
   const pauseDeps = deps.pause ?? defaultPauseDeps, terminalDeps = deps.terminals ?? defaultTerminalDeps;
-  let resuming = false;
+  let resuming = false, nextResume = 0;
   const handover = deps.handover ?? (async (c: Ctx) => {
     const { sharedHandover, triggerHandover } = await import("../../tasks/handover-service");
     return sharedHandover(() => triggerHandover(c), "commit");
@@ -498,14 +498,15 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   };
   /** Resume tasks paused for an update once no installation has one in flight (committed, rolled back or cancelled). */
   const resumeWhenSettled = async () => {
-    if (resuming || !hasPaused(ctx())) return;
+    // `complete` is saved before the reservation is released, and a held reservation refuses every launch.
+    if (resuming || clock.monotonicMs() < nextResume || !hasPaused(ctx()) || admission.admissionReserved(ctx())) return;
     // Stored records count too: a service restarted without its desktop still resumes.
     for (const id of new Set([...known.keys(), ...storedInstallationIds(ctx())])) {
       if (active.has(id) || pendingPhase(record(id))) return;
       const adopted = readAdoption(ctx(), id);
       if (adopted && adoptionPending(adopted)) return;
     }
-    resuming = true;
+    resuming = true; nextResume = clock.monotonicMs() + 5000;
     try { await resumeTerminals(ctx(), terminalDeps); await resumePaused(ctx(), pauseDeps); } finally { resuming = false; }
   };
   const advanceWaiting = async (id: string) => {

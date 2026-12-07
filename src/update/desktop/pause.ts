@@ -17,6 +17,8 @@ export const PAUSE_AFTER_MS = 0;
 export const FORCE_AFTER_MS = 120_000;
 /** How long a paused task may still be settling its stop before resume gives up on it. */
 export const STOP_SETTLE_S = 300;
+/** How long a failing resume is retried before the work is given up, with a log line. */
+export const RESUME_GIVE_UP_S = 86_400;
 export type WaitLevel = 0 | 1 | 2;
 export function waitLevel(elapsedMs: number): WaitLevel {
   return elapsedMs >= FORCE_AFTER_MS ? 2 : elapsedMs >= PAUSE_AFTER_MS ? 1 : 0;
@@ -46,14 +48,14 @@ function writeList<T extends { id: string }>(file: string, ctx: Ctx, tasks: T[])
 export function hasPaused(ctx: Ctx): boolean { return existsSync(pausedFile(ctx)) || existsSync(terminalsFile(ctx)); }
 
 /** A live terminal closed for an update. Only a login shell is reopened; an action's command is never run twice. */
-export interface PausedTerminal { id: string; kind: "shell" | "action"; title: string; cwd: string; rev: number }
+export interface PausedTerminal { id: string; kind: "shell" | "action"; title: string; cwd: string; rev: number; at?: number }
 export interface TerminalPauseDeps {
   live(ctx: Ctx): Promise<PausedTerminal[]>;
   close(ctx: Ctx, terminal: PausedTerminal): Promise<void>;
   reopen(ctx: Ctx, terminal: PausedTerminal): Promise<void>;
   log(message: string): void;
 }
-const terminalsSchema = z.object({ tasks: z.array(z.object({ id: z.string().min(1), kind: z.enum(["shell", "action"]), title: z.string(), cwd: z.string(), rev: z.number() })).max(1000) });
+const terminalsSchema = z.object({ tasks: z.array(z.object({ id: z.string().min(1), kind: z.enum(["shell", "action"]), title: z.string(), cwd: z.string(), rev: z.number(), at: z.number().optional() })).max(1000) });
 const terminalsFile = (ctx: Ctx) => join(ctx.pacerHome, "state", "desktop-update-terminals.json");
 export function readPausedTerminals(ctx: Ctx): PausedTerminal[] {
   try { return terminalsSchema.parse(JSON.parse(readFileSync(terminalsFile(ctx), "utf8"))).tasks; }
@@ -66,7 +68,7 @@ export async function pauseTerminals(ctx: Ctx, deps: TerminalPauseDeps): Promise
   const closed: string[] = [];
   for (const terminal of await deps.live(ctx)) {
     const others = readPausedTerminals(ctx).filter(item => item.id !== terminal.id);
-    if (terminal.kind === "shell") writeList(terminalsFile(ctx), ctx, [...others, terminal]);
+    if (terminal.kind === "shell") writeList(terminalsFile(ctx), ctx, [...others, { ...terminal, at: Date.now() / 1000 }]);
     try { await deps.close(ctx, terminal); closed.push(terminal.id); }
     catch (error) {
       if (terminal.kind === "shell") writeList(terminalsFile(ctx), ctx, others);
@@ -77,12 +79,19 @@ export async function pauseTerminals(ctx: Ctx, deps: TerminalPauseDeps): Promise
   return closed;
 }
 
-/** Reopen closed shells. Reopening is idempotent per terminal, so each is forgotten only after the attempt. */
+/** Reopen closed shells (idempotent per terminal). One that never closed is forgotten; a failure is retried on a later pass. */
 export async function resumeTerminals(ctx: Ctx, deps: TerminalPauseDeps): Promise<string[]> {
-  const reopened: string[] = [];
-  for (const terminal of readPausedTerminals(ctx)) {
-    try { await deps.reopen(ctx, terminal); reopened.push(terminal.id); }
-    catch (error) { deps.log(`pacer: could not reopen terminal "${terminal.title}" in ${terminal.cwd} after the desktop update: ${message(error)}`); }
+  const reopened: string[] = [], recorded = readPausedTerminals(ctx);
+  if (!recorded.length) return reopened;
+  const live = new Set((await deps.live(ctx)).map(terminal => terminal.id));
+  for (const terminal of recorded) {
+    if (!live.has(terminal.id)) {
+      try { await deps.reopen(ctx, terminal); reopened.push(terminal.id); }
+      catch (error) {
+        if (Date.now() / 1000 - (terminal.at ?? 0) < RESUME_GIVE_UP_S) continue;
+        deps.log(`pacer: could not reopen terminal "${terminal.title}" in ${terminal.cwd} after the desktop update: ${message(error)}`);
+      }
+    }
     writeList(terminalsFile(ctx), ctx, readPausedTerminals(ctx).filter(item => item.id !== terminal.id));
   }
   return reopened;
@@ -103,6 +112,10 @@ export interface PauseDeps {
   state(ctx: Ctx, id: string): string | null;
   /** The attempt number of the task's current run, or null. */
   currentAttempt(ctx: Ctx, id: string): number | null;
+  /** Every task that stopping `id` also stops (managed children); defaults to none. */
+  related?(ctx: Ctx, id: string): string[] | Promise<string[]>;
+  /** True while a stopped task's processes are still exiting. */
+  exiting?(ctx: Ctx, id: string): boolean | Promise<boolean>;
   stop(ctx: Ctx, id: string): void | Promise<void>;
   resume(ctx: Ctx, id: string): Promise<void>;
   log(message: string): void;
@@ -131,7 +144,10 @@ export async function pauseForUpdate(ctx: Ctx, blockers: readonly Blocker[], dep
   const targets = [...new Set(blockers.map(blocker => blockerTask(ctx, blocker, deps)).filter((id): id is string => !!id))]
     .filter(id => !known.has(id) && ACTIVE.has(deps.state(ctx, id) ?? ""));
   if (!targets.length) return [];
-  writePaused(ctx, [...recorded, ...targets.map(id => ({ id, at: deps.now() }))]);
+  // Parents come first, so a later resume reaches them before the children that depend on them.
+  const all = new Set(targets);
+  for (const id of targets) for (const child of await deps.related?.(ctx, id) ?? []) if (!known.has(child) && ACTIVE.has(deps.state(ctx, child) ?? "")) all.add(child);
+  writePaused(ctx, [...recorded, ...[...all].map(id => ({ id, at: deps.now() }))]);
   const paused: string[] = [], failed = new Set<string>();
   for (const id of targets) {
     try { await deps.stop(ctx, id); paused.push(id); }
@@ -168,10 +184,15 @@ export async function resumePaused(ctx: Ctx, deps: PauseDeps): Promise<string[]>
   for (const task of readPausedTasks(ctx)) {
     const state = deps.state(ctx, task.id);
     if (state && ACTIVE.has(state) && deps.now() - task.at < STOP_SETTLE_S) continue; // stop still settling
+    if (state === "stopped") {
+      if (await deps.exiting?.(ctx, task.id)) continue; // a second agent must never join the worktree
+      try { await deps.resume(ctx, task.id); resumed.push(task.id); }
+      catch (error) {
+        if (deps.now() - task.at < RESUME_GIVE_UP_S) continue; // retried on a later pass
+        deps.log(`pacer: could not resume ${task.id} after the desktop update: ${message(error)}`);
+      }
+    }
     writePaused(ctx, readPausedTasks(ctx).filter(item => item.id !== task.id));
-    if (state !== "stopped") continue;
-    try { await deps.resume(ctx, task.id); resumed.push(task.id); }
-    catch (error) { deps.log(`pacer: could not resume ${task.id} after the desktop update: ${error instanceof Error ? error.message : String(error)}`); }
   }
   if (resumed.length) deps.log(`pacer: resumed ${resumed.length} task(s) paused for the desktop update: ${resumed.join(", ")}`);
   return resumed;
@@ -186,6 +207,15 @@ function storedTask(ctx: Ctx, id: string): { state?: unknown; run?: { attempt?: 
 export const defaultPauseDeps: PauseDeps = {
   state(ctx, id) { const state = storedTask(ctx, id)?.state; return typeof state === "string" ? state : null; },
   currentAttempt(ctx, id) { const attempt = storedTask(ctx, id)?.run?.attempt; return typeof attempt === "number" ? attempt : null; },
+  async related(ctx, id) {
+    const [{ getWork }, { scopedWorkTree }] = await Promise.all([import("../../dispatch/work"), import("../../core/work")]);
+    return getWork(ctx, id) ? scopedWorkTree(ctx, id).nodes.map(node => node.taskId).filter(child => child !== id) : [];
+  },
+  async exiting(ctx, id) {
+    const [{ readTask }, { pidAlive }] = await Promise.all([import("../../tasks/store"), import("../../link/pid")]);
+    const task = readTask(ctx, id);
+    return !!task && (!!task.stopPending || [task.runnerPid, task.childPid].some(pid => !!pid && pidAlive(pid)));
+  },
   async stop(ctx, id) {
     const [{ getWork }, { stopWork }, core] = await Promise.all([import("../../dispatch/work"), import("../../core/work"), import("../../core")]);
     if (getWork(ctx, id)) stopWork(ctx, id); else core.tasks.stop(ctx, id);

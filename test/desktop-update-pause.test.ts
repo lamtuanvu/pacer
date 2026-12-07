@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCtx } from "../src/ctx";
 import { beginWorkSync, bindOrcaWorkSync, claimWorkSync, reserveIdle } from "../src/update/desktop/admission";
-import { ignorableBlocker, pauseForUpdate, readPaused, resumePaused, waitLevel, PAUSE_AFTER_MS, FORCE_AFTER_MS, STOP_SETTLE_S, type PauseDeps } from "../src/update/desktop/pause";
+import { ignorableBlocker, pauseForUpdate, readPaused, resumePaused, waitLevel, PAUSE_AFTER_MS, FORCE_AFTER_MS, STOP_SETTLE_S, RESUME_GIVE_UP_S, type PauseDeps } from "../src/update/desktop/pause";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -80,16 +80,61 @@ test("a paused task still settling its stop stays recorded until it is stopped",
   expect(readPaused(ctx)).toEqual([]);
 });
 
-test("a task still running long after its pause, or failing to resume, is dropped with a log line", async () => {
-  const ctx = context();
-  const states = new Map([["t-1-a", "running"], ["t-2-noresume", "running"]]), deps = fakeDeps(ctx, states, new Map(), "running");
-  await pauseForUpdate(ctx, [{ kind: "task", id: "t-1-a", label: "a" }, { kind: "task", id: "t-2-noresume", label: "b" }], deps);
-  states.set("t-2-noresume", "stopped");
-  deps.clock.now += STOP_SETTLE_S; // t-1-a was restarted by the user, not settling
+test("a failing resume is kept and retried, and only given up after a day", async () => {
+  const ctx = context(), states = new Map([["t-2-noresume", "running"]]), deps = fakeDeps(ctx, states);
+  await pauseForUpdate(ctx, [{ kind: "task", id: "t-2-noresume", label: "b" }], deps);
+  deps.clock.now += STOP_SETTLE_S;
   expect(await resumePaused(ctx, deps)).toEqual([]);
+  expect(readPaused(ctx)).toEqual(["t-2-noresume"]);
+  deps.clock.now += RESUME_GIVE_UP_S;
+  await resumePaused(ctx, deps);
   expect(readPaused(ctx)).toEqual([]);
   expect(deps.lines.some(line => line.includes("could not resume t-2-noresume"))).toBe(true);
 });
+
+test("a stopped task whose process is still exiting is never resumed beside it", async () => {
+  const ctx = context(), deps = fakeDeps(ctx, new Map([["t-1-a", "running"]])); let exiting = true;
+  deps.exiting = () => exiting;
+  await pauseForUpdate(ctx, [{ kind: "task", id: "t-1-a", label: "a" }], deps);
+  expect(await resumePaused(ctx, deps)).toEqual([]); // cancelled a second later
+  expect(readPaused(ctx)).toEqual(["t-1-a"]);
+  exiting = false;
+  expect(await resumePaused(ctx, deps)).toEqual(["t-1-a"]);
+});
+
+test("the production check sees a real process that has not exited yet", async () => {
+  const { defaultPauseDeps } = await import("../src/update/desktop/pause");
+  const { createTask, updateTask } = await import("../src/tasks/store");
+  const ctx = context(); mkdirSync(ctx.pacerHome, { recursive: true });
+  const task = createTask(ctx, { brief: { goal: "g", repo: roots.at(-1)! } as never, kind: null, requestedExecutor: null, timeoutS: 60 });
+  const child = Bun.spawn(["sleep", "30"]);
+  try {
+    updateTask(ctx, task.id, t => { t.state = "stopped"; t.childPid = child.pid; });
+    expect(await defaultPauseDeps.exiting!(ctx, task.id)).toBe(true);
+    child.kill(); await child.exited;
+    expect(await defaultPauseDeps.exiting!(ctx, task.id)).toBe(false);
+  } finally { child.kill(); }
+});
+
+test("children stopped with their parent are recorded and resumed after it", async () => {
+  const ctx = context(), states = new Map([["t-1-a", "running"], ["t-2-child", "queued"], ["t-3-done", "done"]]), deps = fakeDeps(ctx, states);
+  deps.related = () => ["t-2-child", "t-3-done"];
+  const stop = deps.stop; deps.stop = (c, id) => { stop(c, id); states.set("t-2-child", "stopped"); };
+  await pauseForUpdate(ctx, [{ kind: "task", id: "t-1-a", label: "a" }], deps);
+  expect(await resumePaused(ctx, deps)).toEqual(["t-1-a", "t-2-child"]);
+});
+
+test("a terminal that never closed is not duplicated, and a failed reopen is retried", async () => {
+  const { pauseTerminals, resumeTerminals, readPausedTerminals } = await import("../src/update/desktop/pause");
+  const ctx = context(), row = { id: "a", kind: "shell" as const, title: "a", cwd: "/", rev: 1 }; let live = [row], fail = true, opened = 0;
+  const deps = { live: async () => live, close: async () => {}, reopen: async () => { if (fail) throw new Error("unmounted"); opened++; }, log: () => {} };
+  await pauseTerminals(ctx, deps); await resumeTerminals(ctx, deps); // crashed before the close took effect
+  expect([opened, readPausedTerminals(ctx).length]).toEqual([0, 0]);
+  await pauseTerminals(ctx, deps); live = [];
+  await resumeTerminals(ctx, deps); expect(readPausedTerminals(ctx)).toHaveLength(1);
+  fail = false; await resumeTerminals(ctx, deps); expect([opened, readPausedTerminals(ctx).length]).toEqual([1, 0]);
+});
+
 
 test("level 1 ignores paused work, settled runs and older attempts; level 2 ignores everything", async () => {
   const ctx = context();
@@ -162,10 +207,12 @@ test("real terminals: a live shell is closed, then reopened in its folder under 
 test("an action terminal is closed but never rerun, and a shell that cannot close is not reopened", async () => {
   const { pauseTerminals, resumeTerminals, readPausedTerminals } = await import("../src/update/desktop/pause");
   const ctx = context(), reopened: string[] = [], row = (id: string, kind: "shell" | "action") => ({ id, kind, title: id, cwd: "/", rev: 1 });
-  const deps = { live: async () => [row("a", "shell"), row("login", "action"), row("stuck", "shell")],
+  let rows = [row("a", "shell"), row("login", "action"), row("stuck", "shell")];
+  const deps = { live: async () => rows,
     close: async (_c: unknown, t: { id: string }) => { if (t.id === "stuck") throw new Error("busy"); if (t.id === "a") expect(readPausedTerminals(ctx).map(x => x.id)).toContain("a"); },
     reopen: async (_c: unknown, t: { id: string }) => { reopened.push(t.id); }, log: () => {} };
   expect(await pauseTerminals(ctx, deps)).toEqual(["a", "login"]);
+  rows = rows.filter(t => t.id === "stuck"); // what the service lists once the others have closed
   await resumeTerminals(ctx, deps);
   expect(reopened).toEqual(["a"]);
 });
