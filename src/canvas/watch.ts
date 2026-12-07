@@ -1,10 +1,11 @@
 // The canvas file watcher: fs.watch on every view root, a per-project trailing
 // debounce, and a 5-second poll for volumes where watch events are unreliable. Every
-// event comes from a scan result (scanEvents), whoever asked for the scan.
+// event comes from a scan result (scanEvents), whoever asked for the scan, and is published by
+// publishScan, which computes the diff under the outbox lock (ruling R21).
 import { watch, type FSWatcher } from "node:fs";
 import { publish as publishOutbox } from "../link/publish";
 import type { Ctx } from "../types";
-import { deliverScanEvents, scanEvents, scanProject, type CanvasEvent } from "./scan";
+import { publishScan, scanEvents, type CanvasEvent } from "./scan";
 import { listProjects, listViews } from "./store";
 
 export const SCAN_DEBOUNCE_MS = 150;
@@ -37,22 +38,19 @@ export async function pokeCanvas(ctx: Ctx, projectId: string): Promise<void> {
     registered.watcher.poke(projectId);
     return;
   }
-  let events: CanvasEvent[];
-  try {
-    events = scanEvents(scanProject(ctx, projectId));
-  } catch {
-    return; // An unknown or unreadable project has nothing to publish; the caller's write already succeeded.
-  }
-  // A failed publish marks the project, so the next scan re-emits the change.
-  await deliverScanEvents(ctx, projectId, events, e => publishOutbox(ctx, e));
+  // An unknown or unreadable project has nothing to publish; a failed publish marks the
+  // project, so the next scan re-emits the change. The caller's write already succeeded.
+  await publishScan(ctx, projectId, e => publishOutbox(ctx, e));
 }
 
 /**
- * `publish` may return a promise. Throwing, rejecting, returning false, or returning a
- * publish report with errors counts as a failed delivery: the change is re-emitted by
- * the next scan of that project (at the latest the next poll).
+ * `publish` receives a function returning the events; call it under the outbox lock
+ * (`publish(ctx, events)` from link/publish does). It may return a promise. Throwing,
+ * rejecting, returning false, or returning a publish report with errors counts as a failed
+ * delivery: the change is re-emitted by the next scan of that project (at the latest the
+ * next poll).
  */
-export function startCanvasWatcher(ctx: () => Ctx, publish: (events: CanvasEvent[]) => unknown): CanvasWatcher {
+export function startCanvasWatcher(ctx: () => Ctx, publish: (events: () => CanvasEvent[]) => unknown): CanvasWatcher {
   let stopped = false;
   const pending = new Map<string, { timer: ReturnType<typeof setTimeout>; since: number }>();
   const watches = new Map<string, { handle: FSWatcher; projects: Set<string> }>();
@@ -96,11 +94,8 @@ export function startCanvasWatcher(ctx: () => Ctx, publish: (events: CanvasEvent
 
   const scan = (projectId: string, c: Ctx = ctx()) => {
     if (stopped) return;
-    let events: CanvasEvent[] = [];
-    try {
-      events = scanEvents(scanProject(c, projectId));
-    } catch { /* closed or removed project: nothing to publish */ }
-    if (events.length && !stopped) void deliverScanEvents(c, projectId, events, publish);
+    // A closed or removed project has nothing to publish.
+    void publishScan(c, projectId, events => (stopped ? true : publish(events)));
   };
 
   const poke = (projectId: string) => {

@@ -12,7 +12,7 @@ export function boardState(id: string, over: Partial<BoardState> = {}): BoardSta
 export function projectState(over: { boards?: BoardState[]; rev?: number; indexError?: string | null; id?: string; viewState?: "ok" | "missing"; sections?: ProjectState["sections"]; branch?: string | null } = {}): CanvasProjectState {
   const id = over.id ?? PROJECT_ID;
   const state: ProjectState = {
-    project: { id, root: "/tmp/acme/design/signup-flow", repo: "/tmp/acme", relPath: "design/signup-flow", name: "Sign-up flow", token: "tok", rev: over.rev ?? 3, openedAt: 1, indexError: over.indexError ?? null, indexHash: null },
+    project: { id, root: "/tmp/acme/design/signup-flow", repo: "/tmp/acme", relPath: "design/signup-flow", name: "Sign-up flow", token: "tok", rev: over.rev ?? 3, openedAt: 1, indexError: over.indexError ?? null, indexHash: null, commonDir: null },
     views: [{ projectId: id, view: "base", root: "/tmp/acme/design/signup-flow", taskId: null, state: over.viewState ?? "ok" }],
     boards: over.boards ?? [
       boardState("sign-in-a", { title: "Sign in · A", section: "sign-in", status: "ready" }),

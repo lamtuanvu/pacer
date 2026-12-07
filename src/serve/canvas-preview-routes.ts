@@ -6,9 +6,10 @@
 // Host header before this route runs (SEC-3).
 import { timingSafeEqual } from "node:crypto";
 import { posix } from "node:path";
-import { readBoardFile, readIndexFile } from "../canvas/files";
+import { ASSET_FILE_LIMIT, readBoardFile, readIndexFile } from "../canvas/files";
 import type { CanvasIndex } from "../canvas/schema";
-import { listProjects, listRevisions, listViews, readBlob, type ProjectRow } from "../canvas/store";
+import { listProjects, listRevisions, listViews, readBlob, viewIndex, type ProjectRow } from "../canvas/store";
+import { VIEW_PATTERN } from "../canvas/views";
 import type { Ctx } from "../types";
 
 export const PREVIEW_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'";
@@ -16,7 +17,6 @@ export const PREVIEW_CSP = "sandbox allow-scripts; default-src 'none'; script-sr
 const PREFIX = "/canvas-preview";
 const TOKEN = /^[0-9a-f]{64}$/;
 const HASH = /^[0-9a-f]{64}$/;
-const VIEW = /^(?:base|task:[A-Za-z0-9_-]{1,128})$/;
 const DEFAULT_ASSETS = "system";
 
 const TYPES: Record<string, string> = {
@@ -105,7 +105,7 @@ function serve(req: Request, ctx: Ctx, url: URL): Response {
   const project = projectByToken(ctx, tokenPart!);
   if (!project) return notFound();
   const viewName = decodeSegments([viewPart!])?.[0];
-  if (!viewName || !VIEW.test(viewName)) return notFound();
+  if (!viewName || !VIEW_PATTERN.test(viewName)) return notFound();
   const view = listViews(ctx, project.id).find(v => v.view === viewName && v.state === "ok");
   if (!view) return notFound();
   const segments = decodeSegments(pathParts);
@@ -114,9 +114,12 @@ function serve(req: Request, ctx: Ctx, url: URL): Response {
   const ext = rel.slice(rel.lastIndexOf(".") + 1).toLowerCase();
   const type = rel.includes(".") ? TYPES[ext] : undefined;
   if (!type) return notFound();
+  // A malformed or missing canvas.json keeps serving what its last good version listed, the
+  // same entries the scan keeps showing (stored per view when the scan last read it).
   const parsed = readIndexFile(view.root);
-  if (!parsed.ok) return notFound();
-  const target = servable(parsed.index, rel);
+  const index = parsed.ok ? parsed.index : viewIndex(ctx, project.id, view.view);
+  if (!index) return notFound();
+  const target = servable(index, rel);
   if (!target) return notFound();
   const head = req.method === "HEAD";
   const rev = url.searchParams.get("rev");
@@ -128,7 +131,8 @@ function serve(req: Request, ctx: Ctx, url: URL): Response {
     const blob = readBlob(ctx, rev);
     return blob ? ok(blob, type, head) : notFound();
   }
-  const file = readBoardFile(view.root, rel);
+  // Boards keep the 5 MiB board cap; shared assets use the 64 MiB asset cap, as export does.
+  const file = target.board === null ? readBoardFile(view.root, rel, ASSET_FILE_LIMIT) : readBoardFile(view.root, rel);
   if ("tooLarge" in file) return notFound();
   return ok(file.bytes, type, head);
 }

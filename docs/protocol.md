@@ -1695,7 +1695,7 @@ Params JSON Schema:
     },
     "view": {
       "type": "string",
-      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128})$"
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
     }
   },
   "required": [
@@ -1708,7 +1708,7 @@ Params JSON Schema:
 
 ### `canvas.board.list`
 
-A canvas project's boards: base boards and incoming boards from task views.
+A canvas project's boards: base boards and incoming boards from task views and other checkouts.
 
 Params JSON Schema:
 
@@ -1765,7 +1765,7 @@ Params JSON Schema:
 
 ### `canvas.board.restore`
 
-Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev.
+Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev. A revision whose stored content no longer matches its hash is refused before the file is touched.
 
 Params JSON Schema:
 
@@ -1823,7 +1823,7 @@ Params JSON Schema:
     },
     "view": {
       "type": "string",
-      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128})$"
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
     }
   },
   "required": [
@@ -1836,7 +1836,7 @@ Params JSON Schema:
 
 ### `canvas.board.set`
 
-Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant.
+Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it.
 
 Params JSON Schema:
 
@@ -1933,7 +1933,7 @@ Params JSON Schema:
 
 ### `canvas.project.close`
 
-Close a canvas project: it leaves the list and its preview token stops working. Files, revisions and the id are kept; opening the folder again reuses the id.
+Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.
 
 Params JSON Schema:
 
@@ -1956,7 +1956,7 @@ Params JSON Schema:
 
 ### `canvas.project.create`
 
-Create a design canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.
+Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.
 
 Params JSON Schema:
 
@@ -2015,7 +2015,7 @@ Params JSON Schema:
 
 ### `canvas.project.get`
 
-A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under.
+A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under. A board whose file says approved without a matching approval by the person is shown as ready with status_note.
 
 Params JSON Schema:
 
@@ -2038,7 +2038,7 @@ Params JSON Schema:
 
 ### `canvas.project.list`
 
-List the open design canvas projects: id, name, folder, revision, number of base boards and the index error. Executors see only projects inside their own worktree.
+List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.
 
 Params JSON Schema:
 
@@ -2053,7 +2053,7 @@ Params JSON Schema:
 
 ### `canvas.project.open`
 
-Open a design canvas project folder (one containing canvas.json) by absolute path; idempotent. The repository and relative path come from the git toplevel. Executors may open only paths inside their own worktree.
+Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree.
 
 Params JSON Schema:
 

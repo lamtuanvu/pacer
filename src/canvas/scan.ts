@@ -1,7 +1,9 @@
 // Scanning a canvas project: reads the base index and every view's board files,
 // records a revision for each new content, and reports what changed since this
 // process last scanned the project. Events are built from the scan result only
-// (scanEvents), so file edits, tool calls and operations all publish through one place.
+// (scanEvents) and published by publishScan, which rescans inside the outbox lock: the
+// worker's watcher and request-thread reads each keep their own diff memory, and the
+// lock orders them, so no thread publishes an older state after a newer one.
 import { lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { CoreError } from "../core/errors";
@@ -10,10 +12,10 @@ import type { Ctx } from "../types";
 import { readBoardFile, readIndexFile, resolveInProject, writeIndexFile } from "./files";
 import { parseIndex, type BoardEntry, type CanvasIndex } from "./schema";
 import {
-  bumpProject, canvasDatabase, getProject, listViews, recordRevision, setIndexHash, upsertView,
-  type ProjectRow, type ViewRow,
+  bumpProject, canvasDatabase, getProject, listApprovals, listViews, recordRevision, saveViewIndex, setIndexHash, upsertView,
+  viewIndex, type ProjectRow, type ViewRow,
 } from "./store";
-import { BASE_VIEW, checkoutBranch, discoverViews, viewAuthors } from "./views";
+import { BASE_VIEW, checkoutBranch, discoverViews, settleBaseRoot, viewAuthors } from "./views";
 
 export interface BoardState extends BoardEntry {
   view: string;
@@ -21,6 +23,27 @@ export interface BoardState extends BoardEntry {
   problem?: "missing_file" | "too_large";
   incoming: boolean;
   author?: string;
+  /** Set when the file says `approved` but no person's approval matches this content: the board is shown as `ready`. */
+  status_note?: string;
+}
+
+/** Why a board whose file says approved is shown as ready (ADR 0033 decision 8). */
+export const APPROVAL_NOTES = {
+  file: "approved in file, not by a person",
+  lapsed: "approval lapsed: the board changed after the person approved it",
+  task: "approved in the task's file, not by a person",
+} as const;
+
+/**
+ * The status a board is shown with. `approved` counts only in the base view and only while a
+ * person's recorded approval matches the board's current content; a content change lapses it.
+ */
+function shownStatus(entry: BoardEntry, view: string, hash: string | null, approvals: Map<string, string>): Pick<BoardState, "status" | "status_note"> | Record<string, never> {
+  if (entry.status !== "approved") return {};
+  if (view === BASE_VIEW && hash !== null && approvals.get(entry.id) === hash) return {};
+  const note = view.startsWith("task:") ? APPROVAL_NOTES.task
+    : view === BASE_VIEW && approvals.has(entry.id) ? APPROVAL_NOTES.lapsed : APPROVAL_NOTES.file;
+  return { status: "ready", status_note: note };
 }
 /** A section of the index, in index order: boards name it in `section`. */
 export interface SectionState { id: string; title: string }
@@ -127,7 +150,7 @@ function readIndex(root: string): IndexRead {
 
 function syncViews(ctx: Ctx, projectId: string, views: ViewRow[]): void {
   const stored = listViews(ctx, projectId);
-  const same = (a: ViewRow, b: ViewRow) => a.root === b.root && a.taskId === b.taskId && a.state === b.state;
+  const same = (a: ViewRow, b: ViewRow) => a.root === b.root && a.taskId === b.taskId && a.state === b.state && (a.indexError ?? null) === (b.indexError ?? null);
   for (const v of views) {
     const old = stored.find(s => s.view === v.view);
     if (!old || !same(old, v)) upsertView(ctx, v);
@@ -139,13 +162,17 @@ function syncViews(ctx: Ctx, projectId: string, views: ViewRow[]): void {
   }
 }
 
-export function scanProject(ctx: Ctx, projectId: string): ScanResult {
+/**
+ * Scans a project: views, index, board files and revisions. `commit: false` reports the diff
+ * against this thread's memory without moving it (a read that publishes separately).
+ */
+export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolean } = {}): ScanResult {
   let project = getProject(ctx, projectId);
   if (!project) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
+  if (project.token) project = settleBaseRoot(ctx, project);
   const prev = remembered.get(cacheKey(ctx, projectId));
   const diffBase = prev && !prev.dirty ? prev : undefined;
   const views = discoverViews(ctx, project);
-  syncViews(ctx, projectId, views);
   const base = views.find(v => v.view === BASE_VIEW)!;
   const now = Date.now();
   // A plain read first, so an unchanged board takes no write lock on the shared store;
@@ -159,10 +186,12 @@ export function scanProject(ctx: Ctx, projectId: string): ScanResult {
     if (bytes) recordRevision(ctx, { projectId, view, file, hash: read.hash, author, at: now }, bytes);
   };
 
-  // Index: a missing or malformed canvas.json keeps the last good entries. Any change
-  // of its bytes that pacer did not write itself (writeProjectIndex) moves `rev`.
-  let indexBoards = prev?.indexBoards ?? [];
-  let indexSections = prev?.indexSections ?? [];
+  // Index: a missing or malformed canvas.json keeps the last good entries (remembered by this
+  // thread, else stored, so a restart keeps them too). Any change of its bytes that pacer did
+  // not write itself (writeProjectIndex) moves `rev`.
+  const stored = prev ? null : viewIndex(ctx, projectId, BASE_VIEW);
+  let indexBoards = prev?.indexBoards ?? stored?.boards ?? [];
+  let indexSections = prev?.indexSections ?? (stored?.sections ?? []).map(({ id, title }) => ({ id, title }));
   if (base.state === "ok") {
     const index = readIndex(base.root);
     let indexError: string | null;
@@ -170,6 +199,7 @@ export function scanProject(ctx: Ctx, projectId: string): ScanResult {
       indexBoards = index.result.index.boards;
       indexSections = (index.result.index.sections ?? []).map(({ id, title }) => ({ id, title }));
       indexError = null;
+      saveViewIndex(ctx, projectId, BASE_VIEW, index.result.index);
     } else {
       indexError = index.result.error;
     }
@@ -178,39 +208,53 @@ export function scanProject(ctx: Ctx, projectId: string): ScanResult {
     }
   }
 
+  const approvals = listApprovals(ctx, projectId);
   const baseBoards: BoardState[] = [];
   for (const entry of indexBoards) {
     const r: Read = base.state === "ok" ? readBoard(base.root, entry.file) : { problem: "missing_file" };
     if ("hash" in r) {
       record(BASE_VIEW, entry.file, r, "file");
-      baseBoards.push({ ...entry, view: BASE_VIEW, hash: r.hash, incoming: false });
+      baseBoards.push({ ...entry, view: BASE_VIEW, hash: r.hash, incoming: false, ...shownStatus(entry, BASE_VIEW, r.hash, approvals) });
     } else {
-      baseBoards.push({ ...entry, view: BASE_VIEW, hash: null, problem: r.problem, incoming: false });
+      baseBoards.push({ ...entry, view: BASE_VIEW, hash: null, problem: r.problem, incoming: false, ...shownStatus(entry, BASE_VIEW, null, approvals) });
     }
   }
 
-  // Task views: boards that exist only there, or differ from base, are incoming. Each
-  // view is compared with base only, so two tasks with the same new board both show.
+  // Task and checkout views: boards that exist only there, or differ from base, are incoming.
+  // Each view is compared with base only, so two tasks with the same new board both show. A
+  // view whose own canvas.json cannot be read says so (indexError) and uses its last good
+  // entries, or base's when it never had any.
   const boards = [...baseBoards];
   const authors = viewAuthors(ctx, views);
   for (const view of views) {
     if (view.view === BASE_VIEW || view.state !== "ok") continue;
-    const author = authors.get(view.view) ?? "task";
+    const author = authors.get(view.view) ?? (view.taskId ? "task" : "checkout");
     const index = readIndex(view.root);
-    const entries = index.result.ok ? index.result.index.boards : indexBoards;
+    let entries: BoardEntry[];
+    if (index.result.ok) {
+      entries = index.result.index.boards;
+      view.indexError = null;
+      saveViewIndex(ctx, projectId, view.view, index.result.index);
+    } else {
+      entries = viewIndex(ctx, projectId, view.view)?.boards ?? indexBoards;
+      view.indexError = index.result.error;
+    }
     for (const entry of entries) {
       const r = readBoard(view.root, entry.file);
       if ("problem" in r && r.problem === "missing_file") continue;
       const same = baseBoards.find(b => b.id === entry.id && b.file === entry.file);
       if ("hash" in r ? same?.hash === r.hash : same?.problem === "too_large") continue;
       if ("hash" in r) {
-        record(view.view, entry.file, r, author);
-        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author });
+        record(view.view, entry.file, r, view.taskId ? author : "file");
+        boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author, ...shownStatus(entry, view.view, r.hash, approvals) });
       } else {
-        boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author });
+        boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author, ...shownStatus(entry, view.view, null, approvals) });
       }
     }
   }
+  for (const view of views) if (view.view !== BASE_VIEW && view.indexError === undefined) view.indexError = null;
+  base.indexError = project.indexError;
+  syncViews(ctx, projectId, views);
 
   const branch = base.state === "ok" ? checkoutBranch(base.root) : null;
   const state: ProjectState = { project, views, boards, sections: indexSections, branch };
@@ -221,7 +265,9 @@ export function scanProject(ctx: Ctx, projectId: string): ScanResult {
   const removed = new Set([...(prev?.boardKeys.keys() ?? []), ...(prev?.dirty ? prev.removed : [])]);
   for (const k of boardKeys.keys()) removed.delete(k);
   changedBoards.push(...removed);
-  remembered.set(cacheKey(ctx, projectId), { state, indexBoards, indexSections, projectKey, boardKeys, removed: [...removed], dirty: false });
+  if (opts.commit !== false) {
+    remembered.set(cacheKey(ctx, projectId), { state, indexBoards, indexSections, projectKey, boardKeys, removed: [...removed], dirty: false });
+  }
   return { state, changed: { boards: changedBoards, index: diffBase?.projectKey !== projectKey } };
 }
 
@@ -254,23 +300,52 @@ export function markScanUnpublished(ctx: Ctx, projectId: string): void {
   if (last) last.dirty = true;
 }
 
+/** A sender's result counts as failed when it throws, rejects, returns false or returns a publish report with errors. */
+async function sent(send: () => unknown): Promise<boolean> {
+  try {
+    const r = await send();
+    const errors = r && typeof r === "object" ? (r as { errors?: unknown }).errors : undefined;
+    return r !== false && !(Array.isArray(errors) && errors.length > 0);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Sends a scan's events. A sender that throws, rejects, returns false or returns a
- * publish report with errors counts as failed; the project is then marked so the next
- * scan re-emits its state, and nothing is lost. Resolves true on success.
+ * Sends a scan's events. A failed send marks the project, so the next scan re-emits its
+ * state, and nothing is lost. Resolves true on success.
  */
 export async function deliverScanEvents(
   ctx: Ctx, projectId: string, events: CanvasEvent[], send: (events: CanvasEvent[]) => unknown,
 ): Promise<boolean> {
   if (!events.length) return true;
-  let ok: boolean;
-  try {
-    const r = await send(events);
-    const errors = r && typeof r === "object" ? (r as { errors?: unknown }).errors : undefined;
-    ok = r !== false && !(Array.isArray(errors) && errors.length > 0);
-  } catch {
-    ok = false;
+  const ok = await sent(() => send(events));
+  if (!ok) markScanUnpublished(ctx, projectId);
+  return ok;
+}
+
+/** Whether a scan has anything to publish. */
+const hasChanges = (r: ScanResult): boolean => r.changed.index || r.changed.boards.length > 0;
+
+/**
+ * Publishes a project's changes in order (ruling R21). `send` receives a function that scans
+ * and returns the events; `publish(ctx, fn)` calls it under the outbox lock, so the diff is
+ * computed and appended in one step and a slower publisher cannot append an older state after
+ * a newer one. A pre-scan that leaves the diff memory alone (`pre`, or one made here) skips the
+ * lock when nothing changed. A failed send marks the project for a full re-emit. Never rejects.
+ */
+export async function publishScan(
+  ctx: Ctx, projectId: string, send: (events: () => CanvasEvent[]) => unknown, pre?: ScanResult,
+): Promise<boolean> {
+  let first = pre;
+  if (!first) {
+    try { first = scanProject(ctx, projectId, { commit: false }); } catch { return true; }
   }
+  if (!hasChanges(first)) return true;
+  const events = (): CanvasEvent[] => {
+    try { return scanEvents(scanProject(ctx, projectId)); } catch { return []; }
+  };
+  const ok = await sent(() => send(events));
   if (!ok) markScanUnpublished(ctx, projectId);
   return ok;
 }
@@ -282,8 +357,8 @@ export async function deliverScanEvents(
  * the plan's original "no disk read" note. Any diff found is published like a watcher scan.
  */
 export function projectState(ctx: Ctx, projectId: string): ProjectState {
-  const result = scanProject(ctx, projectId);
-  void deliverScanEvents(ctx, projectId, scanEvents(result), events => publishOutbox(ctx, events));
+  const result = scanProject(ctx, projectId, { commit: false });
+  void publishScan(ctx, projectId, events => publishOutbox(ctx, events), result);
   return result.state;
 }
 
@@ -294,9 +369,15 @@ export function projectState(ctx: Ctx, projectId: string): ProjectState {
  * `root`: the project folder's real path as the caller already checked it; defaults to
  * the stored root.
  */
-export function writeProjectIndex(ctx: Ctx, projectId: string, expectRev: number | undefined, index: CanvasIndex, root?: string): ProjectRow {
+export function writeProjectIndex(ctx: Ctx, projectId: string, expectRev: number | undefined, index: CanvasIndex, root?: string, opts: { base?: boolean } = {}): ProjectRow {
   const project = getProject(ctx, projectId);
   if (!project) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
+  if (opts.base === false) {
+    // Another view's canvas.json (an executor's own worktree): the project's index hash is base's.
+    const bumped = bumpProject(ctx, projectId, expectRev);
+    writeIndexFile(root ?? project.root, index);
+    return bumped;
+  }
   // The same serialization writeIndexFile uses; checked against the file below.
   const expected = sha256(`${JSON.stringify(index, null, 2)}\n`);
   const bumped = bumpProject(ctx, projectId, expectRev, { indexError: null, indexHash: expected });

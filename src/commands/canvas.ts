@@ -48,7 +48,7 @@ const isoOrRaw = (at: number): string => {
 };
 
 const boardLine = (b: BoardState): string =>
-  terminalLine([b.id, b.status, b.view, b.problem ?? "-", b.title].join("  "));
+  terminalLine([b.id, b.status, b.view, b.problem ?? "-", b.title, ...(b.status_note ? [`(${b.status_note})`] : [])].join("  "));
 
 function renderState(state: ProjectState): string {
   return [projectLine(state.project), ...state.boards.map(boardLine)].join("\n");
@@ -160,5 +160,5 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
 }
 
 export const COMMANDS: Command[] = [
-  { name: "canvas", usage: "canvas list|open|create|show|boards|board set|board remove|revisions|restore|export|close    design canvas projects and boards", run: (args, ctx) => canvasCmd(args, ctx) },
+  { name: "canvas", usage: "canvas list|open|create|show|boards|board get|board set|board remove|revisions|restore|export|close    design canvas projects and boards", run: (args, ctx) => canvasCmd(args, ctx) },
 ];

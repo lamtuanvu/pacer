@@ -186,3 +186,8 @@ test("a person at a plain terminal approves; an executor shell is refused", asyn
   expect((await canvasCmd(["board", "set", id, "b", "--status", "approved"], planner, { isTTY: true })).code).toBe(2);
   expect(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")).boards[1].status).toBe("draft");
 });
+
+test("the command registry's summary names every subcommand, board get included", () => {
+  const usage = findCommand("canvas")!.usage;
+  for (const sub of ["list", "open", "create", "show", "boards", "board get", "board set", "board remove", "revisions", "restore", "export", "close"]) expect(usage).toContain(sub);
+});

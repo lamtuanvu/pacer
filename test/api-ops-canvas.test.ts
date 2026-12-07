@@ -8,7 +8,7 @@ import { eventsSince } from "../src/api/events";
 import { helloBody } from "../src/api/protocol";
 import { V3_ONLY_OPS, v2Hello } from "../src/api/v2-compat";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
-import { listRevisions, recordRevision } from "../src/canvas/store";
+import { listRevisions, readBlob, recordRevision } from "../src/canvas/store";
 import type { ProjectState, BoardState } from "../src/canvas/scan";
 import { createTask, updateTask } from "../src/tasks/store";
 import type { Ctx } from "../src/types";
@@ -73,12 +73,14 @@ test("open derives the repository and relative path from the git toplevel and na
   writeFileSync(join(root, "canvas.json"), JSON.stringify({ v: 1, name: "From index", boards: [] }));
   const state = await callOp(ctx, "canvas.project.open", { path: root }, HUMAN) as ProjectState;
   expect(state.project).toMatchObject({ root, repo, relPath: "design/app", name: "From index" });
-  // Without canvas.json the folder name is used, and the index error is reported.
+  // A folder without canvas.json is not a project: not_found, naming the command that makes one (R24).
   const bare = join(realpathSync(tmpDir()), "bare");
   mkdirSync(bare);
-  const opened = await callOp(ctx, "canvas.project.open", { path: bare }, HUMAN) as ProjectState;
-  expect(opened.project).toMatchObject({ name: "bare", repo: null, relPath: null });
-  expect(opened.project.indexError).toBe("canvas.json is missing");
+  let err: { code?: string; message?: string } | undefined;
+  try { await callOp(ctx, "canvas.project.open", { path: bare }, HUMAN); } catch (e) { err = e as typeof err; }
+  expect(err?.code).toBe("not_found");
+  expect(err?.message).toContain("pacer canvas create");
+  expect((await callOp(ctx, "canvas.project.list", {}) as { projects: { root: string }[] }).projects.map(p => p.root)).toEqual([root]);
 });
 
 test("board.set with a stale expect_rev throws conflict and leaves the index alone", async () => {
@@ -229,7 +231,10 @@ test("export writes canvas.json, the boards and the assets folder and nothing el
 
 test("close drops the project from the list and later operations on it", async () => {
   const { ctx, id } = await fixture();
+  const seq = lastSeq(ctx);
   expect(await callOp(ctx, "canvas.project.close", { id })).toEqual({ closed: true });
+  // Its boards are reported removed with it (A11).
+  expect(boardEvents(ctx, seq).map(e => e.data)).toEqual([{ id: `${id}/base/a`, removed: true }, { id: `${id}/base/b`, removed: true }]);
   expect((await callOp(ctx, "canvas.project.list", {}) as { projects: unknown[] }).projects).toEqual([]);
   await rejects(callOp(ctx, "canvas.project.get", { id }), "not_found");
   expect(eventsSince(ctx, 0, 3).events.filter(e => e.type === "canvas_project").at(-1)!.data).toEqual({ id, removed: true });
@@ -277,6 +282,7 @@ test("executor scope covers every mutating op and the export target", async () =
   await rejects(callOp(executor, "canvas.board.remove", { id, board: "a", expect_rev: rev }), "not_allowed");
   await rejects(callOp(executor, "canvas.board.restore", { id, board: "a", hash, expect_rev: rev }), "not_allowed");
   await rejects(callOp(executor, "canvas.project.export", { id, out: join(worktree, "out-1") }), "not_allowed");
+  await rejects(callOp(executor, "canvas.project.close", { id }), "not_allowed");
   // Its own project, exported outside the worktree.
   await rejects(callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(realpathSync(tmpDir()), "out") }), "not_allowed");
   expect(await callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(worktree, "out-2") })).toEqual({ out: join(worktree, "out-2"), files: 2 });
@@ -385,4 +391,38 @@ test("a project outside git has no branch and an index without sections has none
   const got = await callOp(ctx, "canvas.project.get", { id }) as Got;
   expect(got.sections).toEqual([]);
   expect(got.branch).toBeNull();
+});
+
+// ---- Final-review fix wave ----
+
+test("restore refuses a torn revision blob before touching the board file (F-M1)", async () => {
+  const { ctx, root, id } = await fixture();
+  const first = listRevisions(ctx, id, "a.html", "base")[0]!;
+  writeFileSync(join(root, "a.html"), "<p>a two</p>");
+  const rev = (await callOp(ctx, "canvas.project.get", { id }) as Got).project.rev;
+  // The blob of the first revision is cut short on disk.
+  writeFileSync(join(ctx.pacerHome, "canvas", "blobs", first.hash.slice(0, 2), first.hash), "");
+  expect(readBlob(ctx, first.hash)).toBeNull();
+  await rejects(callOp(ctx, "canvas.board.restore", { id, board: "a", hash: first.hash, expect_rev: rev }), "not_found");
+  expect(readFileSync(join(root, "a.html"), "utf8")).toBe("<p>a two</p>");
+  expect((await callOp(ctx, "canvas.project.get", { id }) as Got).project.rev).toBe(rev);
+  // Recording the same content again repairs the blob.
+  recordRevision(ctx, { projectId: id, view: "base", file: "a.html", hash: first.hash, author: "file", at: Date.now() }, new TextEncoder().encode("<p>a one</p>"));
+  expect(new TextDecoder().decode(readBlob(ctx, first.hash)!)).toBe("<p>a one</p>");
+});
+
+test("a non-UTF-8 board exports and restores byte for byte (QA-1)", async () => {
+  const { ctx, root, id } = await fixture();
+  const bytes = new Uint8Array([0x3c, 0x70, 0x3e, 0xff, 0xfe, 0xc3, 0x28, 0x3c, 0x2f, 0x70, 0x3e]);
+  writeFileSync(join(root, "a.html"), bytes);
+  const got = await callOp(ctx, "canvas.project.get", { id }) as Got;
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  expect(got.boards.find(b => b.id === "a")!.hash).toBe(hash);
+  writeFileSync(join(root, "a.html"), "<p>later</p>");
+  const rev = (await callOp(ctx, "canvas.project.get", { id }) as Got).project.rev;
+  await callOp(ctx, "canvas.board.restore", { id, board: "a", hash, expect_rev: rev });
+  expect(new Uint8Array(readFileSync(join(root, "a.html")))).toEqual(bytes);
+  const out = join(realpathSync(tmpDir()), "export");
+  await callOp(ctx, "canvas.project.export", { id, out });
+  expect(new Uint8Array(readFileSync(join(out, "a.html")))).toEqual(bytes);
 });

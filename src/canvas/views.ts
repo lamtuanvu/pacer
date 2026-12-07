@@ -1,15 +1,20 @@
-// Views of a canvas project: the base checkout plus the worktree of every task in
-// the same repository that is running or awaits review. A view whose folder is gone
-// is reported as `missing`; discovery never throws for a missing or unreadable path.
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+// Views of a canvas project: the base checkout (the main checkout's copy when it exists),
+// the worktree of every task in the same repository that is running or awaits review, and
+// folders of the project opened from other checkouts that no task owns. A view whose folder
+// is gone is reported as `missing`; discovery never throws for a missing or unreadable path.
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { listTasksWhere, taskStoreVersion } from "../tasks/store";
 import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
-import { canvasDatabase, listViews, type ProjectRow, type ViewRow } from "./store";
+import { addCheckout, canvasDatabase, listCheckouts, listViews, removeCheckout, setProjectRoot, type ProjectRow, type ViewRow } from "./store";
 
 export const BASE_VIEW = "base";
 export const taskView = (taskId: string): string => `task:${taskId}`;
+/** A plain extra view: the project's folder in another checkout no task owns, named after that checkout. */
+export const checkoutView = (name: string): string => `checkout:${name}`;
+/** Every view name: `base`, `task:<task id>` or `checkout:<name>`. */
+export const VIEW_PATTERN = /^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$/;
 
 /** A task's worktree counts while the task runs (or waits for an answer) or waits for the person's review. */
 export function taskCountsAsView(t: TaskRecord): boolean {
@@ -33,7 +38,7 @@ export function isDirectory(path: string): boolean {
 
 /** The repository's shared git directory for any checkout path, or null. Reads only
  *  the `.git` file or folder and `commondir`, so it stays synchronous and cheap. */
-function gitCommonDir(path: string): string | null {
+export function gitCommonDir(path: string): string | null {
   try {
     let dir = realpathSync(path);
     for (;;) {
@@ -90,6 +95,82 @@ export function checkoutBranch(path: string): string | null {
   }
 }
 
+/** The checkout containing `dir` (the nearest folder with a `.git` entry), or null. */
+export function gitToplevel(dir: string): string | null {
+  for (let cur = dir; ; cur = dirname(cur)) {
+    try {
+      lstatSync(join(cur, ".git"));
+      return cur;
+    } catch { /* keep walking */ }
+    if (dirname(cur) === cur) return null;
+  }
+}
+
+/** The main checkout of a repository whose shared git directory is `<main>/.git`; null for a bare or separate git dir. */
+export function mainCheckout(commonDir: string): string | null {
+  return basename(commonDir) === ".git" ? dirname(commonDir) : null;
+}
+
+/** A checkout's short name: a linked worktree's git name, else its folder name; safe for a view name. */
+export function checkoutName(top: string): string {
+  let name = basename(top);
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(top, ".git"), "utf8"));
+    if (m) name = basename(m[1]!.trim());
+  } catch { /* the main checkout or no git: the folder name */ }
+  const safe = name.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+  return safe || "checkout";
+}
+
+/** Where a project folder belongs: its identity and its base folder. `folder` is a real path. */
+export interface ProjectPlace { root: string; repo: string | null; relPath: string | null; commonDir: string | null; opened: { top: string } | null }
+
+/**
+ * The identity of the project in `folder`: the repository's shared git directory and the
+ * folder's path inside its checkout. The base folder is the main checkout's copy when it
+ * exists, else `folder` itself. `opened` is set when `folder` lies in another checkout.
+ */
+export function projectPlace(folder: string): ProjectPlace {
+  const top = gitToplevel(folder);
+  if (top === null) return { root: folder, repo: null, relPath: null, commonDir: null, opened: null };
+  const relPath = relative(top, folder).split(sep).join("/");
+  const commonDir = gitCommonDir(top);
+  const main = commonDir ? mainCheckout(commonDir) : null;
+  const realMain = main ? realOr(main) : null;
+  if (realMain && realMain !== top) {
+    const copy = join(realMain, relPath);
+    if (isDirectory(copy)) return { root: realOr(copy), repo: realMain, relPath, commonDir, opened: { top } };
+  }
+  return { root: folder, repo: top, relPath, commonDir, opened: null };
+}
+
+const realOr = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
+
+/** Records `folder` (in another checkout) as a plain extra view of the project. */
+export function rememberCheckout(ctx: Ctx, projectId: string, folder: string, top: string): void {
+  addCheckout(ctx, projectId, folder, checkoutName(top));
+}
+
+/**
+ * Keeps the base view on the main checkout's copy: when the project's base is another
+ * checkout's folder (the main copy did not exist when it was opened) and the main copy now
+ * exists, the base moves there and the old folder stays as a plain extra view.
+ */
+export function settleBaseRoot(ctx: Ctx, project: ProjectRow): ProjectRow {
+  if (project.relPath === null) return project;
+  const common = project.commonDir ?? (project.repo ? gitCommonDir(project.repo) : null);
+  const main = common ? mainCheckout(common) : null;
+  if (!main) return project;
+  const realMain = realOr(main);
+  const copy = join(realMain, project.relPath);
+  if (copy === project.root || realOr(copy) === project.root || !isDirectory(copy)) return project;
+  const root = realOr(copy);
+  if (!setProjectRoot(ctx, project.id, root, realMain)) return project;
+  const oldTop = gitToplevel(project.root);
+  if (oldTop && isDirectory(project.root)) addCheckout(ctx, project.id, project.root, checkoutName(oldTop));
+  return { ...project, root, repo: realMain };
+}
+
 // Candidate tasks are re-read only when the task store changes.
 const candidates = new Map<string, { version: string; tasks: TaskRecord[] }>();
 function candidateTasks(ctx: Ctx): TaskRecord[] {
@@ -107,7 +188,7 @@ export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
     state: isDirectory(project.root) ? "ok" : "missing",
   }];
   if (!project.repo || project.relPath === null) return views;
-  const common = gitCommonDir(project.repo);
+  const common = project.commonDir ?? gitCommonDir(project.repo);
   if (!common) return views;
   const seen = new Set<string>();
   let known: Set<string> | null = null;
@@ -122,7 +203,7 @@ export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
   for (const t of candidateTasks(ctx)) {
     const worktree = t.worktree!;
     const root = join(worktree, project.relPath);
-    if (root === project.root || seen.has(t.id)) continue;
+    if (root === project.root || realOr(root) === project.root || seen.has(t.id)) continue;
     // The worktree may be gone; the task's brief repository still names the repository.
     const taskCommon = gitCommonDir(worktree) ?? gitCommonDir(t.brief.repo);
     if (taskCommon !== common) continue;
@@ -136,6 +217,13 @@ export function discoverViews(ctx: Ctx, project: ProjectRow): ViewRow[] {
     else continue;
     seen.add(t.id);
     views.push({ projectId: project.id, view, root, taskId: t.id, state });
+  }
+  // Folders opened from other checkouts that no task owns: shown while they exist.
+  const taken = new Set(views.map(v => realOr(v.root)));
+  for (const c of listCheckouts(ctx, project.id)) {
+    if (taken.has(realOr(c.root))) continue;
+    if (!isDirectory(c.root)) { removeCheckout(ctx, project.id, c.root); continue; }
+    views.push({ projectId: project.id, view: checkoutView(c.name), root: c.root, taskId: null, state: "ok" });
   }
   return views.sort((a, b) => (a.view === BASE_VIEW ? -1 : b.view === BASE_VIEW ? 1 : a.view.localeCompare(b.view)));
 }

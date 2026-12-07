@@ -30,25 +30,25 @@ test("the debounce is 150 ms", () => {
   expect(SCAN_DEBOUNCE_MS).toBe(150);
 });
 
-test("fifty writes of five contents within 100 ms yield at most five revisions and one batch", async () => {
+test("fifty writes of five contents in one burst yield at most five revisions and one batch", async () => {
   const { ctx, root, project } = setup();
   const batches: CanvasEvent[][] = [];
-  const w = startCanvasWatcher(() => ctx, events => { batches.push(events); });
+  const w = startCanvasWatcher(() => ctx, events => { batches.push(events()); });
   stops.push(() => w.stop());
   expect(await until(() => batches.length > 0, 2000)).toBe(true);
-  await sleep(SCAN_DEBOUNCE_MS * 2);
   const startBatches = batches.length;
   const startRevs = listRevisions(ctx, project.id, "a.html").length;
   expect(startRevs).toBe(1);
 
-  const began = Date.now();
+  // All fifty writes and pokes happen in one tick: the trailing debounce sees one burst
+  // however loaded the machine is, so the outcome does not depend on wall-clock timing.
   for (let i = 0; i < 50; i++) {
     writeFileSync(join(root, "a.html"), `<p>v${i % 5}</p>`);
     w.poke(project.id);
-    await sleep(1);
   }
-  expect(Date.now() - began).toBeLessThan(400);
-  await sleep(SCAN_DEBOUNCE_MS * 4);
+  expect(await until(() => batches.length > startBatches, 5000)).toBe(true);
+  // Anything a second batch would need has already happened; give it a chance to show.
+  await sleep(SCAN_DEBOUNCE_MS * 2);
 
   const revs = listRevisions(ctx, project.id, "a.html").length - startRevs;
   expect(revs).toBeGreaterThanOrEqual(1);
@@ -62,7 +62,7 @@ test("fifty writes of five contents within 100 ms yield at most five revisions a
 test("a file write alone is picked up without a poke", async () => {
   const { ctx, root, project } = setup();
   const batches: CanvasEvent[][] = [];
-  const w = startCanvasWatcher(() => ctx, events => { batches.push(events); });
+  const w = startCanvasWatcher(() => ctx, events => { batches.push(events()); });
   stops.push(() => w.stop());
   expect(await until(() => batches.length > 0, 2000)).toBe(true);
   await sleep(SCAN_DEBOUNCE_MS * 2);
@@ -76,7 +76,7 @@ test("a file write alone is picked up without a poke", async () => {
 test("stop() clears every timer and watch handle, and nothing is published afterwards", async () => {
   const { ctx, root, project } = setup();
   const batches: CanvasEvent[][] = [];
-  const w = startCanvasWatcher(() => ctx, events => { batches.push(events); });
+  const w = startCanvasWatcher(() => ctx, events => { batches.push(events()); });
   expect(await until(() => batches.length > 0, 2000)).toBe(true);
   expect(activeCanvasWatchResources().handles).toBeGreaterThan(0);
   writeFileSync(join(root, "a.html"), "<p>pending</p>");
@@ -110,7 +110,7 @@ test("pokeCanvas with no running watcher scans and publishes entity events to th
 test("pokeCanvas forwards to a registered watcher for the same data home", async () => {
   const { ctx, root, project } = setup();
   const batches: CanvasEvent[][] = [];
-  const w = startCanvasWatcher(() => ctx, events => { batches.push(events); });
+  const w = startCanvasWatcher(() => ctx, events => { batches.push(events()); });
   stops.push(() => w.stop());
   expect(await until(() => batches.length > 0, 2000)).toBe(true);
   await sleep(SCAN_DEBOUNCE_MS * 2);
@@ -128,7 +128,7 @@ test("a failed publish loses nothing: the next scan re-emits the change", async 
   let fail = false;
   const w = startCanvasWatcher(() => ctx, events => {
     if (fail) { fail = false; throw new Error("outbox locked"); }
-    batches.push(events);
+    batches.push(events());
   });
   stops.push(() => w.stop());
   expect(await until(() => batches.length > 0, 2000)).toBe(true);
@@ -154,7 +154,7 @@ test("a publish report with errors counts as a failure too", async () => {
   const w = startCanvasWatcher(() => ctx, async events => {
     calls++;
     if (calls === 1) return { seq: 0, transports: [], errors: ["outbox: timeout"] };
-    batches.push(events);
+    batches.push(events());
     return { seq: 1, transports: ["outbox"], errors: [] };
   });
   stops.push(() => w.stop());

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { startServer } from "../src/serve/http";
@@ -8,6 +8,7 @@ import { APP_HEADERS } from "../src/serve/app-routes";
 import { PREVIEW_CSP, canvasPreviewRoute } from "../src/serve/canvas-preview-routes";
 import { readIndexFile, writeIndexFile, BOARD_FILE_LIMIT } from "../src/canvas/files";
 import { closeProject, openProject, recordRevision, upsertView } from "../src/canvas/store";
+import { scanProject } from "../src/canvas/scan";
 import { fakeCtx, tmpDir } from "./helpers";
 
 const stops: (() => void)[] = [];
@@ -291,4 +292,40 @@ test("the internal listener serves a front-door preview only under x-pacer-auth 
   const other = await fetch(`http://127.0.0.1:${s.port}/v3/hello`, { headers: { ...host, authorization: `Bearer ${internal}`, "x-pacer-auth": "preview" } });
   expect(other.status).toBe(404);
   expect((await fetch(path, { headers: { ...host, "x-pacer-auth": "preview" } })).status).toBe(401);
+});
+
+// ---- Final-review fix wave ----
+
+test("a malformed or missing canvas.json keeps serving the last good index's boards and assets (I2)", async () => {
+  const { ctx, root, project, url } = await serve();
+  scanProject(ctx, project.id); // the scan stores the last good index
+  writeFileSync(join(root, "canvas.json"), "{ half written");
+  let res = await fetch(url("a.html"));
+  expect(res.status).toBe(200);
+  expect(await res.text()).toBe(BOARD);
+  expect((await fetch(url("system/tokens.css"))).status).toBe(200);
+  // Still only what that index listed.
+  expect((await fetch(url("secret.html"))).status).toBe(404);
+  rmSync(join(root, "canvas.json"));
+  res = await fetch(url("a.html"));
+  expect(res.status).toBe(200);
+  expectPreviewHeaders(res);
+});
+
+test("an asset over the board cap is served up to the 64 MiB asset cap (R16)", async () => {
+  const { root, url } = await serve();
+  const big = Buffer.alloc(6 * 1024 * 1024, 7);
+  writeFileSync(join(root, "system", "photo.png"), big);
+  const res = await fetch(url("system/photo.png"));
+  expect(res.status).toBe(200);
+  expect((await res.arrayBuffer()).byteLength).toBe(big.length);
+});
+
+test("a board that is not UTF-8 is served byte for byte (QA-1)", async () => {
+  const { root, url } = await serve();
+  const bytes = new Uint8Array([0x3c, 0x70, 0x3e, 0xff, 0xfe, 0xc3, 0x28, 0x80, 0x3c, 0x2f, 0x70, 0x3e]);
+  writeFileSync(join(root, "a.html"), bytes);
+  const res = await fetch(url("a.html"));
+  expect(res.status).toBe(200);
+  expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
 });

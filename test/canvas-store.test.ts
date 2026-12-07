@@ -55,7 +55,7 @@ test("views are upserted and dropped on close", () => {
   const p = openProject(ctx, input());
   upsertView(ctx, { projectId: p.id, view: "base", root: "/proj/a", taskId: null, state: "ok" });
   upsertView(ctx, { projectId: p.id, view: "base", root: "/proj/a", taskId: null, state: "missing" });
-  expect(listViews(ctx, p.id)).toEqual([{ projectId: p.id, view: "base", root: "/proj/a", taskId: null, state: "missing" }]);
+  expect(listViews(ctx, p.id)).toEqual([{ projectId: p.id, view: "base", root: "/proj/a", taskId: null, state: "missing", indexError: null }]);
   closeProject(ctx, p.id);
   expect(listViews(ctx, p.id)).toEqual([]);
 });

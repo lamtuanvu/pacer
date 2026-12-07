@@ -11,6 +11,8 @@ import { CoreError } from "../core/errors";
 import { parseIndex, type CanvasIndex } from "./schema";
 
 export const BOARD_FILE_LIMIT = 5 * 1024 * 1024;
+/** Shared assets (fonts, images) may be larger than boards (ruling R16): export and preview both use this cap. */
+export const ASSET_FILE_LIMIT = 64 * 1024 * 1024;
 const INDEX_FILE = "canvas.json";
 const READ_CHUNK = 64 * 1024;
 
@@ -94,9 +96,9 @@ function readCapped(path: string, limit: number): Uint8Array | { tooLarge: true 
   }
 }
 
-export function readBoardFile(root: string, rel: string): { bytes: Uint8Array; hash: string } | { tooLarge: true } {
+export function readBoardFile(root: string, rel: string, limit = BOARD_FILE_LIMIT): { bytes: Uint8Array; hash: string } | { tooLarge: true } {
   const path = resolveInProject(root, rel);
-  const bytes = readCapped(path, BOARD_FILE_LIMIT);
+  const bytes = readCapped(path, limit);
   if ("tooLarge" in bytes) return bytes;
   return { bytes, hash: createHash("sha256").update(bytes).digest("hex") };
 }

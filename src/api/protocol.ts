@@ -12,5 +12,5 @@ export function helloBody() {
 
 export interface ApiEvent { seq: number; at: number; type: "desktop.update" | "plugin" | "pause" | "planner" | "executor" | "account" | "host" | "repo" | "counts" | "attention" | "activity" | "job" | "notify" | "message" | "liveness" | "machine" | "run" | "decision" | "question" | "budget" | "task" | "mode" | "alert" | "config" | "reset" | "assistant" | "discovery.found" | "control" | "terminal" | "canvas_project" | "canvas_board"; data: unknown }
 
-export type ApiEventV2 = Omit<ApiEvent, "type"> & { type: Exclude<ApiEvent["type"], "planner" | "desktop.update" | "assistant" | "machine" | "message" | "discovery.found" | "run" | "decision" | "question" | "terminal"> };
+export type ApiEventV2 = Omit<ApiEvent, "type"> & { type: Exclude<ApiEvent["type"], "planner" | "desktop.update" | "assistant" | "machine" | "message" | "discovery.found" | "run" | "decision" | "question" | "control" | "terminal" | "canvas_project" | "canvas_board"> };
 export type ApiEventV3 = Omit<ApiEvent, "type"> & { type: Exclude<ApiEvent["type"], "budget" | "alert"> };

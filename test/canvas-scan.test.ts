@@ -5,7 +5,7 @@ import { eventsSince } from "../src/api/events";
 import { join } from "node:path";
 import { fakeCtx, tmpDir } from "./helpers";
 import { getProject, listRevisions, openProject } from "../src/canvas/store";
-import { projectState, scanProject, writeProjectIndex } from "../src/canvas/scan";
+import { forgetProjectState, projectState, publishScan, scanProject, writeProjectIndex, type CanvasEvent } from "../src/canvas/scan";
 import { BOARD_FILE_LIMIT } from "../src/canvas/files";
 import type { BoardEntry } from "../src/canvas/schema";
 
@@ -142,4 +142,54 @@ test("writeProjectIndex moves rev once, a later scan does not move it again, and
 test("scanning an unknown project throws not_found", () => {
   const ctx = fakeCtx();
   expect(() => scanProject(ctx, "cnv_aaaaaaaaaa")).toThrow(expect.objectContaining({ code: "not_found" }));
+});
+
+// ---- Final-review fix wave ----
+
+const sha = (text: string | Uint8Array) => createHash("sha256").update(text).digest("hex");
+
+test("two publishers cannot publish an older board state after a newer one (R21)", async () => {
+  const { ctx, root, project } = setup();
+  writeFileSync(join(root, "a.html"), "<p>v1</p>");
+  scanProject(ctx, project.id);
+  const appended: string[] = [];
+  const append = (events: CanvasEvent[]) => {
+    for (const e of events) if (e.data.kind === "canvas_board" && e.data.value) appended.push((e.data.value as { hash: string }).hash);
+  };
+  // Publisher A sees v2 and then waits for the lock; publisher B sees v3 and gets the lock first.
+  let release!: () => void;
+  const lock = new Promise<void>(r => { release = r; });
+  writeFileSync(join(root, "a.html"), "<p>v2</p>");
+  const slow = publishScan(ctx, project.id, async events => { await lock; append(events()); });
+  writeFileSync(join(root, "a.html"), "<p>v3</p>");
+  await publishScan(ctx, project.id, events => append(events()));
+  release();
+  expect(await slow).toBe(true);
+  // Events are computed under the lock: the last state appended is the newest.
+  expect(appended.at(-1)).toBe(sha("<p>v3</p>"));
+  expect(appended).not.toContain(sha("<p>v2</p>"));
+});
+
+test("a board file that is not UTF-8 is listed and its revision round-trips byte for byte (QA-1)", () => {
+  const { ctx, root, project } = setup();
+  const bytes = new Uint8Array([0x3c, 0x70, 0x3e, 0xff, 0xfe, 0xc3, 0x28, 0x80, 0x3c, 0x2f, 0x70, 0x3e]);
+  writeFileSync(join(root, "a.html"), bytes);
+  const { state } = scanProject(ctx, project.id);
+  expect(state.boards[0]).toMatchObject({ id: "a", hash: sha(bytes) });
+  expect(state.boards[0]!.problem).toBeUndefined();
+  const rev = listRevisions(ctx, project.id, "a.html");
+  expect(rev).toHaveLength(1);
+  expect(rev[0]!.hash).toBe(sha(bytes));
+});
+
+test("the last good index survives a restart while canvas.json is malformed (I2)", () => {
+  const { ctx, root, project } = setup([entry("a"), entry("b")]);
+  writeFileSync(join(root, "a.html"), "<p>a</p>");
+  writeFileSync(join(root, "b.html"), "<p>b</p>");
+  scanProject(ctx, project.id);
+  writeFileSync(join(root, "canvas.json"), "{ half written");
+  forgetProjectState(ctx); // a new process: no remembered scan
+  const after = scanProject(ctx, project.id);
+  expect(after.state.project.indexError).toBeTruthy();
+  expect(after.state.boards.map(b => b.id)).toEqual(["a", "b"]);
 });

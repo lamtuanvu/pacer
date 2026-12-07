@@ -131,3 +131,16 @@ test("two tasks with the same new board both show it as incoming", () => {
   expect(c.map(b => [b.view, b.author]).sort()).toEqual([[`task:${task.id}`, "codex"], [`task:${t2.id}`, "claude-code"]].sort());
   expect(c.every(b => b.incoming)).toBe(true);
 });
+
+test("a task view whose canvas.json breaks says so and keeps its own last good entries (I2)", () => {
+  const ctx = fakeCtx();
+  const { wt, task, project } = repoWithTask(ctx);
+  const view = `task:${task.id}`;
+  expect(scanProject(ctx, project.id).state.boards.filter(b => b.view === view).map(b => b.id).sort()).toEqual(["a", "c"]);
+  writeFileSync(join(wt, REL, "canvas.json"), "{ broken");
+  const { state } = scanProject(ctx, project.id);
+  expect(state.views.find(v => v.view === view)!.indexError).toMatch(/not valid JSON/);
+  // Its own last good entries, not base's: the new board c stays incoming.
+  expect(state.boards.filter(b => b.view === view).map(b => b.id).sort()).toEqual(["a", "c"]);
+  expect(state.views.find(v => v.view === "base")!.indexError).toBeNull();
+});

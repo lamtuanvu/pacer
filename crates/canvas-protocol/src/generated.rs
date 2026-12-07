@@ -51,7 +51,7 @@ pub mod error {
 ///    },
 ///    "view": {
 ///      "type": "string",
-///      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128})$"
+///      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -183,7 +183,7 @@ impl<'de> ::serde::Deserialize<'de> for CanvasBoardGetParamsId {
 /// ```json
 ///{
 ///  "type": "string",
-///  "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128})$"
+///  "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
 ///}
 /// ```
 /// </details>
@@ -206,10 +206,16 @@ impl ::std::str::FromStr for CanvasBoardGetParamsView {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
             ::std::sync::LazyLock::new(|| {
-                ::regress::Regex::new("^(?:base|task:[A-Za-z0-9_-]{1,128})$").unwrap()
+                ::regress::Regex::new(
+                    "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$",
+                )
+                .unwrap()
             });
         if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^(?:base|task:[A-Za-z0-9_-]{1,128})$\"".into());
+            return Err(
+                "doesn't match pattern \"^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$\""
+                    .into(),
+            );
         }
         Ok(Self(value.to_string()))
     }
@@ -689,7 +695,7 @@ impl<'de> ::serde::Deserialize<'de> for CanvasBoardRestoreParamsId {
 ///    },
 ///    "view": {
 ///      "type": "string",
-///      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128})$"
+///      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -821,7 +827,7 @@ impl<'de> ::serde::Deserialize<'de> for CanvasBoardRevisionsParamsId {
 /// ```json
 ///{
 ///  "type": "string",
-///  "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128})$"
+///  "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
 ///}
 /// ```
 /// </details>
@@ -844,10 +850,16 @@ impl ::std::str::FromStr for CanvasBoardRevisionsParamsView {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
             ::std::sync::LazyLock::new(|| {
-                ::regress::Regex::new("^(?:base|task:[A-Za-z0-9_-]{1,128})$").unwrap()
+                ::regress::Regex::new(
+                    "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$",
+                )
+                .unwrap()
             });
         if PATTERN.find(value).is_none() {
-            return Err("doesn't match pattern \"^(?:base|task:[A-Za-z0-9_-]{1,128})$\"".into());
+            return Err(
+                "doesn't match pattern \"^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$\""
+                    .into(),
+            );
         }
         Ok(Self(value.to_string()))
     }

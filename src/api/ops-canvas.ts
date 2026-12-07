@@ -5,9 +5,11 @@
 // pokes the watcher, so canvas_project/canvas_board entity events come from one place.
 //
 // Authority (spec "Operations, events and tools"): an executor is limited to projects
-// inside its own worktree; setting status `approved` needs the `human` participant. As
-// caller-policy.ts notes, this is not a hard boundary against a same-user agent that
-// reads the operator token.
+// inside its own worktree (a project whose base is elsewhere is reached through its copy in
+// the worktree, and the executor sees only base and its own task's view); setting status
+// `approved` needs the `human` participant and is recorded in the service against the board's
+// content (ADR 0033 decision 8). As caller-policy.ts notes, this is not a hard boundary
+// against a same-user agent that reads the operator token.
 import { z } from "zod";
 import {
   closeSync, constants, fchmodSync, fstatSync, fsyncSync, readSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync,
@@ -23,21 +25,21 @@ import { isExecutorSession } from "../install/role";
 import { callerParticipant } from "../messaging/participants";
 import { readTask } from "../tasks/store";
 import { publish } from "../link/publish";
-import { BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resolveInProject } from "../canvas/files";
+import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resolveInProject } from "../canvas/files";
 import { BOARD_STATUSES, canvasIndexSchema, type BoardEntry, type CanvasIndex } from "../canvas/schema";
-import { forgetProjectState, projectState, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
+import { boardKey, forgetProjectState, projectState, scanProject, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
 import {
-  bumpProject, closeProject, getProject, listProjects, listRevisions, openProject, readBlob, recordRevision,
+  bumpProject, clearApproval, closeProject, getProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
   type ProjectRow,
 } from "../canvas/store";
-import { BASE_VIEW } from "../canvas/views";
+import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
 
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
 
 const projectId = z.string().regex(/^cnv_[a-z2-7]{10}$/);
 const boardId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
-const view = z.string().regex(/^(?:base|task:[A-Za-z0-9_-]{1,128})$/);
+const view = z.string().regex(VIEW_PATTERN);
 const absPath = z.string().min(1).max(4096).refine(p => isAbsolute(p) && !p.includes("\0"), "must be an absolute path");
 const expectRev = z.number().int().nonnegative();
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -46,8 +48,7 @@ const INDEX_FILE = "canvas.json";
 const DEFAULT_ASSETS = "system";
 /** Export refuses projects larger than this many files (assets included). */
 const EXPORT_FILE_LIMIT = 10_000;
-/** Shared assets (fonts, images) may be larger than boards (ruling R16). */
-export const ASSET_FILE_LIMIT = 64 * 1024 * 1024;
+export { ASSET_FILE_LIMIT };
 const COPY_CHUNK = 64 * 1024;
 
 const within = (path: string, root: string): boolean => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
@@ -78,6 +79,11 @@ function realOrAncestor(path: string): string {
  * executor. An executor whose task or worktree is unknown is refused outright.
  */
 export function executorWorktree(ctx: Ctx): string | null {
+  return executorScope(ctx)?.worktree ?? null;
+}
+
+/** The calling executor's task and worktree (real path), or null when the caller is not an executor. */
+function executorScope(ctx: Ctx): { taskId: string; worktree: string } | null {
   if (!ctx.env.PACER_WORK_GRANT && !isExecutorSession(ctx)) return null;
   const refuse = () => new CoreError("not_allowed", "PACER_ROLE=executor: canvas projects are limited to your own worktree, and it is unknown.");
   let taskId: string | null = null;
@@ -88,9 +94,9 @@ export function executorWorktree(ctx: Ctx): string | null {
     throw refuse();
   }
   const worktree = taskId ? readTask(ctx, taskId)?.worktree : null;
-  if (!worktree) throw refuse();
+  if (!taskId || !worktree) throw refuse();
   try {
-    return realpathSync(worktree);
+    return { taskId, worktree: realpathSync(worktree) };
   } catch {
     throw refuse();
   }
@@ -119,18 +125,22 @@ export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, 
   if (name === "canvas.project.export" && typeof params?.out === "string") assertCanvasPathAllowed(ctx, params.out);
   if (typeof params?.id === "string" && name.startsWith("canvas.") && name !== "canvas.project.list") {
     // A client never creates the canvas tables: it peeks read-only, and the service decides.
-    const root = clientSide ? peekProjectRoot(ctx, params.id) : getProject(ctx, params.id)?.root ?? null;
-    if (root !== null) assertRootAllowed(ctx, root);
+    const place = clientSide ? peekProject(ctx, params.id) : getProject(ctx, params.id);
+    if (place !== null) projectFolder(ctx, place);
   }
 }
 
-/** The stored root of a project, read without creating or migrating the store; null when unknown. */
-function peekProjectRoot(ctx: Ctx, id: string): string | null {
+type Place = Pick<ProjectRow, "root" | "repo" | "relPath" | "commonDir">;
+
+/** The stored place of a project, read without creating or migrating the store; null when unknown. */
+function peekProject(ctx: Ctx, id: string): Place | null {
   const path = join(ctx.pacerHome, "state", "tasks.db");
   let db: Database | null = null;
   try {
     db = new Database(path, { readonly: true });
-    return db.query<{ root: string }, [string]>("SELECT root FROM canvas_projects WHERE id = ?").get(id)?.root ?? null;
+    const r = db.query<{ root: string; repo: string | null; rel_path: string | null; common_dir?: string | null }, [string]>(
+      "SELECT * FROM canvas_projects WHERE id = ?").get(id);
+    return r ? { root: r.root, repo: r.repo, relPath: r.rel_path, commonDir: r.common_dir ?? null } : null;
   } catch {
     return null; // No store or no canvas table yet: nothing to check before forwarding.
   } finally {
@@ -144,59 +154,76 @@ function realRootOf(root: string): string | null {
 }
 
 /**
- * Refuses an executor whose project folder does not resolve inside its worktree. The
- * stored root is a string; the folder or a parent may have been swapped for a link since,
- * so the check is on the real path, and callers do their file work on that same path.
+ * The folder the caller acts on for a project, as a real path (null when it is gone), and the
+ * view it is. Anyone but an executor acts on the base folder. An executor acts on the base
+ * folder when it lies inside its worktree, else on the project's copy in its worktree (same
+ * repository, same relative path), which is its task's view; anything else is refused. The
+ * stored root is a string; the folder or a parent may have been swapped for a link since, so
+ * the check is on the real path, and callers do their file work on that same path.
  */
-function assertRootAllowed(ctx: Ctx, root: string): string | null {
-  const real = realRootOf(root);
-  const worktree = executorWorktree(ctx);
-  if (worktree !== null && (real === null || !within(real, worktree))) throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
-  return real;
+function projectFolder(ctx: Ctx, project: Place): { root: string | null; view: string; taskId: string | null } {
+  const real = realRootOf(project.root);
+  const scope = executorScope(ctx);
+  if (scope === null) return { root: real, view: BASE_VIEW, taskId: null };
+  if (real !== null && within(real, scope.worktree)) return { root: real, view: BASE_VIEW, taskId: scope.taskId };
+  const common = project.relPath === null ? null : project.commonDir ?? (project.repo ? gitCommonDir(project.repo) : null);
+  if (common && gitCommonDir(scope.worktree) === common) {
+    const copy = realRootOf(join(scope.worktree, project.relPath!));
+    if (copy !== null && within(copy, scope.worktree)) return { root: copy, view: taskView(scope.taskId), taskId: scope.taskId };
+  }
+  throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
 }
 
-/** An open project the caller may act on, with its folder's real path (null when the folder is gone). */
-function requireProject(ctx: Ctx, id: string): { project: ProjectRow; realRoot: string | null } {
+interface Access { project: ProjectRow; root: string | null; view: string; taskId: string | null }
+
+/** An open project the caller may act on, with the folder it acts on (null when the folder is gone). */
+function requireProject(ctx: Ctx, id: string): Access {
   const project = getProject(ctx, id);
   if (!project || !project.token) throw new CoreError("not_found", `unknown canvas project ${id}`);
-  return { project, realRoot: assertRootAllowed(ctx, project.root) };
+  return { project, ...projectFolder(ctx, project) };
 }
 
 /** As requireProject, for operations that touch the project's files. */
-function requireProjectFiles(ctx: Ctx, id: string): { project: ProjectRow; root: string } {
-  const { project, realRoot } = requireProject(ctx, id);
-  if (realRoot === null) throw new CoreError("not_found", "project folder not found");
-  return { project, root: realRoot };
+function requireProjectFiles(ctx: Ctx, id: string): Access & { root: string } {
+  const access = requireProject(ctx, id);
+  if (access.root === null) throw new CoreError("not_found", "project folder not found");
+  return access as Access & { root: string };
 }
 
-/** The repository toplevel containing `dir` (the nearest folder with a `.git` entry), or null. */
-function gitToplevel(dir: string): string | null {
-  for (let cur = dir; ; cur = dirname(cur)) {
-    try {
-      lstatSync(join(cur, ".git"));
-      return cur;
-    } catch { /* keep walking */ }
-    if (dirname(cur) === cur) return null;
+/**
+ * What a caller may see of a project's state: everything, or for an executor only the base
+ * view and its own task's view (never other tasks' worktrees).
+ */
+function scoped(access: Pick<Access, "taskId">, state: ProjectState): ProjectState {
+  if (access.taskId === null) return state;
+  const own = taskView(access.taskId);
+  const shown = (view: string) => view === BASE_VIEW || view === own;
+  return { ...state, views: state.views.filter(v => shown(v.view)), boards: state.boards.filter(b => shown(b.view)) };
+}
+
+/** Opens (or reopens) the project whose folder is `folder` (a real path). Another checkout's copy, opened by a person, becomes a plain extra view. */
+function openRoot(ctx: Ctx, folder: string, chosen?: string): ProjectRow {
+  const place = projectPlace(folder);
+  const index = chosen === undefined ? readIndexFile(folder) : null;
+  const name = chosen ?? (index?.ok ? index.index.name : basename(folder));
+  const project = openProject(ctx, { root: place.root, repo: place.repo, relPath: place.relPath, name, commonDir: place.commonDir });
+  if (project.root !== folder && executorScope(ctx) === null) {
+    const top = gitToplevel(folder);
+    if (top) rememberCheckout(ctx, project.id, folder, top);
   }
+  return project;
 }
 
-function openRoot(ctx: Ctx, root: string, chosen?: string): ProjectRow {
-  const top = gitToplevel(root);
-  const index = chosen === undefined ? readIndexFile(root) : null;
-  const name = chosen ?? (index?.ok ? index.index.name : basename(root));
-  return openProject(ctx, { root, repo: top, relPath: top === null ? null : relative(top, root).split(sep).join("/"), name });
-}
-
-async function settled(ctx: Ctx, id: string): Promise<ProjectState> {
+async function settled(ctx: Ctx, access: Pick<Access, "taskId">, id: string): Promise<ProjectState> {
   await pokeCanvas(ctx, id);
-  return projectState(ctx, id);
+  return scoped(access, projectState(ctx, id));
 }
 
 const previewBase = (project: ProjectRow): string => `/canvas-preview/${project.token}/`;
 const previewUrl = (project: ProjectRow, board: BoardState): string =>
   `${previewBase(project)}${encodeURIComponent(board.view)}/${board.file.split(/[/\\]/).map(encodeURIComponent).join("/")}`;
 
-/** Current state with a fresh rev, checked against the caller's expect_rev. */
+/** Current state with a fresh rev, checked against the caller's expect_rev; the index of the folder the caller acts on. */
 function currentIndex(ctx: Ctx, project: ProjectRow, root: string, rev: number): CanvasIndex {
   const state = projectState(ctx, project.id);
   if (state.project.rev !== rev) {
@@ -300,8 +327,15 @@ function openAsset(root: string, rel: string): { fd: number; size: number } {
   }
 }
 
-/** Creates `out/<rel>` and its folders exclusively, never following links. */
+const moved = (path: string) => new CoreError("conflict", `export target changed while writing: ${path}`);
+
+/**
+ * Creates `out/<rel>` and its folders exclusively, never following links. `out` is the export
+ * folder's real path: before each file it must still resolve to itself, and each folder made
+ * under it must resolve to where it was made, so a folder swapped for a link is refused.
+ */
 function createOut(out: string, rel: string): number {
+  if (realRootOf(out) !== out) throw moved(out);
   const parts = rel.split("/");
   let dir = out;
   for (const part of parts.slice(0, -1)) {
@@ -309,8 +343,9 @@ function createOut(out: string, rel: string): number {
     try {
       mkdirSync(dir, { mode: 0o755 });
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || !lstatSync(dir).isDirectory()) throw new CoreError("conflict", `export target changed while writing: ${dir}`);
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || !lstatSync(dir).isDirectory()) throw moved(dir);
     }
+    if (realRootOf(dir) !== dir) throw moved(dir);
   }
   return openSync(join(dir, parts.at(-1)!), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
 }
@@ -351,19 +386,27 @@ function copyAsset(root: string, rel: string, out: string): void {
   }
 }
 
-function exportProject(root: string, outPath: string): { out: string; files: number } {
+function exportProject(ctx: Ctx, root: string, outPath: string): { out: string; files: number } {
   const index = readIndexFile(root);
   if (!index.ok) throw new CoreError("invalid_input", `canvas.json cannot be exported until it is fixed: ${index.error}`);
-  const out = realOrAncestor(outPath);
-  if (within(out, root)) throw new CoreError("invalid_input", "the export folder must be outside the project folder");
+  const wanted = realOrAncestor(outPath);
+  if (within(wanted, root)) throw new CoreError("invalid_input", "the export folder must be outside the project folder");
   try {
-    const st = lstatSync(out);
+    const st = lstatSync(wanted);
     if (!st.isDirectory()) throw new CoreError("conflict", "the export target exists and is not a folder");
-    if (readdirSync(out).length) throw new CoreError("conflict", "the export folder must be empty or not exist");
+    if (readdirSync(wanted).length) throw new CoreError("conflict", "the export folder must be empty or not exist");
   } catch (e) {
     if (e instanceof CoreError) throw e;
-    mkdirSync(out, { recursive: true, mode: 0o755 });
+    mkdirSync(wanted, { recursive: true, mode: 0o755 });
   }
+  // Check again on the folder as it now exists: it must be where it was checked, still
+  // allowed for the caller, still outside the project and still empty. Files are then
+  // written under this real path only (createOut re-checks it before each file).
+  const out = realRootOf(wanted);
+  if (out === null || out !== wanted) throw moved(wanted);
+  assertCanvasPathAllowed(ctx, out);
+  if (within(out, root)) throw new CoreError("invalid_input", "the export folder must be outside the project folder");
+  if (readdirSync(out).length) throw new CoreError("conflict", "the export folder must be empty or not exist");
   const boards = new Set<string>([INDEX_FILE]);
   for (const b of index.index.boards) boards.add(b.file.replace(/\\/g, "/"));
   const assets = assetFiles(root, index.index.assets ?? DEFAULT_ASSETS).filter(f => !boards.has(f));
@@ -390,6 +433,25 @@ const summary = (ctx: Ctx, project: ProjectRow) => {
   };
 };
 
+/**
+ * One entry per project identity. Rows opened before the identity was recorded (one row per
+ * checkout) collapse into one: the row whose folder is the main checkout's copy, else the oldest.
+ */
+function oncePerIdentity(rows: ProjectRow[]): ProjectRow[] {
+  const chosen = new Map<string, ProjectRow>();
+  for (const p of rows) {
+    const common = p.relPath === null ? null : p.commonDir ?? (p.repo ? gitCommonDir(p.repo) : null);
+    const key = common ? `${common}\0${p.relPath}` : `\0${p.root}`;
+    const main = common ? mainCheckout(common) : null;
+    const isMain = main !== null && realRootOf(p.root) === realRootOf(join(main, p.relPath!));
+    if (!chosen.has(key) || isMain) chosen.set(key, p);
+  }
+  const keep = new Set(chosen.values());
+  return rows.filter(p => keep.has(p));
+}
+
+const NO_INDEX = "this folder has no canvas.json. To make it a canvas project, run: pacer canvas create <path> --name <name>";
+
 const boardSet = z.object({
   id: projectId,
   board: boardId,
@@ -407,32 +469,35 @@ const boardSet = z.object({
 
 export const canvasOps: Record<string, OpDef> = {
   "canvas.project.list": op({
-    description: "List the open design canvas projects: id, name, folder, revision, number of base boards and the index error. Executors see only projects inside their own worktree.",
+    description: "List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.",
     params: z.object({}),
     handler: (ctx) => {
-      const worktree = executorWorktree(ctx);
-      const projects = listProjects(ctx).filter(p => {
-        if (worktree === null) return true;
-        const real = realRootOf(p.root);
-        return real !== null && within(real, worktree);
+      const scope = executorScope(ctx);
+      const projects = oncePerIdentity(listProjects(ctx)).filter(p => {
+        if (scope === null) return true;
+        try { projectFolder(ctx, p); return true; } catch { return false; }
       });
       return { projects: projects.map(p => summary(ctx, p)) };
     },
   }),
   "canvas.project.open": op({
-    description: "Open a design canvas project folder (one containing canvas.json) by absolute path; idempotent. The repository and relative path come from the git toplevel. Executors may open only paths inside their own worktree.",
+    description: "Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree.",
     params: z.object({ path: absPath }),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
       let root: string;
       try { root = realpathSync(p.path); } catch { throw new CoreError("not_found", "project folder not found"); }
+      // The path may have been swapped for a link since the first check: check the real path too.
+      assertCanvasPathAllowed(ctx, root);
       if (!statSync(root).isDirectory()) throw new CoreError("invalid_input", "project path must be a folder");
+      const index = readIndexFile(root);
+      if (!index.ok && index.error === "missing") throw new CoreError("not_found", NO_INDEX);
       const project = openRoot(ctx, root);
-      return settled(ctx, project.id);
+      return settled(ctx, requireProject(ctx, project.id), project.id);
     },
   }),
   "canvas.project.create": op({
-    description: "Create a design canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.",
+    description: "Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.",
     params: z.object({ path: absPath, name: z.string().trim().min(1).max(128) }),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
@@ -446,27 +511,33 @@ export const canvasOps: Record<string, OpDef> = {
       if (exists) throw new CoreError("conflict", "this folder already has a canvas.json; open it instead");
       const project = openRoot(ctx, root, p.name);
       // The opened row's rev: a concurrent create of the same folder gets conflict.
-      writeProjectIndex(ctx, project.id, project.rev, { v: 1, name: p.name, boards: [] }, root);
-      return settled(ctx, project.id);
+      writeProjectIndex(ctx, project.id, project.rev, { v: 1, name: p.name, boards: [] }, root, { base: project.root === root });
+      return settled(ctx, requireProject(ctx, project.id), project.id);
     },
   }),
   "canvas.project.get": op({
-    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under.",
+    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under. A board whose file says approved without a matching approval by the person is shown as ready with status_note.",
     params: z.object({ id: projectId }),
     handler: (ctx, p) => {
-      requireProject(ctx, p.id);
-      const state = projectState(ctx, p.id);
+      const access = requireProject(ctx, p.id);
+      const state = scoped(access, projectState(ctx, p.id));
       return { ...state, preview_base: previewBase(state.project) };
     },
   }),
   "canvas.project.close": op({
-    description: "Close a canvas project: it leaves the list and its preview token stops working. Files, revisions and the id are kept; opening the folder again reuses the id.",
+    description: "Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.",
     params: z.object({ id: projectId }),
     handler: async (ctx, p) => {
       requireProject(ctx, p.id);
+      let boards: BoardState[] = [];
+      try { boards = scanProject(ctx, p.id, { commit: false }).state.boards; } catch { /* a gone folder: no boards to report */ }
       closeProject(ctx, p.id);
       forgetProjectState(ctx, p.id);
-      await publish(ctx, [{ type: "entity", data: { kind: "canvas_project", id: p.id, removed: true } }]);
+      // A project removal implies its boards' removal; both are said, for subscribers that track boards.
+      await publish(ctx, [
+        ...boards.map(b => ({ type: "entity" as const, data: { kind: "canvas_board" as const, id: `${p.id}/${boardKey(b)}`, removed: true as const } })),
+        { type: "entity", data: { kind: "canvas_project", id: p.id, removed: true } },
+      ]);
       return { closed: true };
     },
   }),
@@ -476,23 +547,23 @@ export const canvasOps: Record<string, OpDef> = {
     handler: (ctx, p) => {
       const { root } = requireProjectFiles(ctx, p.id);
       assertCanvasPathAllowed(ctx, p.out);
-      return exportProject(root, p.out);
+      return exportProject(ctx, root, p.out);
     },
   }),
   "canvas.board.list": op({
-    description: "A canvas project's boards: base boards and incoming boards from task views.",
+    description: "A canvas project's boards: base boards and incoming boards from task views and other checkouts.",
     params: z.object({ id: projectId }),
     handler: (ctx, p) => {
-      requireProject(ctx, p.id);
-      return { boards: projectState(ctx, p.id).boards };
+      const access = requireProject(ctx, p.id);
+      return { boards: scoped(access, projectState(ctx, p.id)).boards };
     },
   }),
   "canvas.board.get": op({
     description: "One board in a view (default base) plus preview_url.",
     params: z.object({ id: projectId, board: boardId, view: view.optional() }),
     handler: (ctx, p) => {
-      requireProject(ctx, p.id);
-      const state = projectState(ctx, p.id);
+      const access = requireProject(ctx, p.id);
+      const state = scoped(access, projectState(ctx, p.id));
       const wanted = p.view ?? BASE_VIEW;
       const board = state.boards.find(b => b.id === p.board && b.view === wanted);
       if (!board) throw new CoreError("not_found", `unknown board ${p.board} in view ${wanted}`);
@@ -500,13 +571,22 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.board.set": op({
-    description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant.",
+    description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it.",
     params: boardSet,
     handler: async (ctx, p, deps) => {
-      const { project, root } = requireProjectFiles(ctx, p.id);
+      const access = requireProjectFiles(ctx, p.id);
+      const { project, root } = access;
       assertCanvasCall(ctx, "canvas.board.set", p, deps);
       const index = currentIndex(ctx, project, root, p.expect_rev);
       const entry = { ...findEntry(index, p.board) };
+      // The content the person approves, read before the index is written.
+      let approvedHash: string | null = null;
+      if (p.status === "approved") {
+        let read: ReturnType<typeof readBoardFile>;
+        try { read = readBoardFile(root, entry.file); } catch { throw new CoreError("invalid_input", `${entry.file} cannot be read, so it cannot be approved`); }
+        if ("tooLarge" in read) throw new CoreError("too_large", `${entry.file} is larger than ${BOARD_FILE_LIMIT} bytes and cannot be approved`);
+        approvedHash = read.hash;
+      }
       if (p.title !== undefined) entry.title = p.title;
       if (p.x !== undefined) entry.x = p.x;
       if (p.y !== undefined) entry.y = p.y;
@@ -517,15 +597,20 @@ export const canvasOps: Record<string, OpDef> = {
       if (p.viewport !== undefined) { if (p.viewport === null) delete entry.viewport; else entry.viewport = p.viewport; }
       if (p.variant_of !== undefined) { if (p.variant_of === null) delete entry.variantOf; else entry.variantOf = p.variant_of; }
       const next = validIndex({ ...index, boards: index.boards.map(b => (b.id === p.board ? entry : b)) });
-      writeProjectIndex(ctx, p.id, p.expect_rev, next, root);
-      return settled(ctx, p.id);
+      writeProjectIndex(ctx, p.id, p.expect_rev, next, root, { base: access.view === BASE_VIEW });
+      if (access.view === BASE_VIEW) {
+        if (approvedHash !== null) recordApproval(ctx, p.id, p.board, approvedHash);
+        else if (p.status !== undefined) clearApproval(ctx, p.id, p.board);
+      }
+      return settled(ctx, access, p.id);
     },
   }),
   "canvas.board.remove": op({
     description: "Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.",
     params: z.object({ id: projectId, board: boardId, expect_rev: expectRev }),
     handler: async (ctx, p) => {
-      const { project, root } = requireProjectFiles(ctx, p.id);
+      const access = requireProjectFiles(ctx, p.id);
+      const { project, root } = access;
       const index = currentIndex(ctx, project, root, p.expect_rev);
       findEntry(index, p.board);
       const boards = index.boards.filter(b => b.id !== p.board).map(b => {
@@ -533,40 +618,47 @@ export const canvasOps: Record<string, OpDef> = {
         const { variantOf: _gone, ...rest } = b;
         return rest;
       });
-      writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards }), root);
-      return settled(ctx, p.id);
+      writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards }), root, { base: access.view === BASE_VIEW });
+      if (access.view === BASE_VIEW) clearApproval(ctx, p.id, p.board);
+      return settled(ctx, access, p.id);
     },
   }),
   "canvas.board.revisions": op({
     description: "Recorded revisions of a board's file (content hash, author, time), oldest first; optionally one view only.",
     params: z.object({ id: projectId, board: boardId, view: view.optional() }),
     handler: (ctx, p) => {
-      requireProject(ctx, p.id);
-      const state = projectState(ctx, p.id);
+      const access = requireProject(ctx, p.id);
+      const state = scoped(access, projectState(ctx, p.id));
       const board = state.boards.find(b => b.id === p.board && (p.view === undefined ? b.view === BASE_VIEW : b.view === p.view))
         ?? (p.view === undefined ? state.boards.find(b => b.id === p.board) : undefined);
       if (!board) throw new CoreError("not_found", `unknown board ${p.board}`);
-      return { revisions: listRevisions(ctx, p.id, board.file, p.view) };
+      const revisions = listRevisions(ctx, p.id, board.file, p.view);
+      const shown = new Set(state.views.map(v => v.view));
+      return { revisions: revisions.filter(r => shown.has(r.view)) };
     },
   }),
   "canvas.board.restore": op({
-    description: "Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev.",
+    description: "Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev. A revision whose stored content no longer matches its hash is refused before the file is touched.",
     params: z.object({ id: projectId, board: boardId, hash, expect_rev: expectRev }),
     handler: async (ctx, p) => {
-      const { project, root } = requireProjectFiles(ctx, p.id);
+      const access = requireProjectFiles(ctx, p.id);
+      const { project, root } = access;
       const index = currentIndex(ctx, project, root, p.expect_rev);
       const entry = findEntry(index, p.board);
-      // Base-view revisions only: a task's content reaches base by review and merge (ruling R15).
-      if (!listRevisions(ctx, p.id, entry.file, BASE_VIEW).some(r => r.hash === p.hash)) {
+      // Base-view revisions only (ruling R15), or the executor's own view's: a task's content
+      // reaches base by review and merge.
+      const known = (v: string) => listRevisions(ctx, p.id, entry.file, v).some(r => r.hash === p.hash);
+      if (!known(BASE_VIEW) && !(access.view !== BASE_VIEW && known(access.view))) {
         throw new CoreError("not_found", `no base revision ${p.hash} of ${entry.file}`);
       }
+      // Verified against its hash: a torn or missing blob never reaches the board file.
       const bytes = readBlob(ctx, p.hash);
-      if (!bytes) throw new CoreError("not_found", `revision ${p.hash} content is missing`);
+      if (!bytes) throw new CoreError("not_found", `revision ${p.hash} content is missing or damaged`);
       const dest = resolveInProject(root, entry.file);
       bumpProject(ctx, p.id, p.expect_rev);
       writeAtomic(dest, bytes);
-      recordRevision(ctx, { projectId: p.id, view: BASE_VIEW, file: entry.file, hash: p.hash, author: "restore", at: Date.now() }, bytes);
-      return settled(ctx, p.id);
+      recordRevision(ctx, { projectId: p.id, view: access.view, file: entry.file, hash: p.hash, author: "restore", at: Date.now() }, bytes);
+      return settled(ctx, access, p.id);
     },
   }),
 };
