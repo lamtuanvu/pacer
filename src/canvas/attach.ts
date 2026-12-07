@@ -120,6 +120,11 @@ export function listAttachments(ctx: Ctx, projectId: string): AttachmentInfo[] {
     .flatMap(r => attachmentOf(ctx, projectId, r.view) ?? []);
 }
 
+/** The views of a project a task holds: its own, and any pacer gave it with the comments on them. */
+export function heldByTask(ctx: Ctx, projectId: string, taskId: string): Attachment[] {
+  return canvasDatabase(ctx).query<Raw, [string, string]>("SELECT * FROM canvas_attachments WHERE project_id = ? AND task_id = ? ORDER BY view").all(projectId, taskId).map(toAttachment);
+}
+
 /** The attachment held under `lease` in this project, or null. */
 export function attachmentByLease(ctx: Ctx, projectId: string, lease: string): Attachment | null {
   const raw = canvasDatabase(ctx).query<Raw, [string, string]>("SELECT * FROM canvas_attachments WHERE project_id = ? AND lease = ?").get(projectId, lease);

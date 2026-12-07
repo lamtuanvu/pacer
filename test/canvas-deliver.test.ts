@@ -11,7 +11,7 @@ import { batchMessage, confirmComments, deliverDeps, deliveryTick, handOverId, s
 import { canvasDatabase, getProject, openProject } from "../src/canvas/store";
 import type { SendInput } from "../src/messaging/send";
 import { promptHook } from "../src/messaging/hooks";
-import { byRequest, claimPending, inbox, insertMessage, markRead } from "../src/messaging/store";
+import { byRequest, claimPending, endTurn as endMessageTurn, inbox, insertMessage, markRead, recordTurn, releaseTurn } from "../src/messaging/store";
 import type { Delivery } from "../src/messaging/turns";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { TaskState } from "../src/tasks/types";
@@ -70,14 +70,17 @@ test("a lane that refuses input falls back to a message", async () => {
   for (const code of ["conflict", "unavailable"] as const) {
     const { ctx, id } = setup(), t = task(ctx, "running"), c = comment(ctx, id);
     attachTask(ctx, id, t);
-    const deps = fakes({ lanes: [t], delivery: "live", lane: async () => { throw new CoreError(code, "driving"); } });
-    expect((await sendBatch(ctx, id, "base", [c], deps)).path).toBe("resume");
-    expect(deps.calls.message).toHaveLength(1);
+    const deps = fakes({ lanes: [t], message: inboxed("live"), lane: async () => { throw new CoreError(code, "driving"); } });
+    // The message waits in the inbox until it is typed, so the comments have not arrived yet.
+    const b = await sendBatch(ctx, id, "base", [c], deps);
+    expect([b.path, b.target, b.error]).toEqual(["queued", `task:${t}`, expect.stringContaining("not picked up")]);
+    expect(byRequest(ctx, "human", `canvas:${b.id}`)?.status).toBe("pending");
+    expect(thread(ctx, id, c).delivery).toBe("queued");
   }
 });
 
 test("a headless task or one awaiting review is resumed with a message", async () => {
-  for (const [state, delivery] of [["running", "live"], ["done", "turn_started"]] as [TaskState, Delivery][]) {
+  for (const [state, delivery] of [["failed", "turn_started"], ["done", "turn_started"]] as [TaskState, Delivery][]) {
     const { ctx, id } = setup(), t = task(ctx, state), c = comment(ctx, id);
     attachTask(ctx, id, t);
     ctx.now += 1000; // a task holder's stale lease does not matter
@@ -970,4 +973,86 @@ test("the delivery messages name the real tools, where the lease comes from and 
   expect(session.length).toBeLessThan(400);
   for (const name of ["canvas_attach", "canvas_comments_list", "canvas_comment_reply", "canvas_comment_addressed"]) expect(session).toContain(name);
   expect(session).toContain(threads[0]!.id);
+});
+
+// --- Final fix wave ---
+
+test("I2: comments a lane's session refused stay queued until typed, and are not lost when the task is accepted first", async () => {
+  const { ctx, id } = setup(), t = task(ctx, "running"), c = comment(ctx, id), to = `task:${t}`;
+  attachTask(ctx, id, t);
+  const deps = fakes({ lanes: [t], message: inboxed("live"), lane: async () => { throw new CoreError("conflict", "unsent input"); } });
+  const b = await sendBatch(ctx, id, "base", [c], deps);
+  const claimed = () => { claimPending(ctx, to, `${t}#live.1`); };
+  // Claimed while it is being typed, then released because the person's own text is in the way.
+  claimed();
+  await deliveryTick(ctx, deps);
+  expect(thread(ctx, id, c).delivery).toBe("queued");
+  releaseTurn(ctx, `${t}#live.1`);
+  ctx.now += 300;
+  expect(deriveCanvasAttention(ctx)).toMatchObject([{ id: `canvas_delivery:${id}/base` }]);
+  updateTask(ctx, t, x => { x.state = "done"; x.review = { accepted: true, kind: null, note: null, at: ctx.now }; });
+  await deliveryTick(ctx, { ...deps, caller: "broker" });
+  expect(unread(ctx, to)).toEqual([]);
+  expect(thread(ctx, id, c).delivery).toBe("queued");
+  expect(row(ctx, b)).toMatchObject({ state: "queued", error: expect.stringContaining("closed") });
+});
+
+test("I2: a typed message settles the batch; one whose typing failed does not", async () => {
+  for (const failed of [false, true]) {
+    const { ctx, id } = setup(), t = task(ctx, "running"), c = comment(ctx, id);
+    attachTask(ctx, id, t);
+    const deps = fakes({ message: inboxed("live") });
+    await sendBatch(ctx, id, "base", [c], deps);
+    const turn = `${t}#live.1`;
+    claimPending(ctx, `task:${t}`, turn);
+    recordTurn(ctx, { id: turn, taskId: t, rootId: `task:${t}`, at: ctx.now });
+    if (failed) endMessageTurn(ctx, turn, "input-failed", ctx.now);
+    await deliveryTick(ctx, deps);
+    expect(thread(ctx, id, c).delivery).toBe(failed ? "queued" : "delivered");
+  }
+});
+
+test("I1: a lane whose agent waits for comments gets them from its wait, not typed into its terminal", async () => {
+  const { ctx, id } = setup(), t = task(ctx, "running"), c = comment(ctx, id), view = `task:${t}`;
+  // The task waits on its own view; pacer also gave it the base view (a task started for comments there).
+  const own = attachTask(ctx, id, t, view), base = attachTask(ctx, id, t);
+  markWaiting(ctx, id, view, own.lease, ctx.now + 600);
+  const deps = fakes({ lanes: [t] });
+  expect(await sendBatch(ctx, id, "base", [c], deps)).toMatchObject({ path: "queued", target: `task:${t}` });
+  expect(await sendBatch(ctx, id, view, [comment(ctx, id, "own", { view })], deps)).toMatchObject({ path: "queued" });
+  expect([deps.calls.lane, deps.calls.message]).toEqual([[], []]);
+  expect(takeComments(ctx, id, "base", base.lease).map(x => x.id)).toEqual([c]);
+  // A wait that died stops counting, and the lane is used.
+  ctx.now += ATTACH_STALE_S;
+  const late = fakes({ lanes: [t] });
+  await sendBatch(ctx, id, "base", [comment(ctx, id, "later")], late);
+  expect(late.calls.lane).toHaveLength(1);
+});
+
+test("I3: comments follow a task to the one that continues it, and the attachment moves there", async () => {
+  for (const view of ["base", "own"]) for (const attached of [true, false]) {
+    if (view === "base" && !attached) continue;
+    const { ctx, id } = setup(), old = task(ctx, "needs_input"), on = view === "own" ? `task:${old}` : view;
+    updateTask(ctx, old, x => { x.question = { text: "Which?", at: ctx.now } as never; });
+    if (attached) attachTask(ctx, id, old, on);
+    const c = comment(ctx, id, "Make it blue", { view: on }), deps = fakes();
+    expect(await sendBatch(ctx, id, on, [c], deps)).toMatchObject({ path: "queued", error: expect.stringContaining("answer") });
+    // Answered, which makes a new task; that one was retried since.
+    const answered = task(ctx, "failed"), fresh = task(ctx, "running");
+    updateTask(ctx, old, x => { x.retriedBy = answered; x.question!.answer = "That one"; });
+    updateTask(ctx, answered, x => { x.retriedBy = fresh; });
+    await deliveryTick(ctx, { ...deps, caller: "broker" });
+    expect(deps.calls.message.map(m => m.to)).toEqual([`task:${fresh}`]);
+    expect(thread(ctx, id, c).sentTo).toBe(`task:${fresh}`);
+    expect(attachmentOf(ctx, id, on)).toMatchObject({ taskId: fresh, participant: `task:${fresh}` });
+  }
+});
+
+test("I3: a retry that links back to itself or to a task that is gone does not trap delivery", async () => {
+  const { ctx, id } = setup(), t = task(ctx, "done");
+  attachTask(ctx, id, t);
+  for (const next of [t, "t-20260101-000000-dead"]) {
+    updateTask(ctx, t, x => { x.retriedBy = next; });
+    expect((await sendBatch(ctx, id, "base", [comment(ctx, id)], fakes())).target).toBe(`task:${t}`);
+  }
 });

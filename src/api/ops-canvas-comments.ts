@@ -4,28 +4,28 @@
 //
 // Authority: adding, sending, resolving and reopening are the person's. Delivery always speaks as the
 // person, so nothing here reaches it for another caller. An executor sees threads on the base view and
-// its own task's view of projects in its worktree, and acts on those no other agent holds. The holder of
+// its own task's view of projects in its worktree, and those pacer brought to it from another view, and acts
+// on those no other agent holds. The holder of
 // an attachment proves it with its lease (two sessions of one agent share a participant) and its
 // participant; only canvas.attach ever returns the lease. To anyone but the person, comments not sent yet
 // do not exist.
 import { z } from "zod";
 import type { OpDef, OpDeps } from "./ops";
-import { assertCanvasCall, boardId, op, projectId, requireProject, seesView, view, type Access } from "./ops-canvas";
+import { assertCanvasCall, boardId, op, projectId, requireProject, seesThread, seesView, sentToCaller, view, type Access } from "./ops-canvas";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { callerParticipant } from "../messaging/participants";
 import { byRequest } from "../messaging/store";
 import { readMessages } from "../messaging/turns";
 import { anchorSchema } from "../canvas/anchor";
-import { attach, attachmentByLease, attachmentOf, detach, listAttachments, markWaiting, type Attachment } from "../canvas/attach";
+import { attach, attachmentByLease, attachmentOf, detach, heldByTask, listAttachments, markWaiting, type Attachment } from "../canvas/attach";
 import {
-  addThread, agentThread, COMMENT_TEXT_LIMIT, getThread, listThreads, replyThread, setDelivery, setThreadState, type Thread,
+  addThread, agentThread, COMMENT_TEXT_LIMIT, getThread, listThreads, PROJECT_THREAD_LIMIT, replyThread, setDelivery, setThreadState, type Thread,
 } from "../canvas/comments";
 import { confirmComments, deliverDeps, handOverId, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../canvas/deliver";
 import { commentChanges, publishAttachment, publishThreads } from "../canvas/publish";
 import { projectState } from "../canvas/scan";
 import { canvasDatabase, getProject, listRevisions } from "../canvas/store";
-import { taskView } from "../canvas/views";
 
 const threadId = z.string().regex(/^cth_[a-z2-7]{10}$/);
 const lease = z.string().regex(/^cat_[a-z2-7]{10}$/);
@@ -34,9 +34,13 @@ const handOver = z.string().max(32_000).regex(/^cbt_[a-z2-7]{10}(\.cbt_[a-z2-7]{
 const revision = z.string().regex(/^[0-9a-f]{64}$/);
 const text = z.string().min(1).max(COMMENT_TEXT_LIMIT);
 const expectRev = z.number().int().nonnegative();
+/** Made by the client, once per comment: a call repeated because its answer was lost stores nothing more. */
+const requestId = z.string().min(1).max(128);
 
 const PAGE = 500;
 const WAIT_POLL_MS = 500;
+/** An agent needs one; a few more cover calls whose client went away unnoticed. */
+const WAITS_PER_LEASE = 4;
 /** Well inside ATTACH_STALE_S, so a waiting holder never goes stale. */
 const WAIT_RENEW_MS = 30_000;
 const PERSON = "human";
@@ -69,18 +73,23 @@ function waitsOn(leaseId: string, until: number): { last(): number | null; end()
   };
 }
 
+function callerSees(ctx: Ctx, access: Access): (t: Thread) => boolean {
+  const held = access.taskId === null ? [] : heldByTask(ctx, access.project.id, access.taskId).map(a => a.view);
+  return t => seesThread(ctx, access, t.anchor.view, t.sentTo, () => held.includes(t.anchor.view));
+}
+
 /** A thread the caller may see, in an open project. */
 function requireThread(ctx: Ctx, id: string, me: string): { thread: Thread; access: Access } {
   const thread = getThread(ctx, id);
   if (!thread) throw new CoreError("not_found", `unknown comment thread ${id}`);
   const access = requireProject(ctx, thread.projectId);
-  if (!seesView(access, thread.anchor.view) || !shown(thread, me)) throw new CoreError("not_found", `unknown comment thread ${id}`);
+  if (!callerSees(ctx, access)(thread) || !shown(thread, me)) throw new CoreError("not_found", `unknown comment thread ${id}`);
   return { thread, access };
 }
 
 /** An executor answers threads on its own view, threads sent to it, and base threads while no other agent holds base. */
 function assertActs(ctx: Ctx, access: Access, thread: Thread): void {
-  if (access.taskId === null || thread.anchor.view === access.view || thread.sentTo === taskView(access.taskId)) return;
+  if (access.taskId === null || thread.anchor.view === access.view || sentToCaller(ctx, access, thread.sentTo)) return;
   const holder = attachmentOf(ctx, thread.projectId, thread.anchor.view);
   if (holder ? holder.taskId !== access.taskId : thread.sentTo !== undefined) {
     throw new CoreError("not_allowed", `comment thread ${thread.id} belongs to another agent`);
@@ -98,9 +107,9 @@ function requireHeld(ctx: Ctx, projectId: string, leaseId: string, me: string, w
   return a;
 }
 
-/** The attachment the caller holds under the lease it passed; a task, known by its identity, needs none. */
+/** The attachment the caller holds under the lease it passed. A task is known by its identity and needs none: all of its own. */
 function heldBy(ctx: Ctx, projectId: string, leaseId: string | undefined, me: string): Attachment[] {
-  return listAttachments(ctx, projectId).filter(a => isHolder(a, me) && (leaseId === undefined ? me.startsWith("task:") : a.lease === leaseId));
+  return listAttachments(ctx, projectId).filter(a => isHolder(a, me) && (me.startsWith("task:") || a.lease === leaseId));
 }
 
 /** Settles comments a wait handed to this holder and it now has: they become read. Returns their ids. */
@@ -190,7 +199,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
     },
   }),
   "canvas.comment.list": op({
-    description: "A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own.",
+    description: "A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own, and those sent to them from another.",
     params: z.object({
       id: projectId, board: boardId.optional(), state: z.enum(["open", "addressed", "resolved"]).optional(),
       delivery: z.enum(["draft", "queued", "delivered", "read", "addressed"]).optional(),
@@ -199,7 +208,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
     handler: async (ctx, p, deps) => {
       const access = requireProject(ctx, p.id);
       const me = callerParticipant(ctx, deps).id;
-      let all = listThreads(ctx, p.id, { board: p.board }).filter(t => seesView(access, t.anchor.view)).flatMap(t => shown(t, me) ?? []);
+      let all = listThreads(ctx, p.id, { board: p.board }).filter(callerSees(ctx, access)).flatMap(t => shown(t, me) ?? []);
       // The cursor is found before the state filters: reading a page may move its threads out of them.
       if (p.after !== undefined) {
         const at = all.findIndex(t => t.id === p.after);
@@ -221,25 +230,25 @@ export const canvasCommentOps: Record<string, OpDef> = {
     },
   }),
   "canvas.comment.add": op({
-    description: "Add a comment thread at a place on a board; only for the person. It stays a draft until canvas.comment.send, or is sent at once when the project's send_mode is immediate (batch then says how it was delivered).",
-    params: z.object({ id: projectId, anchor: anchorSchema, text }),
+    description: "Add a comment thread at a place on a board; only for the person. It stays a draft until canvas.comment.send, or is sent at once when the project's send_mode is immediate (batch then says how it was delivered). A call repeated with the same request_id, which the client makes, returns the thread it already added.",
+    params: z.object({ id: projectId, anchor: anchorSchema, text, request_id: requestId.optional() }),
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.comment.add", p, deps);
       requireProject(ctx, p.id);
       const board = projectState(ctx, p.id).boards.find(b => b.id === p.anchor.board && b.view === p.anchor.view);
       if (!board) throw new CoreError("not_found", `unknown board ${p.anchor.board} in view ${p.anchor.view}`);
       if (board.file !== p.anchor.file) throw new CoreError("invalid_input", `anchor.file: board ${board.id} is the file ${board.file}`);
-      return sendAsWritten(ctx, PERSON, addThread(ctx, p.id, p.anchor, p.text, PERSON), deps);
+      return sendAsWritten(ctx, PERSON, addThread(ctx, p.id, p.anchor, p.text, PERSON, p.request_id), deps);
     },
   }),
   "canvas.comment.reply": op({
-    description: "Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision.",
-    params: z.object({ thread: threadId, text, lease: lease.optional(), expect_rev: expectRev.optional() }),
+    description: "Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision. A call repeated with the same request_id, which the client makes, adds nothing.",
+    params: z.object({ thread: threadId, text, lease: lease.optional(), expect_rev: expectRev.optional(), request_id: requestId.optional() }),
     handler: async (ctx, p, deps) => {
       const me = callerParticipant(ctx, deps).id;
       const { thread, access } = requireThread(ctx, p.thread, me);
       assertActs(ctx, access, thread);
-      const replied = replyThread(ctx, p.thread, p.text, me, p.expect_rev);
+      const replied = replyThread(ctx, p.thread, p.text, me, p.expect_rev, p.request_id);
       for (const a of heldBy(ctx, thread.projectId, p.lease, me)) confirmReceived(ctx, a, { threadIds: [p.thread] });
       return sendAsWritten(ctx, me, replied, deps);
     },
@@ -268,7 +277,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
   }),
   "canvas.comment.send": op({
     description: "Send draft comment threads to the agent on their view; only for the person. Sends every unresolved draft, or only one view's or the named threads. new_agent starts a new task for them instead, also taking comments still queued for an agent that did not pick them up; they must then be on one view. Returns one batch per view with the path it took; a batch no agent can take now stays queued with the reason and is retried.",
-    params: z.object({ id: projectId, view: view.optional(), threads: z.array(threadId).min(1).max(200).optional(), new_agent: z.boolean().optional() }),
+    params: z.object({ id: projectId, view: view.optional(), threads: z.array(threadId).min(1).max(PROJECT_THREAD_LIMIT).optional(), new_agent: z.boolean().optional() }),
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.comment.send", p, deps);
       requireProject(ctx, p.id);
@@ -290,7 +299,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
     },
   }),
   "canvas.comment.wait": op({
-    description: "Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed.",
+    description: "Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.",
     params: z.object({ id: projectId, lease, view: view.optional(), confirm: handOver.nullish(), timeout_s: z.number().int().min(1).max(3000).optional() }),
     handler: async (ctx, p, deps) => {
       const timeoutS = p.timeout_s ?? 600;
@@ -303,19 +312,22 @@ export const canvasCommentOps: Record<string, OpDef> = {
       const start = atNow(ctx);
       const held = check(start);
       const waitingUntil = start.now + timeoutS, signal = ctx.operation?.signal;
+      if ((waiting.get(p.lease)?.length ?? 0) >= WAITS_PER_LEASE) throw new CoreError("conflict", `This lease already has ${WAITS_PER_LEASE} waits open.`);
       const waits = waitsOn(p.lease, waitingUntil);
+      // A task started for the comments of another view holds that view too.
+      const views = (c: Ctx) => held.taskId === null ? [held] : heldByTask(c, p.id, held.taskId);
       let renewed = Date.now();
       try {
         markWaiting(start, p.id, held.view, p.lease, waits.last());
         await publishAttachment(start, p.id, held.view);
-        if (p.confirm) await publishThreads(start, confirmReceived(start, held, { handOver: p.confirm }));
+        if (p.confirm) await publishThreads(start, views(start).flatMap(a => confirmReceived(start, a, { handOver: p.confirm! })));
         for (;;) {
           const c = atNow(ctx);
           check(c);
           // Nothing is handed to a caller that went away. No await between here and handOverId.
           if (signal?.aborted) throw new CoreError("conflict", "The caller stopped waiting.");
           const changes = commentChanges();
-          const taken = takeComments(c, p.id, held.view, p.lease, { changed: changes.changed });
+          const taken = views(c).flatMap(a => takeComments(c, p.id, a.view, a.lease, { changed: changes.changed }));
           const result = { participant: held.participant, threads: taken.flatMap(t => agentThread(t) ?? []), hand_over: handOverId(c, taken) };
           await changes.done();
           if (taken.length) return { ...result, timedOut: false };

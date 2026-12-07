@@ -139,9 +139,10 @@ export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, 
   }
   // Operations on a thread name no project: before forwarding, it is found through the thread.
   if (clientSide && typeof params?.thread === "string") {
-    const thread = peek<{ project_id: string; view: string }>(ctx, "SELECT project_id, view FROM canvas_threads WHERE id = ?", params.thread);
+    const thread = peek<{ project_id: string; view: string; sent_to: string | null; held_by: string | null }>(ctx,
+      "SELECT t.project_id, t.view, t.sent_to, a.task_id AS held_by FROM canvas_threads t LEFT JOIN canvas_attachments a ON a.project_id = t.project_id AND a.view = t.view WHERE t.id = ?", params.thread);
     const place = thread && peekProject(ctx, thread.project_id);
-    if (thread && place && !seesView(projectFolder(ctx, place), thread.view)) throw new CoreError("not_found", `unknown comment thread ${params.thread}`);
+    if (thread && place && !seesThread(ctx, projectFolder(ctx, place), thread.view, thread.sent_to, v => thread.held_by === v)) throw new CoreError("not_found", `unknown comment thread ${params.thread}`);
   }
   if ((name === "canvas.project.open" || name === "canvas.project.create") && typeof params?.path === "string") assertCanvasPathAllowed(ctx, params.path);
   if (name === "canvas.project.export" && typeof params?.out === "string") assertCanvasPathAllowed(ctx, params.out);
@@ -222,6 +223,24 @@ function requireProjectFiles(ctx: Ctx, id: string): Access & { root: string } {
  */
 export const seesView = (access: Pick<Access, "taskId">, view: string): boolean =>
   access.taskId === null || view === BASE_VIEW || view === taskView(access.taskId);
+
+/** Whether comments sent to this participant were sent to the calling task, or to one whose work it continues. */
+export function sentToCaller(ctx: Ctx, access: Pick<Access, "taskId">, sentTo: string | null | undefined): boolean {
+  const seen = new Set<string>();
+  for (let id = sentTo ? access.taskId : null; id && !seen.has(id); id = readTask(ctx, id)?.retryOf ?? null) {
+    if (sentTo === `task:${id}`) return true;
+    seen.add(id);
+  }
+  return false;
+}
+
+/**
+ * Whether the caller may see a thread: it is on a view the caller sees, or pacer brought it to the caller's task
+ * from another view (an accepted task's, a checkout's). `held` tells whether a task holds the thread's view; an
+ * executor only ever attaches itself to its own, so any other was given to it.
+ */
+export const seesThread = (ctx: Ctx, access: Pick<Access, "taskId">, view: string, sentTo: string | null | undefined, held: (taskId: string) => boolean): boolean =>
+  seesView(access, view) || held(access.taskId!) || sentToCaller(ctx, access, sentTo);
 
 function scoped(access: Pick<Access, "taskId">, state: ProjectState): ProjectState {
   if (access.taskId === null) return state;
@@ -606,13 +625,14 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.board.get": op({
-    description: "One board in a view (default base) plus preview_url.",
+    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.",
     params: z.object({ id: projectId, board: boardId, view: view.optional() }),
     handler: (ctx, p) => {
       const access = requireProject(ctx, p.id);
       const state = scoped(access, projectState(ctx, p.id));
+      const find = (v: string) => state.boards.find(b => b.id === p.board && b.view === v);
       const wanted = p.view ?? BASE_VIEW;
-      const board = state.boards.find(b => b.id === p.board && b.view === wanted);
+      const board = p.view === undefined && find(access.view) || find(wanted);
       if (!board) throw new CoreError("not_found", `unknown board ${p.board} in view ${wanted}`);
       return { ...board, preview_url: previewUrl(state.project, board) };
     },

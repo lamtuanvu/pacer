@@ -3,7 +3,7 @@
 // never bump the project revision (the project rev tracks the canvas index only).
 import { randomBytes } from "node:crypto";
 import { CoreError } from "../core/errors";
-import { byRequest } from "../messaging/store";
+import { byRequest, messagesDatabase } from "../messaging/store";
 import type { Message } from "../messaging/types";
 import type { Ctx } from "../types";
 import { anchorSchema, type Anchor } from "./anchor";
@@ -80,9 +80,9 @@ function load(db: ReturnType<typeof canvasDatabase>, id: string): Thread {
 function commentsOf(db: ReturnType<typeof canvasDatabase>, threadId: string): Comment[] {
   return db.query<RawComment, [string]>("SELECT id, thread_id, author, text, at, revision, sent, delivered FROM canvas_comments WHERE thread_id = ? ORDER BY seq").all(threadId).map(toComment);
 }
-function insertComment(db: ReturnType<typeof canvasDatabase>, threadId: string, author: string, text: string, at: number): void {
+function insertComment(db: ReturnType<typeof canvasDatabase>, threadId: string, author: string, text: string, at: number, requestId?: string): void {
   const seq = db.query<{ n: number }, [string]>("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM canvas_comments WHERE thread_id = ?").get(threadId)!.n;
-  db.query("INSERT INTO canvas_comments(id, thread_id, author, text, at, revision, seq) VALUES(?,?,?,?,?,NULL,?)").run(newCommentId(), threadId, author, text, at, seq);
+  db.query("INSERT INTO canvas_comments(id, thread_id, author, text, at, revision, seq, request_id) VALUES(?,?,?,?,?,NULL,?,?)").run(newCommentId(), threadId, author, text, at, seq, requestId ?? null);
 }
 function checkRev(t: Thread, expectRev: number | undefined): void {
   if (expectRev !== undefined && t.rev !== expectRev) throw new CoreError("conflict", `comment thread ${t.id} is at revision ${t.rev}, not ${expectRev}`);
@@ -104,8 +104,15 @@ export function agentThread(t: Thread): Thread | null {
 
 /** The message that carries a batch, if one was sent. */
 const batchMessageOf = (ctx: Ctx, batchId: string): Message | null => byRequest(ctx, HUMAN, `canvas:${batchId}`);
-/** The message was claimed by a turn of its recipient, or read. */
-export const taken = (m: Pick<Message, "status"> | null): boolean => m?.status === "delivered" || m?.status === "read";
+/**
+ * The message was read, or claimed by a turn of its recipient. A live turn claims it to type it into the agent's
+ * terminal, and is recorded only once that is done: until then, or if typing failed, the agent does not have it.
+ */
+export function taken(ctx: Ctx, m: Pick<Message, "status" | "turnId"> | null): boolean {
+  if (m?.status !== "delivered") return m?.status === "read";
+  return !m.turnId?.includes("#live.")
+    || !!messagesDatabase(ctx).query("SELECT 1 FROM msg_turns WHERE id = ? AND outcome IS NOT 'input-failed'").get(m.turnId);
+}
 
 /**
  * Marks delivered the thread's sent comments whose message was taken; `by` narrows it to that agent's
@@ -117,27 +124,39 @@ export function markReceived(ctx: Ctx, threadId: string, by: string | null): boo
     "SELECT id, batch_id FROM canvas_comments WHERE thread_id = ? AND author = ? AND sent = 1 AND delivered = 0").all(threadId, HUMAN);
   const left = due.filter(c => {
     const m = c.batch_id === null ? null : batchMessageOf(ctx, c.batch_id);
-    return !(m && taken(m) && (by === null || m.to === by));
+    return !(m && taken(ctx, m) && (by === null || m.to === by));
   });
   for (const c of due) if (!left.includes(c)) db.query("UPDATE canvas_comments SET delivered = 1 WHERE id = ?").run(c.id);
   return left.length > 0;
 }
 
-/** A new open draft thread with its first comment. Does not move the project revision. */
-export function addThread(ctx: Ctx, projectId: string, anchor: Anchor, text: string, author: string): Thread {
+const requestMismatch = (): CoreError => new CoreError("conflict", "That request id was already used for a different comment");
+
+/**
+ * A new open draft thread with its first comment. Does not move the project revision. A call repeated with the
+ * same `requestId` (its answer was lost, say) returns the thread it made.
+ */
+export function addThread(ctx: Ctx, projectId: string, anchor: Anchor, text: string, author: string, requestId?: string): Thread {
   anchor = checkAnchor(anchor);
   checkText(text);
   checkAuthor(author);
   if (!getProject(ctx, projectId)) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
   const db = canvasDatabase(ctx);
   return db.transaction((): Thread => {
+    const prior = requestId === undefined ? null : db.query<{ id: string; anchor: string; text: string }, [string, string, string]>(
+      `SELECT t.id, t.anchor, c.text FROM canvas_comments c JOIN canvas_threads t ON t.id = c.thread_id
+       WHERE c.request_id = ? AND c.author = ? AND c.seq = 1 AND t.project_id = ?`).get(requestId, author, projectId);
+    if (prior) {
+      if (prior.text !== text || prior.anchor !== JSON.stringify(anchor)) throw requestMismatch();
+      return load(db, prior.id);
+    }
     const count = db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM canvas_threads WHERE project_id = ?").get(projectId)!.n;
     if (count >= PROJECT_THREAD_LIMIT) throw new CoreError("too_large", `a canvas project is limited to ${PROJECT_THREAD_LIMIT} comment threads`);
     const id = newThreadId();
     db.query(`INSERT INTO canvas_threads(id, project_id, view, file, board, anchor, state, delivery, addressed_by, addressed_revision, rev, created_at, updated_at)
       VALUES(?,?,?,?,?,?,'open','draft',NULL,NULL,0,?,?)`)
       .run(id, projectId, anchor.view, anchor.file, anchor.board, JSON.stringify(anchor), ctx.now, ctx.now);
-    insertComment(db, id, author, text, ctx.now);
+    insertComment(db, id, author, text, ctx.now, requestId);
     return load(db, id);
   }).immediate();
 }
@@ -145,17 +164,23 @@ export function addThread(ctx: Ctx, projectId: string, anchor: Anchor, text: str
 /**
  * Appends a comment and bumps the thread revision. A human reply on a thread already past
  * `draft` puts it back to `draft` (it has new content to send); an agent reply leaves delivery alone.
+ * Repeated with the same `requestId`, it changes nothing.
  */
-export function replyThread(ctx: Ctx, threadId: string, text: string, author: string, expectRev?: number): Thread {
+export function replyThread(ctx: Ctx, threadId: string, text: string, author: string, expectRev?: number, requestId?: string): Thread {
   checkText(text);
   checkAuthor(author);
   const db = canvasDatabase(ctx);
   return db.transaction((): Thread => {
     const cur = load(db, threadId);
+    const prior = requestId === undefined ? null : db.query<{ text: string }, [string, string, string]>("SELECT text FROM canvas_comments WHERE request_id = ? AND author = ? AND thread_id = ?").get(requestId, author, threadId);
+    if (prior) {
+      if (prior.text !== text) throw requestMismatch();
+      return cur;
+    }
     checkRev(cur, expectRev);
     const size = cur.comments.reduce((n, c) => n + c.text.length, text.length);
     if (cur.comments.length >= THREAD_COMMENT_LIMIT || size > THREAD_TEXT_LIMIT) throw new CoreError("too_large", "this comment thread is full; start a new one");
-    insertComment(db, threadId, author, text, ctx.now);
+    insertComment(db, threadId, author, text, ctx.now, requestId);
     const delivery = author === HUMAN && cur.delivery !== "draft" ? "draft" : cur.delivery;
     db.query("UPDATE canvas_threads SET rev = rev + 1, updated_at = ?, delivery = ? WHERE id = ?").run(ctx.now, delivery, threadId);
     return load(db, threadId);

@@ -7,7 +7,7 @@ import { handleV2 } from "../src/api/http";
 import { callOp } from "../src/api/ops";
 import { helloBody } from "../src/api/protocol";
 import { v2Hello } from "../src/api/v2-compat";
-import { ATTACH_STALE_S, type Attachment, type PublicAttachment } from "../src/canvas/attach";
+import { ATTACH_STALE_S, attach, type Attachment, type PublicAttachment } from "../src/canvas/attach";
 import { addThread, getThread, replyThread, setDelivery, THREAD_COMMENT_LIMIT, type Thread } from "../src/canvas/comments";
 import type { Batch } from "../src/canvas/deliver";
 import { canvasDeliveryTick, publishThreads } from "../src/canvas/publish";
@@ -178,7 +178,7 @@ test("anchors are bounded and must name a board of the view; text and lists are 
   await bad(at({ view: "task:t-x" }), "not_found");
   await bad(at(), "invalid_input", "x".repeat(4001));
   await bad(at(), "invalid_input", "   ");
-  await rejects(call(ctx, "canvas.comment.send", { id, threads: Array(201).fill("cth_aaaaaaaaaa") }, HUMAN), "invalid_input");
+  await rejects(call(ctx, "canvas.comment.send", { id, threads: Array(2001).fill("cth_aaaaaaaaaa") }, HUMAN), "invalid_input");
   const t = await add();
   for (let i = 1; i < THREAD_COMMENT_LIMIT; i++) replyThread(ctx, t.id, "r", "human");
   await rejects(call(ctx, "canvas.comment.reply", { thread: t.id, text: "more" }, HUMAN), "too_large");
@@ -602,4 +602,143 @@ test("N3: another session's list does not settle the holder's comments when the 
     expect(getThread(ctx, t.id)!.delivery).toBe("addressed");
     expect((events(ctx, "canvas_comment").at(-1)!.data as Thread).delivery).toBe("addressed");
   }
+});
+
+/** A project in a git repository, whose tasks work on their own copies. */
+async function repository() {
+  const ctx = fakeCtx(), main = realpathSync(tmpDir());
+  const git = (...args: string[]) => expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: main }).exitCode).toBe(0);
+  git("init", "-q", "-b", "main");
+  mkdirSync(join(main, "design"));
+  writeFileSync(join(main, "design", "canvas.json"), JSON.stringify({ v: 1, name: "App", boards: [entry("a")] }));
+  writeFileSync(join(main, "design", "a.html"), "<h1>a</h1>");
+  git("add", "."); git("commit", "-qm", "x");
+  const { project: { id } } = await call<ProjectState>(ctx, "canvas.project.open", { path: join(main, "design") }, HUMAN);
+  const start = () => {
+    const wt = join(realpathSync(tmpDir()), "wt");
+    git("worktree", "add", "-q", "--detach", wt);
+    const t = createTask(ctx, { brief: { goal: "x", repo: main }, kind: null, requestedExecutor: null, timeoutS: 600 });
+    updateTask(ctx, t.id, x => { x.state = "running"; x.worktree = wt; });
+    return { id: t.id, view: `task:${t.id}`, wt, ctx: { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: t.id } } as Ctx };
+  };
+  const add = async (view = "base") => (await call<{ thread: Thread }>(ctx, "canvas.comment.add", { id, anchor: at({ view }), text: "blue" }, HUMAN)).thread;
+  return { ctx, id, git, start, add };
+}
+
+test("I4: the agent comments on another task's or checkout's view were sent to reads, answers and addresses them", async () => {
+  for (const kind of ["task", "checkout"]) {
+    const { ctx, id, git, start, add } = await repository();
+    const old = start(), fresh = start(), other = start();
+    let view = old.view;
+    if (kind === "task") writeFileSync(join(old.wt, "design", "a.html"), "<h1>changed</h1>");
+    else {
+      const side = join(realpathSync(tmpDir()), "side");
+      git("worktree", "add", "-q", "--detach", side);
+      writeFileSync(join(side, "design", "a.html"), "<h1>side</h1>");
+      await call(ctx, "canvas.project.open", { path: join(side, "design") }, HUMAN);
+      view = (await call(ctx, "canvas.project.get", { id }, HUMAN)).views.find((v: { view: string }) => v.view.startsWith("checkout:")).view;
+    }
+    const thread = await add(view), later = await add(view);
+    if (kind === "task") updateTask(ctx, old.id, x => { x.state = "done"; x.review = { accepted: true, kind: null, note: null, at: ctx.now }; });
+    setDelivery(ctx, [thread.id], "delivered", { sentTo: fresh.view });
+    setDelivery(ctx, [later.id], "delivered", { sentTo: "external:codex" });
+    const listed = async (c: Ctx) => (await call<{ threads: Thread[] }>(c, "canvas.comment.list", { id })).threads.map(t => [t.id, t.delivery]);
+    expect(await listed(fresh.ctx)).toEqual([[thread.id, "read"]]);
+    expect(await listed(other.ctx)).toEqual([]);
+    writeFileSync(join(fresh.wt, "design", "a.html"), "<h1>fixed</h1>");
+    const revision = (await call(fresh.ctx, "canvas.board.get", { id, board: "a" })).hash;
+    const calls: [string, Record<string, unknown>][] = [["canvas.comment.reply", { thread: thread.id, text: "done" }], ["canvas.comment.setState", { thread: thread.id, state: "addressed", revision }]];
+    for (const [name, params] of calls) {
+      assertCallerCanInvoke(fresh.ctx, name, params);
+      await call(fresh.ctx, name, params);
+      expect(() => assertCallerCanInvoke(other.ctx, name, params)).toThrow(/unknown comment thread/);
+      await rejects(call(other.ctx, name, params), "not_found");
+      await rejects(call(fresh.ctx, name, { ...params, thread: later.id }), "not_found");
+    }
+    expect(getThread(ctx, thread.id)).toMatchObject({ state: "addressed", addressedBy: fresh.view, addressedRevision: revision });
+    // A retry continues its work.
+    updateTask(ctx, other.id, x => { x.retryOf = fresh.id; });
+    expect(await listed(other.ctx)).toEqual([[thread.id, "addressed"]]);
+  }
+});
+
+test("I5: a task that asks for a board gets its own copy, so it addresses a thread with what it changed", async () => {
+  const { ctx, id, start } = await repository(), task = start();
+  const get = (c: Ctx, o = {}) => call(c, "canvas.board.get", { id, board: "a", ...o });
+  const base = await get(task.ctx);
+  expect(base.view).toBe("base"); // nothing changed yet
+  writeFileSync(join(task.wt, "design", "a.html"), "<h1>FIXED</h1>");
+  const own = await get(task.ctx);
+  expect([own.view, own.hash === base.hash]).toEqual([task.view, false]);
+  expect((await get(task.ctx, { view: "base" })).hash).toBe(base.hash);
+  expect((await get(ctx)).hash).toBe(base.hash);
+});
+
+test("I1: a task's wait also returns comments on the other views pacer gave it, and confirms them", async () => {
+  const { ctx, id, start, add } = await repository(), old = start(), task = start();
+  writeFileSync(join(old.wt, "design", "a.html"), "<h1>changed</h1>");
+  const lease = (await call<{ attachment: Attachment }>(task.ctx, "canvas.attach", { id })).attachment.lease;
+  attach(ctx, id, "base", { kind: "task", ref: task.id, participant: task.view });
+  attach(ctx, id, old.view, { kind: "task", ref: task.id, participant: task.view });
+  const ids = [(await add()).id, (await add(old.view)).id];
+  const waiting = call(task.ctx, "canvas.comment.wait", { id, lease, timeout_s: 10 });
+  await Bun.sleep(100);
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
+  const got: string[] = [], first = await waiting;
+  got.push(...first.threads.map((t: Thread) => t.id));
+  if (got.length < 2) got.push(...(await call(task.ctx, "canvas.comment.wait", { id, lease, timeout_s: 5 })).threads.map((t: Thread) => t.id));
+  expect([...new Set(got)].toSorted()).toEqual(ids.toSorted());
+  const { hand_over } = await call(task.ctx, "canvas.comment.wait", { id, lease, timeout_s: 1 });
+  // Handed over but not confirmed: it may answer them all the same.
+  assertCallerCanInvoke(task.ctx, "canvas.comment.reply", { thread: ids[1], text: "ok" });
+  expect(await call(task.ctx, "canvas.comment.wait", { id, lease, confirm: hand_over, timeout_s: 1 })).toMatchObject({ timedOut: true });
+  expect(ids.map(t => getThread(ctx, t)!.delivery)).toEqual(["read", "read"]);
+  await call(task.ctx, "canvas.comment.reply", { thread: ids[1]!, text: "ok" });
+}, 20_000);
+
+test("M3: one lease has only a few waits at once", async () => {
+  const { agent, id } = await setup();
+  const { attachment: { lease } } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
+  const c = new AbortController();
+  const wait = () => call({ ...agent, operation: { signal: c.signal } }, "canvas.comment.wait", { id, lease, timeout_s: 30 });
+  const open = Array.from({ length: 4 }, () => wait().catch(() => "ended"));
+  await Bun.sleep(50);
+  await rejects(wait(), "conflict");
+  c.abort();
+  expect(await Promise.all(open)).toEqual(["ended", "ended", "ended", "ended"]);
+  expect(await call(agent, "canvas.comment.wait", { id, lease, timeout_s: 1 })).toMatchObject({ timedOut: true });
+});
+
+test("Q1: a comment or reply retried with its request id is stored and sent once", async () => {
+  const { ctx, agent, id } = await setup();
+  const params = { id, anchor: at(), text: "Once", request_id: "req-0000-1" };
+  const first = await call(ctx, "canvas.comment.add", params, HUMAN);
+  const again = await call(ctx, "canvas.comment.add", params, HUMAN);
+  expect(again.thread).toEqual(first.thread);
+  const list = async () => (await call(ctx, "canvas.comment.list", { id }, HUMAN)).threads as Thread[];
+  expect(await list()).toHaveLength(1);
+  await rejects(call(ctx, "canvas.comment.add", { ...params, text: "Other" }, HUMAN), "conflict");
+  await rejects(call(ctx, "canvas.comment.add", { ...params, anchor: at({ boardX: 9 }) }, HUMAN), "conflict");
+  expect((await call(ctx, "canvas.comment.add", { ...params, request_id: "req-0000-2" }, HUMAN)).thread.id).not.toBe(first.thread.id);
+  // Sent in between: the retry changes nothing, whatever revision it expected.
+  const thread = first.thread.id, reply = { thread, text: "More", request_id: "req-0000-3", expect_rev: 0 };
+  await call(ctx, "canvas.comment.reply", reply, HUMAN);
+  await call(ctx, "canvas.comment.send", { id, threads: [thread] }, HUMAN);
+  const sent = getThread(ctx, thread)!;
+  expect((await call(ctx, "canvas.comment.reply", reply, HUMAN)).thread).toEqual(sent);
+  await rejects(call(ctx, "canvas.comment.reply", { ...reply, text: "Different" }, HUMAN), "conflict");
+  // Another author's id is another id.
+  expect((await call(agent, "canvas.comment.reply", { thread, text: "ok", request_id: "req-0000-3" })).thread.comments).toHaveLength(3);
+  // Sent as written: the retry does not send it again.
+  await call(ctx, "canvas.project.set", { id, send_mode: "immediate" }, HUMAN);
+  const now = { ...params, text: "Now", request_id: "req-0000-4" };
+  const one = await call(ctx, "canvas.comment.add", now, HUMAN), two = await call(ctx, "canvas.comment.add", now, HUMAN);
+  expect([two.thread.id, two.thread.rev]).toEqual([one.thread.id, one.thread.rev]);
+  expect(canvasDatabase(ctx).query("SELECT COUNT(*) AS n FROM canvas_batches WHERE thread_ids LIKE ?").get(`%${one.thread.id}%`)).toEqual({ n: 1 });
+});
+
+test("N1: every draft of a project can be named in one send", async () => {
+  const { ctx, id } = await setup();
+  const threads = Array.from({ length: 201 }, (_, i) => addThread(ctx, id, at(), `c${i}`, "human").id);
+  expect((await call<{ batches: Batch[] }>(ctx, "canvas.comment.send", { id, threads }, HUMAN)).batches[0]!.threadIds).toHaveLength(201);
 });
