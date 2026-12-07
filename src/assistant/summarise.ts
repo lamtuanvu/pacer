@@ -40,17 +40,27 @@ export function summaryExchange(summary: string): { question: string; answer: st
   };
 }
 
-/** The conversation as one data block of at most `max` bytes. Every turn keeps a share: the longest texts are cut first. */
+/**
+ * The conversation as one data block of at most `max` bytes. Every turn keeps a share: the longest texts are cut first.
+ * If even the smallest shares do not fit, the oldest turns are left out, never the newest: the newest turn is always
+ * in the block, so the summary may cover everything up to it.
+ */
 function conversationData(span: Unsummarised, clean: (text: string) => string, max: number): string {
-  const texts = [
-    ...(span.summary ? [["Summary of still earlier messages", span.summary]] : []),
-    ...span.turns.flatMap(t => [["User", t.question], ["Assistant", t.answer]]),
-  ].map(([who, text]) => ({ who, text: escapeMarkup(clean(text!)) }));
   const open = "<data conversation>\n", close = "\n</data>";
-  const build = (each: number) => texts.map(t => `${t.who}: ${cutBytes(t.text, each)}`).join("\n");
   const room = max - Buffer.byteLength(open + close);
-  let each = room, body = build(each);
-  while (Buffer.byteLength(body) > room && each > 32) { each = Math.floor(each * 0.8); body = build(each); }
+  const part = (who: string, text: string) => ({ who, text: escapeMarkup(clean(text)) });
+  const summary = span.summary ? [part("Summary of still earlier messages", span.summary)] : [];
+  const turns = span.turns.map(t => [part("User", t.question), part("Assistant", t.answer)]);
+  const fit = (texts: { who: string; text: string }[]) => {
+    const build = (each: number) => texts.map(t => `${t.who}: ${cutBytes(t.text, each)}`).join("\n");
+    let each = room, body = build(each);
+    while (Buffer.byteLength(body) > room && each > 32) { each = Math.floor(each * 0.8); body = build(each); }
+    return Buffer.byteLength(body) > room ? null : body;
+  };
+  let body: string | null = null;
+  // Oldest turns first; the summary of still older ones goes last, then the newest turn is cut as a last resort.
+  for (let from = 0; from < turns.length && body === null; from++) body = fit([...summary, ...turns.slice(from).flat()]);
+  if (body === null) body = fit(turns.at(-1)!) ?? turns.at(-1)!.map(t => `${t.who}: ${t.text}`).join("\n");
   return `${open}${cutBytes(body, room).toWellFormed()}${close}`;
 }
 
@@ -91,10 +101,11 @@ async function run(ctx: Ctx, conversationId: string, deps: AssistantDeps, o: Run
     const deadlineMs = Math.min(settings.limits.deadlineMs, ASSISTANT_MAX_DEADLINE_MS);
     const maxOutputTokens = Math.min(SUMMARY_MAX_OUTPUT_TOKENS, settings.limits.maxOutputTokens);
     const room = Math.min(INPUT_MAX_BYTES, (settings.limits.maxInputTokens - approxTokens(SUMMARY_SYSTEM) - approxTokens(SUMMARY_PROMPT) - 100) * 4);
-    const history = [
-      { role: "user" as const, content: conversationData(span, redactor.text, room) },
-      { role: "assistant" as const, content: "I have read the conversation." },
-    ];
+    // The data is the only history entry. An assistant line after it would be the last assistant text a backend
+    // returns when it stops at a limit, and would be stored as the summary.
+    const history = [{ role: "user" as const, content: conversationData(span, redactor.text, room) }];
+    // A cancel while admission or the redactor was awaited must not count a call that never runs.
+    if (o.signal?.aborted) return no("Cancelled.");
     const turnId = `turn-${randomUUID().slice(0, 12)}`;
     o.onStart?.();
     // Counted from the start, like any turn, whatever becomes of it.

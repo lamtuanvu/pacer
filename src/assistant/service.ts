@@ -574,8 +574,12 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
       onStart: () => emit(turn.turnId, { status: SUMMARY_STATUS }),
     })) notice(turn.turnId, "Earlier messages were summarised to free space.");
     if (entry.cancelled) throw new CoreError("conflict", "Cancelled.");
+    // A chat deleted while it was summarised has nobody to answer: end the turn before a question is sent or a grant issued.
+    if (!unsummarised(ctx, turn.conversationId, turn.turnId)) { entry.cancelled = true; throw new CoreError("not_found", "That chat was deleted."); }
     const summary = summaryHistory(ctx, turn.conversationId);
     const history = conversationWindow(ctx, turn.conversationId, turn.turnId);
+    // Any earlier turn, answered or not, may have used the chat's first Claude session id.
+    const priorTurns = !!assistantDatabase(ctx).query("SELECT 1 FROM assistant_turns WHERE conversation_id=? AND id!=? LIMIT 1").get(turn.conversationId, turn.turnId);
     // One tool state for the turn, charged one call per round. The same object is reachable through
     // the reply call's authority and by turnId, so `capability.assistant.tool` and the `assistant.tool`
     // op share one budget.
@@ -632,7 +636,7 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
         const claudeTools = adapter === "claude-code";
         let listModels = false;
         try { listModels = adapter === "codex" && !freshAccountModels(ctx, endpoint.name, adapter); } catch { /* the list can wait */ }
-        ask = askCallFor(ctx, endpoint, { turnId: turn.turnId, conversationId: turn.conversationId, grant, ...(session ? { session } : {}),
+        ask = askCallFor(ctx, endpoint, { turnId: turn.turnId, conversationId: turn.conversationId, grant, ...(session ? { session } : {}), priorTurns,
           system: askSystem(system, digest, { tools: claudeTools }), question, history: transcript, deadlineMs, listModels });
       }
       emit(turn.turnId, { status: "Thinking…" });
