@@ -13,12 +13,26 @@ export function usePressGuard(subject: string) {
   const settled = ready === subject;
   /** The subject the last press began on; "" for one that does not count, null when none has been seen. */
   const began = useRef<string | null>(null);
+  /** Whether a press is still going on (a button or key held down), so that its click is not yet the next press's. */
+  const down = useRef(false), isSettled = useRef(false);
+  isSettled.current = settled;
   useEffect(() => {
     if (settled) return;
-    const timer = setTimeout(() => setReady(subject), SETTLE_MS);
+    const timer = setTimeout(() => {
+      setReady(subject);
+      // A press made while waiting is over unless it is still held: a click without a press after this is a new one.
+      if (!down.current) began.current = null;
+    }, SETTLE_MS);
     return () => clearTimeout(timer);
   }, [subject, settled, early]);
-  const press = (counts: boolean) => { began.current = settled && counts ? subject : ""; if (!settled) setEarly(n => n + 1); };
+  useEffect(() => {
+    // Whatever a press turned into (a click, or nothing because it ended elsewhere) is over once its release has been handled.
+    const released = () => setTimeout(() => { down.current = false; if (isSettled.current) began.current = null; }, 0);
+    const events = ["pointerup", "pointercancel", "keyup"] as const;
+    for (const name of events) window.addEventListener(name, released, true);
+    return () => { for (const name of events) window.removeEventListener(name, released, true); };
+  }, []);
+  const press = (counts: boolean) => { down.current = true; began.current = settled && counts ? subject : ""; if (!settled) setEarly(n => n + 1); };
   const onButton = (event: Event) => event.target instanceof Element && !!event.target.closest("button");
   return {
     settled,

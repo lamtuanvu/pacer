@@ -1,6 +1,6 @@
 import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../../workspace/state';
 import { agentKey, markAgent } from "../../../../src/view-model/agents";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JournalItem } from "../../../../src/assistant/journal";
 import type { ActionCard, AssistantScope, TurnView } from "../../../../src/assistant/types";
 import { ApiError } from "../../data/api";
@@ -296,12 +296,13 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     } finally { release(); }
   };
   const sendQueuedRef = useRef(sendQueued); sendQueuedRef.current = sendQueued;
-  useEffect(() => assistantEntry.listen(request => {
+  // The shortcut and the entry are live as soon as the launcher is drawn: a deferred effect would leave a window in which a key press is lost.
+  useLayoutEffect(() => assistantEntry.listen(request => {
     setOpen(true);
     if (request.text) void sendRef.current(request.text, { newConversation: request.newConversation });
     else if (request.newConversation) startConversation();
   }), [startConversation]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const off = keys.register({ keys: "Ctrl-j", label: "Ask pacer", scope: "global", allowInControl: false, run: () => toggle() });
     // The key registry ignores the Command key, so ⌘J is handled here.
     const onKey = (event: KeyboardEvent) => {
@@ -314,7 +315,9 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
 
   const available = status?.available === true;
   const setup = status?.configured === false;
-  const placed = useRef(false);
+  const placed = useRef(false), openedFrom = useRef<Element | null>(null);
+  // Where focus was when the sheet opened, noted before any deferred effect can move it.
+  useLayoutEffect(() => { if (open) openedFrom.current = document.activeElement; }, [open]);
   useEffect(() => {
     if (!open) { placed.current = false; return; }
     // Status may arrive after opening. Focus a usable target for each state, after the sheet's own open effect.
@@ -322,6 +325,8 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       // A later change of status takes focus from nobody who is on the page or in the middle of a draft.
       const active = document.activeElement, first = !placed.current;
       placed.current = true;
+      // The user has put focus somewhere else on the page since the sheet opened: it is theirs.
+      if (first && active && active !== document.body && active !== openedFrom.current && !layer.current?.contains(active)) return;
       if (!first && active && active !== document.body && (!layer.current?.contains(active) || (active instanceof HTMLInputElement && active.id === "assistant-draft" && !!active.value))) return;
       const selector = setup ? "[data-assistant-setup]" : available ? '[data-autofocus]' : '[data-assistant-refusal]';
       layer.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });

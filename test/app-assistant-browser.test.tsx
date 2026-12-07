@@ -2051,3 +2051,62 @@ browserTest("assistant_keeps_a_proposals_buttons_in_view_with_a_queued_follow_up
     }
   } finally { await browser.close(); }
 }, 60_000);
+
+// D3: a key pressed the moment the launcher is on screen (before the browser has run the page's deferred effects) was lost.
+browserTest("assistant_shortcut_pressed_the_moment_the_launcher_appears_opens_the_sheet_and_focuses_the_composer", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const [key, modifiers] of [["j", { metaKey: true }], ["j", { ctrlKey: true }]] as const) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await page.route("http://pacer.test/**", route => route.fulfill({ contentType: "text/html", body: '<!doctype html><title>assistant</title><div id="app"></div>' }));
+      await page.goto("http://pacer.test/#/dispatch");
+      await page.evaluate(css => { document.head.insertAdjacentHTML("beforeend", `<style>${css}</style>`); }, built.css);
+      // A mutation observer runs right after the commit that draws the launcher, before any deferred effect.
+      await page.evaluate(init => {
+        const seen = new MutationObserver(() => {
+          if (!document.querySelector(".pc-aurora-launcher")) return;
+          seen.disconnect();
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true, ...init }));
+          (window as any).pressedAtLauncher = true;
+        });
+        seen.observe(document.body, { childList: true, subtree: true });
+      }, modifiers);
+      await page.evaluate(async code => { const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); await import(url); URL.revokeObjectURL(url); }, built.source);
+      await page.waitForFunction(() => (window as any).pressedAtLauncher === true);
+      await focused(page, 'input[aria-label="Ask pacer"]');
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 30_000);
+
+// N1: a press during the settle wait must not make the next click without pointer events (assistive technology) do nothing.
+browserTest("assistant_a_click_without_a_press_after_the_settle_wait_works_the_first_time_even_after_an_early_press", async () => {
+  await inSheet("", async page => {
+    await ask(page);
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    await retry.waitFor();
+    // Early, on the card but not on a button (its text, or a press that ends elsewhere): nothing to ignore, and it restarts the wait.
+    const title = (await page.locator(".pc-assistant-prompt h2").boundingBox())!;
+    await page.mouse.click(title.x + 4, title.y + title.height / 2);
+    expect(await ranOps(page)).toEqual([]);
+    await page.waitForTimeout(900);
+    // Assistive technology: a click with no pointer events.
+    await page.evaluate(() => (document.querySelector(".pc-assistant-prompt__actions .pc-btn--primary") as HTMLElement).click());
+    await page.waitForFunction(() => (window as any).recorded.some((r: any) => r.op === "dispatch.retry"), undefined, { timeout: 2000 });
+    expect(await ranOps(page)).toEqual(["dispatch.retry"]);
+  });
+  // A press still held when the wait ends is early too: its release must not answer the prompt.
+  await inSheet("", async page => {
+    await ask(page);
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    await retry.waitFor();
+    const box = (await retry.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(900);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    expect(await ranOps(page)).toEqual([]);
+  });
+}, 30_000);
