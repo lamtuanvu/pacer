@@ -295,7 +295,8 @@ describe("a service that sends no journal", () => {
 });
 
 describe("composer menus", () => {
-  const at = (marked: string) => { const caret = marked.indexOf("|"); return tokenAt(marked.replace("|", ""), caret); };
+  const unmark = (marked: string) => marked.split("|").join("");
+  const at = (marked: string) => { const caret = marked.indexOf("|"); return tokenAt(unmark(marked), caret); };
   test("a slash opens the commands only while it is the whole message", () => {
     expect(at("/|")).toEqual({ kind: "command", from: 0, to: 1, query: "" });
     expect(at("/su|")).toMatchObject({ kind: "command", query: "su" });
@@ -316,7 +317,7 @@ describe("composer menus", () => {
   });
   test("a chosen mention keeps what was typed, and a bare at sign says the kind of thing it is", () => {
     const chosen = (marked: string, kind: Pill["kind"] = "task") => {
-      const text = marked.replace("|", ""), token = at(marked)!, { insert, caret } = settleToken(text, token, kind), next = text.slice(0, token.to) + insert + text.slice(token.to);
+      const text = unmark(marked), token = at(marked)!, { insert, caret } = settleToken(text, token, kind), next = text.slice(0, token.to) + insert + text.slice(token.to);
       return `${next.slice(0, caret)}|${next.slice(caret)}`;
     };
     expect(chosen("why did @upd| fail")).toBe("why did @upd |fail");
