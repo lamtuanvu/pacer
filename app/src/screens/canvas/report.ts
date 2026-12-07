@@ -1,6 +1,6 @@
 /** Answers the service's requests for a board's layout, while the canvas screen shows that board's project: renders the
  *  board in a frame nobody sees, has the bridge measure it and uploads what it says. */
-import { REPORT_MAX_BYTES, type LayoutReport } from "../../../../src/canvas/report-schema";
+import { REPORT_MAX_BYTES, REPORT_POLL_MS, type LayoutReport } from "../../../../src/canvas/report-schema";
 import type { ReportAction } from "../../../../src/clients/control";
 import type { CanvasClient, CanvasProjectState } from "../../data/canvas";
 import { startPolling, type SchedulePoll } from "../../data/poll";
@@ -97,6 +97,6 @@ export function offerReports(api: CanvasClient, project: string, serviceOrigin: 
     do { again = false; await look(); } while (again && !left.signal.aborted);
     busy = false;
   };
-  const stop = startPolling(poll, 10_000, schedule);
+  const stop = startPolling(poll, REPORT_POLL_MS, schedule);
   return { poke: () => { if (!left.signal.aborted) void poll(); }, stop: () => { left.abort(); stop(); } };
 }

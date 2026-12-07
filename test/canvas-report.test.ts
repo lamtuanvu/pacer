@@ -8,6 +8,7 @@ import { eventsSince } from "../src/api/events";
 import { callOp } from "../src/api/ops";
 import { clientControl } from "../src/clients/control";
 import { REPORT_MAX_BYTES, reportKey, reportPath, requestReport, type ReportElement } from "../src/canvas/report";
+import { REPORT_POLL_MS, REPORT_TIMEOUT_MS, REPORT_UNCLAIMED_MS } from "../src/canvas/report-schema";
 import type { ProjectState } from "../src/canvas/scan";
 import { canvasReportRoute } from "../src/serve/canvas-report";
 import { createTask, updateTask } from "../src/tasks/store";
@@ -317,4 +318,9 @@ test("an executor gets no report of another task's view or of a project that is 
     await callOp(executor, "canvas.board.report", { id: shared, board: "a" });
     expect(p.claims.map(c => c.action.view)).toEqual([`task:${theirs}`, `task:${mine}`]);
   } finally { await p.stop(); await q.stop(); }
+});
+
+test("a page that finds the request by its own poll is not dropped: poll and unclaimed limit fit inside the deadline", () => {
+  expect(REPORT_POLL_MS * 1.5).toBeLessThanOrEqual(REPORT_UNCLAIMED_MS);
+  expect(REPORT_UNCLAIMED_MS + 8000).toBeLessThanOrEqual(REPORT_TIMEOUT_MS);
 });

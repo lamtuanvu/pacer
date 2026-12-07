@@ -19,6 +19,8 @@ export interface ReportAction { type: 'canvas.report'; project: string; view: st
 const REPORT_FEATURE = /^canvas\.report:(cnv_[a-z2-7]{10})$/;
 /** Longer than a page's: a hidden tab's timers may run once a minute. */
 const REPORT_LEASE = 150000, REPORTS_MAX = 32;
+/** Workers of canvas pages have a table of their own: a page that was left stays until its lease ends or a newer one takes its place. */
+const REPORT_WORKERS_MAX = 32, WORKERS_MAX = 64;
 interface Worker { client_id: string; kind: 'app' | 'desktop'; window: 'main' | 'tray'; token: string; expires: number; /** The canvas project it reports on. */ project: string | null }
 /** A report request has no `client_id` until a page claims it. */
 interface Request { request_id: string; client_id: string; action: ClientAction | ReportAction; status: 'pending' | 'claimed' | 'complete' | 'failed'; deadline: number; result?: unknown; error?: string }
@@ -39,9 +41,11 @@ export class ClientControl {
   }
   enroll(kind: Worker['kind'], window: Worker['window'], features: string[] = []) {
     this.prune();
-    if (this.workers.size >= 64) throw new CoreError('conflict', 'Too many client control workers');
     const client_id = randomUUID(), token = randomBytes(32).toString('hex');
     const project = window === 'main' ? features.map(f => REPORT_FEATURE.exec(f)?.[1]).find(Boolean) ?? null : null;
+    const same = [...this.workers.values()].filter(w => !w.project === !project);
+    if (project) { if (same.length >= REPORT_WORKERS_MAX) this.workers.delete(same.reduce((a, b) => b.expires < a.expires ? b : a).client_id); }
+    else if (same.length >= WORKERS_MAX) throw new CoreError('conflict', 'Too many client control workers');
     this.workers.set(client_id, {client_id, kind, window, token, project, expires: this.now() + (project ? REPORT_LEASE : 60000)});
     return {client_id, worker_token: token};
   }
@@ -79,7 +83,7 @@ export class ClientControl {
     return request?.status === 'pending' && request.action.type === 'canvas.report' && !this.reports(request.action.project, 'claimed').length;
   }
   /** Drops a project's pages that were last heard from before `since`. One that is there after all enrolls again. */
-  dropSilent(project: string, since: number) { for (const [id, w] of this.workers) if (w.project === project && w.expires - REPORT_LEASE < since) this.workers.delete(id); }
+  dropSilent(project: string, since: number) { for (const [id, w] of this.workers) if (w.project === project && w.expires - REPORT_LEASE <= since) this.workers.delete(id); }
   forget(id: string) { this.requests.delete(id); this.acknowledged.delete(id); }
   /** Refuses anyone but the page that claimed this report request. */
   authorizeReport(id: string, token: string) {

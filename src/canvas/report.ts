@@ -11,7 +11,7 @@ import { writeJsonAtomic } from "../fsutil";
 import { publish } from "../link/publish";
 import type { Ctx } from "../types";
 import { readIndexFile, resolveInProject } from "./files";
-import { layoutReportSchema, REPORT_MAX_BYTES, REPORT_TIMEOUT_MS, reportUploadSchema, type LayoutReport } from "./report-schema";
+import { layoutReportSchema, REPORT_MAX_BYTES, REPORT_TIMEOUT_MS, REPORT_UNCLAIMED_MS, reportUploadSchema, type LayoutReport } from "./report-schema";
 import { projectState, type BoardState } from "./scan";
 import { getProject, viewIndex } from "./store";
 import { BASE_VIEW } from "./views";
@@ -23,8 +23,6 @@ const REPORT_VERSION = 1;
 const ASSET_FILES_MAX = 10_000;
 /** Stored reports (and screenshots) per board; the oldest go first. */
 const KEEP = 24;
-/** How long a free page has to claim a request; it is told at once. */
-const UNCLAIMED_MS = 5000;
 
 type Viewport = { w: number; h: number };
 type Theme = "light" | "dark";
@@ -112,7 +110,7 @@ export async function requestReport(ctx: Ctx, projectId: string, board: string, 
   if (report) return { path, report };
   let made = inFlight.get(path);
   if (!made) {
-    made = render(ctx, { projectId, view, key: now.key, path, meta, uploading: false }, o.timeoutMs ?? REPORT_TIMEOUT_MS, o.unclaimedMs ?? UNCLAIMED_MS).finally(() => inFlight.delete(path));
+    made = render(ctx, { projectId, view, key: now.key, path, meta, uploading: false }, o.timeoutMs ?? REPORT_TIMEOUT_MS, o.unclaimedMs ?? REPORT_UNCLAIMED_MS).finally(() => inFlight.delete(path));
     inFlight.set(path, made);
   }
   return made;

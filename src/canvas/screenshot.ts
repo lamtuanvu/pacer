@@ -6,11 +6,13 @@
 // it intercepts itself, from the preview route, and only those for the board's own view. They are made under a made-up
 // address, so the project's preview token never reaches the browser, let alone a command line or the picture.
 //
-// Each screenshot has a new profile in the system's temporary directory (a browser's socket path must be short, so not
-// under PACER_HOME) and its own process group, both gone before it returns. When the service dies, its browser sees the pipe close and ends, and the profile is removed later.
+// Each screenshot has a new profile and its own process group, both gone before it returns. The profile is under
+// PACER_HOME (0700, where a sandboxed agent of the same user cannot usually write) when a browser's socket path, which must
+// be short, still fits; otherwise in the system's temporary directory. When the service dies, its browser sees the pipe close
+// and ends, and the profile is removed later.
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -90,8 +92,27 @@ const PROFILE = "pacer-shot-";
 /** Linux allows a socket path of 107 bytes, and the browser adds 45 to its temporary directory's. */
 const profilesDir = (): string => process.platform === "linux" ? "/tmp" : tmpdir();
 
-/** Removes this user's profiles of services that were killed. A profile is named after the process that made it. */
-export function sweepProfiles(dir = profilesDir()): void {
+/** The browser puts a socket 45 bytes below its temporary directory, which is `<profile>/tmp`; macOS allows 104 bytes, Linux 107. */
+const socketLimit = (): number => process.platform === "darwin" ? 104 : 107;
+const homeProfilesDir = (ctx: Ctx): string => join(ctx.pacerHome, "run");
+/** Where this run's profile goes: under PACER_HOME when the socket path fits, else the system's temporary directory. */
+function profilesFor(ctx: Ctx): string {
+  const dir = homeProfilesDir(ctx);
+  if (Buffer.byteLength(join(dir, `${PROFILE}${process.pid}-xxxxxx`, "tmp")) + 45 >= socketLimit()) return profilesDir();
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = lstatSync(dir);
+    if (!st.isDirectory() || st.uid !== process.getuid?.()) return profilesDir();
+    chmodSync(dir, 0o700);
+    return dir;
+  } catch { return profilesDir(); }
+}
+
+/** Removes this user's profiles of services that were killed, in each directory given (both places a profile can be). A profile is named after the process that made it. */
+export function sweepProfiles(dirs: string | string[] = profilesDir()): void {
+  for (const dir of typeof dirs === "string" ? [dirs] : dirs) sweepDir(dir);
+}
+function sweepDir(dir: string): void {
   let names: string[];
   try { names = readdirSync(dir); } catch { return; }
   for (const name of names) {
@@ -222,8 +243,8 @@ const isShot = (bytes: Buffer, { w, h }: { w: number; h: number }): boolean => {
 
 /** Runs one browser for one job. Every way out goes through `dispose`. */
 async function runBrowser(ctx: Ctx, browser: string, job: Job, spawn: SpawnFn, deadline: number): Promise<Buffer> {
-  sweepProfiles();
-  const base = mkdtempSync(join(profilesDir(), `${PROFILE}${process.pid}-`));
+  sweepProfiles([profilesDir(), homeProfilesDir(ctx)]);
+  const base = mkdtempSync(join(profilesFor(ctx), `${PROFILE}${process.pid}-`));
   let stop!: (error: CoreError) => void, finished!: () => void, left!: () => void;
   const stopped = new Promise<never>((_, reject) => { stop = e => { job.over = true; reject(e); }; }), exited = new Promise<void>(resolve => { left = resolve; });
   stopped.catch(() => {});

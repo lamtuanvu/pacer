@@ -1,7 +1,7 @@
 // Board screenshots: finding the browser, its argument vector and life cycle, and (with a browser installed) what a board can reach.
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { chmodSync, existsSync, truncateSync, utimesSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, truncateSync, utimesSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createSocket } from "node:dgram";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -466,4 +466,27 @@ real("a board that changes while it is shown is a conflict, and a missing one fa
   expect(await failure(screenshotBoard(ctx, id, "a", opts, { preview: changing }))).toMatchObject({ code: "conflict" });
   expect(await failure(screenshotBoard(ctx, id, "a", opts, { preview: () => new Response(null, { status: 404 }) }))).toMatchObject(reason("screenshot_failed"));
   expect(existsSync(join(ctx.pacerHome, "canvas", "shots"))).toBe(false);
+});
+
+test("the profile is under PACER_HOME (0700) when the socket path fits, in the temporary directory when it does not; the sweep covers both", async () => {
+  const short = mkdtempSync("/tmp/pt-"), here = join(short, "run");
+  const { ctx, id } = await fixture({ a: "x" }, fakeCtx({ pacerHome: short, env: { PACER_CANVAS_BROWSER: program("sleep 30") } }));
+  const shot = failure(screenshotBoard(ctx, id, "a", opts, { timeoutMs: 1500 }));
+  for (let i = 0; i < 40 && !existsSync(here); i++) await Bun.sleep(50);
+  const [name] = readdirSync(here);
+  expect(name).toStartWith(`pacer-shot-${process.pid}-`);
+  expect(statSync(here).mode & 0o777).toBe(0o700);
+  expect(statSync(join(here, name!)).mode & 0o777).toBe(0o700);
+  expect(profiles()).toEqual([]);
+  expect(await shot).toMatchObject(reason("timeout"));
+  expect(readdirSync(here)).toEqual([]);
+  // a profile of a dead service is swept from PACER_HOME at the next shot, and from both places by sweepProfiles
+  const dead = Bun.spawnSync(["true"]).pid, a = tmpDir(), b = tmpDir();
+  mkdirSync(join(here, `pacer-shot-${dead}-abc`), { recursive: true });
+  for (const d of [a, b]) mkdirSync(join(d, `pacer-shot-${dead}-abc`), { recursive: true });
+  sweepProfiles([a, b]);
+  expect([readdirSync(a), readdirSync(b)]).toEqual([[], []]);
+  await failure(screenshotBoard(ctx, id, "a", opts, { timeoutMs: 300 }));
+  expect(readdirSync(here)).toEqual([]);
+  rmSync(short, { recursive: true, force: true });
 });

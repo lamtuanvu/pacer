@@ -5,6 +5,9 @@ import { z } from "zod";
 import { SELECTOR_MAX, TEXT_MAX } from "./anchor";
 
 export const REPORT_MAX_ELEMENTS = 5000, REPORT_MAX_BYTES = 2 * 1024 * 1024, REPORT_TIMEOUT_MS = 15000;
+/** A page looks for a request this often when no event told it. A free page that has not claimed one after
+ *  `REPORT_UNCLAIMED_MS` (a poll and a half, with a lost event's delay) is taken for gone, which leaves the rest of the deadline to render. */
+export const REPORT_POLL_MS = 3000, REPORT_UNCLAIMED_MS = 5000;
 /** Frame widths of a board's declared viewport, and of the canvas's viewport toggle. */
 export const VIEWPORT_WIDTHS = { phone: 375, tablet: 768, desktop: 1440 } as const;
 
