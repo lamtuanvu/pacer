@@ -1,0 +1,66 @@
+{
+ "note": "Recorded with codex-cli 0.173.0: app-server initialize then model/list, no turn started. Scrubbed to id, model, displayName, hidden, isDefault. The thread/tokenUsage/updated notification was not recorded (no quota), so Codex reports no context figure.",
+ "cli": "codex",
+ "version": "0.173.0",
+ "modelList": {
+  "data": [
+   {
+    "id": "gpt-6.2-sol",
+    "model": "gpt-6.2-sol",
+    "displayName": "GPT-6.2-Sol",
+    "hidden": false,
+    "isDefault": true
+   },
+   {
+    "id": "gpt-6.2-astra",
+    "model": "gpt-6.2-astra",
+    "displayName": "GPT-6.2-Astra",
+    "hidden": false,
+    "isDefault": false
+   },
+   {
+    "id": "gpt-6.1-terra",
+    "model": "gpt-6.1-terra",
+    "displayName": "GPT-6.1 Terra",
+    "hidden": false,
+    "isDefault": false
+   },
+   {
+    "id": "gpt-6.1-sol",
+    "model": "gpt-6.1-sol",
+    "displayName": "GPT-6.1-Sol",
+    "hidden": false,
+    "isDefault": false
+   },
+   {
+    "id": "gpt-6-astra",
+    "model": "gpt-6-astra",
+    "displayName": "GPT-6-Astra",
+    "hidden": false,
+    "isDefault": false
+   },
+   {
+    "id": "gpt-6-sol",
+    "model": "gpt-6-sol",
+    "displayName": "GPT-6-Sol",
+    "hidden": false,
+    "isDefault": false
+   },
+   {
+    "id": "gpt-6-luna",
+    "model": "gpt-6-luna",
+    "displayName": "GPT-6-Luna",
+    "hidden": false,
+    "isDefault": false
+   },
+   {
+    "id": "gpt-5.6-luna",
+    "model": "gpt-5.6-luna",
+    "displayName": "GPT-5.6-Luna",
+    "hidden": false,
+    "isDefault": false
+   }
+  ],
+  "nextCursor": null
+ }
+}

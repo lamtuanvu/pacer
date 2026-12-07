@@ -161,7 +161,8 @@ fn an_older_store_gains_the_backend_columns() {
         let db = store.connection().unwrap();
         db.execute_batch(
             "CREATE TABLE assistant_settings(id INTEGER PRIMARY KEY CHECK(id=1), runner TEXT, account TEXT, limits TEXT NOT NULL, retention TEXT NOT NULL, rev INTEGER NOT NULL);
-             CREATE TABLE assistant_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);",
+             CREATE TABLE assistant_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+             CREATE TABLE assistant_models(account TEXT PRIMARY KEY, models TEXT NOT NULL, at REAL NOT NULL);",
         )
         .unwrap();
     }
@@ -176,6 +177,52 @@ fn an_older_store_gains_the_backend_columns() {
     };
     assert!(columns("assistant_settings").contains(&"backend".to_owned()));
     assert!(columns("assistant_conversations").contains(&"backend_session".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"context".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"summary".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"summary_upto".to_owned()));
+    assert!(columns("assistant_models").contains(&"models".to_owned()));
+    assert!(columns("assistant_models").contains(&"adapter".to_owned()));
+}
+
+#[test]
+fn a_conversation_reads_back_its_last_valid_context_figure() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    seed(db);
+    let figure = |text: &str| {
+        db.execute(
+            "UPDATE assistant_conversations SET context=? WHERE id='c-new'",
+            [text],
+        )
+        .unwrap();
+        conversation_context(db, "c-new").unwrap().to_string()
+    };
+    assert_eq!(conversation_context(db, "c-new").unwrap(), Value::Null);
+    assert_eq!(
+        figure(r#"{"used":568,"max":1000000,"estimated":false}"#),
+        r#"{"used":568,"max":1000000,"estimated":false}"#
+    );
+    assert_eq!(
+        figure(r#"{"used":1.4,"max":10,"estimated":true}"#),
+        r#"{"used":1,"max":10,"estimated":true}"#
+    );
+    // A figure past the window reads as full; anything that does not validate reads as none.
+    assert_eq!(
+        figure(r#"{"used":50,"max":10}"#),
+        r#"{"used":10,"max":10,"estimated":false}"#
+    );
+    for bad in [
+        "not json",
+        r#"{"used":-1,"max":10}"#,
+        r#"{"used":1,"max":0}"#,
+        r#"{"used":1,"max":1e12}"#,
+        r#"{"used":0,"max":0.3}"#,
+        r#"{"used":"1","max":10}"#,
+        "null",
+    ] {
+        assert_eq!(figure(bad), "null", "{bad}");
+    }
+    assert_eq!(conversation_context(db, "c-unknown").unwrap(), Value::Null);
 }
 
 #[test]

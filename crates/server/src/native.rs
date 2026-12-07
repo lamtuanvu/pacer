@@ -1118,6 +1118,10 @@ static OPS: &[NativeOp] = &[
         call: assistant_ops::turn::assistant_cancel,
     },
     NativeOp {
+        name: "assistant.summarise",
+        call: assistant_ops::turn::assistant_summarise,
+    },
+    NativeOp {
         name: "assistant.conversations",
         call: assistant_ops::assistant_conversations,
     },

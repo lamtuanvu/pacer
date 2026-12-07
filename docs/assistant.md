@@ -37,6 +37,105 @@ version (`liveTools`). When it has, the settings card lists the same reads as ab
 agent answers from the host-built summary for the turn and says when it needs data the summary does not show. A later
 unhealthy MCP turn can still fall back to digest-only even after a proving self-test.
 
+Status and candidate rows also carry `capabilities`, declared by the backend's harness: `liveTools`, `resume` (a stored
+session continues the conversation), `contextUsage` (the CLI reports its own context-window figure after the answer) and
+`models` (`reported`: the CLI's own model list; `configured`: the account's; or `none`). A harness declares `contextUsage`
+or `reported` only with a recorded CLI run to back it, and a test fails when the declaration and the recording disagree.
+Today Claude Code reports both (`get_context_usage` after the result, and the `models` of its `initialize` response,
+recorded with Claude Code 2.1.332). Codex reports its model list (`model/list`, recorded with codex-cli 0.173.0) but no
+context figure: its `thread/tokenUsage/updated` notification is in the app-server schema, yet no run of it was recorded.
+OpenCode reports neither. Clients branch on these, never on the agent name. A client that ignores the field keeps working.
+
+### Context figure and model list
+
+The turn stream carries `{ "context": { "used", "max", "estimated" } }`. A harness with `contextUsage` sends only the CLI's
+own figure (`estimated: false`, `max` is the model's window) and never an estimate. Every other harness sends the host's
+estimate (`estimated: true`): the system text, digest, question and the conversation's answered history, including turns
+too old to be sent, over the account's input limit. With a [summary](#summaries), the history is the summary and the turns after it.
+An estimate counts up to that limit, so it can reach 100%.
+
+An answered turn stores its figure with the conversation, returned as `context` by `assistant.conversation` (`null` when
+there is none). An estimate, or a turn that failed, was digest-only or brought no figure, never replaces a figure a CLI reported.
+
+The host asks Claude Code for the figure, and Codex for its model list, once, after the result, for at most 1.5 seconds
+and only when at least 2 seconds would remain before the turn's time limit. The turn's outcome is final at the result:
+anything the CLI sends later is ignored, any tool or permission request is denied, the turn's grant and tools have ended,
+and reaching the time limit does not turn the answer into a timeout. A refusal, silence or an invalid number (not finite,
+negative, or a window that rounds to zero or exceeds 100 million tokens) is ignored and never fails the turn, nor does a
+figure or list that cannot be stored.
+
+A model list a CLI reports is kept per account with the CLI that reported it, replacing the last one; a list from another
+CLI is ignored, so a reused account name never shows the old one's. Codex is asked again only when its list is a day old. Ids are limited
+to 100 plain characters and names to one line of 80. The list is offered as `models` on the account's executor row in
+`assistant.candidates`, followed by the configured and runner models it does not name.
+
+### Summaries
+
+`assistant.summarise { id }` replaces a conversation's answered turns, in what is sent to the model, by a summary. The turns
+stay stored and listed. It returns `{ "summarised": true }`, or `{ "summarised": false, "reason" }` with the conversation
+unchanged; an unknown id is `not_found`. The call lasts as long as the summary does (at most the turn's time limit).
+
+A summary is one turn on the account the conversation last ran on, with no tools, no MCP server and no grant, and at most
+1,000 output tokens. When pacer's agent reaches that limit the summary is dropped as incomplete; an agent CLI takes no such
+limit, so its summary is cut at 4,000 characters. The turn counts against the daily limit and pacing and its usage is
+recorded, but it adds no question, answer or card. If the settings now name another account, the summary is refused.
+
+The old turns go to the model as untrusted data, at most 96 KiB and within the input limit. The previous summary goes in
+whole; the longest raw texts are cut first, none below 300 bytes. If the turns do not all fit, the summary covers the oldest
+that do and the newer ones stay as they are for the next question or summary. If not even the previous summary and one turn
+fit, the summary is refused. A summary from an agent CLI that ends in an error, even after some text, is refused. The summary is redacted before it is cut and stored, and it is sent ahead of the later turns in a `<data summary>`
+block, as data. It never reaches the event outbox or a log. Storing it also drops the agent's session and the stored
+context figure in the same write, so the next question starts a new session from the summary.
+
+pacer summarises on its own before a question when the conversation is 90% full: of the CLI's own figure when the harness
+reports one and one is stored, else of the estimate. The stream then shows `{ "status": "Summarising earlier messages…" }`
+and the turn's journal gets a `notice`. It does not when a summary would free too little (the question without its history
+is over 80% of the limit), and after a summary, or one that failed, it waits for four more answers. A summary that covers
+only part of the chat can leave it over 90%; it then runs again once four more answers wait. The trigger is 90% of the
+limit, but a question sends at most the last 20 answers (24 KiB): between those sizes, on a backend that keeps no session
+of its own (pacer's agent, OpenCode), older answers are in neither the window nor a summary.
+On pacer's agent a summary that reaches the 1,000-token output limit is dropped; a model that counts its reasoning as output may never get one. If a summary fails or is
+refused, the question runs with the history as before.
+
+Only one thing runs at a time: a question during a summary is refused with `conflict`, and a summary during a question is
+not made. Cancelling the question cancels its summary. A conversation deleted, or given a new turn by another process, while
+it is summarised keeps that change and the summary is discarded. A restart discards it too.
+
+**Starting a chat from another.** `assistant.ask` with `seedFrom: <conversation id>` and no `conversationId` starts a new
+conversation whose first history entry is a copy of that conversation's summary. It never runs a summary itself: a
+conversation without one seeds nothing and the new turn's `notice` says so. To move a chat to another account, call
+`assistant.summarise` first, then change the settings, then ask with `seedFrom`.
+
+### Mentions
+
+`assistant.ask` takes an optional `mentions` list of at most five: `{ "kind": "task", "id" }`, `{ "kind": "executor", "id" }`
+(an account's name) or `{ "kind": "repo", "repo" }`. More than five, an unknown kind or an empty id is invalid input on both
+front doors. A client that omits the field behaves as before, and a retried `requestId` returns the first call's turn
+whatever the repeat names. The question item does not record its mentions.
+
+The host reads each mention itself, before the backend is called, through the same pipeline as the assistant's tools
+(permitted op, scope check, projection, redaction), so a mention can show nothing the tools could not show in that scope:
+
+| Mention | Shows | Could not be read when |
+| --- | --- | --- |
+| task | its id, title, state and executor, never its goal or context | the task is missing, outside a task or repository scope, or the id is not a plain task id |
+| executor | the account's cached verdict, usage, pace and reset | no such account, or the scope is a single task |
+| repo | the repository's recent work (the `tasks_list` view) | the repository is not registered, or differs from a repository scope, or the scope is a single task |
+
+The digest lists them under `Mentioned:` first, each in its own `<data mention="...">` block, ahead of the general summary.
+Data is redacted before it is cut, `<` is escaped so a title cannot close the block, and a repository or id is never put in
+a command, query or path before it is checked. One mention keeps at most 2 KiB of UTF-8, cut between characters; the
+mentions together get 6,000 bytes, so five mentions get 1,200 bytes each and the general summary shrinks to the rest of the
+8,000-character digest. A mention that fails or takes over 3 seconds is marked "could not be read" and never fails or
+delays the turn.
+
+The digest is rebuilt for every turn and goes to every backend in its system text. A resumed CLI session may keep the
+system text it first saw (Claude Code does), so a turn that resumes a Claude Code, Codex or OpenCode session also sends its
+`<data mention>` blocks in the message to the CLI, ahead of the question and marked as untrusted data, with the same
+redaction, escaping and caps. A fresh session and pacer's own agent get them in the system text only. If a resume fails
+and the session is reseeded, the message carries them as well, so they can then appear in both. The question shown and stored
+is the user's own text.
+
 ## Four backends
 
 ### 1. pacer's own agent (`assistant-pacer`)
@@ -149,7 +248,7 @@ executor, an Insights row for assistant use, and a native agent CLI backend.
 
 `assistant.ask` returns `{ conversationId, turnId }`; the answer follows on `GET /v3/assistant/turns/<turnId>/stream`
 (Server-Sent Events, same authentication as every route, in memory only, at most ten frames a second). Each `data:` line is
-JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journal item> }`, `{ "snapshot": [<journal item>, …] }` or
+JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journal item> }`, `{ "snapshot": [<journal item>, …] }`, `{ "context": { "used", "max", "estimated" } }` or
 `{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`. Other windows
 learn that History changed from an `assistant` event that carries no text.
 
@@ -181,6 +280,7 @@ item has `id`, `turnId`, `seq` (fixed order) and `rev` (rises by one with every 
   with `truncated`). The output is the redacted, projected result the model saw, including its `<data tool="…">` wrapper.
   It is kept with the turn for the retention period of the conversation.
 - `proposal`: a card, by `cardId`.
+- `notice`: a line of pacer's own, such as "Earlier messages were summarised to free space."
 - `answer`: the final text and the turn's `state`.
 
 Names, targets and outputs are redacted before they are shortened, so a secret is never cut below the redactor's match,

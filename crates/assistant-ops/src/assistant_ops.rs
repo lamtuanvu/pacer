@@ -1,5 +1,5 @@
 //! Native assistant settings and history ops (`src/api/ops-assistant.ts`) over the
-//! assistant tables in `state/tasks.db`. `assistant.ask` and `assistant.cancel`
+//! assistant tables in `state/tasks.db`. `assistant.ask`, `assistant.cancel` and `assistant.summarise`
 //! are decided here and run over the Core bridge in [`turn`]: the turn itself, its
 //! plugin call and its stream live in the TypeScript process. Inputs only
 //! TypeScript reproduces stay forwarded: work grants, Orca
@@ -188,6 +188,11 @@ fn put(out: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
     }
 }
 
+/// What the pacer backend declares (the TypeScript `harnessFor("pacer")`).
+fn pacer_capabilities(live_tools: bool) -> Value {
+    json!({"liveTools":live_tools,"resume":false,"contextUsage":false,"models":"configured"})
+}
+
 /// `candidates`: endpoint accounts with their models and runners.
 fn candidates(strategy: &Value) -> Vec<Value> {
     let empty = Map::new();
@@ -225,7 +230,7 @@ fn candidates(strategy: &Value) -> Vec<Value> {
             let planner = strategy.pointer("/planner/account").and_then(Value::as_str);
             // Every pacer-backend row needs the native reply plugin; the core's plugin registry is
             // the authority on whether it is present, so the native rows are only a fallback shape.
-            json!({"account":name,"backend":"pacer","available":false,"liveTools":false,"reason":NATIVE_UNAVAILABLE,"models":models,"runners":runners,"isPlanner":planner == Some(name)})
+            json!({"account":name,"backend":"pacer","available":false,"liveTools":false,"capabilities":pacer_capabilities(false),"reason":NATIVE_UNAVAILABLE,"models":models,"runners":runners,"isPlanner":planner == Some(name)})
         })
         .collect()
 }
@@ -299,6 +304,14 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
             };
             let pacer_ok = endpoint_ok(&strategy, account, settings.runner.as_deref());
             live_tools = pacer_ok;
+            let has_row = strategy["accounts"].get(account).is_some_and(|e| {
+                e.get("kind").and_then(Value::as_str) == Some("endpoint")
+                    && e.get("connection").is_some_and(truth)
+            });
+            if !pacer_ok && has_row {
+                // Whether the native reply plugin serves this account is the core's to say.
+                return Ok(None);
+            }
             if !pacer_ok {
                 (
                     "The account chosen for the assistant is no longer available.".to_owned(),
@@ -470,9 +483,14 @@ pub fn assistant_conversation(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             unreachable!("id params")
         };
         let id = id.unwrap_or_default();
-        let turns = with_db(ctx, |db| assistant::conversation_turns(db, &id))?
-            .ok_or_else(|| not_found("Unknown conversation."))?;
-        Ok(json!({"id":id,"turns":turns}))
+        let (turns, context) = with_db(ctx, |db| {
+            Ok(match assistant::conversation_turns(db, &id)? {
+                Some(turns) => Some((turns, assistant::conversation_context(db, &id)?)),
+                None => None,
+            })
+        })?
+        .ok_or_else(|| not_found("Unknown conversation."))?;
+        Ok(json!({"id":id,"turns":turns,"context":context}))
     })
 }
 

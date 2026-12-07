@@ -201,6 +201,58 @@ impl Issues {
         }
     }
 
+    /// `mentions: z.array(mentionSchema).max(5).optional()`. `None` is an absent field (old clients); the core reads it as none.
+    fn mentions(&mut self, value: Option<&Value>) -> Option<Value> {
+        let items = match value {
+            None => return None,
+            Some(Value::Array(items)) => items,
+            v => {
+                self.push(
+                    "mentions",
+                    format_args!("Invalid input: expected array, received {}", received(v)),
+                );
+                return None;
+            }
+        };
+        let mut parsed = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let path = format!("mentions.{i}");
+            let Value::Object(mention) = item else {
+                self.push(
+                    &path,
+                    format_args!(
+                        "Invalid input: expected object, received {}",
+                        received(Some(item))
+                    ),
+                );
+                continue;
+            };
+            match mention.get("kind").and_then(Value::as_str) {
+                Some(kind @ ("task" | "executor")) => {
+                    if let Some(id) = self.string(&format!("{path}.id"), mention.get("id"), 1, 128)
+                    {
+                        parsed.push(json!({"kind": kind, "id": id}));
+                    }
+                }
+                Some("repo") => {
+                    if let Some(repo) =
+                        self.string(&format!("{path}.repo"), mention.get("repo"), 1, 4096)
+                    {
+                        parsed.push(json!({"kind": "repo", "repo": repo}));
+                    }
+                }
+                _ => self.push(
+                    &format!("{path}.kind"),
+                    "Invalid discriminator value. Expected 'task' | 'executor' | 'repo'",
+                ),
+            }
+        }
+        if items.len() > 5 {
+            self.push("mentions", "Too big: expected array to have <=5 items");
+        }
+        Some(Value::Array(parsed))
+    }
+
     fn finish<T>(self, value: T) -> Result<T, CoreError> {
         if self.0.is_empty() {
             Ok(value)
@@ -281,7 +333,9 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
             };
             Params::Page { before, limit }
         }
-        "assistant.conversation" => Params::Id(issues.string("id", p.get("id"), 1, 128)),
+        "assistant.conversation" | "assistant.summarise" => {
+            Params::Id(issues.string("id", p.get("id"), 1, 128))
+        }
         "assistant.turn" | "assistant.cancel" => {
             Params::Id(issues.string("turnId", p.get("turnId"), 1, 128))
         }
@@ -290,12 +344,23 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
                 None => None,
                 v => issues.string("conversationId", v, 1, 128),
             };
+            let seed = match p.get("seedFrom") {
+                None => None,
+                v => issues.string("seedFrom", v, 1, 128),
+            };
             let text = issues.string("text", p.get("text"), 1, 4000);
             let scope = issues.scope(p.get("scope"));
+            let mentions = issues.mentions(p.get("mentions"));
             let request = issues.string("requestId", p.get("requestId"), 1, 128);
             let mut ask = json!({"text": text, "scope": scope, "requestId": request});
+            if let Some(mentions) = mentions {
+                ask["mentions"] = mentions;
+            }
             if let Some(conversation) = conversation {
                 ask["conversationId"] = Value::String(conversation);
+            }
+            if let Some(seed) = seed {
+                ask["seedFrom"] = Value::String(seed);
             }
             Params::Ask(ask)
         }

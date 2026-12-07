@@ -154,6 +154,7 @@
       "assistant.settings.get",
       "assistant.settings.set",
       "assistant.status",
+      "assistant.summarise",
       "assistant.tool",
       "assistant.turn",
       "attention.dismiss",
