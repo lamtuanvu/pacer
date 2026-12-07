@@ -120,7 +120,7 @@ export interface ToolRunResult { name: string; content: string; ok: boolean }
 /** Run one read tool: validate, scope, redact and cap. The result is data, never instructions. */
 export async function runReadTool(ctx: Ctx, name: string, args: unknown, o: { read: ReadOp; scope: AssistantScope; redactor: Redactor }): Promise<ToolRunResult> {
   const tool = READ_TOOLS.find(t => t.name === name);
-  if (!tool) return { name, ok: false, content: JSON.stringify({ error: `Unknown tool ${name}.` }) };
+  if (!tool) return { name, ok: false, content: JSON.stringify({ error: `Unknown tool ${o.redactor.text(name)}.` }) };
   const parsed = tool.params.safeParse(args ?? {});
   if (!parsed.success) return { name, ok: false, content: JSON.stringify({ error: "Invalid tool arguments." }) };
   try {

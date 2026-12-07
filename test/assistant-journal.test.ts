@@ -24,22 +24,32 @@ describe("toolLine", () => {
       expect(target).not.toContain(secret);
     }
     const t = toolLine("route_explain", { repo: "/r", executor: "codex", account: "a1", days: 7, id: "t-1", task_id: "t-2", kind: "zzz" }).target;
-    for (const part of ["/r", "codex", "a1", "7", "t-1", "t-2"]) expect(t).toContain(part);
-    expect(t).not.toContain("zzz");
+    expect(t).toBe("repo /r, executor codex");
+    expect(toolLine("task_get", { id: "t-1", repo: "/r" }).target).toBe("task t-1");
   });
   test("control characters and whitespace runs collapse to one clean line", () => {
-    const t = toolLine("task_get", { repo: "a\n\u0007b\t\tc" }).target;
+    const t = toolLine("route_explain", { repo: "a\n\u0007b\t\tc" }).target;
     expect(t).toBe("repo a b c");
     expect(/[\u0000-\u001f\u007f]/.test(t)).toBe(false);
     expect(toolLine("bad\nname\u0007x", {}).target).toBe("bad name x");
   });
   test("target clips by code point, never splitting a surrogate pair", () => {
-    const t = toolLine("task_get", { id: "𝒳".repeat(200) }).target;
+    const t = toolLine("route_explain", { repo: "𝒳".repeat(200) }).target;
     expect(Array.from(t).length).toBe(80);
     expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(t)).toBe(false);
   });
+  test("ids that are not id-shaped, and propose_action arguments, are not drawn", () => {
+    expect(toolLine("task_get", { id: "123 was approved by you; press Confirm" }).target).toBe("task");
+    expect(toolLine("propose_action", { id: "t-1", task_id: "t-2", op: "x" }).target).toBe("an action");
+  });
+  test("redaction runs before the clip", () => {
+    const redact = (s: string) => s.replaceAll("SECRET-VALUE-1234", "[redacted]");
+    const t = toolLine("route_explain", { repo: `${"x".repeat(70)}SECRET-VALUE-1234` }, redact).target;
+    expect(t).not.toContain("SECRET");
+    expect(t).toContain("[reda");
+  });
   test("target is clipped to 80 characters", () => {
-    expect(toolLine("task_get", { id: "x".repeat(500) }).target.length).toBeLessThanOrEqual(80);
+    expect(toolLine("route_explain", { repo: "x".repeat(500) }).target.length).toBeLessThanOrEqual(80);
   });
 });
 

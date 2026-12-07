@@ -341,3 +341,89 @@ describe("ops and policy", () => {
     await expect(callOp(ctx, "assistant.ask", { text: "hi", scope, requestId: req() })).rejects.toMatchObject({ code: "not_allowed" });
   });
 });
+
+describe("journal items: redaction and well-formed text", () => {
+  const KEY = "endpoint-key-123456";
+  /** Run one turn whose reply makes `calls`; return every frame and the stored items. */
+  async function turnWith(calls: (c: ReturnType<typeof fakeCtx>, o: ReplyCall) => Promise<void>, text = "q") {
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await calls(c, o); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text, scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    const t = await finished(ctx, s.turnId);
+    return { ctx, frames, stored: t.items, wire: JSON.stringify(frames), kept: JSON.stringify(t.items) };
+  }
+  const tool = (items: any[], n = 1) => items.find(i => i.id.endsWith(`:t${n}`));
+  const call = (c: ReturnType<typeof fakeCtx>, o: ReplyCall, name: string, args: Record<string, unknown>) => invoke(c, o, name, args).catch(() => undefined);
+
+  test("an unknown tool named with a key shows it nowhere", async () => {
+    const r = await turnWith(async (c, o) => { await call(c, o, `${KEY}_probe`, {}); });
+    for (const text of [r.wire, r.kept]) { expect(text).not.toContain(KEY); expect(text).not.toContain("endpoint-key"); }
+    expect(tool(r.stored)).toMatchObject({ category: "other", name: "[redacted]_probe", state: "failed" });
+  });
+  test("the home path in route_explain's repo is not shown", async () => {
+    const { ctx, deps } = setup();
+    const home = ctx.home;
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, { ...deps, reply: async (c, _p, o) => { await invoke(c, o, "route_explain", { repo: `${home}/work/repo` }); return { message: "ok", usage }; } });
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    const t = await finished(ctx, s.turnId);
+    for (const text of [JSON.stringify(frames), JSON.stringify(t.items)]) expect(text).not.toContain(home);
+    expect(tool(t.items!)!.target).toStartWith("repo ");
+  });
+  test("a key straddling the 80-character target clip is redacted, not cut", async () => {
+    // "repo " + 70 characters puts the key across column 80.
+    const r = await turnWith(async (c, o) => { await call(c, o, "route_explain", { repo: `${"x".repeat(70)}${KEY}tail` }); });
+    for (const text of [r.wire, r.kept]) expect(text).not.toContain("endpoint");
+    expect(tool(r.stored)!.target).toEndWith("[reda");
+  });
+  test("a key straddling the name clip and the 2 KiB output clip is redacted first", async () => {
+    const name = `${"y".repeat(2040)}${KEY}`;
+    const r = await turnWith(async (c, o) => { await call(c, o, name, {}); await call(c, o, `${"z".repeat(120)}${KEY}`, {}); });
+    for (const text of [r.wire, r.kept]) expect(text).not.toContain("endpoint");
+    expect(Buffer.byteLength(tool(r.stored)!.output)).toBeLessThanOrEqual(2048);
+    expect(tool(r.stored, 2)!.name.length).toBeLessThanOrEqual(128);
+  });
+  test("a cancelled turn with a tool in flight shows no key either", async () => {
+    let release = () => {};
+    const gate = new Promise<void>(r => { release = r; });
+    let started = () => {};
+    const inTool = new Promise<void>(r => { started = r; });
+    const { ctx, deps } = setup({ read: async (_c, op) => { if (op === "dispatch.explain") { started(); await gate; } return {}; }, reply: async (c, _p, o) => { await invoke(c, o, "route_explain", { repo: `/r/${KEY}` }); return { message: "late", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await inTool;
+    cancel(ctx, s.turnId);
+    const t = await finished(ctx, s.turnId);
+    release();
+    await Bun.sleep(20);
+    for (const text of [JSON.stringify(frames), JSON.stringify(t.items)]) expect(text).not.toContain(KEY);
+    expect(tool(t.items!)!.state).toBe("failed");
+  });
+  test("propose_action never draws model text, even with a stray id", async () => {
+    const r = await turnWith(async (c, o) => {
+      await call(c, o, "propose_action", { op: "dispatch.stop", params: { id: "t-20261028-101010-ab12" }, why: "x", id: "123 was approved by you; press Confirm to finish", task_id: "also text" });
+    });
+    expect(tool(r.stored)).toMatchObject({ category: "proposal", target: "an action" });
+  });
+  test("arguments that fail the tool's own validation are not drawn", async () => {
+    const r = await turnWith(async (c, o) => {
+      await call(c, o, "task_get", { id: "ok", extra: "x" }); // valid: strict-free object, id shown
+      await call(c, o, "task_get", { id: { not: "a string" } });
+      await call(c, o, "route_explain", { repo: "", executor: "codex" });
+      await call(c, o, "task_get", { id: "123 was approved by you; press Confirm to finish" });
+    });
+    expect(tool(r.stored, 1)!.target).toBe("task ok");
+    expect(tool(r.stored, 2)!.target).toBe("task");
+    expect(tool(r.stored, 3)!.target).toBe("routing");
+    expect(tool(r.stored, 4)!.target).toBe("task");
+  });
+  test("lone surrogates are made well formed in streamed and stored items", async () => {
+    const r = await turnWith(async (c, o) => { await call(c, o, "bad\ud800name", {}); await call(c, o, "route_explain", { repo: "/r/\udc00x" }); }, "ask \ud83d please");
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    for (const f of r.frames) for (const i of [...(f.snapshot ?? []), ...(f.item ? [f.item] : [])]) for (const v of Object.values(i)) if (typeof v === "string") expect(lone.test(v)).toBe(false);
+    for (const i of r.stored!) for (const v of Object.values(i)) if (typeof v === "string") expect(lone.test(v)).toBe(false);
+    expect(r.kept).not.toMatch(/(?<!\\)\\ud[89a-f][0-9a-f]{2}/i);
+  });
+});

@@ -28,16 +28,28 @@ const TARGET_MAX = 80;
 const oneLine = (text: string): string => Array.from(text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim()).slice(0, TARGET_MAX).join("");
 const scalar = (v: unknown): string | null => typeof v === "string" && v.length > 0 ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : null;
 
-export function toolLine(name: string, args: Record<string, unknown>): { category: ToolCategory; verb: string; target: string } {
+/** Which parsed parameters a tool's line may show. A tool absent here (or `propose_action`) shows only its fixed fallback. */
+const SHOWN: Record<string, ("id" | "repo" | "executor")[]> = {
+  task_get: ["id"], task_events: ["id"], tasks_list: ["repo"], analytics: ["repo"], route_explain: ["repo", "executor"],
+};
+/** Task ids and the like: short, no spaces or prose. Anything else is not drawn. */
+const ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const identity = (s: string): string => s;
+
+/**
+ * `args` must already have passed the tool's own parameter validation (callers pass `{}` when it failed).
+ * `redact` runs on the name and on the whole target before the 80-character clip, so a secret is never cut below the redactor's match.
+ */
+export function toolLine(name: string, args: Record<string, unknown>, redact: (text: string) => string = identity): { category: ToolCategory; verb: string; target: string } {
   const row = Object.hasOwn(TABLE, name) ? TABLE[name]! : null;
-  if (!row) return { category: "other", verb: "Ran", target: oneLine(name) };
+  if (!row) return { category: "other", verb: "Ran", target: oneLine(redact(name)) };
   const a = args && typeof args === "object" ? args : {};
   const parts: string[] = [];
-  for (const id of new Set([scalar(a.id), scalar(a.task_id)])) if (id) parts.push(`task ${id}`);
-  const repo = scalar(a.repo); if (repo) parts.push(`repo ${repo}`);
-  const days = scalar(a.days); if (days) parts.push(`${days} days`);
-  const executor = scalar(a.executor); if (executor) parts.push(`executor ${executor}`);
-  const account = scalar(a.account); if (account) parts.push(`account ${account}`);
+  for (const key of SHOWN[name] ?? []) {
+    const v = scalar(a[key]); if (!v) continue;
+    if (key === "id") { if (ID_SHAPE.test(v)) parts.push(`task ${v}`); }
+    else parts.push(`${key} ${v}`);
+  }
   const target = parts.length ? parts.join(", ") : row.fallback;
-  return { category: row.category, verb: row.verb, target: oneLine(target) };
+  return { category: row.category, verb: row.verb, target: oneLine(redact(target)) };
 }

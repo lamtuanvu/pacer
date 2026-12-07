@@ -153,12 +153,13 @@ export async function runAssistantTool(ctx: Ctx, call: ProposedCall, o: { read: 
   const turnId = state.turnId, entry = turnId ? live.get(turnId) : undefined;
   if (!turnId || !entry || entry.closed) return dispatchTool(ctx, call, o);
   // The item is drawn by the host from the call (toolLine); its output is the same projected, redacted string the backend gets.
-  const id = `${turnId}:t${++entry.toolCount}`, started = Date.now(), line = toolLine(call.name, call.arguments);
-  const base = { id, turnId, kind: "tool" as const, name: call.name, ...line };
+  const id = `${turnId}:t${++entry.toolCount}`, started = Date.now(), line = toolLine(call.name, shownArguments(call), o.redactor.text);
+  // Redaction comes before any clip, here and in toolLine, so a secret is never cut below the redactor's match.
+  const base = { id, turnId, kind: "tool" as const, name: oneLineName(o.redactor.text(call.name)), ...line };
   upsertItem(turnId, { ...base, state: "running", ms: null, output: null, truncated: false });
   const settle = (st: "done" | "failed", content: string) => {
     if (entry.items.get(id)?.kind === "tool" && (entry.items.get(id) as ToolItem).state !== "running") return;
-    upsertItem(turnId, { ...base, state: st, ms: Date.now() - started, ...clipForApp(content) });
+    upsertItem(turnId, { ...base, state: st, ms: Date.now() - started, ...clipForApp(o.redactor.text(content)) });
   };
   try {
     const out = await dispatchTool(ctx, call, o);
@@ -166,6 +167,14 @@ export async function runAssistantTool(ctx: Ctx, call: ProposedCall, o: { read: 
     return out;
   } catch (error) { settle("failed", ""); throw error; }
 }
+
+/** The call's arguments as its tool parsed them, or none: a line never shows arguments the tool itself refuses. */
+function shownArguments(call: ProposedCall): Record<string, unknown> {
+  const tool = READ_TOOLS.find(t => t.name === call.name);
+  const parsed = tool?.params.safeParse(call.arguments ?? {});
+  return parsed?.success ? parsed.data as Record<string, unknown> : {};
+}
+const oneLineName = (name: string): string => Array.from(name.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim()).slice(0, 128).join("");
 
 async function dispatchTool(ctx: Ctx, call: ProposedCall, o: { read: ReadOp; scope: AssistantScope; redactor: Redactor; cards: CardDeps; state: AssistantToolState }): Promise<{ content: string; ok: boolean }> {
   const state = o.state;
@@ -181,7 +190,7 @@ async function dispatchTool(ctx: Ctx, call: ProposedCall, o: { read: ReadOp; sco
   for (const id of out.content.match(TASK_ID) ?? []) state.seenTasks.add(id);
   state.toolLog.push({ name: call.name, ok: out.ok, args: o.redactor.json(call.arguments) });
   // Tool results travel as delimited data, apart from the instructions.
-  return { content: `<data tool="${call.name}">\n${out.content}\n</data>`, ok: out.ok };
+  return { content: `<data tool="${o.redactor.text(call.name)}">\n${out.content}\n</data>`, ok: out.ok };
 }
 
 export interface Admission { ok: boolean; reason?: string; hint?: string }
@@ -325,11 +334,15 @@ export function turnItems(turnId: string): JournalItem[] | null {
   const entry = live.get(turnId);
   return entry ? [...entry.items.values()].sort((a, b) => a.seq - b.seq) : null;
 }
+/** Item strings never hold a lone surrogate: it would store as an escape the native reader rejects. */
+function wellFormed<T extends object>(item: T): T {
+  return Object.fromEntries(Object.entries(item).map(([k, v]) => [k, typeof v === "string" ? v.toWellFormed() : v])) as T;
+}
 /** Create or replace an item: `seq` is fixed at first upsert, `rev` rises by one each time. */
 function upsertItem(turnId: string, draft: Draft): void {
   const entry = live.get(turnId); if (!entry || entry.closed) return;
   const prev = entry.items.get(draft.id);
-  const item = { ...draft, seq: prev?.seq ?? entry.items.size + 1, rev: (prev?.rev ?? 0) + 1 } as JournalItem;
+  const item = { ...wellFormed(draft), seq: prev?.seq ?? entry.items.size + 1, rev: (prev?.rev ?? 0) + 1 } as JournalItem;
   entry.items.set(item.id, item);
   emit(turnId, { item });
 }
