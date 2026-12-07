@@ -238,10 +238,11 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const id = conversationRef.current, started = epoch.current;
     const idle = () => conversationRef.current === id && epoch.current === started && !follower.current && !asking.current && !loadRef.current && !stalled.current;
     if (!api || !id || !idle()) return;
-    const all = (await api.call<{ turns: TurnView[] }>("assistant.conversation", { id }).catch(() => null))?.turns;
-    if (!all || !idle()) return;
-    const fresh = all.filter(t => !turnsRef.current.some(x => x.id === t.id)), last = fresh[fresh.length - 1];
+    const read = await api.call<Conversation>("assistant.conversation", { id }).catch(() => null);
+    if (!read || !idle()) return;
+    const fresh = read.turns.filter(t => !turnsRef.current.some(x => x.id === t.id)), last = fresh[fresh.length - 1];
     if (!last) return;
+    setContextFigure(read.context ?? null);
     setTurns(now => [...now, ...fresh.filter(t => t.state !== "running" && !now.some(x => x.id === t.id))]);
     if (last.state === "running") void trackRef.current(last.id, last.question, last.items, id);
     else setAnnouncement((last.state === "done" ? last.answer : stateLine(last.state, last.error)) ?? "");

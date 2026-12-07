@@ -2432,11 +2432,13 @@ browserTest("assistant_an_answer_asked_in_another_window_joins_the_chat_on_scree
     await draft(page).fill("half a question");
     // The other window's turn ends: the service announces it, and this window reads the chat again.
     const other = (id: string, conv: string, text: string) => page.evaluate(([id, conv, text]) => { const w = window as any; w.texts[id!] = text; w.convOf[id!] = conv; w.finishTurn(id); w.bump(); }, [id, conv, text]);
+    await page.evaluate(() => { (window as any).contexts["conv-a"] = { used: 76000, max: 200000, estimated: false }; });
     await other("turn-other", "conv-a", "asked in window two");
     await transcript(page).getByText("asked in window two", { exact: true }).waitFor();
     expect(await transcript(page).getByText(A).count()).toBe(1);
     expect(await announced(page)).toContain("Three tasks need you.");
     await expect(draft(page).inputValue()).resolves.toBe("half a question");
+    await page.waitForFunction(() => document.querySelector(".pc-assistant-pill--agent")?.textContent?.includes("context 38%"), undefined, { timeout: 2000 });
     await focused(page, 'input[aria-label="Ask pacer"]');
     // Another chat's answer, or one this window has already, changes nothing here.
     await other("turn-elsewhere", "conv-b", "asked in another chat");
