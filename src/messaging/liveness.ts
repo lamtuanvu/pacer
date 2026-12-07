@@ -104,8 +104,11 @@ export function buildSnapshot(ctx: Ctx): LivenessSnapshot {
   });
   const ids = (sql: string, ...args: number[]) => db.query<{ id: string }, number[]>(sql).all(...args).map(r => getMessage(ctx, r.id)!).filter(Boolean);
   const unread = ids("SELECT id FROM messages WHERE status IN ('pending','delivered') ORDER BY id");
+  // A task replies to a planner or a person with its report, which is never an `answer`; agents' questions to each other need one.
   const questions = ids(`SELECT id FROM messages q WHERE kind='question' AND status<>'held' AND created_at>=?
-    AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to=q.id AND a.kind='answer') ORDER BY id`, ctx.now - WINDOW_S);
+    AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to=q.id AND a.kind='answer')
+    AND NOT (status='delivered' AND sender NOT LIKE 'task:%' AND EXISTS (SELECT 1 FROM messages r
+      WHERE r.sender=q.recipient AND r.recipient=q.sender AND r.kind='report' AND r.created_at>=q.delivered_at)) ORDER BY id`, ctx.now - WINDOW_S);
   const windows = executionWindows(ctx);
   const pendingLive = new Set<string>();
   for (const n of tasks) if (n.planner) for (const id of pendingLiveAnswers(ctx, n.task.id)) pendingLive.add(id);
@@ -117,9 +120,11 @@ export function analyzeLiveness(snapshot: LivenessSnapshot, now: number): Stall[
   const open = new Map(snapshot.tasks.filter(n => !isClosed(n.task) && !n.task.archived).map(n => [`task:${n.task.id}`, n]));
   const known = (p: string) => taskOf(p) ? open.has(p) : p === "human" || p.startsWith("external:");
   const active = (p: string) => { const t = open.get(p)?.task; return !!t && (t.state === "queued" || t.state === "running" || !!t.pendingTurn); };
+  // A message a task received is handled once the turn that received it ends: the sender waits only on a question, below.
+  const handled = (m: Message) => !!taskOf(m.to) && m.status === "delivered" && !active(m.to);
   // A task that asked holds no move until it is answered: what was sent before waits for that on purpose.
   const waits = (m: Message) => { const n = open.get(m.to); return !!n && !n.planner && waitsForAnswer(n.task, m); };
-  const unread = snapshot.unread.filter(m => known(m.from) && known(m.to) && !waits(m));
+  const unread = snapshot.unread.filter(m => known(m.from) && known(m.to) && !handled(m) && !waits(m));
 
   // Edge A→B: A is blocked on B.
   const out = new Map<string, Set<string>>(), into = new Map<string, Set<string>>();
@@ -131,6 +136,9 @@ export function analyzeLiveness(snapshot: LivenessSnapshot, now: number): Stall[
   for (const m of unread) if (!active(m.from)) edge(m.from, m.to);
   for (const q of snapshot.questions) {
     if (active(q.from) || waits(q)) continue;
+    // A task that asked back has replied too: its planner or person holds the move, and a nudge would discard its question.
+    const asked = open.get(q.to)?.task;
+    if (!taskOf(q.from) && q.status === "delivered" && asked?.state === "needs_input" && asked.question && asked.question.answer === undefined) continue;
     if (open.get(q.from)?.task.state === "needs_input" || q.status === "pending" || q.status === "delivered") edge(q.from, q.to);
   }
   for (const [p, n] of open) if (n.task.state === "needs_input" && n.task.question && n.task.question.answer === undefined && n.parent) edge(p, n.parent);

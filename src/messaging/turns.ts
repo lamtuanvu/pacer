@@ -476,7 +476,7 @@ export async function onRunEnded(ctx: Ctx, id: string, spawn?: SpawnRunner): Pro
     if (parent && !reported) await report(ctx, id, parent, `[${t.state}]`, body, `report:${turnId}`, spawn);
     // Senders other than the parent wait for a reply too, even when the task has no report reader (legacy tasks);
     // a report is never echoed back to the task that sent one.
-    const others = new Set(turnMessages.filter(m => m.from !== parent && m.from !== `task:${id}` && m.kind !== "report").map(m => m.from));
+    const others = new Set(turnMessages.filter(m => m.from !== parent && m.from !== `task:${id}` && m.from !== "broker" && m.kind !== "report").map(m => m.from));
     for (const to of others) await report(ctx, id, to, `[${t.state}]`, body, `report:${turnId}:${to}`, spawn);
   }
   if (restart) await deliver(ctx, `task:${id}`, spawn, { automatic: true });
