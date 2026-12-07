@@ -70,13 +70,14 @@ function retainAbsentSilentPrompt(ctx: Ctx, row: { reason: string; node: string;
 }
 
 /**
- * Cycle nudges the node has had since it last exchanged anything but reports. A nudge turn ends the stall while it runs
- * and changes the progress mark, so the row alone would restart the count after every turn and never reach the cap.
+ * Cycle nudges the node has had since the conversation moved: it answered something, or the member it waits on asked or
+ * answered. A nudge turn ends the stall while it runs and changes the progress mark, so the row alone would restart the
+ * count after every turn and never reach the cap.
  */
-function cycleNudges(ctx: Ctx, node: string): number {
-  return messagesDatabase(ctx).query<{ n: number }, [string, string, string]>(`SELECT COUNT(*) AS n FROM messages
+function cycleNudges(ctx: Ctx, node: string, waitingOn: string): number {
+  return messagesDatabase(ctx).query<{ n: number }, [string, string, string, string]>(`SELECT COUNT(*) AS n FROM messages
     WHERE sender='broker' AND recipient=? AND kind='nudge' AND body LIKE '%(cycle: %' AND created_at>COALESCE((SELECT MAX(created_at) FROM messages
-      WHERE (sender=? OR recipient=?) AND kind NOT IN ('nudge','report')), 0)`).get(node, node, node)!.n;
+      WHERE (sender=? AND kind='answer') OR (sender=? AND recipient=? AND kind IN ('question','answer'))), 0)`).get(node, node, waitingOn, node)!.n;
 }
 
 function publishRow(ctx: Ctx, row: LivenessUpsert | null, node: string): void {
@@ -117,7 +118,7 @@ export async function brokerTick(ctx: Ctx, deps: BrokerDeps): Promise<BrokerRepo
         const mark = progressMark(ctx, stall, snapshot), seen = snapshot.tasks.find(n => `task:${n.task.id}` === node);
         // Per attempt, so a retried task's pings are not taken for the previous attempt's.
         const pingId = (n: number) => `nudge:${node}:a${seen?.task.run?.attempt ?? 0}:${n}`;
-        const spent = stall.reason === "cycle" ? cycleNudges(ctx, node) : 0;
+        const spent = stall.reason === "cycle" ? cycleNudges(ctx, node, stall.waitingOn ?? node) : 0;
         const changed = old?.progressMark !== mark || old.reason !== stall.reason;
         const row: LivenessUpsert = old && !changed ? { ...old } : {
           // A no_progress / silent_prompt stall started at the last progress or prompt wait, which attention counts from.

@@ -133,6 +133,9 @@ export function analyzeLiveness(snapshot: LivenessSnapshot, now: number): Stall[
   for (const m of unread) if (!active(m.from)) edge(m.from, m.to);
   for (const q of snapshot.questions) {
     if (active(q.from)) continue;
+    // A task that asked back has replied too: its planner or person holds the move, and a nudge would discard its question.
+    const asked = open.get(q.to)?.task;
+    if (!taskOf(q.from) && q.status === "delivered" && asked?.state === "needs_input" && asked.question && asked.question.answer === undefined) continue;
     if (open.get(q.from)?.task.state === "needs_input" || q.status === "pending" || q.status === "delivered") edge(q.from, q.to);
   }
   for (const [p, n] of open) if (n.task.state === "needs_input" && n.task.question && n.task.question.answer === undefined && n.parent) edge(p, n.parent);

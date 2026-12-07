@@ -29,7 +29,7 @@ function settledTask(ctx: Ctx, origin: string) {
 /** The attempt ends "done", as the runner leaves it. */
 function settle(ctx: Ctx, id: string) {
   updateTask(ctx, id, t => {
-    t.state = "done"; t.settledAt = ctx.now;
+    t.state = t.question ? "needs_input" : "done"; t.settledAt = ctx.now;
     t.attempts.push({ executor: "codex", model: null, startedAt: ctx.now, endedAt: ctx.now, exitCode: 0, timedOut: false, limitHit: false, log: "" });
     t.run = { dir: tmpDir(), attempt: t.attempts.length, executor: "codex", startedAt: ctx.now, mode: "new", workdir: tmpDir(), logFile: "/dev/null", agentSession: { id: "sid-1", source: "header" } };
     t.result = { status: "done", executor: "codex", model: null, files: "", report: "done", backend: "direct" };
@@ -47,15 +47,17 @@ function driver(ctx: Ctx) {
     while (ran < spawned.length) {
       const id = spawned[ran++]!, at = { ...ctx, now };
       claimTurnMessages(at, readTask(at, id)!);
+      d.during?.(at, id);
       settle(at, id);
       await onRunEnded(at, id, spawn);
     }
   };
-  return {
-    spawned, drain, spawn,
+  const d = {
+    spawned, drain, spawn, during: undefined as ((at: Ctx, id: string) => void) | undefined,
     ticks: async (n: number) => { for (let i = 0; i < n; i++) { now += 60; await brokerTick({ ...ctx, now }, { mode, spawnRunner: spawn }); await drain(); } },
     at: () => ({ ...ctx, now }),
   };
+  return d;
 }
 
 for (const kind of ["message", "question"] as const) {
@@ -108,12 +110,46 @@ test("nudge turns that answer nothing use up a real cycle's nudges", async () =>
   expect(new Set(d.spawned).size).toBe(1);
   expect(getLiveness(ctx, node)).toMatchObject({ reason: "cycle", nudges: 3 });
   expect(getLiveness(ctx, node)?.stalledAt).not.toBeNull();
-  // A new exchange between them starts a fresh count.
-  send(d.at(), node, node === `task:${a}` ? `task:${b}` : `task:${a}`, "question", "again");
-  messagesDatabase(ctx).query("UPDATE messages SET status='delivered', delivered_at=? WHERE status='pending' AND body='again'").run(d.at().now);
+  // The peer asking again starts a fresh count.
+  const peer = node === `task:${a}` ? `task:${b}` : `task:${a}`;
+  send(d.at(), peer, node, "question", "again");
+  await deliver(d.at(), node, d.spawn);
+  await d.drain();
+  const delivered = d.spawned.length;
   await d.ticks(3);
-  expect(d.spawned.length).toBeGreaterThan(3);
+  expect(d.spawned.length).toBeGreaterThan(delivered);
 });
+
+test("messages a nudged task sends outside the cycle, or repeats into it, do not restart the count", async () => {
+  for (const toPlanner of [true, false]) {
+    const ctx = setup(), d = driver(ctx);
+    const a = settledTask(ctx, PLANNER), b = settledTask(ctx, PLANNER);
+    for (const [x, y] of [[a, b], [b, a]] as const) send(ctx, `task:${x}`, `task:${y}`, "question");
+    messagesDatabase(ctx).query("UPDATE messages SET status='delivered', delivered_at=?").run(ctx.now);
+    d.during = (at, id) => {
+      const m = send(at, `task:${id}`, toPlanner ? PLANNER : `task:${id === a ? b : a}`, "question", "still waiting");
+      messagesDatabase(at).query("UPDATE messages SET status='delivered', delivered_at=? WHERE id=?").run(at.now, m.id);
+    };
+    await d.ticks(60);
+    expect(d.spawned.length).toBe(3);
+  }
+});
+
+for (const kind of ["message", "question"] as const) {
+  test(`a task that answered its planner's ${kind} with a question of its own keeps that question`, async () => {
+    const ctx = setup(), d = driver(ctx);
+    const id = settledTask(ctx, PLANNER);
+    send(ctx, PLANNER, `task:${id}`, kind);
+    await deliver(ctx, `task:${id}`, d.spawn);
+    d.during = (at, task) => updateTask(at, task, t => { t.question = { text: "which?", at: at.now }; });
+    await d.drain();
+    expect(readTask(ctx, id)?.state).toBe("needs_input");
+    await d.ticks(30);
+    expect(d.spawned).toEqual([id]);
+    expect(readTask(ctx, id)?.question?.text).toBe("which?");
+    expect(getLiveness(ctx, PLANNER)?.reason).toBe("caller_decision");
+  });
+}
 
 test("a nudge turn sends no report to the broker", async () => {
   const ctx = setup(), d = driver(ctx);
