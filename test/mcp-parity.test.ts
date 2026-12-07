@@ -48,6 +48,10 @@ const validationCases = [
     ...["task_send", "task_answer", "task_request_review", "task_review", "task_stop", "work_answer", "work_retry", "pacer_question"].map(name => [name, "expect_rev", 1, 9007199254740991, true] as const),
     ["pacer_question", "attempt", 1, 9007199254740991, true] as const,
     ["work_events", "after", 0, 9007199254740991, true],
+    ...["canvas_board_set", "canvas_comment_reply", "canvas_comment_addressed"].map(name => [name, "expect_rev", 0, 9007199254740991, true] as const),
+    ["canvas_board_set", "x", -10000000, 10000000, false], ["canvas_board_set", "y", -10000000, 10000000, false],
+    ["canvas_board_set", "w", 1, 10000000, false], ["canvas_board_set", "h", 1, 10000000, false],
+    ["canvas_comments_list", "limit", 1, 500, true], ["canvas_comments_wait", "timeout_s", 1, 3000, true],
   ] as const).flatMap(([name, field, min, max, integer]) => [
     { name, field, raw: `${min}.0`, accepted: true },
     { name, field, raw: "1e2", accepted: true },
@@ -144,6 +148,11 @@ function validationArgs(name: string): Record<string, unknown> {
     case "report_limit": return { provider: "missing" };
     case "msg_send": return { to: "human", body: "ok" };
     case "msg_read": return { ids: ["id"] };
+    case "canvas_board_set": return { id: "cnv_aaaaaaaaaa", board: "a", expect_rev: 0 };
+    case "canvas_comment_reply": return { thread: "cth_aaaaaaaaaa", text: "ok" };
+    case "canvas_comment_addressed": return { thread: "cth_aaaaaaaaaa", revision: "a".repeat(64) };
+    case "canvas_comments_list": return { id: "cnv_aaaaaaaaaa" };
+    case "canvas_comments_wait": return { id: "cnv_aaaaaaaaaa", lease: "cat_aaaaaaaaaa" };
     default: throw new Error(`unknown validation tool ${name}`);
   }
 }
@@ -197,6 +206,9 @@ async function rawValidation(env: Record<string, string>, cases: readonly (typeo
           task_stop: ["Operation is outside the delegated subtree"], work_answer: ["Operation is outside the delegated subtree"],
           work_retry: ["Operation is outside the delegated subtree"], work_events: ["Operation is outside the delegated subtree"],
           msg_send: ["Message body is empty"],
+          canvas_board_set: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comments_list: ["unknown canvas project cnv_aaaaaaaaaa"],
+          canvas_comments_wait: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comment_reply: ["unknown comment thread cth_aaaaaaaaaa"],
+          canvas_comment_addressed: ["unknown comment thread cth_aaaaaaaaaa"],
         } : {
           delegate: ["repo must be an absolute path or a registered repo key"], task_wait: ["unknown task missing"],
           task_review: ["unknown task missing"], task_send: ["unknown task missing"],
@@ -207,6 +219,9 @@ async function rawValidation(env: Record<string, string>, cases: readonly (typeo
           pacer_question: ["unknown question q_abcdefghij"],
           msg_send: ["Message body is empty"], report_limit: ['unknown provider "missing"'],
           dispatch_preview: ["repo must be an absolute path or a registered repo key"],
+          canvas_board_set: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comments_list: ["unknown canvas project cnv_aaaaaaaaaa"],
+          canvas_comments_wait: ["unknown canvas project cnv_aaaaaaaaaa"], canvas_comment_reply: ["unknown comment thread cth_aaaaaaaaaa"],
+          canvas_comment_addressed: ["unknown comment thread cth_aaaaaaaaaa"],
         };
         if (expectedErrors[row.name]) {
           expect(result?.isError).toBe(true);
@@ -323,6 +338,8 @@ async function capture(mode: "planner" | "grant", native = false) {
       { name: "msg_log", args: { task: "missing" } },
       { name: "msg_close", args: { task: "missing" } },
       { name: "tree_status", args: { task: "missing" } },
+      { name: "canvas_get", args: { id: "cnv_aaaaaaaaaa" } },
+      { name: "canvas_comments_list", args: { id: "cnv_aaaaaaaaaa" } },
       { name: "delegate", args: { goal: "g", repo: "relative" } },
       { name: "task_wait", args: { task_id: "task-1", timeout_s: 0 } },
       { name: "work_answer", args: { task_id: "task-1", expect_rev: 1, requestId: "r", text: "" } },
@@ -343,6 +360,7 @@ async function capture(mode: "planner" | "grant", native = false) {
       { name: "msg_log", args: { task: "missing" } },
       { name: "msg_close", args: { task: "missing" } },
       { name: "tree_status", args: { task: "missing" } },
+      { name: "canvas_get", args: { id: "cnv_aaaaaaaaaa" } },
       { name: "delegate", args: { goal: "", requestId: "r" } },
       { name: "task_wait", args: { task_id: "task-1", timeout_s: 3001 } },
       { name: "work_answer", args: { task_id: "task-1", expect_rev: 1, requestId: "r", text: "" } },
@@ -407,7 +425,7 @@ async function capture(mode: "planner" | "grant", native = false) {
       }
     }
     const validation = await rawValidation(env, validationCases.filter(row =>
-      mode === "planner" ? !("grantOnly" in row) && ["task_send", "task_answer", "task_request_review", "task_review", "task_wait", "work_answer", "work_retry", "pacer_question", "msg_wait", "report_limit", "msg_send", "msg_read", "delegate", "dispatch_preview"].includes(row.name) && row.field !== "requestId"
+      mode === "planner" ? !("grantOnly" in row) && ["task_send", "task_answer", "task_request_review", "task_review", "task_wait", "work_answer", "work_retry", "pacer_question", "msg_wait", "report_limit", "msg_send", "msg_read", "delegate", "dispatch_preview", "canvas_board_set", "canvas_comment_reply", "canvas_comment_addressed", "canvas_comments_list", "canvas_comments_wait"].includes(row.name) && row.field !== "requestId"
         : !["task_send", "task_answer", "task_request_review", "report_limit", "dispatch_preview", "pacer_question"].includes(row.name) && !(row.name === "delegate" && !["acceptance_timeout_min", "requestId"].includes(row.field) && !(row.field === "title" && "grantOnly" in row))));
     function numericPaths(schema: any, path = ""): string[] {
       if (!schema || typeof schema !== "object") return [];
