@@ -35,7 +35,8 @@ import {
 } from "../canvas/store";
 import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
-import { requestReport } from "../canvas/report";
+import { requestReport, type ReportOptions } from "../canvas/report";
+import { screenshotBoard } from "../canvas/screenshot";
 import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
@@ -277,6 +278,16 @@ function boardFor(ctx: Ctx, p: { id: string; board: string; view?: string }): { 
   const board = p.view === undefined && find(access.view) || find(wanted);
   if (!board) throw new CoreError("not_found", `unknown board ${p.board} in view ${wanted}`);
   return { project: state.project, board };
+}
+
+const renderParams = z.object({ id: projectId, board: boardId, view: view.optional(), viewport: z.object({ w: z.number().int().min(1).max(4096), h: z.number().int().min(1).max(8192) }).optional(), theme: z.enum(["light", "dark"]).optional() });
+
+/** What a caller wants rendered, with the board's own size and light unless it says otherwise. */
+function renderArgs(ctx: Ctx, p: z.infer<typeof renderParams>): [Ctx, string, string, ReportOptions] {
+  const { board } = boardFor(ctx, p);
+  const size = (n: number, max: number) => Math.min(max, Math.max(1, Math.round(n)));
+  const viewport = p.viewport ?? { w: size(board.viewport ? VIEWPORT_WIDTHS[board.viewport] : board.w, 4096), h: size(board.h, 8192) };
+  return [ctx, p.id, board.id, { view: board.view, viewport, theme: p.theme ?? "light" }];
 }
 
 const previewBase = (project: ProjectRow): string => `/canvas-preview/${project.token}/`;
@@ -647,14 +658,16 @@ export const canvasOps: Record<string, OpDef> = {
   }),
   "canvas.board.report": op({
     description: "Have a pacer page that shows this project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page shows the canvas, timeout, report_failed.",
-    params: z.object({ id: projectId, board: boardId, view: view.optional(), viewport: z.object({ w: z.number().int().min(1).max(4096), h: z.number().int().min(1).max(8192) }).optional(), theme: z.enum(["light", "dark"]).optional() }),
+    params: renderParams,
     handler: async (ctx, p) => {
-      const { board } = boardFor(ctx, p);
-      const size = (n: number, max: number) => Math.min(max, Math.max(1, Math.round(n)));
-      const viewport = p.viewport ?? { w: size(board.viewport ? VIEWPORT_WIDTHS[board.viewport] : board.w, 4096), h: size(board.h, 8192) };
-      const { path, report } = await requestReport(ctx, p.id, board.id, { view: board.view, viewport, theme: p.theme ?? "light" });
+      const { path, report } = await requestReport(...renderArgs(ctx, p));
       return { path, truncated: report.truncated, elements: report.elements.length };
     },
+  }),
+  "canvas.board.screenshot": op({
+    description: "Show a board in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer, with no network, and return the path, width and height of a PNG of it. The same board content, shared files, viewport and theme give the stored picture. Without a viewport, the board's own size; without a theme, light. Takes up to 20 seconds. unavailable: no_renderer when no such browser is installed or it does not start, timeout, screenshot_failed.",
+    params: renderParams,
+    handler: (ctx, p) => screenshotBoard(...renderArgs(ctx, p)),
   }),
   "canvas.board.set": op({
     description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it.",

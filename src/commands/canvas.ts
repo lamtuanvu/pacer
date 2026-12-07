@@ -1,13 +1,16 @@
 // `pacer canvas`: design canvas projects and boards from the terminal. Everything the
 // canvas screen does except show the picture. Writes read the project's current rev
 // first and pass it as expect_rev, like `pacer run` answers.
+import { copyFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { connectClient } from "../api/client";
+import { ApiError, connectClient } from "../api/client";
 import { assertCallerCanInvoke } from "../api/caller-policy";
 import { callOp, type OpDeps } from "../api/ops";
+import { assertCanvasPathAllowed } from "../api/ops-canvas";
 import type { Attachment } from "../canvas/attach";
 import type { Thread } from "../canvas/comments";
 import type { BoardState, ProjectState } from "../canvas/scan";
+import type { Screenshot } from "../canvas/screenshot";
 import type { ProjectRow, RevisionRow } from "../canvas/store";
 import { localHuman } from "../messaging/participants";
 import { spawnRunner } from "../tasks/api";
@@ -16,7 +19,7 @@ import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
 import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 
-const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
+const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 
 /** Test hook: sees every operation call in order. */
 export interface CanvasDeps extends OpDeps {
@@ -53,6 +56,16 @@ async function local(ctx: Ctx, op: string, params: Record<string, unknown>, deps
   deps.onCall?.(op, params);
   assertCallerCanInvoke(ctx, op, params);
   return callOp(ctx, op, params, { spawnRunner, ...deps, participant: params.lease !== undefined ? undefined : localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY) });
+}
+
+/** Only the service takes one: in this process the client refuses it. */
+async function screenshot(ctx: Ctx, params: Record<string, unknown>, deps: CanvasDeps): Promise<Screenshot> {
+  deps.onCall?.("canvas.board.screenshot", params);
+  assertCallerCanInvoke(ctx, "canvas.board.screenshot", params);
+  const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
+  try { return await client.call<Screenshot>("canvas.board.screenshot", params); }
+  catch (e) { throw e instanceof ApiError && e.hint ? Error(`${e.message}: ${e.hint}`) : e; }
+  finally { client.close(); }
 }
 
 const threadLines = (t: Thread): string[] => [
@@ -185,6 +198,20 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
       const got = await call(ctx, "canvas.project.close", { id: pos[0] }, deps);
       return ok(got, terminalLine(`${pos[0]}  closed`));
     }
+    if (sub === "screenshot") {
+      const { pos, flags } = parse(rest, ["view", "viewport", "theme", "out"], ["json"]);
+      const size = flags.viewport === undefined ? undefined : /^(\d{1,5})x(\d{1,5})$/.exec(String(flags.viewport));
+      if (pos.length !== 2 || size === null || (flags.theme !== undefined && !["light", "dark"].includes(String(flags.theme)))) throw Error(USAGE);
+      const out = typeof flags.out === "string" ? resolve(flags.out) : undefined;
+      if (out !== undefined) assertCanvasPathAllowed(ctx, out);
+      const got = await screenshot(ctx, {
+        id: pos[0], board: pos[1], ...(typeof flags.view === "string" ? { view: flags.view } : {}),
+        ...(size ? { viewport: { w: Number(size[1]), h: Number(size[2]) } } : {}), ...(flags.theme !== undefined ? { theme: flags.theme } : {}),
+      }, deps);
+      if (out !== undefined) copyFileSync(got.path, out);
+      const shown = { ...got, path: out ?? got.path };
+      return ok(shown, terminalLine(`${shown.path}  ${shown.width}x${shown.height}`));
+    }
     if (sub === "set") {
       const { pos, flags } = parse(rest, ["send-mode"], ["json"]);
       if (pos.length !== 1 || !SEND_MODES.includes(String(flags["send-mode"]))) throw Error(USAGE);
@@ -264,5 +291,5 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
 }
 
 export const COMMANDS: Command[] = [
-  { name: "canvas", usage: "canvas list|open|create|show|boards|board get|board set|board remove|revisions|restore|export|close|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait    design canvas projects, boards and comments", run: (args, ctx) => canvasCmd(args, ctx) },
+  { name: "canvas", usage: "canvas list|open|create|show|boards|board get|board set|board remove|revisions|restore|export|close|screenshot|set|attach|detach|comments|reply|addressed|resolve|reopen|comment|send|wait    design canvas projects, boards and comments", run: (args, ctx) => canvasCmd(args, ctx) },
 ];

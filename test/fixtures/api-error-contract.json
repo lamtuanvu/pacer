@@ -45,6 +45,7 @@
     "canvas.board.report",
     "canvas.board.restore",
     "canvas.board.revisions",
+    "canvas.board.screenshot",
     "canvas.board.set",
     "canvas.comment.add",
     "canvas.comment.list",

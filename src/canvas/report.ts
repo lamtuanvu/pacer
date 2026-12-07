@@ -21,7 +21,7 @@ export { REPORT_MAX_BYTES, REPORT_MAX_ELEMENTS, REPORT_TIMEOUT_MS, type LayoutRe
 /** Part of every report's key: raise it when the same board would be reported differently. */
 const REPORT_VERSION = 1;
 const ASSET_FILES_MAX = 10_000;
-/** Stored reports per board; the oldest go first. */
+/** Stored reports (and screenshots) per board; the oldest go first. */
 const KEEP = 24;
 /** How long a free page has to claim a request; it is told at once. */
 const UNCLAIMED_MS = 5000;
@@ -30,7 +30,7 @@ type Viewport = { w: number; h: number };
 type Theme = "light" | "dark";
 export interface ReportOptions { view?: string; viewport: Viewport; theme: Theme }
 
-const unavailable = (reason: "no_renderer" | "timeout" | "report_failed", hint: string) => new CoreError("unavailable", reason, hint, { reason });
+export const unavailable = (reason: "no_renderer" | "timeout" | "report_failed" | "screenshot_failed", hint: string) => new CoreError("unavailable", reason, hint, { reason });
 
 /** What the shared files of a view look like now: each file's identity, size and change times, so a change always shows. */
 function assetsDigest(root: string, dirs: Iterable<string>): string {
@@ -87,12 +87,12 @@ function stored(path: string, meta: Meta): LayoutReport | null {
   } catch { return null; }
 }
 
-function store(path: string, report: LayoutReport): void {
-  writeJsonAtomic(path, report);
+/** Keeps the newest files beside `path`, and `path` itself. */
+export function pruneOldest(path: string): void {
   try {
     const dir = dirname(path), files = readdirSync(dir).map(f => ({ path: join(dir, f), at: statSync(join(dir, f)).mtimeMs })).sort((a, b) => b.at - a.at);
     for (const old of files.slice(KEEP)) if (old.path !== path) unlinkSync(old.path);
-  } catch { /* another report's cleanup got there first */ }
+  } catch { /* another cleanup got there first */ }
 }
 
 interface Pending { projectId: string; view: string; key: string; path: string; meta: Meta; uploading: boolean; report?: LayoutReport; error?: CoreError }
@@ -168,6 +168,7 @@ function accept(ctx: Ctx, id: string, job: Pending, body: Uint8Array): void {
   if (pending.get(id) !== job) throw new CoreError("not_found", "Report request expired or does not exist");
   // A board knows its own address: keep the preview token out of the file.
   const report = JSON.parse(JSON.stringify({ ...job.meta, truncated: parsed.data.truncated, elements: parsed.data.elements }).replaceAll(now.token, "[token]")) as LayoutReport;
-  store(job.path, report);
+  writeJsonAtomic(job.path, report);
+  pruneOldest(job.path);
   job.report = report;
 }

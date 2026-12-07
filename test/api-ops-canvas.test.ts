@@ -20,7 +20,7 @@ const CANVAS_OPS = [
   "canvas.project.export", "canvas.board.list", "canvas.board.get", "canvas.board.set", "canvas.board.remove",
   "canvas.board.revisions", "canvas.board.restore",
   "canvas.project.set", "canvas.attach", "canvas.detach", "canvas.comment.list", "canvas.comment.add", "canvas.comment.reply",
-  "canvas.comment.setState", "canvas.comment.send", "canvas.comment.wait", "canvas.board.report",
+  "canvas.comment.setState", "canvas.comment.send", "canvas.comment.wait", "canvas.board.report", "canvas.board.screenshot",
 ];
 const HUMAN = { participant: "human" };
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, file: `${id}.html`, title: id.toUpperCase(), x: 0, y: 0, w: 400, h: 300, status: "draft", ...extra });

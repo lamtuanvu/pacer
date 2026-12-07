@@ -263,6 +263,7 @@ pacer canvas revisions <id> <board>
 pacer canvas restore <id> <board> <hash>
 pacer canvas export <id> --out <dir>
 pacer canvas close <id>
+pacer canvas screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>]
 pacer canvas set <id> --send-mode batch|immediate
 pacer canvas attach <id> [--view <view>] [--lease <lease>]
 pacer canvas detach <id> --lease <lease> [--view <view>]
@@ -279,6 +280,11 @@ pacer canvas wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [
 `show` prints one line per board: id, status, view, problem (`-` when none) and title.
 Writes read the project's current revision first and send it as `expect_rev`, so a
 concurrent change returns `conflict`. Setting `approved` is for the person.
+
+`screenshot` needs a running service and Chrome, Chromium, Edge or Brave on its machine;
+`PACER_CANVAS_BROWSER`, in the service's environment, names a browser's program elsewhere. It
+shows the board at its own size, or `--viewport`, in a browser with no network, and prints
+the path of the PNG, or copies it to `--out`. Without a browser it fails with `no_renderer`.
 
 The comment subcommands and `export` run in the calling process, so the caller's
 identity is its own environment. `set`, `comment`, `send`, `resolve` and `reopen`
