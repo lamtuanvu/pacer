@@ -293,6 +293,8 @@ export function restartWorkForTurn(ctx: Ctx, id: string, turn: NonNullable<TaskR
    db.query("DELETE FROM work_reservations WHERE task_id=?").run(id);
    const next = updateTask(ctx, id, t => {
     t.pendingTurn = turn; t.requestedExecutor = turn.executor;
+    // As in startTurnIfIdle: kept, it would settle this turn as needs_input again and hold what arrives meanwhile.
+    if (t.question && t.question.answer === undefined) delete t.question;
     t.worktree = t.worktree ?? t.result?.worktree;
     t.state = "queued"; t.queue = {reason:"waiting_retry",detail:"Message turn requested",since:ctx.now,position:1,nextAt:ctx.now};
     delete t.settledAt; delete t.result; delete t.review; delete t.resolved; delete t.resolutionCheckedAt; delete t.reviewRequest;
