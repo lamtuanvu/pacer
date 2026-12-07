@@ -385,6 +385,63 @@ browserTest("assistant_unmounting_mid_follow_aborts_the_stream", async () => {
   } finally { await browser.close(); }
 }, 30_000);
 
+browserTest("assistant_unmounting_before_the_opening_fetch_lands_starts_no_follower", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?slowopen");
+    await openSheet(page);
+    await page.evaluate(() => (window as any).unmount());
+    // The opening fetch resolves 1.5 s after the sheet opened and names a running turn.
+    await page.waitForTimeout(2200);
+    expect(await page.evaluate(() => (window as any).streams)).toEqual([]);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_reopening_the_sheet_follows_a_turn_left_running_after_the_poll_limit", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?stall");
+    await openSheet(page);
+    await page.getByRole("button", { name: "What needs me today?" }).click();
+    await page.getByText("Reopen the sheet to follow it.").waitFor({ timeout: 10_000 });
+    const before = await page.evaluate(() => (window as any).streams.length);
+    await page.evaluate(() => { (window as any).stallDone = true; });
+    await page.keyboard.press("Meta+j");
+    await page.waitForFunction(() => document.querySelector(".pc-aurora")!.getAttribute("data-state") === "closed");
+    await page.keyboard.press("Meta+j");
+    await transcript(page).getByText("Three tasks need you.").waitFor({ timeout: 10_000 });
+    expect(await page.getByText("Reopen the sheet to follow it.").count()).toBe(0);
+    expect(await page.evaluate(() => (window as any).streams.length)).toBeGreaterThan(before);
+    expect(await transcript(page).locator(".pc-aurora-msg").count()).toBe(1);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_card_actions_use_the_api_the_app_has_now", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built);
+    await openSheet(page);
+    await page.keyboard.type("please retry the failed task");
+    await page.keyboard.press("Enter");
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    await retry.waitFor();
+    // A reconnect gives the app a new api object; a card already on screen must not keep calling the old one.
+    await page.evaluate(() => (window as any).swapApi());
+    await retry.click();
+    await page.getByText("Done.").waitFor();
+    expect(await page.evaluate(() => (window as any).swapped)).toContain("dispatch.retry");
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
 browserTest("assistant_does_not_render_earlier_answers_again_on_each_delta", async () => {
   const built = await build();
   const browser = await chromium.launch({ executablePath: browserPath!, headless: true });

@@ -23,8 +23,8 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
   signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
 });
 
-/** How many times a turn is read before it is left running on the service. */
-export const FOLLOW_ROUNDS = 180;
+/** How many times a turn is read before it is left running on the service. Mutable only so a test page can shorten it. */
+export const followLimits = { rounds: 180 };
 
 /**
  * Follows one turn until the service says it is no longer running, then returns it. The stream is joined again when it
@@ -35,7 +35,7 @@ export const FOLLOW_ROUNDS = 180;
 export async function followTurn(o: { call: <T>(op: string, params: unknown) => Promise<T>; turnId: string; signal: AbortSignal; onFrame: (frame: StreamFrame) => void; rounds?: number }): Promise<{ turn: TurnView; settled: boolean } | null> {
   const { call, turnId, signal, onFrame } = o;
   let failures = 0, last: TurnView | null = null;
-  for (let round = 0; round < (o.rounds ?? FOLLOW_ROUNDS); round++) {
+  for (let round = 0; round < (o.rounds ?? followLimits.rounds); round++) {
     if (failures < 3) {
       let received = false;
       try { await readStream(turnId, frame => { received = true; onFrame(frame); }, signal); if (received) failures = 0; }

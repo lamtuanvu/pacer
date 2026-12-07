@@ -13,6 +13,7 @@ import { Button } from "../../app/src/ds/Button";
 import { Prose } from "../../app/src/ds/Prose";
 import { assistantEntry } from "../../app/src/shell/assistant-entry";
 import { options } from "preact";
+import { followLimits } from "../../app/src/shell/assistant/follow";
 
 // Browser fixture for the assistant sheet: the real Layout and lazy host, with a stub service and a stub per-turn stream.
 const w = window as any;
@@ -74,14 +75,16 @@ const api = { async call(op: string, params: any) {
     return w.assistantStatus;
   }
   // `?history` loads a conversation long enough to scroll.
-  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") || mode("race") ? [{ id: "conv-1" }] : [] };
-  if (op === "assistant.conversation" && mode("race")) { await new Promise(r => setTimeout(r, 500)); return { turns: [running("turn-1", "What needs me today?")] }; }
+  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") || mode("race") || mode("slowopen") ? [{ id: "conv-1" }] : [] };
+  if (op === "assistant.conversation" && (mode("race") || mode("slowopen"))) { await new Promise(r => setTimeout(r, mode("slowopen") ? 1500 : 500)); return { turns: [running("turn-1", "What needs me today?")] }; }
   if (op === "assistant.conversation" && mode("running")) return { turns: [turn("Earlier question", "turn-old"), running("turn-run", "What is still running?")] };
   if (op === "assistant.conversation") return { turns: Array.from({ length: 12 }, (_, i) => { const answer = `Answer ${i}\n${"- a line of detail\n".repeat(6)}`; return { ...turn(`Question ${i}`, `turn-h${i}`), answer, items: journal(`turn-h${i}`, `Question ${i}`, answer) }; }) };
   if (op === "assistant.ask") { last = params.text; w.asked.push(params); return { conversationId: "conv-1", turnId: "turn-1" }; }
   if (op === "assistant.turn") {
     if (params.turnId === "turn-run") return finished.has("turn-run") ? { ...turn("What is still running?", "turn-run"), answer: "Finished the check.", items: journal("turn-run", "What is still running?", "Finished the check.") } : running("turn-run", "What is still running?");
     if (mode("drop") && !finished.has(params.turnId)) return running(params.turnId, last);
+    // `?stall`: the turn runs until the page sets `stallDone`, long past the poll limit set below.
+    if (mode("stall") && !w.stallDone) return running(params.turnId, last);
     return turn(last, params.turnId);
   }
   if (op === "assistant.cancel") { w.cancelled.push(params.turnId); return {}; }
@@ -119,6 +122,9 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       // One finished line, one still running, one failed; the turn stays live long enough to look at.
       send({ snapshot: [...question, tool(id, 2), tool(id, 3, { state: "running", ms: null, output: null, verb: "Checked", target: "Claude weekly usage", category: "usage" }), tool(id, 4, { state: "failed", verb: "Read", target: "task Fix updater banner", output: "The task could not be read." })] });
       end(2500);
+    } else if (mode("stall")) {
+      send({ snapshot: question });
+      setTimeout(() => c.close(), 100);
     } else if (mode("drop") && attempt === 1) {
       send({ snapshot: [...question, tool(id, 2)] });
       setTimeout(() => c.close(), 150);
@@ -138,11 +144,16 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
 }) as typeof fetch;
 const state = { ...initialState(), connected: true, snapshot: fixture as any, features: { readModel: true, ops: new Set(["assistant.status"]) } };
+if (mode("stall")) followLimits.rounds = 2;
+w.swapped = [] as string[];
 function App() {
+  // `swapApi` replaces the api object, as a reconnect does; calls through the new one are listed in `swapped`.
+  const [current, setCurrent] = useState<typeof api>(api);
+  w.swapApi = () => setCurrent({ ...api, call: (op: string, params: any) => { w.swapped.push(op); return api.call(op, params); } });
   const [hash, setHash] = useState(location.hash || "#/dispatch");
   useEffect(() => { const update = () => setHash(location.hash); addEventListener("hashchange", update); keys.setScope((resolveRoute(hash) as Route).name); return () => removeEventListener("hashchange", update); }, [hash]);
   const route = resolveRoute(hash) as Route;
-  return <TaskContext.Provider value={{ api: api as any, state }}><NavigationProvider route={route}>
+  return <TaskContext.Provider value={{ api: current as any, state }}><NavigationProvider route={route}>
     <Layout route={route} state={state} title="Dispatch">
       <Page width="full"><PageBody><Section title="Work" description="Sample page."><Button>Sample action</Button></Section></PageBody></Page>
     </Layout>

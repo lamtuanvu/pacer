@@ -29,7 +29,7 @@ const same = (a: Row, b: Row): boolean =>
 
 interface GroupProps { rows: Row[]; turn: TurnView | undefined; live: boolean; status: string; call: Call; onNewTask: (goal: string, turn: TurnView) => void; reload: (turn: TurnView) => Promise<void> }
 
-/** One turn. It re-renders only when its own rows, turn or live status change, not on every delta of another turn. The handlers are stable in meaning, so they are left out of the comparison. */
+/** One turn. It re-renders only when its own rows, turn, live status or handlers change, not on every delta of another turn. The host keeps the handlers stable while the api is. */
 const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, call, onNewTask, reload }: GroupProps) {
   const question = mine.find(row => row.kind === "question");
   const reply = mine.filter(row => row.kind !== "question");
@@ -66,7 +66,7 @@ const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, call
         onRefresh={async () => { await call("assistant.card.refresh", { turnId: turn.id, cardId: card.id }); await reload(turn); }} />)}
     </div></div>}
   </div>;
-}, (a, b) => a.turn === b.turn && a.live === b.live && a.status === b.status && a.rows.length === b.rows.length && a.rows.every((row, i) => same(row, b.rows[i]!)));
+}, (a, b) => a.turn === b.turn && a.live === b.live && a.status === b.status && a.call === b.call && a.onNewTask === b.onNewTask && a.reload === b.reload && a.rows.length === b.rows.length && a.rows.every((row, i) => same(row, b.rows[i]!)));
 
 /** Rows come in turn order. A question or a row of another turn starts a group; a receipt joins the turn before it. */
 function groups(rows: Row[]): { turnId: string; rows: Row[] }[] {

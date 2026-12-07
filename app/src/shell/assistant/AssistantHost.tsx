@@ -56,6 +56,8 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   const follower = useRef<{ turnId: string; abort: AbortController } | null>(null);
   // Bumped whenever the conversation changes or a question is sent, so a slower request started earlier lands nowhere.
   const epoch = useRef(0);
+  // A turn the poll limit left running. Reopening the sheet follows it again.
+  const stalled = useRef<{ turnId: string; question: string } | null>(null);
   const conversationRef = useRef<string | undefined>(undefined); conversationRef.current = conversationId;
   // What a screen reader is told, once, when a turn finishes (the log itself announces nothing from a turn).
   const [announcement, setAnnouncement] = useState("");
@@ -75,6 +77,8 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     if (!open) return;
     void refresh();
     setScopeValue(previous => defaultScope(choices, previous));
+    const left = stalled.current;
+    if (left && !follower.current) { stalled.current = null; setNotice(null); void trackRef.current(left.turnId, left.question); }
     if (loaded.current || !api) return;
     loaded.current = true;
     // History is kept in the service, so every window shows the same conversation.
@@ -95,12 +99,13 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   const failure = (error: unknown) => error instanceof ApiError ? (error.hint ? `${error.message} ${error.hint}` : error.message) : "The assistant could not be reached. Try again.";
   /** Stops following the turn, if any, and forgets what it showed. The turn is left running on the service. */
   const detach = useCallback(() => {
-    epoch.current++;
+    epoch.current++; stalled.current = null;
     follower.current?.abort.abort(); follower.current = null;
     setPending(null); setLive([]);
   }, []);
   const startConversation = useCallback(() => { detach(); setTurns([]); setConversationId(undefined); setNotice(null); }, [detach]);
-  useEffect(() => () => { follower.current?.abort.abort(); follower.current = null; }, []);
+  // Unmounting also bumps the epoch, so a fetch or question still in flight cannot start a follower afterwards.
+  useEffect(() => () => { epoch.current++; stalled.current = null; follower.current?.abort.abort(); follower.current = null; }, []);
 
   /** Follows one turn to its end and then reads it from the service. One follower at a time, and only for the conversation on screen. */
   const track = useCallback(async (turnId: string, question: string, seed: JournalItem[] = []) => {
@@ -120,7 +125,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       const turn = outcome.turn;
       setTurns(t => t.some(x => x.id === turn.id) ? t.map(x => x.id === turn.id ? turn : x) : [...t, turn]);
       if (outcome.settled) setAnnouncement((turn.state === "done" ? turn.answer : stateLine(turn.state, turn.error)) ?? "");
-      else setNotice("The assistant is still working. Reopen the sheet to follow it.");
+      else { stalled.current = { turnId, question }; setNotice("The assistant is still working. Reopen the sheet to follow it."); }
     } catch (error) { if (own()) setNotice(failure(error)); }
     finally { if (own()) { follower.current = null; setPending(null); setLive([]); void refresh(); } }
   }, [api, refresh]);
@@ -184,13 +189,12 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     if (pending && !live.some(i => i.kind === "question") && !turns.some(t => t.id === liveTurnId)) next.push({ kind: "question", item: { id: "pending:q", turnId: liveTurnId!, kind: "question", seq: 0, rev: 0, text: pending.question } });
     return next;
   }, [turns, live, pending?.question, liveTurnId]);
-  const conversation = useMemo(() => {
-    if (!api) return null;
-    const call = <T,>(op: string, params: unknown) => api.call<T>(op, params);
-    return <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} call={call}
-      onNewTask={(goal, turn) => { saveDraft(goal, turn); onNewTaskRef.current(); }}
-      reload={async turn => { const c = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id: turn.conversationId }); if (conversationRef.current === turn.conversationId) setTurns(c.turns.filter(t => t.state !== "running")); }} />;
-  }, [rows, turns, liveTurnId, pending?.status, api]);
+  // Stable for as long as the api is: the transcript compares them, so a replaced api reaches every turn and nothing else re-renders.
+  const call = useCallback(<T,>(op: string, params: unknown) => api!.call<T>(op, params), [api]);
+  const openNewTask = useCallback((goal: string, turn: TurnView) => { saveDraft(goal, turn); onNewTaskRef.current(); }, []);
+  const reload = useCallback(async (turn: TurnView) => { const c = await api!.call<{ turns: TurnView[] }>("assistant.conversation", { id: turn.conversationId }); if (conversationRef.current === turn.conversationId) setTurns(c.turns.filter(t => t.state !== "running")); }, [api]);
+  const conversation = useMemo(() => api ? <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} call={call} onNewTask={openNewTask} reload={reload} /> : null,
+    [rows, turns, liveTurnId, pending?.status, api, call, openNewTask, reload]);
   if (!api) return null;
   const hasCard = turns.some(t => t.cards.some(c => c.state === "pending" || c.state === "stale"));
   const account = status?.account ?? "";
