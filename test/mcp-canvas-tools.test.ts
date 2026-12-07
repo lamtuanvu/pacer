@@ -11,6 +11,9 @@ import { listRevisions } from "../src/canvas/store";
 import { createMcpServer } from "../src/mcp/server";
 import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
+import { createTask, updateTask } from "../src/tasks/store";
+import { issueWorkGrant, registerWork } from "../src/dispatch/work";
+import { startServer } from "../src/serve/http";
 
 const HUMAN = { participant: "human" };
 const CANVAS_TOOLS = ["canvas_project_open", "canvas_project_create", "canvas_get", "canvas_board_set", "canvas_attach", "canvas_comments_list", "canvas_comments_wait", "canvas_comment_reply", "canvas_comment_addressed"];
@@ -145,6 +148,12 @@ test("the wait tool tells the agent to confirm before editing and states the tim
   expect(wait.description).toMatch(/before editing/i);
   expect(wait.description).toMatch(/confirm/);
   expect(wait.description).toMatch(/omit/i);
+  expect(wait.description).toMatch(/addressed does not confirm/);
+  const addressed = tools.find(t => t.name === "canvas_comment_addressed")!;
+  expect(addressed.description).toMatch(/does not confirm receipt[^.]*hand_over[^.]*confirm[^.]*reply[^.]*lease/);
+  expect(addressed.description).toMatch(/wait again/);
+  expect(wait.description).toMatch(/End every round[^.]*canvas_comments_wait/);
+  expect(wait.description).toMatch(/timedOut is true[^.]*call it again/);
   expect(wait.description).toMatch(/canvas_comments_list or canvas_comment_reply/);
   expect((wait.inputSchema as any).properties.timeout_s).toMatchObject({ minimum: 1, maximum: 3000 });
 });
@@ -165,4 +174,60 @@ test("a wait stops when its client cancels the call", async () => {
   const thread = await comment();
   await Bun.sleep(300);
   expect(getThread(ctx, thread)!.delivery).toBe("queued");
+});
+
+// Drafts are the person's: an agent never reads an unsent comment, in either session mode.
+async function draftFixture() {
+  const ctx = fakeCtx();
+  const worktree = realpathSync(tmpDir());
+  const root = join(worktree, "design");
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "canvas.json"), JSON.stringify({ v: 1, name: "App", boards: [entry("a")] }));
+  writeFileSync(join(root, "a.html"), "<h1>a</h1>");
+  const id = (await callOp(ctx, "canvas.project.open", { path: root }, HUMAN) as ProjectState).project.id;
+  const task = createTask(ctx, { brief: { goal: "design", repo: worktree }, kind: null, requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, task.id, t => { t.state = "running"; t.worktree = worktree; });
+  const add = async (text: string) => (await callOp(ctx, "canvas.comment.add", { id, anchor: at, text }, HUMAN) as { thread: { id: string } }).thread.id;
+  await add("NEVER-SENT-DRAFT");
+  const sent = await add("SENT-COMMENT");
+  await callOp(ctx, "canvas.comment.send", { id, threads: [sent] }, HUMAN);
+  await callOp(ctx, "canvas.comment.reply", { thread: sent, text: "UNSENT-FOLLOW-UP" }, HUMAN);
+  return { ctx, id, task, add };
+}
+async function listThrough(ctx: Ctx, args: Record<string, unknown>) {
+  const server = createMcpServer(() => ctx);
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await server.connect(st);
+  const client = new Client({ name: "test", version: "0.0.1" });
+  await client.connect(ct);
+  try { return await client.callTool({ name: "canvas_comments_list", arguments: args }) as Reply; }
+  finally { await client.close(); }
+}
+
+test("canvas_comments_list shows a planner neither a never-sent comment nor an unsent follow-up", async () => {
+  const { ctx, id } = await draftFixture();
+  const planner: Ctx = { ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } };
+  const got = await listThrough(planner, { id });
+  expect(got.isError).toBeFalsy();
+  const text = JSON.stringify(got);
+  expect(got.structuredContent.threads).toHaveLength(1);
+  expect(text).toContain("SENT-COMMENT");
+  expect(text).not.toContain("NEVER-SENT-DRAFT");
+  expect(text).not.toContain("UNSENT-FOLLOW-UP");
+});
+
+test("canvas_comments_list shows a grant executor neither a never-sent comment nor an unsent follow-up", async () => {
+  const { ctx, id, task } = await draftFixture();
+  registerWork(ctx, task.id, { allowDelegation: true });
+  const server = startServer(() => ctx, { port: 0, listener: false, pumpMs: 0 });
+  try {
+    const grant: Ctx = { ...ctx, env: { ...ctx.env, PACER_WORK_GRANT: issueWorkGrant(ctx, task.id, 1), PACER_PORT: String(server.port) } };
+    const got = await listThrough(grant, { id });
+    expect(got.isError).toBeFalsy();
+    const text = JSON.stringify(got);
+    expect(got.structuredContent.threads).toHaveLength(1);
+    expect(text).toContain("SENT-COMMENT");
+    expect(text).not.toContain("NEVER-SENT-DRAFT");
+    expect(text).not.toContain("UNSENT-FOLLOW-UP");
+  } finally { await server.stop(); }
 });

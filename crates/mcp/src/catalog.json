@@ -136,7 +136,7 @@
     },
     {
       "name": "canvas_comment_addressed",
-      "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread.",
+      "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread. Marking addressed does not confirm receipt: first pass the hand_over from canvas_comments_wait back as confirm, or reply under your lease; then mark addressed and wait again.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -250,7 +250,7 @@
     },
     {
       "name": "canvas_comments_wait",
-      "description": "Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default 600, maximum 3000) with timedOut true. Confirm on receipt, BEFORE editing: call canvas_comments_wait again with hand_over as confirm, or call canvas_comments_list or canvas_comment_reply with the lease. Omit confirm when hand_over was null. Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed.",
+      "description": "Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default 600, maximum 3000) with timedOut true. Confirm on receipt, BEFORE editing: call canvas_comments_wait again with hand_over as confirm, or call canvas_comments_list or canvas_comment_reply with the lease. Omit confirm when hand_over was null. Marking a thread addressed does not confirm it: confirm first, or the same comments are sent again. Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed. End every round of work by calling canvas_comments_wait, and when timedOut is true and you have nothing else to do, call it again: the person's comments reach you only while you wait.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1692,7 +1692,7 @@
     },
     {
       "name": "canvas_comment_addressed",
-      "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread.",
+      "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread. Marking addressed does not confirm receipt: first pass the hand_over from canvas_comments_wait back as confirm, or reply under your lease; then mark addressed and wait again.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1806,7 +1806,7 @@
     },
     {
       "name": "canvas_comments_wait",
-      "description": "Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default 600, maximum 3000) with timedOut true. Confirm on receipt, BEFORE editing: call canvas_comments_wait again with hand_over as confirm, or call canvas_comments_list or canvas_comment_reply with the lease. Omit confirm when hand_over was null. Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed.",
+      "description": "Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default 600, maximum 3000) with timedOut true. Confirm on receipt, BEFORE editing: call canvas_comments_wait again with hand_over as confirm, or call canvas_comments_list or canvas_comment_reply with the lease. Omit confirm when hand_over was null. Marking a thread addressed does not confirm it: confirm first, or the same comments are sent again. Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed. End every round of work by calling canvas_comments_wait, and when timedOut is true and you have nothing else to do, call it again: the person's comments reach you only while you wait.",
       "inputSchema": {
         "type": "object",
         "properties": {

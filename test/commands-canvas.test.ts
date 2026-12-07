@@ -311,3 +311,48 @@ test("comments and export run in this process as the person from a terminal, so 
   expect(calls).toEqual(["canvas.project.export"]);
   expect(readFileSync(join(out, "comments.json"), "utf8")).toContain("my private draft");
 });
+
+test("drafts stay the person's: comments and export show an agent only sent comments, a terminal without agent markers sees all", async () => {
+  const { ctx, root, id } = await fixture();
+  const worktree = realpathSync(tmpDir());
+  const task = createTask(ctx, { brief: { goal: "g", repo: worktree }, kind: null, requestedExecutor: null, timeoutS: 60 });
+  updateTask(ctx, task.id, t => { t.state = "running"; t.worktree = worktree; });
+  const mine = async (text: string) => parse(await canvasCmd(["comment", id, "a", text, "--json"], ctx, person)).thread.id as string;
+  await mine("NEVER-SENT-DRAFT");
+  const sent = await mine("SENT-COMMENT");
+  await canvasCmd(["send", id, "--json"], ctx, person).then(() => undefined);
+  // send took both drafts; take the first back to a draft by adding a fresh one and a follow-up on the sent thread.
+  await callOp(ctx, "canvas.comment.add", { id, anchor: { board: "a", view: "base", file: "a.html", boardX: 0, boardY: 0 }, text: "SECOND-NEVER-SENT" }, HUMAN);
+  await canvasCmd(["reply", sent, "UNSENT-FOLLOW-UP"], ctx, person);
+  const environments: Record<string, { caller: Ctx; tty: boolean }> = {
+    claudeCodePlanner: { caller: agent(ctx), tty: true },
+    plannerSession: { caller: { ...ctx, env: { ...ctx.env, PACER_PLANNER_SESSION: "claude-code:s1" } }, tty: true },
+    codexSession: { caller: { ...ctx, env: { ...ctx.env, CODEX_THREAD_ID: "abc" } }, tty: true },
+    plainScript: { caller: ctx, tty: false },
+    executor: { caller: asExecutor(ctx, task.id), tty: true },
+  };
+  const secrets = ["SECOND-NEVER-SENT", "UNSENT-FOLLOW-UP"];
+  for (const [name, { caller, tty }] of Object.entries(environments)) {
+    const listed = await canvasCmd(["comments", id, "--json"], caller, { isTTY: tty });
+    // An executor outside this project's worktree is refused, which also shows nothing.
+    if (listed.code === 0) for (const s of secrets) expect({ name, leaked: listed.out.includes(s) }).toEqual({ name, leaked: false });
+    else expect(listed.out).toBe("");
+    const out = join(realpathSync(tmpDir()), "exported");
+    const exp = await canvasCmd(["export", id, "--out", out], caller, { isTTY: tty });
+    if (exp.code === 0) {
+      const file = readFileSync(join(out, "comments.json"), "utf8");
+      for (const s of secrets) expect({ name, leaked: file.includes(s) }).toEqual({ name, leaked: false });
+    } else expect(existsSync(join(out, "comments.json"))).toBe(false);
+  }
+  // Positive: the same calls show the sent thread to an agent, and everything to the person.
+  const seen = await canvasCmd(["comments", id, "--json"], agent(ctx), { isTTY: true });
+  expect(seen.code).toBe(0);
+  expect(seen.out).toContain("SENT-COMMENT");
+  const all = await canvasCmd(["comments", id, "--json"], ctx, person);
+  for (const s of ["SENT-COMMENT", ...secrets]) expect(all.out).toContain(s);
+  const out = join(realpathSync(tmpDir()), "exported-person");
+  await canvasCmd(["export", id, "--out", out], ctx, person);
+  const file = readFileSync(join(out, "comments.json"), "utf8");
+  for (const s of secrets) expect(file).toContain(s);
+  void root;
+});

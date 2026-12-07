@@ -76,8 +76,9 @@ export function registerCanvasTools(server: McpServer, run: CanvasRun): void {
     }, p => ({ op: "canvas.comment.list", params: { ...p } }));
   tool("canvas_comments_wait",
     `Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default ${WAIT_DEFAULT_S}, maximum ${WAIT_MAX_S}) with timedOut true. `
-    + "Confirm on receipt, BEFORE editing: call canvas_comments_wait again with hand_over as confirm, or call canvas_comments_list or canvas_comment_reply with the lease. Omit confirm when hand_over was null. "
-    + "Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed.",
+    + "Confirm on receipt, BEFORE editing: call canvas_comments_wait again with hand_over as confirm, or call canvas_comments_list or canvas_comment_reply with the lease. Omit confirm when hand_over was null. Marking a thread addressed does not confirm it: confirm first, or the same comments are sent again. "
+    + "Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed. "
+    + "End every round of work by calling canvas_comments_wait, and when timedOut is true and you have nothing else to do, call it again: the person's comments reach you only while you wait.",
     {
       id, lease, view: z.string().min(1).optional(),
       confirm: z.string().min(1).nullable().optional().describe("The hand_over of the previous wait. Omit it when that was null."),
@@ -88,7 +89,7 @@ export function registerCanvasTools(server: McpServer, run: CanvasRun): void {
   tool("canvas_comment_reply", "Reply on a comment thread. Pass lease to confirm the thread's comments a canvas_comments_wait handed over. expect_rev is the thread's revision; a stale one returns conflict.",
     { thread: z.string().min(1), text: z.string().min(1).max(4000), lease: lease.optional(), expect_rev: z.number().int().min(0).optional() },
     p => ({ op: "canvas.comment.reply", params: { ...p } }));
-  tool("canvas_comment_addressed", "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread.",
+  tool("canvas_comment_addressed", "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread. Marking addressed does not confirm receipt: first pass the hand_over from canvas_comments_wait back as confirm, or reply under your lease; then mark addressed and wait again.",
     { thread: z.string().min(1), revision: z.string().min(1), expect_rev: z.number().int().min(0).optional() },
     p => ({ op: "canvas.comment.setState", params: { thread: p.thread, state: "addressed", revision: p.revision, expect_rev: p.expect_rev } }));
 }
