@@ -27,9 +27,6 @@
 .cv-pick__none { color: var(--ink-secondary); }
 .cv-pick__chevron { color: var(--ink-muted); }
 .cv-menu { position: absolute; z-index: var(--layer-overlay); top: 100%; left: 0; margin-top: var(--space-1); width: var(--size-340); padding: var(--space-1); display: flex; flex-direction: column; gap: var(--space-1); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-card); box-shadow: var(--shadow-popover); }
-.cv-menu__item { justify-content: flex-start; width: 100%; height: auto; min-height: var(--size-40); white-space: normal; text-align: left; color: var(--ink); font-weight: var(--type-body-weight); }
-.cv-menu__item:hover, .cv-menu__item[aria-current="true"] { background: var(--surface-lane); }
-.cv-menu__item--action { min-height: var(--control-normal); }
 .cv-menu__text { display: flex; flex-direction: column; flex-grow: 1; min-width: 0; }
 .cv-menu__text code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-menu__empty, .cv-menu__note { padding: var(--space-1) var(--space-2); }
@@ -56,13 +53,12 @@
 /* Boards: the element is the box; title above, origin below. */
 .cv-board { position: absolute; left: 0; top: 0; cursor: pointer; }
 .cv-board__head { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: var(--space-1\.5); display: flex; align-items: center; gap: var(--space-1\.5); height: var(--size-20); font-size: var(--type-caption-size); line-height: var(--type-caption-line); min-width: var(--size-120); }
-.cv .cv-board__pick { height: auto; min-height: 0; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: inherit; line-height: inherit; }
-.cv .cv-board__pick:hover { background: transparent; text-decoration: underline; }
-.cv-board__title { font-weight: var(--type-label-weight); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* A title keeps room for a few characters before it ellipsizes; the full title is in its title attribute. */
+.cv-board__title { font-weight: var(--type-label-weight); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: var(--size-48); }
 .cv-board__box { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-xs); background: var(--surface-page); }
 .cv-board.is-incoming .cv-board__box { border-style: dashed; border-color: var(--ink-muted); }
 .cv-board.is-selected .cv-board__box { outline: var(--stroke-focus) solid var(--ink); outline-offset: var(--space-1); }
-.cv-board__origin { position: absolute; left: 0; top: 100%; margin-top: var(--space-1\.5); white-space: nowrap; }
+.cv-board__origin { position: absolute; left: 0; right: 0; top: 100%; margin-top: var(--space-1\.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-sizer { display: block; }
 .cv svg.cv-sizer { width: auto; height: auto; stroke: none; }
 .cv-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: var(--surface-page); pointer-events: none; }
@@ -92,9 +88,7 @@
 .cv-list { display: flex; flex-direction: column; gap: var(--space-half); padding: var(--space-2) var(--space-1\.5); }
 .cv-list__group { display: flex; flex-direction: column; gap: var(--space-half); }
 .cv-list__heading { padding: var(--space-2) var(--space-2) var(--space-1); }
-.cv-row { justify-content: flex-start; width: 100%; height: auto; min-height: var(--size-40); white-space: normal; text-align: left; color: var(--ink); font-weight: var(--type-body-weight); }
-.cv-row:hover, .cv-row[aria-pressed="true"] { background: var(--surface-lane); }
-.cv-row--incoming { padding-left: var(--space-5); }
+.cv-row-indent { padding-left: var(--space-4); }
 .cv-row__text { display: flex; flex-direction: column; min-width: 0; flex-grow: 1; }
 .cv-row__text > strong, .cv-row__text > code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-selected { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-2\.5); padding: var(--space-3\.5) var(--space-4) var(--space-4); border-top: 1px solid var(--line); }

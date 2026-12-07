@@ -411,3 +411,69 @@ test("in the browser the frames stay relative even if a hello claimed an origin"
   const { container } = await open({ "canvas.project.get": () => spread() }, { projectId: PROJECT_ID }, stateWith({ desktopServiceOrigin: "http://127.0.0.1:52835" }));
   expect(attr(must(iframes(container)[0], "frame"), "src")).toBe("/canvas-preview/tok/base/sign-in-a.html");
 });
+
+// ---- Final-review fix wave ----
+
+test("the project picker stays open when focus leaves for nowhere, so a click in Safari and WKWebView lands (UA-1)", async () => {
+  const g2 = globalThis as { document: { addEventListener: (type: string, fn: (e: unknown) => void, capture?: unknown) => void; removeEventListener: (...a: unknown[]) => void } };
+  const listeners: Record<string, (e: unknown) => void> = {};
+  const { container } = await open({
+    "canvas.project.get": () => spread(),
+    "canvas.project.list": () => ({ projects: [{ id: PROJECT_ID, name: "Sign-up flow", root: "/tmp/a", rev: 3, boards: 2, index_error: null }, { id: "cnv_bbbbbbbbbb", name: "Pricing", root: "/tmp/p", rev: 1, boards: 1, index_error: null }] }),
+  });
+  const add = g2.document.addEventListener, remove = g2.document.removeEventListener;
+  g2.document.addEventListener = (type, fn) => { listeners[type] = fn; };
+  g2.document.removeEventListener = () => {};
+  try {
+    const trigger = button(container, /^Project: /);
+    const menu = () => all(container).find(n => attr(n, "id") === "cv-project-menu");
+    await act(async () => { fire(trigger, "click"); await tick(); });
+    expect(menu()).toBeDefined();
+    // A mouse press on an item in WebKit: focus leaves the search box with no related target.
+    const picker = must(all(container).find(n => /\bcv-picker\b/.test(attr(n, "class") ?? "")), "picker");
+    await act(async () => { fire(picker, "focusout", { relatedTarget: null }); await tick(); });
+    expect(menu()).toBeDefined();
+    location.hash = "";
+    await act(async () => { fire(button(container, /^Pricing, /), "click"); await tick(); });
+    expect(location.hash).toContain("cnv_bbbbbbbbbb");
+    expect(menu()).toBeUndefined();
+    // A press outside closes it.
+    await act(async () => { fire(trigger, "click"); await tick(); });
+    expect(menu()).toBeDefined();
+    const outsideNode = { nodeType: 1 };
+    const wrap = must(all(container).find(n => /\bcv-picker\b/.test(attr(n, "class") ?? "")), "picker") as unknown as { contains?: (n: unknown) => boolean };
+    wrap.contains = n => n !== outsideNode;
+    await act(async () => { listeners.pointerdown!({ target: outsideNode }); await tick(); });
+    expect(menu()).toBeUndefined();
+  } finally {
+    g2.document.addEventListener = add;
+    g2.document.removeEventListener = remove;
+  }
+});
+
+test("frames load again when canvas.json becomes readable again (BUG-1)", async () => {
+  const { container, rerender } = await open({ "canvas.project.get": () => projectState({ indexError: "Unexpected token" }) });
+  const before = iframes(container)[0];
+  const fixed: ApiEvent = { seq: 8, at: 1, type: "canvas_project", data: { id: PROJECT_ID, name: "Sign-up flow", root: "/tmp/acme/design/signup-flow", rev: 4, index_error: null, boards: 2, views: projectState().views } };
+  await act(async () => { await rerender(stateWith({ canvas: [fixed] })); await tick(); });
+  expect(all(container).some(n => attr(n, "data-index-error") !== null)).toBe(false);
+  expect(iframes(container)[0]).not.toBe(before);
+});
+
+test("a board shown as ready because its approval is not the person's says why (R20)", async () => {
+  const { container } = await open({ "canvas.project.get": () => projectState({ boards: [
+    boardState("pricing", { title: "Pricing", status: "ready", status_note: "approved in file, not by a person" }),
+  ] }) });
+  const pick = button(boardEl(container, "base/pricing"), /^Pricing/);
+  expect(attr(pick, "aria-label")).toContain("approved in file, not by a person");
+  await act(async () => { fire(pick, "click"); await tick(); });
+  expect(text(must(all(container).find(n => attr(n, "data-status-note") !== null), "note"))).toContain("approved in file, not by a person");
+});
+
+test("a task view whose canvas.json is unreadable says so (I2)", async () => {
+  const views = [...projectState().views, { projectId: PROJECT_ID, view: "task:t-1205", root: "/tmp/wt/design/signup-flow", taskId: "t-1205", state: "ok" as const, indexError: "canvas.json is not valid JSON" }];
+  const { container } = await open({ "canvas.project.get": () => ({ ...projectState(), views }) });
+  const banner = must(all(container).find(n => attr(n, "data-view-index-error") === "task:t-1205"), "view banner");
+  expect(text(banner)).toContain("task t-1205");
+  expect(text(banner)).toContain("canvas.json is not valid JSON");
+});

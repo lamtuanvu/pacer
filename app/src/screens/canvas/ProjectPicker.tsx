@@ -1,6 +1,7 @@
 /** The project picker: open projects by name, an unreadable index said in words, and opening a folder by path. */
-import { useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Button } from "../../ds/Button";
+import { SelectableRow } from "../../ds/Patterns";
 import { Pill } from "../../ds/Pill";
 import { SearchInput, TextInput } from "../../ds/Controls";
 import type { ProjectSummary } from "../../data/canvas";
@@ -39,8 +40,18 @@ export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder
   const close = (focus = true) => { setOpen(false); setFolder(false); setFind(""); if (focus) trigger.current?.focus(); };
   const shown = projects.filter(p => !find.trim() || `${p.name} ${p.root}`.toLowerCase().includes(find.trim().toLowerCase()));
   const label = current ? `Project: ${current.name}. Change project` : "Project: none open. Choose a project";
+  // The menu closes on Escape, on a choice, on a pointer press outside it, and when focus moves to a
+  // known element outside it. Safari and WKWebView do not focus a button on click, so focus leaving
+  // for nowhere (relatedTarget null) happens before a click on an item lands; it must not close.
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const outside = (e: Event) => { if (!wrap.current?.contains(e.target as Node | null)) close(false); };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- close only resets local state
+  }, [open]);
   return <div ref={wrap} className="cv-picker" onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); close(); } }}
-    onFocusOut={e => { if (open && !wrap.current?.contains(e.relatedTarget as Node | null)) close(false); }}>
+    onFocusOut={e => { const next = e.relatedTarget as Node | null; if (open && next && !wrap.current?.contains(next)) close(false); }}>
     <Button ref={trigger} size="sm" className="cv-pick" aria-expanded={open} aria-controls={open ? "cv-project-menu" : undefined} aria-label={label} onClick={() => open ? close() : setOpen(true)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18M17 3v18M3 7h18M3 17h18" /></svg>
       <span className={current ? "cv-pick__name" : "cv-pick__none"}>{current?.name ?? "No project"}</span>
@@ -50,18 +61,18 @@ export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder
       <SearchInput label="Find a project" placeholder="Find a project" value={find} autoFocus onInput={e => setFind((e.currentTarget as HTMLInputElement).value)} />
       {/* A plain list of buttons: Tab moves between projects, Enter opens one. */}
       <div role="group" aria-label="Canvas projects">
-        {shown.map(p => <Button key={p.id} variant="quiet" className="cv-menu__item" aria-current={p.id === current?.id ? "true" : undefined}
+        {shown.map(p => <SelectableRow key={p.id} layout="list" aria-current={p.id === current?.id ? "true" : undefined}
           aria-label={`${p.name}, ${p.index_error ? "index unreadable" : `${p.boards} ${p.boards === 1 ? "board" : "boards"}`}${p.id === current?.id ? ", current" : ""}`}
           onClick={() => { onChoose(p.id); close(); }}>
           <span className="cv-menu__text"><strong>{p.name}</strong><code className="cv-mono cv-muted">{p.root}</code></span>
           {p.index_error ? <Pill tone="warn">Index unreadable</Pill> : <span className="cv-cap">{p.boards} {p.boards === 1 ? "board" : "boards"}</span>}
-        </Button>)}
+        </SelectableRow>)}
         {error && <p className="cv-error cv-menu__empty" role="alert">Projects could not be listed: {error}</p>}
         {!shown.length && !error && <p className="cv-cap cv-menu__empty">{projects.length ? "No project matches." : "No projects are open yet."}</p>}
       </div>
       <span className="cv-menu__rule" aria-hidden="true" />
       {folder ? <OpenFolderForm autoFocus onOpen={async path => { await onOpenFolder(path); close(); }} />
-        : <Button variant="quiet" className="cv-menu__item cv-menu__item--action" onClick={() => setFolder(true)}>Open folder…</Button>}
+        : <SelectableRow layout="list" onClick={() => setFolder(true)}>Open folder…</SelectableRow>}
       <span className="cv-cap cv-menu__note">New project: <code className="cv-mono">{CREATE_COMMAND}</code></span>
     </div>}
   </div>;

@@ -143,10 +143,16 @@ export function canvasStore(client: CanvasClient) {
         id, name: String(data.name ?? ""), root: String(data.root ?? ""), rev: Number(data.rev ?? 0),
         boards: Number(data.boards ?? 0), index_error: typeof data.index_error === "string" ? data.index_error : null,
       };
-      // A project opened elsewhere (another window, an agent) joins the list live.
+      // Events can arrive out of order across service threads: an older revision than the one
+      // held is stale and ignored (ruling R21).
       const at = projects.value.findIndex(p => p.id === id);
+      if (at >= 0 && summary.rev < projects.value[at]!.rev) return;
+      // A project opened elsewhere (another window, an agent) joins the list live.
       projects.value = at >= 0 ? projects.value.map((p, i) => i === at ? summary : p) : [...projects.value, summary];
       if (current?.project.id === id) {
+        if (summary.rev < current.project.rev) return;
+        // A gap means project events were missed: refetch the whole state rather than patch it.
+        if (summary.rev > current.project.rev + 1) { void open(id).catch(() => { /* the next event or reconnect refetches */ }); return; }
         state.value = {
           ...current,
           project: { ...current.project, name: summary.name, root: summary.root || current.project.root, rev: summary.rev, indexError: summary.index_error },

@@ -137,3 +137,17 @@ test("a canvas_project event carries the index's sections and the base branch in
   expect(store.state.value!.sections).toEqual([{ id: "sign-in", title: "Sign in" }]);
   expect(store.state.value!.branch).toBe("design/signup");
 });
+
+test("a canvas_project event older than the held revision is ignored; a gap refetches the project (R21)", async () => {
+  const { store, calls } = await opened({ "canvas.project.list": () => ({ projects: [{ id: PROJECT_ID, name: "Sign-up flow", root: "/tmp/a", rev: 3, boards: 2, index_error: null }] }) });
+  await store.list();
+  const project = (rev: number, name: string) => event("canvas_project", { id: PROJECT_ID, name, root: "/tmp/a", rev, index_error: null, boards: 2, views: projectState().views });
+  store.applyEvent(project(4, "Newer"));
+  store.applyEvent(project(3, "Older"));
+  expect(store.state.value!.project).toMatchObject({ rev: 4, name: "Newer" });
+  expect(store.projects.value[0]).toMatchObject({ rev: 4, name: "Newer" });
+  const gets = () => calls.filter(c => c.op === "canvas.project.get").length;
+  const before = gets();
+  store.applyEvent(project(9, "Jumped"));
+  expect(gets()).toBe(before + 1);
+});

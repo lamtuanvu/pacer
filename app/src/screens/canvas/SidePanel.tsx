@@ -5,13 +5,13 @@ import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
 import { Checkbox } from "../../ds/Controls";
 import { PanelTabs } from "../../ds/PanelTabs";
-import { SegmentedControl } from "../../ds/Patterns";
+import { SegmentedControl, SelectableRow } from "../../ds/Patterns";
 import { Pill } from "../../ds/Pill";
 import { ago } from "../../../../src/view-model/time";
 import type { BoardState } from "../../../../src/canvas/scan";
 import { BOARD_STATUSES, type BoardStatus } from "../../../../src/canvas/schema";
 import type { RevisionRow } from "../../../../src/canvas/store";
-import { authorLabel, PROBLEM_WORDS, STATUS_WORDS, taskOf } from "./BoardFrame";
+import { authorLabel, originWords, PROBLEM_WORDS, STATUS_WORDS } from "./BoardFrame";
 import { sectionTitle } from "./canvas-layout";
 import { boardKeyOf } from "./CanvasStage";
 
@@ -29,17 +29,20 @@ const short = (hash: string) => hash.slice(0, 7);
 const nowSeconds = () => Date.now() / 1000;
 
 function BoardRow({ board, selected, onSelect }: { board: BoardState; selected: boolean; onSelect: () => void }) {
-  const status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft, task = taskOf(board.view);
+  const status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft;
   const problem = board.problem ? PROBLEM_WORDS[board.problem] : null;
-  return <Button variant="quiet" aria-pressed={selected} className={`cv-row${board.incoming ? " cv-row--incoming" : ""}`} onClick={onSelect}>
+  const title = board.title || board.id;
+  const row = <SelectableRow layout="list" selected={selected} onClick={onSelect} title={title}>
     {board.incoming && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
-    <span className="cv-row__text"><strong>{board.title || board.id}</strong>
+    <span className="cv-row__text"><strong>{title}</strong>
       {board.incoming
-        ? <span className="cv-cap"><strong className="cv-strong">Incoming</strong> · {authorLabel(board.author)}{task ? <> · task <code className="cv-mono">{task}</code></> : null}</span>
+        ? <span className="cv-cap"><strong className="cv-strong">Incoming</strong> · {originWords(board)}</span>
         : <code className="cv-mono cv-muted">{board.file}</code>}
     </span>
     {problem ? <Pill tone={problem.tone}>{problem.short}</Pill> : <Pill tone={status.tone}>{status.label}</Pill>}
-  </Button>;
+  </SelectableRow>;
+  // Incoming rows sit indented under the base board they change.
+  return board.incoming ? <div className="cv-row-indent">{row}</div> : row;
 }
 
 function BoardList({ boards, sections, selected, onSelect }: { boards: BoardState[]; sections: Map<string, string>; selected: string | null; onSelect: (key: string) => void }) {
@@ -77,9 +80,10 @@ function SelectedBoard({ board, revisions, onStatus, onShowRevisions, busy }: {
   return <section className="cv-selected" aria-labelledby="cv-selected-title">
     <div className="cv-selected__facts">
       <h2 id="cv-selected-title" className="cv-selected__title">{board.title || board.id}</h2>
+      {board.status_note && <span className="cv-cap" data-status-note="">Shown as {STATUS_WORDS[board.status]?.label ?? board.status}: {board.status_note}.</span>}
       <code className="cv-mono cv-muted">{board.file}{board.viewport ? ` · ${board.viewport}` : ""}{revisionCount !== null ? ` · ${revisionCount} ${revisionCount === 1 ? "revision" : "revisions"}` : ""}</code>
       {latest && <span className="cv-cap">{lastChangeWords(latest)}</span>}
-      {board.incoming && <span className="cv-cap">Incoming from {authorLabel(board.author)}. It reaches the base view when its task's changes are merged.</span>}
+      {board.incoming && <span className="cv-cap">Incoming from {originWords(board)}. It reaches the base view when {board.view.startsWith("task:") ? "its task's" : "that checkout's"} changes are merged.</span>}
     </div>
     {!board.incoming && <div className="cv-selected__status">
       <span className="cv-label" id="cv-status-label">Status</span>

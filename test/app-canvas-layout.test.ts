@@ -68,3 +68,20 @@ test("sectionTitle uses a known title, else reads the id's dashes and underscore
   expect(sectionTitle(new Map(), "sign-in")).toBe("sign in");
   expect(sectionTitle(new Map(), "plans__v2")).toBe("plans v2");
 });
+
+test("a board widened by a viewport preset pushes the boards to its right in the same row, not other rows (R23)", async () => {
+  const { layoutBoards, sectionAnchors } = await import("../app/src/screens/canvas/CanvasStage");
+  const state = (b: BoardEntry) => ({ ...b, view: "base", hash: null, incoming: false });
+  const boards = [state({ ...board("a", 10, 0), section: "s1" }), state({ ...board("b", 460, 0), section: "s2" }), state(board("c", 460, 600))];
+  const laid = layoutBoards(boards, b => b.id === "a" ? 1440 : b.w);
+  const at = (id: string) => laid.find(b => b.id === id)!;
+  expect(at("a")).toMatchObject({ x: 10, w: 1440 });
+  // b was 50 px right of a's 400 px box; it stays 50 px right of the 1440 px frame.
+  expect(at("b").x).toBe(460 + 1040);
+  expect(at("b").x).toBeGreaterThanOrEqual(at("a").x + at("a").w);
+  // c is in another row: it does not move.
+  expect(at("c").x).toBe(460);
+  // b's section label moves with it, clear of a.
+  const s2 = sectionAnchors(laid, new Map()).find(s => s.id === "s2")!;
+  expect(s2.x).toBeGreaterThanOrEqual(at("a").x + at("a").w);
+});

@@ -143,6 +143,14 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   }, [app.canvas, state, store, projectId]);
 
   const boards = state?.boards ?? [];
+  // Frames that loaded while canvas.json was unreadable load again once it is readable (BUG-1).
+  const [reload, setReload] = useState(0);
+  const hadIndexError = useRef(false);
+  useEffect(() => {
+    const broken = !!state?.project.indexError;
+    if (hadIndexError.current && !broken) setReload(n => n + 1);
+    hadIndexError.current = broken;
+  }, [state?.project.indexError]);
   // A board's frame width: the viewport chosen here, else the viewport its index entry names, else its own width.
   const widthFor = (v: Viewport | null | undefined) => v ? VIEWPORT_WIDTHS[v] : undefined;
   const frameWidth = (b: BoardState) => widthFor(viewports[boardKeyOf(b)]) ?? widthFor(b.viewport) ?? b.w;
@@ -233,6 +241,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   const pct = Math.round(pan.view.k * 100);
   const incoming = boards.filter(b => b.incoming).length;
+  const incomingFromTasks = boards.every(b => !b.incoming || b.view.startsWith("task:"));
+  const brokenViews = (state?.views ?? []).filter(v => v.view !== "base" && v.indexError);
   const stageLabel = `Boards, ${pct}% zoom. Arrow keys pan, plus and minus zoom, 0 fits.`;
   const viewportChoice: Viewport | "" = current ? viewports[boardKeyOf(current)] ?? current.viewport ?? "" : "";
 
@@ -245,7 +255,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     {state && <code className="cv-mono cv-muted cv-toolbar__where">{state.project.relPath ?? state.project.root}</code>}
     {state && <><span className="cv-sep" aria-hidden="true" />
       <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">{state.branch ?? "base"}</code>
-        {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap">· base checkout{incoming ? `, ${incoming} incoming from ${incoming === 1 ? "a task" : "tasks"}` : ""}</span>}</span></>}
+        {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap">· base checkout{incoming ? `, ${incoming} incoming${incomingFromTasks ? ` from ${incoming === 1 ? "a task" : "tasks"}` : ""}` : ""}</span>}</span></>}
     <span className="cv-grow" />
     {state && boards.length > 0 && !compare && <>
       <div className="cv-toolbar__group" role="group" aria-label="Zoom">
@@ -286,7 +296,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p>
   </section></div>;
   else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={pan.handlers}
-    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} />;
+    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} />;
 
   return <div className="cv">
     <h1 className="sr-only">{name ? `Canvas · ${name}` : "Canvas"}</h1>
@@ -296,6 +306,10 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       <span className="cv-banner__text"><span><strong>canvas.json could not be read:</strong> <code className="cv-mono">{state.project.indexError}</code>. Showing the last good version.</span>
         <span className="cv-cap">The canvas updates on its own once the file is valid again. Board files still update live.</span></span>
     </div>}
+    {brokenViews.map(v => <div key={v.view} className="cv-banner" role="status" data-view-index-error={v.view}>
+      <span className="cv-banner__text"><span><strong>canvas.json in {v.taskId ? `task ${v.taskId}` : v.view.replace(/^checkout:/, "checkout ")} could not be read:</strong> <code className="cv-mono">{v.indexError}</code>.</span>
+        <span className="cv-cap">Its incoming boards show that view's last good version.</span></span>
+    </div>)}
     {message && <Alert tone="warning" title="Not saved" compact>{message}</Alert>}
     <p className="sr-only" role="status" aria-live="polite">{pan.announce}</p>
     <div className="cv-body">
