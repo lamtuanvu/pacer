@@ -3315,6 +3315,11 @@ browserTest("runs_on_the_chat_row_the_pill_and_the_panel_show_the_same_agent", a
       await page.evaluate(account => { const w = window as any; Object.assign(w.chats[1], { account, backend: "pacer" }); w.bump(); }, account);
       await same("conv-b", mark);
     }
+    // The assistant is set to an agent CLI's account that is gone: the status names no CLI, and none is guessed.
+    await page.evaluate(() => { const w = window as any; w.chats[1].backend = "executor"; w.assistantStatus = { configured: true, available: false, account: "removed", backend: "executor", reason: "Unknown account.", limits: {}, today: { turns: 0, input: 0, output: 0 } }; w.bump(); document.dispatchEvent(new Event("visibilitychange")); });
+    await page.locator("[data-assistant-refusal]").waitFor();
+    await same("conv-b", "RE");
+    expect(await agentPill(page).textContent()).toContain("removed");
   });
 }, 40_000);
 
