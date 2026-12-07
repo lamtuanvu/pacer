@@ -20,7 +20,7 @@ fn strategy(ctx: &Ctx, text: &str) {
     std::fs::write(ctx.pacer_home.join("strategy.yaml"), text).unwrap();
 }
 
-const STRATEGY: &str = "planner: claude-code\naccounts:\n  claude:\n    kind: claude\n    usage: quota\n  ep:\n    kind: endpoint\n    usage: unmetered\n    connection:\n      api: openai-compatible\n      base_url: https://example.test/v1\n      key: env:EP_KEY\n      models: [{id: m1, context: 1000, output: 100, tools: true}]\nrunners:\n  claude-code: {}\n";
+const STRATEGY: &str = "planner: claude-code\naccounts:\n  claude:\n    kind: claude\n    usage: quota\n  ep:\n    kind: endpoint\n    usage: unmetered\n    connection:\n      api: openai-compatible\n      base_url: https://example.test/v1\n      key: env:EP_KEY\n      models: [{id: m1, context: 1000, output: 100, tools: true}]\n  idle:\n    kind: endpoint\n    source: opencode\n    provider: opencode-go\n    usage: metered\nrunners:\n  claude-code: {}\n";
 
 #[test]
 fn redactions_compile_and_mask_keys() {
@@ -87,6 +87,13 @@ async fn refusals_cover_missing_accounts_and_keys() {
         .await
         .unwrap_err();
     assert!(error.message.contains("consumes account quota"));
+    let error = account_usage_check(&ctx, json!({"account": "idle"}))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.message,
+        "No executor on this account has a model yet, so it has no spend to check."
+    );
     assert!(account_stays_forwarded(
         &ctx,
         "account.usage.check",
