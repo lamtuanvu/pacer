@@ -34,13 +34,16 @@ export function useViewPosition(key: string, active: boolean) {
   const onFocus = (event: FocusEvent) => { const node = event.target as HTMLElement; if (roots().some(root => root.contains(node))) { focus = focusId(node); if (!applying) { restoring = false; remember(); } } };
   const saved = workspaceManager.get<ViewPosition | undefined>(key, 'position', undefined);
   const restore = () => {
+   // A page that arrives while the assistant sheet is open (a lazy screen, a late mutation) does not take focus from it.
+   const held = document.activeElement;
+   const away = !!held && held !== document.body && !!held.closest('.pc-aurora-layer');
    applying = true;
    restoreCards();
    if (saved) restorePosition(saved, nodes(), id => {
     const node = roots().flatMap(root => [...root.querySelectorAll<HTMLElement>('[data-focus-id],[name],[id]')]).find(node => focusId(node) === id && !node.closest('[hidden],[inert]'));
-    node?.focus({ preventScroll: true });
+    if (!away) node?.focus({ preventScroll: true });
    });
-   else { const page = document.querySelector<HTMLElement>('.pc-main-scroll'); if (page) page.scrollTop = 0; const heading = roots().flatMap(root => [...root.querySelectorAll<HTMLElement>('#nt-request')])[0] ?? document.querySelector<HTMLElement>('.pc-page-head h1') ?? document.querySelector<HTMLElement>('.pc-topbar h1') ?? roots().flatMap(root => [...root.querySelectorAll<HTMLElement>('h1,h2')])[0] ?? document.getElementById('main-content'); if (heading) { if (!heading.matches('input,textarea')) heading.tabIndex = -1; heading.focus({ preventScroll: true }); } }
+   else { const page = document.querySelector<HTMLElement>('.pc-main-scroll'); if (page) page.scrollTop = 0; const heading = roots().flatMap(root => [...root.querySelectorAll<HTMLElement>('#nt-request')])[0] ?? document.querySelector<HTMLElement>('.pc-page-head h1') ?? document.querySelector<HTMLElement>('.pc-topbar h1') ?? roots().flatMap(root => [...root.querySelectorAll<HTMLElement>('h1,h2')])[0] ?? document.getElementById('main-content'); if (heading && !away) { if (!heading.matches('input,textarea')) heading.tabIndex = -1; heading.focus({ preventScroll: true }); } }
    applying = false;
   };
   restore();
