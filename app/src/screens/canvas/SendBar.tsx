@@ -1,5 +1,5 @@
 /** The bottom of the Comments tab: sends the drafts, says what has not been picked up, and the project's send mode. */
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { Button } from "../../ds/Button";
 import { Switch } from "../../ds/Controls";
 import { ago } from "../../../../src/view-model/time";
@@ -8,20 +8,21 @@ import type { CommentResult } from "../../data/canvas";
 import type { Comments } from "./use-comments";
 
 export function SendBar({ comments: c }: { comments: Comments }) {
-  /** Where it shows is the button that was pressed, so that it comes up where that button is, in sight. An object, so that the same words again count as a new error. */
-  const [error, setError] = useState<{ text: string; at: string } | null>(null);
+  /** Where it shows is the button that was pressed, so that it comes up where that button is, in sight. `n` makes the same words again a new element, announced again. */
+  const [error, setError] = useState<{ text: string; at: string; n: number } | null>(null);
+  const errors = useRef(0);
   const [said, setSaid] = useState("");
   const project = c.projectId, busy = c.busy.has(`send/${project}`);
   const { drafts, draftThreads, startViews, queued } = c.plan;
   const immediate = c.sendMode === "immediate";
   const run = async (at: string, work: () => Promise<CommentResult>, done: string) => {
-    setError(null);
+    // The last error stays until this one's answer, so that nothing moves under a second click of a double click.
     const result = await c.once(`send/${project}`, work);
     if (!result) return;
-    if (result.ok) setSaid(done); else { setSaid(""); setError({ text: result.message ?? "That did not work.", at }); }
+    if (result.ok) { setSaid(done); setError(null); } else { setSaid(""); setError({ text: result.message ?? "That did not work.", at, n: ++errors.current }); }
   };
   // The error moves the button down: a second click of a double click may land on it, and that must not take the focus off the button.
-  const errorAt = (at: string) => error?.at === at ? <p className="cv-error" role="alert" onMouseDown={e => e.preventDefault()}>{error.text}</p> : null;
+  const errorAt = (at: string) => error?.at === at ? <p key={error.n} className="cv-error" role="alert" onMouseDown={e => e.preventDefault()}>{error.text}</p> : null;
   // The project is the one shown when the button was pressed, for every view.
   const send = () => run("send", async () => {
     // Exactly the drafts the label counts, not ones made meanwhile in another tab.

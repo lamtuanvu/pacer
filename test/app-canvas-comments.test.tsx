@@ -405,8 +405,9 @@ test("a failed send keeps the drafts and says why", async () => {
   expect(hasButton(root, /^Send 1 comment$/)).toBe(true);
 });
 
+let gate: ReturnType<typeof later<unknown>> | null = null;
 test("a send error comes up directly above the button that was pressed, once, each time, and leaves focus alone", async () => {
-  const { root } = await open({ project: { ...projectState(), attachments: [attachment()] }, threads: [thread("cth_a", "One", { delivery: "queued" })], handlers: { "canvas.comment.send": () => { throw new Error("Stop its task first."); } } });
+  const { root } = await open({ project: { ...projectState(), attachments: [attachment()] }, threads: [thread("cth_a", "One", { delivery: "queued" })], handlers: { "canvas.comment.send": () => { if (gate) return gate.promise; throw new Error("Stop its task first."); } } });
   await comments(root);
   const newTask = () => button(root, /^Send to a new task instead$/);
   // The test DOM has no layout: elements made from here on note when they are scrolled to or focused.
@@ -429,6 +430,16 @@ test("a send error comes up directly above the button that was pressed, once, ea
     // A second click of a double click can land on the error, which has moved the button down: focus stays where it was.
     expect((await fire(found()[0]!, "mousedown")).defaultPrevented).toBe(true);
   }
+  // Pressed again, the error stays where it is while the request is out, so the button does not move under a double click.
+  const shown = found()[0]!;
+  gate = later<unknown>();
+  await fire(newTask(), "click");
+  expect(found()).toEqual([shown]);
+  // The same words again are a new error: a new element, which is announced again.
+  await act(async () => { gate!.done(Promise.reject(new Error("Stop its task first."))); await tick(); });
+  gate = null;
+  expect(found().length).toBe(1);
+  expect(found()[0]).not.toBe(shown);
   expect(seen).toEqual([]);
 });
 
