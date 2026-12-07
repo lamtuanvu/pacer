@@ -11,7 +11,7 @@ import { replayClaude } from "./assistant-replay";
 
 const events = (): HarnessEvents & { text_: string[] } => {
   const text_: string[] = [];
-  return { text_, text: d => { text_.push(d); }, note: () => {}, context: () => {} };
+  return { text_, text: d => { text_.push(d); }, note: () => {}, context: () => {}, settled: () => Infinity };
 };
 
 describe("harnessFor", () => {
@@ -92,38 +92,44 @@ describe("production runs turns through the harness", () => {
  * recorded CLI output calls `events.context`, and `models: "reported"` only when that run returns models.
  */
 describe("declared capabilities are backed by recorded fixtures", () => {
-  const clis: HarnessCli[] = ["pacer", "claude-code", "codex", "opencode"];
-  const codexPlan = { v: 1 as const, prompt: "q", system: "s", mcpName: "pacer", mcpCommand: "pacer", mcpArgs: ["mcp"], mcpEnvKeys: [], tools: false };
+  const clis = ["claude-code", "codex", "opencode"] as const;
+  const codexPlan = { v: 1 as const, prompt: "q", system: "s", mcpName: "pacer", mcpCommand: "pacer", mcpArgs: ["mcp"], mcpEnvKeys: [], tools: false, listModels: true };
   const claudePlan = { v: 1 as const, prompt: "q", allowedTools: [], tools: false, permissionMode: "dontAsk", cwd: "/tmp/ask", expectVersion: "2.1.332" };
 
-  /** Run the harness for `cli` against its recorded fixture; null when no fixture exists. */
-  async function runRecorded(cli: HarnessCli, codexMode = "deny") {
+  /** Run the harness for `cli` against its recorded output (Claude Code, Codex's model list) or its protocol stand-in (OpenCode). */
+  async function runRecorded(cli: Exclude<HarnessCli, "pacer">, codexMode = "deny") {
     const figures: [number, number][] = [];
-    const ev: HarnessEvents = { text: () => {}, note: () => {}, context: (used, max) => { figures.push([used, max]); } };
+    const ev: HarnessEvents = { text: () => {}, note: () => {}, context: (used, max) => { figures.push([used, max]); }, settled: () => Infinity };
     const ac = new AbortController();
     if (cli === "claude-code") {
       const { child } = replayClaude();
       return { figures, result: await harnessFor(cli).run(claudePlan, child, ev, ac.signal, {}) };
     }
-    if (cli === "codex") {
-      const dir = mkdtempSync(join(tmpdir(), "pacer-harness-codex-"));
-      writeFileSync(join(dir, "mode"), codexMode);
-      const child = spawn(process.execPath, [join(import.meta.dir, "fixtures", "codex-app-server.mjs")], { env: { ...process.env, FAKE_DIR: dir, FAKE_LOG: join(dir, "calls.jsonl") }, stdio: ["pipe", "pipe", "pipe"], cwd: dir });
-      const result = await harnessFor(cli).run(codexPlan, child, ev, ac.signal, { PWD: dir });
-      child.kill("SIGTERM");
+    const dir = mkdtempSync(join(tmpdir(), `pacer-harness-${cli}-`));
+    writeFileSync(join(dir, "mode"), codexMode);
+    const child = spawn(process.execPath, [join(import.meta.dir, "fixtures", cli === "codex" ? "codex-app-server.mjs" : "opencode-acp.mjs")], { env: { ...process.env, FAKE_DIR: dir, FAKE_LOG: join(dir, "calls.jsonl") }, stdio: ["pipe", "pipe", "pipe"], cwd: dir });
+    try {
+      const result = cli === "codex"
+        ? await harnessFor(cli).run(codexPlan, child, ev, ac.signal, { PWD: dir })
+        : await harnessFor(cli).run({ v: 1, prompt: "q", mcpName: "pacer", mcpCommand: "pacer", mcpArgs: ["mcp"], mcpEnvKeys: [], tools: false }, child, ev, ac.signal, { PWD: dir });
       return { figures, result };
-    }
-    return null;
+    } finally { child.kill("SIGTERM"); }
   }
+
+  test("pacer: runs in the native plugin, so it declares nothing a CLI would report", () => {
+    expect(harnessFor("pacer").capabilities({ liveToolsProved: true })).toMatchObject({ contextUsage: false, models: "configured" });
+  });
 
   for (const cli of clis) {
     test(`${cli}: contextUsage and models match what its recording shows`, async () => {
       const caps = harnessFor(cli).capabilities({ liveToolsProved: true });
-      const run = cli === "pacer" ? null : await runRecorded(cli).catch(() => null);
-      if (caps.contextUsage) expect(run?.figures.length).toBe(1);
-      else expect(run?.figures ?? []).toEqual([]);
-      if (caps.models === "reported") expect(run?.result.models?.length).toBeGreaterThan(0);
-      else expect(run?.result.models ?? null).toBeNull();
+      const run = await runRecorded(cli);
+      // The run really answered; a harness that did nothing would prove nothing.
+      expect(run.result.error).toBeNull();
+      expect(run.result.text).not.toBe("");
+      expect(run.figures.length).toBe(caps.contextUsage ? 1 : 0);
+      if (caps.models === "reported") expect(run.result.models?.length).toBeGreaterThan(0);
+      else expect(run.result.models).toBeNull();
     }, 30_000);
   }
 

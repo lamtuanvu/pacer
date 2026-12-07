@@ -57,6 +57,8 @@ export interface CodexPlan {
   /** When false, skip MCP and answer digest-only (caller already adjusted the system prompt). */
   tools: boolean;
   turnId?: string;
+  /** Ask the CLI for its model list after the answer; the host sets it when it holds no fresh list. */
+  listModels?: boolean;
 }
 
 export interface CodexTurnResult {
@@ -79,6 +81,11 @@ export interface CodexTurnHooks {
   /** Ask the CLI for its model list once the turn has ended. */
   wantModels?: boolean;
   modelsTimeoutMs?: number;
+  /**
+   * Called at most once, when the turn completes: the outcome is final. `answered` is true for an answer without an
+   * error. Returns the milliseconds left for asking the CLI anything more.
+   */
+  onSettled?: (answered: boolean) => number;
   signal?: AbortSignal;
 }
 
@@ -251,6 +258,11 @@ export async function runCodexTurn(
   let earlyTurnStatus: string | undefined;
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
   let turnDone: ((status: string) => void) | undefined;
+  /** The turn completed: from here on only a response pacer is waiting for counts, and every request is declined. */
+  let settled = false;
+  let spareMs = Number.POSITIVE_INFINITY;
+  let childClosed = false;
+  const closed = new Promise<void>(resolve => child.once("close", () => { childClosed = true; resolve(); }));
 
   const send = (frame: Json) => {
     if (hooks.signal?.aborted) throw new Error("The turn was cancelled.");
@@ -264,7 +276,7 @@ export async function runCodexTurn(
   const reply = (id: unknown, result: Json) => send({ id, result });
 
   const noteTool = (tool: string, status: string) => {
-    if (tools.length < 64) tools.push({ tool, status });
+    if (!settled && tools.length < 64) tools.push({ tool, status });
   };
 
   const answerApproval = (method: string, params: unknown, id: unknown) => {
@@ -290,7 +302,7 @@ export async function runCodexTurn(
     }
     if (method === MCP_ELICITATION) {
       const server = isRecord(params) ? String(params.serverName ?? "") : "";
-      const allow = toolsEnabled && toolsHealthy && server.toLowerCase() === plan.mcpName.toLowerCase() && isCodexMcpToolApproval(params);
+      const allow = !settled && toolsEnabled && toolsHealthy && server.toLowerCase() === plan.mcpName.toLowerCase() && isCodexMcpToolApproval(params);
       noteTool(allow ? `pacer_${server || plan.mcpName}` : (server || "mcp"), allow ? "allowed" : "denied");
       if (allow) reply(id, { action: "accept", content: null, _meta: null });
       else reply(id, { action: "decline", content: null, _meta: null });
@@ -302,7 +314,11 @@ export async function runCodexTurn(
 
   const onLine = (line: string) => {
     let msg: Json;
-    try { msg = JSON.parse(line) as Json; } catch { return; }
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!isRecord(parsed)) return;
+      msg = parsed;
+    } catch { return; }
     if (msg.id !== undefined && msg.method === undefined) {
       const wait = pending.get(msg.id as number);
       if (!wait) return;
@@ -312,9 +328,11 @@ export async function runCodexTurn(
       return;
     }
     if (typeof msg.method === "string" && msg.id !== undefined) {
-      answerApproval(msg.method, msg.params, msg.id);
+      // A stopped turn writes nothing more; its process is being ended, so an unanswered request is never granted.
+      if (!hooks.signal?.aborted) answerApproval(msg.method, msg.params, msg.id);
       return;
     }
+    if (settled) return;
     if (msg.method === "item/agentMessage/delta") {
       const delta = String((msg.params as Json)?.delta ?? "");
       if (delta) { textParts.push(delta); deltas.push(delta); hooks.onDelta?.(delta); }
@@ -352,6 +370,8 @@ export async function runCodexTurn(
           input = u.inputTokens; output = u.outputTokens; measured = true;
         }
       }
+      settled = true;
+      spareMs = hooks.onSettled?.(status === "completed" && !error && textParts.length > 0) ?? spareMs;
       if (turnDone) turnDone(status);
       else earlyTurnStatus = status;
       return;
@@ -361,6 +381,8 @@ export async function runCodexTurn(
   const rl = createInterface({ input: child.stdout });
   rl.on("line", onLine);
   child.stderr?.resume();
+  // A CLI that exits while pacer writes to it must not surface as an unhandled pipe error.
+  child.stdin.on("error", () => {});
 
   const interrupt = async () => {
     if (threadId && activeTurnId) {
@@ -476,14 +498,18 @@ export async function runCodexTurn(
       error = error ?? (status === "interrupted" ? "The turn was cancelled." : "The Codex turn failed.");
     }
 
-    // The turn is over and its answer streamed: read-only `model/list`, briefly. Refusal, silence or nonsense is no failure.
+    // The turn is over, its answer streamed and its outcome frozen: with time to spare, read-only `model/list`, briefly. Refusal, silence or nonsense is no failure.
     let models: AssistantModel[] | undefined;
-    if (hooks.wantModels && !error && !hooks.signal?.aborted) {
+    const askMs = Math.min(hooks.modelsTimeoutMs ?? MODEL_LIST_MS, spareMs);
+    if (hooks.wantModels && !error && askMs > 0 && !childClosed && !hooks.signal?.aborted) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const listed = await Promise.race([
           request("model/list", {}),
-          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("model list timed out")), hooks.modelsTimeoutMs ?? MODEL_LIST_MS); }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("model list timed out")), askMs);
+            void closed.then(() => reject(new Error("closed")));
+          }),
         ]);
         const found = cleanModels(isRecord(listed) ? listed.data : undefined, m => [m.hidden === true ? null : m.model, m.displayName]);
         if (found.length) models = found;
@@ -523,5 +549,5 @@ export const harness: AssistantHarness<CodexPlan> = {
   id: "codex",
   capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: true, contextUsage: false, models: "reported" }),
   parsePlan: parseCodexPlan,
-  run: async (plan, child, events, signal, env) => harnessResult(await runCodexTurn(child, plan, env, { signal, onDelta: events.text, wantModels: true })),
+  run: async (plan, child, events, signal, env) => harnessResult(await runCodexTurn(child, plan, env, { signal, onDelta: events.text, wantModels: plan.listModels === true, onSettled: events.settled })),
 };

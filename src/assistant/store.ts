@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { taskDatabase } from "../tasks/store";
 import { CoreError } from "../core/errors";
 import type { Ctx } from "../types";
+import type { AskAdapter } from "./ask-mode";
 import type { JournalItem } from "./journal";
 import { cleanModels, storedContext, type AssistantModel, type ContextFigure } from "./reported";
 import { toolLine } from "./tool-lines";
@@ -23,7 +24,7 @@ export function assistantDatabase(ctx: Ctx) {
     CREATE INDEX IF NOT EXISTS assistant_usage_at ON assistant_usage(at);
     CREATE TABLE IF NOT EXISTS assistant_items(id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES assistant_turns(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS assistant_items_turn ON assistant_items(turn_id, seq);
-    CREATE TABLE IF NOT EXISTS assistant_models(account TEXT PRIMARY KEY, models TEXT NOT NULL, at REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS assistant_models(account TEXT PRIMARY KEY, models TEXT NOT NULL, at REAL NOT NULL, adapter TEXT);
   `);
   // A store written before `backend` gained it at the end; the column is nullable and reads as `pacer`.
   if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_settings)").all().some(column => column.name === "backend"))
@@ -34,6 +35,9 @@ export function assistantDatabase(ctx: Ctx) {
   // The last context figure of a conversation (`{used,max,estimated}` as JSON), added the same way.
   if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_conversations)").all().some(column => column.name === "context"))
     db.run("ALTER TABLE assistant_conversations ADD COLUMN context TEXT");
+  // Which CLI reported an account's models, added the same way; a row without one is never offered.
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_models)").all().some(column => column.name === "adapter"))
+    db.run("ALTER TABLE assistant_models ADD COLUMN adapter TEXT");
   db.run("PRAGMA foreign_keys = ON");
   return db;
 }
@@ -142,22 +146,30 @@ export function readConversationContext(ctx: Ctx, conversationId: string): Conte
   return storedContext(assistantDatabase(ctx).query<{ context: string | null }, [string]>("SELECT context FROM assistant_conversations WHERE id=?").get(conversationId)?.context ?? null);
 }
 
-/** Store a conversation's last context figure. A conversation deleted meanwhile has no row to update. */
+/** Store a conversation's last context figure. An estimate never replaces a CLI's own figure; a conversation deleted meanwhile has no row to update. */
 export function writeConversationContext(ctx: Ctx, conversationId: string, figure: ContextFigure): void {
+  if (figure.estimated && readConversationContext(ctx, conversationId)?.estimated === false) return;
   assistantDatabase(ctx).query("UPDATE assistant_conversations SET context=? WHERE id=?").run(JSON.stringify({ used: figure.used, max: figure.max, estimated: figure.estimated }), conversationId);
 }
 
-/** The latest model list a CLI reported for an account, or none. */
-export function readAccountModels(ctx: Ctx, account: string): AssistantModel[] {
-  const row = assistantDatabase(ctx).query<{ models: string }, [string]>("SELECT models FROM assistant_models WHERE account=?").get(account);
+/** The latest model list `adapter` reported for an account, or none. A list from another CLI (the name was reused) is not this account's. */
+export function readAccountModels(ctx: Ctx, account: string, adapter: AskAdapter): AssistantModel[] {
+  const row = assistantDatabase(ctx).query<{ models: string }, [string, string]>("SELECT models FROM assistant_models WHERE account=? AND adapter=?").get(account, adapter);
   if (!row) return [];
   try { return cleanModels(JSON.parse(row.models), m => [m.id, m.name]); } catch { return []; }
 }
 
+const MODELS_FRESH_S = 24 * 3600;
+/** Whether `adapter` reported this account's models within the last day. */
+export function freshAccountModels(ctx: Ctx, account: string, adapter: AskAdapter): boolean {
+  const at = assistantDatabase(ctx).query<{ at: number }, [string, string]>("SELECT at FROM assistant_models WHERE account=? AND adapter=?").get(account, adapter)?.at;
+  return at !== undefined && at <= ctx.now && ctx.now - at < MODELS_FRESH_S;
+}
+
 /** Keep the latest reported model list of an account; an empty list leaves the stored one alone. */
-export function writeAccountModels(ctx: Ctx, account: string, models: AssistantModel[]): void {
+export function writeAccountModels(ctx: Ctx, account: string, adapter: AskAdapter, models: AssistantModel[]): void {
   if (!models.length) return;
-  assistantDatabase(ctx).query("INSERT INTO assistant_models(account,models,at) VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET models=excluded.models,at=excluded.at").run(account, JSON.stringify(models), ctx.now);
+  assistantDatabase(ctx).query("INSERT INTO assistant_models(account,models,at,adapter) VALUES(?,?,?,?) ON CONFLICT(account) DO UPDATE SET models=excluded.models,at=excluded.at,adapter=excluded.adapter").run(account, JSON.stringify(models), ctx.now, adapter);
 }
 
 export function updateCard(ctx: Ctx, turnId: string, cardId: string, patch: Partial<Pick<ActionCard, "state" | "result" | "params" | "summary" | "title" | "editable" | "facts" | "question" | "decidedAt">>): ActionCard {
@@ -249,6 +261,11 @@ export function conversationWindow(ctx: Ctx, conversationId: string, excludeTurn
     out.unshift({ question: r.question, answer: r.answer ?? "" });
   }
   return out;
+}
+
+/** Every answered turn of a conversation, however much of it is sent. */
+export function conversationHistory(ctx: Ctx, conversationId: string, excludeTurnId: string): { question: string; answer: string }[] {
+  return assistantDatabase(ctx).query<{ question: string; answer: string }, [string, string]>("SELECT question,answer FROM assistant_turns WHERE conversation_id=? AND id!=? AND state='done' AND answer IS NOT NULL ORDER BY seq").all(conversationId, excludeTurnId);
 }
 
 /** Deletes text only: usage rows stay so budget figures do not change. */

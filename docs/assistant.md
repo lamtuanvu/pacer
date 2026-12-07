@@ -48,14 +48,25 @@ OpenCode reports neither. Clients branch on these, never on the agent name. A cl
 
 ### Context figure and model list
 
-The turn stream carries `{ "context": { "used", "max", "estimated" } }`. Every turn first shows the host's estimate
-(`estimated: true`: system, digest, question and the history sent, over the account's input limit). A figure the CLI reports
-replaces it (`estimated: false`, `max` is the model's window). The host asks Claude Code for the figure once, after the
-result, for at most 1.5 seconds; a refusal, silence or an invalid number (not finite, negative, or a window over 100 million
-tokens) is ignored and never fails the turn. The last figure is stored with the conversation and returned as `context` by
-`assistant.conversation` (`null` before any turn). A model list a CLI reports is kept per account, replacing the last one,
-with ids limited to 100 plain characters and names to one line of 80, and it is offered as `models` on that account's
-executor row in `assistant.candidates`; until the CLI has reported once, the row shows the configured model.
+The turn stream carries `{ "context": { "used", "max", "estimated" } }`. A harness with `contextUsage` sends only the CLI's
+own figure (`estimated: false`, `max` is the model's window) and never an estimate. Every other harness sends the host's
+estimate (`estimated: true`): the system text, digest, question and the conversation's whole answered history, including
+turns too old to be sent, over the account's input limit. An estimate counts up to that limit, so it can reach 100%.
+
+An answered turn stores its figure with the conversation, returned as `context` by `assistant.conversation` (`null` when
+there is none). An estimate, or a turn that failed, was digest-only or brought no figure, never replaces a figure a CLI reported.
+
+The host asks Claude Code for the figure, and Codex for its model list, once, after the result, for at most 1.5 seconds
+and only when at least 2 seconds would remain before the turn's time limit. The turn's outcome is final at the result:
+anything the CLI sends later is ignored, any tool or permission request is denied, the turn's grant and tools have ended,
+and reaching the time limit does not turn the answer into a timeout. A refusal, silence or an invalid number (not finite,
+negative, or a window that rounds to zero or exceeds 100 million tokens) is ignored and never fails the turn, nor does a
+figure or list that cannot be stored.
+
+A model list a CLI reports is kept per account with the CLI that reported it, replacing the last one; a list from another
+CLI is ignored, so a reused account name never shows the old one's. Codex is asked again only when its list is a day old. Ids are limited
+to 100 plain characters and names to one line of 80. The list is offered as `models` on the account's executor row in
+`assistant.candidates`, followed by the configured and runner models it does not name.
 
 ## Four backends
 

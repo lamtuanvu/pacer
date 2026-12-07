@@ -103,6 +103,11 @@ export interface ClaudeControlTurnHooks {
   /** Called at most once, after the result, with the CLI's own context figure. Setting it asks the CLI for one. */
   onContext?: (used: number, max: number) => void;
   contextTimeoutMs?: number;
+  /**
+   * Called at most once, at the result: the outcome is final. `answered` is true for an answer without an error, which
+   * nothing retries. Returns the milliseconds left for asking the CLI anything more.
+   */
+  onSettled?: (answered: boolean) => number;
   signal?: AbortSignal;
 }
 
@@ -229,7 +234,11 @@ export async function runClaudeControlTurn(
   let error: string | undefined;
   let input = 0, output = 0, cacheRead = 0, cacheWrite = 0, measured = false;
   let sawInit = false;
+  /** The outcome is final. From here on only a response pacer is waiting for counts, and every request is denied. */
   let finished = false;
+  let spareMs = Number.POSITIVE_INFINITY;
+  let childClosed = false;
+  const closed = new Promise<void>(resolve => child.once("close", () => { childClosed = true; resolve(); }));
   let models: AssistantModel[] | undefined;
   const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
 
@@ -246,8 +255,8 @@ export async function runClaudeControlTurn(
       write({ type: "control_request", request_id, request: { subtype, ...extra } }, opts);
     });
 
-  const replyCanUse = (request_id: string, response: Json) => {
-    write({ type: "control_response", response: { subtype: "success", request_id, response } });
+  const replyCanUse = (request_id: string, response: Json, opts: { evenIfAborted?: boolean } = {}) => {
+    write({ type: "control_response", response: { subtype: "success", request_id, response } }, opts);
   };
 
   const denyTool = (request_id: string, toolName: string, toolUseId: string | undefined, reason: string) => {
@@ -323,10 +332,37 @@ export async function runClaudeControlTurn(
     }
   };
 
+  const onControlResponse = (msg: Json) => {
+    if (msg.type !== "control_response" || !isRecord(msg.response)) return false;
+    const response = msg.response;
+    const requestId = typeof response.request_id === "string" ? response.request_id : "";
+    const wait = requestId ? pending.get(requestId) : undefined;
+    if (!wait) return true;
+    pending.delete(requestId);
+    if (response.subtype === "error") wait.reject(new Error(typeof response.error === "string" ? response.error : "control request failed"));
+    else wait.resolve(response.response);
+    return true;
+  };
+
+  /** A line after the result or a stop: it changes nothing, and whatever it asks for is denied. */
+  const onLateLine = (line: string) => {
+    let msg: unknown;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (!isRecord(msg) || onControlResponse(msg)) return;
+    if (msg.type !== "control_request" || typeof msg.request_id !== "string") return;
+    const toolUseId = isRecord(msg.request) && typeof msg.request.tool_use_id === "string" ? msg.request.tool_use_id : undefined;
+    replyCanUse(msg.request_id, { behavior: "deny", message: "this pacer turn has ended", ...(toolUseId ? { toolUseID: toolUseId } : {}) }, { evenIfAborted: true });
+  };
+
   const onLine = (line: string) => {
     if (!line.trim()) return;
+    if (finished || hooks.signal?.aborted) { onLateLine(line); return; }
     let msg: Json;
-    try { msg = JSON.parse(line) as Json; } catch {
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!isRecord(parsed)) throw new Error("not an object");
+      msg = parsed;
+    } catch {
       error = error ?? "malformed Claude control message";
       finished = true;
       for (const [, w] of pending) w.reject(new Error("malformed Claude control message"));
@@ -335,19 +371,7 @@ export async function runClaudeControlTurn(
     }
     if (typeof msg.session_id === "string") session = msg.session_id;
 
-    if (msg.type === "control_response" && isRecord(msg.response)) {
-      const response = msg.response;
-      const requestId = typeof response.request_id === "string" ? response.request_id : "";
-      const wait = requestId ? pending.get(requestId) : undefined;
-      if (!wait) return;
-      pending.delete(requestId);
-      if (response.subtype === "error") {
-        wait.reject(new Error(typeof response.error === "string" ? response.error : "control request failed"));
-        return;
-      }
-      wait.resolve(response.response);
-      return;
-    }
+    if (onControlResponse(msg)) return;
 
     if (msg.type === "control_request" && typeof msg.request_id === "string" && isRecord(msg.request)) {
       const request_id = msg.request_id;
@@ -433,12 +457,16 @@ export async function runClaudeControlTurn(
       }
       for (const [, w] of pending) w.reject(new Error("Claude turn ended"));
       pending.clear();
+      if (!sawInit && !error) error = "claude stream-json init event was missing";
+      spareMs = hooks.onSettled?.(!error && textParts.some(Boolean)) ?? spareMs;
     }
   };
 
   const rl = createInterface({ input: child.stdout });
   rl.on("line", onLine);
   child.stderr?.resume();
+  // A CLI that exits while pacer writes to it ends the turn through its close, not through an unhandled pipe error.
+  child.stdin.on("error", () => {});
 
   const interruptThenKill = () => {
     // Fire interrupt without waiting for a reply; then escalate to signals.
@@ -544,26 +572,25 @@ export async function runClaudeControlTurn(
     // Wait until result, cancel, or child close.
     await new Promise<void>((resolve) => {
       if (finished || hooks.signal?.aborted) { resolve(); return; }
-      const done = () => resolve();
-      child.once("close", done);
       const tick = setInterval(() => {
-        if (finished || hooks.signal?.aborted) { clearInterval(tick); resolve(); }
+        if (finished || childClosed || hooks.signal?.aborted) { clearInterval(tick); resolve(); }
       }, 10);
       tick.unref?.();
     });
 
     if (!sawInit && !error) error = "claude stream-json init event was missing";
 
-    // The answer has streamed already. Ask for the figure on the still-open session, briefly; a refusal, a
-    // silence or nonsense never fails the turn.
-    if (hooks.onContext && finished && !error && !hooks.signal?.aborted) {
+    // The answer has streamed already and the outcome is frozen. Ask for the figure on the still-open session, briefly
+    // and only with time to spare; a refusal, a silence or nonsense never fails the turn.
+    const askMs = Math.min(hooks.contextTimeoutMs ?? CONTEXT_REQUEST_MS, spareMs);
+    if (hooks.onContext && finished && !error && askMs > 0 && !childClosed && !hooks.signal?.aborted) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const raw = await Promise.race([
           controlRequest("get_context_usage"),
           new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error("context request timed out")), hooks.contextTimeoutMs ?? CONTEXT_REQUEST_MS);
-            child.once("close", () => reject(new Error("closed")));
+            timer = setTimeout(() => reject(new Error("context request timed out")), askMs);
+            void closed.then(() => reject(new Error("closed")));
           }),
         ]);
         const figure = isRecord(raw) ? contextFigure(raw.totalTokens, raw.maxTokens) : null;
@@ -614,5 +641,5 @@ export const harness: AssistantHarness<ClaudeControlPlan> = {
   id: "claude",
   capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: true, contextUsage: true, models: "reported" }),
   parsePlan: parseClaudeControlPlan,
-  run: async (plan, child, events, signal) => harnessResult(await runClaudeControlTurn(child, plan, { signal, onDelta: events.text, onContext: events.context })),
+  run: async (plan, child, events, signal) => harnessResult(await runClaudeControlTurn(child, plan, { signal, onDelta: events.text, onContext: events.context, onSettled: events.settled })),
 };

@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUNDLED } from "../plugins/bundled";
 import { parseClaudeRun, parseRun } from "../plugins/assistant-executor/index";
-import { admit, ask, assistantGrantFor, assistantStatus, cancel, candidates, deleteConversations, pruneConversationDirs, saveSettings, selfTest } from "../src/assistant/service";
+import { admit, ask, assistantGrantFor, assistantStatus, cancel, candidates, deleteConversations, pruneConversationDirs, saveSettings, selfTest, subscribeTurn } from "../src/assistant/service";
+import { authorizeAssistantGrant } from "../src/dispatch/work";
+import { assistantTurnById } from "../src/assistant/turn-tools";
 import { judge } from "../src/assistant/selftest";
 import {
   askConfig, askSystem, ASK_MCP_ENV_KEYS, CLAUDE_ALLOWED_PACER_TOOLS, CLAUDE_ASK_DISALLOWED, CLAUDE_ASK_SETTINGS,
@@ -18,7 +20,7 @@ import {
   assertCodexAskThreadGates, CODEX_ASK_FEATURES_OFF, CODEX_ASK_OVERRIDABLE_LAYERS,
   codexAskThreadConfig, codexMcpEnv, codexMcpHealthy, codexMcpServersOff, isCodexMcpToolApproval, parseCodexPlan,
 } from "../src/assistant/codex-turn";
-import { getTurn, readBackendSession, readSettings, writeBackendSession, writeSettings } from "../src/assistant/store";
+import { assistantDatabase, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, writeBackendSession, writeSettings } from "../src/assistant/store";
 import type { AssistantScope } from "../src/assistant/types";
 import type { Strategy } from "../src/config/strategy";
 import type { Status } from "../src/engine/status";
@@ -583,7 +585,7 @@ function claudeSetup() {
     runners: {}, dispatch: { reservePct: 0 },
   }) as unknown as Strategy;
   const deps = { strategy, status, keys: async () => [], read, cards: { task: () => null } };
-  const mode = (m: "absent" | "deny" | "leak" | "partial" | "slow" | "leak-on-resume" | "init-tools" | "init-mcp" | "mcp-failed" | "mcp-failed-hook" | "missing-init" | "hook" | "extra-plugin" | "slash-commands" | "agents-leak") =>
+  const mode = (m: "absent" | "deny" | "leak" | "partial" | "slow" | "leak-on-resume" | "init-tools" | "init-mcp" | "mcp-failed" | "mcp-failed-hook" | "missing-init" | "hook" | "extra-plugin" | "slash-commands" | "agents-leak" | "window") =>
     writeFileSync(join(dir, "mode"), m);
   const calls = () => existsSync(join(dir, "calls.jsonl"))
     ? readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l) as { argv: string[]; cwd: string; stdin: string; env: Record<string, string> })
@@ -1083,3 +1085,88 @@ describe("codex ask mode", () => {
 });
 
 
+
+describe("after the answer", () => {
+  const CLAUDE_FIGURE = { used: 568, max: 1_000_000, estimated: false };
+  async function inWindow(o: ReturnType<typeof claudeSetup>, text = "What needs me?", more: { conversationId?: string } = {}) {
+    const started = await ask(o.ctx, { text, scope, requestId: req(), ...more }, o.deps);
+    for (let i = 0; i < 2000 && !existsSync(join(o.dir, "in-window")); i++) await Bun.sleep(5);
+    expect(existsSync(join(o.dir, "in-window"))).toBe(true);
+    return started;
+  }
+
+  test("a Claude turn keeps its answer through late noise, and its grant and tools end with the answer", async () => {
+    const o = claudeSetup(), { ctx, deps } = o;
+    expect((await selfTest(ctx, "work", deps)).passed).toBe(true);
+    o.mode("window");
+    const s = await inWindow(o);
+    // The CLI is still running and asking: the turn is live, but a tool call over MCP has nothing left to use.
+    expect(getTurn(ctx, s.turnId)!.state).toBe("running");
+    expect(assistantTurnById(s.turnId)).toBeNull();
+    expect(assistantGrantFor(s.turnId)).toBeNull();
+    const token = o.calls().at(-1)!.env[CLAUDE_GRANT_ENV]!;
+    expect(token).toMatch(/^pag_/);
+    expect(() => authorizeAssistantGrant(ctx, token)).toThrow(/Expired or revoked assistant grant/);
+    writeFileSync(join(o.dir, "go"), "");
+    expect(await finished(ctx, s.turnId)).toMatchObject({ state: "done", answer: "answer to: What needs me?" });
+    const frames: any[] = []; subscribeTurn(s.turnId, f => frames.push(f));
+    // A CLI that reports its own figure gets no estimate.
+    expect(frames.filter(f => f.context).map(f => f.context)).toEqual([CLAUDE_FIGURE]);
+    expect(readConversationContext(ctx, s.conversationId)).toEqual(CLAUDE_FIGURE);
+    expect(readAccountModels(ctx, "work", "claude-code")).toEqual([{ id: "opus", name: "Opus" }]);
+
+    // A turn without a figure (the CLI exits at its result) and a digest-only turn leave the figure alone.
+    for (const mode of ["absent", "mcp-failed"] as const) {
+      o.mode(mode);
+      const next = await ask(ctx, { text: "And now?", conversationId: s.conversationId, scope, requestId: req() }, deps);
+      expect((await finished(ctx, next.turnId)).state).toBe("done");
+      const seen: any[] = []; subscribeTurn(next.turnId, f => seen.push(f));
+      expect(seen.filter(f => f.context)).toEqual([]);
+      expect(readConversationContext(ctx, s.conversationId)).toEqual(CLAUDE_FIGURE);
+    }
+  }, 60_000);
+
+  test("a session that had to be reseeded loses its grant at the answer too, and still shows its figure", async () => {
+    const o = claudeSetup(), { ctx, deps } = o;
+    expect((await selfTest(ctx, "work", deps)).passed).toBe(true);
+    const first = await ask(ctx, { text: "hi", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    writeBackendSession(ctx, first.conversationId, { handle: CLAUDE_GONE, account: "work", backend: "executor" });
+    o.mode("window");
+    const s = await inWindow(o, "again", first);
+    expect(assistantTurnById(s.turnId)).toBeNull();
+    expect(assistantGrantFor(s.turnId)).toBeNull();
+    writeFileSync(join(o.dir, "go"), "");
+    expect(await finished(ctx, s.turnId)).toMatchObject({ state: "done", answer: "answer to: again" });
+    expect(readConversationContext(ctx, s.conversationId)).toEqual(CLAUDE_FIGURE);
+  }, 60_000);
+
+  test("figures and models that cannot be stored never cost the answer or leave the grant live", async () => {
+    const o = claudeSetup(), { ctx, deps } = o;
+    expect((await selfTest(ctx, "work", deps)).passed).toBe(true);
+    assistantDatabase(ctx).exec(`
+      CREATE TRIGGER no_models BEFORE INSERT ON assistant_models BEGIN SELECT RAISE(ABORT, 'disk'); END;
+      CREATE TRIGGER no_context BEFORE UPDATE OF context ON assistant_conversations BEGIN SELECT RAISE(ABORT, 'disk'); END`);
+    o.mode("window"); writeFileSync(join(o.dir, "go"), "");
+    const s = await inWindow(o);
+    expect(await finished(ctx, s.turnId)).toMatchObject({ state: "done", answer: "answer to: What needs me?" });
+    expect(assistantGrantFor(s.turnId)).toBeNull();
+    expect(readAccountModels(ctx, "work", "claude-code")).toEqual([]);
+    expect(readConversationContext(ctx, s.conversationId)).toBeNull();
+    expect(existsSync(join(ctx.pacerHome, "runs", "assistant", s.turnId))).toBe(false);
+  }, 60_000);
+
+  test("Codex is asked for its models once, then not while the stored list is fresh", async () => {
+    const { ctx, deps, calls } = codexSetup();
+    expect((await selfTest(ctx, "cx", deps)).passed).toBe(true);
+    const asked = () => calls().filter(c => c.method === "model/list").length;
+    expect(asked()).toBe(0);
+    for (const [at, total] of [[0, 1], [60, 1], [25 * 3600, 2]] as const) {
+      const c = { ...ctx, now: ctx.now + at } as typeof ctx;
+      const s = await ask(c, { text: "q", scope, requestId: req() }, deps);
+      expect((await finished(c, s.turnId)).state).toBe("done");
+      expect(asked()).toBe(total);
+    }
+    expect(readAccountModels(ctx, "cx", "codex").length).toBeGreaterThan(0);
+  }, 60_000);
+});

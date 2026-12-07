@@ -4,7 +4,9 @@
 //   absent | deny | leak | partial | slow | leak-on-resume
 //   init-tools | init-mcp | mcp-failed | missing-init | hook
 //   extra-plugin | slash-commands | agents-leak | malformed
-import { appendFileSync, readFileSync } from "node:fs";
+//   window        — stay open after the result; `get_context_usage` gets noise, then (once `go` exists) a figure
+//   window-silent — stay open after the result and never answer; FAKE_ANSWER_AT delays the result to that time
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
@@ -193,7 +195,7 @@ for await (const line of rl) {
     if (req.subtype === "initialize") {
       out({
         type: "control_response",
-        response: { subtype: "success", request_id, response: { commands: [], models: [], capabilities: [] } },
+        response: { subtype: "success", request_id, response: { commands: [], models: mode.startsWith("window") ? [{ value: "opus", displayName: "Opus" }] : [], capabilities: [] } },
       });
       // Real Claude emits system/init after the first user message, not after initialize.
     } else if (req.subtype === "mcp_status") {
@@ -201,6 +203,15 @@ for await (const line of rl) {
         type: "control_response",
         response: { subtype: "success", request_id, response: mcpStatusResponse() },
       });
+    } else if (req.subtype === "get_context_usage" && mode.startsWith("window")) {
+      writeFileSync(`${import.meta.dir}/in-window`, String(process.pid));
+      if (mode === "window-silent") continue;
+      console.log("not-json");
+      out({ type: "system", subtype: "hook_started", hook_event_name: "Stop" });
+      out({ type: "assistant", message: { content: [{ type: "text", text: " AND MORE" }] } });
+      out({ type: "control_request", request_id: "req_late", request: { subtype: "can_use_tool", tool_name: "mcp__pacer__snapshot", tool_use_id: "tu_late", input: {} } });
+      for (let i = 0; i < 100 && !existsSync(`${import.meta.dir}/go`); i++) await Bun.sleep(10);
+      out({ type: "control_response", response: { subtype: "success", request_id, response: { totalTokens: 568, maxTokens: 1_000_000 } } });
     } else if (req.subtype === "interrupt") {
       out({ type: "control_response", response: { subtype: "success", request_id, response: {} } });
       process.exit(0);
@@ -244,7 +255,7 @@ for await (const line of rl) {
       });
     }
     // Give the host a tick to answer can_use_tool, then finish the turn.
-    await Bun.sleep(20);
+    await Bun.sleep(process.env.FAKE_ANSWER_AT ? Math.max(20, Number(process.env.FAKE_ANSWER_AT) - Date.now()) : 20);
     if (session === GONE) {
       out({ type: "result", is_error: true, result: "Session not found" });
       process.exit(1);
@@ -264,6 +275,7 @@ for await (const line of rl) {
       type: "result", subtype: "success", result: text,
       usage: { input_tokens: 90, output_tokens: 5, cache_read_input_tokens: 10, cache_creation_input_tokens: 0 },
     });
+    if (mode.startsWith("window")) continue;
     process.exit(0);
   }
 }

@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { callOp } from "../src/api/ops";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
 import { admit, ask, assistantStatus, cancel, candidates, runAssistantTool, type AssistantDeps, subscribeTurn } from "../src/assistant/service";
-import { deleteConversations, getTurn, readAccountModels, readSettings, usageToday, writeAccountModels, writeSettings } from "../src/assistant/store";
+import { assistantDatabase, deleteConversations, finishTurn, freshAccountModels, getTurn, readAccountModels, readConversationContext, readSettings, startTurn, usageToday, writeAccountModels, writeConversationContext, writeSettings } from "../src/assistant/store";
 import { forwardAssistantFact } from "../src/assistant/delta";
 import type { Strategy } from "../src/config/strategy";
 import type { Status } from "../src/engine/status";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { withLock } from "../src/core/lock";
+import { cleanModel, contextFigure } from "../src/assistant/reported";
 import { fakeCtx } from "./helpers";
 
 const strategy = (o: { planner?: string; reservePct?: number } = {}) => ({
@@ -497,6 +498,7 @@ describe("context figure and model list", () => {
     const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
     await finished(ctx, s.turnId);
     const figures = ctxFrames(s.turnId);
+    // The pacer backend declares no figure of its own, so its estimate comes first.
     expect(figures.map(f => f.estimated)).toEqual([true, false]);
     expect(figures.at(-1)).toEqual({ used: 5000, max: 200_000, estimated: false });
     expect((await conversationOf(ctx, s.conversationId)).context).toEqual({ used: 5000, max: 200_000, estimated: false });
@@ -514,35 +516,115 @@ describe("context figure and model list", () => {
     const { ctx } = setup();
     forwardAssistantFact("turn-unknown", { context: { used: 1, max: 2 } });
     forwardAssistantFact("turn-unknown", { models: [{ id: "a", name: "A" }] });
-    expect(readAccountModels(ctx, "ep")).toEqual([]);
+    expect(readAccountModels(ctx, "ep", "opencode")).toEqual([]);
+  });
+
+  test("an estimate never replaces a stored real figure, live or stored; a real one always does", async () => {
+    const { ctx, deps } = setup();
+    const first = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    const real = { used: 100, max: 200_000, estimated: false };
+    writeConversationContext(ctx, first.conversationId, real);
+    const second = await ask(ctx, { text: "q2", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    await finished(ctx, second.turnId);
+    expect(ctxFrames(second.turnId)).toEqual([]);
+    expect(readConversationContext(ctx, first.conversationId)).toEqual(real);
+    writeConversationContext(ctx, first.conversationId, { used: 1, max: 2, estimated: true });
+    expect(readConversationContext(ctx, first.conversationId)).toEqual(real);
+    writeConversationContext(ctx, first.conversationId, { ...real, used: 300 });
+    expect(readConversationContext(ctx, first.conversationId)).toMatchObject({ used: 300 });
+    // A stored value that does not validate is not a real figure.
+    assistantDatabase(ctx).run("UPDATE assistant_conversations SET context='junk'");
+    writeConversationContext(ctx, first.conversationId, { used: 1, max: 2, estimated: true });
+    expect(readConversationContext(ctx, first.conversationId)).toEqual({ used: 1, max: 2, estimated: true });
+  });
+
+  test("a failed turn stores no figure", async () => {
+    const { ctx, deps } = setup({ reply: async (_c, params) => { forwardAssistantFact((params as { turnId: string }).turnId, { context: { used: 5, max: 10 } }); throw new Error("boom"); } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    expect((await finished(ctx, s.turnId)).state).toBe("error");
+    expect(readConversationContext(ctx, s.conversationId)).toBeNull();
+  });
+
+  test("the estimate counts the whole history, past the 20 turns and 24 KiB that are sent, and can fill the meter", async () => {
+    const { ctx, deps, calls } = setup();
+    const first = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    const before = ctxFrames(first.turnId)[0].used;
+    const add = (n: number, text: string, state: "done" | "error" = "done") => { for (let i = 0; i < n; i++) {
+      const t = startTurn(ctx, { conversationId: first.conversationId, question: "x", scope, account: "ep" });
+      finishTurn(ctx, t.turnId, { state, answer: text });
+    } };
+    add(30, "a".repeat(4000));
+    add(5, "z".repeat(40_000), "error");
+    const second = await ask(ctx, { text: "q", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    await finished(ctx, second.turnId);
+    const figure = ctxFrames(second.turnId)[0];
+    expect(calls[1].history.length).toBeLessThan(20);
+    expect(figure.used).toBeGreaterThan(before + 30_000);
+    expect(figure.used / figure.max).toBeGreaterThan(0.9);
+    add(10, "a".repeat(4000));
+    const third = await ask(ctx, { text: "q", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    await finished(ctx, third.turnId);
+    expect(ctxFrames(third.turnId)[0]).toEqual({ used: 32_000, max: 32_000, estimated: true });
+  });
+
+  test("a figure that cannot be stored leaves the turn finished", async () => {
+    const { ctx, deps } = setup();
+    assistantDatabase(ctx).exec("CREATE TRIGGER no_context BEFORE UPDATE OF context ON assistant_conversations BEGIN SELECT RAISE(ABORT, 'disk'); END");
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    expect((await finished(ctx, s.turnId)).state).toBe("done");
+    expect(readConversationContext(ctx, s.conversationId)).toBeNull();
   });
 
   test("the latest model list per account is kept and offered on the executor row that reports models", async () => {
-    const { ctx, deps } = setup({ reply: async (_c, params) => { forwardAssistantFact((params as { turnId: string }).turnId, { models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }] }); return { message: "ok", usage }; } });
+    const { ctx, deps } = setup({ reply: async (_c, params) => { forwardAssistantFact((params as { turnId: string }).turnId, { models: [{ id: "opus", name: "Opus" }] }); return { message: "ok", usage }; } });
     const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
     await finished(ctx, s.turnId);
-    expect(readAccountModels(ctx, "ep")).toEqual([{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }]);
-    writeAccountModels(ctx, "ep", [{ id: "haiku", name: "Haiku" }]);
-    expect(readAccountModels(ctx, "ep")).toEqual([{ id: "haiku", name: "Haiku" }]);
-    expect(readAccountModels(ctx, "other")).toEqual([]);
+    // The pacer backend runs no CLI, so it has no list to keep.
+    expect(readAccountModels(ctx, "ep", "opencode")).toEqual([]);
+    writeAccountModels(ctx, "a", "codex", [{ id: "x", name: "X" }]);
+    writeAccountModels(ctx, "a", "codex", [{ id: "y", name: "Y" }]);
+    expect(readAccountModels(ctx, "a", "codex")).toEqual([{ id: "y", name: "Y" }]);
+    expect(freshAccountModels(ctx, "a", "codex")).toBe(true);
+    expect(freshAccountModels({ ...ctx, now: ctx.now + 25 * 3600 }, "a", "codex")).toBe(false);
+    // The same name on another CLI, or a row from before the adapter was kept, offers nothing.
+    expect(readAccountModels(ctx, "a", "claude-code")).toEqual([]);
+    expect(freshAccountModels(ctx, "a", "claude-code")).toBe(false);
+    assistantDatabase(ctx).run("UPDATE assistant_models SET adapter=NULL");
+    expect(readAccountModels(ctx, "a", "codex")).toEqual([]);
+    expect(readAccountModels(ctx, "other", "codex")).toEqual([]);
 
     const claudeHome = join(ctx.home, "claude-work");
     mkdirSync(claudeHome, { recursive: true, mode: 0o700 });
     const st = () => ({
       planner: { agent: "claude-code", account: "work" },
       accounts: {
-        work: { kind: "claude", source: "pacer", home: claudeHome, model: "sonnet", name: "work" },
+        work: { kind: "claude", source: "pacer", home: claudeHome, model: "claude-opus-5-5", name: "work" },
         ep: { kind: "endpoint", model: null, connection: { api: "openai-compatible", base_url: "http://x/v1", key: "none", models: [{ id: "m1" }] } },
       },
-      runners: {}, dispatch: { reservePct: 0 },
+      runners: { r: { id: "claude-code#work", account: "work", model: "claude-haiku-5" } }, dispatch: { reservePct: 0 },
     }) as unknown as Strategy;
     const proved = { strategy: st, status: status(), selfTest: () => ({ ok: true, liveTools: true }) };
     const row = () => candidates(ctx, proved).find(r => r.account === "work" && r.backend === "executor")!;
-    // Nothing reported yet: the configured model stands.
-    expect(row().models).toEqual([{ id: "sonnet", name: "sonnet" }]);
-    writeAccountModels(ctx, "work", [{ id: "opus", name: "Opus 5.5" }, { id: "sonnet", name: "Sonnet 5.5" }]);
-    expect(row().models).toEqual([{ id: "opus", name: "Opus 5.5" }, { id: "sonnet", name: "Sonnet 5.5" }]);
+    // The configured and runner models stay in the list, whatever the CLI calls its own.
+    const configured = [{ id: "claude-opus-5-5", name: "claude-opus-5-5" }, { id: "claude-haiku-5", name: "claude-haiku-5" }];
+    expect(row().models).toEqual(configured);
+    writeAccountModels(ctx, "work", "claude-code", [{ id: "opus", name: "Opus 5.5" }, { id: "claude-haiku-5", name: "Haiku 5" }]);
+    expect(row().models).toEqual([{ id: "opus", name: "Opus 5.5" }, { id: "claude-haiku-5", name: "Haiku 5" }, configured[0]!]);
+    // The name now belongs to another CLI's account: the old CLI's list is not offered.
+    writeAccountModels(ctx, "work", "codex", [{ id: "gpt-x", name: "GPT" }]);
+    expect(row().models).toEqual(configured);
     // A pacer row never takes a CLI's list.
     expect(candidates(ctx, proved).find(r => r.account === "ep" && r.backend === "pacer")!.models).toEqual([{ id: "m1", name: "m1" }]);
+  });
+
+  test("a reported name is cut between characters and a window that rounds to nothing is refused", () => {
+    const { name } = cleanModel("m", "x".repeat(79) + "\u{1F600}\u{1F600}")!;
+    expect(name.isWellFormed()).toBe(true);
+    expect(name.endsWith("\u{1F600}")).toBe(true);
+    expect(cleanModel("m", "a\ud83d")!.name.isWellFormed()).toBe(true);
+    expect(contextFigure(0, 0.3)).toBeNull();
+    expect(contextFigure(0.2, 0.5)).toEqual({ used: 0, max: 1 });
   });
 });

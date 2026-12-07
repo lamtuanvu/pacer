@@ -25,7 +25,7 @@ const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS assistant_usage_at ON assistant_usage(at);
     CREATE TABLE IF NOT EXISTS assistant_items(id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES assistant_turns(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS assistant_items_turn ON assistant_items(turn_id, seq);
-    CREATE TABLE IF NOT EXISTS assistant_models(account TEXT PRIMARY KEY, models TEXT NOT NULL, at REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS assistant_models(account TEXT PRIMARY KEY, models TEXT NOT NULL, at REAL NOT NULL, adapter TEXT);
   ";
 
 /// One integer setting: `z.number().int().min(min).max(max).default(default)`.
@@ -197,6 +197,14 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
     // The last context figure of a conversation, added the same way TypeScript adds it.
     if !columns.iter().any(|column| column == "context") {
         db.execute_batch("ALTER TABLE assistant_conversations ADD COLUMN context TEXT")?;
+    }
+    // Which CLI reported an account's models, added the same way TypeScript adds it.
+    let mut probe = db.prepare("PRAGMA table_info(assistant_models)")?;
+    let columns = probe
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|column| column == "adapter") {
+        db.execute_batch("ALTER TABLE assistant_models ADD COLUMN adapter TEXT")?;
     }
     db.execute_batch("PRAGMA foreign_keys = ON")?;
     Ok(db)
@@ -489,7 +497,7 @@ pub fn conversation_turns(db: &Connection, id: &str) -> Result<Option<Vec<Value>
 const MAX_CONTEXT_TOKENS: f64 = 100_000_000.0;
 
 /// `readConversationContext`: the last `{used,max,estimated}` figure of a conversation, or null when none
-/// was stored or the stored one does not validate (finite, `used >= 0`, `0 < max <= 1e8`; `used` capped at `max`).
+/// was stored or the stored one does not validate (finite, `used >= 0`, `0 < max <= 1e8` once rounded; `used` capped at `max`).
 pub fn conversation_context(db: &Connection, id: &str) -> Result<Value> {
     let stored = db
         .query_row(
@@ -505,15 +513,20 @@ pub fn conversation_context(db: &Connection, id: &str) -> Result<Value> {
     let (Some(used), Some(max)) = (figure["used"].as_f64(), figure["max"].as_f64()) else {
         return Ok(Value::Null);
     };
-    if !used.is_finite() || !max.is_finite() || used < 0.0 || max <= 0.0 || max > MAX_CONTEXT_TOKENS
+    // JavaScript's `Math.round` rounds halves up; the window is checked after rounding, as TypeScript checks it.
+    let round = |n: f64| (n + 0.5).floor();
+    let window = round(max);
+    if !used.is_finite()
+        || !max.is_finite()
+        || used < 0.0
+        || window <= 0.0
+        || window > MAX_CONTEXT_TOKENS
     {
         return Ok(Value::Null);
     }
-    // JavaScript's `Math.round` rounds halves up.
-    let round = |n: f64| (n + 0.5).floor() as i64;
     Ok(json!({
-        "used": round(used).min(round(max)),
-        "max": round(max),
+        "used": round(used).min(window) as i64,
+        "max": window as i64,
         "estimated": figure["estimated"] == Value::Bool(true),
     }))
 }
