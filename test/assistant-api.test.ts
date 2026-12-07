@@ -3,7 +3,7 @@ import { callOp } from "../src/api/ops";
 import { handleV2 } from "../src/api/http";
 import { helloBody } from "../src/api/protocol";
 import { v2Hello } from "../src/api/v2-compat";
-import { ask, cancel, refreshCard, runAssistantTool, type AssistantDeps } from "../src/assistant/service";
+import { ask, cancel, refreshCard, runAssistantTool, subscribeTurn, type AssistantDeps } from "../src/assistant/service";
 import { getTurn, readSettings, writeSettings } from "../src/assistant/store";
 import { askCommand, equivalentCommand } from "../src/commands/ask";
 import type { Strategy } from "../src/config/strategy";
@@ -34,6 +34,24 @@ const proposeRetry = (): AssistantDeps["reply"] => { let n = 0; return async (c,
   if (n++ === 0) await invoke(c, o, "propose_action", { op: "dispatch.retry", params: { id: ID }, why: "w" });
   return { message: n === 1 ? "" : "Suggested.", usage };
 }; };
+
+describe("assistant.tool op (executor path)", () => {
+  test("streams a running then a done tool item for the call", async () => {
+    const frames: any[] = [];
+    let out: any;
+    const { ctx, deps } = setup({ reply: async (c, p) => {
+      const turnId = (p as { turnId: string }).turnId;
+      subscribeTurn(turnId, f => frames.push(f));
+      out = await callOp(c, "assistant.tool", { turnId, name: "snapshot", params: {} });
+      return { message: "ok", usage };
+    } });
+    const s = await ask(ctx, { text: "q", scope, requestId: rid() }, deps);
+    await settle(ctx, s.turnId);
+    expect(out).toMatchObject({ name: "snapshot", ok: true });
+    const items = frames.filter(f => f.item?.kind === "tool").map(f => `${f.item.state}:${f.item.rev}`);
+    expect(items).toEqual(["running:1", "done:2"]);
+  });
+});
 
 describe("limits", () => {
   test("the input cap holds before every call: old tool results are dropped first", async () => {

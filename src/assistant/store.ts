@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { taskDatabase } from "../tasks/store";
 import { CoreError } from "../core/errors";
 import type { Ctx } from "../types";
+import type { JournalItem } from "./journal";
+import { toolLine } from "./tool-lines";
 import { type ActionCard, type AssistantBackend, type AssistantLimits, type AssistantRetention, type AssistantScope, type AssistantSettings, type AssistantUsage, type Citation, type ConversationView, type TurnView, assistantLimitsSchema, retentionSchema } from "./types";
 
 /** Assistant tables live in the service's private SQLite store (0600, WAL, secure_delete) under PACER_HOME. */
@@ -18,6 +20,8 @@ export function assistantDatabase(ctx: Ctx) {
     CREATE TABLE IF NOT EXISTS assistant_usage(turn_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, at REAL NOT NULL, account TEXT, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
       cache_read INTEGER, cache_write INTEGER, coverage TEXT NOT NULL DEFAULT 'unknown' CHECK(coverage IN ('measured','partial','unknown')));
     CREATE INDEX IF NOT EXISTS assistant_usage_at ON assistant_usage(at);
+    CREATE TABLE IF NOT EXISTS assistant_items(id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES assistant_turns(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS assistant_items_turn ON assistant_items(turn_id, seq);
   `);
   // A store written before `backend` gained it at the end; the column is nullable and reads as `pacer`.
   if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_settings)").all().some(column => column.name === "backend"))
@@ -55,9 +59,26 @@ const usageOf = (db: ReturnType<typeof assistantDatabase>, id: string): Assistan
   const u = db.query<{ input: number; output: number; cache_read: number | null; cache_write: number | null; coverage: AssistantUsage["coverage"] }, [string]>("SELECT input,output,cache_read,cache_write,coverage FROM assistant_usage WHERE turn_id=?").get(id);
   return u ? { input: u.input, output: u.output, coverage: u.coverage, ...(u.cache_read !== null ? { cacheRead: u.cache_read } : {}), ...(u.cache_write !== null ? { cacheWrite: u.cache_write } : {}) } : null;
 };
+/** The journal items of a turn: the stored rows in `seq` order, or, for a turn stored before items existed, ones built from its question, tool names and answer. */
+const itemsOf = (db: ReturnType<typeof assistantDatabase>, r: TurnRow): JournalItem[] => {
+  const stored = db.query<{ body: string }, [string]>("SELECT body FROM assistant_items WHERE turn_id=? ORDER BY seq").all(r.id);
+  if (stored.length) return stored.map(row => JSON.parse(row.body) as JournalItem);
+  const out: JournalItem[] = [{ id: `${r.id}:q`, turnId: r.id, seq: 1, rev: 1, kind: "question", text: r.question }];
+  let calls: unknown = [];
+  try { calls = JSON.parse(r.tool_calls); } catch { /* an unreadable list synthesises no tool lines */ }
+  for (const call of Array.isArray(calls) ? calls : []) {
+    const name = call && typeof call === "object" ? (call as { name?: unknown }).name : undefined;
+    if (typeof name !== "string") continue;
+    const n = out.length;
+    out.push({ id: `${r.id}:t${n}`, turnId: r.id, seq: n + 1, rev: 1, kind: "tool", name, ...toolLine(name, {}), state: "done", ms: null, output: null, truncated: false });
+  }
+  if (r.state !== "running") out.push({ id: `${r.id}:a`, turnId: r.id, seq: out.length + 1, rev: 1, kind: "answer", text: r.answer ?? "", state: r.state });
+  return out;
+};
 const toView = (db: ReturnType<typeof assistantDatabase>, r: TurnRow): TurnView => ({
   id: r.id, conversationId: r.conversation_id, at: r.at, question: r.question, answer: r.answer, state: r.state, error: r.error, account: r.account,
   usage: usageOf(db, r.id), cards: JSON.parse(r.cards) as ActionCard[], citations: JSON.parse(r.citations) as Citation[], scope: JSON.parse(r.scope) as AssistantScope,
+  items: itemsOf(db, r),
 });
 
 export function startTurn(ctx: Ctx, input: { conversationId?: string; question: string; scope: AssistantScope; account: string | null }): { conversationId: string; turnId: string } {
@@ -79,11 +100,13 @@ export function startTurn(ctx: Ctx, input: { conversationId?: string; question: 
   }).immediate();
 }
 
-export function finishTurn(ctx: Ctx, turnId: string, input: { state: TurnView["state"]; answer?: string | null; error?: string | null; cards?: ActionCard[]; citations?: Citation[]; toolCalls?: unknown[]; usage?: AssistantUsage }): void {
+export function finishTurn(ctx: Ctx, turnId: string, input: { state: TurnView["state"]; answer?: string | null; error?: string | null; cards?: ActionCard[]; citations?: Citation[]; toolCalls?: unknown[]; usage?: AssistantUsage; items?: JournalItem[] }): void {
   const db = assistantDatabase(ctx);
   db.transaction(() => {
-    db.query("UPDATE assistant_turns SET state=?,answer=?,error=?,cards=?,citations=?,tool_calls=? WHERE id=?")
+    const updated = db.query("UPDATE assistant_turns SET state=?,answer=?,error=?,cards=?,citations=?,tool_calls=? WHERE id=?")
       .run(input.state, input.answer ?? null, input.error ?? null, JSON.stringify(input.cards ?? []), JSON.stringify(input.citations ?? []), JSON.stringify(input.toolCalls ?? []), turnId);
+    // The conversation may have been deleted while the turn ran: its items have no turn to belong to, and usage is still recorded.
+    if (updated.changes > 0) for (const item of input.items ?? []) db.query("INSERT OR REPLACE INTO assistant_items(id,turn_id,seq,body) VALUES(?,?,?,?)").run(item.id, turnId, item.seq, JSON.stringify(item));
     if (input.usage) db.query("UPDATE assistant_usage SET input=?,output=?,cache_read=?,cache_write=?,coverage=? WHERE turn_id=?")
       .run(input.usage.input, input.usage.output, input.usage.cacheRead ?? null, input.usage.cacheWrite ?? null, input.usage.coverage, turnId);
     const conv = db.query<{ conversation_id: string }, [string]>("SELECT conversation_id FROM assistant_turns WHERE id=?").get(turnId);

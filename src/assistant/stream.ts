@@ -3,7 +3,7 @@ import { subscribeTurn, type StreamFrame } from "./service";
 const MAX_FRAMES_PER_SECOND = 10;
 
 /**
- * Ephemeral per-turn stream: SSE `data:` frames of `{delta}`, `{status}` or `{done}`. In memory only, so answer text is not
+ * Ephemeral per-turn stream: SSE `data:` frames of `{delta}`, `{status}`, `{item}`, `{snapshot}` or `{done}`. In memory only, so answer text is not
  * written to the event outbox. Deltas are coalesced to at most ten frames a second; the stream closes when the turn ends.
  */
 export function assistantStream(turnId: string): Response {

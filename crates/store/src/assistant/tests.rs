@@ -86,7 +86,7 @@ fn history_reads_retention_and_deletes_match_typescript() {
     let turns = conversation_turns(db, "c-new").unwrap().unwrap();
     assert_eq!(
         turns[0].to_string(),
-        r#"{"id":"t-1","conversationId":"c-new","at":300.5,"question":"q","answer":"a","state":"done","error":null,"account":"ep","usage":{"input":10,"output":20,"coverage":"measured","cacheRead":5},"cards":[{"1":0,"2":0,"id":"k","b":1,"result":"r"}],"citations":[],"scope":{"kind":"task","id":"x"}}"#
+        r#"{"id":"t-1","conversationId":"c-new","at":300.5,"question":"q","answer":"a","state":"done","error":null,"account":"ep","usage":{"input":10,"output":20,"coverage":"measured","cacheRead":5},"cards":[{"1":0,"2":0,"id":"k","b":1,"result":"r"}],"citations":[],"scope":{"kind":"task","id":"x"},"items":[{"id":"t-1:q","turnId":"t-1","seq":1,"rev":1,"kind":"question","text":"q"},{"id":"t-1:a","turnId":"t-1","seq":2,"rev":1,"kind":"answer","text":"a","state":"done"}]}"#
     );
     assert_eq!(turns[1]["usage"], Value::Null);
     assert!(conversation_turns(db, "nope").unwrap().is_none());
@@ -176,4 +176,54 @@ fn an_older_store_gains_the_backend_columns() {
     };
     assert!(columns("assistant_settings").contains(&"backend".to_owned()));
     assert!(columns("assistant_conversations").contains(&"backend_session".to_owned()));
+}
+
+#[test]
+fn items_are_stored_rows_or_synthesised_and_leave_with_their_turn() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    seed(db);
+    db.execute_batch(
+        "UPDATE assistant_turns SET tool_calls='[{\"name\":\"snapshot\"},{\"x\":1},{\"name\":\"odd \\n  name\"}]' WHERE id='t-1';
+         INSERT INTO assistant_items VALUES('t-2:a',  't-2', 2, '{\"id\":\"t-2:a\",\"seq\":2,\"rev\":3}'),('t-2:q','t-2',1,'{\"id\":\"t-2:q\",\"seq\":1,\"rev\":1}');",
+    )
+    .unwrap();
+    let synthesised = turn(db, "t-1").unwrap().unwrap()["items"].to_string();
+    assert_eq!(
+        synthesised,
+        r#"[{"id":"t-1:q","turnId":"t-1","seq":1,"rev":1,"kind":"question","text":"q"},{"id":"t-1:t1","turnId":"t-1","seq":2,"rev":1,"kind":"tool","name":"snapshot","category":"read","verb":"Read","target":"status","state":"done","ms":null,"output":null,"truncated":false},{"id":"t-1:t2","turnId":"t-1","seq":3,"rev":1,"kind":"tool","name":"odd \n  name","category":"other","verb":"Ran","target":"odd name","state":"done","ms":null,"output":null,"truncated":false},{"id":"t-1:a","turnId":"t-1","seq":4,"rev":1,"kind":"answer","text":"a","state":"done"}]"#
+    );
+    let stored = turn(db, "t-2").unwrap().unwrap()["items"].to_string();
+    assert_eq!(
+        stored,
+        r#"[{"id":"t-2:q","seq":1,"rev":1},{"id":"t-2:a","seq":2,"rev":3}]"#
+    );
+    delete_conversations(db, Some("c-new")).unwrap();
+    let left: i64 = db
+        .query_row("SELECT COUNT(*) FROM assistant_items", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn a_running_turn_with_no_items_has_only_its_question() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    seed(db);
+    let items = turn(db, "t-2").unwrap().unwrap()["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn retention_removes_item_rows() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    seed(db);
+    db.execute_batch("INSERT INTO assistant_items VALUES('t-1:q','t-1',0,'{}')")
+        .unwrap();
+    enforce_retention(db, 1_000_000.0, 1, 200).unwrap();
+    let left: i64 = db
+        .query_row("SELECT COUNT(*) FROM assistant_items", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
 }
