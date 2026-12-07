@@ -27,6 +27,17 @@ describe("toolLine", () => {
     for (const part of ["/r", "codex", "a1", "7", "t-1", "t-2"]) expect(t).toContain(part);
     expect(t).not.toContain("zzz");
   });
+  test("control characters and whitespace runs collapse to one clean line", () => {
+    const t = toolLine("task_get", { repo: "a\n\u0007b\t\tc" }).target;
+    expect(t).toBe("repo a b c");
+    expect(/[\u0000-\u001f\u007f]/.test(t)).toBe(false);
+    expect(toolLine("bad\nname\u0007x", {}).target).toBe("bad name x");
+  });
+  test("target clips by code point, never splitting a surrogate pair", () => {
+    const t = toolLine("task_get", { id: "𝒳".repeat(200) }).target;
+    expect(Array.from(t).length).toBe(80);
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(t)).toBe(false);
+  });
   test("target is clipped to 80 characters", () => {
     expect(toolLine("task_get", { id: "x".repeat(500) }).target.length).toBeLessThanOrEqual(80);
   });
@@ -40,6 +51,7 @@ describe("clipForApp", () => {
     const r = clipForApp("a".repeat(5000));
     expect(Buffer.byteLength(r.output)).toBeLessThanOrEqual(APP_OUTPUT_CAP_BYTES);
     expect(r.truncated).toBe(true);
+    expect(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(r.output))).toBe(r.output);
   });
   test("cuts on a character boundary and measures bytes", () => {
     const r = clipForApp("é".repeat(2000) + "😀".repeat(500)); // 2-byte and 4-byte chars

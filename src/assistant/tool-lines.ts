@@ -21,11 +21,13 @@ const TABLE: Record<string, { category: ToolCategory; verb: string; fallback: st
 for (const t of READ_TOOLS) if (!TABLE[t.name]) throw new Error(`tool-lines: no line for ${t.name}`);
 
 const TARGET_MAX = 80;
+/** Model-supplied text becomes one clean line: control characters and whitespace runs collapse to a space, then clip by code point. */
+const oneLine = (text: string): string => Array.from(text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim()).slice(0, TARGET_MAX).join("");
 const scalar = (v: unknown): string | null => typeof v === "string" && v.length > 0 ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : null;
 
 export function toolLine(name: string, args: Record<string, unknown>): { category: ToolCategory; verb: string; target: string } {
   const row = Object.hasOwn(TABLE, name) ? TABLE[name]! : null;
-  if (!row) return { category: "other", verb: "Ran", target: name.slice(0, TARGET_MAX) };
+  if (!row) return { category: "other", verb: "Ran", target: oneLine(name) };
   const a = args && typeof args === "object" ? args : {};
   const parts: string[] = [];
   for (const id of new Set([scalar(a.id), scalar(a.task_id)])) if (id) parts.push(`task ${id}`);
@@ -34,5 +36,5 @@ export function toolLine(name: string, args: Record<string, unknown>): { categor
   const executor = scalar(a.executor); if (executor) parts.push(`executor ${executor}`);
   const account = scalar(a.account); if (account) parts.push(`account ${account}`);
   const target = parts.length ? parts.join(", ") : row.fallback;
-  return { category: row.category, verb: row.verb, target: target.slice(0, TARGET_MAX) };
+  return { category: row.category, verb: row.verb, target: oneLine(target) };
 }

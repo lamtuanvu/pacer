@@ -50,7 +50,7 @@ A turn produces an ordered list of items. Each has an id, a kind, a state and a 
 | question | The user's message | settled |
 | tool line | Title drawn by the host, a projected result cut to 2 KiB with a `truncated` flag | running, done, failed |
 | answer | The model's text, growing while it streams | streaming, settled, failed |
-| proposal | An action card with the host's summary of the action | pending, approved, declined, expired |
+| proposal | An action card with the host's summary of the action | pending, done, failed, dismissed, stale |
 
 - Titles, tool lines, card summaries and receipts come from op names and projected parameters. Model text never appears in them.
 - The tool output shown in the app is the already projected and redacted result, never the raw one. The 32 KiB `RESULT_CAP_BYTES` still applies to what the model sees.
