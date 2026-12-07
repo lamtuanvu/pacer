@@ -189,7 +189,7 @@ function survivorLease(lease: Lease, target: string, installedSince?: number): b
   return true;
 }
 /** True when a macOS process birth (`seconds:micros`) is before `since`; other formats are unknown (false). */
-function startedBefore(birth: string, since: number): boolean {
+export function startedBefore(birth: string, since: number): boolean {
   const seconds = /^(\d+):\d+$/.exec(birth)?.[1];
   return seconds !== undefined && Number(seconds) < since;
 }
