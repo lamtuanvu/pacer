@@ -578,14 +578,28 @@ test("with two waits on one lease, waiting lasts until the last one ends", async
   }
 });
 
-test("an agent that listed a queued comment and addressed it is not sent it again", async () => {
-  const { ctx, agent, id, add } = await setup();
-  const t = await add();
-  await call(ctx, "canvas.comment.send", { id }, HUMAN);
-  const revision = listRevisions(ctx, id, "a.html")[0]!.hash;
-  const address = async () => (await call(agent, "canvas.comment.setState", { thread: t.id, state: "addressed", revision })).thread;
-  expect(await address()).toMatchObject({ state: "addressed", delivery: "queued" });
-  await call(agent, "canvas.comment.list", { id });
-  expect(getThread(ctx, t.id)!.delivery).toBe("queued");
-  expect(await address()).toMatchObject({ state: "addressed", delivery: "addressed" });
+test("N3: another session's list does not settle the holder's comments when the holder addresses the thread", async () => {
+  // `ctx` is external:local and `agent` external:claude-code; every session of each shares that participant.
+  for (const who of ["agent", "ctx"] as const) {
+    const all = await setup(), { ctx, id, add } = all, holder = all[who];
+    const t = await add("comment A");
+    const { attachment: { lease } } = await call<{ attachment: Attachment }>(holder, "canvas.attach", { id });
+    const wait = (o = {}) => call(holder, "canvas.comment.wait", { id, lease, timeout_s: 1, ...o });
+    await call(ctx, "canvas.comment.send", { id }, HUMAN);
+    const { hand_over: first } = await wait();
+    await wait({ confirm: first });
+    await call(ctx, "canvas.comment.reply", { thread: t.id, text: "comment B" }, HUMAN);
+    await call(ctx, "canvas.comment.send", { id }, HUMAN);
+    await call(holder, "canvas.comment.list", { id }); // another session: no lease
+    const revision = listRevisions(ctx, id, "a.html")[0]!.hash;
+    const { thread } = await call(holder, "canvas.comment.setState", { thread: t.id, state: "addressed", revision });
+    expect(thread).toMatchObject({ state: "addressed", delivery: "queued" });
+    const next = await wait({ confirm: first });
+    expect(next.threads.map((x: Thread) => x.comments.filter(c => c.undelivered).map(c => c.text))).toEqual([["comment B"]]);
+    // Addressed once it has it, then confirmed: addressed, and not handed over again.
+    await call(holder, "canvas.comment.setState", { thread: t.id, state: "addressed", revision });
+    expect((await wait({ confirm: next.hand_over })).threads).toEqual([]);
+    expect(getThread(ctx, t.id)!.delivery).toBe("addressed");
+    expect((events(ctx, "canvas_comment").at(-1)!.data as Thread).delivery).toBe("addressed");
+  }
 });

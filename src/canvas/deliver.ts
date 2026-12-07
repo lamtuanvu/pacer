@@ -16,7 +16,7 @@ import type { Ctx } from "../types";
 import { SELECTOR_MAX, TEXT_MAX } from "./anchor";
 import { ATTACH_STALE_S, attach, attachmentOf, detach, isWaiting } from "./attach";
 import { HANDED } from "./attention";
-import { listThreads, markReceived, newBatchId, noteShown, setDelivery, taken, type Thread } from "./comments";
+import { listThreads, markReceived, newBatchId, setDelivery, taken, type Thread } from "./comments";
 import { canvasDatabase, getProject, type ProjectRow } from "./store";
 import { taskView } from "./views";
 
@@ -499,9 +499,7 @@ export function takeComments(ctx: Ctx, projectId: string, view: string, lease: s
     db.query("UPDATE canvas_batches SET target = ?1, error = ?2, handed_at = COALESCE(?4, handed_at), handed_to = ?3, claimed_at = NULL WHERE id = ?5").run(a.participant, PICKUP, lease, handedTo(ctx, id) ? null : ctx.now, id);
     ids.push(...live);
   }
-  const threads = threadsById(ctx, projectId, ids);
-  noteShown(ctx, threads, a.participant);
-  return threads;
+  return threadsById(ctx, projectId, ids);
 }
 
 /** Names one takeComments result, for the agent to pass back as `confirm`. Null for an empty one. */

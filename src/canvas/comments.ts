@@ -107,22 +107,15 @@ const batchMessageOf = (ctx: Ctx, batchId: string): Message | null => byRequest(
 /** The message was claimed by a turn of its recipient, or read. */
 export const taken = (m: Pick<Message, "status"> | null): boolean => m?.status === "delivered" || m?.status === "read";
 
-/** Notes which undelivered comments this agent was shown. It may not have received them: they count as delivered once it acts on them. */
-export function noteShown(ctx: Ctx, threads: Thread[], participant: string): void {
-  const ids = threads.flatMap(t => t.comments.filter(c => c.undelivered).map(c => c.id));
-  if (ids.length) canvasDatabase(ctx).query("UPDATE canvas_comments SET handed_to = ? WHERE id IN (SELECT value FROM json_each(?))").run(participant, JSON.stringify(ids));
-}
-
 /**
- * Marks delivered the thread's sent comments whose message was taken (`by` narrows it to that agent's) or
- * that `by` was shown. Returns whether any sent comment is left undelivered.
+ * Marks delivered the thread's sent comments whose message was taken; `by` narrows it to that agent's
+ * messages. Returns whether any sent comment is left undelivered.
  */
 export function markReceived(ctx: Ctx, threadId: string, by: string | null): boolean {
   const db = canvasDatabase(ctx);
-  const due = db.query<{ id: string; batch_id: string | null; handed_to: string | null }, [string, string]>(
-    "SELECT id, batch_id, handed_to FROM canvas_comments WHERE thread_id = ? AND author = ? AND sent = 1 AND delivered = 0").all(threadId, HUMAN);
+  const due = db.query<{ id: string; batch_id: string | null }, [string, string]>(
+    "SELECT id, batch_id FROM canvas_comments WHERE thread_id = ? AND author = ? AND sent = 1 AND delivered = 0").all(threadId, HUMAN);
   const left = due.filter(c => {
-    if (by !== null && c.handed_to === by) return false;
     const m = c.batch_id === null ? null : batchMessageOf(ctx, c.batch_id);
     return !(m && taken(m) && (by === null || m.to === by));
   });
@@ -171,7 +164,8 @@ export function replyThread(ctx: Ctx, threadId: string, text: string, author: st
 
 /**
  * `addressed` needs the revision that addresses it; `by` is recorded as the addresser. Other states clear that
- * record. An agent addresses only the comments it has: with another one sent, the thread stays queued for it.
+ * record. While a sent comment is not known to have reached the agent, the thread stays queued: repeating
+ * one it has is better than losing one it has not.
  */
 export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, by: string, opts: { revision?: string; expectRev?: number } = {}): Thread {
   if (!THREAD_STATES.includes(state)) throw new CoreError("invalid_input", `unknown thread state ${String(state)}`);
@@ -189,8 +183,13 @@ export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, b
     // An agent cannot have addressed what the person has not sent yet, or what has not reached it.
     const missed = addressed && by !== HUMAN && markReceived(ctx, threadId, by);
     const unsettled = by !== HUMAN && (cur.delivery === "draft" || missed && cur.delivery === "queued");
-    db.query("UPDATE canvas_threads SET state = ?, delivery = ?, addressed_by = ?, addressed_revision = ?, rev = rev + 1, updated_at = ? WHERE id = ?")
-      .run(state, addressed && !unsettled ? "addressed" : cur.delivery, addressed ? by : null, addressed ? opts.revision! : null, ctx.now, threadId);
+    // Already on their way to the agent (a wait returned them, or they are being sent), they end `addressed`, not `delivered`.
+    const onTheWay = missed ? db.query<{ id: string }, [string, string]>(
+      `SELECT b.id FROM canvas_batches b JOIN canvas_threads t ON t.batch_id = b.id WHERE t.id = ? AND b.state = 'queued' AND (b.claimed_at IS NOT NULL
+       OR EXISTS (SELECT 1 FROM canvas_attachments a WHERE a.project_id = b.project_id AND a.view = b.view AND a.lease = b.handed_to AND a.participant = ?))`,
+    ).get(threadId, by)?.id ?? null : null;
+    db.query("UPDATE canvas_threads SET state = ?, delivery = ?, addressed_by = ?, addressed_revision = ?, addressed_batch = ?, rev = rev + 1, updated_at = ? WHERE id = ?")
+      .run(state, addressed && !unsettled ? "addressed" : cur.delivery, addressed ? by : null, addressed ? opts.revision! : null, onTheWay, ctx.now, threadId);
     return load(db, threadId);
   }).immediate();
 }
@@ -199,7 +198,8 @@ export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, b
  * Sets the delivery state of several threads at once and returns the ids it changed. Unknown ids,
  * and threads that do not match `from` or `ofBatch`, are ignored; each changed thread's revision moves.
  * `sentTo` records the recipient, `batch` the batch that now carries the thread. Past `draft`, the
- * thread's comments were sent; from `delivered` on, they reached the agent.
+ * thread's comments were sent; from `delivered` on, they reached the agent. A thread the agent addressed
+ * while its batch was on the way becomes `addressed` instead of `delivered`.
  */
 export function setDelivery(ctx: Ctx, threadIds: string[], state: DeliveryState, opts: { from?: DeliveryState; ofBatch?: string; sentTo?: string; batch?: string } = {}): string[] {
   if (!DELIVERY_STATES.includes(state)) throw new CoreError("invalid_input", `unknown delivery state ${String(state)}`);
@@ -207,7 +207,7 @@ export function setDelivery(ctx: Ctx, threadIds: string[], state: DeliveryState,
   const sent = state !== "draft", delivered = state === "delivered" || state === "read" ? 1 : 0;
   return db.transaction(() => threadIds.filter(id => {
     const changed = db.query(
-      `UPDATE canvas_threads SET delivery = ?1, sent_to = COALESCE(?2, sent_to), batch_id = COALESCE(?3, batch_id), rev = rev + 1, updated_at = ?4
+      `UPDATE canvas_threads SET delivery = CASE WHEN ?1 = 'delivered' AND state = 'addressed' AND addressed_batch = batch_id THEN 'addressed' ELSE ?1 END, sent_to = COALESCE(?2, sent_to), batch_id = COALESCE(?3, batch_id), rev = rev + 1, updated_at = ?4
        WHERE id = ?5 AND (?6 IS NULL OR delivery = ?6) AND (?7 IS NULL OR batch_id = ?7)`,
     ).run(state, opts.sentTo ?? null, opts.batch ?? null, ctx.now, id, opts.from ?? null, opts.ofBatch ?? null).changes > 0;
     if (changed && sent) db.query("UPDATE canvas_comments SET sent = 1, delivered = MAX(delivered, ?) WHERE thread_id = ?").run(delivered, id);

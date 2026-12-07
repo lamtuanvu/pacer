@@ -19,7 +19,7 @@ import { readMessages } from "../messaging/turns";
 import { anchorSchema } from "../canvas/anchor";
 import { attach, attachmentByLease, attachmentOf, detach, listAttachments, markWaiting, type Attachment } from "../canvas/attach";
 import {
-  addThread, agentThread, COMMENT_TEXT_LIMIT, getThread, listThreads, noteShown, replyThread, setDelivery, setThreadState, type Thread,
+  addThread, agentThread, COMMENT_TEXT_LIMIT, getThread, listThreads, replyThread, setDelivery, setThreadState, type Thread,
 } from "../canvas/comments";
 import { confirmComments, deliverDeps, handOverId, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../canvas/deliver";
 import { commentChanges, publishAttachment, publishThreads } from "../canvas/publish";
@@ -209,7 +209,6 @@ export const canvasCommentOps: Record<string, OpDef> = {
       all = all.filter(t => (p.state === undefined || t.state === p.state) && (p.delivery === undefined || t.delivery === p.delivery));
       const limit = p.limit ?? PAGE;
       const page = all.slice(0, limit);
-      if (me !== PERSON) noteShown(ctx, page, me);
       const held = heldBy(ctx, p.id, p.lease, me);
       const reader = me.startsWith("task:") || held.length ? me : null;
       if (reader !== null && page.length) {
