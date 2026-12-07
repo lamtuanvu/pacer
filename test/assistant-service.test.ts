@@ -279,6 +279,21 @@ describe("journal items", () => {
     expect(last.get(`${s.turnId}:t1`).state).toBe("failed");
     expect(frames.at(-1)).toMatchObject({ done: { state: "cancelled" } });
   });
+  test("a turn that finishes done with a tool call still in flight has no running item in its final snapshot", async () => {
+    let release = () => {};
+    const gate = new Promise<void>(r => { release = r; });
+    const { ctx, deps } = setup({ read: async (_c, op) => { if (op === "dispatch.tree") await gate; return { counts: {} }; }, reply: async (c, _p, o) => { void invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" }).catch(() => {}); await Bun.sleep(10); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const t = await finished(ctx, s.turnId);
+    expect(t.state).toBe("done");
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    release();
+    await Bun.sleep(20);
+    const tool = frames[0].snapshot.find((i: any) => i.kind === "tool");
+    expect(tool.state).toBe("failed");
+    expect(frames[0].snapshot.filter((i: any) => i.state === "running")).toEqual([]);
+  });
   test("a late subscriber gets the snapshot first and no stale item frames", async () => {
     const { ctx, deps } = setup({ reply: async (c, _p, o) => { await tools(c, o); return { message: "ok", usage }; } });
     const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
