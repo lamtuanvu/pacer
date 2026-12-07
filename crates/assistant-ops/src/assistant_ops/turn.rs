@@ -1,4 +1,4 @@
-//! Native `assistant.ask` and `assistant.cancel`. Rust applies the caller policy and the Zod
+//! Native `assistant.ask`, `assistant.cancel` and `assistant.summarise`. Rust applies the caller policy and the Zod
 //! params, then hands the turn to Core: the plugin call, the live-turn map and the answer stream
 //! at `/v3/assistant/turns/<turnId>/stream` belong to the TypeScript process that runs the turn
 //! (`src/api/assistant-turn-bridge.ts`).
@@ -16,7 +16,16 @@ pub trait TurnBridge: Send {
 }
 
 pub fn needs_turn_bridge(op: &str) -> bool {
-    matches!(op, "assistant.ask" | "assistant.cancel")
+    matches!(
+        op,
+        "assistant.ask" | "assistant.cancel" | "assistant.summarise"
+    )
+}
+
+/// The refusals TypeScript makes ahead of the handler. A summary can take minutes, so the stdio door
+/// checks it here and forwards the caller's own request, which Core answers beside its others.
+pub fn check(ctx: &Ctx, op: &str, params: Value) -> Result<(), CoreError> {
+    request(ctx, op, params).map(|_| ())
 }
 
 /// The bridge request for `op`, after the refusals TypeScript makes ahead of the handler.
@@ -24,6 +33,7 @@ fn request(ctx: &Ctx, op: &str, params: Value) -> Result<Value, CoreError> {
     refuse(ctx)?;
     let params = match parse(op, params)? {
         Params::Ask(ask) => ask,
+        Params::Id(id) if op == "assistant.summarise" => json!({"id": id}),
         Params::Id(turn) => json!({"turnId": turn}),
         _ => return Err(unavailable("assistant turn bridge unavailable")),
     };
@@ -59,6 +69,10 @@ pub fn assistant_cancel(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     without_bridge(ctx, "assistant.cancel", params)
 }
 
+pub fn assistant_summarise(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    without_bridge(ctx, "assistant.summarise", params)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -87,8 +101,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = ctx(dir.path(), &[]);
         let mut bridge = Recording::default();
-        let params =
-            json!({"text": "hi", "scope": {"kind": "dispatch", "x": 1}, "requestId": "r", "y": 2});
+        let params = json!({"seedFrom": "c", "text": "hi", "scope": {"kind": "dispatch", "x": 1}, "requestId": "r", "y": 2});
         call(&ctx, "assistant.ask", params, &mut bridge)
             .await
             .unwrap();
@@ -100,11 +113,20 @@ mod tests {
         )
         .await
         .unwrap();
+        call(
+            &ctx,
+            "assistant.summarise",
+            json!({"id": "c", "y": 2}),
+            &mut bridge,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             bridge.0,
             [
-                json!({"op": "assistant.ask", "params": {"text": "hi", "scope": {"kind": "dispatch", "days": 7}, "requestId": "r"}}),
+                json!({"op": "assistant.ask", "params": {"text": "hi", "scope": {"kind": "dispatch", "days": 7}, "requestId": "r", "seedFrom": "c"}}),
                 json!({"op": "assistant.cancel", "params": {"turnId": "t"}}),
+                json!({"op": "assistant.summarise", "params": {"id": "c"}}),
             ]
         );
     }

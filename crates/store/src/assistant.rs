@@ -198,6 +198,13 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
     if !columns.iter().any(|column| column == "context") {
         db.execute_batch("ALTER TABLE assistant_conversations ADD COLUMN context TEXT")?;
     }
+    // The summary that stands in for a conversation's turns up to `summary_upto`, added the same way TypeScript adds it.
+    if !columns.iter().any(|column| column == "summary") {
+        db.execute_batch("ALTER TABLE assistant_conversations ADD COLUMN summary TEXT")?;
+    }
+    if !columns.iter().any(|column| column == "summary_upto") {
+        db.execute_batch("ALTER TABLE assistant_conversations ADD COLUMN summary_upto INTEGER")?;
+    }
     // Which CLI reported an account's models, added the same way TypeScript adds it.
     let mut probe = db.prepare("PRAGMA table_info(assistant_models)")?;
     let columns = probe

@@ -419,6 +419,7 @@ describe("backend choice", () => {
     const columns = (table: string) => db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map(c => c.name);
     expect(columns("assistant_settings")).toContain("backend");
     expect(columns("assistant_conversations")).toContain("backend_session");
+    expect(columns("assistant_conversations")).toEqual(expect.arrayContaining(["summary", "summary_upto"]));
     expect(readBackendSession(ctx, "c-old")).toBeNull();
   });
 

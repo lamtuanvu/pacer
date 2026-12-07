@@ -198,6 +198,12 @@ fn forward_override_removes_only_selected_native_ops() {
             .get("assistant.cancel")
             .is_none()
     );
+    assert!(registry("").get("assistant.summarise").is_some());
+    assert!(
+        registry("assistant.summarise")
+            .get("assistant.summarise")
+            .is_none()
+    );
     // `assistant.tool` is served by the TypeScript core: only it holds a live turn's tool context.
     assert!(registry("").get("assistant.tool").is_none());
 }

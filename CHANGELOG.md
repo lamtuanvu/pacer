@@ -13,6 +13,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - A question to the assistant can mention up to five tasks, agents or repositories. `assistant.ask` takes `mentions` (`{ kind: "task", id }`, `{ kind: "executor", id }`, `{ kind: "repo", repo }`; a client that omits it works as before, and six or more are invalid input). Each mention is read with the assistant's own tools, so it shows no more than they would in that scope (a task's title and state, an agent's cached usage, a repository's work), and one that is outside the scope, unknown or slow to read is marked "could not be read" while the turn still runs. See [the assistant guide](docs/assistant.md#mentions).
 
+- Long assistant chats no longer lose their beginning. When a chat is 90% full, pacer summarises its older messages before the next question, in one turn without tools on the chat's own account that counts like any other; the messages stay in History. `assistant.summarise` does it on request, and `assistant.ask` takes `seedFrom` to start a new chat from another one's summary. If a summary fails or pacing refuses it, the question runs as before. See [the assistant guide](docs/assistant.md#summaries).
+
 ## [0.21.5] - 2026-12-07
 
 ### Fixed

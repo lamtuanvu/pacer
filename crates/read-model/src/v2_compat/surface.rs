@@ -125,6 +125,7 @@ pub const V3_ONLY_OPS: &[&str] = &[
     "assistant.status",
     "assistant.ask",
     "assistant.cancel",
+    "assistant.summarise",
     "assistant.conversations",
     "assistant.conversation",
     "assistant.turn",

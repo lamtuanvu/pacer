@@ -50,8 +50,9 @@ OpenCode reports neither. Clients branch on these, never on the agent name. A cl
 
 The turn stream carries `{ "context": { "used", "max", "estimated" } }`. A harness with `contextUsage` sends only the CLI's
 own figure (`estimated: false`, `max` is the model's window) and never an estimate. Every other harness sends the host's
-estimate (`estimated: true`): the system text, digest, question and the conversation's whole answered history, including
-turns too old to be sent, over the account's input limit. An estimate counts up to that limit, so it can reach 100%.
+estimate (`estimated: true`): the system text, digest, question and the conversation's answered history, including turns
+too old to be sent, over the account's input limit. With a [summary](#summaries), the history is the summary and the turns after it.
+ An estimate counts up to that limit, so it can reach 100%.
 
 An answered turn stores its figure with the conversation, returned as `context` by `assistant.conversation` (`null` when
 there is none). An estimate, or a turn that failed, was digest-only or brought no figure, never replaces a figure a CLI reported.
@@ -67,6 +68,37 @@ A model list a CLI reports is kept per account with the CLI that reported it, re
 CLI is ignored, so a reused account name never shows the old one's. Codex is asked again only when its list is a day old. Ids are limited
 to 100 plain characters and names to one line of 80. The list is offered as `models` on the account's executor row in
 `assistant.candidates`, followed by the configured and runner models it does not name.
+
+### Summaries
+
+`assistant.summarise { id }` replaces a conversation's answered turns, in what is sent to the model, by a summary. The turns
+stay stored and listed. It returns `{ "summarised": true }`, or `{ "summarised": false, "reason" }` with the conversation
+unchanged; an unknown id is `not_found`. The call lasts as long as the summary does (at most the turn's time limit).
+
+A summary is one turn on the account the conversation last ran on, with no tools, no MCP server and no grant, and at most
+1,000 output tokens. When pacer's agent reaches that limit the summary is dropped as incomplete; an agent CLI takes no such
+limit, so its summary is cut at 4,000 characters. The turn counts against the daily limit and pacing and its usage is
+recorded, but it adds no question, answer or card. If the settings now name another account, the summary is refused.
+
+The old turns go to the model as untrusted data, at most 96 KiB and within the input limit (the longest texts are cut
+first). The summary is redacted before it is cut and stored, and it is sent ahead of the later turns in a `<data summary>`
+block, as data. It never reaches the event outbox or a log. Storing it also drops the agent's session and the stored
+context figure in the same write, so the next question starts a new session from the summary.
+
+pacer summarises on its own before a question when the conversation is 90% full: of the CLI's own figure when the harness
+reports one and one is stored, else of the estimate. The stream then shows `{ "status": "Summarising earlier messages…" }`
+and the turn's journal gets a `notice`. It does not when a summary would free too little (the question without its history
+is over 80% of the limit), and after a summary, or one that failed, it waits for four more answers. If a summary fails or is
+refused, the question runs with the history as before.
+
+Only one thing runs at a time: a question during a summary is refused with `conflict`, and a summary during a question is
+not made. Cancelling the question cancels its summary. A conversation deleted, or given a new turn by another process, while
+it is summarised keeps that change and the summary is discarded. A restart discards it too.
+
+**Starting a chat from another.** `assistant.ask` with `seedFrom: <conversation id>` and no `conversationId` starts a new
+conversation whose first history entry is a copy of that conversation's summary. It never runs a summary itself: a
+conversation without one seeds nothing and the new turn's `notice` says so. To move a chat to another account, call
+`assistant.summarise` first, then change the settings, then ask with `seedFrom`.
 
 ### Mentions
 
@@ -186,6 +218,7 @@ item has `id`, `turnId`, `seq` (fixed order) and `rev` (rises by one with every 
   with `truncated`). The output is the redacted, projected result the model saw, including its `<data tool="…">` wrapper.
   It is kept with the turn for the retention period of the conversation.
 - `proposal`: a card, by `cardId`.
+- `notice`: a line of pacer's own, such as "Earlier messages were summarised to free space."
 - `answer`: the final text and the turn's `state`.
 
 Names, targets and outputs are redacted before they are shortened, so a secret is never cut below the redactor's match,

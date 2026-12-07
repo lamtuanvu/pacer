@@ -24,9 +24,10 @@ import { ASK_CONFIG_REF, ASK_GRANT_REF, askAdapterFor, askAdapterLiveTools, askS
 import { runSelfTest, selfTestStatus, type SelfTestRecord } from "./selftest";
 import { buildDigest } from "./digest";
 import { listRepos } from "../core/repos";
+import { SUMMARY_STATUS, summariseIfFull, summaryHistory } from "./summarise";
 import { createRedactor, type Redactor } from "./redact";
 import { harnessFor, type HarnessCapabilities } from "./harness";
-import { assistantDatabase, checkpoint, conversationHistory, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, freshAccountModels, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, settleInterruptedTurns, startTurn, turnsToday, updateCard, usageToday, writeAccountModels, writeBackendSession, writeConversationContext, writeSettings } from "./store";
+import { assistantDatabase, checkpoint, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, freshAccountModels, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, readSummary, settleInterruptedTurns, startTurn, turnsToday, unsummarised, updateCard, usageToday, writeAccountModels, writeBackendSession, writeConversationContext, writeSettings } from "./store";
 import { type ReadOp, READ_TOOLS, runReadTool, toolDefinitions } from "./tools";
 import { openAssistantTurnFor, type AssistantToolState, type AssistantToolTurn } from "./turn-tools";
 import { issueAssistantGrant, revokeAssistantGrants } from "../dispatch/work";
@@ -106,7 +107,13 @@ function runnerModel(strategy: Strategy, account: string, runnerId: string | nul
   return null;
 }
 
-function endpointFor(ctx: Ctx, strategy: Strategy, settings: AssistantSettings) {
+/** The redactor of everything a turn keeps or shows: the configured keys and the home path. */
+export async function redactorFor(ctx: Ctx, deps: AssistantDeps, strategy: Strategy = (deps.strategy ?? loadStrategy)(ctx)): Promise<Redactor> {
+  return createRedactor(await (deps.keys ?? defaultKeys)(ctx, strategy), ctx.home);
+}
+
+export type Endpoint = NonNullable<ReturnType<typeof endpointFor>>;
+export function endpointFor(ctx: Ctx, strategy: Strategy, settings: AssistantSettings) {
   const account = settings.account ? strategy.accounts[settings.account] : undefined;
   // The executor backend runs the account through its agent CLI (opencode, Claude Code or Codex),
   // which holds the connection itself; those accounts qualify.
@@ -141,7 +148,7 @@ export function replyProvider(ctx: Ctx, backend: AssistantBackend): string | nul
 }
 
 /** An injected reply function stands in for a plugin serving `backend: pacer` in unit tests. */
-function servingReply(ctx: Ctx, backend: AssistantBackend, deps: AssistantDeps): string | null {
+export function servingReply(ctx: Ctx, backend: AssistantBackend, deps: AssistantDeps): string | null {
   return deps.reply && backend === "pacer" ? "(test reply)" : replyProvider(ctx, backend);
 }
 
@@ -304,6 +311,19 @@ export type StreamFrame = { delta: string } | { status: string } | { done: { sta
 interface Live { /** Where the host's facts about this turn (the CLI's context figure, its model list) land; set once the turn knows its account. */ onFact?: (fact: AssistantTurnFact) => void; /** The turn's redactor, applied to streamed text as to the final answer; set once the turn has built it. */ redactor?: Redactor; frames: StreamFrame[]; /** The turn's journal items by id; frames carry their current state. */ items: Map<string, JournalItem>; toolCount: number; listeners: Set<(frame: StreamFrame) => void>; closed: boolean; cancelled: boolean; /** The backend streamed text itself, so the final answer must not be replayed as one more delta. */ streamed: boolean; stop: () => void; stopped: Promise<never>; abort: AbortController }
 const live = new Map<string, Live>();
 const inflight = new Map<string, string>();
+
+/** Why the one-question slot is taken. */
+const slotTaken = (ctx: Ctx) => inflight.get(ctx.pacerHome) === "summary"
+  ? "The assistant is summarising a chat. Try again in a moment."
+  : "The assistant is still answering. Wait for it, or cancel the answer.";
+
+/** Take the one-question slot for work that is not a question. */
+export function claimSlot(ctx: Ctx, name: "summary"): { ok: true; release: () => void } | { ok: false; reason: string } {
+  if (inflight.has(ctx.pacerHome)) return { ok: false, reason: slotTaken(ctx) };
+  inflight.set(ctx.pacerHome, name);
+  return { ok: true, release: () => { inflight.delete(ctx.pacerHome); } };
+}
+
 /** The `pag_` token this process issued for a live turn, kept so the executor backend can hand it to the CLI. */
 const turnGrants = new Map<string, string>();
 
@@ -368,6 +388,11 @@ function upsertItem(turnId: string, draft: Draft): void {
   emit(turnId, { item });
 }
 
+/** A line pacer adds to the turn's journal; `text` is the host's own. */
+function notice(turnId: string, text: string): void {
+  upsertItem(turnId, { id: `${turnId}:n${(live.get(turnId)?.items.size ?? 0) + 1}`, turnId, kind: "notice", text });
+}
+
 const SYSTEM = (now: number, scope: AssistantScope) => [
   "You are the pacer assistant. You answer questions about the user's tasks, dispatch, executors, budgets and pacing, using only the read tools.",
   "Answer briefly in plain text. Use short lists when they help. Never use HTML. Quote task ids exactly as the tools return them, so the app can link them.",
@@ -377,9 +402,9 @@ const SYSTEM = (now: number, scope: AssistantScope) => [
   `Today is ${new Date(now * 1000).toISOString().slice(0, 10)}. Scope: ${scope.kind === "dispatch" ? `dispatch, last ${scope.days} days` : scope.kind === "task" ? `task ${scope.id}` : `repository ${scope.repo}`}.`,
 ].join("\n");
 
-const approxTokens = (text: string) => Math.ceil(text.length / 4);
+export const approxTokens = (text: string) => Math.ceil(text.length / 4);
 
-export interface AskInput { conversationId?: string; text: string; scope: AssistantScope; /** Absent from old clients. */ mentions?: Mention[]; requestId: string }
+export interface AskInput { conversationId?: string; /** A new chat only: start it with this chat's summary. */ seedFrom?: string; text: string; scope: AssistantScope; /** Absent from old clients. */ mentions?: Mention[]; requestId: string }
 const requests = new Map<string, Promise<{ conversationId: string; turnId: string }>>();
 
 /** One turn per requestId: a repeat, even a concurrent one, gets the first call's answer. */
@@ -401,7 +426,8 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
   if (text.length > 4000) throw new CoreError("invalid_input", "Questions are limited to 4,000 characters.");
   const scope = scopeSchema.parse(input.scope);
   const mentions = mentionsSchema.default([]).parse(input.mentions);
-  if (inflight.has(ctx.pacerHome)) throw new CoreError("conflict", "The assistant is still answering. Wait for it, or cancel the answer.");
+  if (input.seedFrom && input.conversationId) throw new CoreError("invalid_input", "seedFrom starts a new chat; leave conversationId out.");
+  if (inflight.has(ctx.pacerHome)) throw new CoreError("conflict", slotTaken(ctx));
   // Reserve the slot before any await, so two concurrent asks cannot both pass.
   inflight.set(ctx.pacerHome, "reserved");
   let started: { conversationId: string; turnId: string }, stored: string;
@@ -413,8 +439,8 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
     enforceRetention(ctx, settings.retention); pruneConversationDirs(ctx);
     settleInterruptedTurns(ctx, null);
     // The stored question is redacted like everything else that is kept.
-    stored = createRedactor(await (deps.keys ?? defaultKeys)(ctx, (deps.strategy ?? loadStrategy)(ctx)), ctx.home).text(text);
-    started = startTurn(ctx, { conversationId: input.conversationId, question: stored, scope, account: settings.account });
+    stored = (await redactorFor(ctx, deps)).text(text);
+    started = startTurn(ctx, { conversationId: input.conversationId, seedFrom: input.seedFrom, question: stored, scope, account: settings.account });
   } catch (error) { inflight.delete(ctx.pacerHome); throw error; }
   inflight.set(ctx.pacerHome, started.turnId);
   let stop = () => {};
@@ -422,6 +448,7 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
   stopped.catch(() => undefined);
   live.set(started.turnId, { frames: [], items: new Map(), toolCount: 0, listeners: new Set(), closed: false, cancelled: false, streamed: false, stop, stopped, abort: new AbortController() });
   upsertItem(started.turnId, { id: `${started.turnId}:q`, turnId: started.turnId, kind: "question", text: stored });
+  if (input.seedFrom) notice(started.turnId, readSummary(ctx, started.conversationId) ? "This chat starts from a summary of an earlier one." : "This chat starts without the earlier one's context: that chat has no summary yet.");
   void runTurn(ctx, started, text, scope, mentions, settings, deps).finally(() => { inflight.delete(ctx.pacerHome); });
   return started;
 }
@@ -439,10 +466,83 @@ export function cancel(ctx: Ctx, turnId: string): { cancelled: boolean } {
   return { cancelled: true };
 }
 
+/** The executor backend's commands for one call, ending a little before the host's own deadline. */
+export function askCallFor(ctx: Ctx, endpoint: Endpoint, o: Omit<Parameters<typeof askTurnFor>[2], "model" | "timeoutMs"> & { deadlineMs: number }): AskTurn {
+  const { deadlineMs, ...rest } = o;
+  return askTurnFor(ctx, endpoint.account, { ...rest, model: endpoint.model, timeoutMs: Math.max(1000, deadlineMs - 5000) });
+}
+
+/** One `assistant.reply` call: a question's, with its tools and grant, or a summary's, with neither. */
+export async function callReply(ctx: Ctx, deps: AssistantDeps, o: {
+  replyTo: string; settings: AssistantSettings; endpoint: Endpoint; conversationId: string; turnId: string;
+  system: string; digest: string; tools: ReturnType<typeof toolDefinitions>; history: { role: "user" | "assistant"; content: string }[]; message: string; session?: string;
+  limits: { maxInputTokens: number; maxOutputTokens: number; maxToolRounds: number; deadlineMs: number };
+  ask: AskTurn | null; grant: string | null; assistantTurn?: AssistantToolTurn; signal?: AbortSignal;
+}): Promise<z.infer<typeof assistantReplyResult>> {
+  const { settings, endpoint, ask, grant } = o;
+  const params = {
+    conversationId: o.conversationId, turnId: o.turnId, account: endpoint.name,
+    backend: settings.backend, ...(endpoint.model ? { model: endpoint.model } : {}), system: o.system, digest: o.digest, tools: o.tools, history: o.history, message: o.message,
+    ...(o.session ? { session: o.session } : {}),
+    // Pacer backends need the account connection; executor turns get spawn pins instead.
+    // key=none (local openai-compatible servers) is an explicit keyless flag so the native
+    // plugin omits Authorization. Anthropic/Gemini never send keyless.
+    ...(settings.backend === "pacer" ? {
+      endpoint: pacerEndpointParams(endpoint.account.connection!.api, endpoint.baseUrl, endpoint.account.connection!.key),
+    } : {}),
+    ...(ask ? { executor: {
+      configRef: ASK_CONFIG_REF,
+      ...(grant && ask.adapter === "claude-code" ? { grantRef: ASK_GRANT_REF } : {}),
+      command: ask.command,
+      ...(ask.fallback ? { fallback: ask.fallback } : {}),
+      ...(ask.digestFallback ? { digestFallback: ask.digestFallback } : {}),
+    } } : {}),
+    limits: o.limits,
+  };
+  const askConfigText = ask?.config ?? "";
+  const askGrant = ask?.grant ?? "";
+  const spawnMode = ask?.adapter === "opencode" ? "acp" as const
+    : ask?.adapter === "codex" ? "codex-ask" as const
+    : ask?.adapter === "claude-code" ? "claude-control" as const
+    : undefined;
+  const pins = ask ? [ask.command, ...(ask.fallback ? [ask.fallback] : []), ...(ask.digestFallback ? [ask.digestFallback] : [])].map(c => {
+    const secretEnv: Record<string, string> = {
+      ...(askConfigText ? { OPENCODE_CONFIG_CONTENT: ASK_CONFIG_REF } : {}),
+      ...(askGrant || claudeNeedsGrant(c) ? { PACER_ASSISTANT_GRANT: ASK_GRANT_REF } : {}),
+    };
+    return {
+      argv: c.argv, timeoutMs: c.timeoutMs, cwd: c.cwd, env: c.env, stdin: c.stdin,
+      ...(spawnMode ? { mode: spawnMode } : {}),
+      ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
+    };
+  }) : [];
+  const grantBinding = askGrant || (grant && ask?.adapter === "claude-code" ? grant : "");
+  const bindings = [
+    ...(askConfigText ? [{ ref: ASK_CONFIG_REF, resolve: async () => askConfigText }] : []),
+    ...(grantBinding ? [{ ref: ASK_GRANT_REF, resolve: async () => grantBinding }] : []),
+  ];
+  const callOptions = {
+    deadlineMs: o.limits.deadlineMs, ...(o.signal ? { signal: o.signal } : {}), ...(o.assistantTurn ? { assistantTurn: o.assistantTurn } : {}),
+    ...(ask ? {
+      resources: { reads: [], commands: pins, stores: [] },
+      ...(bindings.length ? { credentialBindings: bindings } : {}),
+    } : {}),
+  };
+  const raw = await (deps.reply && o.replyTo === "(test reply)"
+    // A summary has no tool turn; the seam's callers look at it only for a question.
+    ? deps.reply(ctx, params, callOptions as Parameters<typeof deps.reply>[2])
+    : pluginRegistry(ctx).call(ctx, o.replyTo, "assistant.reply", params, callOptions));
+  const parsed = assistantReplyResult.safeParse(raw);
+  if (!parsed.success) throw new CoreError("plugin_refused", "The assistant backend returned an invalid answer.");
+  return parsed.data;
+}
+
 async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string }, question: string, scope: AssistantScope, mentions: Mention[], settings: AssistantSettings, deps: AssistantDeps): Promise<void> {
   const usage: AssistantUsage = { input: 0, output: 0, coverage: "unknown" };
   const cards: ActionCard[] = [], notes: string[] = [], toolLog: unknown[] = [], seenTasks = new Set<string>();
   const deadlineMs = Math.min(settings.limits.deadlineMs, ASSISTANT_MAX_DEADLINE_MS);
+  // A summary can run first; the grant's lifetime starts at the question's own call.
+  const startedMs = Date.now();
   const entry = live.get(turn.turnId)!;
   let state: TurnView["state"] = "done", answer = "", error: string | null = null, reported: Coverage | null = null, shown: ContextFigure | null = null;
   // Closers for the turn's tools and its `pag_` grant; both run the moment the turn ends.
@@ -451,10 +551,9 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
     const strategy = (deps.strategy ?? loadStrategy)(ctx);
     const endpoint = endpointFor(ctx, strategy, settings);
     if (!endpoint) throw new CoreError("not_allowed", "The account chosen for the assistant is no longer available.");
-    const redactor = createRedactor(await (deps.keys ?? defaultKeys)(ctx, strategy), ctx.home);
+    const redactor = await redactorFor(ctx, deps, strategy);
     entry.redactor = redactor;
     const read = deps.read ?? defaultRead(deps);
-    const history = conversationWindow(ctx, turn.conversationId, turn.turnId);
     const system = SYSTEM(ctx.now, scope);
     const replyTo = servingReply(ctx, settings.backend, deps);
     // Admission refuses a backend without a reply plugin; recheck here so a setting changed mid-turn
@@ -462,6 +561,18 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
     if (!replyTo) throw new CoreError("not_allowed", settings.backend === "pacer"
       ? nativePacerUnavailableReason()
       : "No plugin answers the assistant's executor backend.");
+    const digest = await buildDigest(ctx, { read, scope, redactor, account: endpoint.name, mentions, knownRepos: deps.knownRepos ?? defaultKnownRepos, ...(deps.mentionTimeoutMs ? { timeoutMs: deps.mentionTimeoutMs } : {}) });
+    const adapter = settings.backend === "executor" ? askAdapterFor(ctx, endpoint.account) : null;
+    const reportsFigure = harnessFor(adapter ?? "pacer").capabilities({ liveToolsProved: false }).contextUsage;
+    // A chat that is nearly full is summarised first, before this turn's tools and grant exist. If that fails, the question runs as before.
+    const fixed = [system, digest, question].reduce((n, text) => n + approxTokens(text), 0);
+    if (await summariseIfFull(ctx, turn, deps, {
+      fixed, max: settings.limits.maxInputTokens, reportsFigure, signal: entry.abort.signal, stopped: entry.stopped,
+      onStart: () => emit(turn.turnId, { status: SUMMARY_STATUS }),
+    })) notice(turn.turnId, "Earlier messages were summarised to free space.");
+    if (entry.cancelled) throw new CoreError("conflict", "Cancelled.");
+    const summary = summaryHistory(ctx, turn.conversationId);
+    const history = conversationWindow(ctx, turn.conversationId, turn.turnId);
     // One tool state for the turn, charged one call per round. The same object is reachable through
     // the reply call's authority and by turnId, so `capability.assistant.tool` and the `assistant.tool`
     // op share one budget.
@@ -470,25 +581,26 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
     // Only the executor backend's CLI reaches the tools outside the plugin call, so only that
     // turn's backend is handed a `pag_` grant; it dies with the turn, its cancellation or this deadline.
     if (settings.backend === "executor") {
-      grant = issueAssistantGrant(ctx, { turnId: turn.turnId, conversationId: turn.conversationId, expiresAt: ctx.now + deadlineMs / 1000 });
+      grant = issueAssistantGrant(ctx, { turnId: turn.turnId, conversationId: turn.conversationId, expiresAt: ctx.now + (Date.now() - startedMs + deadlineMs) / 1000 });
       turnGrants.set(turn.turnId, grant);
     }
     if (replyTo) {
       // The plugin that serves this backend answers the whole turn: the host still builds the
       // prompt, runs every tool through capability.assistant.tool, and owns the cards and accounting.
       const tools = toolDefinitions();
-      const transcript = history.flatMap(h => [{ role: "user" as const, content: h.question }, { role: "assistant" as const, content: h.answer }]);
-      const digest = await buildDigest(ctx, { read, scope, redactor, account: endpoint.name, mentions, knownRepos: deps.knownRepos ?? defaultKnownRepos, ...(deps.mentionTimeoutMs ? { timeoutMs: deps.mentionTimeoutMs } : {}) });
+      const transcript = [...summary, ...history].flatMap(h => [{ role: "user" as const, content: h.question }, { role: "assistant" as const, content: h.answer }]);
       // The input cap is the host's, enforced on the context it builds, before the call.
       const inputTokens = () => approxTokens(system) + approxTokens(JSON.stringify(tools)) + approxTokens(digest) + approxTokens(question) + transcript.reduce((n, m) => n + approxTokens(m.content), 0);
-      while (transcript.length && inputTokens() > settings.limits.maxInputTokens) transcript.shift();
+      // The oldest turns go first; the summary that stands in for still older ones goes last.
+      const kept = summary.length * 2;
+      while (transcript.length > kept && inputTokens() > settings.limits.maxInputTokens) transcript.splice(kept, kept ? 2 : 1);
+      if (inputTokens() > settings.limits.maxInputTokens) transcript.length = 0;
       if (inputTokens() > settings.limits.maxInputTokens) throw new CoreError("invalid_input", "That question is longer than the assistant's input limit.");
-      const adapter = settings.backend === "executor" ? askAdapterFor(ctx, endpoint.account) : null;
       // A CLI that reports its own figure is never estimated, and an estimate never replaces a figure a CLI reported.
-      // The estimate counts the whole conversation, not the part that is sent, so the meter can fill up. Best effort.
+      // The estimate counts the summary and every turn after it, not just the part that is sent, so the meter can fill up. Best effort.
       try {
-        if (!harnessFor(adapter ?? "pacer").capabilities({ liveToolsProved: false }).contextUsage && readConversationContext(ctx, turn.conversationId)?.estimated !== false) {
-          const used = [system, digest, question, ...conversationHistory(ctx, turn.conversationId, turn.turnId).flatMap(h => [h.question, h.answer])].reduce((n, text) => n + approxTokens(text), 0);
+        if (!reportsFigure && readConversationContext(ctx, turn.conversationId)?.estimated !== false) {
+          const used = [...summary, ...unsummarised(ctx, turn.conversationId, turn.turnId)?.turns ?? []].flatMap(h => [h.question, h.answer]).reduce((n, text) => n + approxTokens(text), fixed);
           const figure = contextFigure(used, settings.limits.maxInputTokens);
           if (figure) { shown = { ...figure, estimated: true }; emit(turn.turnId, { context: shown }); }
         }
@@ -517,68 +629,19 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
         const claudeTools = adapter === "claude-code";
         let listModels = false;
         try { listModels = adapter === "codex" && !freshAccountModels(ctx, endpoint.name, adapter); } catch { /* the list can wait */ }
-        ask = askTurnFor(ctx, endpoint.account, { turnId: turn.turnId, conversationId: turn.conversationId, grant, model: endpoint.model, ...(session ? { session } : {}),
-          system: askSystem(system, digest, { tools: claudeTools }),
-          question, history: transcript, timeoutMs: Math.max(1000, deadlineMs - 5000), listModels });
+        ask = askCallFor(ctx, endpoint, { turnId: turn.turnId, conversationId: turn.conversationId, grant, ...(session ? { session } : {}),
+          system: askSystem(system, digest, { tools: claudeTools }), question, history: transcript, deadlineMs, listModels });
       }
-      const params = {
-        conversationId: turn.conversationId, turnId: turn.turnId, account: endpoint.name,
-        backend: settings.backend, ...(endpoint.model ? { model: endpoint.model } : {}), system, digest, tools, history: transcript, message: question,
-        ...(session ? { session } : {}),
-        // Pacer backends need the account connection; executor turns get spawn pins instead.
-        // key=none (local openai-compatible servers) is an explicit keyless flag so the native
-        // plugin omits Authorization. Anthropic/Gemini never send keyless.
-        ...(settings.backend === "pacer" ? {
-          endpoint: pacerEndpointParams(endpoint.account.connection!.api, endpoint.baseUrl, endpoint.account.connection!.key),
-        } : {}),
-        ...(ask ? { executor: {
-          configRef: ASK_CONFIG_REF,
-          ...(ask.adapter === "claude-code" ? { grantRef: ASK_GRANT_REF } : {}),
-          command: ask.command,
-          ...(ask.fallback ? { fallback: ask.fallback } : {}),
-          ...(ask.digestFallback ? { digestFallback: ask.digestFallback } : {}),
-        } } : {}),
-        limits: { maxInputTokens: settings.limits.maxInputTokens, maxOutputTokens: settings.limits.maxOutputTokens, maxToolRounds: settings.limits.maxToolRounds, deadlineMs },
-      };
-      const askConfigText = ask?.config ?? "";
-      const askGrant = ask?.grant ?? "";
-      const spawnMode = ask?.adapter === "opencode" ? "acp" as const
-        : ask?.adapter === "codex" ? "codex-ask" as const
-        : ask?.adapter === "claude-code" ? "claude-control" as const
-        : undefined;
-      const pins = ask ? [ask.command, ...(ask.fallback ? [ask.fallback] : []), ...(ask.digestFallback ? [ask.digestFallback] : [])].map(c => {
-        const secretEnv: Record<string, string> = {
-          ...(askConfigText ? { OPENCODE_CONFIG_CONTENT: ASK_CONFIG_REF } : {}),
-          ...(askGrant || claudeNeedsGrant(c) ? { PACER_ASSISTANT_GRANT: ASK_GRANT_REF } : {}),
-        };
-        return {
-          argv: c.argv, timeoutMs: c.timeoutMs, cwd: c.cwd, env: c.env, stdin: c.stdin,
-          ...(spawnMode ? { mode: spawnMode } : {}),
-          ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
-        };
-      }) : [];
-      const grantBinding = askGrant || (grant && ask?.adapter === "claude-code" ? grant : "");
-      const bindings = [
-        ...(askConfigText ? [{ ref: ASK_CONFIG_REF, resolve: async () => askConfigText }] : []),
-        ...(grantBinding ? [{ ref: ASK_GRANT_REF, resolve: async () => grantBinding }] : []),
-      ];
       emit(turn.turnId, { status: "Thinking…" });
-      const callOptions = {
-        deadlineMs, signal: entry.abort.signal, assistantTurn,
-        ...(ask ? {
-          resources: { reads: [], commands: pins, stores: [] },
-          ...(bindings.length ? { credentialBindings: bindings } : {}),
-        } : {}),
-      };
-      const raw = await Promise.race([
-        deps.reply && replyTo === "(test reply)"
-          ? deps.reply(ctx, params, callOptions)
-          : pluginRegistry(ctx).call(ctx, replyTo, "assistant.reply", params, callOptions),
+      const result = await Promise.race([
+        callReply(ctx, deps, {
+          replyTo, settings, endpoint, conversationId: turn.conversationId, turnId: turn.turnId, system, digest, tools, history: transcript, message: question,
+          ...(session ? { session } : {}),
+          limits: { maxInputTokens: settings.limits.maxInputTokens, maxOutputTokens: settings.limits.maxOutputTokens, maxToolRounds: settings.limits.maxToolRounds, deadlineMs },
+          ask, grant, assistantTurn, signal: entry.abort.signal,
+        }),
         entry.stopped,
       ]);
-      const parsed = assistantReplyResult.safeParse(raw);
-      if (!parsed.success) throw new CoreError("plugin_refused", "The assistant backend returned an invalid answer.");
-      const result: z.infer<typeof assistantReplyResult> = parsed.data;
       usage.input = result.usage.input; usage.output = result.usage.output;
       if (result.usage.cacheRead !== undefined) usage.cacheRead = result.usage.cacheRead;
       if (result.usage.cacheWrite !== undefined) usage.cacheWrite = result.usage.cacheWrite;

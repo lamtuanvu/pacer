@@ -178,6 +178,8 @@ fn an_older_store_gains_the_backend_columns() {
     assert!(columns("assistant_settings").contains(&"backend".to_owned()));
     assert!(columns("assistant_conversations").contains(&"backend_session".to_owned()));
     assert!(columns("assistant_conversations").contains(&"context".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"summary".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"summary_upto".to_owned()));
     assert!(columns("assistant_models").contains(&"models".to_owned()));
     assert!(columns("assistant_models").contains(&"adapter".to_owned()));
 }

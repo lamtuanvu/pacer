@@ -491,6 +491,26 @@ async fn forward_input<
                 }
                 if crate::native::assistant_turn_sync::needs_bridge(op.name) {
                     crate::native::msg_write_sync::trace(op.name, request.get("id"));
+                    if op.name == "assistant.summarise" {
+                        // A valid one is forwarded unchanged: the Core child answers forwarded requests
+                        // concurrently, so a summary does not hold up this connection.
+                        match crate::native::assistant_turn_sync::check(
+                            &request_ctx,
+                            op.name,
+                            params,
+                        ) {
+                            Ok(()) => {
+                                core.write_all(&line).await?;
+                                core.flush().await?;
+                            }
+                            Err(error) => {
+                                if let Some(id) = request.get("id") {
+                                    write_line(out, &rpc_line(id, Err(error))?).await?;
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     let mut bridge = crate::native::assistant_turn_sync::StdioBridge {
                         core: &mut core,
                         prefix: sync.0,
