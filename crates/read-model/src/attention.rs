@@ -1402,7 +1402,51 @@ pub fn raised(
         }
     }
     items.extend(run_question_items(ctx));
+    items.extend(canvas_delivery_items(ctx));
     items
+}
+
+/// Sent canvas comments no agent has received after 300 s, one item per project view.
+/// The TypeScript twin is `deriveCanvasAttention` in src/canvas/attention.ts.
+fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
+    let path = ctx.pacer_home.join("state/tasks.db");
+    let Ok(db) = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return Vec::new();
+    };
+    // The statement does not prepare until the canvas tables exist.
+    let Ok(mut stmt) = db.prepare(
+        "SELECT b.project_id, b.view, p.name, MIN(b.at), COUNT(DISTINCT t.id)
+         FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id, json_each(b.thread_ids) j
+         JOIN canvas_threads t ON t.id = j.value AND t.delivery = 'queued'
+         WHERE b.state = 'queued' AND ?1 - b.at >= 300
+         GROUP BY b.project_id, b.view ORDER BY b.project_id, b.view",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([ctx.now], |r| {
+        let (project, view): (String, String) = (r.get(0)?, r.get(1)?);
+        let (name, at, n): (String, f64, i64) = (r.get(2)?, r.get(3)?, r.get(4)?);
+        let place = if view == "base" {
+            String::new()
+        } else {
+            format!(" ({view})")
+        };
+        let s = if n == 1 { "" } else { "s" };
+        Ok(item(
+            "canvas_delivery",
+            &format!("{project}/{view}"),
+            "Design comments are not delivered",
+            &format!(
+                "{n} comment{s} on “{name}”{place} did not reach an agent. pacer keeps trying."
+            ),
+            vec![open("Open canvas", json!({"view":"canvas","id":project}))],
+            ctx.now,
+            json!({"since":number(at),"raisedAt":number(at)}),
+        ))
+    }) else {
+        return Vec::new();
+    };
+    rows.flatten().collect()
 }
 
 /// The stalled item's detail; a no-progress stall counts minutes from its last progress, as the TypeScript rules do.

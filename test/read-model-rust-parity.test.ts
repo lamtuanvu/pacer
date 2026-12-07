@@ -135,6 +135,27 @@ test("Rust wire JSON preserves JS substrings ending in a UTF-16 high surrogate",
  expect(JSON.stringify(actual.snapshot.attention)).toBe(JSON.stringify(expected.snapshot.attention));
 },120_000);
 
+test("Rust raises the same undelivered canvas comment items as TS", async () => {
+ const {liveSnapshot}=await import("../src/api/events");const {rustSnapshot}=await import("./read-model-rust-helpers");
+ const {openProject,canvasDatabase}=await import("../src/canvas/store");const {addThread,setDelivery}=await import("../src/canvas/comments");
+ const ctx=fakeCtx({readOnly:true,which:()=>null});const options={status:async()=>({generatedAt:ctx.now,strategy:"default",planner:"codex",mode:"normal",disabled:false,calendarPace:false,providers:[],executors:{ranked:[],excluded:[]}} as never)};
+ const project=openProject(ctx,{root:"/proj/a",repo:null,relPath:null,name:"Café \"A\""});
+ const queue=(id:string,view:string,n:number,at:number)=>{
+  const ids=Array.from({length:n},()=>addThread(ctx,project.id,{board:"a",view,file:"a.html",boardX:0,boardY:0},"x","human").id);
+  setDelivery(ctx,ids,"queued");
+  canvasDatabase(ctx).query("INSERT INTO canvas_batches(id,project_id,view,thread_ids,sender,state,at) VALUES(?,?,?,?,'human','queued',?)").run(id,project.id,view,JSON.stringify(ids),at);
+ };
+ queue("cbt_1","base",2,ctx.now-400);queue("cbt_2","base",1,ctx.now-300);queue("cbt_3","task:t-1",1,ctx.now-300.5);queue("cbt_4","checkout:x",1,ctx.now-299);
+ const expected=await liveSnapshot(ctx,options);
+ const items=expected.snapshot.attention.filter(i=>i.kind==="canvas_delivery");
+ expect(items.map(i=>i.id)).toEqual([`canvas_delivery:${project.id}/base`,`canvas_delivery:${project.id}/task:t-1`]);
+ expect(items[0]!.detail).toStartWith("3 comments on “Café");
+ const actual=await rustSnapshot(ctx,expected,options,3) as typeof expected;
+ expect(JSON.stringify(actual.snapshot.attention)).toBe(JSON.stringify(expected.snapshot.attention));
+ const {liveV2Snapshot}=await import("../src/api/events");
+ expect(JSON.stringify((await liveV2Snapshot(ctx,options)).snapshot)).not.toContain("canvas_delivery");
+},120_000);
+
 test("Rust legacy console cache keeps the 2-second window, 30/600-second leases and version filtering", async () => {
  const {liveV2Snapshot}=await import("../src/api/events");const {rustSnapshot}=await import("./read-model-rust-helpers");
  const ctx=fakeCtx({readOnly:true,which:()=>null});const options={status:async()=>({generatedAt:ctx.now,strategy:"default",planner:"codex",mode:"normal",disabled:false,calendarPace:false,providers:[],executors:{ranked:[],excluded:[]}} as never)};

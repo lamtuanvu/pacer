@@ -11,6 +11,7 @@ import { setOutboxCrossPost } from "../link/store";
 import { holdOwnerKey } from "../plugins/host-bridge";
 import { advanceRuns } from "../workflow/tick";
 import { recoverOrphanTurns } from "../workflow/orchestrator";
+import { deliverDeps, deliveryTick } from "../canvas/deliver";
 import { startCanvasWatcher, type CanvasWatcher } from "../canvas/watch";
 import { publish } from "../link/publish";
 
@@ -50,8 +51,8 @@ interface WorkerInit {
   ownerKey?: string;
 }
 
-type LoopName = "pump" | "broker" | "sweep" | "certification" | "usage" | "observations" | "workflow";
-const MANAGED_LOOPS: LoopName[] = ["pump", "broker", "sweep", "certification", "usage", "observations", "workflow"];
+type LoopName = "pump" | "broker" | "sweep" | "certification" | "usage" | "observations" | "workflow" | "canvas";
+const MANAGED_LOOPS: LoopName[] = ["pump", "broker", "sweep", "certification", "usage", "observations", "workflow", "canvas"];
 
 let stopped = false;
 let init: { env: Record<string, string>; pacerHome: string } | null = null;
@@ -141,6 +142,8 @@ function runLoops(): void {
   if (pumpMs > 0) loop("observations", 60_000, 1000, c => refreshObservations(c));
   // Workflow runs advance from task changes on their own short cadence.
   loop("workflow", 1000, 500, c => advanceRuns(c, spawn));
+  // Sent canvas comments that have not reached an agent. No caller here, so this never starts a task.
+  loop("canvas", 15_000, 1500, c => deliveryTick(c, deliverDeps({ caller: "broker", spawnRunner: spawn })));
   // Design canvas: board file changes become revisions and entity events.
   // A publish report with errors makes the watcher re-emit the change on its next scan.
   canvasWatcher = startCanvasWatcher(fresh, events => publish(fresh(), events));

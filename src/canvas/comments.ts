@@ -14,7 +14,10 @@ export type DeliveryState = "draft" | "queued" | "delivered" | "read" | "address
 export interface Comment { id: string; threadId: string; author: string; text: string; at: number; revision?: string }
 export interface Thread {
   id: string; projectId: string; anchor: Anchor; state: ThreadState; delivery: DeliveryState;
-  addressedBy?: string; addressedRevision?: string; comments: Comment[]; rev: number; createdAt: number; updatedAt: number;
+  addressedBy?: string; addressedRevision?: string;
+  /** The participant the thread was last delivered to (`task:<id>` or an external session). */
+  sentTo?: string;
+  comments: Comment[]; rev: number; createdAt: number; updatedAt: number;
 }
 
 export const COMMENT_TEXT_LIMIT = 4000;
@@ -34,7 +37,7 @@ export const newBatchId = (): string => newId("cbt");
 
 type RawThread = {
   id: string; project_id: string; anchor: string; state: ThreadState; delivery: DeliveryState;
-  addressed_by: string | null; addressed_revision: string | null; rev: number; created_at: number; updated_at: number;
+  addressed_by: string | null; addressed_revision: string | null; sent_to: string | null; rev: number; created_at: number; updated_at: number;
 };
 type RawComment = { id: string; thread_id: string; author: string; text: string; at: number; revision: string | null };
 
@@ -45,6 +48,7 @@ const toThread = (r: RawThread, comments: Comment[]): Thread => ({
   id: r.id, projectId: r.project_id, anchor: JSON.parse(r.anchor) as Anchor, state: r.state, delivery: r.delivery,
   ...(r.addressed_by !== null ? { addressedBy: r.addressed_by } : {}),
   ...(r.addressed_revision !== null ? { addressedRevision: r.addressed_revision } : {}),
+  ...(r.sent_to !== null ? { sentTo: r.sent_to } : {}),
   comments, rev: r.rev, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
@@ -131,12 +135,18 @@ export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, b
   }).immediate();
 }
 
-/** Sets the delivery state of several threads at once. Unknown ids are ignored; each affected thread's revision moves. */
-export function setDelivery(ctx: Ctx, threadIds: string[], state: DeliveryState): void {
+/**
+ * Sets the delivery state of several threads at once. Unknown ids, and with `from` threads in another
+ * delivery state, are ignored; each affected thread's revision moves. `sentTo` records the recipient.
+ */
+export function setDelivery(ctx: Ctx, threadIds: string[], state: DeliveryState, opts: { from?: DeliveryState; sentTo?: string } = {}): void {
   if (!DELIVERY_STATES.includes(state)) throw new CoreError("invalid_input", `unknown delivery state ${String(state)}`);
   const db = canvasDatabase(ctx);
   db.transaction(() => {
-    for (const id of threadIds) db.query("UPDATE canvas_threads SET delivery = ?, rev = rev + 1, updated_at = ? WHERE id = ?").run(state, ctx.now, id);
+    for (const id of threadIds) {
+      db.query("UPDATE canvas_threads SET delivery = ?1, sent_to = COALESCE(?2, sent_to), rev = rev + 1, updated_at = ?3 WHERE id = ?4 AND (?5 IS NULL OR delivery = ?5)")
+        .run(state, opts.sentTo ?? null, ctx.now, id, opts.from ?? null);
+    }
   }).immediate();
 }
 
