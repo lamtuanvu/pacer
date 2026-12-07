@@ -2,6 +2,7 @@
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
 import { LOOPBACK_ORIGIN } from "../../data/store";
+import { headerParts } from "./canvas-layout";
 import { Pill } from "../../ds/Pill";
 import { executorLabel } from "../../../../src/view-model/words";
 import type { BoardState } from "../../../../src/canvas/scan";
@@ -89,17 +90,18 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   const key = `${board.view}/${board.id}`, status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft;
   const title = board.title || board.id;
   const originText = board.incoming ? `${originWords(board)}${board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}` : "";
+  const show = headerParts(frameWidth * zoom, !!board.incoming);
   // The title is the board's control (a toggle button); the box selects on click too, for the mouse. The live
   // preview is not inside the button, so a selected board's frame stays its own focus stop.
   return <div className={`cv-board${selected ? " is-selected" : ""}${board.incoming ? " is-incoming" : ""}`} data-board={key}
     style={{ transform: `translate(${position.x}px, ${position.y}px)` }} onClick={onSelect}>
     <div className="cv-board__head">
-      {board.incoming && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
+      {show.mark && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
       <Button variant="text" aria-pressed={selected} aria-label={boardLabel(board, baseTitle)} title={title}
         onClick={e => { e.stopPropagation(); onSelect(); }}><span className="cv-board__title">{title}</span></Button>
-      {board.incoming && <span className="cv-incoming">Incoming</span>}
+      {show.incomingPill && <span className="cv-incoming">Incoming</span>}
       <span className="cv-grow" />
-      <span title={board.status_note}><Pill tone={status.tone}>{status.label}</Pill></span>
+      {show.status && <span className="cv-board__status" title={board.status_note}><Pill tone={status.tone}>{status.label}</Pill></span>}
     </div>
     <div className="cv-board__box">
       {/* SVG width/height attributes size the box to the board at this zoom without inline lengths. */}

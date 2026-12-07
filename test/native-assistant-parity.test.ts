@@ -160,6 +160,10 @@ test("native assistant leaves cached-status admission and TypeScript-only inputs
     ["assistant.candidates", {}, strategy],
     ["assistant.status", {}, all(settings("ep", '{"turnsPerDay":3}', '{"conversations":200,"days":30}', "executor"), strategy, history)],
     ["assistant.settings.set", {...base, account: "ep"}],
+    // Which accounts an agent CLI can drive is the core's to say.
+    ["assistant.settings.set", {...base, account: "claude", backend: "executor"}, strategy],
+    ["assistant.settings.set", {...base, account: "ep", backend: "executor"}, strategy],
+    ["assistant.settings.set", {...base, account: "claude", expect_rev: 4}, all(settings("ep", "{}", "{}", "executor"), strategy)],
     ["assistant.settings.get", {}, unusable],
     ["assistant.settings.set", base, unusable],
     ["assistant.conversations", {}, unusable],

@@ -14,7 +14,7 @@ import { ZOOM_STEP, type BoardView } from "../runs/live-board-view";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { ApiEvent } from "../../../../src/api/protocol";
-import { clampCanvasZoom, fitToBoards, LABEL_ROOM, ZOOM_MAX, ZOOM_MIN } from "./canvas-layout";
+import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, ZOOM_MAX } from "./canvas-layout";
 import { boardKeyOf, CanvasStage, layoutBoards } from "./CanvasStage";
 import { previewOrigin } from "./BoardFrame";
 import { isDesktop } from "../../data/desktop";
@@ -186,7 +186,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const stageRef = useRef<HTMLElement>(null);
   const fit = (s: { width: number; height: number }): BoardView => { const c = fitToBoards(laidOut, { w: s.width, h: s.height - LABEL_ROOM }); return { x: c.x, y: c.y + LABEL_ROOM, k: c.zoom }; };
   const zoom = (v: BoardView, factor: number, cx: number, cy: number): BoardView => {
-    const k = clampCanvasZoom(v.k * factor);
+    // Zooming out goes as far as a fit can, so a fitted wide canvas never jumps in on the first zoom out.
+    const k = Math.min(ZOOM_MAX, Math.max(FIT_ZOOM_MIN, v.k * factor));
     if (k === v.k) return v;
     const ratio = k / v.k, round = (n: number) => Math.round(n * 100) / 100;
     return { x: round(cx - (cx - v.x) * ratio), y: round(cy - (cy - v.y) * ratio), k: Math.round(k * 10000) / 10000 };
@@ -259,7 +260,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     <span className="cv-grow" />
     {state && boards.length > 0 && !compare && <>
       <div className="cv-toolbar__group" role="group" aria-label="Zoom">
-        <IconButton size="sm" variant="quiet" aria-label="Zoom out (−)" title="Zoom out (−)" disabled={pan.view.k <= ZOOM_MIN} onClick={() => pan.act({ type: "zoom", factor: 1 / ZOOM_STEP })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></IconButton>
+        <IconButton size="sm" variant="quiet" aria-label="Zoom out (−)" title="Zoom out (−)" disabled={pan.view.k <= FIT_ZOOM_MIN} onClick={() => pan.act({ type: "zoom", factor: 1 / ZOOM_STEP })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></IconButton>
         <span className="cv-zoom" aria-hidden="true">{pct}%</span>
         <IconButton size="sm" variant="quiet" aria-label="Zoom in (+)" title="Zoom in (+)" disabled={pan.view.k >= ZOOM_MAX} onClick={() => pan.act({ type: "zoom", factor: ZOOM_STEP })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></IconButton>
         <Button size="sm" variant="quiet" aria-label="Fit all boards (0)" title="Fit all boards (0)" onClick={() => pan.act({ type: "fit" })}>Fit</Button>

@@ -134,6 +134,22 @@ Follow-up: on the first installed build that contains #1427, the maintainer conf
 
 Expiry: that first installed build, or 2026-12-31, whichever comes first. It cannot authorize other changes.
 
+### UI24-1497 — design canvas phase 1, merge before the desktop app check
+
+Granted by @lamtuanvu on 2026-12-07, for PR #1497 only. The planner asked whether phase 1 can merge with the desktop app untested and the small board-title touch targets, and said Firefox and WebKitGTK were untested too. The maintainer answered "Yes, both are fine".
+
+Scope:
+- **CT-11 and UI-24, desktop app:** the canvas in the real desktop app may be outstanding at merge. That means native mouse and keyboard input, and whether a board frame can reach Tauri IPC. The live harness has no safe route: a plain fixture-identifier build would act on the real `com.pacer.serve` service, and the OTA fixture scenarios do not open the canvas.
+- **UI-26:** the `text` button variant is exempt from the 44 px touch minimum, so board titles fit narrow frames. The frame and the Boards list stay the touch targets. This part is adopted with the design system note in `docs/design-system.md` and does not expire.
+
+What was verified instead: 14 hostile-board probes blocked in Chromium; in a separate WKWebView host, 13 of 14 blocked (prefetch could not be observed, and the host has no Tauri), with rendering, live updates, zoom and compare working under simulated input.
+
+Manual VoiceOver has its own entry in the table below. This entry does not turn an outstanding check into a tested PASS, and waives nothing else: later edits, failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains #1497, check the canvas in the desktop app, including that a board cannot reach Tauri IPC.
+
+Expiry of the desktop part: that first installed build, or 2026-12-31, whichever comes first.
+
 ### CT11-1092 — nightly channel, live checks deferred to the first nightly
 
 Granted by @lamtuanvu on 2026-11-18. The maintainer told the planner to complete and merge the nightly update channel PRs (#1089, #1092, #1093).
@@ -179,6 +195,7 @@ All other accessibility requirements remain mandatory: accessible names and sema
 
 | Date | Rule | Scope | Granted by | Expires | Reason |
 |------|------|-------|------------|---------|--------|
+| 2026-12-07 | UI-2 (manual VoiceOver pass) | PR #1497 only: the Canvas screen of design canvas phase 1 | @lamtuanvu | When #1497 merges | Maintainer answered "Grant an exception" when asked how VoiceOver should be handled for this PR, after disclosure that VO-TEMP-2026-10 expired on 2026-11-22. The accessibility tree, keyboard and focus behavior, computed contrast and 375 px touch layout were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check, including the desktop app and UI-26. |
 | 2026-11-25 | UI-24 and CT-11 merge evidence; UI-2 manual VoiceOver | PR #1282 only: named desktop update connection errors and the handshake reason | @lamtuanvu | When #1282 merges | Maintainer explicitly approved ("yes", 2026-11-25) after disclosure that the real native desktop run reached only the service-identity state, so the connection-error and handshake sentences were exercised in the real Settings screen with a faked desktop host and in unit tests, not natively; VoiceOver is unverified after VO-TEMP-2026-10 expired. Reports stay honestly UNVERIFIED; this permits merge despite the readiness gate. The maintainer's next real install is the native check. |
 | 2026-11-26 | UI-24 and CT-11 merge evidence | PR #1342 only: survivor leases, helper signature check of survivors and handover on commit (desktop update ADR 2026-11-25 steps 1–3) | @lamtuanvu | When #1342 merges | Maintainer explicitly approved (2026-11-26, "Merge now, test via 0.18.7") after disclosure that the fixture live scenarios (active-work, active-work-rollback, active-work-foreign, interrupted-install) could not run on the maintainer's host (fixture service hung on file opens under load 300–900), so whether a survivor still passes `verify_process` during recovery after the bundle swap is proven only by unit tests. Independent code review passed at bbe917b84. Reports stay UNVERIFIED; this permits merge despite the readiness gate. The first in-app update from 0.18.7 with running work is the native check, and the live scenarios are rerun when a quiet host is available. |
 | 2026-11-02 | CT-11 native tray live evidence; UI-24 all-PASS readiness and its required check, only for that evidence gap | PR #581 only: the regenerated v0.14.0 app assets and release-validation repairs may merge with the native macOS tray popover **UNVERIFIED**. Web app at desktop and mobile widths, browser tray at a measured 340 CSS px and normal width, and native desktop main WebView were observed; focused tests, independent UI/QA reviews and the exact-head release dry run remain required. The UI/QA reports and PR manifest keep the native tray verdict UNVERIFIED. This exception covers no code, test, security, release dry-run, or other live-validation failure, and grants no exception to another PR. | @lamtuanvu (explicitly granted in conversation on 2026-11-02: “Yes, grant #581 exception and release”) | When #581 merges or 2026-11-09, whichever comes first | Local Accessibility access and external native window capture could not expose the tray popover. The maintainer accepted this one surface's remaining evidence gap to recover v0.14.0; browser tray and native main-window content were checked. |

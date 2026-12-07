@@ -313,7 +313,7 @@ code.pc-code-wrap{display:block;min-width:0;max-width:100%;white-space:pre-wrap;
 .pc-checkbox:has(.pc-control--touch){min-height:var(--control-touch)}
 @media(max-width:767px){.pc-btn{max-width:100%;white-space:normal;height:auto}}
 
-@media(max-width:560px){.pc-btn{min-height:var(--control-touch);min-width:var(--control-touch)}.pc-range,.pc-checkbox{min-height:var(--control-touch)}}
+@media(max-width:560px){.pc-btn:where(:not(.pc-btn--text)){min-height:var(--control-touch);min-width:var(--control-touch)}.pc-range,.pc-checkbox{min-height:var(--control-touch)}}
 
 /* Shortcuts inside actions share the action foreground and surface. */
 .pc-btn .pc-kbd{background:transparent;border-color:currentColor;color:inherit}
@@ -1059,7 +1059,7 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 .pc-density--compact .tray,.tray{--button-control:var(--control-normal)}
 :where(.pc-btn:is(.pc-btn--normal,.pc-btn--compact,.pc-btn--settings):not(.pc-icon-button,.pc-btn--touch,.pc-segmented *,.pc-btn--xs)){min-height:var(--button-control);padding-block:0}
 @media(max-width:560px),(pointer:coarse){
- .pc-btn:is(.pc-btn--normal,.pc-btn--compact,.pc-btn--settings,.pc-btn--touch):not(.tray .pc-btn){min-height:var(--control-touch);min-width:var(--control-touch)}
+ .pc-btn:is(.pc-btn--normal,.pc-btn--compact,.pc-btn--settings,.pc-btn--touch):not(.tray .pc-btn):where(:not(.pc-btn--text)){min-height:var(--control-touch);min-width:var(--control-touch)}
 }
 
 .pc-input.pc-control--normal:not(.pc-textarea){min-height:var(--control-normal);padding:var(--space-1) var(--space-3)}

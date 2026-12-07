@@ -1,6 +1,6 @@
 /** Canvas layout math: fitting, culling and placing incoming boards. */
 import { expect, test } from "bun:test";
-import { fitToBoards, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
+import { FIT_ZOOM_MIN, fitToBoards, headerParts, HEADER_GAP, HEADER_INCOMING, HEADER_MARK, HEADER_STATUS, HEADER_TITLE_MIN, placeIncoming, sectionTitle, visibleBoards, ZOOM_MAX, ZOOM_MIN } from "../app/src/screens/canvas/canvas-layout";
 import type { BoardEntry } from "../src/canvas/schema";
 
 const board = (id: string, x: number, y: number, w = 400, h = 300): BoardEntry => ({ id, file: `${id}.html`, title: id, x, y, w, h, status: "draft" });
@@ -25,8 +25,8 @@ test("fitToBoards centres two boards with 48 px padding", () => {
 test("fitToBoards clamps zoom to the range", () => {
   const tiny = fitToBoards([board("a", 0, 0, 10, 10)], { w: 1000, h: 600 });
   expect(tiny.zoom).toBe(ZOOM_MAX);
-  const huge = fitToBoards([board("a", 0, 0, 100_000, 100_000)], { w: 1000, h: 600 });
-  expect(huge.zoom).toBe(ZOOM_MIN);
+  const huge = fitToBoards([board("a", 0, 0, 1_000_000, 1_000_000)], { w: 1000, h: 600 });
+  expect(huge.zoom).toBe(FIT_ZOOM_MIN);
   // Content larger than the room at the smallest zoom shows its start, padded, instead of its middle.
   expect(huge.x).toBe(48);
   expect(huge.y).toBe(48);
@@ -84,4 +84,38 @@ test("a board widened by a viewport preset pushes the boards to its right in the
   // b's section label moves with it, clear of a.
   const s2 = sectionAnchors(laid, new Map()).find(s => s.id === "s2")!;
   expect(s2.x).toBeGreaterThanOrEqual(at("a").x + at("a").w);
+});
+
+test("fitToBoards keeps the widest and rightmost frame inside the stage at phone width", () => {
+  // Three 1440 px frames and an incoming one placed 80 px right of the third: 5840 px wide, far past what ZOOM_MIN fits in 375 px.
+  const boards = [board("a", 0, 0, 1440, 900), board("b", 1520, 0, 1440, 900), board("c", 3040, 0, 1440, 900), board("c2", 4560, 0, 1440, 900)];
+  for (const w of [375, 768, 1440]) {
+    const fit = fitToBoards(boards, { w, h: 700 });
+    const right = fit.x + 6000 * fit.zoom, left = fit.x;
+    expect(left).toBeGreaterThanOrEqual(47.9);
+    expect(right).toBeLessThanOrEqual(w - 47.9 + 0.6);
+    expect(fit.zoom).toBeGreaterThanOrEqual(FIT_ZOOM_MIN);
+  }
+  expect(fitToBoards(boards, { w: 375, h: 700 }).zoom).toBeLessThan(ZOOM_MIN);
+});
+
+test("headerParts drops the Incoming pill, then the status pill, then the mark as the frame narrows", () => {
+  const all = HEADER_TITLE_MIN + HEADER_MARK + HEADER_INCOMING + HEADER_STATUS + 3 * HEADER_GAP;
+  expect(headerParts(all, true)).toEqual({ mark: true, incomingPill: true, status: true });
+  expect(headerParts(all - 1, true)).toEqual({ mark: true, incomingPill: false, status: true });
+  const noPill = HEADER_TITLE_MIN + HEADER_MARK + HEADER_STATUS + 2 * HEADER_GAP;
+  expect(headerParts(noPill, true)).toEqual({ mark: true, incomingPill: false, status: true });
+  expect(headerParts(noPill - 1, true)).toEqual({ mark: true, incomingPill: false, status: false });
+  expect(headerParts(HEADER_TITLE_MIN + HEADER_MARK + HEADER_GAP - 1, true)).toEqual({ mark: false, incomingPill: false, status: false });
+  expect(headerParts(0, true)).toEqual({ mark: false, incomingPill: false, status: false });
+});
+
+test("headerParts never shows an agent mark or Incoming pill on a base board, and the shown parts always fit", () => {
+  expect(headerParts(1000, false)).toEqual({ mark: false, incomingPill: false, status: true });
+  expect(headerParts(HEADER_TITLE_MIN + HEADER_STATUS + HEADER_GAP - 1, false).status).toBe(false);
+  for (let w = 0; w < 400; w++) for (const incoming of [false, true]) {
+    const p = headerParts(w, incoming);
+    const parts = [HEADER_TITLE_MIN, ...(p.mark ? [HEADER_MARK] : []), ...(p.incomingPill ? [HEADER_INCOMING] : []), ...(p.status ? [HEADER_STATUS] : [])];
+    if (parts.length > 1) expect(parts.reduce((a, b) => a + b, 0) + HEADER_GAP * (parts.length - 1)).toBeLessThanOrEqual(w);
+  }
 });

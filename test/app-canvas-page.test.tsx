@@ -42,8 +42,9 @@ const world = (root: unknown) => must(all(root).find(n => attr(n, "data-world") 
 function camera(root: unknown) {
   const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(String(world(root).style?.transform ?? ""));
   if (!m) throw new Error(`no transform: ${String(world(root).style?.transform)}`);
-  const k = /scale\(([-\d.]+)\)/.exec(String(must(iframes(root)[0], "a frame").style?.transform ?? ""));
-  return { x: Number(m[1]), y: Number(m[2]), k: Number(k?.[1]) };
+  // Read the zoom from where the board at index x=1280 sits: its frame can be culled when the view is far out.
+  const at = /translate\(([-\d.e]+)px/.exec(String(boardEl(root, "base/pricing").style?.transform ?? ""));
+  return { x: Number(m[1]), y: Number(m[2]), k: Number(at?.[1]) / 1280 };
 }
 const boardEl = (root: unknown, key: string) => must(all(root).find(n => attr(n, "data-board") === key), `board ${key}`);
 
@@ -79,7 +80,7 @@ async function open(handlers: Record<string, Handler>, props: { projectId?: stri
 const spread = () => projectState({ boards: [
   boardState("sign-in-a", { title: "Sign in · A", status: "ready" }),
   boardState("pricing", { title: "Pricing", x: 1280, status: "approved" }),
-  boardState("far", { title: "Far away", x: 60_000 }),
+  boardState("far", { title: "Far away", x: 1_000_000 }),
 ] });
 
 test("each visible board renders a sandboxed, no-referrer iframe under preview_base titled with the board", async () => {
@@ -262,7 +263,7 @@ test("a resized stage re-culls the frames", async () => {
   const { container } = await open({ "canvas.project.get": () => spread() });
   expect(iframes(container).length).toBe(2);
   // The window grows wide enough to show the far board at the current zoom.
-  (stage(container) as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({ left: 0, top: 0, width: 100_000, height: 800 });
+  (stage(container) as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({ left: 0, top: 0, width: 1_000_000, height: 800 });
   await act(async () => { for (const cb of observed) cb(); await tick(); });
   expect(iframes(container).length).toBe(3);
 });
@@ -376,6 +377,25 @@ test("the stage scopes color-scheme with its theme", () => {
   const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
   expect(css).toContain('.cv-stage[data-theme="light"] { color-scheme: light; }');
   expect(css).toContain('.cv-stage[data-theme="dark"] { color-scheme: dark; }');
+});
+
+test("no author rule sets the width or height of the board sizer, so WebKit relays out the board when its attributes change", () => {
+  // Source guard, not a layout test: there is no WebKit engine in the suite. A `width: auto` (or an icon size) on
+  // .cv-sizer overrides its width/height attributes; WebKit then keeps the shrink-to-fit board at its first width when
+  // zoom changes (boxes stay 100% wide and cover their neighbours). Verified live in WKWebView, 2026-12-07.
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ sel: m[1]!.trim(), body: m[2]! }));
+  const sizing = (body: string) => /(^|[;\s])(width|height|min-width|max-width|inline-size|block-size)\s*:/.test(body);
+  for (const { sel, body } of rules) {
+    if (!sizing(body)) continue;
+    const parts = sel.split(",").map(p => p.trim());
+    for (const part of parts) {
+      // Only a rule that can match <svg class="cv-sizer"> matters: the sizer itself, or a bare `svg` selector without :not(.cv-sizer).
+      expect(/\.cv-sizer\b/.test(part) && !/:not\(\.cv-sizer\)/.test(part)).toBe(false);
+      if (/\bsvg\b/.test(part) && !/\.cv-[a-z_-]*icon|:not\(\.cv-sizer\)/.test(part)) expect(part).toContain(":not(.cv-sizer)");
+    }
+  }
+  expect(css).toContain(".cv svg:where(:not(.cv-sizer))");
 });
 
 test("previewSrc stays relative in the browser and uses the shell's loopback origin in the desktop app", async () => {

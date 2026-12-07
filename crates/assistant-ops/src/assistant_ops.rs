@@ -4,7 +4,7 @@
 //! plugin call and its stream live in the TypeScript process. Inputs only
 //! TypeScript reproduces stay forwarded: work grants, Orca
 //! worktree callers, stored settings that fail the Zod schemas, strategies the
-//! Rust loader cannot read, and a configured `assistant.status` whose admission
+//! Rust loader cannot read, saving an account on the executor backend, and a configured `assistant.status` whose admission
 //! needs the cached usage status.
 #![allow(clippy::result_large_err)]
 use chrono::{Duration, LocalResult, TimeZone};
@@ -101,7 +101,12 @@ pub fn assistant_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
                 .get("account")
                 .and_then(Value::as_str)
                 .is_some_and(|a| !a.is_empty());
-            !usable() || (account && strategy(ctx).is_none())
+            // Which accounts an agent CLI can drive (opencode, Claude Code, Codex) is the core's to say.
+            let executor = || match params.get("backend").and_then(Value::as_str) {
+                Some(backend) => backend == "executor",
+                None => executor_backend(ctx),
+            };
+            !usable() || (account && (strategy(ctx).is_none() || executor()))
         }
         // An executor backend's admission needs its ask-mode check, which the core keeps.
         "assistant.status" => executor_backend(ctx) || !matches!(status(ctx), Ok(Some(_))),
@@ -183,16 +188,11 @@ fn nullish(value: Option<&Value>) -> bool {
     value.is_none_or(Value::is_null)
 }
 
-/// `endpointFor(...) !== null`.
-fn endpoint_ok(strategy: &Value, account: &str, runner: Option<&str>, executor: bool) -> bool {
+/// `endpointFor(...) !== null` for pacer's own agent.
+fn endpoint_ok(strategy: &Value, account: &str, runner: Option<&str>) -> bool {
     let Some(entry) = strategy["accounts"].get(account) else {
         return false;
     };
-    // The executor backend runs the account through its agent CLI, which holds the connection and
-    // picks the model, so any endpoint account qualifies (`endpointFor` in TypeScript).
-    if executor {
-        return entry.get("kind").and_then(Value::as_str) == Some("endpoint");
-    }
     if entry.get("kind").and_then(Value::as_str) != Some("endpoint")
         || !entry.get("connection").is_some_and(truth)
     {
@@ -330,7 +330,7 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
             let Some(strategy) = strategy(ctx) else {
                 return Ok(None);
             };
-            let pacer_ok = endpoint_ok(&strategy, account, settings.runner.as_deref(), false);
+            let pacer_ok = endpoint_ok(&strategy, account, settings.runner.as_deref());
             live_tools = pacer_ok;
             if !pacer_ok {
                 (
@@ -415,8 +415,12 @@ pub fn assistant_settings_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 .ok_or_else(|| unavailable("the strategy requires the TypeScript loader"))?;
             let stored = with_db(ctx, |db| Ok(settings(db)))??;
             // The backend being saved decides the check; absent keeps the stored one.
-            let executor = p.backend.as_deref().unwrap_or(stored.backend.as_str()) == "executor";
-            if !endpoint_ok(&strategy, account, p.runner.as_deref(), executor) {
+            if p.backend.as_deref().unwrap_or(stored.backend.as_str()) == "executor" {
+                return Err(unavailable(
+                    "agent CLI accounts require the TypeScript core",
+                ));
+            }
+            if !endpoint_ok(&strategy, account, p.runner.as_deref()) {
                 return Err(CoreError::new(
                     Code::InvalidInput,
                     "Choose an endpoint account with a model.",

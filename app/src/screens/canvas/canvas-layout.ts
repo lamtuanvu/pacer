@@ -2,6 +2,8 @@
 import type { BoardEntry } from "../../../../src/canvas/schema";
 
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 4;
+/** Fit may go below ZOOM_MIN so that wide boards on a narrow screen are still all in view (zooming out by hand goes as low as a fit can, so a fitted canvas never jumps in). */
+export const FIT_ZOOM_MIN = 0.02;
 /** Space kept around the boards when fitting, in screen pixels. */
 export const FIT_PAD = 48;
 /** Gap between a base board and an incoming board placed beside it, in board pixels. */
@@ -15,19 +17,19 @@ export interface Camera { x: number; y: number; zoom: number }
 /** A section's display title: its known title, else its id with dashes and underscores read as spaces. */
 export const sectionTitle = (titles: Map<string, string>, id: string): string => titles.get(id) ?? id.replace(/[-_]+/g, " ").trim();
 
-export const clampCanvasZoom = (zoom: number): number => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom));
 const round = (n: number): number => Math.round(n * 100) / 100;
 
 /**
  * The camera (screen = board * zoom + offset) that shows every board centred with `pad` around it.
- * Zoom stays within ZOOM_MIN..ZOOM_MAX; when the boards still do not fit, that axis shows their start.
+ * Zoom stays within FIT_ZOOM_MIN..ZOOM_MAX, so every board, base or incoming, is fully inside the room at any
+ * realistic width; when they still do not fit, that axis shows their start.
  */
 export function fitToBoards(boards: Rect[], viewport: { w: number; h: number }, pad = FIT_PAD): Camera {
   if (!boards.length || viewport.w <= 0 || viewport.h <= 0) return { x: 0, y: 0, zoom: 1 };
   const minX = Math.min(...boards.map(b => b.x)), minY = Math.min(...boards.map(b => b.y));
   const width = Math.max(...boards.map(b => b.x + b.w)) - minX, height = Math.max(...boards.map(b => b.y + b.h)) - minY;
   const room = { w: Math.max(1, viewport.w - 2 * pad), h: Math.max(1, viewport.h - 2 * pad) };
-  const zoom = Math.round(clampCanvasZoom(Math.min(room.w / Math.max(1, width), room.h / Math.max(1, height))) * 10000) / 10000;
+  const zoom = Math.round(Math.min(ZOOM_MAX, Math.max(FIT_ZOOM_MIN, Math.min(room.w / Math.max(1, width), room.h / Math.max(1, height)))) * 10000) / 10000;
   // Half a pixel of slack keeps a fit that just matches the room centred despite rounding.
   const axis = (size: number, start: number, length: number) => size * zoom > length - 2 * pad + 0.5 ? pad - start * zoom : (length - size * zoom) / 2 - start * zoom;
   return { x: round(axis(width, minX, viewport.w)), y: round(axis(height, minY, viewport.h)), zoom };
@@ -60,4 +62,24 @@ export function placeIncoming(base: BoardEntry | undefined, taken: Rect[], size?
     box.x = Math.max(...hit.map(t => t.x + t.w)) + INCOMING_GAP;
   }
   return { x: box.x, y: box.y };
+}
+
+/** Screen widths (px) of the parts of a board header, and the room a title keeps before parts are dropped. */
+export const HEADER_GAP = 6, HEADER_MARK = 16, HEADER_INCOMING = 72, HEADER_STATUS = 76, HEADER_TITLE_MIN = 40;
+
+/**
+ * Which parts of a board header fit in `available` screen pixels (the frame's width times the zoom). The title always
+ * stays (it ellipsizes). Decorations drop in order: the Incoming text pill, then the status pill, then the agent mark.
+ * Dropped parts stay in the board's accessible name, so nothing is colour-only or lost to assistive technology.
+ */
+export function headerParts(available: number, incoming: boolean): { mark: boolean; incomingPill: boolean; status: boolean } {
+  const fits = (mark: boolean, pill: boolean, status: boolean): boolean => {
+    const parts = [HEADER_TITLE_MIN, ...(mark ? [HEADER_MARK] : []), ...(pill ? [HEADER_INCOMING] : []), ...(status ? [HEADER_STATUS] : [])];
+    return parts.reduce((a, b) => a + b, 0) + HEADER_GAP * (parts.length - 1) <= available;
+  };
+  const mark = incoming;
+  for (const [pill, status] of [[incoming, true], [false, true], [false, false]] as const) {
+    if (fits(mark, pill, status)) return { mark, incomingPill: pill, status };
+  }
+  return { mark: incoming && fits(true, false, false), incomingPill: false, status: false };
 }
