@@ -1,5 +1,5 @@
 //! Native assistant settings and history ops (`src/api/ops-assistant.ts`) over the
-//! assistant tables in `state/tasks.db`. `assistant.ask` and `assistant.cancel`
+//! assistant tables in `state/tasks.db`. `assistant.ask`, `assistant.cancel` and `assistant.summarise`
 //! are decided here and run over the Core bridge in [`turn`]: the turn itself, its
 //! plugin call and its stream live in the TypeScript process. Inputs only
 //! TypeScript reproduces stay forwarded: work grants, Orca

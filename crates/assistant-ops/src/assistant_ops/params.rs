@@ -333,7 +333,9 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
             };
             Params::Page { before, limit }
         }
-        "assistant.conversation" => Params::Id(issues.string("id", p.get("id"), 1, 128)),
+        "assistant.conversation" | "assistant.summarise" => {
+            Params::Id(issues.string("id", p.get("id"), 1, 128))
+        }
         "assistant.turn" | "assistant.cancel" => {
             Params::Id(issues.string("turnId", p.get("turnId"), 1, 128))
         }
@@ -341,6 +343,10 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
             let conversation = match p.get("conversationId") {
                 None => None,
                 v => issues.string("conversationId", v, 1, 128),
+            };
+            let seed = match p.get("seedFrom") {
+                None => None,
+                v => issues.string("seedFrom", v, 1, 128),
             };
             let text = issues.string("text", p.get("text"), 1, 4000);
             let scope = issues.scope(p.get("scope"));
@@ -352,6 +358,9 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
             }
             if let Some(conversation) = conversation {
                 ask["conversationId"] = Value::String(conversation);
+            }
+            if let Some(seed) = seed {
+                ask["seedFrom"] = Value::String(seed);
             }
             Params::Ask(ask)
         }

@@ -1115,7 +1115,7 @@ Params JSON Schema:
 
 ### `assistant.ask`
 
-Ask the assistant one question, optionally pointing at up to five tasks, agents or repositories with `mentions`. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.
+Ask the assistant one question, optionally pointing at up to five tasks, agents or repositories with `mentions`. `seedFrom` starts a new chat with that chat's summary. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.
 
 Params JSON Schema:
 
@@ -1125,6 +1125,11 @@ Params JSON Schema:
   "type": "object",
   "properties": {
     "conversationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "seedFrom": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128
@@ -1648,6 +1653,30 @@ Params JSON Schema:
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {},
+  "additionalProperties": false
+}
+```
+
+### `assistant.summarise`
+
+Summarise a conversation's answered turns to free context: one turn without tools on the account it ran on, counted like any turn. Later questions send the summary in place of those turns, which stay listed. Returns `{summarised}`, with the reason when it did not; the conversation is then unchanged.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "id"
+  ],
   "additionalProperties": false
 }
 ```

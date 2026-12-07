@@ -7,6 +7,7 @@ import { parseClaudeRun, parseRun } from "../plugins/assistant-executor/index";
 import { admit, ask, assistantGrantFor, assistantStatus, cancel, candidates, deleteConversations, pruneConversationDirs, saveSettings, selfTest, subscribeTurn } from "../src/assistant/service";
 import { authorizeAssistantGrant } from "../src/dispatch/work";
 import { assistantTurnById } from "../src/assistant/turn-tools";
+import { summarise } from "../src/assistant/summarise";
 import { judge } from "../src/assistant/selftest";
 import {
   askConfig, askSystem, ASK_MCP_ENV_KEYS, CLAUDE_ALLOWED_PACER_TOOLS, CLAUDE_ASK_DISALLOWED, CLAUDE_ASK_SETTINGS,
@@ -20,7 +21,7 @@ import {
   assertCodexAskThreadGates, CODEX_ASK_FEATURES_OFF, CODEX_ASK_OVERRIDABLE_LAYERS,
   codexAskThreadConfig, codexMcpEnv, codexMcpHealthy, codexMcpServersOff, isCodexMcpToolApproval, parseCodexPlan,
 } from "../src/assistant/codex-turn";
-import { assistantDatabase, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, writeBackendSession, writeSettings } from "../src/assistant/store";
+import { assistantDatabase, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, readSummary, writeBackendSession, writeConversationContext, writeSettings } from "../src/assistant/store";
 import type { AssistantScope } from "../src/assistant/types";
 import type { Strategy } from "../src/config/strategy";
 import type { Status } from "../src/engine/status";
@@ -1115,6 +1116,83 @@ describe("codex ask mode", () => {
 });
 
 
+
+describe("a summary on an agent CLI", () => {
+  test("Claude Code: the empty-MCP command with no grant, at 0.9 of its own figure; then a new session from the summary", async () => {
+    const { ctx, deps, calls } = claudeSetup();
+    expect((await selfTest(ctx, "work", deps)).passed).toBe(true);
+    const first = await ask(ctx, { text: "What needs me?", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    const firstId = calls().at(-1)!.argv.find(a => a.startsWith("--session-id="))!;
+    expect(firstId).toBe(`--session-id=${claudeSessionIdFor(first.conversationId)}`);
+
+    writeConversationContext(ctx, first.conversationId, { used: 178_000, max: 200_000, estimated: false });
+    let skip = calls().length;
+    const below = await ask(ctx, { text: "And now?", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    await finished(ctx, below.turnId);
+    expect(calls().slice(skip)).toHaveLength(1);
+
+    writeConversationContext(ctx, first.conversationId, { used: 180_000, max: 200_000, estimated: false });
+    skip = calls().length;
+    const s = await ask(ctx, { text: "Third?", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    expect(await finished(ctx, s.turnId)).toMatchObject({ state: "done", answer: "answer to: Third?" });
+    const [summary, question] = calls().slice(skip);
+    expect(calls().slice(skip)).toHaveLength(2);
+    expect(summary!.argv).toContain(`--mcp-config=${CLAUDE_EMPTY_MCP}`);
+    expect(summary!.argv.some(a => a.startsWith("--allowedTools") || a.startsWith("--resume"))).toBe(false);
+    expect(summary!.argv).toContain("--tools=");
+    expect(summary!.argv).toContain(`--disallowedTools=${CLAUDE_ASK_DISALLOWED.join(",")}`);
+    expect(summary!.argv).toContain("--strict-mcp-config");
+    expect(summary!.env[CLAUDE_GRANT_ENV]).toBeUndefined();
+    expect(readSummary(ctx, first.conversationId)).toMatchObject({ upto: 2 });
+    // Not resumed, and not an id Claude Code has used: it refuses a session id twice.
+    expect(question!.argv.some(a => a.startsWith("--resume"))).toBe(false);
+    const ids = calls().flatMap(c => c.argv.filter(a => a.startsWith("--session-id=")));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(question!.stdin).toContain("<data summary>");
+    expect(question!.stdin).not.toContain("What needs me?");
+    // The old figure went with the old session, so the next question does not summarise again.
+    skip = calls().length;
+    const next = await ask(ctx, { text: "Fourth?", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    await finished(ctx, next.turnId);
+    expect(calls().slice(skip)).toHaveLength(1);
+    expect(existsSync(join(ctx.pacerHome, "runs", "assistant", next.turnId))).toBe(false);
+  }, 60_000);
+
+  test("OpenCode: a session with no MCP server and no grant, every permission refused", async () => {
+    const { ctx, deps, calls } = setup();
+    expect((await selfTest(ctx, "oc", deps)).passed).toBe(true);
+    const first = await ask(ctx, { text: "What needs me?", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    const skip = calls().length;
+    expect(await summarise(ctx, first.conversationId, deps)).toEqual({ summarised: true });
+    const seen = calls().slice(skip);
+    expect(seen.filter(c => Array.isArray(c.argv)).map(c => c.env?.hasGrant)).toEqual([false as never]);
+    expect(seen.filter(c => c.method === "session/new").map(c => c.mcpServers)).toEqual([[]]);
+    expect(seen.filter(c => c.method === "session/load")).toEqual([]);
+    const refused = seen.filter(c => c.method === "permission_reply").map(c => c.result?.outcome?.optionId);
+    expect(refused.length).toBeGreaterThan(0);
+    expect(new Set(refused)).toEqual(new Set(["reject"]));
+    expect(readBackendSession(ctx, first.conversationId)).toBeNull();
+    expect(getTurn(ctx, first.turnId)).toMatchObject({ state: "done" });
+  }, 60_000);
+
+  test("Codex: a thread with no pacer server and no grant", async () => {
+    const { ctx, deps, calls } = codexSetup();
+    expect((await selfTest(ctx, "cx", deps)).passed).toBe(true);
+    const first = await ask(ctx, { text: "What needs me?", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    const skip = calls().length;
+    expect(await summarise(ctx, first.conversationId, deps)).toEqual({ summarised: true });
+    const seen = calls().slice(skip) as any[];
+    const started = seen.filter(c => c.method === "thread/start");
+    expect(started).toHaveLength(1);
+    expect(JSON.stringify(seen)).not.toContain("mcp_servers.pacer");
+    expect(seen.some(c => c.method === "thread/resume")).toBe(false);
+    expect(seen.find(c => Array.isArray(c.argv)).env.hasGrant).toBe(false);
+    expect(readBackendSession(ctx, first.conversationId)).toBeNull();
+  }, 60_000);
+});
 
 describe("after the answer", () => {
   const CLAUDE_FIGURE = { used: 568, max: 1_000_000, estimated: false };

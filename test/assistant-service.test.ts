@@ -550,6 +550,9 @@ describe("context figure and model list", () => {
 
   test("the estimate counts the whole history, past the 20 turns and 24 KiB that are sent, and can fill the meter", async () => {
     const { ctx, deps, calls } = setup();
+    // A chat this full is summarised first; here that fails, so the whole history still counts.
+    const answered = deps.reply!;
+    deps.reply = async (c, p, o) => { if (!(p as { tools: unknown[] }).tools.length) throw new Error("no summary"); return answered(c, p, o); };
     const first = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
     await finished(ctx, first.turnId);
     const before = ctxFrames(first.turnId)[0].used;

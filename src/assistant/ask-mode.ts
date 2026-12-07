@@ -451,7 +451,10 @@ export function claudeControlPlan(o: {
 export function claudeAskTurn(ctx: Ctx, o: {
   turnId: string; conversationId: string; account: AccountCfg; grant: string; model: string | null; session?: string;
   system: string; question: string; history: readonly { role: "user" | "assistant"; content: string }[]; timeoutMs: number;
+  /** False: only the digest-only command, without its note that tools are missing. */
+  tools?: boolean;
 }): AskTurn {
+  const noTools = o.tools === false;
   const configDir = claudeAskConfigDir(ctx, o.account);
   if (!configDir) throw new Error(`${o.account.name ?? "account"} has no Claude config directory.`);
   const version = claudeCliVersion(ctx);
@@ -462,10 +465,11 @@ export function claudeAskTurn(ctx: Ctx, o: {
   const systemFile = join(runDir, "system.txt");
   const digestSystemFile = join(runDir, "system-digest.txt");
   writeFileSync(systemFile, o.system, { mode: 0o600 });
-  writeFileSync(digestSystemFile, `${o.system}\n\n${ASK_TOOLS_UNAVAILABLE}`, { mode: 0o600 });
+  writeFileSync(digestSystemFile, noTools ? o.system : `${o.system}\n\n${ASK_TOOLS_UNAVAILABLE}`, { mode: 0o600 });
   const pacer = pacerArgv(ctx.env);
   const mcpConfig = claudePacerMcpConfig(pacer);
-  const sessionId = claudeSessionIdFor(o.conversationId);
+  // Claude Code refuses a `--session-id` it has used, so a conversation that starts over (a summary cleared its session) takes a new one.
+  const sessionId = claudeSessionIdFor(o.conversationId, o.history.length ? `fresh:${o.turnId}` : "");
   const resume = claudeResumeSession(o.session);
   const allowedTools = claudePacerToolNames();
   const expectTools = allowedTools.join(",");
@@ -514,7 +518,7 @@ export function claudeAskTurn(ctx: Ctx, o: {
   ];
   const planFor = (opts: { resume?: boolean; digestOnly?: boolean; turnId?: string }) => JSON.stringify(claudeControlPlan({
     prompt: prompt(!!opts.resume),
-    ...(opts.resume ? {} : { fallbackPrompt: prompt(false) }),
+    ...(opts.resume || noTools ? {} : { fallbackPrompt: prompt(false) }),
     allowedTools: opts.digestOnly ? [] : allowedTools,
     tools: !opts.digestOnly,
     permissionMode: CLAUDE_PERMISSION_MODE,
@@ -538,6 +542,7 @@ export function claudeAskTurn(ctx: Ctx, o: {
     argv: argv({ sessionId: claudeSessionIdFor(o.conversationId, `digest:${o.turnId}`), digestOnly: true }),
     cwd, env: digestEnv, stdin: planFor({ resume: false, digestOnly: true, turnId: `${o.turnId}-digest` }), timeoutMs: o.timeoutMs,
   };
+  if (noTools) return { adapter: "claude-code", command: digestFallback, config: "", grant: "", cleanup: () => rmSync(runDir, { recursive: true, force: true }) };
   return {
     adapter: "claude-code", command, ...(fallback ? { fallback } : {}), digestFallback,
     config: "", grant: "", cleanup: () => rmSync(runDir, { recursive: true, force: true }),
@@ -590,6 +595,8 @@ export function askTurnFor(ctx: Ctx, account: AccountCfg, o: {
   system: string; question: string; history: readonly { role: "user" | "assistant"; content: string }[]; timeoutMs: number;
   /** Codex only: ask for its model list after the answer. */
   listModels?: boolean;
+  /** False: no pacer tools, no MCP server and no grant (a summary). Built-in tools stay off as on every ask-mode turn. */
+  tools?: boolean;
 }): AskTurn {
   const adapter = askAdapterFor(ctx, account);
   if (adapter === "claude-code") return claudeAskTurn(ctx, { ...o, account });
