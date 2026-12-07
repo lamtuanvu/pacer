@@ -34,6 +34,9 @@ import {
 } from "../canvas/store";
 import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
+import { exportThreads } from "../canvas/comments";
+
+const COMMENTS_FILE = "comments.json";
 
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
 
@@ -386,9 +389,13 @@ function copyAsset(root: string, rel: string, out: string): void {
   }
 }
 
-function exportProject(ctx: Ctx, root: string, outPath: string): { out: string; files: number } {
+function exportProject(ctx: Ctx, projectId: string, root: string, outPath: string): { out: string; files: number } {
   const index = readIndexFile(root);
   if (!index.ok) throw new CoreError("invalid_input", `canvas.json cannot be exported until it is fixed: ${index.error}`);
+  // comments.json is written by the export itself, last; a file of that name in the project would collide with it.
+  if (lstatSync(join(root, COMMENTS_FILE), { throwIfNoEntry: false })) {
+    throw new CoreError("conflict", `the project folder already has a ${COMMENTS_FILE}; the export would overwrite it with the comment threads`);
+  }
   const wanted = realOrAncestor(outPath);
   if (within(wanted, root)) throw new CoreError("invalid_input", "the export folder must be outside the project folder");
   try {
@@ -422,7 +429,9 @@ function exportProject(ctx: Ctx, root: string, outPath: string): { out: string; 
       throw e;
     }
   }
-  return { out, files: written };
+  const fd = createOut(out, COMMENTS_FILE);
+  try { writeAll(fd, new TextEncoder().encode(`${JSON.stringify(exportThreads(ctx, projectId), null, 2)}\n`)); } finally { closeSync(fd); }
+  return { out, files: written + 1 };
 }
 
 const summary = (ctx: Ctx, project: ProjectRow) => {
@@ -542,12 +551,12 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.export": op({
-    description: "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent. Nothing else is copied; links are not followed.",
+    description: "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (last; refused when the project folder already has one). Nothing else is copied; links are not followed.",
     params: z.object({ id: projectId, out: absPath }),
     handler: (ctx, p) => {
       const { root } = requireProjectFiles(ctx, p.id);
       assertCanvasPathAllowed(ctx, p.out);
-      return exportProject(ctx, root, p.out);
+      return exportProject(ctx, p.id, root, p.out);
     },
   }),
   "canvas.board.list": op({

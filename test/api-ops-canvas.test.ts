@@ -8,6 +8,7 @@ import { eventsSince } from "../src/api/events";
 import { helloBody } from "../src/api/protocol";
 import { V3_ONLY_OPS, v2Hello } from "../src/api/v2-compat";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
+import { addThread, replyThread } from "../src/canvas/comments";
 import { listRevisions, readBlob, recordRevision } from "../src/canvas/store";
 import type { ProjectState, BoardState } from "../src/canvas/scan";
 import { createTask, updateTask } from "../src/tasks/store";
@@ -220,12 +221,23 @@ test("export writes canvas.json, the boards and the assets folder and nothing el
   writeFileSync(join(busy, "x"), "x");
   await rejects(callOp(ctx, "canvas.project.export", { id, out: busy }), "conflict");
 
+  const thread = addThread(ctx, id, { board: "a", view: "base", file: "a.html", boardX: 1, boardY: 2 }, "first", "human");
+  replyThread(ctx, thread.id, "second", "agent-1");
+  // A comments.json already in the project folder is refused, before anything is written.
+  writeFileSync(join(root, "comments.json"), "[]");
+  const refused = join(realpathSync(tmpDir()), "refused");
+  await rejects(callOp(ctx, "canvas.project.export", { id, out: refused }), "conflict");
+  expect(existsSync(refused)).toBe(false);
+  rmSync(join(root, "comments.json"));
+
   const out = join(realpathSync(tmpDir()), "export");
   const result = await callOp(ctx, "canvas.project.export", { id, out }) as { out: string; files: number };
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
     .flatMap(d => d.isDirectory() ? walk(join(dir, d.name)) : [relative(out, join(dir, d.name))]);
-  expect(walk(out).sort()).toEqual(["a.html", "b.html", "canvas.json", "system/fonts/a.woff2", "system/tokens.css"]);
-  expect(result).toEqual({ out, files: 5 });
+  expect(walk(out).sort()).toEqual(["a.html", "b.html", "canvas.json", "comments.json", "system/fonts/a.woff2", "system/tokens.css"]);
+  expect(result).toEqual({ out, files: 6 });
+  const comments = JSON.parse(readFileSync(join(out, "comments.json"), "utf8")) as { threads: { comments: { text: string }[] }[] };
+  expect(comments.threads.map(t => t.comments.map(c => c.text))).toEqual([["first", "second"]]);
   expect(readFileSync(join(out, "a.html"), "utf8")).toBe("<p>a one</p>");
 });
 
@@ -285,7 +297,7 @@ test("executor scope covers every mutating op and the export target", async () =
   await rejects(callOp(executor, "canvas.project.close", { id }), "not_allowed");
   // Its own project, exported outside the worktree.
   await rejects(callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(realpathSync(tmpDir()), "out") }), "not_allowed");
-  expect(await callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(worktree, "out-2") })).toEqual({ out: join(worktree, "out-2"), files: 2 });
+  expect(await callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(worktree, "out-2") })).toEqual({ out: join(worktree, "out-2"), files: 3 });
   expect(readFileSync(join(outside.project.root, "canvas.json"), "utf8")).toContain("Outside");
 });
 
@@ -352,7 +364,7 @@ test("export copies a 6 MiB asset (assets have their own 64 MiB cap)", async () 
   writeFileSync(join(root, "system", "photo.png"), big);
   const out = join(realpathSync(tmpDir()), "export");
   const result = await callOp(ctx, "canvas.project.export", { id, out }) as { files: number };
-  expect(result.files).toBe(5);
+  expect(result.files).toBe(6);
   expect(statSync(join(out, "system", "photo.png")).size).toBe(big.length);
 });
 

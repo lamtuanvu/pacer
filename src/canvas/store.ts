@@ -61,6 +61,23 @@ export function canvasDatabase(ctx: Ctx): Database {
         project_id TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, board));
       CREATE TABLE IF NOT EXISTS canvas_view_index(
         project_id TEXT NOT NULL, view TEXT NOT NULL, files TEXT NOT NULL, PRIMARY KEY(project_id, view));
+      -- Phase 2 tables. Unlike the phase 1 tables above, their times are unix SECONDS (ctx.now), like messaging and attention.
+      CREATE TABLE IF NOT EXISTS canvas_threads(
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, view TEXT NOT NULL, file TEXT NOT NULL, board TEXT NOT NULL,
+        anchor TEXT NOT NULL, state TEXT NOT NULL, delivery TEXT NOT NULL, addressed_by TEXT NULL, addressed_revision TEXT NULL,
+        rev INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+      CREATE INDEX IF NOT EXISTS canvas_threads_project ON canvas_threads(project_id, created_at);
+      CREATE TABLE IF NOT EXISTS canvas_comments(
+        id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
+        revision TEXT NULL, seq INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS canvas_comments_thread ON canvas_comments(thread_id, seq);
+      CREATE TABLE IF NOT EXISTS canvas_batches(
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, view TEXT NOT NULL, thread_ids TEXT NOT NULL, path TEXT NULL,
+        target TEXT NULL, sender TEXT NOT NULL, state TEXT NOT NULL, error TEXT NULL, at REAL NOT NULL, delivered_at REAL NULL);
+      CREATE TABLE IF NOT EXISTS canvas_attachments(
+        project_id TEXT NOT NULL, view TEXT NOT NULL, lease TEXT NOT NULL, participant TEXT NOT NULL, task_id TEXT NULL,
+        hook_family TEXT NULL, attached_at REAL NOT NULL, last_seen_at REAL NOT NULL, waiting_until REAL NULL,
+        PRIMARY KEY(project_id, view));
     `);
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_projects)").all().map(c => c.name);
     if (!columns.includes("index_hash")) db.exec("ALTER TABLE canvas_projects ADD COLUMN index_hash TEXT NULL");
