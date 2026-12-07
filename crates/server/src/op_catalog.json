@@ -1051,7 +1051,7 @@
     }
   },
   "assistant.conversations": {
-    "description": "A page of assistant conversations, newest first.",
+    "description": "A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1080,6 +1080,29 @@
           "maxLength": 128
         }
       },
+      "additionalProperties": false
+    }
+  },
+  "assistant.fork": {
+    "description": "Copy a conversation into a new one titled \"<title> (copy)\", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "uptoTurnId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id"
+      ],
       "additionalProperties": false
     }
   },
@@ -1336,8 +1359,33 @@
       "additionalProperties": false
     }
   },
+  "canvas.attach": {
+    "description": "Attach the calling agent to a view of a canvas project (default: the caller's own view, else base), so the person's comments reach it. Returns the attachment with its lease, which canvas.comment.wait and canvas.detach take; attaching again with the lease renews it. A view held by a live attachment returns conflict; one not renewed for 60 s is replaced. Executors attach only to their own view.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
   "canvas.board.get": {
-    "description": "One board in a view (default base) plus preview_url.",
+    "description": "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1557,6 +1605,313 @@
       "additionalProperties": false
     }
   },
+  "canvas.comment.add": {
+    "description": "Add a comment thread at a place on a board; only for the person. It stays a draft until canvas.comment.send, or is sent at once when the project's send_mode is immediate (batch then says how it was delivered). A call repeated with the same request_id, which the client makes, returns the thread it already added.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "anchor": {
+          "type": "object",
+          "properties": {
+            "board": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "selector": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "relX": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "relY": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "boardX": {
+              "type": "number"
+            },
+            "boardY": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "board",
+            "view",
+            "file",
+            "boardX",
+            "boardY"
+          ],
+          "additionalProperties": false
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "anchor",
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.list": {
+    "description": "A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own, and those sent to them from another.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "addressed",
+            "resolved"
+          ]
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "queued",
+            "delivered",
+            "read",
+            "addressed"
+          ]
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^cth_[a-z2-7]{10}$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.reply": {
+    "description": "Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision. A call repeated with the same request_id, which the client makes, adds nothing.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": "string",
+          "pattern": "^cth_[a-z2-7]{10}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "thread",
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.send": {
+    "description": "Send draft comment threads to the agent on their view; only for the person. Sends every unresolved draft, or only one view's or the named threads. new_agent starts a new task for them instead, also taking comments still queued for an agent that did not pick them up; they must then be on one view. Returns one batch per view with the path it took; a batch no agent can take now stays queued with the reason and is retried.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "threads": {
+          "minItems": 1,
+          "maxItems": 2000,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^cth_[a-z2-7]{10}$"
+          }
+        },
+        "new_agent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.setState": {
+    "description": "Set a comment thread's state. Agents may only mark it addressed, naming as revision the content hash of a recorded revision of the thread's board; resolving and reopening are for the person. Takes an optional expect_rev, the thread's revision.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": "string",
+          "pattern": "^cth_[a-z2-7]{10}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "addressed",
+            "resolved"
+          ]
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "thread",
+        "state"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.wait": {
+    "description": "Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 32000,
+              "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3000
+        }
+      },
+      "required": [
+        "id",
+        "lease"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.detach": {
+    "description": "Release the caller's attachment. Takes the lease canvas.attach returned; a lease that is no longer held is not an error.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        }
+      },
+      "required": [
+        "id",
+        "lease"
+      ],
+      "additionalProperties": false
+    }
+  },
   "canvas.project.close": {
     "description": "Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.",
     "params": {
@@ -1599,7 +1954,7 @@
     }
   },
   "canvas.project.export": {
-    "description": "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent. Nothing else is copied; links are not followed.",
+    "description": "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (for agents, without the person's unsent comments; last; refused when the project folder already has one). Nothing else is copied; links are not followed.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1622,7 +1977,7 @@
     }
   },
   "canvas.project.get": {
-    "description": "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under. A board whose file says approved without a matching approval by the person is shown as ready with status_note.",
+    "description": "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1661,6 +2016,31 @@
       },
       "required": [
         "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.project.set": {
+    "description": "Change a canvas project's settings; only for the person. send_mode batch (the default) keeps comments as drafts until canvas.comment.send; immediate sends each one as the person writes it.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "send_mode": {
+          "type": "string",
+          "enum": [
+            "batch",
+            "immediate"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "send_mode"
       ],
       "additionalProperties": false
     }

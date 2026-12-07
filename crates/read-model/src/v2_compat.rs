@@ -167,6 +167,7 @@ pub fn is_workflow_attention_id(value: &Value) -> bool {
             || s.starts_with("run_review:")
             || s.starts_with("publish_hold:")
             || s.starts_with("missing_tool:")
+            || s.starts_with("canvas_delivery:")
     })
 }
 
@@ -216,6 +217,8 @@ pub fn event(value: &Value, legacy: Option<&Value>) -> Value {
             | "terminal"
             | "canvas_project"
             | "canvas_board"
+            | "canvas_comment"
+            | "canvas_attachment"
     ) || kind == "config"
         && matches!(
             string(&value["data"]["area"]).as_str(),

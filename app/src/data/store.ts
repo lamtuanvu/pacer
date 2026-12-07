@@ -25,7 +25,7 @@ export interface StoreState {
   desktopServiceOrigin?: string | null;
   features: Features; jobs: Record<string, Job>; activity: ActivityEntry[];
   pluginStates: Record<string, { state: string; error: string | null }>;
-  /** Recent canvas_project/canvas_board events, newest last, for the Canvas screen to apply by seq. */
+  /** Recent canvas_* events, newest last, for the Canvas screen to apply by seq. */
   canvas?: ApiEvent[];
 }
 type EventType = ApiEvent["type"] | EntityEventType;
@@ -203,7 +203,7 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
       // refetches terminal.list on this counter instead of polling.
       if (event.type === "terminal") return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, invalidations: { ...state.invalidations, terminal: (state.invalidations.terminal ?? 0) + 1 } };
       // Canvas entities are not in the snapshot; the Canvas screen applies them to its own project state.
-      if (event.type === "canvas_project" || event.type === "canvas_board") {
+      if (event.type.startsWith("canvas_")) {
         return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, canvas: [...(state.canvas ?? []), event as ApiEvent].slice(-CANVAS_CAP) };
       }
       // 2.1 entities carry fields the v1 envelope parser would strip, so they skip it.
@@ -220,8 +220,10 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
       if (event.type === "attention" || event.type === "counts") return { ...state, needsSnapshot: true };
       const envelope = parseEnvelope({ v: 1, type: event.type, data: event.data });
       if (!envelope) return state;
+      // An assistant event says only that its chats changed.
+      const area = envelope.type === "config" ? envelope.data.area : envelope.type === "assistant" ? "assistant" : null;
       const snapshot = { ...state.snapshot, ...reduce(state.snapshot as LinkSnapshot, envelope, event.at), seq: event.seq } as SnapshotV2;
-      return { ...state, snapshot, needsSnapshot: state.needsSnapshot, invalidations: envelope.type === "config" ? { ...state.invalidations, [envelope.data.area]: (state.invalidations[envelope.data.area] ?? 0) + 1 } : state.invalidations };
+      return { ...state, snapshot, needsSnapshot: state.needsSnapshot, invalidations: area ? { ...state.invalidations, [area]: (state.invalidations[area] ?? 0) + 1 } : state.invalidations };
     }
   }
 }

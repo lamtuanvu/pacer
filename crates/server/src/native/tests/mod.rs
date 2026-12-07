@@ -129,6 +129,7 @@ fn forward_override_removes_only_selected_native_ops() {
         "assistant.conversation",
         "assistant.turn",
         "assistant.delete",
+        "assistant.fork",
         "assistant.card.record",
         "assistant.card.refresh",
         "account.list",
@@ -541,6 +542,7 @@ fn service_registers_plugin_reads_and_mutations_with_individual_fallbacks() {
         "assistant.conversation",
         "assistant.turn",
         "assistant.delete",
+        "assistant.fork",
         "assistant.card.record",
         "assistant.card.refresh",
     ] {

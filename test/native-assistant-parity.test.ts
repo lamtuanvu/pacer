@@ -76,7 +76,12 @@ function dump(home: string) {
 
 type Case = [op: string, params: unknown, setup?: (home: string) => void, env?: Record<string, string>];
 
-async function compare([op, params, setup, env = {}]: Case) {
+/** A random id (`conv-` or `turn-` and twelve characters) becomes its order of appearance, so two runs compare. */
+const sameIds = (value: unknown) => {
+  const seen = new Map<string, string>();
+  return JSON.parse(JSON.stringify(value).replace(/(conv|turn)-[0-9a-f]{8}-[0-9a-f]{3}/g, id => { if (!seen.has(id)) seen.set(id, `${id.split("-")[0]}-#${seen.size}`); return seen.get(id)!; }));
+};
+async function compare([op, params, setup, env = {}]: Case, normalise = (value: unknown) => value) {
   const rs = mkdtempSync(join(tmpdir(), "native-as-")), ts = mkdtempSync(join(tmpdir(), "native-as-"));
   setup?.(rs); setup?.(ts);
   const ctx = fakeCtx({pacerHome: ts, home: ts, now: NOW, env});
@@ -85,9 +90,9 @@ async function compare([op, params, setup, env = {}]: Case) {
   const input = `${JSON.stringify({op, params, home: rs, now: NOW, env})}\n`;
   const actual = JSON.parse(execFileSync(driver(), [], {input}).toString());
   const label = `${op} ${JSON.stringify(params)} ${JSON.stringify(env)}`;
-  expect(actual, `${label} actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`).toEqual(expected);
-  expect(JSON.stringify(actual), `${label}: bytes`).toBe(JSON.stringify(expected));
-  expect(dump(rs), `${label}: tables`).toEqual(dump(ts));
+  expect(normalise(actual), `${label} actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`).toEqual(normalise(expected));
+  expect(JSON.stringify(normalise(actual)), `${label}: bytes`).toBe(JSON.stringify(normalise(expected)));
+  expect(normalise(dump(rs)), `${label}: tables`).toEqual(normalise(dump(ts)));
 }
 
 async function forwarded([op, params, setup, env = {}]: Case) {
@@ -166,16 +171,55 @@ test("native assistant settings, history and cards match TypeScript results, err
     ["assistant.card.record", {turnId: "turn-1", cardId: "card-9", state: "failed"}, history],
     ["assistant.card.record", {turnId: "nope", cardId: "card-1", state: "stale"}, history],
     ["assistant.card.record", {turnId: "turn-1", cardId: "card-1", state: "x", result: "a".repeat(501)}],
-    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-1"}, history],
-    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-2"}, history],
-    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-9"}, history],
-    ["assistant.card.refresh", {turnId: "nope", cardId: "card-1"}, history],
+    // A refresh redraws the card from the task, so only its params are checked here; the core answers the rest.
     ["assistant.card.refresh", {turnId: 1}],
+    ["assistant.card.refresh", {turnId: "turn-1", cardId: "x".repeat(129)}],
     // Caller policy refuses before the params are read.
     ["assistant.settings.get", [], undefined, {PACER_ROLE: "executor"}],
     ["assistant.delete", {}, history, {PACER_ENFORCEMENT_TOKEN: "x", PACER_ROLE: "executor"}],
   ];
   for (const item of cases) await compare(item);
+}, 600_000);
+
+/** A conversation to fork: open cards with their proposal items, a link card, a settled one, a failed one, a running turn, and a turn from before items existed. */
+function forkable(home: string) {
+  const d = db(home);
+  d.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at,backend_session) VALUES('c-f','Fork me \u{1F600} é',1699990000,1699999500,'{\"handle\":\"h\",\"account\":\"ep\",\"backend\":\"pacer\"}'),('c-g','Other',1699990000,1699999000,NULL)").run();
+  const turn = d.query("INSERT INTO assistant_turns(id,conversation_id,seq,at,question,answer,state,error,account,scope,cards,citations,tool_calls) VALUES(?,?,?,?,?,?,?,NULL,'ep','{\"kind\":\"dispatch\",\"days\":7}',?,'[]',?)");
+  const card = (id: string, state: string) => ({...CARD, id, state});
+  turn.run("turn-f1", "c-f", 1, 1699999000, "One", "A1", "done", JSON.stringify([card("card-1", "pending"), card("card-2", "stale"), {...card("card-6", "pending"), op: "navigate", params: {to: "tasks"}, href: "#/tasks"}]), "[]");
+  turn.run("turn-f2", "c-f", 2, 1699999100, "Two", "A2", "done", JSON.stringify([card("card-3", "done"), card("card-4", "failed"), card("card-5", "dismissed")]), "[]");
+  turn.run("turn-f3", "c-f", 3, 1699999200, "Three", null, "cancelled", "[]", JSON.stringify([{name: "snapshot"}]));
+  turn.run("turn-f4", "c-f", 4, 1699999300, "Four", null, "running", "[]", "[]");
+  turn.run("turn-g1", "c-g", 1, 1699999000, "Other", "A", "done", "[]", "[]");
+  const item = d.query("INSERT INTO assistant_items(id,turn_id,seq,body) VALUES(?,?,?,?)");
+  const body = (turnId: string, id: string, seq: number, over: object) => JSON.stringify({id, turnId, seq, rev: 2, ...over});
+  for (const [t, cards] of [["turn-f1", ["card-1", "card-2", "card-6"]], ["turn-f2", ["card-3", "card-4", "card-5"]]] as const) {
+    item.run(`${t}:q`, t, 1, body(t, `${t}:q`, 1, {kind: "question", text: "Q"}));
+    cards.forEach((c, i) => item.run(`${t}:p${i}`, t, 2 + i, body(t, `${t}:p${i}`, 2 + i, {kind: "proposal", cardId: c})));
+    item.run(`${t}:a`, t, 9, body(t, `${t}:a`, 9, {kind: "answer", text: "Yes ✓ é", state: "done"}));
+  }
+  item.run("turn-f4:q", "turn-f4", 1, body("turn-f4", "turn-f4:q", 1, {kind: "question", text: "Four"}));
+}
+
+test("native assistant.fork matches TypeScript results, errors and tables, apart from the random ids", async () => {
+  const cases: Case[] = [
+    ["assistant.fork", {id: "c-f"}, forkable],
+    ["assistant.fork", {id: "c-f", uptoTurnId: "turn-f2"}, forkable],
+    ["assistant.fork", {id: "c-f", uptoTurnId: "turn-f1"}, forkable],
+    ["assistant.fork", {id: "c-f", uptoTurnId: "turn-f4"}, forkable],
+    ["assistant.fork", {id: "c-f", uptoTurnId: "turn-g1"}, forkable],
+    ["assistant.fork", {id: "c-f", uptoTurnId: "nope"}, forkable],
+    ["assistant.fork", {id: "nope"}, forkable],
+    ["assistant.fork", {id: "c-a"}, history],
+    ["assistant.fork", {id: "c-j"}, all(history, journal)],
+    ["assistant.fork", {}],
+    ["assistant.fork", {id: "", uptoTurnId: 1}],
+    ["assistant.fork", {id: "c-f", uptoTurnId: ""}, forkable],
+    ["assistant.fork", {id: "c-f"}, forkable, {PACER_ROLE: "executor"}],
+    ["assistant.conversations", {}, all(history, forkable)],
+  ];
+  for (const item of cases) await compare(item, sameIds);
 }, 600_000);
 
 test("native assistant leaves cached-status admission and TypeScript-only inputs to the core", async () => {
@@ -199,7 +243,11 @@ test("native assistant leaves cached-status admission and TypeScript-only inputs
     ["assistant.conversations", {}, unusable],
     ["assistant.status", {}, unusable],
     ["assistant.turn", {turnId: "turn-1"}, history, {PACER_WORK_GRANT: "pwg_x"}],
-    // taskTitle throws on a record without a title or goal; only TypeScript reproduces that error.
+    // A refresh redraws the card's rows and question in the core's words, whatever the card or the task.
+    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-1"}, history],
+    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-2"}, history],
+    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-9"}, history],
+    ["assistant.card.refresh", {turnId: "nope", cardId: "card-1"}, history],
     ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-1"}, all(history, home => db(home).run("UPDATE tasks SET record=json_remove(record,'$.brief')"))],
   ];
   for (const item of cases) await forwarded(item);

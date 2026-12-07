@@ -193,6 +193,42 @@ Nothing on its own. It can propose a retry, stop, answer, pause (at most 24 hour
 Each appears as a card whose text pacer writes from the operation; the assistant's own words sit beneath it. The app runs
 the operation with your session only after you press the card's button.
 
+A card for a task action also carries what the prompt shows, drawn by pacer from the task's own record and never from the
+assistant's words: `facts` (the rows Task, Runs on and Changes), `question` (for example "Retry Fix updater banner?"),
+`subject` (the task's title, one clipped line) and, once you answer, `decidedAt` (when, in whole seconds). Every line is
+redacted and then clipped. Refreshing a card whose task has changed redraws these from the task as it is now, so you
+confirm with the current facts, and the card's `expect_rev` becomes the task's current revision. The operation checks that
+revision when it runs: if the task changed after you saw the card, the operation is refused and the card goes stale. An operation refused for any other reason (the task cannot be
+retried, its worktree is gone) leaves a failed record with that reason instead.
+
+A proposal takes the composer's place when the answer ends. If you are typing a draft it waits behind "1 proposal waiting"
+instead, and appears when you open it or finish the draft. Its buttons answer only a press made after it has been in view
+for a moment, so a double click never confirms the next one. Keys pressed in the sheet never run the page's shortcuts.
+
+## Follow-ups while it answers
+
+You can keep typing while an answer is running. Enter queues the text as a card ("Queued · sends when this answer
+finishes"), up to five per chat, and the next one is asked when the answer ends. Queued follow-ups belong to the chat they
+were typed in, are kept in this browser tab (a reload keeps them, another window has its own) and are never sent into
+another chat. **Send now** stops the running answer and asks that follow-up next; **Remove** drops it. The queue waits
+while a proposal needs your answer, and it does not send on its own after you press Stop, after an answer that failed, or
+after an ask that failed (for example at the daily limit): the card says why, and **Send now**, or a question the
+assistant takes, resumes.
+
+## Chats and the full view
+
+The button with the chat's title opens your chats, newest first, each with the mark of the account that answered last and
+either the time or "answering now". Choosing one shows it; a chat you leave while it is being answered keeps going, and is
+followed again when you return. Every chat keeps its own draft, queued follow-ups and proposals. A follow-up queued in a
+chat you left is asked when you come back to it, if the answer it waited for finished. The assistant still answers one
+question at a time, so a question in another chat is refused until then. **New chat** starts an empty one.
+
+**Full view** opens the same chat as a page (`#/assistant`), in the repository you were in, with **Fork chat**, which
+copies the chat and shows the copy. The chats are in the left panel, where you can search them; where that is closed, or the
+window has no room for it, they are a menu. **Back to sheet** returns to the page you came from with the sheet open. The
+sheet and the page are one assistant: what you typed, the running answer and the queue carry over. On the page ⌘J (Ctrl-J)
+goes to the composer, and the "Ask pacer" pill is hidden.
+
 ## Limits, history and cost
 
 Defaults: 32,000 input and 8,000 output tokens per question, 6 tool rounds, one question at a time, 50 a day. History is
@@ -216,6 +252,22 @@ JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journa
 `{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`. Other windows
 learn that History changed from an `assistant` event that carries no text.
 
+### Chats and forks
+
+`assistant.conversations` lists chats newest first. Each row has `id`, `title`, `updatedAt`, `turns`, the `account` that
+answered last (null before any turn) and `running`, whether that newest turn is still being answered. The app draws the
+agent mark from the account: if the account can answer both through pacer's agent and through an agent CLI, the mark is the
+one the assistant is set to now.
+
+`assistant.fork { id, uptoTurnId? }` copies a chat into a new one titled "<title> (copy)" and returns
+`{ conversationId }`. It copies the turns up to and including `uptoTurnId` (all when absent) with their journal items, in
+one transaction, under new turn and item ids. The copy has no backend session (its first turn starts a fresh one), no usage
+rows (a fork is not a question, so nothing counts toward `turnsPerDay`), no running turn, and no proposal still waiting for
+an answer: a pending or stale one, and the proposal item that points at it, stay with the original so it does not wait in
+two chats. Links the answer offers and the receipts of settled cards are copied; a failed one can be tried again from the
+copy, under the same revision check as in the original. An unknown chat, or a turn that is not in it, is `not_found`. Executors
+cannot use it, like every `assistant.*` op.
+
 ### The journal
 
 Each turn keeps a journal: an ordered list of items, `TurnView.items` on `assistant.turn` and `assistant.conversation`. An
@@ -238,6 +290,9 @@ Order on the stream: a subscriber gets `{ "status": "connected" }` first, then `
 frame for each later change (replace the item with the same `id`; a lower `rev` is stale). Older clients ignore frames
 without `status`, `delta` or `done`. The final `answer` item arrives before the full-text `{ "delta" }` that closes a
 turn whose backend did not stream. A client must show the answer from one source, the `answer` item or the deltas, not both.
+
+A turn's items are stored when it ends. Until then they exist only on its stream, so while a client has to poll
+`assistant.turn` instead, a running turn shows its question, and its tool lines appear with the answer.
 
 ## For plugin authors
 

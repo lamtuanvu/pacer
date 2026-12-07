@@ -143,6 +143,7 @@ impl<B: Backend> McpServer<B> {
             Err(message)
                 if self.mode == Mode::Grant
                     || name.starts_with("strategy_")
+                    || name.starts_with("canvas_")
                     || name == "dispatch_preview" =>
             {
                 structured(json!({"error":message}), true)

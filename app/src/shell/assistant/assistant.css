@@ -27,3 +27,147 @@
 
 /* Expanded: the sheet covers the whole work area above the dock, page header included (the covered page is inert). */
 .pc-aurora-layer:not(.pc-aurora-layer--narrow) .pc-aurora--max{height:100%;max-height:calc(100% - var(--pc-dock-height, 0px))}
+
+/* Transcript: a turn is one question and one reply; the reply holds folded tool work, the answer and any proposal (AssistantSheet2 board). */
+.pc-assistant-turn{display:flex;flex-direction:column;gap:var(--space-2\.5)}
+.pc-assistant-turn>.pc-aurora-msg{align-self:flex-end}
+.pc-assistant-turn .pc-aurora-reply__body{flex:1}
+.pc-assistant-answer{display:flex;flex-direction:column;gap:var(--space-2)}
+.pc-assistant-state{margin:0;color:var(--ink-secondary)}
+.pc-assistant-run{display:flex;flex-direction:column;gap:var(--space-1)}
+.pc-btn.pc-assistant-run__toggle{align-self:flex-start;justify-content:flex-start;gap:var(--space-1\.5);min-height:var(--size-24);padding:0 var(--space-1\.5) 0 0;border-color:transparent;background:transparent;color:var(--ink-secondary);font-weight:var(--type-body-weight)}
+.pc-assistant-run__chevron{display:inline-flex;transition:transform var(--motion-fast) var(--motion-ease)}
+.pc-assistant-run__chevron svg{width:var(--size-14);height:var(--size-14)}
+.pc-assistant-run__toggle[aria-expanded=true] .pc-assistant-run__chevron{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){.pc-assistant-run__chevron{transition:none}}
+.pc-assistant-run__lines{list-style:none;margin:0 0 0 var(--space-1\.5);padding:0 0 0 var(--space-3);border-left:1px solid var(--line);display:flex;flex-direction:column}
+/* Live work (AssistantSheet2 board): a spinner beside the heading and the lines in one bordered box. A finished run keeps the quiet rule. The state is also in words. */
+.pc-assistant-run__spinner{flex:none;box-sizing:border-box;width:var(--size-12);height:var(--size-12);border:var(--size-2) solid var(--line);border-top-color:var(--ink);border-radius:var(--radius-full)}
+@media (prefers-reduced-motion:no-preference){.pc-assistant-run__spinner{animation:pc-icon-spin var(--motion-loading) linear infinite}}
+.pc-assistant-run[data-live=true] .pc-assistant-run__lines{margin:0;padding:0;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-page)}
+.pc-assistant-run[data-live=true] .pc-btn.pc-assistant-tool__head:focus-visible{outline-offset:calc(-1*var(--stroke-focus))}
+.pc-assistant-run[data-live=true] .pc-assistant-tool+.pc-assistant-tool{border-top:1px solid var(--surface-lane)}
+.pc-assistant-run[data-live=true] .pc-assistant-tool__head{padding-inline:var(--space-2\.5)}
+.pc-assistant-run[data-live=true] .pc-btn.pc-assistant-tool__head{padding-inline:var(--space-2\.5)}
+.pc-assistant-run[data-live=true] .pc-assistant-tool__result{padding-left:var(--space-8)}
+@media (forced-colors:active){.pc-assistant-run__spinner{border-color:currentColor}}
+.pc-assistant-tool{display:flex;flex-direction:column}
+.pc-assistant-tool__head{display:flex;align-items:center;gap:var(--space-2);width:100%;min-height:var(--size-26);color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line);text-align:left}
+.pc-btn.pc-assistant-tool__head{justify-content:flex-start;padding:0;border-color:transparent;background:transparent;font-weight:var(--type-body-weight)}
+.pc-assistant-tool__icon{display:inline-flex;flex:none}
+.pc-assistant-tool__icon svg{width:var(--size-14);height:var(--size-14)}
+.pc-assistant-tool__text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-assistant-tool__text strong{color:var(--ink);font-weight:var(--type-label-weight)}
+.pc-assistant-tool__state{flex:none;font-variant-numeric:tabular-nums}
+.pc-assistant-tool__state[data-state=failed]{color:var(--bad-fg);font-weight:var(--type-label-weight)}
+.pc-assistant-tool__result{padding:0 0 var(--space-1\.5) var(--space-5)}
+.pc-assistant-tool__result pre{margin:0;padding:var(--space-1\.5) var(--space-2\.5);border-radius:var(--radius-sm);background:var(--surface-lane);color:var(--ink-secondary);font-family:var(--font-mono);font-size:var(--type-caption-size);line-height:var(--type-caption-line);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.pc-assistant-tool__result p{margin:var(--space-1) 0 0;color:var(--ink-muted);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
+.pc-assistant-receipt{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card);color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
+.pc-assistant-receipt__title{color:var(--ink);font-weight:var(--type-label-weight)}
+@media (forced-colors:active){.pc-assistant-tool__result pre{border:var(--stroke-icon) solid currentColor}}
+.pc-assistant-receipt .pc-pill{align-self:center}
+.pc-assistant-receipt svg{width:var(--size-14);height:var(--size-14);flex:none}
+
+/* A proposal takes the composer's place (AssistantPrompt board). The conversation above it gives way first; when the space is
+   still short its body scrolls, and the result, the buttons and the note stay in view. */
+.pc-aurora__column>.pc-aurora__log{flex-shrink:50}
+.pc-assistant-prompt{display:flex;flex-direction:column;gap:var(--space-3);flex:0 1 auto;min-height:0;overflow:hidden;padding:var(--space-4);border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card)}
+/* The padding is room for the fields' focus rings, which a scrolling box would cut; the negative margin keeps the layout where it was. */
+.pc-assistant-prompt__body{display:flex;flex-direction:column;gap:var(--space-3);flex:1 1 auto;min-height:var(--size-56);overflow-y:auto;overscroll-behavior:contain;padding:var(--size-4);margin:calc(-1*var(--size-4))}
+.pc-assistant-prompt__body:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:calc(-1*var(--stroke-focus))}
+.pc-assistant-prompt__body>*{flex:none}
+.pc-assistant-prompt>:not(.pc-assistant-prompt__body){flex:none}
+.pc-assistant-prompt:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus)}
+.pc-assistant-prompt__head{display:flex;align-items:flex-start;gap:var(--space-2\.5)}
+.pc-assistant-prompt__title{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--size-2)}
+.pc-assistant-prompt__eyebrow{font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-muted)}
+.pc-assistant-prompt h2{margin:0;font-size:var(--type-session-title-size);line-height:var(--type-session-title-line);font-weight:var(--type-session-title-weight);overflow-wrap:anywhere}
+.pc-assistant-prompt__summary{margin:0;overflow-wrap:anywhere}
+.pc-assistant-prompt__actions{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2)}
+.pc-assistant-prompt__spacer{flex:1}
+.pc-assistant-prompt__note{margin:0;color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
+.pc-assistant-waiting{align-self:flex-start}
+.pc-assistant-prompt__facts{display:flex;flex-direction:column;gap:var(--space-1);margin:0}
+.pc-assistant-prompt__facts>div{display:grid;grid-template-columns:var(--size-100) minmax(0,1fr);column-gap:var(--space-3)}
+.pc-assistant-prompt__facts dt{color:var(--ink-secondary)}
+.pc-assistant-prompt__facts dd{margin:0;overflow-wrap:anywhere}
+.pc-assistant-receipt__text{flex:1;min-width:0;overflow-wrap:anywhere}
+.pc-assistant-receipt__time{margin-left:auto;font-variant-numeric:tabular-nums}
+
+/* Follow-ups waiting for the answer to finish (AssistantSheet2 board). They scroll when five are queued. */
+/* The queue gives way after the conversation and before the prompt: a proposal's buttons must stay in view. */
+.pc-assistant-queue{flex:0 20 auto;min-height:var(--size-56);max-height:30dvh;overflow-y:auto}
+.pc-assistant-queue ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
+.pc-assistant-queue__card{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2\.5);padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-card)}
+.pc-assistant-queue__text{flex:1 1 15rem;min-width:0;display:flex;flex-direction:column;gap:var(--size-2)}
+.pc-assistant-queue__eyebrow{font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-secondary)}
+.pc-assistant-queue__body{overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.pc-assistant-queue__error{color:var(--bad-fg);font-size:var(--type-caption-size);line-height:var(--type-caption-line);overflow-wrap:anywhere}
+.pc-assistant-queue__note{margin:0;color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
+
+/* The composer in two rows on both faces: the question, then its tools (AssistantSheet2 and AssistantFull boards). */
+.pc-aurora-composer.pc-assistant-composer{flex-direction:column;align-items:stretch;gap:var(--space-1\.5);padding:var(--space-2)}
+.pc-aurora-composer.pc-assistant-composer .pc-input{flex:none;width:100%}
+.pc-assistant-composer__row,.pc-assistant-tools{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1\.5);min-width:0}
+.pc-assistant-tools{position:relative;flex:none;padding:var(--space-2);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-card)}
+.pc-assistant-tools>.pc-assistant-composer__row{flex:1}
+.pc-btn.pc-assistant-pill{flex:none;gap:var(--space-1\.5);border-radius:var(--radius-full);background:var(--surface-page)}
+.pc-btn.pc-assistant-pill svg{flex:none;width:var(--size-14);height:var(--size-14)}
+.pc-btn.pc-assistant-pill--title{max-width:100%}
+.pc-btn.pc-assistant-pill--title span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-aurora--narrow .pc-aurora-scope,.pc-assistant-page--narrow .pc-aurora-scope{order:1;flex:1 1 var(--size-120);min-width:0}
+.pc-aurora--narrow .pc-assistant-composer .pc-aurora-send,.pc-assistant-page--narrow .pc-assistant-composer .pc-aurora-send{order:1}
+.pc-aurora--narrow .pc-assistant-composer__row>.grow,.pc-assistant-page--narrow .pc-assistant-composer__row>.grow{display:none}
+
+/* The chats: a panel over the composer in the sheet, under the head of a narrow full view, and the left side panel of a wide one. */
+.pc-assistant-chats{display:flex;flex:0 1 auto;min-width:0;max-width:var(--size-220)}
+.pc-aurora--narrow .pc-assistant-chats{flex:1 1 var(--size-100);max-width:none}
+.pc-aurora--narrow .pc-assistant-pill--title{width:100%;justify-content:flex-start}
+.pc-assistant-chats__panel{position:absolute;left:0;bottom:calc(100% + var(--space-2));z-index:var(--layer-overlay);box-sizing:border-box;width:var(--size-340);max-width:100%;max-height:min(var(--size-420),50dvh);display:flex;flex-direction:column;gap:var(--space-1);padding:var(--space-2);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-page);box-shadow:var(--shadow-popover)}
+.pc-assistant-chats[data-placement=below] .pc-assistant-chats__panel{top:calc(100% + var(--space-1));bottom:auto;left:var(--space-4);max-width:calc(100% - var(--space-4)*2)}
+.pc-assistant-chats__panel:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus)}
+.pc-assistant-chats__head{display:flex;flex:none;align-items:center;gap:var(--space-2);padding:0 var(--space-1)}
+.pc-assistant-chats__scroll{display:flex;flex-direction:column;gap:var(--space-1);min-height:0;overflow-y:auto}
+.pc-assistant-chats__list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--size-1)}
+.pc-assistant-chats__group{display:block;padding:0 var(--space-2) var(--space-1);font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-secondary)}
+.pc-assistant-chats__note{flex:none;margin:0;padding:var(--space-1) var(--space-2);color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
+.pc-btn.pc-assistant-chat{justify-content:flex-start;gap:var(--space-2\.5);width:100%;height:auto;padding:var(--space-1\.5) var(--space-2);border-color:transparent;border-radius:var(--radius-lg);background:transparent;color:var(--ink);text-align:left;white-space:normal}
+.pc-btn.pc-assistant-chat:hover,.pc-btn.pc-assistant-chat[aria-current=true]{background:var(--surface-lane)}
+.pc-btn.pc-assistant-chat:focus-visible{outline-offset:calc(-1 * var(--stroke-focus))}
+.pc-assistant-chat__text{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--size-2)}
+.pc-assistant-chat__title,.pc-assistant-chat__meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-assistant-chat__title{font-weight:var(--type-body-strong-weight)}
+.pc-assistant-chat__meta{color:var(--ink-secondary);font-weight:var(--type-body-weight);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
+@media (forced-colors:active){.pc-btn.pc-assistant-chat[aria-current=true]{border:var(--stroke-icon) solid currentColor}}
+
+/* The full view (AssistantFull board). It fills the work area; the conversation scrolls inside it, and the chats in the side panel. */
+.pc-assistant-slot{flex:1;min-height:0;min-width:0;display:flex;overflow:hidden}
+.pc-assistant-wait{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-5)}
+.pc-assistant-wait :is(h1,p){margin:0}
+.pc-assistant-wait h1{font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight)}
+.pc-assistant-page{flex:1;min-width:0;min-height:0;display:flex}
+.pc-side-panel--left:has(.pc-assistant-page__chats){flex-basis:calc(var(--size-240) + var(--size-24));width:calc(var(--size-240) + var(--size-24))}
+.pc-side-panel--left:has(.pc-assistant-page__chats)>.pc-frame-slot{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.pc-assistant-page__chats{flex:1;box-sizing:border-box;display:flex;flex-direction:column;gap:var(--space-4);min-height:0;padding:var(--space-4) var(--space-3);background:var(--surface-card)}
+.pc-assistant-page__brand{display:flex;flex:none;align-items:center;gap:var(--space-2);padding:0 var(--space-1);font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight)}
+.pc-assistant-page__list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-4)}
+.pc-assistant-page__chats .pc-search-input{flex:none}
+.pc-assistant-page__chat{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.pc-assistant-page__head{position:relative;flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2\.5);padding:var(--space-3) var(--space-6);border-bottom:1px solid var(--line)}
+/* The title gives way to the buttons down to this width; then they take a row of their own. */
+.pc-assistant-page__title{flex:1 1 var(--size-240);min-width:0;display:flex;align-items:center;gap:var(--space-2\.5)}
+.pc-assistant-page__title h1{margin:0;min-width:0;font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-assistant-page__title>.pc-pill{flex:none;align-self:center}
+.pc-assistant-page__actions{flex:none;display:flex;align-items:center;gap:var(--space-2\.5)}
+.pc-assistant-page__log{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--space-6)}
+.pc-assistant-page__log:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:calc(-1 * var(--stroke-focus))}
+.pc-assistant-page__foot{flex:0 1 auto;min-height:0;display:flex;padding:0 var(--space-6) var(--space-5)}
+.pc-assistant-page__column{box-sizing:border-box;width:100%;max-width:calc(var(--size-680) + var(--size-40));margin:0 auto;display:flex;flex-direction:column;gap:var(--space-4);min-height:0}
+.pc-assistant-page__foot>.pc-assistant-page__column{gap:var(--space-2)}
+.pc-assistant-page__log .pc-aurora-reply>.pc-aurora-avatar{display:none}
+.pc-assistant-page__log .pc-aurora-reply__body{padding:0;border:0;background:transparent}
+.pc-assistant-page__log .pc-assistant-turn{gap:var(--space-4)}
+.pc-assistant-page--narrow .pc-assistant-page__head{padding:var(--space-2) var(--space-4)}
+.pc-assistant-page--narrow .pc-assistant-page__log{padding:var(--space-4)}
+.pc-assistant-page--narrow .pc-assistant-page__foot{padding:0 var(--space-4) var(--space-3)}

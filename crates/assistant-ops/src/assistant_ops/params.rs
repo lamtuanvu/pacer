@@ -25,6 +25,10 @@ pub(crate) enum Params {
         limit: Option<i64>,
     },
     Id(Option<String>),
+    Fork {
+        id: String,
+        upto: Option<String>,
+    },
     Card {
         turn_id: String,
         card_id: String,
@@ -364,6 +368,17 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
             None => None,
             v => issues.string("id", v, 1, 128),
         }),
+        "assistant.fork" => {
+            let id = issues.string("id", p.get("id"), 1, 128);
+            let upto = match p.get("uptoTurnId") {
+                None => None,
+                v => issues.string("uptoTurnId", v, 1, 128),
+            };
+            Params::Fork {
+                id: id.unwrap_or_default(),
+                upto,
+            }
+        }
         "assistant.card.record" | "assistant.card.refresh" => {
             let turn_id = issues.string("turnId", p.get("turnId"), 1, 128);
             let card_id = issues.string("cardId", p.get("cardId"), 1, 128);

@@ -5,7 +5,7 @@ import { applyDensity, savedDensity, DENSITY_KEY } from "../../density";
 import {SettingsPath} from "./PathText";
 import { useDiagnosticsStatus } from "../../data/diagnostics-status";
 import { displayPath } from "./presentation";
-import { assistantPreferences, setAssistantPreferences, watchAssistantPreferences } from "../../shell/assistant-entry";
+import { assistantPreferences, setAssistantPreferences, watchAssistantPreferences } from "../../shell/assistant-preferences";
 import { containTooltipEscape } from "./shared";
 import { Tooltip } from "../../ds/Tooltip";
 import { markAgent } from "../../../../src/view-model/agents";

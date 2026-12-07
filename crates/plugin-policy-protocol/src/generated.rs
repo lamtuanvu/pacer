@@ -73,7 +73,9 @@ pub mod error {
 ///          "control",
 ///          "terminal",
 ///          "canvas_project",
-///          "canvas_board"
+///          "canvas_board",
+///          "canvas_comment",
+///          "canvas_attachment"
 ///        ]
 ///      },
 ///      "maxItems": 32,
@@ -126,7 +128,9 @@ pub struct CapabilityEventsSubscribeParams {
 ///    "control",
 ///    "terminal",
 ///    "canvas_project",
-///    "canvas_board"
+///    "canvas_board",
+///    "canvas_comment",
+///    "canvas_attachment"
 ///  ]
 ///}
 /// ```
@@ -202,6 +206,10 @@ pub enum CapabilityEventsSubscribeParamsTypesItem {
     CanvasProject,
     #[serde(rename = "canvas_board")]
     CanvasBoard,
+    #[serde(rename = "canvas_comment")]
+    CanvasComment,
+    #[serde(rename = "canvas_attachment")]
+    CanvasAttachment,
 }
 impl ::std::convert::From<&Self> for CapabilityEventsSubscribeParamsTypesItem {
     fn from(value: &CapabilityEventsSubscribeParamsTypesItem) -> Self {
@@ -240,6 +248,8 @@ impl ::std::fmt::Display for CapabilityEventsSubscribeParamsTypesItem {
             Self::Terminal => f.write_str("terminal"),
             Self::CanvasProject => f.write_str("canvas_project"),
             Self::CanvasBoard => f.write_str("canvas_board"),
+            Self::CanvasComment => f.write_str("canvas_comment"),
+            Self::CanvasAttachment => f.write_str("canvas_attachment"),
         }
     }
 }
@@ -276,6 +286,8 @@ impl ::std::str::FromStr for CapabilityEventsSubscribeParamsTypesItem {
             "terminal" => Ok(Self::Terminal),
             "canvas_project" => Ok(Self::CanvasProject),
             "canvas_board" => Ok(Self::CanvasBoard),
+            "canvas_comment" => Ok(Self::CanvasComment),
+            "canvas_attachment" => Ok(Self::CanvasAttachment),
             _ => Err("invalid value".into()),
         }
     }
@@ -2971,7 +2983,9 @@ impl<'de> ::serde::Deserialize<'de> for PolicyBeforeResultReason {
 ///        "control",
 ///        "terminal",
 ///        "canvas_project",
-///        "canvas_board"
+///        "canvas_board",
+///        "canvas_comment",
+///        "canvas_attachment"
 ///      ]
 ///    }
 ///  },
@@ -3100,7 +3114,9 @@ impl ::std::convert::From<::std::collections::HashMap<::std::string::String, Pol
 ///    "control",
 ///    "terminal",
 ///    "canvas_project",
-///    "canvas_board"
+///    "canvas_board",
+///    "canvas_comment",
+///    "canvas_attachment"
 ///  ]
 ///}
 /// ```
@@ -3176,6 +3192,10 @@ pub enum PolicyEventType {
     CanvasProject,
     #[serde(rename = "canvas_board")]
     CanvasBoard,
+    #[serde(rename = "canvas_comment")]
+    CanvasComment,
+    #[serde(rename = "canvas_attachment")]
+    CanvasAttachment,
 }
 impl ::std::convert::From<&Self> for PolicyEventType {
     fn from(value: &PolicyEventType) -> Self {
@@ -3214,6 +3234,8 @@ impl ::std::fmt::Display for PolicyEventType {
             Self::Terminal => f.write_str("terminal"),
             Self::CanvasProject => f.write_str("canvas_project"),
             Self::CanvasBoard => f.write_str("canvas_board"),
+            Self::CanvasComment => f.write_str("canvas_comment"),
+            Self::CanvasAttachment => f.write_str("canvas_attachment"),
         }
     }
 }
@@ -3250,6 +3272,8 @@ impl ::std::str::FromStr for PolicyEventType {
             "terminal" => Ok(Self::Terminal),
             "canvas_project" => Ok(Self::CanvasProject),
             "canvas_board" => Ok(Self::CanvasBoard),
+            "canvas_comment" => Ok(Self::CanvasComment),
+            "canvas_attachment" => Ok(Self::CanvasAttachment),
             _ => Err("invalid value".into()),
         }
     }
