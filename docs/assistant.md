@@ -37,6 +37,11 @@ version (`liveTools`). When it has, the settings card lists the same reads as ab
 agent answers from the host-built summary for the turn and says when it needs data the summary does not show. A later
 unhealthy MCP turn can still fall back to digest-only even after a proving self-test.
 
+Status and candidate rows also carry `capabilities`, declared by the backend's harness: `liveTools`, `resume` (a stored
+session continues the conversation), `contextUsage` (reports context-window use; false until a harness emits it) and
+`models` (`reported`, `configured` or `none`). Clients branch on these, never on the agent name. A client that ignores
+the field keeps working.
+
 ## Four backends
 
 ### 1. pacer's own agent (`assistant-pacer`)

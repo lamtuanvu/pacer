@@ -33,6 +33,8 @@ export interface HarnessResult {
   usage: AssistantUsage | null;
   /** Session handle to store for the next turn (the caller adds account and backend). */
   session: string | null;
+  /** Pacer tool calls the agent made, with their status. */
+  tools: { tool: string; status: string }[];
   toolsHealthy: boolean;
 }
 
