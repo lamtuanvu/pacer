@@ -41,6 +41,15 @@
 .pc-assistant-run__toggle[aria-expanded=true] .pc-assistant-run__chevron{transform:rotate(90deg)}
 @media (prefers-reduced-motion:reduce){.pc-assistant-run__chevron{transition:none}}
 .pc-assistant-run__lines{list-style:none;margin:0 0 0 var(--space-1\.5);padding:0 0 0 var(--space-3);border-left:1px solid var(--line);display:flex;flex-direction:column}
+/* Live work (AssistantSheet2 board): a spinner beside the heading and the lines in one bordered box. A finished run keeps the quiet rule. The state is also in words. */
+.pc-assistant-run__spinner{flex:none;box-sizing:border-box;width:var(--size-12);height:var(--size-12);border:var(--size-2) solid var(--line);border-top-color:var(--ink);border-radius:var(--radius-full)}
+@media (prefers-reduced-motion:no-preference){.pc-assistant-run__spinner{animation:pc-icon-spin var(--motion-loading) linear infinite}}
+.pc-assistant-run[data-live=true] .pc-assistant-run__lines{margin:0;padding:0;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-page);overflow:hidden}
+.pc-assistant-run[data-live=true] .pc-assistant-tool+.pc-assistant-tool{border-top:1px solid var(--surface-lane)}
+.pc-assistant-run[data-live=true] .pc-assistant-tool__head{padding-inline:var(--space-2\.5)}
+.pc-assistant-run[data-live=true] .pc-btn.pc-assistant-tool__head{padding-inline:var(--space-2\.5)}
+.pc-assistant-run[data-live=true] .pc-assistant-tool__result{padding-left:var(--space-8)}
+@media (forced-colors:active){.pc-assistant-run__spinner{border-color:currentColor}}
 .pc-assistant-tool{display:flex;flex-direction:column}
 .pc-assistant-tool__head{display:flex;align-items:center;gap:var(--space-2);width:100%;min-height:var(--size-26);color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line);text-align:left}
 .pc-btn.pc-assistant-tool__head{justify-content:flex-start;padding:0;border-color:transparent;background:transparent;font-weight:var(--type-body-weight)}
@@ -53,9 +62,10 @@
 .pc-assistant-tool__result{padding:0 0 var(--space-1\.5) var(--space-5)}
 .pc-assistant-tool__result pre{margin:0;padding:var(--space-1\.5) var(--space-2\.5);border-radius:var(--radius-sm);background:var(--surface-lane);color:var(--ink-secondary);font-family:var(--font-mono);font-size:var(--type-caption-size);line-height:var(--type-caption-line);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 .pc-assistant-tool__result p{margin:var(--space-1) 0 0;color:var(--ink-muted);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
-.pc-assistant-receipt{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
+.pc-assistant-receipt{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card);color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
 .pc-assistant-receipt__title{color:var(--ink);font-weight:var(--type-label-weight)}
 @media (forced-colors:active){.pc-assistant-tool__result pre{border:var(--stroke-icon) solid currentColor}}
+.pc-assistant-receipt .pc-pill{align-self:center}
 .pc-assistant-receipt svg{width:var(--size-14);height:var(--size-14);flex:none}
 
 /* A proposal takes the composer's place (AssistantPrompt board). The conversation above it gives way first; when the space is

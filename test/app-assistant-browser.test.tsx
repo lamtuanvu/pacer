@@ -2110,3 +2110,31 @@ browserTest("assistant_a_click_without_a_press_after_the_settle_wait_works_the_f
     expect(await ranOps(page)).toEqual([]);
   });
 }, 30_000);
+
+// N2, N3: a receipt's pill is level with its text, receipts have the board's border, and live work has a spinner and one box.
+browserTest("assistant_receipt_pill_is_level_with_its_text_and_live_work_is_boxed_with_a_spinner", async () => {
+  await inSheet("?live", async page => {
+    await page.getByRole("button", { name: "What needs me today?" }).click();
+    const log = transcript(page);
+    await log.getByText("Reading pacer").waitFor();
+    const live = await log.evaluate(el => {
+      const lines = el.querySelector(".pc-assistant-run__lines") as HTMLElement;
+      return { spinner: !!el.querySelector(".pc-assistant-run__spinner[aria-hidden=true]"), border: getComputedStyle(lines).borderTopWidth, rows: lines.children.length };
+    });
+    expect(live).toEqual({ spinner: true, border: "1px", rows: 3 });
+  });
+  await inSheet("", async page => {
+    await ask(page);
+    await page.getByRole("button", { name: "Retry", exact: true }).waitFor();
+    await page.waitForTimeout(800);
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    const receipt = transcript(page).locator(".pc-assistant-receipt");
+    await receipt.getByText("Done", { exact: true }).waitFor();
+    const level = await receipt.evaluate(el => {
+      const mid = (node: Element) => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
+      return { drift: Math.abs(mid(el.querySelector(".pc-pill")!) - mid(el.querySelector(".pc-assistant-receipt__title")!)), border: getComputedStyle(el).borderTopWidth };
+    });
+    expect(level.border).toBe("1px");
+    expect(level.drift).toBeLessThan(1.5);
+  });
+}, 30_000);
