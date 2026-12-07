@@ -2,12 +2,16 @@ import { render } from "preact";
 import { AssistantSettingsSection } from "../../app/src/screens/settings/AssistantSettings";
 import { TaskContext } from "../../app/src/screens/task-shared";
 import { initialState } from "../../app/src/data/store";
+import { assistantEntry } from "../../app/src/shell/assistant-entry";
 import { DensityContext } from "../../app/src/ds/Density";
 
 // Browser fixture for Settings › Assistant: stubbed candidates with a pacer and an unchecked executor row.
 const w = window as any;
 w.settingsCalls = [] as unknown[];
 w.selftestCalls = [] as unknown[];
+w.entryRequests = [] as unknown[];
+assistantEntry.listen(request => w.entryRequests.push(request));
+const caps = (models: string, liveTools: boolean) => ({ liveTools, resume: true, contextUsage: false, models });
 // `?already-executor` starts with the executor backend saved so Save must not re-prompt.
 // `?auth-fail` keeps the Claude Code row unchecked and makes selftest return an auth failure.
 const alreadyExecutor = location.search.includes("already-executor");
@@ -25,11 +29,11 @@ w.candidates = {
       available: alreadyExecutor,
       liveTools: alreadyExecutor,
       ...(alreadyExecutor ? {} : { reason: "oc has not passed the ask-mode check yet." }),
-      models: [{ id: "glm", name: "GLM" }], runners: [{ id: "opencode#oc", model: "glm" }], isPlanner: false,
+      capabilities: caps("none", alreadyExecutor), models: [{ id: "glm", name: "GLM" }], runners: [{ id: "opencode#oc", model: "glm" }], isPlanner: false,
     },
     {
       account: "claude-digest", backend: "executor", cli: "claude-code",
-      available: true, liveTools: false,
+      available: true, liveTools: false, capabilities: caps("reported", false),
       models: [{ id: "sonnet", name: "Sonnet" }], runners: [{ id: "claude#claude-digest", model: "sonnet" }], isPlanner: false,
     },
     ...(authFail ? [{
@@ -52,14 +56,15 @@ const api = {
     if (op === "assistant.settings.get") return w.assistantSettings;
     if (op === "assistant.settings.set") {
       w.settingsCalls.push(params);
-      const next = params as { account: string | null; backend: string; runner: string | null; expect_rev: number; limits?: { turnsPerDay: number }; retention?: { days: number } };
+      const next = params as { account: string | null; backend: string; runner: string | null; model?: string | null; expect_rev: number; limits?: { turnsPerDay: number }; retention?: { days: number } };
       w.assistantSettings = {
         ...w.assistantSettings,
         rev: w.assistantSettings.rev + 1,
         account: next.account,
         backend: next.backend,
+        ...(next.model !== undefined ? { model: next.model } : {}),
         runner: next.runner,
-        ...(next.limits ? { limits: next.limits } : {}),
+        ...(next.limits ? { limits: { ...w.assistantSettings.limits, ...next.limits } } : {}),
         ...(next.retention ? { retention: next.retention } : {}),
       };
       return w.assistantSettings;

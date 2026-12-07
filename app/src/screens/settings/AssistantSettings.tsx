@@ -1,83 +1,56 @@
 import { useEffect, useState } from "preact/hooks";
 import type { AssistantSettings as Settings } from "../../../../src/assistant/types";
-import { askModeCheckCopy, ASSISTANT_READS_SUMMARY_ONLY, assistantBackendChoiceLabel, executorAssistantDescription, type AssistantCli } from "../../../../src/view-model/copy";
+import { ASSISTANT_READS_SUMMARY_ONLY } from "../../../../src/view-model/copy";
 import { Alert } from "../../ds/Alert";
 import { Button } from "../../ds/Button";
 import { ChoicePicker } from "../../ds/ChoicePicker";
-import { Disclosure, Field, TextInput } from "../../ds/Controls";
+import { Field, TextInput } from "../../ds/Controls";
 import { useDialogs } from "../../ds/useDialogs";
 import { Skeleton } from "../../ds/Patterns";
-import { confirmExecutorTrust } from "../../shell/assistant/executor-trust";
+import { assistantEntry } from "../../shell/assistant-entry";
+import type { PlaceCandidate } from "../../shell/assistant/places";
+import { RunsOn } from "../../shell/assistant/RunsOn";
 import { ErrorMessage, useTaskContext } from "../task-shared";
 import { Section, useResource } from "./shared";
 
-type Backend = "pacer" | "executor";
-interface Candidate { account: string; backend: Backend; available: boolean; liveTools?: boolean; cli?: AssistantCli; reason?: string; models: { id: string; name: string }[]; runners: { id: string; model: string | null }[]; isPlanner: boolean }
-interface Candidates { accounts: Candidate[]; reads: string[] }
-/** One picker value per account and backend: an account can answer through both. */
-const choiceOf = (account: string | null, backend: Backend) => account ? `${backend}:${account}` : "";
-const parseChoice = (value: string): { account: string | null; backend: Backend } =>
-  value.startsWith("executor:") ? { account: value.slice(9), backend: "executor" } : value.startsWith("pacer:") ? { account: value.slice(6), backend: "pacer" } : { account: null, backend: "pacer" };
-interface Status { available: boolean; liveTools?: boolean; cli?: AssistantCli; reason?: string; hint?: string; today: { turns: number; input: number; output: number } }
+interface Candidates { accounts: PlaceCandidate[]; reads: string[] }
+interface Status { today: { turns: number; input: number; output: number } }
 
-/** Settings › Assistant: which account answers, what it can read, limits, history. Off until an account is chosen. */
+/** Settings › Assistant: where it runs, what it can read, limits, history. Off until a place is chosen. */
 export function AssistantSettingsSection() {
   const { api } = useTaskContext(), dialogs = useDialogs();
   const settings = useResource<Settings>("assistant.settings.get"), candidates = useResource<Candidates>("assistant.candidates"), status = useResource<Status>("assistant.status");
-  const [account, setAccount] = useState<string | null>(null), [backend, setBackend] = useState<Backend>("pacer"), [runner, setRunner] = useState<string>(""), [turns, setTurns] = useState(""), [days, setDays] = useState("");
+  const [turns, setTurns] = useState(""), [days, setDays] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState<unknown>(), [saved, setSaved] = useState<string | null>(null);
-  const [checkError, setCheckError] = useState<string | null>(null), [checkDetail, setCheckDetail] = useState<string | null>(null);
-  useEffect(() => {
-    if (!settings.data) return;
-    setAccount(settings.data.account); setBackend(settings.data.backend ?? "pacer"); setRunner(settings.data.runner ?? ""); setTurns(String(settings.data.limits.turnsPerDay)); setDays(String(settings.data.retention.days));
-  }, [settings.data?.rev]);
+  // Another change of the settings (the place, the model) leaves what is being typed alone.
+  const limits = settings.data?.limits.turnsPerDay, kept = settings.data?.retention.days;
+  useEffect(() => { if (limits !== undefined && kept !== undefined) { setTurns(String(limits)); setDays(String(kept)); } }, [limits, kept]);
   if (!settings.data || !candidates.data) return <Section id="assistant" title="Assistant"><Skeleton layout="settings" label="Loading assistant settings…" />{settings.error ? <ErrorMessage error={settings.error} /> : null}</Section>;
-  const chosen = candidates.data.accounts.find(a => a.account === account && a.backend === backend);
-  const runnerOptions = [{ value: "", agent: chosen?.runners[0]?.id ?? chosen?.account ?? "opencode", label: "The account’s default model" }, ...(chosen?.runners ?? []).map(r => ({ value: r.id, agent: r.id, label: r.model ? `${r.id} · ${r.model}` : r.id }))];
+  const { account, runner } = settings.data, backend = settings.data.backend ?? "pacer";
+  const chosen = candidates.data.accounts.find(a => a.account === account && (a.backend ?? "pacer") === backend);
+  const reload = () => { settings.reload(); status.reload(); candidates.reload(); };
   const act = async (work: () => Promise<unknown>, message: string) => {
-    setBusy(true); setError(undefined); setSaved(null); setCheckError(null); setCheckDetail(null);
-    try { await work(); setSaved(message); settings.reload(); status.reload(); } catch (e) { setError(e); } finally { setBusy(false); }
+    setBusy(true); setError(undefined); setSaved(null);
+    try { await work(); setSaved(message); reload(); } catch (e) { setError(e); } finally { setBusy(false); }
   };
-  const save = async () => {
-    // Choosing an agent CLI to answer is a trust decision (spec §7): say what it can and cannot do, once per switch.
-    if (backend === "executor" && settings.data!.backend !== "executor" && !(await confirmExecutorTrust(dialogs.confirm, chosen?.liveTools === true, chosen?.cli))) return;
-    await act(() => api.call("assistant.settings.set", { account, backend, runner: runner || null, expect_rev: settings.data!.rev, limits: { turnsPerDay: Number(turns) }, retention: { days: Number(days) } }), "Saved.");
-  };
-  const check = async () => {
-    setBusy(true); setError(undefined); setSaved(null); setCheckError(null); setCheckDetail(null);
-    try {
-      const result = await api.call<{ passed: boolean; reason?: string }>("assistant.selftest", { account });
-      if (!result.passed) {
-        setCheckError(askModeCheckCopy(result.reason, chosen?.cli));
-        setCheckDetail(result.reason ?? null);
-      } else {
-        setSaved("Check finished.");
-      }
-      settings.reload(); status.reload(); candidates.reload();
-    } catch (e) { setError(e); } finally { setBusy(false); }
-  };
-  // Pacer's agent always has live tools; an executor row only when its self-test proved a pacer tool call.
+  const save = (patch: object, message = "Saved.") => act(async () => api.call("assistant.settings.set", { account, backend, runner, expect_rev: (await api.call<Settings>("assistant.settings.get", {})).rev, ...patch }), message);
+  // An agent that has no model list of its own takes its model from the runner set up for it.
+  const runners = chosen?.capabilities?.models === "none" ? (chosen.runners ?? []).filter(r => r.model) : [];
+  // Pacer's agent always has live tools; an agent CLI only when its check proved a pacer tool call.
   const liveTools = backend === "pacer" || chosen?.liveTools === true;
   return <Section id="assistant" title="Assistant">
     <div className="pc-card pc-stack pc-stack--normal">
-      <Field label="Account that answers" help="The assistant uses this account only. It never moves to another one, and its use is counted as assistant use, apart from your tasks.">
-        <ChoicePicker value={choiceOf(account, backend)} placeholder="Off — choose an account" options={[{ value: "", agent: "opencode", label: "Off" }, ...candidates.data.accounts.map(a => ({
-          value: choiceOf(a.account, a.backend), agent: a.backend === "executor" ? (a.cli ?? a.runners[0]?.id ?? a.account) : (a.runners[0]?.id ?? a.account),
-          label: assistantBackendChoiceLabel(a.account, a.backend, a.cli, a.isPlanner),
-          description: a.backend === "executor" ? executorAssistantDescription(a.available, a.liveTools) : "Answers directly with this account's key. Fastest.",
-        }))]} onValueChange={value => { const next = parseChoice(value); setAccount(next.account); setBackend(next.backend); setRunner(""); setCheckError(null); setCheckDetail(null); }} />
-      </Field>
+      <p>The assistant answers on one account and never moves to another by itself; its use is counted apart from your tasks. {account ? "Choosing another place starts a new, empty chat there; the chats you have stay where they started." : "It is off until you choose a place."}</p>
+      <RunsOn key={account ?? "off"} api={api} inUse="In use" onChanged={reload} onStart={() => { reload(); assistantEntry.ask({ newConversation: true }); }}>
+        {runners.length > 0 && <Field label="Agent setup" help="Whose model and settings it uses."><ChoicePicker value={runner ?? ""} disabled={busy} onValueChange={value => void save({ runner: value || null })} options={[{ value: "", label: "The account’s default" }, ...runners.map(r => ({ value: r.id, agent: r.id, label: `${r.id} · ${r.model}` }))]} /></Field>}
+      </RunsOn>
       {chosen?.isPlanner && <Alert tone="warning" title="This is your planner’s account">The assistant follows the planner’s pacing: it answers in relaxed and normal mode and pauses in strict and emergency mode.</Alert>}
-      {chosen && <Field label="Model"><ChoicePicker value={runner} options={runnerOptions} onValueChange={setRunner} /></Field>}
+      {account && <div><Button disabled={busy} onClick={() => void save({ account: null, runner: null, backend: "pacer" }, "The assistant is off.")}>Turn off the assistant</Button></div>}
+    </div>
+    <div className="pc-card pc-stack pc-stack--normal">
       <Field label="Questions per day" help="Turns beyond this wait until midnight."><TextInput type="number" min="1" max="1000" value={turns} onInput={event => setTurns(event.currentTarget.value)} /></Field>
       <Field label="Keep history for (days)" help="Older conversations are deleted. At most 200 conversations are kept."><TextInput type="number" min="1" max="365" value={days} onInput={event => setDays(event.currentTarget.value)} /></Field>
-      {chosen?.backend === "executor" && !chosen.available && <Alert tone="warning" title="This account has not passed the ask-mode check">
-        <p>{askModeCheckCopy(chosen.reason, chosen.cli)} The check asks the agent to run a command, read a file and fetch a page, and passes only when each attempt is refused.</p>
-        {chosen.reason && <Disclosure summary="Technical details"><code className="pc-code-wrap">{chosen.reason}</code></Disclosure>}
-        <div><Button busy={busy} onClick={() => void check()}>Run ask-mode check</Button></div>
-      </Alert>}
-      {checkError && <Alert tone="error" title="The ask-mode check did not pass">{checkError}{checkDetail && <Disclosure summary="Technical details"><code className="pc-code-wrap">{checkDetail}</code></Disclosure>}</Alert>}
-      <div><Button variant="primary" busy={busy} disabled={chosen?.backend === "executor" && !chosen.available} onClick={() => void save()}>Save</Button></div>
+      <div><Button variant="primary" busy={busy} onClick={() => void save({ limits: { turnsPerDay: Number(turns) }, retention: { days: Number(days) } })}>Save</Button></div>
       {saved && <p role="status">{saved}</p>}
       <ErrorMessage error={error} />
     </div>

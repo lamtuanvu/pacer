@@ -24,6 +24,27 @@ Local openai-compatible endpoints with `connection.key: none` (LM Studio, Ollama
 `Authorization` header. pacer's native assistant injects a default `created` timestamp when an openai-compatible server
 omits that field on chat-completion responses (Rig's OpenAI client requires it).
 
+### Where a chat runs
+
+The first time, the sheet lists every place the assistant can answer from; later the agent pill in the composer, **Change** in
+the full view and **Settings › Assistant** show the same list. Each row says what its agent declares (live tools or a summary
+only, whether it resumes after a restart) and whether it is ready, needs the ask-mode check (**Run check**) or is out of quota.
+
+A chat stays on the account and backend it started on. **New chat here** on another row starts a new chat there and leaves the
+old one as it was; pacer first offers to summarise the old one (up to two minutes, one question to the agent it runs on), and
+nothing is saved until you choose. If the summary fails you can start without it, and the new chat says which it did. A chat
+whose place is no longer the one in use cannot be asked; it offers **New chat here**, which brings the summary it already has,
+or choose its own row again to continue it. From Settings, a new chat starts empty.
+
+**Model** appears for an agent that reports its models or has them configured, and applies from the next message. A change of
+model needs no new ask-mode check and no new session. "Default" leaves it to the account's runner, then its configuration, then the CLI.
+
+For API clients: `assistant.settings.set` takes `model` (a string, or null for the default; absent keeps it unless the
+account, backend or runner changes). A model the account does not offer is `invalid_input` with the list in the hint; before
+a CLI has reported its list, the configured and runner models are accepted. On an agent CLI the id must also be a plain
+identifier, as it becomes an argument's value. An absent limit or retention field keeps its value. A question in a chat that
+runs elsewhere is `not_allowed`. A chat from before this was recorded goes by its newest turn's account and is recorded at its next question.
+
 ## What it can read, and what it cannot
 
 It reads through fixed tools, in-process, from pacer's own data: counts and attention, task titles, states, executors,
@@ -75,10 +96,10 @@ to 100 plain characters and names to one line of 80. The list is offered as `mod
 stay stored and listed. It returns `{ "summarised": true }`, or `{ "summarised": false, "reason" }` with the conversation
 unchanged; an unknown id is `not_found`. The call lasts as long as the summary does (at most the turn's time limit).
 
-A summary is one turn on the account the conversation last ran on, with no tools, no MCP server and no grant, and at most
+A summary is one turn on the account and backend the conversation runs on, with no tools, no MCP server and no grant, and at most
 1,000 output tokens. When pacer's agent reaches that limit the summary is dropped as incomplete; an agent CLI takes no such
 limit, so its summary is cut at 4,000 characters. The turn counts against the daily limit and pacing and its usage is
-recorded, but it adds no question, answer or card. If the settings now name another account, the summary is refused.
+recorded, but it adds no question, answer or card. If the settings now name another, the summary is refused.
 
 The old turns go to the model as untrusted data, at most 96 KiB and within the input limit. The previous summary goes in
 whole; the longest raw texts are cut first, none below 300 bytes. If the turns do not all fit, the summary covers the oldest
@@ -254,14 +275,15 @@ learn that History changed from an `assistant` event that carries no text.
 
 ### Chats and forks
 
-`assistant.conversations` lists chats newest first. Each row has `id`, `title`, `updatedAt`, `turns`, the `account` that
-answered last (null before any turn) and `running`, whether that newest turn is still being answered. The app draws the
+`assistant.conversations` lists chats newest first. Each row has `id`, `title`, `updatedAt`, `turns`, the `account` and
+`backend` it [runs on](#where-a-chat-runs) (an older chat has its newest turn's account and a null backend) and `running`, whether its newest turn is still being answered. The app draws the
 agent mark from the account: if the account can answer both through pacer's agent and through an agent CLI, the mark is the
 one the assistant is set to now.
 
 `assistant.fork { id, uptoTurnId? }` copies a chat into a new one titled "<title> (copy)" and returns
 `{ conversationId }`. It copies the turns up to and including `uptoTurnId` (all when absent) with their journal items, in
-one transaction, under new turn and item ids. The copy has no backend session (its first turn starts a fresh one), no usage
+one transaction, under new turn and item ids. The copy runs where the original does and keeps its summary if every turn the summary
+stands in for is copied. It has no context figure, no backend session (its first turn starts a fresh one), no usage
 rows (a fork is not a question, so nothing counts toward `turnsPerDay`), no running turn, and no proposal still waiting for
 an answer: a pending or stale one, and the proposal item that points at it, stay with the original so it does not wait in
 two chats. Links the answer offers and the receipts of settled cards are copied; a failed one can be tried again from the

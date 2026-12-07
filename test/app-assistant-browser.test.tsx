@@ -1129,7 +1129,7 @@ browserTest("unconfigured entry offers explicit account setup without a fade mas
     await open(page, await build(), "?unconfigured");
     const pill = page.getByRole("button", { name: "Open assistant", exact: true });
     await pill.waitFor(); await pill.focus(); await page.keyboard.press("Meta+j");
-    const use = page.getByRole("button", { name: "Use Local model", exact: true });
+    const use = page.getByRole("button", { name: "New chat here: pacer’s agent · Local model", exact: true });
     await use.waitFor(); await focused(page, '[data-assistant-setup]');
     expect(await page.getByRole('heading', { name: 'Choose where the assistant runs', level: 2 }).count()).toBe(1);
     expect(await page.locator('.pc-assistant-setup .pc-agent-mark').count()).toBe(2);
@@ -1247,7 +1247,7 @@ browserTest("setup selection with the dock open never scrolls the frame body", a
       expect(heading.y).toBeGreaterThanOrEqual(log.y);
       expect(heading.y + heading.height).toBeLessThanOrEqual(log.y + log.height);
       await assertBody();
-      const choose = page.getByRole('button', { name: 'Use Local model', exact: true });
+      const choose = page.getByRole('button', { name: 'New chat here: pacer’s agent · Local model', exact: true });
       // Reveal the row by scrolling the log, as a person must in a short window.
       // Playwright's generic scrollIntoView also scrolls the pre-existing rail overflow.
       await choose.evaluate(el => {
@@ -1365,7 +1365,7 @@ browserTest("assistant_expands_to_the_full_content_area_and_restores", async () 
 async function buildSettings() {
   const result = await Bun.build({ entrypoints: ["test/fixtures/app-assistant-settings-browser.tsx"], target: "browser", splitting: false });
   expect(result.success).toBe(true);
-  const css = [generateTokensCss(readTokens("app/src/ds")), ...await Promise.all(["app/src/ds/components.css", "app/src/ds/feedback.css", "app/src/styles.css", "app/src/screens/settings/settings.css"].map(path => Bun.file(path).text()))].join("\n");
+  const css = [generateTokensCss(readTokens("app/src/ds")), ...await Promise.all(["app/src/ds/components.css", "app/src/ds/feedback.css", "app/src/styles.css", "app/src/screens/settings/settings.css", "app/src/shell/assistant/assistant.css"].map(path => Bun.file(path).text()))].join("\n");
   return { source: await result.outputs[0]!.text(), css };
 }
 async function openSettings(page: Page, built: { source: string; css: string }, search = "") {
@@ -1382,56 +1382,53 @@ browserTest("settings_assistant_maps_check_reasons_confirms_executor_and_varies_
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await openSettings(page, built);
-    // Backend picker lists both pacer and executor rows.
-    const account = page.getByLabel("Account that answers");
-    await account.click();
-    await page.getByRole("option", { name: /localmodel.*pacer's agent/ }).waitFor();
-    expect(await page.getByRole("option", { name: /oc · via OpenCode/ }).count()).toBe(1);
-    // Pacer backend: the reads card lists the host tools summary.
-    await page.getByRole("option", { name: /localmodel.*pacer's agent/ }).click();
-    await page.getByText("Counts, attention items, the pacing mode and whether delegation is paused.").waitFor();
-    expect(await page.getByText("The agent answers from pacer's summary only.").count()).toBe(0);
-    // Unchecked executor: plain copy, not the raw reason; Run check is offered; digest-only reads card.
-    await account.click();
-    await page.getByRole("option", { name: /oc · via OpenCode/ }).click();
-    await page.getByText("Not checked yet.").waitFor();
-    // Raw reason stays in the closed technical details disclosure, not in the alert body.
+    const row = (key: string) => page.locator(`[data-place="${key}"]`), reads = "Counts, attention items, the pacing mode and whether delegation is paused.";
+    await row("pacer:localmodel").waitFor();
+    // Nothing chosen: pacer's own tools are described, and there is nothing to turn off.
+    await page.getByText(reads).waitFor();
+    expect(await page.getByRole("button", { name: "Turn off the assistant" }).count()).toBe(0);
+    // An unchecked agent: plain copy, the raw reason behind technical details, and the check instead of a new chat.
+    await row("executor:oc").getByText("Check needed").waitFor();
+    await row("executor:oc").getByText("Not checked yet.").waitFor();
     expect(await page.getByText("oc has not passed the ask-mode check yet.", { exact: true }).isVisible()).toBe(false);
-    await page.getByText("Technical details").click();
+    await row("executor:oc").getByText("Technical details").click();
     expect(await page.getByText("oc has not passed the ask-mode check yet.", { exact: true }).isVisible()).toBe(true);
-    expect(await page.getByText("The agent answers from pacer's summary only.").count()).toBe(1);
-    expect(await page.getByText("Counts, attention items, the pacing mode and whether delegation is paused.").count()).toBe(0);
-    await page.getByRole("button", { name: "Run ask-mode check" }).click();
-    await page.getByText("Check finished.").waitFor();
+    await row("executor:oc").getByRole("button", { name: /^Run check/ }).click();
+    const start = row("executor:oc").getByRole("button", { name: /^New chat here/ });
+    await start.waitFor();
     expect(await page.evaluate(() => (window as any).selftestCalls)).toEqual([{ account: "oc" }]);
-    // After a proven check, the reads card lists the same tools and says the CLI reaches them through pacer.
-    await page.getByText("Counts, attention items, the pacing mode and whether delegation is paused.").waitFor();
-    expect(await page.getByText("The agent CLI reaches these only through pacer's tools.").count()).toBe(1);
-    expect(await page.getByText("The agent answers from pacer's summary only.").count()).toBe(0);
-    // Digest-only executor (passed check, no live tools): summary wording returns.
-    await account.click();
-    await page.getByRole("option", { name: /claude-digest · via Claude Code/ }).click();
-    await page.getByText("The agent answers from pacer's summary only.").waitFor();
-    expect(await page.getByText("Counts, attention items, the pacing mode and whether delegation is paused.").count()).toBe(0);
-    // Saving an executor after a pacer setting asks for a distinct confirmation.
-    await account.click();
-    await page.getByRole("option", { name: /oc · via OpenCode/ }).click();
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    // Choosing an agent CLI after pacer's agent asks for a distinct confirmation; cancelling saves nothing.
+    await start.click();
     const dialog = page.getByRole("dialog");
     await dialog.waitFor();
     expect(await dialog.getByRole("heading").textContent()).toBe("Answer through OpenCode?");
-    await expect(dialog.getAttribute("aria-label")).resolves.toBe("Answer through OpenCode?");
     expect(await dialog.textContent()).toContain("it may use only pacer's read tools");
-    // Cancel leaves settings unchanged and returns focus to Save.
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await page.waitForFunction(() => !document.querySelector("dialog[open]"));
     expect(await page.evaluate(() => (window as any).settingsCalls.length)).toBe(0);
-    await page.waitForFunction(() => (document.activeElement as HTMLElement | null)?.textContent === "Save");
+    await page.waitForFunction(() => (document.activeElement as HTMLElement | null)?.textContent === "New chat here");
+    await start.click();
+    await dialog.getByRole("button", { name: "Use OpenCode", exact: true }).click();
+    await row("executor:oc").getByText("In use").waitFor();
+    expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toMatchObject({ account: "oc", backend: "executor", runner: null });
+    // It asks the shell for a new chat, and the reads card follows the agent in use.
+    expect(await page.evaluate(() => (window as any).entryRequests)).toEqual([{ newConversation: true }]);
+    await page.getByText("The agent CLI reaches these only through pacer's tools.").waitFor();
+    await row("executor:claude-digest").getByRole("button", { name: /^New chat here/ }).click();
+    await page.getByText("The agent answers from pacer's summary only.").waitFor();
+    expect(await page.getByText(reads).count()).toBe(0);
+    // The limits save alone, and only themselves; the place stays.
+    await page.getByLabel("Questions per day").fill("7");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByRole("dialog").waitFor();
-    await page.getByRole("dialog").getByRole("button", { name: "Use OpenCode", exact: true }).click();
     await page.getByText("Saved.").waitFor();
-    expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toMatchObject({ account: "oc", backend: "executor" });
+    expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toMatchObject({ account: "claude-digest", backend: "executor", limits: { turnsPerDay: 7 }, retention: { days: 30 } });
+    // The model list is the agent's own.
+    await page.getByLabel("Model", { exact: true }).click();
+    await page.getByRole("option", { name: "Sonnet" }).click();
+    await page.waitForFunction(() => (window as any).settingsCalls.at(-1).model === "sonnet");
+    await page.getByRole("button", { name: "Turn off the assistant" }).click();
+    await page.getByText("The assistant is off.").waitFor();
+    expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toMatchObject({ account: null });
   } finally { await browser.close(); }
 }, 30_000);
 
@@ -1441,10 +1438,15 @@ browserTest("settings_assistant_skips_confirm_when_executor_already_saved", asyn
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await openSettings(page, built, "?already-executor");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByText("Saved.").waitFor();
+    await page.locator('[data-place="executor:claude-digest"]').getByRole("button", { name: /^New chat here/ }).click();
+    await page.locator('[data-place="executor:claude-digest"]').getByText("In use").waitFor();
     expect(await page.locator("dialog[open]").count()).toBe(0);
-    expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toMatchObject({ account: "oc", backend: "executor" });
+    expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toMatchObject({ account: "claude-digest", backend: "executor" });
+    // An agent without a model list of its own keeps the choice of the runner it is set up with.
+    await page.locator('[data-place="executor:oc"]').getByRole("button", { name: /^New chat here/ }).click();
+    await page.getByLabel("Agent setup").click();
+    await page.getByRole("option", { name: /opencode#oc/ }).click();
+    await page.waitForFunction(() => (window as any).settingsCalls.at(-1).runner === "opencode#oc");
   } finally { await browser.close(); }
 }, 20_000);
 
@@ -1457,15 +1459,13 @@ browserTest("sheet_setup_confirms_executor_and_escape_closes_dialog_only", async
     await page.getByRole("button", { name: "Open assistant" }).waitFor();
     await page.keyboard.press("Meta+j");
     await focused(page, "[data-assistant-setup]");
-    // CLI named once on the strong line; notes carry check status only (UI-15).
-    await page.getByText("checked · with pacer's live tools").waitFor();
-    await page.getByText("checked · from pacer's summary").waitFor();
-    expect(await page.getByText("Local model · via OpenCode").count()).toBe(1);
-    expect(await page.getByText("Claude digest · via Claude Code").count()).toBe(1);
-    expect(await page.locator("span[title=\"Answers through the agent CLI with pacer's live tools.\"]").count()).toBe(1);
-    expect(await page.locator("span[title=\"Answers through the agent CLI, from pacer's summary.\"]").count()).toBe(1);
+    // Each row says what its agent declares; the CLI is named once (UI-15).
+    await page.locator('[data-place="executor:oc"]').waitFor();
+    expect(await page.locator('[data-place="executor:oc"]').getByText("Live tools", { exact: true }).count()).toBe(1);
+    expect(await page.locator('[data-place="executor:claude-digest"]').getByText("Answers from a summary only", { exact: true }).count()).toBe(1);
+    expect(await page.locator('[data-place="executor:oc"]').getByText("OpenCode", { exact: true }).count()).toBe(1);
     // Digest-only ready row: trust dialog says summary-only and names Claude Code.
-    await page.getByRole("button", { name: "Use Claude digest" }).click();
+    await page.getByRole("button", { name: "New chat here: Claude Code, Claude digest" }).click();
     const digestDialog = page.getByRole("dialog");
     await digestDialog.waitFor();
     expect(await digestDialog.getByRole("heading").textContent()).toBe("Answer through Claude Code?");
@@ -1473,7 +1473,7 @@ browserTest("sheet_setup_confirms_executor_and_escape_closes_dialog_only", async
     expect(await digestDialog.textContent()).not.toContain("it may use only pacer's read tools");
     await digestDialog.getByRole("button", { name: "Cancel" }).click();
     await page.waitForFunction(() => !document.querySelector("dialog[open]"));
-    const use = page.getByRole("button", { name: "Use Local model" }).nth(1);
+    const use = page.getByRole("button", { name: "New chat here: OpenCode, Local model" });
     await use.click();
     const dialog = page.getByRole("dialog");
     await dialog.waitFor();
@@ -1484,7 +1484,7 @@ browserTest("sheet_setup_confirms_executor_and_escape_closes_dialog_only", async
     await page.waitForFunction(() => !document.querySelector("dialog[open]"));
     expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("open");
     expect(await page.evaluate(() => (window as any).settingsCalls.length)).toBe(0);
-    await page.waitForFunction(() => (document.activeElement as HTMLElement | null)?.textContent?.includes("Use Local model") === true);
+    await page.waitForFunction(() => (document.activeElement as HTMLElement | null)?.getAttribute("aria-label")?.startsWith("New chat here: OpenCode") === true);
     // Cancel path
     await use.click();
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
@@ -1538,7 +1538,7 @@ browserTest("settings_assistant_shows_auth_failure_from_selftest", async () => {
     await openSettings(page, built, "?auth-fail");
     const plain = "Claude Code isn't signed in for this account. Sign in again, then check again.";
     await page.getByText(plain).waitFor();
-    await page.getByRole("button", { name: "Run ask-mode check" }).click();
+    await page.locator('[data-place="executor:claude-auth"]').getByRole("button", { name: /^Run check/ }).click();
     const failed = page.getByRole("alert").filter({ hasText: "The ask-mode check did not pass" });
     await failed.waitFor();
     expect(await failed.getByText(plain).isVisible()).toBe(true);
@@ -1559,10 +1559,10 @@ browserTest("sheet_setup_shows_auth_failure_from_selftest", async () => {
     await page.getByRole("button", { name: "Open assistant" }).waitFor();
     await page.keyboard.press("Meta+j");
     await focused(page, "[data-assistant-setup]");
-    await page.getByRole("button", { name: "Check Unchecked" }).click();
-    const failed = page.getByRole("alert").filter({ hasText: "Could not set up the assistant" });
+    await page.getByRole("button", { name: "Run check: OpenCode, Unchecked" }).click();
+    const failed = page.getByRole("alert").filter({ hasText: "The ask-mode check did not pass" });
     await failed.waitFor();
-    expect(await failed.getByText("oc-bad: OpenCode isn't signed in for this account. Sign in again, then check again.").isVisible()).toBe(true);
+    expect(await failed.getByText("Unchecked: OpenCode isn't signed in for this account. Sign in again, then check again.").isVisible()).toBe(true);
     expect(await failed.locator("code").isVisible()).toBe(false);
     await failed.getByText("Technical details").click();
     expect(await failed.getByText("Failed to authenticate: this login reached its time limit", { exact: false }).isVisible()).toBe(true);
@@ -3007,3 +3007,187 @@ browserTest("assistant_chats_screenshots", async () => {
     }
   } finally { await browser.close(); }
 }, 120_000);
+
+// Where this chat runs (`?places`: the service says which account and backend a chat runs on).
+const PLACES = "?hold&chats&places";
+const agentPill = (page: Page) => page.getByRole("button", { name: /^Where this chat runs/ });
+const panel = (page: Page) => page.getByRole("dialog", { name: "Where this chat runs" });
+const placeAt = (page: Page, key: string) => panel(page).locator(`[data-place="${key}"]`);
+const settingsCalls = (page: Page) => page.evaluate(() => (window as any).settingsCalls);
+const START = { name: /^New chat here/ };
+async function inPlaces(body: (page: Page) => Promise<void>, search = PLACES) {
+  await inSheet(search, async page => { await transcript(page).getByText(A).waitFor(); await body(page); });
+}
+
+browserTest("runs_on_rows_say_what_each_agent_declares_and_a_passed_check_turns_into_a_new_chat", async () => {
+  await inPlaces(async page => {
+    await agentPill(page).click();
+    const oc = placeAt(page, "executor:oc"), claude = placeAt(page, "executor:claude-digest");
+    await oc.waitFor();
+    expect(await oc.getByText("This chat").count()).toBe(1);
+    expect(await oc.getByText("Live tools · resumes after a restart").count()).toBe(1);
+    expect(await oc.getByRole("button").count()).toBe(0);
+    const local = placeAt(page, "pacer:localmodel");
+    expect(await local.getByText("Ready").count()).toBe(1);
+    expect(await local.getByText("Live tools", { exact: true }).count()).toBe(1);
+    const codex = placeAt(page, "executor:codex");
+    expect(await codex.locator(".pc-pill").textContent()).toMatch(/^Out of quota · back \S+ \d\d:\d\d$/);
+    expect(await codex.getByRole("button").count()).toBe(0);
+    expect(await codex.getByText("Answers from a summary only · resumes after a restart").count()).toBe(1);
+    expect(await placeAt(page, "pacer:broken").getByText("Not ready").count()).toBe(1);
+    // No model list of its own: no select.
+    expect(await panel(page).getByLabel("Model", { exact: true }).count()).toBe(0);
+    expect(await claude.getByText("Check needed").count()).toBe(1);
+    expect(await claude.getByText("The CLI version changed.").count()).toBe(1);
+    expect(await claude.getByRole("button", START).count()).toBe(0);
+    await claude.getByRole("button", { name: /^Run check/ }).click();
+    await claude.getByRole("button", START).waitFor();
+    expect(await page.evaluate(() => (window as any).selftestCalls)).toEqual([{ account: "claude-digest" }]);
+    expect(await claude.getByText("Ready").count()).toBe(1);
+    expect(await settingsCalls(page)).toEqual([]);
+    // Escape closes the panel only, and the sheet keeps its place.
+    await page.keyboard.press("Escape");
+    await panel(page).waitFor({ state: "detached" });
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("open");
+    await focused(page, '[aria-label^="Where this chat runs"]');
+  }, `${PLACES}&passes`);
+}, 30_000);
+
+browserTest("runs_on_switching_takes_a_summary_along_and_leaves_the_old_chat_alone", async () => {
+  await inPlaces(async page => {
+    await agentPill(page).click();
+    await placeAt(page, "pacer:localmodel").getByRole("button", START).click();
+    // Nothing is saved before the choice is confirmed.
+    const withSummary = page.getByRole("button", { name: "Start with a summary" });
+    await withSummary.waitFor();
+    expect(await settingsCalls(page)).toEqual([]);
+    // The turn that just ended still holds the slot: asked once more.
+    await page.evaluate(() => { (window as any).summaryResults = [{ summarised: false, reason: "The assistant is still answering. Wait for it, or cancel the answer." }]; });
+    await withSummary.click();
+    await panel(page).waitFor({ state: "detached", timeout: 8000 });
+    expect(await page.evaluate(() => (window as any).summaries)).toEqual([{ id: "conv-a" }, { id: "conv-a" }]);
+    expect(await settingsCalls(page)).toEqual([{ account: "localmodel", backend: "pacer", runner: null, expect_rev: 4 }]);
+    await page.getByText("Your first question takes the summary of “What needs me today” along.").waitFor();
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await ask(page, "And now?");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await page.evaluate(() => (window as any).asked[0])).toMatchObject({ text: "And now?", seedFrom: "conv-a" });
+    expect(await page.evaluate(() => (window as any).asked[0].conversationId)).toBeUndefined();
+    // The seed belongs to that chat alone.
+    await finish(page, "turn-1");
+    await choose(page, "What needs me today");
+    await transcript(page).getByText(A).waitFor();
+    // The old chat is where it was, and says so; nothing can be asked in it now.
+    await page.getByText("This chat runs on another agent").waitFor();
+    await draft(page).fill("hello?");
+    expect(await page.getByRole("button", { name: "Send", exact: true }).isDisabled()).toBe(true);
+    await page.keyboard.press("Enter");
+    expect(await askedTexts(page)).toEqual(["And now?"]);
+    expect(await draft(page).inputValue()).toBe("hello?");
+    // From here a new chat starts with the summary it already has.
+    await page.getByRole("button", { name: "New chat here", exact: true }).click();
+    await page.getByText("Your first question takes the summary").waitFor();
+    await page.getByRole("button", { name: /^Chats:/ }).click();
+    await menu(page).getByRole("button", { name: "New chat" }).click();
+    expect(await page.getByText("Your first question takes the summary").count()).toBe(0);
+  });
+}, 40_000);
+
+browserTest("runs_on_a_summary_can_be_skipped_or_fail_without_changing_anything", async () => {
+  await inPlaces(async page => {
+    await page.evaluate(() => { (window as any).summaryResults = [{ summarised: false, reason: "oc has no capacity left." }]; });
+    await agentPill(page).click();
+    const start = placeAt(page, "pacer:localmodel").getByRole("button", START);
+    await start.click();
+    await page.getByRole("button", { name: "Start with a summary" }).click();
+    await page.getByText("No summary: oc has no capacity left. Nothing has changed yet.").waitFor();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect(await settingsCalls(page)).toEqual([]);
+    expect(await start.isEnabled()).toBe(true);
+    // Skipped while it is being written: the chat says it starts without it, and no seed is sent.
+    await page.evaluate(() => { (window as any).summaryDelay = 1500; });
+    await start.click();
+    await page.getByRole("button", { name: "Start with a summary" }).click();
+    await page.getByText("Summarising this chat.").waitFor();
+    await page.getByRole("button", { name: "Start without it" }).click();
+    await page.getByText("This chat starts empty, without a summary of “What needs me today”.").waitFor();
+    await page.waitForTimeout(1800);
+    expect(await settingsCalls(page)).toHaveLength(1);
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await ask(page, "Fresh");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await page.evaluate(() => "seedFrom" in (window as any).asked[0])).toBe(false);
+  });
+}, 40_000);
+
+browserTest("runs_on_closing_the_panel_drops_the_summary_and_a_refused_save_keeps_the_chat", async () => {
+  await inPlaces(async page => {
+    await page.evaluate(() => { (window as any).summaryDelay = 600; });
+    await agentPill(page).click();
+    await placeAt(page, "pacer:localmodel").getByRole("button", START).click();
+    await page.getByRole("button", { name: "Start with a summary" }).click();
+    await panel(page).getByRole("button", { name: "Close" }).click();
+    await page.waitForTimeout(1000);
+    expect(await settingsCalls(page)).toEqual([]);
+    await page.evaluate(() => { (window as any).failSettings = "Choose an endpoint account with a model."; (window as any).summaryDelay = 0; });
+    await agentPill(page).click();
+    await placeAt(page, "pacer:localmodel").getByRole("button", START).click();
+    await page.getByRole("button", { name: "Start empty" }).click();
+    await panel(page).getByRole("alert").getByText("Choose an endpoint account with a model.").waitFor();
+    await page.keyboard.press("Escape");
+    expect(await transcript(page).getByText(A).count()).toBe(1);
+    await page.getByText("This chat runs on another agent").waitFor({ state: "detached" });
+  });
+}, 30_000);
+
+browserTest("runs_on_a_chat_that_moved_can_be_continued_by_choosing_its_agent_again", async () => {
+  await inPlaces(async page => {
+    await page.evaluate(() => { const w = window as any; w.checked = true; w.assistantStatus = { ...w.assistantStatus, account: "localmodel", backend: "pacer", cli: undefined }; w.assistantSettings = { ...w.assistantSettings, account: "localmodel", backend: "pacer" }; });
+    await page.keyboard.press("Meta+j"); await page.keyboard.press("Meta+j");
+    await page.getByText("This chat runs on another agent").waitFor();
+    await agentPill(page).click();
+    await placeAt(page, "executor:oc").getByRole("button", { name: /^Continue here/ }).click();
+    await page.getByRole("dialog", { name: "Answer through OpenCode?" }).getByRole("button", { name: "Use OpenCode" }).click();
+    await placeAt(page, "executor:oc").getByText("This chat").waitFor();
+    expect(await settingsCalls(page)).toEqual([{ account: "oc", backend: "executor", runner: null, expect_rev: 4 }]);
+    await page.keyboard.press("Escape");
+    await page.getByText("This chat runs on another agent").waitFor({ state: "detached" });
+    expect(await transcript(page).getByText(A).count()).toBe(1);
+  });
+}, 30_000);
+
+browserTest("runs_on_the_model_select_saves_the_choice_for_the_next_message", async () => {
+  await inPlaces(async page => {
+    await page.evaluate(() => { (window as any).checked = true; });
+    await agentPill(page).click();
+    await placeAt(page, "executor:claude-digest").getByRole("button", START).click();
+    await page.getByRole("button", { name: "Start empty" }).click();
+    await page.getByText("This chat starts empty").waitFor();
+    await agentPill(page).click();
+    const select = panel(page).getByLabel("Model", { exact: true });
+    await select.click();
+    await page.getByRole("option", { name: "Haiku 5.5" }).click();
+    await page.waitForFunction(() => (window as any).settingsCalls.at(-1).model === "haiku");
+    expect((await settingsCalls(page)).at(-1)).toEqual({ account: "claude-digest", backend: "executor", runner: null, model: "haiku", expect_rev: 5 });
+    expect(await panel(page).getByText("The list comes from the installed CLI, not from pacer. Changes apply from the next message.").count()).toBe(1);
+    await page.waitForFunction(() => [...document.querySelectorAll("dialog button")].some(b => b.textContent?.includes("Haiku 5.5")));
+    await page.evaluate(() => { (window as any).failSettings = "claude-digest does not offer that model."; });
+    await select.click();
+    await page.getByRole("option", { name: "Default" }).click();
+    await panel(page).getByRole("alert").getByText("claude-digest does not offer that model.").waitFor();
+  }, `${PLACES}&passes`);
+}, 30_000);
+
+browserTest("runs_on_the_full_view_shows_it_in_the_right_panel_and_changes_it_from_there", async () => {
+  await inFullView(PLACES, async page => {
+    const aside = page.getByRole("complementary", { name: "Inspector" });
+    await aside.getByText("OpenCode").waitFor();
+    expect(await aside.getByText("Live tools").count()).toBe(1);
+    expect(await aside.getByText("Titles and states of tasks.").count()).toBe(1);
+    await aside.getByRole("button", { name: "Change" }).click();
+    await placeAt(page, "pacer:localmodel").waitFor();
+    await page.keyboard.press("Escape");
+    await panel(page).waitFor({ state: "detached" });
+    expect(await page.evaluate(() => location.hash)).toBe("#/assistant");
+  });
+}, 30_000);

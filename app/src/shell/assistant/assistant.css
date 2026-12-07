@@ -14,13 +14,35 @@
 .pc-assistant-setup .pc-inline-link{color:var(--link)}
 .pc-assistant-setup__intro{display:flex;gap:var(--space-2\.5);align-items:flex-start}
 .pc-assistant-setup__intro>div{display:flex;flex-direction:column;gap:var(--size-2)}
-.pc-assistant-setup__accounts{border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-page)}
-.pc-assistant-setup__account{display:flex;gap:var(--space-2\.5);align-items:center;padding:var(--space-2\.5) var(--space-3)}
-.pc-assistant-setup__account+.pc-assistant-setup__account{border-top:1px solid var(--line)}
 .pc-assistant-setup h2{margin:0;font-size:var(--type-session-title-size);line-height:var(--type-session-title-line);font-weight:var(--type-session-title-weight)}
-.pc-assistant-setup__name{flex:1;min-width:0;display:flex;flex-direction:column}
-.pc-assistant-setup__name span{font-size:var(--type-caption-size);color:var(--ink-secondary);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-@media(max-width:767px){.pc-assistant-setup__account{flex-wrap:wrap}.pc-assistant-setup__name{flex-basis:70%}}
+
+/* Where this chat runs (AssistantRunsOn board): the panel, and the full view's right column. */
+.pc-runs-on:not(.pc-assistant-setup){display:flex;flex-direction:column;gap:var(--space-4);min-width:0}
+.pc-runs-on>p,.pc-runs-on__lead,.pc-runs-on__step p,.pc-runs-on-column p{margin:0;color:var(--ink-secondary)}
+.pc-runs-on>p,.pc-runs-on__step p,.pc-runs-on-column p,.pc-runs-on-column li,.pc-runs-on__text>span{font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
+.pc-dialog .pc-runs-on__lead{margin-bottom:var(--space-4)}
+.pc-runs-on__rows{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-page)}
+.pc-runs-on__row{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3)}
+.pc-runs-on__row+.pc-runs-on__row{border-top:1px solid var(--surface-lane)}
+.pc-runs-on__line{display:flex;align-items:center;gap:var(--space-3);min-width:0}
+.pc-runs-on__line>.pc-btn{flex:none}
+.pc-runs-on__text{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--size-2)}
+.pc-runs-on__text>span{color:var(--ink-secondary);overflow-wrap:anywhere}
+.pc-runs-on__name{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.pc-runs-on__text strong{font-weight:var(--type-body-strong-weight)}
+.pc-runs-on__detail{margin-left:calc(var(--size-28) + var(--space-3))}
+.pc-runs-on__step{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);border-radius:var(--radius-lg);background:var(--surface-lane)}
+.pc-runs-on__step:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus)}
+.pc-runs-on__actions,.pc-runs-on__pills{display:flex;flex-wrap:wrap;gap:var(--space-1\.5)}
+.pc-runs-on-column{display:flex;flex-direction:column;gap:var(--space-5);padding:var(--space-4)}
+.pc-runs-on-column section{display:flex;flex-direction:column;gap:var(--space-2)}
+.pc-runs-on-column h2{margin:0;font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-label-weight);letter-spacing:var(--type-label-tracking);text-transform:uppercase;color:var(--ink-secondary)}
+.pc-runs-on-column ul{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:var(--radius-lg)}
+.pc-runs-on-column li{padding:var(--space-2) var(--space-3)}
+.pc-runs-on-column li+li{border-top:1px solid var(--surface-lane)}
+.pc-btn.pc-assistant-pill--agent{max-width:var(--size-220);color:var(--ink-secondary)}
+.pc-btn.pc-assistant-pill--agent>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:767px){.pc-runs-on__rows .pc-runs-on__line{flex-wrap:wrap}.pc-runs-on__rows .pc-runs-on__text{flex-basis:70%}.pc-runs-on__rows .pc-runs-on__line>.pc-btn{margin-left:calc(var(--size-28) + var(--space-3))}}
 
 .pc-assistant-preferences{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3)}
 
