@@ -1,3 +1,4 @@
+import { pageFocus } from "../../workspace/activation";
 import { useWorkspaceKey, useWorkspaceState } from "../../workspace/state";
 import { workspaceManager } from "../../workspace/manager";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -432,6 +433,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   useEffect(() => {
     if (!open && !(onPage && slot)) { placed.current = false; return; }
     // Status may arrive after opening. Focus a usable target for each state, after the sheet's own open effect.
+    let release = () => {};
     const frame = requestAnimationFrame(() => {
       // A later change of status takes focus from nobody who is on the page or in the middle of a draft.
       const active = document.activeElement, first = !placed.current;
@@ -442,11 +444,14 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       // A status that arrived since this effect ran may have taken the target away or left it disabled: the next one still counts as the first.
       if (!target || document.activeElement !== target) return;
       if (setup || available) { placed.current = true; return; }
-      // The notice only holds focus until the status is in. From the reader's next key or press, where focus goes is theirs.
-      const theirs = () => { placed.current = true; };
-      for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, theirs, { capture: true, once: true });
+      // The notice only holds focus until the status is in, unless the reader presses something or moves to the page first.
+      // The page restoring its own focus as it loads is not the reader.
+      const types = ["keydown", "pointerdown", "focusin"] as const;
+      const theirs = (event: Event) => { if (event.type === "focusin" && (pageFocus.restoring || surface.current?.contains(event.target as Node))) return; placed.current = true; release(); };
+      release = () => { for (const type of types) window.removeEventListener(type, theirs, true); };
+      for (const type of types) window.addEventListener(type, theirs, true);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => { cancelAnimationFrame(frame); release(); };
   }, [open, onPage, slot, setup, available]);
   const onNewTaskRef = useRef(onNewTask); onNewTaskRef.current = onNewTask;
   // The service pushes live updates that re-render the whole app; rebuild (and re-parse) the conversation only when it changes.

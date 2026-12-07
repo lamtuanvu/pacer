@@ -1,6 +1,8 @@
 import { useLayoutEffect } from 'preact/hooks';
 import { workspaceManager } from './manager';
 import { capturePosition, restorePosition, type ViewPosition, type ScrollPosition } from './position';
+/** True while a view puts focus back as it loads, so that a focus listener can tell that from the reader's own move. */
+export const pageFocus = { restoring: false };
 /** The active view owns page scroll plus its content and portal scroll containers. Terminals own their viewport. */
 export function useViewPosition(key: string, active: boolean) {
  useLayoutEffect(() => {
@@ -36,14 +38,14 @@ export function useViewPosition(key: string, active: boolean) {
   const restore = () => {
    // A page that arrives while the assistant sheet is open (a lazy screen, a late mutation) does not take focus from it.
    const away = !!document.activeElement?.closest('.pc-aurora[data-state="open"]');
-   applying = true;
+   applying = pageFocus.restoring = true;
    restoreCards();
    if (saved) restorePosition(saved, nodes(), id => {
     const node = roots().flatMap(root => [...root.querySelectorAll<HTMLElement>('[data-focus-id],[name],[id]')]).find(node => focusId(node) === id && !node.closest('[hidden],[inert]'));
     if (!away) node?.focus({ preventScroll: true });
    });
    else { const page = document.querySelector<HTMLElement>('.pc-main-scroll'); if (page) page.scrollTop = 0; const heading = roots().flatMap(root => [...root.querySelectorAll<HTMLElement>('#nt-request')])[0] ?? document.querySelector<HTMLElement>('.pc-page-head h1') ?? document.querySelector<HTMLElement>('.pc-topbar h1') ?? roots().flatMap(root => [...root.querySelectorAll<HTMLElement>('h1,h2')])[0] ?? document.getElementById('main-content'); if (heading && !away) { if (!heading.matches('input,textarea')) heading.tabIndex = -1; heading.focus({ preventScroll: true }); } }
-   applying = false;
+   applying = pageFocus.restoring = false;
   };
   restore();
   // Lazy content may mount after activation; retry saved geometry until it arrives, yielding immediately to input.
