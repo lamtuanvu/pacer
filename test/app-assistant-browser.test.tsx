@@ -3988,6 +3988,48 @@ for (const face of ["sheet", "full view"] as const) browserTest(`menus_text_is_e
   });
 }, 40_000);
 
+for (const face of ["sheet", "full_view"] as const) browserTest(`menus_a_menu_is_hidden_and_not_forgotten_while_the_field_is_left_in_the_${face}`, async () => {
+  const body = async (page: Page) => {
+    const open = page.locator(".pc-suggest");
+    // As switching to another window and back does.
+    const leave = async () => { await draft(page).evaluate(el => el.blur()); await open.waitFor({ state: "detached", timeout: 3000 }); };
+    const back = () => draft(page).evaluate(el => el.focus());
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await page.evaluate(() => { (window as any).taskDelay = { zzq: 60_000 }; });
+    await page.keyboard.type("x @zzq");
+    await open.getByText("Searching…").waitFor();
+    await leave(); await back();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(150);
+    expect(await askedTexts(page)).toEqual([]);
+    expect(await draft(page).inputValue()).toBe("x @zzq");
+    await open.getByText("Searching…").waitFor();
+    // A list of commands comes back too, and a row of either can be clicked.
+    await draft(page).fill(""); await page.keyboard.type("/su");
+    await commandList(page).waitFor();
+    await leave(); await back();
+    await commandList(page).waitFor();
+    await draft(page).fill(""); await page.keyboard.type("y @upd");
+    await mentionList(page).getByRole("option", { name: "Fix updater banner" }).waitFor();
+    await leave(); await back();
+    await mentionList(page).getByRole("option", { name: "Fix updater banner" }).click();
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    await open.waitFor({ state: "detached" });
+    // One closed with Escape stays closed, so Enter sends.
+    await draft(page).fill(""); await page.keyboard.type("z @upd");
+    await mentionList(page).waitFor();
+    await page.keyboard.press("Escape");
+    await open.waitFor({ state: "detached" });
+    await leave(); await back();
+    await page.waitForTimeout(200);
+    expect(await open.count()).toBe(0);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await askedTexts(page)).toEqual(["z @upd"]);
+  };
+  if (face === "sheet") await inMenus(body); else await inFullView(MENUS, async page => { await transcript(page).getByText(A).waitFor(); await body(page); });
+}, 30_000);
+
 browserTest("menus_enter_never_sends_while_the_menu_is_still_searching", async () => {
   await inMenus(async page => {
     await page.evaluate(() => { (window as any).taskDelay = { upd: 900, zzz: 900 }; });

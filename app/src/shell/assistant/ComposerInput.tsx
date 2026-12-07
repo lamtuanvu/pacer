@@ -18,8 +18,10 @@ const LIST = "assistant-suggestions";
 export function ComposerInput({ assistant }: { assistant: Assistant }) {
   const { mentions, available, drafting } = assistant, text = assistant.textNow(), touch = useDensity() === "touch";
   const input = useRef<HTMLInputElement>(null), caretAfter = useRef<number | null>(null), composing = useRef(false), settled = useRef<Settled[]>([]);
-  // Where the caret was when the user last typed, and the text it was in: an input method's unfinished word counts. Null while the field is not in use.
+  // Where the caret was when the user last typed, and the text it was in: an input method's unfinished word counts. Null when that opens no menu.
   const [typed, setTyped] = useState<{ text: string; caret: number } | null>(null);
+  // A menu is only hidden while the field is left (another window, another control): back in it, Enter still belongs to the unfinished word.
+  const [away, setAway] = useState(false);
   // Escape closes the menu of one token, until that token is gone.
   const [closed, setClosed] = useState<string | null>(null);
   const [active, setActive] = useState<{ for: string; id: string } | null>(null);
@@ -38,7 +40,7 @@ export function ComposerInput({ assistant }: { assistant: Assistant }) {
   // Text that came from elsewhere (sent, given back, another chat's) is not being typed.
   useEffect(() => { if (typed && typed.text !== text) setTyped(null); }, [text]);
   useEffect(() => { if (closed !== null && closed !== place) setClosed(null); }, [closed, place]);
-  const open = token && closed !== place ? token : null;
+  const open = token && !away && closed !== place ? token : null;
   const commands = open?.kind === "command" ? matchCommands(slashCommands(assistant), open.query) : [];
   const found = useMentions(assistant, open?.kind === "mention" ? open.query : null);
   const rows = found.groups.flatMap(g => g.rows), ids = open?.kind === "command" ? commands.map(c => c.name) : rows.map(pillKey);
@@ -113,7 +115,7 @@ export function ComposerInput({ assistant }: { assistant: Assistant }) {
     <TextInput ref={input} id="assistant-draft" disabled={!available && !text && !drafting} aria-describedby={!available ? "assistant-unavailable-reason" : undefined} data-autofocus value={text} aria-label="Ask pacer" placeholder={touch ? "Ask pacer. @ to mention, / for commands" : "Ask about your tasks, dispatch or budget. @ to mention, / for commands"}
       role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={activeId !== null} aria-controls={activeId !== null ? LIST : undefined} aria-activedescendant={activeId !== null ? suggestionId(LIST, activeId) : undefined} autoComplete="off"
       onInput={event => { const { value } = event.currentTarget; settled.current = keepSettled(settled.current, assistant.textNow(), value); assistant.write(value); note(); }}
-      onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; note(); }} onClick={moved} onBlur={() => { composing.current = false; setTyped(null); }}
+      onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; note(); }} onClick={moved} onBlur={() => { composing.current = false; setAway(true); }} onFocus={() => setAway(false)}
       onKeyUp={event => { if (!event.isComposing && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) moved(); }} onKeyDown={onKeyDown} />
   </>;
 }
