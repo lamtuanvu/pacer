@@ -9,7 +9,8 @@
 .cv-strong { color: var(--ink); font-weight: var(--type-body-strong-weight); }
 .cv-error { color: var(--bad-fg); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .cv-sep { width: var(--size-1); height: var(--size-20); background: var(--line); flex-shrink: 0; }
-.cv svg { width: var(--size-16); height: var(--size-16); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+/* The sizer is excluded (zero specificity): its width and height attributes are its CSS size, and WebKit relays out the shrink-to-fit board when they change only if no author width rule overrides them. */
+.cv svg:where(:not(.cv-sizer)) { width: var(--size-16); height: var(--size-16); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 
 /* Toolbar */
 .cv-toolbar { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-40); padding: 0 var(--space-2\.5) 0 var(--space-3); border-bottom: 1px solid var(--line); background: var(--surface-card); flex-shrink: 0; flex-wrap: wrap; }
@@ -62,7 +63,6 @@
 .cv-board.is-selected .cv-board__box { outline: var(--stroke-focus) solid var(--ink); outline-offset: var(--space-1); }
 .cv-board__origin { position: absolute; left: 0; right: 0; top: 100%; margin-top: var(--space-1\.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-sizer { display: block; }
-.cv svg.cv-sizer { width: auto; height: auto; stroke: none; }
 .cv-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: var(--surface-page); pointer-events: none; }
 .cv-board.is-selected .cv-frame { pointer-events: auto; }
 .cv-incoming { display: inline-flex; align-items: center; height: var(--size-18); padding: 0 var(--space-1\.5); border: 1px dashed var(--ink-muted); border-radius: var(--radius-xs); font-size: var(--type-label-size); font-weight: var(--type-label-weight); color: var(--ink); flex-shrink: 0; }

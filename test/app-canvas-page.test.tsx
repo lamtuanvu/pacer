@@ -379,6 +379,25 @@ test("the stage scopes color-scheme with its theme", () => {
   expect(css).toContain('.cv-stage[data-theme="dark"] { color-scheme: dark; }');
 });
 
+test("no author rule sets the width or height of the board sizer, so WebKit relays out the board when its attributes change", () => {
+  // Source guard, not a layout test: there is no WebKit engine in the suite. A `width: auto` (or an icon size) on
+  // .cv-sizer overrides its width/height attributes; WebKit then keeps the shrink-to-fit board at its first width when
+  // zoom changes (boxes stay 100% wide and cover their neighbours). Verified live in WKWebView, 2026-12-07.
+  const css = require("node:fs").readFileSync("app/src/screens/canvas/canvas.css", "utf8") as string;
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ sel: m[1]!.trim(), body: m[2]! }));
+  const sizing = (body: string) => /(^|[;\s])(width|height|min-width|max-width|inline-size|block-size)\s*:/.test(body);
+  for (const { sel, body } of rules) {
+    if (!sizing(body)) continue;
+    const parts = sel.split(",").map(p => p.trim());
+    for (const part of parts) {
+      // Only a rule that can match <svg class="cv-sizer"> matters: the sizer itself, or a bare `svg` selector without :not(.cv-sizer).
+      expect(/\.cv-sizer\b/.test(part) && !/:not\(\.cv-sizer\)/.test(part)).toBe(false);
+      if (/\bsvg\b/.test(part) && !/\.cv-[a-z_-]*icon|:not\(\.cv-sizer\)/.test(part)) expect(part).toContain(":not(.cv-sizer)");
+    }
+  }
+  expect(css).toContain(".cv svg:where(:not(.cv-sizer))");
+});
+
 test("previewSrc stays relative in the browser and uses the shell's loopback origin in the desktop app", async () => {
   const { previewSrc, previewOrigin } = await import("../app/src/screens/canvas/BoardFrame");
   const board = { view: "task:t-1", file: "flows/sign in.html" };
