@@ -2613,6 +2613,10 @@ impl ::std::convert::TryFrom<&str> for CanvasCommentListParamsState {
 ///      "maximum": 9007199254740991.0,
 ///      "minimum": 0.0
 ///    },
+///    "lease": {
+///      "type": "string",
+///      "pattern": "^cat_[a-z2-7]{10}$"
+///    },
 ///    "text": {
 ///      "type": "string",
 ///      "maxLength": 4000,
@@ -2632,8 +2636,64 @@ impl ::std::convert::TryFrom<&str> for CanvasCommentListParamsState {
 pub struct CanvasCommentReplyParams {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub expect_rev: ::std::option::Option<i64>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub lease: ::std::option::Option<CanvasCommentReplyParamsLease>,
     pub text: CanvasCommentReplyParamsText,
     pub thread: CanvasCommentReplyParamsThread,
+}
+///`CanvasCommentReplyParamsLease`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "pattern": "^cat_[a-z2-7]{10}$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasCommentReplyParamsLease(::std::string::String);
+impl ::std::ops::Deref for CanvasCommentReplyParamsLease {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasCommentReplyParamsLease> for ::std::string::String {
+    fn from(value: CanvasCommentReplyParamsLease) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasCommentReplyParamsLease {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| ::regress::Regex::new("^cat_[a-z2-7]{10}$").unwrap());
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^cat_[a-z2-7]{10}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasCommentReplyParamsLease {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasCommentReplyParamsLease {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 ///`CanvasCommentReplyParamsText`
 ///
@@ -3196,6 +3256,11 @@ impl<'de> ::serde::Deserialize<'de> for CanvasCommentSetStateParamsThread {
 ///    "lease"
 ///  ],
 ///  "properties": {
+///    "confirm": {
+///      "type": "string",
+///      "maxLength": 32000,
+///      "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+///    },
 ///    "id": {
 ///      "type": "string",
 ///      "pattern": "^cnv_[a-z2-7]{10}$"
@@ -3221,12 +3286,76 @@ impl<'de> ::serde::Deserialize<'de> for CanvasCommentSetStateParamsThread {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct CanvasCommentWaitParams {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub confirm: ::std::option::Option<CanvasCommentWaitParamsConfirm>,
     pub id: CanvasCommentWaitParamsId,
     pub lease: CanvasCommentWaitParamsLease,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub timeout_s: ::std::option::Option<::std::num::NonZeroU64>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub view: ::std::option::Option<CanvasCommentWaitParamsView>,
+}
+///`CanvasCommentWaitParamsConfirm`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 32000,
+///  "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasCommentWaitParamsConfirm(::std::string::String);
+impl ::std::ops::Deref for CanvasCommentWaitParamsConfirm {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasCommentWaitParamsConfirm> for ::std::string::String {
+    fn from(value: CanvasCommentWaitParamsConfirm) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasCommentWaitParamsConfirm {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 32000usize {
+            return Err("longer than 32000 characters".into());
+        }
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+            ::std::sync::LazyLock::new(|| {
+                ::regress::Regex::new("^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$").unwrap()
+            });
+        if PATTERN.find(value).is_none() {
+            return Err(
+                "doesn't match pattern \"^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$\"".into(),
+            );
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasCommentWaitParamsConfirm {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasCommentWaitParamsConfirm {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 ///`CanvasCommentWaitParamsId`
 ///

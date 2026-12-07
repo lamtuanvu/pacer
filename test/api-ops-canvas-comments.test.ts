@@ -228,11 +228,12 @@ test("wait is for the attached caller, returns when a send delivers, and clears 
   expect(batches).toMatchObject([{ path: "queued", target: "external:claude-code" }]);
   const got = await waiting;
   expect(Date.now() - started).toBeLessThan(5000);
-  expect(got).toMatchObject({ participant: "external:claude-code", timedOut: false, threads: [{ id: t.id, delivery: "read" }] });
+  expect(got).toMatchObject({ participant: "external:claude-code", timedOut: false, threads: [{ id: t.id, delivery: "queued" }] });
   expect(inbox(ctx, "external:claude-code")).toEqual([]);
   const last = events(ctx, "canvas_attachment").at(-1)!.data as PublicAttachment;
   expect([last.waiting, last.waitingUntil]).toEqual([false, null]);
-  expect(await call(agent, "canvas.comment.wait", { id, lease: a.lease, timeout_s: 1 })).toEqual({ participant: "external:claude-code", threads: [], timedOut: true });
+  expect(await call(agent, "canvas.comment.wait", { id, lease: a.lease, confirm: got.hand_over, timeout_s: 1 })).toEqual({ participant: "external:claude-code", threads: [], hand_over: null, timedOut: true });
+  expect(getThread(ctx, t.id)!.delivery).toBe("read");
 });
 
 test("a generic session takes comments queued before it waits; its lease does not work for another participant", async () => {
@@ -246,8 +247,61 @@ test("a generic session takes comments queued before it waits; its lease does no
     await rejects(call(c, "canvas.comment.wait", { id, lease, timeout_s: 1 }), "not_allowed");
   expect(getThread(ctx, t.id)!.delivery).toBe("queued");
   const s = seq(ctx);
-  expect(await call(agent, "canvas.comment.wait", { id, lease: a.lease, timeout_s: 5 })).toMatchObject({ timedOut: false, threads: [{ id: t.id }] });
-  expect(events(ctx, "canvas_comment", s)).toHaveLength(1);
+  const wait = (o = {}, lease = a.lease) => call(agent, "canvas.comment.wait", { id, lease, timeout_s: 1, ...o });
+  // The first result may never arrive: without a confirm the same comments come back.
+  const lost = await wait(), got = await wait();
+  expect(got).toMatchObject({ timedOut: false, threads: [{ id: t.id }] });
+  expect(got).toEqual(lost);
+  expect(events(ctx, "canvas_comment", s)).toEqual([]);
+  // A second batch stays due when only the first hand-over is confirmed.
+  const u = await add();
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
+  const s2 = seq(ctx);
+  const next = await wait({ confirm: got.hand_over });
+  expect(next.threads.map((x: Thread) => x.id)).toEqual([u.id]);
+  expect(events(ctx, "canvas_comment", s2).map(e => [(e.data as Thread).id, (e.data as Thread).delivery])).toEqual([[t.id, "read"]]);
+  await rejects(wait({ confirm: "nonsense" }), "invalid_input");
+});
+
+test("a confirm from another lease settles nothing", async () => {
+  const { ctx, agent, session, id, add } = await setup();
+  const t = await add();
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
+  const { attachment: a } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
+  const got = await call(agent, "canvas.comment.wait", { id, lease: a.lease, timeout_s: 1 });
+  const queued = () => expect(getThread(ctx, t.id)!.delivery).toBe("queued");
+  // No lease, a wrong one, or the right one from another participant.
+  for (const [c, o] of [[agent, {}], [agent, { lease: "cat_aaaaaaaaaa" }], [session, { lease: a.lease }]] as const) {
+    await call(c, "canvas.comment.list", { id, ...o });
+    await call(c, "canvas.comment.reply", { thread: t.id, text: "ok", ...o });
+    queued();
+  }
+  await rejects(call(session, "canvas.comment.wait", { id, lease: a.lease, confirm: got.hand_over, timeout_s: 1 }), "not_allowed");
+  queued();
+  // The view's next holder was not handed them yet, so the old hand-over id is worth nothing to it.
+  await call(agent, "canvas.detach", { id, lease: a.lease });
+  const { attachment: b } = await call<{ attachment: Attachment }>(session, "canvas.attach", { id });
+  const again = await call(session, "canvas.comment.wait", { id, lease: b.lease, confirm: got.hand_over, timeout_s: 1 });
+  expect(again.threads.map((x: Thread) => x.id)).toEqual([t.id]);
+  queued();
+});
+
+test("listing or answering with the lease confirms just those threads", async () => {
+  const { ctx, agent, id, add } = await setup();
+  const listed = await add("x"), answered = await add("y", { board: "b", file: "b.html" }), rest = await add("z", { board: "b", file: "b.html" });
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
+  const { attachment: { lease } } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
+  const states = () => [listed, answered, rest].map(t => getThread(ctx, t.id)!.delivery);
+  // Not handed over yet: the lease alone settles nothing.
+  await call(agent, "canvas.comment.list", { id, lease });
+  expect(states()).toEqual(["queued", "queued", "queued"]);
+  await call(agent, "canvas.comment.wait", { id, lease, timeout_s: 1 });
+  const s = seq(ctx);
+  expect((await call(agent, "canvas.comment.list", { id, lease, board: "a" })).threads).toMatchObject([{ id: listed.id, delivery: "read" }]);
+  expect((await call(agent, "canvas.comment.reply", { thread: answered.id, text: "ok", lease })).thread.delivery).toBe("read");
+  expect(states()).toEqual(["read", "read", "queued"]);
+  expect(events(ctx, "canvas_comment", s).map(e => (e.data as Thread).id)).toEqual([listed.id, answered.id]);
+  expect((await call(agent, "canvas.comment.wait", { id, lease, timeout_s: 1 })).threads.map((x: Thread) => x.id)).toEqual([rest.id]);
 });
 
 test("a session with its own inbox gets the comments once: the wait withdraws the message", async () => {
@@ -273,7 +327,8 @@ test("the lease appears only in the attach reply", async () => {
   expect(seen.filter(x => (x as { code?: string }).code === "conflict")).toHaveLength(2);
   seen.push(await call(ctx, "canvas.comment.send", { id }, HUMAN));
   seen.push(await call(agent, "canvas.comment.wait", { id, lease, timeout_s: 5 }));
-  seen.push(await call(agent, "canvas.comment.reply", { thread: t.id, text: "ok" }));
+  seen.push(await call(agent, "canvas.comment.reply", { thread: t.id, text: "ok", lease }));
+  seen.push(await call(agent, "canvas.comment.list", { id, lease }));
   seen.push(eventsSince(ctx, 0, 3).events);
   expect(JSON.stringify(seen)).not.toContain(lease);
   expect(JSON.stringify(seen)).toContain("canvas_attachment");
@@ -294,7 +349,8 @@ test("a wait ends without consuming comments when its project closes or its leas
   await call(ctx, "canvas.comment.send", { id }, HUMAN);
   await rejects(replaced, "not_allowed");
   expect(getThread(ctx, t.id)!.delivery).toBe("queued");
-  await call(agent, "canvas.comment.wait", { id, lease: "cat_zzzzzzzzzz", timeout_s: 5 });
+  const { hand_over } = await call(agent, "canvas.comment.wait", { id, lease: "cat_zzzzzzzzzz", timeout_s: 5 });
+  await call(agent, "canvas.comment.wait", { id, lease: "cat_zzzzzzzzzz", confirm: hand_over, timeout_s: 1 });
   await call(ctx, "canvas.comment.reply", { thread: t.id, text: "again" }, HUMAN);
   const waiting = waitWith("cat_zzzzzzzzzz");
   await call(ctx, "canvas.project.close", { id }, HUMAN);

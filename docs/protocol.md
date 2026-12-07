@@ -2048,7 +2048,7 @@ Params JSON Schema:
 
 ### `canvas.comment.list`
 
-A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Executors see threads on the base view and their own.
+A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. With the lease, listing also confirms the listed comments a wait handed over. Executors see threads on the base view and their own.
 
 Params JSON Schema:
 
@@ -2106,7 +2106,7 @@ Params JSON Schema:
 
 ### `canvas.comment.reply`
 
-Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). Takes an optional expect_rev, the thread's revision.
+Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached agent passes its lease, which confirms it has the comments a wait handed over. Takes an optional expect_rev, the thread's revision.
 
 Params JSON Schema:
 
@@ -2123,6 +2123,10 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 4000
+    },
+    "lease": {
+      "type": "string",
+      "pattern": "^cat_[a-z2-7]{10}$"
     },
     "expect_rev": {
       "type": "integer",
@@ -2220,7 +2224,7 @@ Params JSON Schema:
 
 ### `canvas.comment.wait`
 
-Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as comments are delivered to it (they become read) or after timeout_s seconds (default 600, max 3000) with timedOut true. The canvas shows the agent as waiting meanwhile, and the lease is renewed.
+Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed.
 
 Params JSON Schema:
 
@@ -2240,6 +2244,11 @@ Params JSON Schema:
     "view": {
       "type": "string",
       "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "confirm": {
+      "type": "string",
+      "maxLength": 32000,
+      "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
     },
     "timeout_s": {
       "type": "integer",

@@ -20,7 +20,7 @@ import { attach, attachmentByLease, attachmentOf, detach, markWaiting, renew, ty
 import {
   addThread, COMMENT_TEXT_LIMIT, getThread, listThreads, replyThread, setDelivery, setThreadState, type Thread,
 } from "../canvas/comments";
-import { deliverDeps, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../canvas/deliver";
+import { confirmComments, deliverDeps, handOverId, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../canvas/deliver";
 import { commentChanges, publishAttachment, publishThreads } from "../canvas/publish";
 import { projectState } from "../canvas/scan";
 import { canvasDatabase, getProject, listRevisions } from "../canvas/store";
@@ -28,6 +28,8 @@ import { taskView } from "../canvas/views";
 
 const threadId = z.string().regex(/^cth_[a-z2-7]{10}$/);
 const lease = z.string().regex(/^cat_[a-z2-7]{10}$/);
+/** Batch ids joined with "."; long enough for a project's every thread sent on its own. */
+const handOver = z.string().max(32_000).regex(/^cbt_[a-z2-7]{10}(\.cbt_[a-z2-7]{10})*$/);
 const revision = z.string().regex(/^[0-9a-f]{64}$/);
 const text = z.string().min(1).max(COMMENT_TEXT_LIMIT);
 const expectRev = z.number().int().nonnegative();
@@ -69,6 +71,20 @@ function requireHeld(ctx: Ctx, projectId: string, leaseId: string, me: string, w
     throw new CoreError("not_allowed", "You are not attached under this lease.", "Attach with canvas.attach and pass the lease it returns.");
   }
   return a;
+}
+
+/** The caller's attachment under a lease it passed, or null: for calls where the lease is optional. */
+function heldBy(ctx: Ctx, projectId: string, leaseId: string | undefined, me: string): Attachment | null {
+  const a = leaseId === undefined ? null : attachmentByLease(ctx, projectId, leaseId);
+  return a && isHolder(a, me) ? a : null;
+}
+
+/** Settles comments a wait handed to this holder and it now has: they become read. Returns their ids. */
+function confirmReceived(ctx: Ctx, held: Attachment, seen: { handOver?: string; threadIds?: string[] }): string[] {
+  const got: string[] = [];
+  confirmComments(ctx, held.projectId, held.view, held.lease, seen, { changed: (_c, _p, ids) => { got.push(...ids); } });
+  setDelivery(ctx, got, "read", { from: "delivered" });
+  return got;
 }
 
 /**
@@ -147,7 +163,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
     },
   }),
   "canvas.comment.list": op({
-    description: "A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Executors see threads on the base view and their own.",
+    description: "A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. With the lease, listing also confirms the listed comments a wait handed over. Executors see threads on the base view and their own.",
     params: z.object({
       id: projectId, board: boardId.optional(), state: z.enum(["open", "addressed", "resolved"]).optional(),
       delivery: z.enum(["draft", "queued", "delivered", "read", "addressed"]).optional(),
@@ -166,9 +182,10 @@ export const canvasCommentOps: Record<string, OpDef> = {
       all = all.filter(t => (p.state === undefined || t.state === p.state) && (p.delivery === undefined || t.delivery === p.delivery));
       const limit = p.limit ?? PAGE;
       const page = all.slice(0, limit);
-      const held = p.lease === undefined ? null : attachmentByLease(ctx, p.id, p.lease);
-      const reader = me.startsWith("task:") ? me : held && isHolder(held, me) ? held.participant : null;
+      const held = heldBy(ctx, p.id, p.lease, me);
+      const reader = me.startsWith("task:") ? me : held?.participant ?? null;
       if (reader !== null && page.length) {
+        if (held) confirmReceived(ctx, held, { threadIds: page.map(t => t.id) });
         // A session's lease is for one view; another session of the same agent may hold another.
         markReceived(ctx, p.id, reader, me.startsWith("task:") ? page : page.filter(t => t.anchor.view === held!.view));
         await publishThreads(ctx, page.map(t => t.id));
@@ -189,13 +206,16 @@ export const canvasCommentOps: Record<string, OpDef> = {
     },
   }),
   "canvas.comment.reply": op({
-    description: "Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). Takes an optional expect_rev, the thread's revision.",
-    params: z.object({ thread: threadId, text, expect_rev: expectRev.optional() }),
+    description: "Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached agent passes its lease, which confirms it has the comments a wait handed over. Takes an optional expect_rev, the thread's revision.",
+    params: z.object({ thread: threadId, text, lease: lease.optional(), expect_rev: expectRev.optional() }),
     handler: async (ctx, p, deps) => {
       const { thread, access } = requireThread(ctx, p.thread);
       assertActs(ctx, access, thread);
       const me = callerParticipant(ctx, deps).id;
-      return sendAsWritten(ctx, me, replyThread(ctx, p.thread, p.text, me, p.expect_rev), deps);
+      const replied = replyThread(ctx, p.thread, p.text, me, p.expect_rev);
+      const held = heldBy(ctx, thread.projectId, p.lease, me);
+      if (held) confirmReceived(ctx, held, { threadIds: [p.thread] });
+      return sendAsWritten(ctx, me, replied, deps);
     },
   }),
   "canvas.comment.setState": op({
@@ -244,8 +264,8 @@ export const canvasCommentOps: Record<string, OpDef> = {
     },
   }),
   "canvas.comment.wait": op({
-    description: "Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as comments are delivered to it (they become read) or after timeout_s seconds (default 600, max 3000) with timedOut true. The canvas shows the agent as waiting meanwhile, and the lease is renewed.",
-    params: z.object({ id: projectId, lease, view: view.optional(), timeout_s: z.number().int().min(1).max(3000).optional() }),
+    description: "Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed.",
+    params: z.object({ id: projectId, lease, view: view.optional(), confirm: handOver.optional(), timeout_s: z.number().int().min(1).max(3000).optional() }),
     handler: async (ctx, p, deps) => {
       const timeoutS = p.timeout_s ?? 600;
       const until = Date.now() + timeoutS * 1000;
@@ -260,18 +280,16 @@ export const canvasCommentOps: Record<string, OpDef> = {
       await publishAttachment(start, p.id, held.view);
       let renewed = Date.now();
       try {
+        if (p.confirm !== undefined) await publishThreads(start, confirmReceived(start, held, { handOver: p.confirm }));
         for (;;) {
           const c = atNow(ctx);
           check(c);
           const changes = commentChanges();
           const taken = takeComments(c, p.id, held.view, p.lease, { changed: changes.changed });
-          if (taken.length) setDelivery(c, taken.map(t => t.id), "read", { from: "delivered" });
+          const result = { participant: held.participant, threads: taken, hand_over: handOverId(c, taken) };
           await changes.done();
-          if (taken.length) {
-            await publishThreads(c, taken.map(t => t.id));
-            return { participant: held.participant, threads: reread(c, taken), timedOut: false };
-          }
-          if (Date.now() >= until) return { participant: held.participant, threads: [], timedOut: true };
+          if (taken.length) return { ...result, timedOut: false };
+          if (Date.now() >= until) return { ...result, timedOut: true };
           if (Date.now() - renewed >= WAIT_RENEW_MS) {
             renewed = Date.now();
             renew(c, p.id, held.view, p.lease);
