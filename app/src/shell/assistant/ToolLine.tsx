@@ -20,7 +20,7 @@ export function ToolLine({ tool }: { tool: ToolItem }) {
   // A line with no result has nothing to open (UI-13).
   if (!tool.output) return <li className="pc-assistant-tool"><div className="pc-assistant-tool__head">{head}</div></li>;
   return <li className="pc-assistant-tool">
-    <Button variant="quiet" size="xs" className="pc-assistant-tool__head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(o => !o)}>{head}</Button>
+    <Button variant="quiet" size="xs" className="pc-assistant-tool__head" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(o => !o)}>{head}</Button>
     {open && <div id={id} className="pc-assistant-tool__result">
       <pre>{tool.output}</pre>
       {tool.truncated && <p>Showing the first 2 KB</p>}

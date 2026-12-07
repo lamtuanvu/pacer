@@ -14,7 +14,7 @@ export function WorkRun({ tools, running, turnLive }: { tools: ToolItem[]; runni
   const settled = tools.filter(t => t.state !== "running").length;
   const label = running ? `Reading pacer · ${settled} of ${tools.length} · ${toolTime(tools.reduce((n, t) => n + (t.ms ?? 0), 0))}` : workSummary(tools);
   return <div className="pc-assistant-run">
-    <Button variant="quiet" size="xs" className="pc-assistant-run__toggle" aria-expanded={open} aria-controls={id} onClick={() => setPick(!open)}>
+    <Button variant="quiet" size="xs" className="pc-assistant-run__toggle" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setPick(!open)}>
       <span className="pc-assistant-run__chevron"><Icon name="chevron-right" /></span>
       <span>{label}</span>
     </Button>

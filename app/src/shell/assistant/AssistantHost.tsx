@@ -1,4 +1,3 @@
-import { platform } from "../../platform";
 import { useWorkspaceKey, useWorkspaceState, useViewActive } from '../../workspace/state';
 import { agentKey, markAgent } from "../../../../src/view-model/agents";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -21,7 +20,8 @@ import { assistantPreferences, watchAssistantPreferences, assistantEntry } from 
 import { ComposerMenu } from "./ComposerMenu";
 import { Transcript } from "./Transcript";
 import { confirmExecutorTrust } from "./executor-trust";
-import { type ScopeChoice, type StreamFrame, defaultScope, parseFrames, reduceItems, requestId, rowsFor, scopeChoices, type Row } from "./model";
+import { type ScopeChoice, type StreamFrame, defaultScope, reduceItems, requestId, rowsFor, scopeChoices, stateLine, type Row } from "./model";
+import { followTurn } from "./follow";
 
 interface Status { available: boolean; configured: boolean; account?: string; cli?: AssistantCli; reason?: string; hint?: string }
 /** The turn being followed. `turnId` is null until the service has accepted the question. */
@@ -29,22 +29,6 @@ interface Pending { turnId: string | null; question: string; status: string }
 
 const SUGGESTIONS = ["What needs me today?", "Summarise today’s dispatch", "How much of my week is left?"];
 const isMac = () => typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-
-/** Reads the per-turn SSE stream until it ends. Rejects when streaming is unavailable, so the caller can poll instead. */
-async function follow(turnId: string, onFrame: (frame: StreamFrame) => void, signal: AbortSignal): Promise<void> {
-  const response = await platform.request(`/v3/assistant/turns/${encodeURIComponent(turnId)}/stream`, { credentials: "same-origin", signal });
-  if (!response.ok || !response.body) throw new Error("no stream");
-  const reader = response.body.getReader(), decoder = new TextDecoder();
-  let buffer = "", done = false;
-  while (!done) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true });
-    const parsed = parseFrames(buffer);
-    buffer = parsed.rest;
-    for (const frame of parsed.frames) { onFrame(frame); if ("done" in frame) done = true; }
-  }
-}
 
 export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTask }: {
   route: { name: string; id?: string }; narrow: boolean; repo: string | null; repoLabel: string | null; onNewTask: () => void;
@@ -67,7 +51,14 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   const [maximized, setMaximized] = useState(false);
   // Counts questions sent, so the log returns to the newest message even when the reader had scrolled up.
   const [sent, setSent] = useState(0);
-  const scopeButton = useRef<HTMLButtonElement>(null), turnRef = useRef<string | null>(null), abort = useRef<AbortController | null>(null), loaded = useRef(false);
+  const scopeButton = useRef<HTMLButtonElement>(null), loaded = useRef(false);
+  // The one turn being followed. Replacing or dropping it detaches the old follower, which writes nothing more; the turn keeps running on the service.
+  const follower = useRef<{ turnId: string; abort: AbortController } | null>(null);
+  // Bumped whenever the conversation changes or a question is sent, so a slower request started earlier lands nowhere.
+  const epoch = useRef(0);
+  const conversationRef = useRef<string | undefined>(undefined); conversationRef.current = conversationId;
+  // What a screen reader is told, once, when a turn finishes (the log itself announces nothing from a turn).
+  const [announcement, setAnnouncement] = useState("");
   const taskId = route.name === "sessions" && route.id ? route.id : null;
   const choices: ScopeChoice[] = useMemo(() => scopeChoices({ taskId, repo, repoLabel }), [taskId, repo, repoLabel]);
   const scope: AssistantScope = (choices.find(c => c.value === scopeValue) ?? choices[choices.length - 1]!).scope;
@@ -87,10 +78,13 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     if (loaded.current || !api) return;
     loaded.current = true;
     // History is kept in the service, so every window shows the same conversation.
+    const started = epoch.current;
     void api.call<{ conversations: { id: string }[] }>("assistant.conversations", { limit: 1 }).then(async list => {
       const id = list.conversations[0]?.id;
       if (!id) return;
       const conversation = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id });
+      // The reader already sent a question or changed conversation while this loaded: it is no longer theirs to show.
+      if (epoch.current !== started) return;
       setConversationId(id); setTurns(conversation.turns.filter(t => t.state !== "running"));
       // A turn still running in this conversation (another window, or before a reload) is followed, not hidden.
       const running = conversation.turns[conversation.turns.length - 1];
@@ -98,53 +92,67 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     }).catch(() => undefined);
   }, [open]);
 
-  /** Follows one turn to its end and then reads it from the service. A stream that drops mid-turn is joined again (the snapshot rebuilds the rows); with no stream, the turn is polled. */
+  const failure = (error: unknown) => error instanceof ApiError ? (error.hint ? `${error.message} ${error.hint}` : error.message) : "The assistant could not be reached. Try again.";
+  /** Stops following the turn, if any, and forgets what it showed. The turn is left running on the service. */
+  const detach = useCallback(() => {
+    epoch.current++;
+    follower.current?.abort.abort(); follower.current = null;
+    setPending(null); setLive([]);
+  }, []);
+  const startConversation = useCallback(() => { detach(); setTurns([]); setConversationId(undefined); setNotice(null); }, [detach]);
+  useEffect(() => () => { follower.current?.abort.abort(); follower.current = null; }, []);
+
+  /** Follows one turn to its end and then reads it from the service. One follower at a time, and only for the conversation on screen. */
   const track = useCallback(async (turnId: string, question: string, seed: JournalItem[] = []) => {
-    if (!api) return;
-    setPending(p => ({ question, status: "Thinking…", ...p, turnId })); setLive(seed);
-    turnRef.current = turnId; abort.current = new AbortController();
-    const onFrame = (frame: StreamFrame) => {
-      if ("status" in frame) setPending(p => p && { ...p, status: frame.status });
-      setLive(items => reduceItems(items, frame, turnId));
-    };
+    if (!api || follower.current?.turnId === turnId) return;
+    follower.current?.abort.abort();
+    const mine = { turnId, abort: new AbortController() };
+    follower.current = mine;
+    const own = () => follower.current === mine;
+    setPending({ turnId, question, status: "Thinking…" }); setLive(seed); setAnnouncement("");
     try {
-      let settled: TurnView | null = null, failures = 0;
-      for (let round = 0; round < 180 && !settled; round++) {
-        if (failures < 3) await follow(turnId, onFrame, abort.current.signal).catch(() => { failures++; });
-        // The answers come from the service on `done`, not from the answer item, which streams before the store says done.
-        const turn = await api.call<TurnView>("assistant.turn", { turnId });
-        if (turn.state !== "running") settled = turn;
-        else await new Promise(r => setTimeout(r, failures < 3 ? 300 : 700));
-      }
-      if (settled) { const turn = settled; setTurns(t => t.some(x => x.id === turn.id) ? t.map(x => x.id === turn.id ? turn : x) : [...t, turn]); }
+      const outcome = await followTurn({ call: (op, params) => api.call(op, params), turnId, signal: mine.abort.signal, onFrame: frame => {
+        if (!own()) return;
+        if ("status" in frame) setPending(p => p && { ...p, status: frame.status });
+        setLive(items => reduceItems(items, frame, turnId));
+      } });
+      if (!own() || !outcome) return;
+      const turn = outcome.turn;
+      setTurns(t => t.some(x => x.id === turn.id) ? t.map(x => x.id === turn.id ? turn : x) : [...t, turn]);
+      if (outcome.settled) setAnnouncement((turn.state === "done" ? turn.answer : stateLine(turn.state, turn.error)) ?? "");
       else setNotice("The assistant is still working. Reopen the sheet to follow it.");
-    } finally { setPending(null); setLive([]); turnRef.current = null; abort.current = null; void refresh(); }
+    } catch (error) { if (own()) setNotice(failure(error)); }
+    finally { if (own()) { follower.current = null; setPending(null); setLive([]); void refresh(); } }
   }, [api, refresh]);
   const trackRef = useRef(track); trackRef.current = track;
 
   const send = useCallback(async (question: string, o: { newConversation?: boolean } = {}) => {
     const asked = question.trim();
-    if (!asked || pending || !api || !context?.state.connected || !status?.available) return;
+    if (!asked || (pending && !o.newConversation) || !api || !context?.state.connected || !status?.available) return;
+    if (o.newConversation) startConversation();
+    const mine = ++epoch.current;
     setNotice(null);
-    if (o.newConversation) { setTurns([]); setConversationId(undefined); }
     setPending({ turnId: null, question: asked, status: "Thinking…" }); setLive([]); setSent(n => n + 1);
     try {
       const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(o.newConversation ? {} : { conversationId }), text: asked, scope, requestId: requestId() });
+      // The conversation changed while the service took the question: that turn is not this screen's to follow.
+      if (epoch.current !== mine) return;
       setText(""); setConversationId(started.conversationId);
       await track(started.turnId, asked);
     } catch (error) {
-      setNotice(error instanceof ApiError ? (error.hint ? `${error.message} ${error.hint}` : error.message) : "The assistant could not be reached. Try again.");
+      if (epoch.current !== mine) return;
+      setNotice(failure(error));
       setPending(null); setLive([]); void refresh();
     }
-  }, [api, conversationId, pending, scope, refresh, status?.available, context?.state.connected, track]);
+  }, [api, conversationId, pending, scope, refresh, status?.available, context?.state.connected, track, startConversation]);
 
-  const stop = () => { if (turnRef.current) void api?.call("assistant.cancel", { turnId: turnRef.current }).catch(() => undefined); };
+  const stop = () => { const turnId = follower.current?.turnId; if (turnId) void api?.call("assistant.cancel", { turnId }).catch(() => undefined); };
   const sendRef = useRef(send); sendRef.current = send;
   useEffect(() => assistantEntry.listen(request => {
     setOpen(true);
     if (request.text) void sendRef.current(request.text, { newConversation: request.newConversation });
-    else if (request.newConversation) { setTurns([]); setConversationId(undefined); }
-  }), []);
+    else if (request.newConversation) startConversation();
+  }), [startConversation]);
   useEffect(() => {
     const off = keys.register({ keys: "Ctrl-j", label: "Ask pacer", scope: "global", allowInControl: false, run: () => toggle() });
     // The key registry ignores the Command key, so ⌘J is handled here.
@@ -181,7 +189,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     const call = <T,>(op: string, params: unknown) => api.call<T>(op, params);
     return <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} call={call}
       onNewTask={(goal, turn) => { saveDraft(goal, turn); onNewTaskRef.current(); }}
-      reload={async turn => { const c = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id: turn.conversationId }); setTurns(c.turns.filter(t => t.state !== "running")); }} />;
+      reload={async turn => { const c = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id: turn.conversationId }); if (conversationRef.current === turn.conversationId) setTurns(c.turns.filter(t => t.state !== "running")); }} />;
   }, [rows, turns, liveTurnId, pending?.status, api]);
   if (!api) return null;
   const hasCard = turns.some(t => t.cards.some(c => c.state === "pending" || c.state === "stale"));
@@ -207,13 +215,14 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       </>}
       suggestions={!pending && available ? SUGGESTIONS.map(s => <Button key={s} size="sm" className="pc-aurora-chip" onClick={() => void send(s)}>{s}</Button>) : undefined}
       composer={!setup && <form className="pc-aurora-composer" onSubmit={event => { event.preventDefault(); void send(text); }}>
-        <ComposerMenu sheetOpen={open} canStartNew={turns.length > 0 || !!conversationId} busy={!!pending} onNew={() => { setTurns([]); setConversationId(undefined); setNotice(null); }} onContext={() => scopeButton.current?.click()} />
+        <ComposerMenu sheetOpen={open} canStartNew={turns.length > 0 || !!conversationId} busy={!!pending} onNew={startConversation} onContext={() => scopeButton.current?.click()} />
         {!context?.state.connected&&<span id="assistant-offline-reason" className="muted">Reconnecting… Send when pacer reconnects.</span>}<TextInput id="assistant-draft" disabled={!available} aria-describedby={!available?"assistant-unavailable-reason":undefined} data-autofocus value={text} aria-label="Ask pacer" placeholder="Ask about your tasks, dispatch or budget" onInput={event => setText(event.currentTarget.value)} />
         <ChoicePicker ref={scopeButton} className="pc-aurora-scope" aria-label="Change context" value={choices.some(c => c.value === scopeValue) ? scopeValue : "dispatch"} options={pickerOptions} onValueChange={setScopeValue} />
         {pending
           ? <IconButton icon="end-session" size="sm" className="pc-aurora-send" variant="secondary" aria-label="Stop answer" onClick={stop} />
           : <IconButton type="submit" icon="send" size="sm" className="pc-aurora-send" variant={hasCard ? "secondary" : "primary"} aria-label="Send" aria-describedby={!available?"assistant-unavailable-reason":!context?.state.connected?"assistant-offline-reason":undefined} disabled={!context?.state.connected || !available || !text.trim()} title={!context?.state.connected ? "Reconnecting… Send when pacer reconnects." : undefined} />}
       </form>} />
+    <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-assistant-announcer>{announcement}</div>
     {preferences.showButton && !open && <AuroraLauncher open={false} onClick={() => toggle()} shortcut={!narrow ? isMac() ? "⌘J" : "Ctrl J" : undefined} />}
   </div></div></DensityContext.Provider>;
 }

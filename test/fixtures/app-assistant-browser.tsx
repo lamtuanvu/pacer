@@ -10,6 +10,9 @@ import { attachKeyRegistry } from "../../app/src/keys/registry";
 import { keys } from "../../app/src/keys/instance";
 import { Page, PageBody, Section } from "../../app/src/ds/Page";
 import { Button } from "../../app/src/ds/Button";
+import { Prose } from "../../app/src/ds/Prose";
+import { assistantEntry } from "../../app/src/shell/assistant-entry";
+import { options } from "preact";
 
 // Browser fixture for the assistant sheet: the real Layout and lazy host, with a stub service and a stub per-turn stream.
 const w = window as any;
@@ -31,7 +34,11 @@ const turn = (text: string, id = "turn-1") => {
 };
 const running = (id: string, question: string) => ({ ...turn(question, id), answer: null, state: "running", cards: [], citations: [], items: journal(id, question, null) });
 const finished = new Set<string>();
-w.streams = [] as string[];
+w.streams = [] as string[]; w.aborted = [] as string[]; w.cancelled = [] as string[]; w.proseRenders = {} as Record<string, number>;
+w.assistantEntry = assistantEntry;
+// Counts renders of each Prose by its first words, to show that earlier turns are not re-rendered.
+const diffed = options.diffed;
+options.diffed = vnode => { if (vnode.type === Prose) { const key = String((vnode.props as any).text).slice(0, 12); w.proseRenders[key] = (w.proseRenders[key] ?? 0) + 1; } diffed?.(vnode); };
 let last = "";
 const api = { async call(op: string, params: any) {
   if (op === "assistant.settings.get") return w.assistantSettings;
@@ -67,7 +74,8 @@ const api = { async call(op: string, params: any) {
     return w.assistantStatus;
   }
   // `?history` loads a conversation long enough to scroll.
-  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") ? [{ id: "conv-1" }] : [] };
+  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") || mode("race") ? [{ id: "conv-1" }] : [] };
+  if (op === "assistant.conversation" && mode("race")) { await new Promise(r => setTimeout(r, 500)); return { turns: [running("turn-1", "What needs me today?")] }; }
   if (op === "assistant.conversation" && mode("running")) return { turns: [turn("Earlier question", "turn-old"), running("turn-run", "What is still running?")] };
   if (op === "assistant.conversation") return { turns: Array.from({ length: 12 }, (_, i) => { const answer = `Answer ${i}\n${"- a line of detail\n".repeat(6)}`; return { ...turn(`Question ${i}`, `turn-h${i}`), answer, items: journal(`turn-h${i}`, `Question ${i}`, answer) }; }) };
   if (op === "assistant.ask") { last = params.text; w.asked.push(params); return { conversationId: "conv-1", turnId: "turn-1" }; }
@@ -76,6 +84,7 @@ const api = { async call(op: string, params: any) {
     if (mode("drop") && !finished.has(params.turnId)) return running(params.turnId, last);
     return turn(last, params.turnId);
   }
+  if (op === "assistant.cancel") { w.cancelled.push(params.turnId); return {}; }
   if (op === "assistant.card.record") { w.recorded.push(params); return {}; }
   if (op === "dispatch.retry") { w.recorded.push({ op, params }); return {}; }
   if (op === "account.list") return [
@@ -95,13 +104,18 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   if (!match) return realFetch(input, init);
   const id = decodeURIComponent(match[1]!);
   w.streams.push(id);
+  init?.signal?.addEventListener("abort", () => w.aborted.push(id));
   const attempt = w.streams.filter((s: string) => s === id).length;
   const enc = new TextEncoder();
   const body = new ReadableStream({ start(c) {
     const send = (f: unknown) => c.enqueue(enc.encode(`data: ${JSON.stringify(f)}\n\n`));
     const end = (at: number, state = "done") => setTimeout(() => { finished.add(id); send({ done: { state } }); c.close(); }, at);
     const question = journal(id, last || "What is still running?", null);
-    if (mode("live")) {
+    if (mode("deltas")) {
+      send({ status: "Thinking…" });
+      for (let n = 1; n <= 5; n++) setTimeout(() => send({ delta: `piece ${n} ` }), n * 120);
+      end(900);
+    } else if (mode("live")) {
       // One finished line, one still running, one failed; the turn stays live long enough to look at.
       send({ snapshot: [...question, tool(id, 2), tool(id, 3, { state: "running", ms: null, output: null, verb: "Checked", target: "Claude weekly usage", category: "usage" }), tool(id, 4, { state: "failed", verb: "Read", target: "task Fix updater banner", output: "The task could not be read." })] });
       end(2500);
@@ -138,3 +152,4 @@ w.pageEscapes = 0;
 keys.register({ keys: "Escape", label: "Page Escape", scope: "global", run: () => { w.pageEscapes++; } });
 attachKeyRegistry(keys, window);
 render(<App />, document.getElementById("app")!);
+w.unmount = () => render(null, document.getElementById("app")!);

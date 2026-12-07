@@ -138,3 +138,10 @@ export function toolTime(ms: number): string {
 export function workSummary(tools: ToolItem[]): string {
   return `Checked ${tools.length} ${tools.length === 1 ? "thing" : "things"} · ${toolTime(tools.reduce((n, t) => n + (t.ms ?? 0), 0))}`;
 }
+
+/** The words for an answer that ended without text, or with a failure. A state is never a blank bubble. */
+export function stateLine(state: TurnView["state"], error: string | null | undefined): string | null {
+  if (state === "cancelled") return "Stopped.";
+  if (state === "error" || state === "refused") return error || "The assistant could not answer.";
+  return null;
+}
