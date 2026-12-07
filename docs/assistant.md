@@ -94,6 +94,13 @@ Nothing on its own. It can propose a retry, stop, answer, pause (at most 24 hour
 Each appears as a card whose text pacer writes from the operation; the assistant's own words sit beneath it. The app runs
 the operation with your session only after you press the card's button.
 
+A card for a task action also carries what the prompt shows, drawn by pacer from the task's own record and never from the
+assistant's words: `facts` (the rows Task, Runs on and Changes), `question` (for example "Retry Fix updater banner?"),
+`subject` (the task's title, one clipped line) and, once you answer, `decidedAt` (when, in whole seconds). Every line is
+redacted and then clipped. Refreshing a card whose task has changed redraws these from the task as it is now, so you
+confirm with the current facts, and the card's `expect_rev` becomes the task's current revision. The operation checks that
+revision when it runs: if the task changed after you saw the card, the operation is refused and the card goes stale.
+
 ## Limits, history and cost
 
 Defaults: 32,000 input and 8,000 output tokens per question, 6 tool rounds, one question at a time, 50 a day. History is

@@ -21,7 +21,7 @@ import { ComposerMenu } from "./ComposerMenu";
 import { ProposalPrompt } from "./ProposalPrompt";
 import { Transcript } from "./Transcript";
 import { confirmExecutorTrust } from "./executor-trust";
-import { type ScopeChoice, type StreamFrame, defaultScope, reduceItems, requestId, rowsFor, scopeChoices, stateLine, type Row } from "./model";
+import { cardLabel, type ScopeChoice, type StreamFrame, defaultScope, reduceItems, requestId, rowsFor, scopeChoices, stateLine, type Row } from "./model";
 import { followTurn } from "./follow";
 
 interface Status { available: boolean; configured: boolean; account?: string; cli?: AssistantCli; reason?: string; hint?: string }
@@ -218,7 +218,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     // Said once through the announcer; a stale card announces itself through its own status line.
     if (state === "done") setAnnouncement(`${card.title} done.`);
     else if (state === "failed") setAnnouncement(`${card.title} failed. ${result ?? ""}`.trim());
-    else if (state === "dismissed") setAnnouncement(`You dismissed ${card.title}.`);
+    else if (state === "dismissed") setAnnouncement(`You dismissed: ${cardLabel(card)}.`);
   };
   const shown = useRef<string | undefined>(undefined);
   const currentId = current?.card.id;

@@ -110,42 +110,9 @@ pub fn assistant_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
         }
         // An executor backend's admission needs its ask-mode check, which the core keeps.
         "assistant.status" => executor_backend(ctx) || !matches!(status(ctx), Ok(Some(_))),
-        "assistant.card.refresh" => {
-            refresh_task(ctx, params).is_ok_and(|task| task.is_some_and(|t| !titled(&t)))
-        }
+        // The rows and question a refreshed card shows are drawn from the task by the core's own wording.
+        "assistant.card.refresh" => true,
         _ => false,
-    }
-}
-
-/// `taskTitle` (run by the card lookup) throws unless the record has a title or a goal.
-fn titled(task: &Value) -> bool {
-    match task.get("title") {
-        Some(Value::String(title)) if !pacer_read_model::js::trim(title).is_empty() => true,
-        None | Some(Value::Null | Value::String(_)) => task["brief"]["goal"].is_string(),
-        Some(_) => false,
-    }
-}
-
-/// The task an action card's `params.id` names, as `refreshCard` reads it.
-fn refresh_task(ctx: &Ctx, params: &Value) -> Result<Option<Value>, CoreError> {
-    let (Some(turn_id), Some(card_id)) = (
-        params.get("turnId").and_then(Value::as_str),
-        params.get("cardId").and_then(Value::as_str),
-    ) else {
-        return Ok(None);
-    };
-    let mut store = TaskStore::open(&ctx.pacer_home).map_err(store_error)?;
-    let db = assistant::database(&mut store).map_err(store_error)?;
-    let id = assistant::turn(db, turn_id)
-        .map_err(store_error)?
-        .and_then(|turn| {
-            let cards = turn["cards"].as_array()?;
-            let card = cards.iter().find(|c| c["id"] == card_id)?;
-            card["params"]["id"].as_str().map(str::to_owned)
-        });
-    match id {
-        Some(id) => store.read(&id).map_err(store_error),
-        None => Ok(None),
     }
 }
 
@@ -583,58 +550,12 @@ pub fn assistant_card_record(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
+/// Refreshing a card redraws its rows and question from the task, in the core's words, so the core answers it.
 pub fn assistant_card_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         refuse(ctx)?;
-        let Params::Card {
-            turn_id, card_id, ..
-        } = parse("assistant.card.refresh", params)?
-        else {
-            unreachable!("card params")
-        };
-        let mut store = TaskStore::open(&ctx.pacer_home).map_err(store_error)?;
-        let db = assistant::database(&mut store).map_err(store_error)?;
-        let card = assistant::turn(db, &turn_id)
-            .map_err(store_error)?
-            .and_then(|turn| {
-                turn["cards"]
-                    .as_array()?
-                    .iter()
-                    .find(|c| c["id"] == card_id.as_str())
-                    .cloned()
-            })
-            .ok_or_else(|| not_found("Unknown action card."))?;
-        let task = match card["params"]["id"].as_str() {
-            Some(id) => store.read(id).map_err(store_error)?,
-            None => None,
-        };
-        let task = task.ok_or_else(|| not_found("That task no longer exists."))?;
-        if !titled(&task) {
-            return Err(unavailable(
-                "the task record requires the TypeScript title reader",
-            ));
-        }
-        let rev = task["rev"].clone();
-        let mut next = card["params"].as_object().cloned().unwrap_or_default();
-        next.insert("expect_rev".into(), rev);
-        let db = assistant::database(&mut store).map_err(store_error)?;
-        let update = assistant::update_card(
-            db,
-            &turn_id,
-            &card_id,
-            |card| {
-                card.insert("state".into(), json!("pending"));
-                card.shift_remove("result");
-                // What was drawn from the old state is dropped with it; the prompt falls back to the card's title and summary.
-                for key in ["decidedAt", "facts", "question"] {
-                    card.shift_remove(key);
-                }
-                card.insert("params".into(), Value::Object(next));
-            },
-            stringify,
-        )
-        .map_err(store_error)?;
-        card_result(update)
+        parse("assistant.card.refresh", params)?;
+        Err(unavailable("a card refresh requires the TypeScript core"))
     })
 }
 

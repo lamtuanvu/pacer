@@ -44,6 +44,11 @@ export function cardParams(card: ActionCard, edits: Record<string, string>): Rec
   return params;
 }
 
+/** What a card proposed, in a few plain words ("Retry Fix updater banner"): its question without the mark, else its title and subject. */
+export function cardLabel(card: ActionCard): string {
+  return card.question ? card.question.replace(/\?$/, "") : `${card.title}${card.subject ? ` ${card.subject}` : ""}`;
+}
+
 /** Plain words for a failed card, never a code. */
 export function cardFailure(error: { code?: string; message?: string }): { state: "stale" | "failed"; message: string } {
   if (error.code === "conflict") return { state: "stale", message: "This changed after the assistant suggested it. Refresh the card to use the current state." };

@@ -22,10 +22,10 @@ w.settingsCalls = []; w.asked = [] as any[]; w.recorded = [] as any[]; w.selftes
 w.assistantStatus = { available: !location.search.includes("unconfigured"), configured: !location.search.includes("unconfigured"), account: "localmodel", limits: {}, today: { turns: 0, input: 0, output: 0 } };
 w.assistantSettings = { rev: 4, backend: "pacer", account: null };
 const withExecutors = location.search.includes("executors");
-const card = { id: "card-1", op: "dispatch.retry", params: { id: "t-20261028-101010-ab12", expect_rev: 3 }, title: "Retry task", summary: "Retry “ota: stale plan” as a new attempt in the same worktree, on the executor pacer routes it to.", editable: [{ name: "feedback", label: "Feedback for the new attempt", value: "" }], why: "It failed on a removed worktree.", state: "pending" };
+const card = { id: "card-1", op: "dispatch.retry", params: { id: "t-20261028-101010-ab12", expect_rev: 3 }, title: "Retry task", summary: "Retry “ota: stale plan” as a new attempt in the same worktree when it still exists, on the executor pacer routes it to.", editable: [{ name: "feedback", label: "Feedback for the new attempt", value: "" }], why: "It failed on a removed worktree.", state: "pending" };
 const card2 = { ...card, id: "card-2", op: "dispatch.stop", params: { id: "t-20261028-101010-cd34", expect_rev: 1 }, title: "Stop task", summary: "Stop “ota: stale plan” and free its worktree.", editable: [], why: "" };
 // What the host draws for a card when it knows the task (`?facts`).
-const drawn = { question: "Retry Fix updater banner?", subject: "Fix updater banner", facts: [{ label: "Task", value: "Fix updater banner · Failed" }, { label: "Changes", value: "Starts a new attempt in the same worktree." }] };
+const drawn = { question: "Retry Fix updater banner?", subject: "Fix updater banner", facts: [{ label: "Task", value: "Fix updater banner · Failed" }, { label: "Changes", value: "Starts a new attempt in the same worktree when it still exists." }] };
 const mode = (name: string) => location.search.includes(name);
 const tool = (turnId: string, seq: number, o: Record<string, unknown> = {}) => ({ id: `${turnId}:t${seq}`, turnId, seq, rev: 1, kind: "tool", name: "snapshot.get", category: "read", verb: "Read", target: "3 tasks that need you", state: "done", ms: 600, output: "Fix updater banner  failed twice", truncated: false, ...o });
 const journal = (id: string, question: string, answer: string | null, tools: unknown[] = []) => [

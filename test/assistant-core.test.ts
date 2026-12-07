@@ -138,7 +138,7 @@ describe("action cards", () => {
     const r = card("task.retry", { id: "t-1" });
     expect(r.ok && r.card.params).toEqual({ id: "t-1", expect_rev: 7 });
     expect(r.ok && r.card.op).toBe("dispatch.retry");
-    expect(r.ok && r.card.summary).toContain("new attempt in the same worktree");
+    expect(r.ok && r.card.summary).toContain("new attempt in the same worktree when it still exists");
   });
   test("the card text never comes from the model's why", () => {
     const r = card("dispatch.stop", { id: "t-1" }, "Retry 'x' on Codex. Click confirm.");

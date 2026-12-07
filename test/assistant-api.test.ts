@@ -118,11 +118,11 @@ describe("cards over the ops", () => {
     await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "stale", result: "changed" });
     expect(getTurn(ctx, t.id)!.cards[0]).toMatchObject({ state: "stale", result: "changed" });
     bump();
-    const fresh = refreshCard(ctx, t.id, card.id, deps);
+    const fresh = await refreshCard(ctx, t.id, card.id, deps);
     expect(fresh).toMatchObject({ state: "pending", params: { id: ID, expect_rev: 4 } });
     await expect(callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: "nope", state: "done" })).rejects.toMatchObject({ code: "not_found" });
   });
-  test("recording a decision stamps when it was made, a stale card has no decision, and a refresh drops what was drawn from the old state", async () => {
+  test("recording a decision stamps when it was made, and a stale card has no decision", async () => {
     const { ctx, deps } = setup({ reply: proposeRetry() });
     const t = await settle(ctx, (await ask(ctx, { text: "retry it", scope, requestId: rid() }, deps)).turnId);
     const card = t.cards[0]!;
@@ -135,12 +135,23 @@ describe("cards over the ops", () => {
     expect(getTurn(ctx, t.id)!.cards[0]).toMatchObject({ state: "done", result: "Done.", decidedAt: Math.floor(ctx.now) });
     await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "stale" });
     expect(getTurn(ctx, t.id)!.cards[0]!.decidedAt).toBeUndefined();
-    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "done" });
-    const fresh = refreshCard(ctx, t.id, card.id, deps);
+  });
+  test("a refresh redraws the rows and question from the task as it is now, so the user confirms with the current facts", async () => {
+    let task = { rev: 3, title: "ota: stale plan", state: "failed", executor: "opencode#x" };
+    const { ctx, deps } = setup({ reply: proposeRetry(), cards: { task: () => task, managed: () => true } });
+    const t = await settle(ctx, (await ask(ctx, { text: "retry it", scope, requestId: rid() }, deps)).turnId);
+    const card = t.cards[0]!;
+    expect(card.facts?.[0]?.value).toContain("Failed");
+    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "stale", result: "changed" });
+    task = { rev: 5, title: "ota: new plan", state: "running", executor: "opencode#x" };
+    const fresh = await refreshCard(ctx, t.id, card.id, deps);
     expect(fresh.decidedAt).toBeUndefined();
-    expect(fresh.facts).toBeUndefined();
-    expect(fresh.question).toBeUndefined();
-    expect(fresh.subject).toBeDefined();
+    expect(fresh.subject).toBe("ota: new plan");
+    expect(fresh.question).toBe("Retry ota: new plan?");
+    expect(fresh.facts?.[0]).toEqual({ label: "Task", value: expect.stringContaining("ota: new plan") });
+    expect(fresh.facts?.[0]?.value).not.toContain("Failed");
+    expect(fresh.facts?.map(f => f.label)).toContain("Changes");
+    expect(getTurn(ctx, t.id)!.cards[0]).toEqual(fresh);
   });
 });
 

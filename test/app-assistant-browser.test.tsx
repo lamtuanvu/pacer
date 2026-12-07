@@ -324,7 +324,7 @@ browserTest("assistant_announces_a_dismissed_proposal_once", async () => {
     await ask(page);
     await page.getByRole("button", { name: "Dismiss" }).click();
     await transcript(page).getByText("You dismissed").waitFor();
-    expect(await announced(page)).toBe("You dismissed Retry task.");
+    expect(await announced(page)).toBe("You dismissed: Retry task.");
     await page.close();
   } finally { await browser.close(); }
 }, 30_000);
@@ -340,13 +340,13 @@ browserTest("assistant_prompt_draws_the_hosts_question_and_rows_and_the_receipt_
     const prompt = page.getByRole("region", { name: "Retry Fix updater banner?" });
     await prompt.waitFor();
     expect(await prompt.locator("dt").allTextContents()).toEqual(["Task", "Changes"]);
-    expect(await prompt.locator("dd").allTextContents()).toEqual(["Fix updater banner · Failed", "Starts a new attempt in the same worktree."]);
+    expect(await prompt.locator("dd").allTextContents()).toEqual(["Fix updater banner · Failed", "Starts a new attempt in the same worktree when it still exists."]);
     // The rows replace the summary; a fact is not stated twice.
-    expect(await prompt.getByText("as a new attempt in the same worktree, on the executor").count()).toBe(0);
+    expect(await prompt.getByText("as a new attempt in the same worktree when it still exists, on the executor").count()).toBe(0);
     await prompt.getByRole("button", { name: "Dismiss" }).click();
     const receipt = transcript(page).locator(".pc-assistant-receipt");
     await receipt.getByText("You dismissed").waitFor();
-    expect(await receipt.textContent()).toContain("You dismissed Retry task Fix updater banner");
+    expect(await receipt.textContent()).toContain("You dismissed: Retry Fix updater banner");
     expect(await receipt.locator("time").count()).toBe(1);
     await page.close();
   } finally { await browser.close(); }

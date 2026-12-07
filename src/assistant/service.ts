@@ -14,7 +14,7 @@ import { assistantReplyResult, ASSISTANT_MAX_DEADLINE_MS, type AssistantBackend 
 import { readTask } from "../tasks/store";
 import type { Ctx } from "../types";
 import { agentInfo } from "../view-model/agents";
-import { buildCard, type CardDeps, proposalSchema } from "./actions";
+import { buildCard, CHANGES, describe, type CardDeps, proposalSchema } from "./actions";
 import { setAssistantDeltaSink } from "./delta";
 import { clipForApp, type JournalItem, type ToolItem } from "./journal";
 import { toolLine } from "./tool-lines";
@@ -599,15 +599,18 @@ export function listHistory(ctx: Ctx, o: { before?: number; limit?: number } = {
 }
 export const READ_TOOL_NAMES = READ_TOOLS.map(t => t.name);
 
-/** Rebuild a stale card with the task's current revision. */
-export function refreshCard(ctx: Ctx, turnId: string, cardId: string, deps: AssistantDeps = {}): ActionCard {
+/** Rebuild a stale card with the task's current revision, and redraw what the card shows from the task as it is now. */
+export async function refreshCard(ctx: Ctx, turnId: string, cardId: string, deps: AssistantDeps = {}): Promise<ActionCard> {
   const turn = getTurn(ctx, turnId);
   const card = turn?.cards.find(c => c.id === cardId);
   if (!turn || !card) throw new CoreError("not_found", "Unknown action card.");
   const id = typeof card.params.id === "string" ? card.params.id : null;
   const task = id ? (deps.cards ?? defaultCards).task(ctx, id) : null;
-  if (!task) throw new CoreError("not_found", "That task no longer exists.");
-  return updateCard(ctx, turnId, cardId, { state: "pending", result: undefined, decidedAt: undefined, facts: undefined, question: undefined, params: { ...card.params, expect_rev: task.rev } });
+  if (!id || !task) throw new CoreError("not_found", "That task no longer exists.");
+  const kind = card.op.replace(/^(dispatch|task)\./, "");
+  // Only task cards are refreshed; their rows and question come from the task's own record, as when the card was made.
+  const drawn = kind in CHANGES ? describe(createRedactor(await (deps.keys ?? defaultKeys)(ctx, (deps.strategy ?? loadStrategy)(ctx)), ctx.home), kind as keyof typeof CHANGES, task, id) : { facts: undefined, question: undefined };
+  return updateCard(ctx, turnId, cardId, { state: "pending", result: undefined, decidedAt: undefined, ...drawn, params: { ...card.params, expect_rev: task.rev } });
 }
 
 /**

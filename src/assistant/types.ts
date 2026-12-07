@@ -48,7 +48,7 @@ export interface ActionCard {
   /**
    * Drawn by the host from pacer's own records when the card is made, never from model text: the rows the prompt shows
    * (Task, Runs on, Changes), the question it asks, and the task it concerns. Absent on cards made before they existed,
-   * and dropped when a stale card is refreshed. Each is one clipped line, redacted before clipping.
+   * and redrawn from the task as it is now when a stale card is refreshed. Each is one clipped line, redacted before clipping.
    */
   facts?: { label: string; value: string }[]; question?: string; subject?: string;
   /** When the user settled the card, in whole seconds. Set by the host when the decision is recorded. */

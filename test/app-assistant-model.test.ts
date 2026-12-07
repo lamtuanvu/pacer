@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { assistantEntry } from "../app/src/shell/assistant-entry";
-import { cardFailure, cardParams, defaultScope, parseFrames, reduceItems, rowsFor, scopeChoices, workSummary } from "../app/src/shell/assistant/model";
+import { cardFailure, cardLabel, cardParams, defaultScope, parseFrames, reduceItems, rowsFor, scopeChoices, workSummary } from "../app/src/shell/assistant/model";
 import type { JournalItem, ToolItem } from "../src/assistant/journal";
 import type { ActionCard, TurnView } from "../src/assistant/types";
 
@@ -177,5 +177,10 @@ describe("workSummary", () => {
     expect(workSummary([tool(1)])).toBe("Checked 1 thing · 0.4s");
     expect(workSummary([tool(1, { ms: 1500 }), tool(2, { ms: 1500 }), tool(3, { ms: 1000 })])).toBe("Checked 3 things · 4s");
     expect(workSummary([tool(1, { ms: null })])).toBe("Checked 1 thing · 0s");
+  });
+  test("a card is named by its question, else by its title and subject", () => {
+    expect(cardLabel(card({ question: "Retry Fix updater banner?", subject: "Fix updater banner", title: "Retry task" }))).toBe("Retry Fix updater banner");
+    expect(cardLabel(card({ title: "Pause delegation" }))).toBe("Pause delegation");
+    expect(cardLabel(card({ title: "Retry task", subject: "Fix updater banner" }))).toBe("Retry task Fix updater banner");
   });
 });

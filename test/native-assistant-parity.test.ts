@@ -159,11 +159,9 @@ test("native assistant settings, history and cards match TypeScript results, err
     ["assistant.card.record", {turnId: "turn-1", cardId: "card-9", state: "failed"}, history],
     ["assistant.card.record", {turnId: "nope", cardId: "card-1", state: "stale"}, history],
     ["assistant.card.record", {turnId: "turn-1", cardId: "card-1", state: "x", result: "a".repeat(501)}],
-    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-1"}, history],
-    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-2"}, history],
-    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-9"}, history],
-    ["assistant.card.refresh", {turnId: "nope", cardId: "card-1"}, history],
+    // A refresh redraws the card from the task, so only its params are checked here; the core answers the rest.
     ["assistant.card.refresh", {turnId: 1}],
+    ["assistant.card.refresh", {turnId: "turn-1", cardId: "x".repeat(129)}],
     // Caller policy refuses before the params are read.
     ["assistant.settings.get", [], undefined, {PACER_ROLE: "executor"}],
     ["assistant.delete", {}, history, {PACER_ENFORCEMENT_TOKEN: "x", PACER_ROLE: "executor"}],
@@ -192,7 +190,11 @@ test("native assistant leaves cached-status admission and TypeScript-only inputs
     ["assistant.conversations", {}, unusable],
     ["assistant.status", {}, unusable],
     ["assistant.turn", {turnId: "turn-1"}, history, {PACER_WORK_GRANT: "pwg_x"}],
-    // taskTitle throws on a record without a title or goal; only TypeScript reproduces that error.
+    // A refresh redraws the card's rows and question in the core's words, whatever the card or the task.
+    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-1"}, history],
+    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-2"}, history],
+    ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-9"}, history],
+    ["assistant.card.refresh", {turnId: "nope", cardId: "card-1"}, history],
     ["assistant.card.refresh", {turnId: "turn-1", cardId: "card-1"}, all(history, home => db(home).run("UPDATE tasks SET record=json_remove(record,'$.brief')"))],
   ];
   for (const item of cases) await forwarded(item);
