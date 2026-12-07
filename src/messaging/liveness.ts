@@ -3,7 +3,7 @@ import { loadStrategy } from "../config/strategy";
 import { getWork } from "../dispatch/work";
 import { readReport } from "../session/reports";
 import { listTasksWhere } from "../tasks/store";
-import type { TaskRecord } from "../tasks/types";
+import { awaitsAnswer, type TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { heldOpenForHuman, parentOf, participantKind, taskOf } from "./participants";
 import { awaitingRunAnswer, isPlannerTask, pendingLiveAnswers } from "../workflow/live-answer";
@@ -116,18 +116,21 @@ export function analyzeLiveness(snapshot: LivenessSnapshot, now: number): Stall[
   const open = new Map(snapshot.tasks.filter(n => !isClosed(n.task) && !n.task.archived).map(n => [`task:${n.task.id}`, n]));
   const known = (p: string) => taskOf(p) ? open.has(p) : p === "human" || p.startsWith("external:");
   const active = (p: string) => { const t = open.get(p)?.task; return !!t && (t.state === "queued" || t.state === "running" || !!t.pendingTurn); };
-  const unread = snapshot.unread.filter(m => known(m.from) && known(m.to));
+  // A task that asked holds no move until it is answered: what others sent it waits for that on purpose.
+  const asking = (p: string) => { const n = open.get(p); return !!n && !n.planner && awaitsAnswer(n.task); };
+  const unread = snapshot.unread.filter(m => known(m.from) && known(m.to) && !asking(m.to));
 
   // Edge A→B: A is blocked on B.
   const out = new Map<string, Set<string>>(), into = new Map<string, Set<string>>();
   const edge = (a: string, b: string) => {
-    if (a === b || !known(a) || !known(b)) return;
+    // A retried task waits for nobody: its retry does.
+    if (a === b || !known(a) || !known(b) || open.get(a)?.task.retriedBy) return;
     (out.get(a) ?? out.set(a, new Set()).get(a)!).add(b);
     (into.get(b) ?? into.set(b, new Set()).get(b)!).add(a);
   };
   for (const m of unread) if (!active(m.from)) edge(m.from, m.to);
   for (const q of snapshot.questions) {
-    if (active(q.from)) continue;
+    if (active(q.from) || asking(q.to)) continue;
     if (open.get(q.from)?.task.state === "needs_input" || q.status === "pending" || q.status === "delivered") edge(q.from, q.to);
   }
   for (const [p, n] of open) if (n.task.state === "needs_input" && n.task.question && n.task.question.answer === undefined && n.parent) edge(p, n.parent);

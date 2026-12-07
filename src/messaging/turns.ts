@@ -16,7 +16,7 @@ import { restartWorkForTurn } from "../core/work";
 import { headlessTurnPath } from "../exec/launch";
 import { withoutPlannerSession } from "../exec/process";
 import { readTask, updateTask, withTaskLock } from "../tasks/store";
-import type { TaskRecord } from "../tasks/types";
+import { awaitsAnswer, type TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { isClosed } from "./closed";
 import { parentOf, participantKind, rootOf, taskOf } from "./participants";
@@ -69,8 +69,15 @@ export function turnCapable(ctx: Ctx, t: TaskRecord): boolean {
 /** The task worktree a message turn resumes in; the turn fails when it is gone. */
 export const turnWorktree = (t: TaskRecord): string | null => t.worktree ?? t.result?.worktree ?? null;
 
-/** Why no turn can start for this task now, or null when one can. Checked again under the task lock. */
-function turnBlocked(ctx: Ctx, t: TaskRecord | null): Delivery | null {
+/** Who asks for a turn: `automatic` is the broker or a run end, rather than someone who just sent the task a message. */
+export interface TurnSource { automatic?: boolean }
+
+/**
+ * Why no turn can start for this task now, or null when one can. Checked again under the task lock.
+ * A turn drops the task's open question and takes over its worktree, so an automatic one starts neither on a task that
+ * waits for an answer (its messages go out with the answer's turn) nor beside the retry that replaced the task.
+ */
+function turnBlocked(ctx: Ctx, t: TaskRecord | null, o: TurnSource = {}): Delivery | null {
   if (!t || isClosed(t)) return "closed";
   if (t.state === "running" && liveRun(t)) return "live";
   // A planner task runs only as an engine turn, which issues its run grant: no message starts one.
@@ -78,6 +85,7 @@ function turnBlocked(ctx: Ctx, t: TaskRecord | null): Delivery | null {
   if (t.interactionMode === "conversation") return t.state === "running" && t.run ? "live" : "live_unavailable";
   if (getWork(ctx, t.id) && ["queued", "running"].includes(t.state)) return "pull";
   if (t.state === "queued" || t.state === "running") return "queued";
+  if (o.automatic && (t.retriedBy || awaitsAnswer(t))) return "queued";
   if (!store.pendingFor(ctx, `task:${t.id}`).length) return "queued";
   if (!sessionAgent(t) || !turnCapable(ctx, t)) return "no_session";
   const work = getWork(ctx, t.id);
@@ -92,11 +100,11 @@ function turnBlocked(ctx: Ctx, t: TaskRecord | null): Delivery | null {
  * a runner that cannot do that leaves the messages pending. Managed work nodes read theirs with their grant (plan 1).
  * Callers outside tests use beginTurn, which admits the turn through project policy first.
  */
-export function startTurnIfIdle(ctx: Ctx, id: string, spawn: SpawnRunner = defaultSpawn, o: { replay?: boolean; executor?: string; guard?: () => void } = {}): Delivery {
+export function startTurnIfIdle(ctx: Ctx, id: string, spawn: SpawnRunner = defaultSpawn, o: TurnSource & { replay?: boolean; executor?: string; guard?: () => void } = {}): Delivery {
   let start = false;
   const result = withTaskLock(ctx, id, (): Delivery => {
     const t = readTask(ctx, id);
-    const blocked = turnBlocked(ctx, t);
+    const blocked = turnBlocked(ctx, t, o);
     if (blocked || !t) return blocked ?? "closed";
     // Cross-run messages from a spent sender wait for a natural turn (D2.11 / D3).
     if (onlySpentCrossRunPending(ctx, id)) return "queued";
@@ -254,10 +262,10 @@ export async function reportHold(ctx: Ctx, id: string, hold: TurnHold, spawn?: S
  * A held turn leaves its messages pending, records why in the task's activity, and reports it to their senders unless quiet.
  * Policy that still changes on the third admission holds the turn too.
  */
-export async function beginTurn(ctx: Ctx, id: string, spawn: SpawnRunner = defaultSpawn, o: { replay?: boolean; quiet?: boolean } = {}): Promise<TurnDelivery> {
+export async function beginTurn(ctx: Ctx, id: string, spawn: SpawnRunner = defaultSpawn, o: TurnSource & { replay?: boolean; quiet?: boolean } = {}): Promise<TurnDelivery> {
   for (let attempt = 0; ; attempt++) {
     const t = readTask(ctx, id);
-    const blocked = turnBlocked(ctx, t);
+    const blocked = turnBlocked(ctx, t, o);
     if (blocked && blocked !== "live" || !t) return { delivery: blocked ?? "closed" };
     if (blocked === "live" && !sessionAgent(t)) return { delivery: "live_unavailable" };
     const admitted = await admitTurn(ctx, t, blocked === "live");
@@ -268,7 +276,7 @@ export async function beginTurn(ctx: Ctx, id: string, spawn: SpawnRunner = defau
     let hold: TurnHold;
     try {
       if (blocked === "live") { admitted.guard(); return { delivery: "live" }; }
-      return { delivery: startTurnIfIdle(ctx, id, spawn, { replay: o.replay, executor: admitted.executor, guard: admitted.guard }) };
+      return { delivery: startTurnIfIdle(ctx, id, spawn, { automatic: o.automatic, replay: o.replay, executor: admitted.executor, guard: admitted.guard }) };
     } catch (e) {
       if (!(e instanceof CoreError && e.code === "conflict")) throw e;
       if (attempt < 2) continue;
@@ -283,14 +291,37 @@ export async function beginTurn(ctx: Ctx, id: string, spawn: SpawnRunner = defau
 /** A local interactive run whose terminal remains under pacer control. */
 export const liveRun = (t: TaskRecord) => !!t.run && !t.run.host && !t.run.takeover && t.takeover?.state !== "driving" && existsSync(join(t.run.dir, "interactive.json"));
 
-export function deliver(ctx: Ctx, to: string, spawn?: SpawnRunner): Promise<TurnDelivery> {
+/** The last task in this task's chain of retries, or null when it was not retried or that one takes no more messages. */
+function currentRetry(ctx: Ctx, id: string): string | null {
+  const seen = new Set([id]);
+  let last: TaskRecord | null = null;
+  for (let next = readTask(ctx, id)?.retriedBy; next && !seen.has(next); next = last?.retriedBy) {
+    seen.add(next);
+    last = readTask(ctx, next);
+  }
+  return last && !isClosed(last) ? last.id : null;
+}
+
+/** A retry replaced the task: its undelivered messages now wait for the retry. Returns the retry, or null when none takes them. */
+export function moveMessagesToRetry(ctx: Ctx, id: string): string | null {
+  const next = currentRetry(ctx, id);
+  if (!next) return null;
+  for (const m of store.moveUndelivered(ctx, id, next, rootOf(ctx, `task:${next}`))) void notifyMessage(ctx, m);
+  return next;
+}
+
+export function deliver(ctx: Ctx, to: string, spawn?: SpawnRunner, o: TurnSource = {}): Promise<TurnDelivery> {
   const id = taskOf(to);
   if (!id) return Promise.resolve({ delivery: "pull" });
   const t = readTask(ctx, id);
-  const blocked = turnBlocked(ctx, t);
+  if (o.automatic && t?.retriedBy && !["queued", "running"].includes(t.state)) {
+    const next = moveMessagesToRetry(ctx, id);
+    return next ? deliver(ctx, `task:${next}`, spawn, o) : Promise.resolve({ delivery: "closed" });
+  }
+  const blocked = turnBlocked(ctx, t, o);
   if (t && blocked !== "closed" && isPlannerTask(ctx, t)) return Promise.resolve({ delivery: "held", hold: { reason: PLANNER_HOLD } });
   if (blocked && blocked !== "live") return Promise.resolve({ delivery: blocked });
-  return beginTurn(ctx, id, spawn);
+  return beginTurn(ctx, id, spawn, o);
 }
 
 const label = (p: string) => p === "human" ? "the user" : p === "broker" ? "pacer" : p.startsWith("external:") ? `planner ${p.slice(9)}` : `task ${p.slice(5)}`;
@@ -343,7 +374,7 @@ export function claimTurnMessages(ctx: Ctx, task: TaskRecord): { turnId: string;
 export async function report(ctx: Ctx, id: string, parent: string, head: string, body: string, requestId: string, spawn?: SpawnRunner): Promise<void> {
   const r = store.insertMessage(ctx, { taskId: id, rootId: rootOf(ctx, `task:${id}`), from: `task:${id}`, to: parent, kind: "report",
     body: `${head} ${readable(body).slice(-REPORT_BYTES)}`.trim(), replyTo: null, requestId });
-  if (!r.duplicate) { void notifyMessage(ctx, r.message); await deliver(ctx, parent, spawn); }
+  if (!r.duplicate) { void notifyMessage(ctx, r.message); await deliver(ctx, parent, spawn, { automatic: true }); }
 }
 
 /** An agent CLI's JSON error result (Claude's stream-json) as one readable line; other text is kept. */
@@ -411,7 +442,7 @@ export async function onRunEnded(ctx: Ctx, id: string, spawn?: SpawnRunner): Pro
       // A rejected resume (unknown session, missing history): put the messages back and replay the thread once.
       rejected = true;
       store.releaseTurn(ctx, turnId);
-      if ((await beginTurn(ctx, id, spawn, { replay: true })).delivery === "turn_started") return;
+      if ((await beginTurn(ctx, id, spawn, { automatic: true, replay: true })).delivery === "turn_started") return;
       restart = false;
     }
   }
@@ -427,7 +458,7 @@ export async function onRunEnded(ctx: Ctx, id: string, spawn?: SpawnRunner): Pro
     const others = new Set(turnMessages.filter(m => m.from !== parent && m.from !== `task:${id}` && m.kind !== "report").map(m => m.from));
     for (const to of others) await report(ctx, id, to, `[${t.state}]`, body, `report:${turnId}:${to}`, spawn);
   }
-  if (restart) await beginTurn(ctx, id, spawn);
+  if (restart) await deliver(ctx, `task:${id}`, spawn, { automatic: true });
 }
 
 export function assertOpen(ctx: Ctx, to: string): void {

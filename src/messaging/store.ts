@@ -96,6 +96,19 @@ export function awaitingTurn(ctx: Ctx, taskId: string): number {
 export function lastMessageAt(ctx: Ctx, taskId: string): number | null {
   return messagesDatabase(ctx).query<{ at: number | null }, [string]>("SELECT MAX(created_at) AS at FROM messages WHERE task_id=?").get(taskId)?.at ?? null;
 }
+/**
+ * Moves one task's undelivered messages to another task's thread, and returns them. Broker nudges speak of a run that is
+ * over, so they are marked read instead.
+ */
+export function moveUndelivered(ctx: Ctx, from: string, to: string, rootId: string): Message[] {
+  const db = messagesDatabase(ctx);
+  return db.transaction(() => {
+    db.query("UPDATE messages SET status='read', read_at=? WHERE recipient=? AND kind='nudge' AND status='pending'").run(ctx.now, `task:${from}`);
+    const ids = db.query<{ id: string }, [string]>("SELECT id FROM messages WHERE recipient=? AND status IN ('pending','held') ORDER BY id").all(`task:${from}`).map(r => r.id);
+    for (const id of ids) db.query("UPDATE messages SET recipient=?, task_id=?, root_id=? WHERE id=?").run(`task:${to}`, to, rootId, id);
+    return ids.map(id => getMessage(ctx, id)!);
+  }).immediate();
+}
 export function claimPending(ctx: Ctx, to: string, turnId: string): Message[] {
   const db = messagesDatabase(ctx);
   return db.transaction(() => {

@@ -138,7 +138,7 @@ export async function brokerTick(ctx: Ctx, deps: BrokerDeps): Promise<BrokerRepo
         if (stall.reason === "undelivered") {
           if (!nudgeAllowed || !canSpend) stallNow = true;
           else {
-            const result = (await deliver(ctx, node, deps.spawnRunner)).delivery;
+            const result = (await deliver(ctx, node, deps.spawnRunner, { automatic: true })).delivery;
             acted = true;
             stallNow = !!seen?.planner || ["cap", "no_session", "closed", "live_unavailable"].includes(result);
           }
@@ -149,7 +149,7 @@ export async function brokerTick(ctx: Ctx, deps: BrokerDeps): Promise<BrokerRepo
             insertMessage(ctx, { taskId: taskOf(node), rootId: rootOf(ctx, node), from: "broker", to: node,
               kind: "nudge", body: `pacer: no progress for ${snapshot.noProgressS / 60} min. Report progress, ask your parent, or report a blocker.`,
               replyTo: null, requestId: pingId(row.nudges + 1) });
-            await deliver(ctx, node, deps.spawnRunner);
+            await deliver(ctx, node, deps.spawnRunner, { automatic: true });
             row.nudges++; acted = true;
           } else if (seen?.heldOpenForHuman) {
             // A session a person started keeps its terminal; even unanswered pings cannot end it.
@@ -181,7 +181,7 @@ export async function brokerTick(ctx: Ctx, deps: BrokerDeps): Promise<BrokerRepo
             insertMessage(ctx, { taskId: taskOf(node), rootId: rootOf(ctx, node), from: "broker", to: node,
               kind: "nudge", body: "pacer: you are waiting at your prompt with no open question. Finish with `pacer report --outcome done|failed`, or ask a question via pacer.",
               replyTo: null, requestId: pingId(row.nudges + 1) });
-            await deliver(ctx, node, deps.spawnRunner);
+            await deliver(ctx, node, deps.spawnRunner, { automatic: true });
             row.nudges++; acted = true;
           }
         } else if (nudged) {
@@ -192,7 +192,7 @@ export async function brokerTick(ctx: Ctx, deps: BrokerDeps): Promise<BrokerRepo
             insertMessage(ctx, { taskId: taskOf(node), rootId: rootOf(ctx, node), from: "broker", to: node,
               kind: "nudge", body: `pacer: your conversation is waiting on you (cycle: ${chain}). Answer the open question, ask your parent, or report.`,
               replyTo: null, requestId: pingId(row.nudges + 1) });
-            await deliver(ctx, node, deps.spawnRunner);
+            await deliver(ctx, node, deps.spawnRunner, { automatic: true });
             row.nudges++; acted = true;
           } else if (stall.reason === "idle_run") {
             // As supervise does for an idle run: stop the turn, then a nudge resumes it once the task settles.
@@ -202,7 +202,7 @@ export async function brokerTick(ctx: Ctx, deps: BrokerDeps): Promise<BrokerRepo
             insertMessage(ctx, { taskId: taskOf(node), rootId: rootOf(ctx, node), from: "broker", to: node,
               kind: "nudge", body: "pacer: your run was idle. Resume the work, ask for help, or report progress.",
               replyTo: null, requestId: pingId(row.nudges + 1) });
-            await deliver(ctx, node, deps.spawnRunner);
+            await deliver(ctx, node, deps.spawnRunner, { automatic: true });
             row.nudges++; acted = true;
           }
         } else if (stall.reason === "caller_decision") {

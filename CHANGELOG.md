@@ -15,6 +15,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - **Before installing this version, finish or close all open work, especially workflows.** The version you are updating from performs this update, so the fix below protects the next one.
 - Desktop updates no longer stop your work. Since 0.21.1, an update that waited two minutes stopped running tasks and whole workflows, which could lose them. Updates wait for open work again, and no longer try to keep sessions running while the app is replaced, which could make the update fail. The app still says that tasks pause after about 2 minutes; they no longer do.
 - The assistant can be set to a Claude Code or Codex account again. Choosing a checked account no longer fails with "Choose an endpoint account with a model."
+- A task's question is no longer lost when a message was already waiting for the task, or when pacer or another task messages it on its own. The messages now go out with your answer. If you retry the task instead, they go to the retry, and pacer no longer starts the old task beside it in the same worktree. The planner is still woken to answer.
 
 ## [0.21.4] - 2026-12-07
 
