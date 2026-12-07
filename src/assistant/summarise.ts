@@ -40,32 +40,35 @@ export function summaryExchange(summary: string): { question: string; answer: st
   };
 }
 
+/** The least a raw message keeps when a summary is built: enough to say what it was about, so a long chat defers turns rather than shredding them. */
+const MESSAGE_FLOOR_BYTES = 300;
+
 /**
- * The conversation as one data block of at most `max` bytes, and the last turn it holds. Every turn keeps a share: the
- * longest texts are cut first. If even the smallest shares do not fit, the block holds the previous summary and the
- * OLDEST turns that fit; `upto` is the last of them, so newer turns stay raw for the next question or summary and none
- * is ever in neither. Null when not even one turn fits.
+ * The conversation as one data block of at most `max` bytes, and the last turn it holds. The previous summary goes in
+ * whole, first: it is the only carrier of turns that are never sent again. The rest of the room is shared by the raw
+ * messages (the longest are cut first, none below a useful floor). If they do not all fit, the block holds the OLDEST
+ * turns that do and `upto` is the last of them; newer turns stay raw in the window for the next question or summary.
+ * Null when the previous summary and one turn at its floor do not fit.
  */
 function conversationData(span: Unsummarised, clean: (text: string) => string, max: number): { data: string; upto: number } | null {
   const open = "<data conversation>\n", close = "\n</data>";
   const room = max - Buffer.byteLength(open + close);
-  if (room < 200) return null;
-  const part = (who: string, text: string) => ({ who, text: escapeMarkup(clean(text)) });
-  const summary = span.summary ? [part("Summary of still earlier messages", span.summary)] : [];
-  const turns = span.turns.map(t => [part("User", t.question), part("Assistant", t.answer)]);
-  const fit = (texts: { who: string; text: string }[]) => {
+  const previous = span.summary ? `Summary of still earlier messages: ${escapeMarkup(clean(span.summary))}\n` : "";
+  const rest = room - Buffer.byteLength(previous);
+  const turns = span.turns.map(t => [{ who: "User", text: escapeMarkup(clean(t.question)) }, { who: "Assistant", text: escapeMarkup(clean(t.answer)) }]);
+  // The first `n` turns in `rest` bytes, or null when even their floors do not fit.
+  const fit = (n: number) => {
+    const texts = turns.slice(0, n).flat();
     const build = (each: number) => texts.map(t => `${t.who}: ${cutBytes(t.text, each)}`).join("\n");
-    let each = room, body = build(each);
-    while (Buffer.byteLength(body) > room && each > 32) { each = Math.floor(each * 0.8); body = build(each); }
-    return Buffer.byteLength(body) > room ? null : body;
+    let each = rest, body = build(each);
+    while (Buffer.byteLength(body) > rest && each > MESSAGE_FLOOR_BYTES) { each = Math.max(MESSAGE_FLOOR_BYTES, Math.floor(each * 0.8)); body = build(each); }
+    return Buffer.byteLength(body) > rest ? null : body;
   };
-  for (let n = turns.length; n >= 1; n--) {
-    const body = fit([...summary, ...turns.slice(0, n).flat()]);
-    if (body !== null) return { data: `${open}${body.toWellFormed()}${close}`, upto: span.turns[n - 1]!.seq };
-  }
-  // Even the previous summary and one turn at their smallest do not fit: the first turn alone, cut.
-  const first = fit(turns[0]!);
-  return first === null ? null : { data: `${open}${first.toWellFormed()}${close}`, upto: span.turns[0]!.seq };
+  if (rest <= 0 || fit(1) === null) return null;
+  // More turns only ever need more room, so the largest that fits is found by halving.
+  let lo = 1, hi = turns.length;
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (fit(mid) === null) hi = mid - 1; else lo = mid; }
+  return { data: `${open}${previous}${fit(lo)!}${close}`.toWellFormed(), upto: span.turns[lo - 1]!.seq };
 }
 
 export interface SummaryResult { summarised: boolean; reason?: string }
@@ -113,14 +116,15 @@ async function run(ctx: Ctx, conversationId: string, deps: AssistantDeps, o: Run
     // A cancel while admission or the redactor was awaited must not count a call that never runs.
     if (o.signal?.aborted) return no("Cancelled.");
     const turnId = `turn-${randomUUID().slice(0, 12)}`;
-    o.onStart?.();
-    // Counted from the start, like any turn, whatever becomes of it.
-    startUsage(ctx, { turnId, conversationId, account: endpoint.name });
+    // The call is built before a turn is counted: a CLI that cannot be set up (missing, no config) spends nothing.
     const ask = settings.backend === "executor" ? askCallFor(ctx, endpoint, {
       turnId, conversationId, grant: "", tools: false, system: SUMMARY_SYSTEM, question: SUMMARY_PROMPT, history, deadlineMs,
     }) : null;
     let result: Awaited<ReturnType<typeof callReply>>;
     try {
+      o.onStart?.();
+      // Counted from the start, like any turn, whatever becomes of it.
+      startUsage(ctx, { turnId, conversationId, account: endpoint.name });
       const call = callReply(ctx, deps, {
         replyTo, settings, endpoint, conversationId, turnId, system: SUMMARY_SYSTEM, digest: "", tools: [], history, message: SUMMARY_PROMPT,
         limits: { maxInputTokens: settings.limits.maxInputTokens, maxOutputTokens, maxToolRounds: 0, deadlineMs },

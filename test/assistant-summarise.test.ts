@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { callOp } from "../src/api/ops";
 import { ask, cancel, deleteConversations, subscribeTurn, type AssistantDeps } from "../src/assistant/service";
 import { SUMMARISE_AT, SUMMARY_MAX_CHARS, SUMMARY_PROMPT, summarise } from "../src/assistant/summarise";
 import { forwardAssistantFact } from "../src/assistant/delta";
+import * as store from "../src/assistant/store";
 import { assistantDatabase, conversationTurns, conversationWindow, finishTurn, getTurn, readBackendSession, readConversationContext, readSettings, readSummary, startTurn, usageToday, writeBackendSession, writeConversationContext, writeSettings } from "../src/assistant/store";
 import type { Strategy } from "../src/config/strategy";
 import type { Status } from "../src/engine/status";
@@ -128,12 +129,41 @@ describe("a summary", () => {
     // Exactly the turns in the prompt are covered; every later one is still in the window.
     expect(data).toContain(`turn-${upto - 1}:`);
     expect(data).not.toContain(`turn-${upto}:`);
-    expect(conversationWindow(ctx, id, "none")[0]!.answer).toStartWith(`turn-${upto}:`);
     // The next summary carries the first forward and goes on from there.
     expect((await summarise(ctx, id, deps)).summarised).toBe(true);
     expect(summaries[1]!.history[0].content).toContain("S1");
     expect(summaries[1]!.history[0].content).toContain(`turn-${upto}:`);
     expect(readSummary(ctx, id)!.upto).toBeGreaterThan(upto);
+  });
+
+  test.each([["English", "word "], ["CJK", "中文"]])("a second one keeps the whole previous summary, %s, even when many long turns follow it", async (_n, unit) => {
+    const previous = `${unit.repeat(unit === "word " ? 700 : 1200)} STILL-OPEN-MARKER`;
+    const { ctx, deps, summaries } = setup({ onSummary: () => ({ message: summaries.length === 1 ? previous : "S2", usage }) });
+    writeSettings(ctx, { runner: null, account: "ep", limits: { turnsPerDay: 500 }, expect_rev: readSettings(ctx).rev });
+    const id = fill(ctx, undefined, ["first"]);
+    expect((await summarise(ctx, id, deps)).summarised).toBe(true);
+    fill(ctx, id, Array.from({ length: 187 }, (_, i) => `answer-${i} ${"text ".repeat(120)}`));
+    expect((await summarise(ctx, id, deps)).summarised).toBe(true);
+    const data = summaries[1]!.history[0].content as string;
+    expect(data).toContain("STILL-OPEN-MARKER");
+    expect(Buffer.byteLength(data)).toBeLessThanOrEqual(96 * 1024);
+    // Turns that did not fit are deferred, not cut to a few words each.
+    const upto = readSummary(ctx, id)!.upto;
+    expect(data).toContain(`answer-${upto - 2}`);
+    expect(data).not.toContain(`answer-${upto - 1} `);
+    expect(data.match(/Assistant: answer-\d+ (text ){40}/g)!.length).toBeGreaterThan(20);
+  });
+
+  test("a previous summary that leaves no room for one turn refuses the new one and keeps the old", async () => {
+    const { ctx, deps, summaries } = setup({ onSummary: () => ({ message: "中".repeat(1300), usage }) });
+    writeSettings(ctx, { runner: null, account: "ep", limits: { maxInputTokens: 1000 }, expect_rev: readSettings(ctx).rev });
+    const id = fill(ctx, undefined, ["first"]);
+    expect((await summarise(ctx, id, deps)).summarised).toBe(true);
+    fill(ctx, id, ["second"]);
+    const before = readSummary(ctx, id), calls = summaries.length;
+    expect(await summarise(ctx, id, deps)).toMatchObject({ summarised: false, reason: expect.stringContaining("too small") });
+    expect(summaries.length).toBe(calls);
+    expect(readSummary(ctx, id)).toEqual(before);
   });
 
   test("a partial summary that leaves the chat over the trigger moves on by at most one more summary per question", async () => {
@@ -473,6 +503,16 @@ describe("a chat seeded from another", () => {
     expect(asks.at(-1)!.history).toEqual([]);
     expect(summaries).toHaveLength(0);
     expect(s.turn.items[1]).toMatchObject({ kind: "notice", text: expect.stringContaining("no summary") });
+  });
+  test("a failed read of the seed's summary does not hold the question slot", async () => {
+    const { ctx, deps } = setup();
+    const { conversationId } = await say(ctx, deps, "old question");
+    const spy = spyOn(store, "readSummary").mockImplementationOnce(() => { throw new Error("database is locked"); });
+    try {
+      const s = await say(ctx, deps, "new question", undefined, { seedFrom: conversationId });
+      expect(s.turn.state).toBe("done");
+    } finally { spy.mockRestore(); }
+    expect((await say(ctx, deps, "next")).turn.state).toBe("done");
   });
   test("an unknown chat, or seeding a chat that already exists, is refused and leaves nothing behind", async () => {
     const { ctx, deps } = setup();
