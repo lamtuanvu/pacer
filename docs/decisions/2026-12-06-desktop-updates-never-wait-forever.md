@@ -2,7 +2,7 @@
 
 Date: 2026-12-06
 
-Status: Proposed. Accepted when the maintainer merges it.
+Status: Withdrawn on 2026-12-07. Three reviews found that stopping and resuming work loses or corrupts tasks and workflows. Updates wait for open work again.
 
 Context: [Update the desktop app around running work](2026-11-25-desktop-update-with-running-work.md) (part C).
 
