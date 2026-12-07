@@ -181,3 +181,10 @@ export const POLICY_METHOD_CAPABILITY = {
   "capability.tasks.list": "tasks.read",
   "capability.events.subscribe": "events.subscribe",
 } as const;
+
+/** An event as plugins get it: no comment text, and nothing about where a comment points. */
+export function pluginEvent<E extends { type: string; data: unknown }>(event: E): E {
+  if (event.type !== "canvas_comment") return event;
+  const d = (event.data ?? {}) as Record<string, unknown>;
+  return { ...event, data: Object.fromEntries(["id", "projectId", "state", "delivery", "rev"].filter(k => d[k] !== undefined).map(k => [k, d[k]])) };
+}

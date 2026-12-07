@@ -250,6 +250,19 @@ pub fn notification_frame(method: &str, params: &Value) -> Result<Vec<u8>, Proce
 fn event_size(event: &Value) -> usize {
     pacer_js_json::stringify(&json!({"jsonrpc":"2.0","method":"$/event","params":event})).len() + 1
 }
+/// An event as plugins get it: no comment text, and nothing about where a comment points.
+fn plugin_event(mut event: Value) -> Value {
+    if event["type"] == "canvas_comment"
+        && let Some(slot) = event.get_mut("data")
+    {
+        let data: serde_json::Map<String, Value> = ["id", "projectId", "state", "delivery", "rev"]
+            .into_iter()
+            .filter_map(|key| Some((key.to_owned(), slot.get(key)?.clone())))
+            .collect();
+        *slot = Value::Object(data);
+    }
+    event
+}
 fn valid_event(e: &Value) -> bool {
     e.as_object().is_some_and(|o| o.len() == 4)
         && e.get("seq")
@@ -351,6 +364,7 @@ impl EventSubscription {
             {
                 continue;
             }
+            let event = plugin_event(event);
             let bytes = event_size(&event);
             if !valid_event(&event) || bytes > EVENT_QUEUE_BYTES - 1024 {
                 reset = true;

@@ -3257,9 +3257,16 @@ impl<'de> ::serde::Deserialize<'de> for CanvasCommentSetStateParamsThread {
 ///  ],
 ///  "properties": {
 ///    "confirm": {
-///      "type": "string",
-///      "maxLength": 32000,
-///      "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+///      "anyOf": [
+///        {
+///          "type": "string",
+///          "maxLength": 32000,
+///          "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
 ///    },
 ///    "id": {
 ///      "type": "string",

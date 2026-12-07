@@ -162,7 +162,7 @@ The `terminal` entity event (`id` is the terminal id) carries the `terminal.list
 
 The `run` entity event (`id` is the run id, `run_<10 base32 characters>`) carries the workflow run row `{ id, workflow, version, repo, brief, title, status, reason?, rev, createdAt, updatedAt, loops, projectKey? }` after the engine creates the run and after every status or step change it makes (step settlements, fan-out joins, failures, done, answers and stops). `status` is `running`, `waiting`, `done`, `failed` or `stopped`; `reason` explains a failure and is absent otherwise; `rev` is the run's optimistic-concurrency revision (run.answer and run.stop require the current one as `expect_rev`); `createdAt` and `updatedAt` are Unix seconds; `loops` maps `from->to` edge keys to their back-edge counts. `projectKey` is the repository identity recorded at creation, or `unresolved` when that identity could not be established; runs from before the field omit it and are treated as unresolved for cross-run reads. Step instances are read with `run.get { id }`, not carried in the event. Workflow runs are v3-only: run events, like the `run.*` and `step.result` operations, are not sent to v2 clients.
 
-The `canvas_project` entity event (`id` is the project id, `cnv_<10 base32 characters>`) carries `{ id, name, root, rev, index_error, boards, views, sections, branch, send_mode }` when a project is opened or created, when its `canvas.json` or a view changes, and when the service rescans it; closing a project publishes `{ id, removed: true }` after one `canvas_board` removal per board. `rev` only grows: a client ignores an event whose `rev` is lower than the one it holds and refetches the project with `canvas.project.get` when `rev` skips ahead. `index_error` names why `canvas.json` could not be read (the service keeps serving the last good index meanwhile). The `canvas_board` entity event (`id` is `<project id>/<view>/<board id>`, where view is `base`, `task:<task id>` or `checkout:<name>`) carries the board state `{ projectId, id, view, file, title, x, y, w, h, section?, viewport?, status, status_note?, variantOf?, hash, problem?, incoming, author? }` after a board is added or changes, and `{ id, removed: true }` after it is removed. `status` is `approved` only when the person approved the board through `canvas.board.set` and its content has not changed since; otherwise a file that says `approved` shows `ready` and `status_note` says why. The `canvas_comment` entity event (`id` is the comment thread id, `cth_<10 base32 characters>`) carries the whole thread `{ id, projectId, anchor, state, delivery, addressedBy?, addressedRevision?, sentTo?, comments, rev, createdAt, updatedAt }` after it is added, replied to, sent, delivered, read or changes state; a client ignores an event whose `rev` is lower than the one it holds. The `canvas_attachment` entity event (`id` is `<project id>/<view>`) carries the agent attached to that view `{ projectId, view, kind, ref, participant, hookFamily, taskId, attachedAt, lastSeenAt, waitingUntil, stale, waiting, holder }` when it attaches, starts or stops waiting and about every 30 seconds while it waits, and `{ id, removed: true }` after it detaches. The agent waits for comments while the time is before both `waitingUntil` and `lastSeenAt` plus 60. Comment and attachment times are Unix seconds, and these events never move the project `rev`. The attachment's lease is never in an event. Canvas events are v3-only: they are not sent to v2 clients.
+The `canvas_project` entity event (`id` is the project id, `cnv_<10 base32 characters>`) carries `{ id, name, root, rev, index_error, boards, views, sections, branch, send_mode }` when a project is opened or created, when its `canvas.json` or a view changes, and when the service rescans it; closing a project publishes `{ id, removed: true }` after one `canvas_board` removal per board. `rev` only grows: a client ignores an event whose `rev` is lower than the one it holds and refetches the project with `canvas.project.get` when `rev` skips ahead. `index_error` names why `canvas.json` could not be read (the service keeps serving the last good index meanwhile). The `canvas_board` entity event (`id` is `<project id>/<view>/<board id>`, where view is `base`, `task:<task id>` or `checkout:<name>`) carries the board state `{ projectId, id, view, file, title, x, y, w, h, section?, viewport?, status, status_note?, variantOf?, hash, problem?, incoming, author? }` after a board is added or changes, and `{ id, removed: true }` after it is removed. `status` is `approved` only when the person approved the board through `canvas.board.set` and its content has not changed since; otherwise a file that says `approved` shows `ready` and `status_note` says why. The `canvas_comment` entity event (`id` is the comment thread id, `cth_<10 base32 characters>`) carries the thread `{ id, projectId, anchor, state, delivery, addressedBy?, addressedRevision?, sentTo?, comments, unsent?, rev, createdAt, updatedAt }` without the comments the person has not sent (`unsent` counts them), or only `{ id, projectId, state, delivery, rev }` while none was sent, after it is added, replied to, sent, delivered, read or changes state; a client ignores an event whose `rev` is lower than the one it holds. The `canvas_attachment` entity event (`id` is `<project id>/<view>`) carries the agent attached to that view `{ projectId, view, kind, ref, participant, hookFamily, taskId, attachedAt, lastSeenAt, waitingUntil, stale, waiting, holder }` when it attaches, starts or stops waiting and about every 30 seconds while it waits, and `{ id, removed: true }` after it detaches. The agent waits for comments while the time is before both `waitingUntil` and `lastSeenAt` plus 60. Comment and attachment times are Unix seconds, and these events never move the project `rev`. The attachment's lease is never in an event. Canvas events are v3-only: they are not sent to v2 clients.
 
 The `machine` entity event (`id: "self"`) is published when the machine key is rotated (the machine peers design calls it `machine.rotated`). Its value is `{ event: "rotated", oldId, newId, signature }`. `signature` is the base64 ed25519 signature of the old key, whose public key is `oldId`, over `"pacer-machine-sig/v1" 0x00 "pacer" 0x00 "rotate" 0x00 oldId 0x00 newId`, with both ids as ASCII base32. The event is published at most once, after the rotation is committed, including a rotation that pacer completes after an interruption; a stop right after the commit loses it. The statement is always in `machine.get`, as `rotatedFrom` and `rotationSignature`, so a client that missed the event can still read it. Plugins do not receive this event yet. Machine events are not sent to v2 clients.
 
@@ -2048,7 +2048,7 @@ Params JSON Schema:
 
 ### `canvas.comment.list`
 
-A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. With the lease, listing also confirms the listed comments a wait handed over. Executors see threads on the base view and their own.
+A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own.
 
 Params JSON Schema:
 
@@ -2106,7 +2106,7 @@ Params JSON Schema:
 
 ### `canvas.comment.reply`
 
-Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached agent passes its lease, which confirms it has the comments a wait handed over. Takes an optional expect_rev, the thread's revision.
+Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision.
 
 Params JSON Schema:
 
@@ -2246,9 +2246,16 @@ Params JSON Schema:
       "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
     },
     "confirm": {
-      "type": "string",
-      "maxLength": 32000,
-      "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 32000,
+          "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "timeout_s": {
       "type": "integer",
@@ -2351,7 +2358,7 @@ Params JSON Schema:
 
 ### `canvas.project.export`
 
-Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (last; refused when the project folder already has one). Nothing else is copied; links are not followed.
+Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (for agents, without the person's unsent comments; last; refused when the project folder already has one). Nothing else is copied; links are not followed.
 
 Params JSON Schema:
 

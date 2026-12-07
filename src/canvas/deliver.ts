@@ -72,11 +72,11 @@ const line = (s: string, max: number): string => Array.from(s.replace(CONTROL, "
 /** One line of JSON that cannot close the code fence around it. */
 const data = (value: unknown): string => JSON.stringify(value).replaceAll("`", "\\u0060");
 
-/** The person's words still to act on: what they wrote after the last agent reply, else all of it. */
+/** The person's words still to act on: every sent comment no agent has received, else all they sent. */
 function personText(t: Thread): string {
-  const last = t.comments.findLastIndex(c => c.author !== SENDER);
-  const recent = t.comments.slice(last + 1);
-  const own = (recent.length ? recent : t.comments.filter(c => c.author === SENDER)).map(c => c.text.replace(CONTROL_KEEP_LINES, "").trim());
+  const sent = t.comments.filter(c => c.author === SENDER && !c.unsent);
+  const due = sent.filter(c => c.undelivered);
+  const own = (due.length ? due : sent).map(c => c.text.replace(CONTROL_KEEP_LINES, "").trim());
   const text = own.join("\n\n");
   return text.length > COMMENT_CLIP ? `${text.slice(0, COMMENT_CLIP)}… (cut; read the thread)` : text;
 }

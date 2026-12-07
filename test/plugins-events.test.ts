@@ -48,3 +48,10 @@ test('an active near-limit delivery still leaves bounded space for a reset',asyn
  rows=Array.from({length:200},(_,n)=>({seq:n+2,at:1,type:'task',data:{}}));cursor=201;await sub.pump();
  expect(sub.pending.count).toBeLessThanOrEqual(128);expect(sub.pending.bytes).toBeLessThanOrEqual(256*1024);sub.retire();finish();
 });
+test('plugins get no comment text: canvas_comment carries only its id, project, state, delivery and rev',async()=>{
+ const ctx=fakeCtx(),owner=new ReadOwner(ctx,manifest,['events.subscribe'],()=>true),received:any[]=[];let rows:any[]=[];
+ const thread={id:'cth_aaaaaaaaaa',projectId:'cnv_aaaaaaaaaa',state:'open',delivery:'queued',rev:3,anchor:{text:'secret'},comments:[{text:'secret'}],sentTo:'secret'};
+ const sub=new EventSubscription(owner,['canvas_comment'],{read:()=>({events:rows,last:rows.length,reset:false}),deliver:async event=>{received.push(event);}});
+ rows=[{seq:1,at:1,type:'canvas_comment',data:thread}];await sub.pump();await tick();sub.retire();
+ expect(received).toEqual([{seq:1,at:1,type:'canvas_comment',data:{id:'cth_aaaaaaaaaa',projectId:'cnv_aaaaaaaaaa',state:'open',delivery:'queued',rev:3}}]);
+});

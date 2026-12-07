@@ -35,7 +35,7 @@ import {
 } from "../canvas/store";
 import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
-import { exportThreads } from "../canvas/comments";
+import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 
 const COMMENTS_FILE = "comments.json";
@@ -414,7 +414,7 @@ function copyAsset(root: string, rel: string, out: string): void {
   }
 }
 
-function exportProject(ctx: Ctx, access: Pick<Access, "taskId">, projectId: string, root: string, outPath: string): { out: string; files: number } {
+function exportProject(ctx: Ctx, access: Pick<Access, "taskId">, projectId: string, root: string, outPath: string, person: boolean): { out: string; files: number } {
   const index = readIndexFile(root);
   if (!index.ok) throw new CoreError("invalid_input", `canvas.json cannot be exported until it is fixed: ${index.error}`);
   // comments.json is written by the export itself, last; a file of that name in the project would collide with it.
@@ -455,7 +455,7 @@ function exportProject(ctx: Ctx, access: Pick<Access, "taskId">, projectId: stri
     }
   }
   const all = exportThreads(ctx, projectId);
-  const doc = { ...all, threads: all.threads.filter(t => seesView(access, t.anchor.view)) };
+  const doc = { ...all, threads: all.threads.filter(t => seesView(access, t.anchor.view)).flatMap(t => person ? t : agentThread(t) ?? []) };
   const fd = createOut(out, COMMENTS_FILE, 0o600);
   try { writeAll(fd, new TextEncoder().encode(`${JSON.stringify(doc, null, 2)}\n`)); } finally { closeSync(fd); }
   return { out, files: written + 1 };
@@ -589,12 +589,12 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.export": op({
-    description: "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (last; refused when the project folder already has one). Nothing else is copied; links are not followed.",
+    description: "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (for agents, without the person's unsent comments; last; refused when the project folder already has one). Nothing else is copied; links are not followed.",
     params: z.object({ id: projectId, out: absPath }),
-    handler: (ctx, p) => {
+    handler: (ctx, p, deps) => {
       const access = requireProjectFiles(ctx, p.id);
       assertCanvasPathAllowed(ctx, p.out);
-      return exportProject(ctx, access, p.id, access.root, p.out);
+      return exportProject(ctx, access, p.id, access.root, p.out, callerParticipant(ctx, deps).id === "human");
     },
   }),
   "canvas.board.list": op({

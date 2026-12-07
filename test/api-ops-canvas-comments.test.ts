@@ -80,7 +80,9 @@ test("an agent's reply in an immediate project sends nothing; the person's comme
   const set = await call<ProjectState>(ctx, "canvas.project.set", { id, send_mode: "immediate" }, HUMAN);
   expect(set.project.sendMode).toBe("immediate");
   expect((events(ctx, "canvas_project").at(-1)!.data as { send_mode?: string }).send_mode).toBe("immediate");
-  const draft = addThread(ctx, id, at(), "older draft", "human").id;
+  const draft = addThread(ctx, id, at(), "older", "human").id;
+  setDelivery(ctx, [draft], "delivered");
+  replyThread(ctx, draft, "follow-up", "human");
   for (const c of [agent, executor]) expect((await call(c, "canvas.comment.reply", { thread: draft, text: "ok" })).batch).toBeUndefined();
   expect(getThread(ctx, draft)!.delivery).toBe("draft");
   const sent = await call(ctx, "canvas.comment.add", { id, anchor: at(), text: "now" }, HUMAN);
@@ -95,14 +97,15 @@ test("each mutation publishes one canvas_comment event with the whole thread; th
   const { ctx, agent, id, add } = await setup();
   const rev = (await call<ProjectState>(ctx, "canvas.project.get", { id })).project.rev;
   let s = seq(ctx);
-  const one = async (run: () => Promise<{ thread: Thread }>) => {
+  const one = async (run: () => Promise<{ thread: Thread }>, want = (t: Thread): unknown => t) => {
     const { thread } = await run();
     const got = events(ctx, "canvas_comment", s);
-    expect(got.map(e => e.data)).toEqual([thread as never]);
+    expect(got.map(e => e.data)).toEqual([want(thread) as never]);
     s = seq(ctx);
     return thread;
   };
-  const thread = await one(() => call(ctx, "canvas.comment.add", { id, anchor: at(), text: "x" }, HUMAN));
+  const thread = await one(() => call(ctx, "canvas.comment.add", { id, anchor: at(), text: "x" }, HUMAN), t => ({ id: t.id, projectId: id, state: "open", delivery: "draft", rev: 0 }));
+  setDelivery(ctx, [thread.id], "delivered");
   await one(() => call(agent, "canvas.comment.reply", { thread: thread.id, text: "on it" }));
   const hash = listRevisions(ctx, id, "a.html")[0]!.hash;
   await one(() => call(agent, "canvas.comment.setState", { thread: thread.id, state: "addressed", revision: hash }));
@@ -146,6 +149,8 @@ test("repeated failing delivery ticks publish no event; a lost publish is retrie
 test("addressed names a recorded revision of the thread's own board", async () => {
   const { ctx, agent, id, root, add } = await setup();
   const thread = (await add()).id;
+  setDelivery(ctx, [thread], "delivered");
+  replyThread(ctx, thread, "follow-up", "human");
   const set = (revision?: string) => call(agent, "canvas.comment.setState", { thread, state: "addressed", ...(revision ? { revision } : {}) });
   await rejects(set(), "invalid_input");
   await rejects(set("f".repeat(64)), "invalid_input");
@@ -154,7 +159,7 @@ test("addressed names a recorded revision of the thread's own board", async () =
   // Content written just now counts: the operation scans first.
   writeFileSync(join(root, "a.html"), "<h1>blue</h1>");
   const hash = new Bun.CryptoHasher("sha256").update("<h1>blue</h1>").digest("hex");
-  // The person has not sent it, so it stays in the next send.
+  // The person's follow-up is not sent yet, so the thread stays in the next send.
   expect((await set(hash)).thread).toMatchObject({ state: "addressed", addressedBy: "external:claude-code", addressedRevision: hash, delivery: "draft" });
   await call(ctx, "canvas.comment.setState", { thread, state: "resolved" }, HUMAN);
   await rejects(set(hash), "not_allowed");
@@ -409,6 +414,7 @@ test("an executor reaches only its own project's base and own-view threads", asy
   const far = await add("far", {}, outside);
   const sibling = addThread(ctx, id, at({ view: "task:t-20261010-000000-abcd" }), "sibling", "human");
   const base = await add(), own = addThread(ctx, id, at({ view: `task:${taskId}` }), "own", "human");
+  setDelivery(ctx, [far.id, sibling.id, base.id, own.id], "delivered");
   const ids = (r: { threads: Thread[] }) => r.threads.map(t => t.id);
   expect(ids(await call(executor, "canvas.comment.list", { id }))).toEqual([base.id, own.id]);
   await rejects(call(executor, "canvas.comment.list", { id: outside }), "not_allowed");
@@ -441,6 +447,7 @@ test("an executor working on its own copy does not answer base threads another a
   const executor: Ctx = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: t.id } };
   const { thread } = await call<{ thread: Thread }>(ctx, "canvas.comment.add", { id, anchor: at(), text: "x" }, HUMAN);
   const reply = () => call(executor, "canvas.comment.reply", { thread: thread.id, text: "ok" });
+  setDelivery(ctx, [thread.id], "delivered");
   await reply();
   await call({ ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } }, "canvas.attach", { id });
   await rejects(reply(), "not_allowed");
@@ -476,4 +483,97 @@ test("send: defaults to unresolved drafts, one view for a new agent, and nothing
   const sent = await call<{ batches: Batch[]; threads: Thread[] }>(ctx, "canvas.comment.send", { id, view: "base" }, HUMAN);
   expect(sent.batches.map(b => b.threadIds)).toEqual([[open.id]]);
   expect(sent.threads).toMatchObject([{ id: open.id, delivery: "queued" }]);
+});
+
+test("agents never see or act on unsent comments, and events do not carry them", async () => {
+  const { ctx, agent, executor, id, worktree, add } = await setup();
+  const t = await add("never sent words");
+  const list = async (c: Ctx, deps = {}) => (await call<{ threads: Thread[] }>(c, "canvas.comment.list", { id }, deps)).threads;
+  const hash = listRevisions(ctx, id, "a.html")[0]!.hash;
+  // `ctx` without a participant is a bearer client: not the person either.
+  for (const c of [agent, executor, ctx]) {
+    expect(await list(c)).toEqual([]);
+    await rejects(call(c, "canvas.comment.reply", { thread: t.id, text: "x" }), "not_found");
+    await rejects(call(c, "canvas.comment.setState", { thread: t.id, state: "addressed", revision: hash }), "not_found");
+  }
+  expect((await list(ctx, HUMAN))[0]!.comments).toMatchObject([{ text: "never sent words", unsent: true }]);
+  const comments = async (c: Ctx, out: string, deps = {}) => {
+    await call(c, "canvas.project.export", { id, out: join(worktree, out) }, deps);
+    return readFileSync(join(worktree, out, "comments.json"), "utf8");
+  };
+  expect(await comments(executor, "o1")).not.toContain("never sent words");
+  expect(await comments(ctx, "o2", HUMAN)).toContain("never sent words");
+  expect(readFileSync(outboxPath(ctx), "utf8")).not.toContain("never sent words");
+  expect(events(ctx, "canvas_comment").at(-1)!.data).toEqual({ id: t.id, projectId: id, state: "open", delivery: "draft", rev: 0 } as never);
+
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
+  expect((await list(agent))[0]!.comments.map(c => c.text)).toEqual(["never sent words"]);
+  expect((events(ctx, "canvas_comment").at(-1)!.data as Thread).comments).toHaveLength(1);
+  await call(ctx, "canvas.comment.reply", { thread: t.id, text: "half a thought" }, HUMAN);
+  const texts = (x: Thread) => x.comments.map(c => c.text);
+  for (const c of [agent, executor]) expect((await list(c)).map(texts)).toEqual([["never sent words"]]);
+  const replied = await call(agent, "canvas.comment.reply", { thread: t.id, text: "ok" });
+  expect(texts(replied.thread)).toEqual(["never sent words", "ok"]);
+  expect(texts((await call(agent, "canvas.comment.setState", { thread: t.id, state: "addressed", revision: hash })).thread)).toEqual(["never sent words", "ok"]);
+  expect(readFileSync(outboxPath(ctx), "utf8")).not.toContain("half a thought");
+  expect(events(ctx, "canvas_comment").at(-1)!.data).toMatchObject({ unsent: 1, comments: [{}, {}] });
+  expect(await comments(executor, "o3")).not.toContain("half a thought");
+  expect(texts((await list(ctx, HUMAN))[0]!)).toEqual(["never sent words", "half a thought", "ok"]);
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
+  expect(texts((await list(agent))[0]!)).toHaveLength(3);
+  expect(events(ctx, "canvas_comment").at(-1)!.data).not.toHaveProperty("unsent");
+});
+
+test("a task's reply and list confirm its hand-over without the lease; another task's do not", async () => {
+  const { ctx, executor, id, worktree, add } = await setup();
+  const a = await add("x"), b = await add("y", { board: "b", file: "b.html" });
+  const { attachment: { lease } } = await call<{ attachment: Attachment }>(executor, "canvas.attach", { id });
+  await call(ctx, "canvas.comment.reply", { thread: a.id, text: "more" }, HUMAN);
+  // Queued without a delivery attempt: the holder is a task, which a send would resume.
+  canvasDatabase(ctx).query("INSERT INTO canvas_batches(id, project_id, view, thread_ids, sender, state, at) VALUES('cbt_aaaaaaaaaa', ?, 'base', ?, 'human', 'queued', ?)").run(id, JSON.stringify([a.id, b.id]), ctx.now);
+  setDelivery(ctx, [a.id, b.id], "queued", { batch: "cbt_aaaaaaaaaa" });
+  expect((await call(executor, "canvas.comment.wait", { id, lease, timeout_s: 1 })).threads).toHaveLength(2);
+  const other = createTask(ctx, { brief: { goal: "other", repo: worktree }, kind: null, requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, other.id, x => { x.state = "running"; x.worktree = worktree; });
+  await call({ ...executor, env: { ...executor.env, PACER_TASK_ID: other.id } }, "canvas.comment.list", { id });
+  const states = () => [a, b].map(t => getThread(ctx, t.id)!.delivery);
+  expect(states()).toEqual(["queued", "queued"]);
+  await call(executor, "canvas.comment.reply", { thread: a.id, text: "ok" });
+  expect(states()).toEqual(["read", "queued"]);
+  await call(executor, "canvas.comment.list", { id });
+  expect(states()).toEqual(["read", "read"]);
+  expect(await call(executor, "canvas.comment.wait", { id, lease, timeout_s: 1 })).toMatchObject({ timedOut: true });
+});
+
+test("a wait takes the null hand_over of a timed-out wait back", async () => {
+  const { agent, id } = await setup();
+  const { attachment: { lease } } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
+  const { hand_over } = await call(agent, "canvas.comment.wait", { id, lease, timeout_s: 1 });
+  expect(hand_over).toBeNull();
+  expect(await call(agent, "canvas.comment.wait", { id, lease, confirm: hand_over, timeout_s: 1 })).toMatchObject({ timedOut: true });
+});
+
+test("with two waits on one lease, waiting lasts until the last one ends", async () => {
+  const { ctx, agent, id } = await setup();
+  const { attachment: { lease } } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
+  const until = () => canvasDatabase(ctx).query<{ waiting_until: number | null }, []>("SELECT waiting_until FROM canvas_attachments").get()!.waiting_until;
+  const wait = (timeout_s: number) => {
+    const c = new AbortController();
+    const done = call({ ...agent, operation: { signal: c.signal } }, "canvas.comment.wait", { id, lease, timeout_s }).catch(() => "ended");
+    return { end: () => { c.abort(); return done; } };
+  };
+  for (const [first, second] of [[40, 50], [50, 40]] as const) {
+    for (const newestFirst of [true, false]) {
+      const older = wait(first);
+      await Bun.sleep(50);
+      const newer = wait(second);
+      await Bun.sleep(50);
+      const [one, two, left] = newestFirst ? [newer, older, first] : [older, newer, second];
+      await one.end();
+      expect(until()).toBe(ctx.now + left);
+      expect((events(ctx, "canvas_attachment").at(-1)!.data as PublicAttachment).waitingUntil).toBe(until());
+      await two.end();
+      expect(until()).toBeNull();
+    }
+  }
 });

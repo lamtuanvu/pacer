@@ -1571,7 +1571,7 @@
     }
   },
   "canvas.comment.list": {
-    "description": "A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. With the lease, listing also confirms the listed comments a wait handed over. Executors see threads on the base view and their own.",
+    "description": "A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1623,7 +1623,7 @@
     }
   },
   "canvas.comment.reply": {
-    "description": "Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached agent passes its lease, which confirms it has the comments a wait handed over. Takes an optional expect_rev, the thread's revision.",
+    "description": "Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1741,9 +1741,16 @@
           "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
         },
         "confirm": {
-          "type": "string",
-          "maxLength": 32000,
-          "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 32000,
+              "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "timeout_s": {
           "type": "integer",
@@ -1826,7 +1833,7 @@
     }
   },
   "canvas.project.export": {
-    "description": "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (last; refused when the project folder already has one). Nothing else is copied; links are not followed.",
+    "description": "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (for agents, without the person's unsent comments; last; refused when the project folder already has one). Nothing else is copied; links are not followed.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

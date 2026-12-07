@@ -10,8 +10,8 @@ import { canvasDatabase, getProject } from "./store";
 export type { Anchor } from "./anchor";
 export type ThreadState = "open" | "addressed" | "resolved";
 export type DeliveryState = "draft" | "queued" | "delivered" | "read" | "addressed";
-/** `author` is a participant id. */
-export interface Comment { id: string; threadId: string; author: string; text: string; at: number; revision?: string }
+/** `author` is a participant id. On the person's comments, `unsent` is one only they may see, `undelivered` one sent that has not reached an agent. */
+export interface Comment { id: string; threadId: string; author: string; text: string; at: number; revision?: string; unsent?: true; undelivered?: true }
 export interface Thread {
   id: string; projectId: string; anchor: Anchor; state: ThreadState; delivery: DeliveryState;
   addressedBy?: string; addressedRevision?: string;
@@ -43,10 +43,11 @@ type RawThread = {
   id: string; project_id: string; anchor: string; state: ThreadState; delivery: DeliveryState;
   addressed_by: string | null; addressed_revision: string | null; sent_to: string | null; rev: number; created_at: number; updated_at: number;
 };
-type RawComment = { id: string; thread_id: string; author: string; text: string; at: number; revision: string | null };
+type RawComment = { id: string; thread_id: string; author: string; text: string; at: number; revision: string | null; sent: number; delivered: number };
 
 const toComment = (r: RawComment): Comment => ({
   id: r.id, threadId: r.thread_id, author: r.author, text: r.text, at: r.at, ...(r.revision !== null ? { revision: r.revision } : {}),
+  ...(r.author !== HUMAN || r.delivered ? {} : r.sent ? { undelivered: true } : { unsent: true }),
 });
 const toThread = (r: RawThread, comments: Comment[]): Thread => ({
   id: r.id, projectId: r.project_id, anchor: JSON.parse(r.anchor) as Anchor, state: r.state, delivery: r.delivery,
@@ -75,7 +76,7 @@ function load(db: ReturnType<typeof canvasDatabase>, id: string): Thread {
   return toThread(row, commentsOf(db, id));
 }
 function commentsOf(db: ReturnType<typeof canvasDatabase>, threadId: string): Comment[] {
-  return db.query<RawComment, [string]>("SELECT id, thread_id, author, text, at, revision FROM canvas_comments WHERE thread_id = ? ORDER BY seq").all(threadId).map(toComment);
+  return db.query<RawComment, [string]>("SELECT id, thread_id, author, text, at, revision, sent, delivered FROM canvas_comments WHERE thread_id = ? ORDER BY seq").all(threadId).map(toComment);
 }
 function insertComment(db: ReturnType<typeof canvasDatabase>, threadId: string, author: string, text: string, at: number): void {
   const seq = db.query<{ n: number }, [string]>("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM canvas_comments WHERE thread_id = ?").get(threadId)!.n;
@@ -90,6 +91,13 @@ export function getThread(ctx: Ctx, id: string): Thread | null {
     if (e instanceof CoreError && e.code === "not_found") return null;
     throw e;
   }
+}
+
+/** The thread as agents see it: without the person's unsent comments, and null while none was sent. */
+export function agentThread(t: Thread): Thread | null {
+  const comments = t.comments.filter(c => !c.unsent);
+  if (comments.length === t.comments.length) return t;
+  return comments.some(c => c.author === HUMAN) ? { ...t, comments } : null;
 }
 
 /** A new open draft thread with its first comment. Does not move the project revision. */
@@ -156,15 +164,21 @@ export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, b
 /**
  * Sets the delivery state of several threads at once and returns the ids it changed. Unknown ids,
  * and threads that do not match `from` or `ofBatch`, are ignored; each changed thread's revision moves.
- * `sentTo` records the recipient, `batch` the batch that now carries the thread.
+ * `sentTo` records the recipient, `batch` the batch that now carries the thread. Past `draft`, the
+ * thread's comments were sent; from `delivered` on, they reached the agent.
  */
 export function setDelivery(ctx: Ctx, threadIds: string[], state: DeliveryState, opts: { from?: DeliveryState; ofBatch?: string; sentTo?: string; batch?: string } = {}): string[] {
   if (!DELIVERY_STATES.includes(state)) throw new CoreError("invalid_input", `unknown delivery state ${String(state)}`);
   const db = canvasDatabase(ctx);
-  return db.transaction(() => threadIds.filter(id => db.query(
-    `UPDATE canvas_threads SET delivery = ?1, sent_to = COALESCE(?2, sent_to), batch_id = COALESCE(?3, batch_id), rev = rev + 1, updated_at = ?4
-     WHERE id = ?5 AND (?6 IS NULL OR delivery = ?6) AND (?7 IS NULL OR batch_id = ?7)`,
-  ).run(state, opts.sentTo ?? null, opts.batch ?? null, ctx.now, id, opts.from ?? null, opts.ofBatch ?? null).changes > 0)).immediate();
+  const sent = state !== "draft", delivered = state === "delivered" || state === "read" ? 1 : 0;
+  return db.transaction(() => threadIds.filter(id => {
+    const changed = db.query(
+      `UPDATE canvas_threads SET delivery = ?1, sent_to = COALESCE(?2, sent_to), batch_id = COALESCE(?3, batch_id), rev = rev + 1, updated_at = ?4
+       WHERE id = ?5 AND (?6 IS NULL OR delivery = ?6) AND (?7 IS NULL OR batch_id = ?7)`,
+    ).run(state, opts.sentTo ?? null, opts.batch ?? null, ctx.now, id, opts.from ?? null, opts.ofBatch ?? null).changes > 0;
+    if (changed && sent) db.query("UPDATE canvas_comments SET sent = 1, delivered = MAX(delivered, ?) WHERE thread_id = ?").run(delivered, id);
+    return changed;
+  })).immediate();
 }
 
 /** Threads of a project, oldest first, with their comments in order. */
@@ -178,7 +192,7 @@ export function listThreads(ctx: Ctx, projectId: string, filter: { board?: strin
   const rows = db.query<RawThread, string[]>(`SELECT * FROM canvas_threads WHERE ${where.join(" AND ")} ORDER BY rowid`).all(...args);
   const byThread = new Map<string, Comment[]>();
   for (const c of db.query<RawComment, [string]>(
-    `SELECT c.id, c.thread_id, c.author, c.text, c.at, c.revision FROM canvas_comments c
+    `SELECT c.id, c.thread_id, c.author, c.text, c.at, c.revision, c.sent, c.delivered FROM canvas_comments c
      JOIN canvas_threads t ON t.id = c.thread_id WHERE t.project_id = ? ORDER BY c.thread_id, c.seq`).all(projectId).map(toComment)) {
     const list = byThread.get(c.threadId);
     if (list) list.push(c); else byThread.set(c.threadId, [c]);

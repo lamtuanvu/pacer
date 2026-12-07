@@ -233,7 +233,7 @@ test("export writes canvas.json, the boards and the assets folder and nothing el
   rmSync(join(root, "comments.json"));
 
   const out = join(realpathSync(tmpDir()), "export");
-  const result = await callOp(ctx, "canvas.project.export", { id, out }) as { out: string; files: number };
+  const result = await callOp(ctx, "canvas.project.export", { id, out }, HUMAN) as { out: string; files: number };
   const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
     .flatMap(d => d.isDirectory() ? walk(join(dir, d.name)) : [relative(out, join(dir, d.name))]);
   expect(walk(out).sort()).toEqual(["a.html", "b.html", "canvas.json", "comments.json", "system/fonts/a.woff2", "system/tokens.css"]);
