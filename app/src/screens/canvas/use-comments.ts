@@ -333,7 +333,7 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
     showPanel();
   };
   const changed = (t: Numbered) => elementChanged(t, geometry[boardFor(t, boards)?.key ?? ""] ?? NO_GEOMETRY);
-  const reasonFor = (v: string): string => reasons[v] ?? (app.snapshot?.attention?.some(i => i.id === `canvas_delivery:${projectId}/${v}`) ? "pacer keeps trying." : "They arrive at the agent's next turn.");
+  const reasonFor = (v: string): string => reasons[v] ?? (app.snapshot?.attention?.some(i => i.id === `canvas_delivery:${projectId}/${v}`) ? "pacer keeps trying." : "They wait until an agent picks them up.");
   const authorOf = (task: string): string | undefined => boards.find(b => b.view === `task:${task}`)?.author ?? app.snapshot?.tasks.find(t => t.id === task)?.executor ?? undefined;
 
   // What happens to sent comments by itself, read aloud. The person's own writes say so where they are made.

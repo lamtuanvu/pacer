@@ -431,7 +431,7 @@ test("times: the service gives a comment's in seconds", async () => {
   t.comments[0]!.at = at;
   const { root } = await open({ threads: [t] });
   await comments(root);
-  expect(text(root)).toContain("1 comment sent 6m ago");
+  expect(text(root)).toContain("1 comment sent 6m ago. They wait until an agent picks them up.");
   await fire(button(root, /^Comment 1,/), "click");
   expect(text(root)).not.toContain("1970");
 });
