@@ -58,8 +58,13 @@
 @media (forced-colors:active){.pc-assistant-tool__result pre{border:var(--stroke-icon) solid currentColor}}
 .pc-assistant-receipt svg{width:var(--size-14);height:var(--size-14);flex:none}
 
-/* A proposal takes the composer's place (AssistantPrompt board). It scrolls inside the sheet when its fields are tall. */
-.pc-assistant-prompt{display:flex;flex-direction:column;gap:var(--space-3);flex:0 1 auto;min-height:0;overflow-y:auto;padding:var(--space-4);border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card)}
+/* A proposal takes the composer's place (AssistantPrompt board). The conversation above it gives way first; when the space is
+   still short its body scrolls, and the result, the buttons and the note stay in view. */
+.pc-aurora__column>.pc-aurora__log{flex-shrink:50}
+.pc-assistant-prompt{display:flex;flex-direction:column;gap:var(--space-3);flex:0 1 auto;min-height:0;overflow:hidden;padding:var(--space-4);border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card)}
+.pc-assistant-prompt__body{display:flex;flex-direction:column;gap:var(--space-3);flex:1 1 auto;min-height:var(--size-56);overflow-y:auto;overscroll-behavior:contain}
+.pc-assistant-prompt__body>*{flex:none}
+.pc-assistant-prompt>:not(.pc-assistant-prompt__body){flex:none}
 .pc-assistant-prompt:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus)}
 .pc-assistant-prompt__head{display:flex;align-items:flex-start;gap:var(--space-2\.5)}
 .pc-assistant-prompt__title{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--size-2)}

@@ -22,18 +22,19 @@ w.refreshes = [] as any[]; w.refreshed = false;
 w.settingsCalls = []; w.asked = [] as any[]; w.recorded = [] as any[]; w.selftestCalls = [] as any[];
 w.assistantStatus = { available: !location.search.includes("unconfigured"), configured: !location.search.includes("unconfigured"), account: "localmodel", limits: {}, today: { turns: 0, input: 0, output: 0 } };
 w.assistantSettings = { rev: 4, backend: "pacer", account: null };
+const mode = (name: string) => location.search.includes(name);
 const withExecutors = location.search.includes("executors");
-const card = { id: "card-1", op: "dispatch.retry", params: { id: "t-20261028-101010-ab12", expect_rev: 3 }, title: "Retry task", summary: "Retry “ota: stale plan” as a new attempt in the same worktree when it still exists, on the executor pacer routes it to.", editable: [{ name: "feedback", label: "Feedback for the new attempt", value: "" }], why: "It failed on a removed worktree.", state: "pending" };
+const card = { id: "card-1", op: "dispatch.retry", params: { id: "t-20261028-101010-ab12", expect_rev: 3 }, title: "Retry task", summary: "Retry “ota: stale plan” as a new attempt in the same worktree when it still exists, on the executor pacer routes it to.", editable: [{ name: "feedback", label: "Feedback for the new attempt", value: "" }], why: mode("longwhy") ? "It failed on a removed worktree. ".repeat(30) : "It failed on a removed worktree.", state: "pending" };
 const card2 = { ...card, id: "card-2", op: "dispatch.stop", params: { id: "t-20261028-101010-cd34", expect_rev: 1 }, title: "Stop task", summary: "Stop “ota: stale plan” and free its worktree.", editable: [], why: "" };
 // What the host draws for a card when it knows the task (`?facts`).
 const drawn = { question: "Retry Fix updater banner?", subject: "Fix updater banner", facts: [{ label: "Task", value: "Fix updater banner · Failed" }, { label: "Changes", value: "Starts a new attempt in the same worktree when it still exists." }] };
-const mode = (name: string) => location.search.includes(name);
 const tool = (turnId: string, seq: number, o: Record<string, unknown> = {}) => ({ id: `${turnId}:t${seq}`, turnId, seq, rev: 1, kind: "tool", name: "snapshot.get", category: "read", verb: "Read", target: "3 tasks that need you", state: "done", ms: 600, output: "Fix updater banner  failed twice", truncated: false, ...o });
 const journal = (id: string, question: string, answer: string | null, tools: unknown[] = []) => [
   { id: `${id}:q`, turnId: id, seq: 1, rev: 1, kind: "question", text: question }, ...tools,
   ...(answer ? [{ id: `${id}:a`, turnId: id, seq: 90, rev: 1, kind: "answer", text: answer, state: "done" }] : []),
 ];
-const finishedTools = (id: string) => mode("tools") ? [tool(id, 2), tool(id, 3, { verb: "Checked", target: "Claude weekly usage", category: "usage", ms: 200, output: "21% used" })] : mode("drop") ? [tool(id, 2)] : [];
+const bigOutput = Array.from({ length: 40 }, (_, n) => `line ${n}: Fix updater banner failed twice on a removed worktree`).join("\n").slice(0, 2048);
+const finishedTools = (id: string) => mode("bigtool") ? [tool(id, 2, { output: bigOutput, truncated: true })] : mode("tools") ? [tool(id, 2), tool(id, 3, { verb: "Checked", target: "Claude weekly usage", category: "usage", ms: 200, output: "21% used" })] : mode("drop") ? [tool(id, 2)] : [];
 const turn = (text: string, id = "turn-1") => {
   const settled = w.turnStates?.[id] ?? "done";
   const full = /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";

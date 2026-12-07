@@ -75,6 +75,8 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
   const label = VERBS[card.op.replace(/^(dispatch|task)\./, "")] ?? card.title;
   const heading = `proposal-${card.id}`;
   return <section {...guard.handlers} className="pc-assistant-prompt" data-assistant-prompt data-autofocus tabIndex={-1} aria-labelledby={heading} data-state={card.state}>
+    {/* The body gives way and scrolls when the space is short; the answer, its buttons and the note stay in view. */}
+    <div className="pc-assistant-prompt__body">
     <div className="pc-assistant-prompt__head">
       <div className="pc-assistant-prompt__title"><span className="pc-assistant-prompt__eyebrow">pacer needs your answer</span><h2 id={heading}>{card.question ?? card.title}</h2></div>
       <Pill tone="neutral">{position} of {total}</Pill>
@@ -89,6 +91,7 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
         : <TextInput value={edits[field.name] ?? field.value} onInput={event => onEdit(field.name, event.currentTarget.value)} />}
     </Field>)}
     {card.why && <blockquote className="pc-aurora-card__why"><span className="pc-aurora-card__why-label">The assistant's note</span>{card.why}</blockquote>}
+    </div>
     {note && <p className="pc-aurora-card__result" role="status">{note}</p>}
     <div className="pc-assistant-prompt__actions">
       {stale

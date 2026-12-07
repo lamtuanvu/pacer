@@ -1991,3 +1991,63 @@ browserTest("assistant_queue_screenshots", async () => {
     }
   } finally { await browser.close(); }
 }, 90_000);
+
+/** Whether every button of the open prompt is on screen and not covered, whatever the conversation above it. */
+const promptReachable = (page: Page) => page.evaluate(() => {
+  const prompt = document.querySelector("[data-assistant-prompt]") as HTMLElement | null;
+  if (!prompt) return { ok: false, why: "no prompt" };
+  const box = prompt.getBoundingClientRect();
+  const bad: string[] = [];
+  if (box.bottom > innerHeight + 0.5 || box.top < -0.5) bad.push(`prompt ${Math.round(box.top)}-${Math.round(box.bottom)} of ${innerHeight}`);
+  for (const button of prompt.querySelectorAll<HTMLElement>(".pc-assistant-prompt__actions button")) {
+    const r = button.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    if (r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5 || !hit || !button.contains(hit)) bad.push(`${button.textContent} ${Math.round(r.top)}-${Math.round(r.bottom)}`);
+  }
+  return { ok: bad.length === 0, why: bad.join("; ") };
+});
+
+browserTest("assistant_keeps_a_proposals_buttons_in_view_under_a_long_conversation_on_every_screen", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const [width, height, search] of [[1440, 900, "?tools&bigtool"], [1280, 720, "?tools&bigtool&two&longwhy"], [375, 667, "?tools&bigtool&two&longwhy"], [1440, 900, "?tools&bigtool&longwhy&facts"]] as const) {
+      const page = await browser.newPage({ viewport: { width, height } });
+      await open(page, built, search);
+      await openSheet(page);
+      await page.getByRole("button", { name: "What needs me today?" }).click();
+      const run = transcript(page).getByRole("button", { name: /Checked|Read|Reading/ }).first();
+      await run.waitFor();
+      if (await run.getAttribute("aria-expanded") !== "true") await run.click();
+      await transcript(page).getByRole("button", { name: /Read 3 tasks/ }).click();
+      await page.locator('input[aria-label="Ask pacer"]').click();
+      await ask(page);
+      await page.locator("[data-assistant-prompt]").waitFor();
+      expect(await promptReachable(page), `${width}x${height} ${search}`).toMatchObject({ ok: true });
+      // A long note of the user's own: the field grows, the buttons stay.
+      await page.getByLabel("Feedback for the new attempt").fill("a long line of feedback ".repeat(80));
+      expect(await promptReachable(page), `${width}x${height} typed`).toMatchObject({ ok: true });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 60_000);
+
+browserTest("assistant_keeps_a_proposals_buttons_in_view_with_a_queued_follow_up_above_it", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const [width, height] of [[1440, 900], [1280, 720], [375, 667]] as const) {
+      const page = await browser.newPage({ viewport: { width, height } });
+      await open(page, built, "?hold&bigtool&longwhy&two");
+      await openSheet(page);
+      await ask(page, "please retry the failed task");
+      await page.getByRole("button", { name: "Stop answer" }).waitFor();
+      await queueUp(page, "and then check usage");
+      await queueUp(page, "and the budget too");
+      await finish(page, "turn-1");
+      await page.getByRole("region", { name: "Retry task" }).waitFor();
+      expect(await queueCards(page).count(), `${width}x${height} queue card`).toBeGreaterThan(0);
+      expect(await promptReachable(page), `${width}x${height}`).toMatchObject({ ok: true });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 60_000);
