@@ -11,6 +11,8 @@ import { setOutboxCrossPost } from "../link/store";
 import { holdOwnerKey } from "../plugins/host-bridge";
 import { advanceRuns } from "../workflow/tick";
 import { recoverOrphanTurns } from "../workflow/orchestrator";
+import { startCanvasWatcher, type CanvasWatcher } from "../canvas/watch";
+import { publish } from "../link/publish";
 
 /**
  * The periodic work loop, owned by pacer serve (spec §5). All background loops
@@ -58,6 +60,7 @@ let usageMs = 15 * 60_000;
 let spawnRunner: ((ctx: ReturnType<typeof makeCtx>, taskId: string) => number | undefined) | null = null;
 const busy = new Set<string>();
 const timers: (ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>)[] = [];
+let canvasWatcher: CanvasWatcher | null = null;
 
 /** Init options only: a context captures `now` once, so each loop builds a fresh one. */
 function fresh(): ReturnType<typeof makeCtx> {
@@ -77,6 +80,8 @@ function stopAll(): void {
     else clearTimeout(t as ReturnType<typeof setTimeout>);
   }
   timers.length = 0;
+  canvasWatcher?.stop();
+  canvasWatcher = null;
   self.postMessage({ type: "stopped" });
   if (busy.size === 0) self.close();
 }
@@ -136,6 +141,8 @@ function runLoops(): void {
   if (pumpMs > 0) loop("observations", 60_000, 1000, c => refreshObservations(c));
   // Workflow runs advance from task changes on their own short cadence.
   loop("workflow", 1000, 500, c => advanceRuns(c, spawn));
+  // Design canvas: board file changes become revisions and entity events.
+  canvasWatcher = startCanvasWatcher(fresh, events => { void publish(fresh(), events); });
 }
 
 type WorkerMessage = WorkerInit | { type: "stop" };
