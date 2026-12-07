@@ -28,6 +28,17 @@ export const scopeSchema = z.discriminatedUnion("kind", [
 ]);
 export type AssistantScope = z.infer<typeof scopeSchema>;
 
+/** Something the user pointed at with `@`: a task, an agent (executor account) or a repository. At most five per question. */
+export const mentionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("task"), id: z.string().min(1).max(128) }),
+  z.object({ kind: z.literal("executor"), id: z.string().min(1).max(128) }),
+  z.object({ kind: z.literal("repo"), repo: z.string().min(1).max(4096) }),
+]);
+export type Mention = z.infer<typeof mentionSchema>;
+export const MAX_MENTIONS = 5;
+/** Optional on the op, so a client that never heard of mentions still validates against the published schema; absent reads as none. */
+export const mentionsSchema = z.array(mentionSchema).max(MAX_MENTIONS);
+
 export type Coverage = "measured" | "partial" | "unknown";
 export interface AssistantUsage { input: number; output: number; cacheRead?: number; cacheWrite?: number; coverage: Coverage }
 

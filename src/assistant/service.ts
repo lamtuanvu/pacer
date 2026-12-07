@@ -23,13 +23,14 @@ import { ASK_CONFIG_REF, ASK_GRANT_REF, askAdapterFor, askAdapterLiveTools, askS
 
 import { runSelfTest, selfTestStatus, type SelfTestRecord } from "./selftest";
 import { buildDigest } from "./digest";
+import { listRepos } from "../core/repos";
 import { createRedactor, type Redactor } from "./redact";
 import { harnessFor, type HarnessCapabilities } from "./harness";
 import { assistantDatabase, checkpoint, conversationHistory, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, freshAccountModels, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, settleInterruptedTurns, startTurn, turnsToday, updateCard, usageToday, writeAccountModels, writeBackendSession, writeConversationContext, writeSettings } from "./store";
 import { type ReadOp, READ_TOOLS, runReadTool, toolDefinitions } from "./tools";
 import { openAssistantTurnFor, type AssistantToolState, type AssistantToolTurn } from "./turn-tools";
 import { issueAssistantGrant, revokeAssistantGrants } from "../dispatch/work";
-import { type ActionCard, type AssistantScope, type AssistantSettings, type AssistantUsage, type Citation, type ProposedCall, type TurnView, type Coverage, scopeSchema } from "./types";
+import { type ActionCard, type AssistantScope, type AssistantSettings, type AssistantUsage, type Citation, type ProposedCall, type TurnView, type Coverage, type Mention, mentionsSchema, scopeSchema } from "./types";
 
 /** Plain reason shared by admission, status and candidates when the native reply plugin cannot serve a turn. */
 function nativePacerUnavailableReason(): string {
@@ -49,6 +50,10 @@ export interface AssistantDeps {
   strategy?: (ctx: Ctx) => Strategy;
   /** Whether ask mode may run on an account; defaults to the recorded self-test (src/assistant/selftest.ts). */
   selfTest?: (ctx: Ctx, account: string) => { ok: boolean; reason?: string; liveTools?: boolean };
+  /** The repositories a mention may name (keys and paths). Defaults to the registry. */
+  knownRepos?: (ctx: Ctx) => string[];
+  /** How long one mention may take to read before it is left out. */
+  mentionTimeoutMs?: number;
 }
 
 const cachedStatus = (ctx: Ctx, strategy: Strategy) => computeStatus({ ...ctx, readOnly: true }, strategy, { cacheOnly: true });
@@ -62,6 +67,8 @@ async function budgetView(ctx: Ctx, deps: AssistantDeps) {
     accounts: (status.accounts ?? []).map(a => ({ name: a.name, kind: a.kind, verdict: a.verdict, usedPct: a.usedPct, pacePct: a.pacePct, resetsAt: a.resetsAt, window: a.window, stale: a.stale, capturedAt: a.capturedAt })),
   };
 }
+
+const defaultKnownRepos = (ctx: Ctx) => listRepos({ ...ctx, readOnly: true }).flatMap(r => [r.key, r.path]);
 
 function defaultRead(deps: AssistantDeps): ReadOp {
   return async (ctx, op, params) => {
@@ -372,7 +379,7 @@ const SYSTEM = (now: number, scope: AssistantScope) => [
 
 const approxTokens = (text: string) => Math.ceil(text.length / 4);
 
-export interface AskInput { conversationId?: string; text: string; scope: AssistantScope; requestId: string }
+export interface AskInput { conversationId?: string; text: string; scope: AssistantScope; /** Absent from old clients. */ mentions?: Mention[]; requestId: string }
 const requests = new Map<string, Promise<{ conversationId: string; turnId: string }>>();
 
 /** One turn per requestId: a repeat, even a concurrent one, gets the first call's answer. */
@@ -393,6 +400,7 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
   if (!text) throw new CoreError("invalid_input", "Ask a question first.");
   if (text.length > 4000) throw new CoreError("invalid_input", "Questions are limited to 4,000 characters.");
   const scope = scopeSchema.parse(input.scope);
+  const mentions = mentionsSchema.default([]).parse(input.mentions);
   if (inflight.has(ctx.pacerHome)) throw new CoreError("conflict", "The assistant is still answering. Wait for it, or cancel the answer.");
   // Reserve the slot before any await, so two concurrent asks cannot both pass.
   inflight.set(ctx.pacerHome, "reserved");
@@ -414,7 +422,7 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
   stopped.catch(() => undefined);
   live.set(started.turnId, { frames: [], items: new Map(), toolCount: 0, listeners: new Set(), closed: false, cancelled: false, streamed: false, stop, stopped, abort: new AbortController() });
   upsertItem(started.turnId, { id: `${started.turnId}:q`, turnId: started.turnId, kind: "question", text: stored });
-  void runTurn(ctx, started, text, scope, settings, deps).finally(() => { inflight.delete(ctx.pacerHome); });
+  void runTurn(ctx, started, text, scope, mentions, settings, deps).finally(() => { inflight.delete(ctx.pacerHome); });
   return started;
 }
 
@@ -431,7 +439,7 @@ export function cancel(ctx: Ctx, turnId: string): { cancelled: boolean } {
   return { cancelled: true };
 }
 
-async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string }, question: string, scope: AssistantScope, settings: AssistantSettings, deps: AssistantDeps): Promise<void> {
+async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string }, question: string, scope: AssistantScope, mentions: Mention[], settings: AssistantSettings, deps: AssistantDeps): Promise<void> {
   const usage: AssistantUsage = { input: 0, output: 0, coverage: "unknown" };
   const cards: ActionCard[] = [], notes: string[] = [], toolLog: unknown[] = [], seenTasks = new Set<string>();
   const deadlineMs = Math.min(settings.limits.deadlineMs, ASSISTANT_MAX_DEADLINE_MS);
@@ -470,7 +478,7 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
       // prompt, runs every tool through capability.assistant.tool, and owns the cards and accounting.
       const tools = toolDefinitions();
       const transcript = history.flatMap(h => [{ role: "user" as const, content: h.question }, { role: "assistant" as const, content: h.answer }]);
-      const digest = await buildDigest(ctx, { read, scope, redactor, account: endpoint.name });
+      const digest = await buildDigest(ctx, { read, scope, redactor, account: endpoint.name, mentions, knownRepos: deps.knownRepos ?? defaultKnownRepos, ...(deps.mentionTimeoutMs ? { timeoutMs: deps.mentionTimeoutMs } : {}) });
       // The input cap is the host's, enforced on the context it builds, before the call.
       const inputTokens = () => approxTokens(system) + approxTokens(JSON.stringify(tools)) + approxTokens(digest) + approxTokens(question) + transcript.reduce((n, m) => n + approxTokens(m.content), 0);
       while (transcript.length && inputTokens() > settings.limits.maxInputTokens) transcript.shift();

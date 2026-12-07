@@ -125,4 +125,58 @@ mod tests {
         assert_eq!(refused.code, Code::NotAllowed);
         assert!(bridge.0.is_empty());
     }
+
+    #[tokio::test]
+    async fn mentions_cross_the_bridge_parsed_and_absent_ones_stay_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path(), &[]);
+        let mut bridge = Recording::default();
+        let scope = json!({"kind": "dispatch"});
+        let mentions = json!([{"kind": "task", "id": "t", "x": 1}, {"kind": "repo", "repo": "/r"}]);
+        call(
+            &ctx,
+            "assistant.ask",
+            json!({"text": "hi", "scope": scope, "mentions": mentions, "requestId": "r"}),
+            &mut bridge,
+        )
+        .await
+        .unwrap();
+        call(
+            &ctx,
+            "assistant.ask",
+            json!({"text": "hi", "scope": scope, "requestId": "r"}),
+            &mut bridge,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            bridge.0[0]["params"]["mentions"],
+            json!([{"kind": "task", "id": "t"}, {"kind": "repo", "repo": "/r"}])
+        );
+        assert!(bridge.0[1]["params"].get("mentions").is_none());
+    }
+
+    #[tokio::test]
+    async fn six_mentions_are_refused_before_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx(dir.path(), &[]);
+        let mut bridge = Recording::default();
+        let six: Vec<_> = (0..6)
+            .map(|_| json!({"kind": "executor", "id": "e"}))
+            .collect();
+        let error = call(
+            &ctx,
+            "assistant.ask",
+            json!({"text": "hi", "scope": {"kind": "dispatch"}, "mentions": six, "requestId": "r"}),
+            &mut bridge,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, Code::InvalidInput);
+        assert_eq!(
+            error.message,
+            "mentions: Too big: expected array to have <=5 items"
+        );
+        assert!(bridge.0.is_empty());
+    }
 }

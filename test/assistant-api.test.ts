@@ -179,3 +179,15 @@ describe("pacer ask", () => {
     expect(await askCommand(["q", "--scope", "task:t-1"], ctx)).toMatchObject({ code: 2, err: "The assistant is not set up." });
   });
 });
+
+describe("mentions over the op", () => {
+  test("six mentions and unknown kinds are invalid input; none or an empty list is fine", async () => {
+    const { ctx } = setup();
+    const base = { text: "q", scope, requestId: rid() };
+    const task = { kind: "task", id: ID };
+    await expect(callOp(ctx, "assistant.ask", { ...base, mentions: Array.from({ length: 6 }, () => task) })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(callOp(ctx, "assistant.ask", { ...base, mentions: [{ kind: "nope", id: "x" }] })).rejects.toMatchObject({ code: "invalid_input" });
+    for (const mentions of [undefined, [], Array.from({ length: 5 }, () => task)])
+      await expect(callOp(ctx, "assistant.ask", { ...base, requestId: rid(), ...(mentions ? { mentions } : {}) })).rejects.not.toMatchObject({ code: "invalid_input" });
+  });
+});
