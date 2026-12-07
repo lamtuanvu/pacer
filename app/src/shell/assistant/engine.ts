@@ -16,6 +16,7 @@ import { cardLabel, type ScopeChoice, defaultScope, reduceItems, requestId, rows
 import { useChats } from "./chats";
 import { addPills, parsePills, toMention, type Pill } from "./menus";
 import { followTurn } from "./follow";
+import { summariseChat } from "./summarise";
 import { useDrafting, useSheetKeys } from "./composing";
 import type { ChatPlace, Place } from "./places";
 import type { Start } from "./RunsOn";
@@ -278,10 +279,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     setAnnouncement("Summarising this chat.");
     let reason: string | null;
     try {
-      const ask = () => api.call<{ summarised: boolean; reason?: string }>("assistant.summarise", { id });
-      let result = await ask();
-      // A turn that has only just ended can still hold the service's one slot.
-      if (!result.summarised && /still answering/i.test(result.reason ?? "")) { await new Promise(resolve => setTimeout(resolve, 1500)); result = await ask(); }
+      const result = await summariseChat(api, id);
       reason = result.summarised ? null : result.reason ?? "The chat could not be summarised.";
     } catch (error) { reason = failure(error); }
     const text = reason ? `Not summarised: ${reason}` : "Older messages are summarised. The next answer starts from the summary.";

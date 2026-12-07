@@ -4071,6 +4071,13 @@ browserTest("meter_is_in_the_full_views_pill_while_its_right_panel_is_closed", a
     await page.getByRole("button", { name: "Toggle right panel" }).click();
     await page.getByRole("meter", { name: "Context window used" }).waitFor();
     expect(await agentPill(page).textContent()).not.toContain("context");
+    // Wanted, but without room for it beside the chats: the figure is in the pill until they are closed.
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await page.waitForFunction(() => document.querySelector(".pc-assistant-pill--agent")?.textContent?.includes("context 38%"));
+    expect(await meters(page)).toBe(0);
+    await page.getByRole("button", { name: "Toggle left panel" }).click();
+    await page.getByRole("meter", { name: "Context window used" }).waitFor();
+    expect(await agentPill(page).textContent()).not.toContain("context");
   });
 }, 40_000);
 

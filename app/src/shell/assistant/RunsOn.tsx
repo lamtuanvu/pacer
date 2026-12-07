@@ -12,6 +12,7 @@ import { Pill } from "../../ds/Pill";
 import { useDialogs } from "../../ds/useDialogs";
 import type { Assistant } from "./engine";
 import { confirmExecutorTrust } from "./executor-trust";
+import { summariseChat } from "./summarise";
 import { changeSettings, chatPlaces, placeKey, placeSet, samePlace, settingsChanged, usePlaces, type Caller, type ChatPlace, type PlaceRow, type SettingsView } from "./places";
 
 interface Failure { title: string; text: string; detail?: string | null }
@@ -127,10 +128,7 @@ export function RunsOn({ api, setup = false, chat, rev, inUse = "This chat", lea
     const summary = writing.current = { id: leaving!.id, ended: false as boolean };
     let reason: string | null = null;
     try {
-      const ask = () => api.call<{ summarised: boolean; reason?: string }>("assistant.summarise", { id: leaving!.id });
-      let result = await ask();
-      // A turn that has only just ended can still hold the service's one slot.
-      if (!gone() && !result.summarised && /still answering/i.test(result.reason ?? "")) { await wait(1500); if (!gone()) result = await ask(); }
+      const result = await summariseChat(api, leaving!.id, gone);
       // Nothing newer than the summary the chat already has: that one comes along.
       if (!result.summarised && !/nothing new/i.test(result.reason ?? "")) reason = result.reason ?? "The chat could not be summarised.";
     } catch (e) { reason = words(e, "pacer could not be reached."); }
