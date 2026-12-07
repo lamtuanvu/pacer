@@ -16,6 +16,8 @@ import type { Ctx } from "../types";
 import { agentInfo } from "../view-model/agents";
 import { buildCard, type CardDeps, proposalSchema } from "./actions";
 import { setAssistantDeltaSink } from "./delta";
+import { clipForApp, type JournalItem, type ToolItem } from "./journal";
+import { toolLine } from "./tool-lines";
 import { ASK_CONFIG_REF, ASK_GRANT_REF, askAdapterFor, askAdapterLiveTools, askSystem, askTurnFor, claudeAskConfigDir, codexAskConfigDir, claudeNeedsGrant, type AskAdapter, type AskTurn } from "./ask-mode";
 
 import { runSelfTest, selfTestStatus, type SelfTestRecord } from "./selftest";
@@ -148,6 +150,25 @@ export async function runAssistantTool(ctx: Ctx, call: ProposedCall, o: { read: 
   const state = o.state;
   if (state.rounds.used >= state.rounds.max) throw new CoreError("not_allowed", "That turn has used its tool-call budget.");
   state.rounds.used++;
+  const turnId = state.turnId, entry = turnId ? live.get(turnId) : undefined;
+  if (!turnId || !entry || entry.closed) return dispatchTool(ctx, call, o);
+  // The item is drawn by the host from the call (toolLine); its output is the same projected, redacted string the backend gets.
+  const id = `${turnId}:t${++entry.toolCount}`, started = Date.now(), line = toolLine(call.name, call.arguments);
+  const base = { id, turnId, kind: "tool" as const, name: call.name, ...line };
+  upsertItem(turnId, { ...base, state: "running", ms: null, output: null, truncated: false });
+  const settle = (st: "done" | "failed", content: string) => {
+    if (entry.items.get(id)?.kind === "tool" && (entry.items.get(id) as ToolItem).state !== "running") return;
+    upsertItem(turnId, { ...base, state: st, ms: Date.now() - started, ...clipForApp(content) });
+  };
+  try {
+    const out = await dispatchTool(ctx, call, o);
+    settle(out.ok ? "done" : "failed", out.content);
+    return out;
+  } catch (error) { settle("failed", ""); throw error; }
+}
+
+async function dispatchTool(ctx: Ctx, call: ProposedCall, o: { read: ReadOp; scope: AssistantScope; redactor: Redactor; cards: CardDeps; state: AssistantToolState }): Promise<{ content: string; ok: boolean }> {
+  const state = o.state;
   if (call.name === "propose_action") {
     const proposal = proposalSchema.safeParse(call.arguments);
     const card = proposal.success ? buildCard(ctx, proposal.data, o.cards, o.redactor) : { ok: false as const, note: "A proposed action was dropped: it was malformed." };
@@ -256,8 +277,8 @@ export function saveSettings(ctx: Ctx, input: Parameters<typeof writeSettings>[1
 
 // ---- Turns -----------------------------------------------------------------------------------------------------
 
-export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } };
-interface Live { /** The turn's redactor, applied to streamed text as to the final answer; set once the turn has built it. */ redactor?: Redactor; frames: StreamFrame[]; listeners: Set<(frame: StreamFrame) => void>; closed: boolean; cancelled: boolean; /** The backend streamed text itself, so the final answer must not be replayed as one more delta. */ streamed: boolean; stop: () => void; stopped: Promise<never>; abort: AbortController }
+export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] };
+interface Live { /** The turn's redactor, applied to streamed text as to the final answer; set once the turn has built it. */ redactor?: Redactor; frames: StreamFrame[]; /** The turn's journal items by id; frames carry their current state. */ items: Map<string, JournalItem>; toolCount: number; listeners: Set<(frame: StreamFrame) => void>; closed: boolean; cancelled: boolean; /** The backend streamed text itself, so the final answer must not be replayed as one more delta. */ streamed: boolean; stop: () => void; stopped: Promise<never>; abort: AbortController }
 const live = new Map<string, Live>();
 const inflight = new Map<string, string>();
 /** The `pag_` token this process issued for a live turn, kept so the executor backend can hand it to the CLI. */
@@ -284,6 +305,8 @@ setAssistantDeltaSink((turnId, kind, text) => {
 export function subscribeTurn(turnId: string, listener: (frame: StreamFrame) => void): (() => void) | null {
   const entry = live.get(turnId);
   if (!entry) return null;
+  // Item frames are not buffered: the snapshot holds their current state, then later frames follow.
+  listener({ snapshot: [...entry.items.values()].sort((a, b) => a.seq - b.seq) });
   for (const frame of entry.frames) listener(frame);
   if (entry.closed) return () => {};
   entry.listeners.add(listener);
@@ -291,10 +314,25 @@ export function subscribeTurn(turnId: string, listener: (frame: StreamFrame) => 
 }
 const emit = (turnId: string, frame: StreamFrame) => {
   const entry = live.get(turnId); if (!entry || entry.closed) return;
-  entry.frames.push(frame);
+  if (!("item" in frame)) entry.frames.push(frame);
   for (const l of entry.listeners) l(frame);
   if ("done" in frame) { entry.closed = true; entry.listeners.clear(); setTimeout(() => live.delete(turnId), 60_000).unref?.(); }
 };
+
+type Draft = JournalItem extends infer T ? T extends JournalItem ? Omit<T, "seq" | "rev"> : never : never;
+/** Journal items of a live turn, in order, or null when the turn is not live. */
+export function turnItems(turnId: string): JournalItem[] | null {
+  const entry = live.get(turnId);
+  return entry ? [...entry.items.values()].sort((a, b) => a.seq - b.seq) : null;
+}
+/** Create or replace an item: `seq` is fixed at first upsert, `rev` rises by one each time. */
+function upsertItem(turnId: string, draft: Draft): void {
+  const entry = live.get(turnId); if (!entry || entry.closed) return;
+  const prev = entry.items.get(draft.id);
+  const item = { ...draft, seq: prev?.seq ?? entry.items.size + 1, rev: (prev?.rev ?? 0) + 1 } as JournalItem;
+  entry.items.set(item.id, item);
+  emit(turnId, { item });
+}
 
 const SYSTEM = (now: number, scope: AssistantScope) => [
   "You are the pacer assistant. You answer questions about the user's tasks, dispatch, executors, budgets and pacing, using only the read tools.",
@@ -331,7 +369,7 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
   if (inflight.has(ctx.pacerHome)) throw new CoreError("conflict", "The assistant is still answering. Wait for it, or cancel the answer.");
   // Reserve the slot before any await, so two concurrent asks cannot both pass.
   inflight.set(ctx.pacerHome, "reserved");
-  let started: { conversationId: string; turnId: string };
+  let started: { conversationId: string; turnId: string }, stored: string;
   let settings: AssistantSettings;
   try {
     const admission = await admit(ctx, deps);
@@ -340,14 +378,15 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
     enforceRetention(ctx, settings.retention); pruneConversationDirs(ctx);
     settleInterruptedTurns(ctx, null);
     // The stored question is redacted like everything else that is kept.
-    const stored = createRedactor(await (deps.keys ?? defaultKeys)(ctx, (deps.strategy ?? loadStrategy)(ctx)), ctx.home).text(text);
+    stored = createRedactor(await (deps.keys ?? defaultKeys)(ctx, (deps.strategy ?? loadStrategy)(ctx)), ctx.home).text(text);
     started = startTurn(ctx, { conversationId: input.conversationId, question: stored, scope, account: settings.account });
   } catch (error) { inflight.delete(ctx.pacerHome); throw error; }
   inflight.set(ctx.pacerHome, started.turnId);
   let stop = () => {};
   const stopped = new Promise<never>((_, reject) => { stop = () => reject(new CoreError("conflict", "Cancelled.")); });
   stopped.catch(() => undefined);
-  live.set(started.turnId, { frames: [], listeners: new Set(), closed: false, cancelled: false, streamed: false, stop, stopped, abort: new AbortController() });
+  live.set(started.turnId, { frames: [], items: new Map(), toolCount: 0, listeners: new Set(), closed: false, cancelled: false, streamed: false, stop, stopped, abort: new AbortController() });
+  upsertItem(started.turnId, { id: `${started.turnId}:q`, turnId: started.turnId, kind: "question", text: stored });
   void runTurn(ctx, started, text, scope, settings, deps).finally(() => { inflight.delete(ctx.pacerHome); });
   return started;
 }
@@ -391,7 +430,7 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
     // One tool state for the turn, charged one call per round. The same object is reachable through
     // the reply call's authority and by turnId, so `capability.assistant.tool` and the `assistant.tool`
     // op share one budget.
-    const toolState: AssistantToolState = { cards, notes, toolLog, seenTasks, rounds: { used: 0, max: settings.limits.maxToolRounds } };
+    const toolState: AssistantToolState = { turnId: turn.turnId, cards, notes, toolLog, seenTasks, rounds: { used: 0, max: settings.limits.maxToolRounds } };
     closeTurn = openAssistantTurnFor(turn.turnId, { turnId: turn.turnId, scope, read, redactor, cards: deps.cards ?? defaultCards, state: toolState });
     // Only the executor backend's CLI reaches the tools outside the plugin call, so only that
     // turn's backend is handed a `pag_` grant; it dies with the turn, its cancellation or this deadline.
@@ -509,6 +548,10 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
   const citations: Citation[] = [...seenTasks].filter(id => answer.includes(id)).slice(0, 6).map(id => ({ label: id, href: `#/tasks/${encodeURIComponent(id)}` }));
   if (state === "cancelled") answer = "";
   finishTurn(ctx, turn.turnId, { state, answer: answer || null, error, cards, citations, toolCalls: toolLog, usage });
+  // Nothing may stay "running" once the turn is over unless it finished well.
+  if (state !== "done") for (const it of entry.items.values()) if (it.kind === "tool" && it.state === "running") upsertItem(turn.turnId, { ...it, state: "failed" });
+  for (const card of cards) upsertItem(turn.turnId, { id: `${turn.turnId}:p:${card.id}`, turnId: turn.turnId, kind: "proposal", cardId: card.id });
+  upsertItem(turn.turnId, { id: `${turn.turnId}:a`, turnId: turn.turnId, kind: "answer", text: answer, state });
   // A backend that streamed text already showed it; replaying the whole answer would show it twice.
   if (answer && !entry.streamed) emit(turn.turnId, { delta: answer });
   emit(turn.turnId, { done: { state, ...(error ? { error } : {}) } });

@@ -225,6 +225,72 @@ describe("a turn", () => {
   });
 });
 
+describe("journal items", () => {
+  const tools = async (c: ReturnType<typeof fakeCtx>, o: ReplyCall) => {
+    await invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" });
+    await invoke(c, o, "snapshot", {});
+  };
+  test("tool calls stream running then done items in order, rev rising by one per upsert", async () => {
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await tools(c, o); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await finished(ctx, s.turnId);
+    const shape = frames.filter(f => "snapshot" in f || "done" in f || (f.item && f.item.kind === "tool"))
+      .map(f => "snapshot" in f ? "snapshot" : "done" in f ? "done" : `${f.item.id}:${f.item.state}:${f.item.rev}`);
+    const id = s.turnId;
+    expect(shape).toEqual(["snapshot", `${id}:t1:running:1`, `${id}:t1:done:2`, `${id}:t2:running:1`, `${id}:t2:done:2`, "done"]);
+    expect(frames[0].snapshot.map((i: any) => i.id)).toEqual([`${id}:q`]);
+    const done = frames.filter(f => f.item?.kind === "tool" && f.item.state === "done")[0].item;
+    expect(done).toMatchObject({ kind: "tool", name: "task_get", category: "read", verb: "Read", target: "task t-20261028-101010-ab12", seq: 2 });
+    expect(done.ms).toBeGreaterThanOrEqual(0);
+    expect(done.output).toStartWith('<data tool="task_get">');
+    const answer = frames.find(f => f.item?.kind === "answer").item;
+    expect(answer).toMatchObject({ id: `${id}:a`, text: "ok", state: "done" });
+  });
+  test("a tool result holding a secret reaches the item redacted", async () => {
+    const { ctx, deps } = setup({ read: async () => ({ title: "key endpoint-key-123456" }), reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" }); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await finished(ctx, s.turnId);
+    const item = frames.filter(f => f.item?.kind === "tool").at(-1).item;
+    expect(item.output).not.toContain("endpoint-key-123456");
+    expect(item.output).toContain("[redacted]");
+    expect(JSON.stringify(frames)).not.toContain("endpoint-key-123456");
+  });
+  test("cancelling mid-tool leaves no item running", async () => {
+    let release = () => {};
+    const gate = new Promise<void>(r => { release = r; });
+    let started = () => {};
+    const inTool = new Promise<void>(r => { started = r; });
+    const { ctx, deps } = setup({ read: async (_c, op) => { if (op === "dispatch.tree") { started(); await gate; } return { counts: {} }; }, reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" }); return { message: "late", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await inTool;
+    cancel(ctx, s.turnId);
+    await finished(ctx, s.turnId);
+    release();
+    await Bun.sleep(20);
+    const last = new Map<string, any>();
+    for (const f of frames) if (f.item) last.set(f.item.id, f.item);
+    expect([...last.values()].filter(i => i.state === "running")).toEqual([]);
+    expect(last.get(`${s.turnId}:t1`).state).toBe("failed");
+    expect(frames.at(-1)).toMatchObject({ done: { state: "cancelled" } });
+  });
+  test("a late subscriber gets the snapshot first and no stale item frames", async () => {
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await tools(c, o); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    await finished(ctx, s.turnId);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    expect(Object.keys(frames[0])).toEqual(["snapshot"]);
+    expect(frames.slice(1).some(f => "item" in f)).toBe(false);
+    expect(frames[0].snapshot.map((i: any) => i.id)).toEqual([`${s.turnId}:q`, `${s.turnId}:t1`, `${s.turnId}:t2`, `${s.turnId}:a`]);
+  });
+});
+
 describe("ops and policy", () => {
   test("executor sessions get not_allowed for every assistant op", async () => {
     const ctx = fakeCtx({ env: { PACER_ROLE: "executor" } });
