@@ -409,6 +409,8 @@ export async function reply(p: ExecutorReplyParams, host: Pick<HostClient, "call
     && !!out.error && /digest only/i.test(out.error) && !sawHook(out);
   // Claude: a missing/wrong init or a hook event fails the turn even when text arrived.
   if (active.argv[0] === "claude" && out.error && !controlDigestOk) throw new PluginError("plugin_refused", out.error);
+  // A summary replaces the turns it covers, so text that came with an error (a fragment) is never one. A normal turn keeps its partial text.
+  if (out.error && planWithoutTools(active.stdin)) throw new PluginError("plugin_refused", out.error);
   if (!out.text) throw new PluginError("plugin_unavailable", out.error ?? `The agent exited ${raw.code} without an answer.`);
   return { message: out.text, ...(out.session ? { session: out.session } : {}), ...(out.tools.length ? { tools: out.tools.slice(0, 64) } : {}), usage: out.usage };
 }

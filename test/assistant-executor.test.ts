@@ -3,7 +3,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUNDLED } from "../plugins/bundled";
-import { parseClaudeRun, parseRun } from "../plugins/assistant-executor/index";
+import { parseClaudeRun, parseRun, reply as executorReply } from "../plugins/assistant-executor/index";
 import { admit, ask, assistantGrantFor, assistantStatus, cancel, candidates, deleteConversations, pruneConversationDirs, saveSettings, selfTest, subscribeTurn } from "../src/assistant/service";
 import { authorizeAssistantGrant } from "../src/dispatch/work";
 import { assistantTurnById } from "../src/assistant/turn-tools";
@@ -1205,6 +1205,20 @@ describe("a summary on an agent CLI", () => {
     expect(seen.find(c => Array.isArray(c.argv)).env.hasGrant).toBe(false);
     expect(readBackendSession(ctx, first.conversationId)).toBeNull();
   }, 60_000);
+});
+
+describe("a reply with text and an error", () => {
+  const host = (stdout: string) => ({ call: async () => ({ code: 0, timedOut: false, stdout }) }) as never;
+  const params = (argv: string[], tools: boolean) => ({ turnId: "t", executor: { configRef: "c", command: { argv, cwd: "/tmp", env: {}, stdin: JSON.stringify({ tools }), timeoutMs: 1000 } } }) as never;
+  const shapes = [
+    ["Codex", ["codex", "app-server"], { codex: true, text: "a fragment", error: "The Codex turn failed." }],
+    ["OpenCode", ["opencode", "acp"], { acp: true, text: "a fragment", error: "stream dropped" }],
+  ] as const;
+  test.each(shapes)("%s: a summary (no tools) is refused, a normal turn keeps its text as before", async (_n, argv, body) => {
+    const out = host(JSON.stringify(body));
+    await expect(executorReply(params([...argv], false), out, new AbortController().signal)).rejects.toMatchObject({ code: "plugin_refused" });
+    expect(await executorReply(params([...argv], true), out, new AbortController().signal)).toMatchObject({ message: "a fragment" });
+  });
 });
 
 describe("after the answer", () => {
