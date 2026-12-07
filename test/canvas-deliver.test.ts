@@ -7,7 +7,7 @@ import { applyStore } from "../src/attention/store";
 import { deriveCanvasAttention } from "../src/canvas/attention";
 import { ATTACH_STALE_S, attach, attachmentOf, detach, markWaiting } from "../src/canvas/attach";
 import { addThread, listThreads, replyThread, setDelivery, setThreadState, type Anchor, type Thread } from "../src/canvas/comments";
-import { batchMessage, confirmComments, deliverDeps, deliveryTick, handOverId, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../src/canvas/deliver";
+import { batchMessage, confirmComments, deliverDeps, deliveryTick, handOverId, sendBatch, sendThreads, sendToNewAgent, sessionMessage, takeComments, type Batch, type DeliverDeps } from "../src/canvas/deliver";
 import { canvasDatabase, getProject, openProject } from "../src/canvas/store";
 import type { SendInput } from "../src/messaging/send";
 import { promptHook } from "../src/messaging/hooks";
@@ -956,4 +956,18 @@ test("a comment whose thread left the batch before it was delivered is still owe
     expect(body).toContain("comment A");
     expect(body).toContain("comment B");
   }
+});
+
+test("the delivery messages name the real tools, where the lease comes from and how to confirm", () => {
+  const { ctx, id } = setup(), project = getProject(ctx, id)!;
+  comment(ctx, id, "Make it blue");
+  const threads = listThreads(ctx, id);
+  const batch = batchMessage(project, threads);
+  for (const name of ["canvas_attach", "canvas_comments_list", "canvas_comment_reply", "canvas_comment_addressed", "canvas_get"]) expect(batch).toContain(name);
+  expect(batch).toMatch(/lease comes from canvas_attach/);
+  expect(batch).toMatch(/Confirm[^.]*without blocking/);
+  const session = sessionMessage(project, threads);
+  expect(session.length).toBeLessThan(400);
+  for (const name of ["canvas_attach", "canvas_comments_list", "canvas_comment_reply", "canvas_comment_addressed"]) expect(session).toContain(name);
+  expect(session).toContain(threads[0]!.id);
 });
