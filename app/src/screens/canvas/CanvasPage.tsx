@@ -16,6 +16,8 @@ import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { ApiEvent } from "../../../../src/api/protocol";
 import { clampCanvasZoom, fitToBoards, LABEL_ROOM, ZOOM_MAX, ZOOM_MIN } from "./canvas-layout";
 import { boardKeyOf, CanvasStage, layoutBoards } from "./CanvasStage";
+import { previewOrigin } from "./BoardFrame";
+import { isDesktop } from "../../data/desktop";
 import { CREATE_COMMAND, OpenFolderForm, ProjectPicker } from "./ProjectPicker";
 import { CanvasSidePanel, type CanvasPanelTab, type NumberedRevision } from "./SidePanel";
 import { RevisionCompare } from "./RevisionCompare";
@@ -103,6 +105,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const [revisions, setRevisions] = useState<NumberedRevision[] | null>(null);
   const [revisionsError, setRevisionsError] = useState<string | null>(null);
   const [compare, setCompare] = useState<{ older: NumberedRevision; newer: NumberedRevision } | null>(null);
+  // The desktop page comes from the app bundle, so previews load from the service origin its shell reported.
+  const origin = previewOrigin(isDesktop(), app.desktopServiceOrigin);
   const supported = !app.features.ops.size || app.features.ops.has("canvas.project.get");
   const name = state?.project.name ?? null;
   useFrameHeading(name ? { title: `Canvas · ${name}` } : null);
@@ -275,13 +279,13 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
       <span className="cv-cap">Reopening the folder recovers the view. A missing task worktree marks only that task's incoming boards.</span>
     </section>
   </div>;
-  else if (compare && current) body = <RevisionCompare board={current} previewBase={state.preview_base} older={compare.older} newer={compare.newer}
+  else if (compare && current) body = <RevisionCompare board={current} previewBase={state.preview_base} origin={origin} older={compare.older} newer={compare.newer}
     currentN={revisions?.length ?? compare.newer.n} onRestore={r => void restore(r)} onClose={() => setCompare(null)} busy={busy} />;
   else if (!boards.length) body = <div className="cv-stage cv-stage--center"><section className="cv-card" aria-labelledby="cv-noboards-title">
     <h2 id="cv-noboards-title" className="cv-card__title">No boards yet</h2>
     <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p>
   </section></div>;
-  else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={pan.handlers}
+  else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={pan.handlers}
     dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} />;
 
   return <div className="cv">

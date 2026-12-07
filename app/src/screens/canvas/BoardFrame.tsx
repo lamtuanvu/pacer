@@ -1,18 +1,25 @@
 /** One board on the canvas: title, status and origin in words, and its live preview in a sandboxed frame. */
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
+import { LOOPBACK_ORIGIN } from "../../data/store";
 import { Pill } from "../../ds/Pill";
 import { executorLabel } from "../../../../src/view-model/words";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 
 /**
- * The one place a board preview URL is built: `<preview_base><view>/<file>`, plus `?rev=<hash>` for a recorded
- * revision. The browser app loads it from its own origin; the desktop app (Task 10) changes only this function.
+ * The one place a board preview URL is built: `[origin]<preview_base><view>/<file>`, plus `?rev=<hash>` for a recorded
+ * revision. In the browser the page is served by the service, so the URL stays relative to it. In the desktop app the
+ * page comes from the app bundle, so `origin` is the loopback service origin the shell reported (see previewOrigin).
  */
-export function previewSrc(previewBase: string, board: Pick<BoardState, "view" | "file">, rev?: string): string {
+export function previewSrc(previewBase: string, board: Pick<BoardState, "view" | "file">, rev?: string, origin = ""): string {
   const path = board.file.split(/[/\\]/).map(encodeURIComponent).join("/");
-  return `${previewBase}${encodeURIComponent(board.view)}/${path}${rev ? `?rev=${encodeURIComponent(rev)}` : ""}`;
+  return `${origin}${previewBase}${encodeURIComponent(board.view)}/${path}${rev ? `?rev=${encodeURIComponent(rev)}` : ""}`;
+}
+
+/** The origin previews load from: the desktop shell's loopback service origin in the desktop app, else none (relative). */
+export function previewOrigin(desktop: boolean, serviceOrigin: string | null | undefined): string {
+  return desktop && serviceOrigin && LOOPBACK_ORIGIN.test(serviceOrigin) ? serviceOrigin : "";
 }
 
 export const STATUS_WORDS: Record<BoardStatus, { label: string; tone: "neutral" | "info" | "good" }> = {
@@ -53,9 +60,11 @@ export function PreviewFrame({ src, title, width, height, scale, interactive = t
     width={width} height={height} tabIndex={interactive ? 0 : -1} style={{ transform: `scale(${scale})` }} />;
 }
 
-export function BoardFrame({ board, previewBase, zoom, frameWidth, live, selected, baseTitle, onSelect, position }: {
+export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, live, selected, baseTitle, onSelect, position }: {
   board: BoardState;
   previewBase: string;
+  /** The service origin previews load from in the desktop app; empty in the browser (see previewOrigin). */
+  origin?: string;
   zoom: number;
   /** The width the frame renders at (the viewport preset, or the board's own width). */
   frameWidth: number;
@@ -85,7 +94,7 @@ export function BoardFrame({ board, previewBase, zoom, frameWidth, live, selecte
       {/* SVG width/height attributes size the box to the board at this zoom without inline lengths. */}
       <svg className="cv-sizer" aria-hidden="true" width={Math.max(1, frameWidth * zoom)} height={Math.max(1, board.h * zoom)} />
       {board.problem ? <BoardProblem board={board} />
-        : live && board.hash ? <PreviewFrame key={board.hash} src={previewSrc(previewBase, board)} title={board.title || board.id} width={frameWidth} height={board.h} scale={zoom} interactive={selected} />
+        : live && board.hash ? <PreviewFrame key={board.hash} src={previewSrc(previewBase, board, undefined, origin)} title={board.title || board.id} width={frameWidth} height={board.h} scale={zoom} interactive={selected} />
         : <div className="cv-placeholder" data-placeholder=""><span className="cv-cap">{live ? "Loading…" : "Preview loads when in view"}</span></div>}
     </div>
     {board.incoming && <span className="cv-cap cv-board__origin">{authorLabel(board.author)}{task ? <> · task <code className="cv-mono">{task}</code></> : null}{board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}</span>}

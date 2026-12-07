@@ -40,9 +40,10 @@ export function sectionAnchors(boards: LaidOutBoard[], titles: Map<string, strin
   }));
 }
 
-export function CanvasStage({ boards, previewBase, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, theme }: {
+export function CanvasStage({ boards, previewBase, origin, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, theme }: {
   boards: LaidOutBoard[];
   previewBase: string;
+  origin: string;
   view: BoardView;
   viewport: { width: number; height: number };
   stageRef: RefObject<HTMLElement>;
@@ -63,7 +64,7 @@ export function CanvasStage({ boards, previewBase, view, viewport, stageRef, han
       {sectionAnchors(boards, sections).map(s => <div key={s.id} className="cv-section" style={{ transform: `translate(${s.x * view.k}px, ${s.y * view.k}px)` }}>
         <span className="cv-section__label"><span className="cv-label">{s.title}</span><span className="cv-cap"> · {s.count} {s.count === 1 ? "board" : "boards"}</span></span>
       </div>)}
-      {boards.map(b => <BoardFrame key={b.key} board={b} previewBase={previewBase} zoom={view.k} frameWidth={b.frameWidth} live={live.has(b.key)}
+      {boards.map(b => <BoardFrame key={b.key} board={b} previewBase={previewBase} origin={origin} zoom={view.k} frameWidth={b.frameWidth} live={live.has(b.key)}
         selected={selected === b.key} baseTitle={b.variantOf ? titles.get(b.variantOf) : b.incoming ? titles.get(b.id) : undefined}
         onSelect={() => onSelect(b.key)} position={{ x: b.x * view.k, y: b.y * view.k }} />)}
     </div>

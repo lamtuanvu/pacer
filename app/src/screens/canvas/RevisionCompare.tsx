@@ -8,8 +8,8 @@ import { revisionAuthor, type NumberedRevision } from "./SidePanel";
 /** Each side is at most this wide on screen; the board is scaled to fit. */
 const SIDE_WIDTH = 480;
 
-export function RevisionCompare({ board, previewBase, older, newer, currentN, onRestore, onClose, busy }: {
-  board: BoardState; previewBase: string; older: NumberedRevision; newer: NumberedRevision; currentN: number;
+export function RevisionCompare({ board, previewBase, origin, older, newer, currentN, onRestore, onClose, busy }: {
+  board: BoardState; previewBase: string; origin: string; older: NumberedRevision; newer: NumberedRevision; currentN: number;
   onRestore: (revision: NumberedRevision) => void; onClose: () => void; busy: boolean;
 }) {
   const close = useRef<HTMLButtonElement>(null);
@@ -20,7 +20,7 @@ export function RevisionCompare({ board, previewBase, older, newer, currentN, on
     <figcaption className="cv-board__head cv-compare__caption"><span className="cv-board__title">{title(r)}</span><span className="cv-cap">· {revisionAuthor(r.author)} · {new Date(r.at).toLocaleString()}</span></figcaption>
     <div className="cv-board__box">
       <svg className="cv-sizer" aria-hidden="true" width={board.w * scale} height={board.h * scale} />
-      <PreviewFrame src={previewSrc(previewBase, board, r.hash)} title={`${board.title || board.id}, ${title(r)}`} width={board.w} height={board.h} scale={scale} />
+      <PreviewFrame src={previewSrc(previewBase, board, r.hash, origin)} title={`${board.title || board.id}, ${title(r)}`} width={board.w} height={board.h} scale={scale} />
     </div>
   </figure>;
   return <section className="cv-compare" aria-labelledby="cv-compare-title" onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>

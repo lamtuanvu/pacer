@@ -20,6 +20,8 @@ export interface StoreState {
   snapshot: SnapshotV2 | null; connectionRevision: number; connected: boolean; sessionEnded: boolean; needsSnapshot: boolean;
   invalidations: Record<string, number>; version: string | null;
   desktopBuildDiagnostic: 'unverified' | 'mismatch' | 'legacy' | 'unknown';
+  /** The loopback service origin the desktop shell talks to (it adds this to hello); null in the browser or an older shell. */
+  desktopServiceOrigin?: string | null;
   features: Features; jobs: Record<string, Job>; activity: ActivityEntry[];
   pluginStates: Record<string, { state: string; error: string | null }>;
   /** Recent canvas_project/canvas_board events, newest last, for the Canvas screen to apply by seq. */
@@ -30,9 +32,11 @@ export type StoreAction = { type: "waiting"; waiting: NonNullable<SnapshotV2["se
 const V1_EVENTS = ["budget", "task", "mode", "alert", "config", "reset"] as const;
 const TASK_CAP = 200, ACTIVITY_CAP = 200, CANVAS_CAP = 200;
 export function initialState(): StoreState {
-  return { snapshot: null, connectionRevision: 0, connected: false, sessionEnded: false, needsSnapshot: true, invalidations: {}, version: null, desktopBuildDiagnostic: 'unknown', features: { readModel: false, terminalEvents: false, ops: new Set() }, jobs: {}, activity: [], pluginStates: {} };
+  return { snapshot: null, connectionRevision: 0, connected: false, sessionEnded: false, needsSnapshot: true, invalidations: {}, version: null, desktopBuildDiagnostic: 'unknown', desktopServiceOrigin: null, features: { readModel: false, terminalEvents: false, ops: new Set() }, jobs: {}, activity: [], pluginStates: {} };
 }
 /** The 2.1 read model is on when the service says protocol >= 2.1 and announces attention events. */
+/** The only origin the desktop shell connects to: loopback by address, never "localhost". */
+export const LOOPBACK_ORIGIN = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
 export function featuresOf(hello: Hello): Features {
   const [major = 0, minor = 0] = hello.protocol.split(".").map(Number);
   return { readModel: (major > 2 || (major === 2 && minor >= 1)) && hello.events.includes("attention"), terminalEvents: hello.events.includes("terminal"), ops: new Set(hello.ops) };
@@ -119,7 +123,9 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
     case "hello": {
       const d = action.hello.desktopBuildDiagnostic;
       const diagnostic = isObj(d) && d.proof === "unverified" && (d.status === "mismatch" || d.status === "unverified" || d.status === "legacy") ? d.status : "unknown";
-      return { ...state, version: action.hello.pacer, desktopBuildDiagnostic: diagnostic, features: featuresOf(action.hello) };
+      const origin = action.hello.desktopServiceOrigin;
+      const desktopServiceOrigin = typeof origin === "string" && LOOPBACK_ORIGIN.test(origin) ? origin : null;
+      return { ...state, version: action.hello.pacer, desktopBuildDiagnostic: diagnostic, desktopServiceOrigin, features: featuresOf(action.hello) };
     }
     case "event": {
       const event = action.event;

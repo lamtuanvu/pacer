@@ -377,3 +377,37 @@ test("the stage scopes color-scheme with its theme", () => {
   expect(css).toContain('.cv-stage[data-theme="light"] { color-scheme: light; }');
   expect(css).toContain('.cv-stage[data-theme="dark"] { color-scheme: dark; }');
 });
+
+test("previewSrc stays relative in the browser and uses the shell's loopback origin in the desktop app", async () => {
+  const { previewSrc, previewOrigin } = await import("../app/src/screens/canvas/BoardFrame");
+  const board = { view: "task:t-1", file: "flows/sign in.html" };
+  expect(previewSrc("/canvas-preview/tok/", board)).toBe("/canvas-preview/tok/task%3At-1/flows/sign%20in.html");
+  expect(previewOrigin(false, "http://127.0.0.1:52835")).toBe("");
+  expect(previewOrigin(true, null)).toBe("");
+  expect(previewOrigin(true, "http://localhost:52835")).toBe("");
+  expect(previewOrigin(true, "http://evil.example")).toBe("");
+  const origin = previewOrigin(true, "http://127.0.0.1:52835");
+  expect(previewSrc("/canvas-preview/tok/", board, "a".repeat(64), origin)).toBe(`http://127.0.0.1:52835/canvas-preview/tok/task%3At-1/flows/sign%20in.html?rev=${"a".repeat(64)}`);
+});
+
+test("hello keeps a loopback desktopServiceOrigin and drops anything else", async () => {
+  const { reduceStore } = await import("../app/src/data/store");
+  const hello = (desktopServiceOrigin: unknown) => reduceStore(initialState(), { type: "hello", hello: { protocol: "3.0", pacer: "1", ops: [], events: [], desktopServiceOrigin } }).desktopServiceOrigin;
+  expect(hello("http://127.0.0.1:52835")).toBe("http://127.0.0.1:52835");
+  expect(hello("http://127.0.0.1:52835/app")).toBeNull();
+  expect(hello("https://example.com")).toBeNull();
+  expect(hello(undefined)).toBeNull();
+});
+
+test("in the desktop app the board frames load from the service origin", async () => {
+  g.__TAURI__ = { core: { invoke: async () => null } };
+  try {
+    const { container } = await open({ "canvas.project.get": () => spread() }, { projectId: PROJECT_ID }, stateWith({ desktopServiceOrigin: "http://127.0.0.1:52835" }));
+    expect(iframes(container).map(f => attr(f, "src"))).toEqual(["http://127.0.0.1:52835/canvas-preview/tok/base/sign-in-a.html", "http://127.0.0.1:52835/canvas-preview/tok/base/pricing.html"]);
+  } finally { delete g.__TAURI__; }
+});
+
+test("in the browser the frames stay relative even if a hello claimed an origin", async () => {
+  const { container } = await open({ "canvas.project.get": () => spread() }, { projectId: PROJECT_ID }, stateWith({ desktopServiceOrigin: "http://127.0.0.1:52835" }));
+  expect(attr(must(iframes(container)[0], "frame"), "src")).toBe("/canvas-preview/tok/base/sign-in-a.html");
+});
