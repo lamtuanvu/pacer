@@ -28,6 +28,9 @@ export function storedContext(text: string | null): ContextFigure | null {
   } catch { return null; }
 }
 
+/** Whether a model id is a plain identifier: it can be an argument's value, never a flag or a second argument. */
+export const isModelId = (id: string): boolean => ID.test(id);
+
 /** One model entry, or null when its id is not a plain identifier. The name is one line of at most 80 characters. */
 export function cleanModel(id: unknown, name: unknown): AssistantModel | null {
   if (typeof id !== "string" || !ID.test(id)) return null;

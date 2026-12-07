@@ -4,7 +4,7 @@
 //! plugin call and its stream live in the TypeScript process. Inputs only
 //! TypeScript reproduces stay forwarded: work grants, Orca
 //! worktree callers, stored settings that fail the Zod schemas, strategies the
-//! Rust loader cannot read, saving an account on the executor backend, and a configured `assistant.status` whose admission
+//! Rust loader cannot read, saving an account on the executor backend or a model, and a configured `assistant.status` whose admission
 //! needs the cached usage status.
 #![allow(clippy::result_large_err)]
 use chrono::{Duration, LocalResult, TimeZone};
@@ -106,7 +106,9 @@ pub fn assistant_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
                 Some(backend) => backend == "executor",
                 None => executor_backend(ctx),
             };
-            !usable() || (account && (strategy(ctx).is_none() || executor()))
+            // Which models an account offers is the core's to say too.
+            let model = params.get("model").is_some_and(Value::is_string);
+            !usable() || model || (account && (strategy(ctx).is_none() || executor()))
         }
         // An executor backend's admission needs its ask-mode check, which the core keeps.
         "assistant.status" => executor_backend(ctx) || !matches!(status(ctx), Ok(Some(_))),
@@ -344,7 +346,20 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
         "runner",
         settings.runner.as_ref().map(|r| json!(r)).as_ref(),
     );
-    // Match TypeScript key order: liveTools after account/runner.
+    if account.is_some() {
+        out.insert("backend".into(), json!(settings.backend));
+    }
+    put(
+        &mut out,
+        "model",
+        settings
+            .model
+            .as_ref()
+            .filter(|m| !m.is_empty())
+            .map(|m| json!(m))
+            .as_ref(),
+    );
+    // Match TypeScript key order: liveTools after where it runs.
     out.insert("liveTools".into(), json!(live_tools));
     out.insert("reason".into(), json!(refusal.0));
     out.insert("hint".into(), json!(refusal.1));
@@ -390,6 +405,9 @@ pub fn assistant_settings_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let Params::Settings(p) = parse("assistant.settings.set", params)? else {
             unreachable!("settings params")
         };
+        if p.model.as_ref().is_some_and(Option::is_some) {
+            return Err(unavailable("a model choice requires the TypeScript core"));
+        }
         if let Some(account) = p.account.as_deref() {
             let strategy = strategy(ctx)
                 .ok_or_else(|| unavailable("the strategy requires the TypeScript loader"))?;
@@ -408,17 +426,7 @@ pub fn assistant_settings_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 .hint("Add one in Settings › Accounts."));
             }
         }
-        let write = with_db(ctx, |db| {
-            assistant::write_settings(
-                db,
-                p.runner,
-                p.account,
-                p.backend,
-                p.limits,
-                p.retention,
-                p.expect_rev,
-            )
-        })?;
+        let write = with_db(ctx, |db| assistant::write_settings(db, p))?;
         match write {
             SettingsWrite::Saved(settings) => Ok(settings.to_json()),
             SettingsWrite::Conflict(rev) => {

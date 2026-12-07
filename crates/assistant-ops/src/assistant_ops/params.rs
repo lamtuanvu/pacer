@@ -2,24 +2,15 @@
 //! keys are stripped, as `z.object` does.
 use super::MAX_SAFE;
 use pacer_foundation::api::{Code, CoreError};
-use pacer_store::assistant::{Field, LIMITS, RETENTION};
+use pacer_store::assistant::{Field, LIMITS, RETENTION, SettingsChange};
 use serde_json::{Map, Value, json};
 
 const STATES: [&str; 4] = ["done", "failed", "dismissed", "stale"];
 const BACKENDS: [&str; 2] = ["pacer", "executor"];
 
-pub(crate) struct SettingsParams {
-    pub runner: Option<String>,
-    pub account: Option<String>,
-    pub limits: Option<Vec<i64>>,
-    pub retention: Option<Vec<i64>>,
-    pub expect_rev: i64,
-    pub backend: Option<String>,
-}
-
 pub(crate) enum Params {
     Empty,
-    Settings(SettingsParams),
+    Settings(SettingsChange),
     Page {
         before: Option<f64>,
         limit: Option<i64>,
@@ -133,8 +124,13 @@ impl Issues {
         Some(n as i64)
     }
 
-    /// `schema.partial().optional()`: absent fields take their defaults.
-    fn fields(&mut self, path: &str, value: Option<&Value>, fields: &[Field]) -> Option<Vec<i64>> {
+    /// `z.object(fields).partial().optional()`: an absent field is left alone.
+    fn fields(
+        &mut self,
+        path: &str,
+        value: Option<&Value>,
+        fields: &[Field],
+    ) -> Option<Vec<Option<i64>>> {
         let value = value?;
         let Some(map) = value.as_object() else {
             self.push(
@@ -146,14 +142,14 @@ impl Issues {
             );
             return None;
         };
-        let parsed: Vec<Option<i64>> = fields
+        let parsed = fields
             .iter()
             .map(|f| match map.get(f.name) {
-                None => Some(f.default),
+                None => None,
                 v => self.int(&format!("{path}.{}", f.name), v, f.min, false, Some(f.max)),
             })
             .collect();
-        parsed.into_iter().collect()
+        Some(parsed)
     }
 
     fn nullable_string(&mut self, path: &str, value: Option<&Value>, max: usize) -> Option<String> {
@@ -301,9 +297,15 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
                     }
                 },
             };
-            Params::Settings(SettingsParams {
+            // `model: z.string().min(1).max(100).nullable().optional()`: absent keeps it, null clears it.
+            let model = match p.get("model") {
+                None => None,
+                value => Some(issues.nullable_string("model", value, 100)),
+            };
+            Params::Settings(SettingsChange {
                 runner,
                 account,
+                model,
                 limits,
                 retention,
                 expect_rev: expect_rev.unwrap_or(0),

@@ -52,8 +52,29 @@ fn param_issues_match_zod_text_and_order() {
     let Params::Settings(p) = parse(set, json!({"runner":null,"account":null,"expect_rev":1,"limits":{"maxInputTokens":5000,"x":1},"extra":1})).unwrap() else {
         panic!("settings")
     };
-    assert_eq!(p.limits, Some(vec![5000, 8000, 6, 50, 120_000]));
+    assert_eq!(p.limits, Some(vec![Some(5000), None, None, None, None]));
     assert_eq!(p.retention, None);
+    assert_eq!(p.model, None);
+    let base = json!({"runner":null,"account":null,"expect_rev":1});
+    for (model, parsed) in [(json!(null), None), (json!("m1"), Some("m1".to_owned()))] {
+        let mut params = base.clone();
+        params["model"] = model;
+        let Params::Settings(p) = parse(set, params).unwrap() else {
+            panic!("settings")
+        };
+        assert_eq!(p.model, Some(parsed));
+    }
+    let mut bad = base.clone();
+    bad["model"] = json!("");
+    assert_eq!(
+        message(set, bad.clone()),
+        "model: Too small: expected string to have >=1 characters"
+    );
+    bad["model"] = json!(5);
+    assert_eq!(
+        message(set, bad),
+        "model: Invalid input: expected string, received number"
+    );
     assert_eq!(
         message("assistant.settings.get", json!([])),
         "params: Invalid input: expected object, received array"
@@ -274,4 +295,8 @@ async fn saving_an_account_on_the_executor_backend_stays_with_the_core() {
     assert!(!stays(
         json!({"runner":null,"account":"ep","backend":"pacer","expect_rev":2})
     ));
+    // Which models an account offers is the core's to say; clearing the choice is not.
+    let choice = |model: Value| json!({"runner":null,"account":"ep","backend":"pacer","model":model,"expect_rev":2});
+    assert!(stays(choice(json!("m1"))));
+    assert!(!stays(choice(json!(null))));
 }

@@ -283,3 +283,20 @@ test.skipIf(!front)("over stdio a native ask and cancel reach the turn in that c
     expect(log).toContain("native assistant.cancel");
   } finally { chat.release(); chat.server.stop(true); h.done(); }
 }, 180_000);
+
+test.skipIf(!front)("the runs-on panel's saves work through the front door: a Claude Code account, its model, and a partial save", async () => {
+  const h = makeHome();
+  configured(h, 1);
+  const door = await stdio(h);
+  try {
+    const get = async () => (await door.call("assistant.settings.get", {})).json.result;
+    const set = async (params: object) => (await door.call("assistant.settings.set", { runner: null, expect_rev: (await get()).rev, ...params })).json;
+    const claude = { account: "claude-code", backend: "executor" };
+    expect(await set({ ...claude, limits: { maxToolRounds: 2 } })).toMatchObject({ result: { ...claude, model: null } });
+    expect(await get()).toMatchObject({ ...claude, limits: { maxToolRounds: 2, turnsPerDay: 50 } });
+    expect(await set({ ...claude, model: "nope" })).toMatchObject({ error: { data: { code: "invalid_input", hint: "Its models are listed after its first answer." } } });
+    expect(await set({ account: "ep", backend: "pacer", model: "m1", limits: { turnsPerDay: 9 } })).toMatchObject({ result: { account: "ep", model: "m1" } });
+    expect(await get()).toMatchObject({ account: "ep", backend: "pacer", model: "m1", limits: { maxToolRounds: 2, turnsPerDay: 9 } });
+    expect(await set({ account: "ep", backend: "pacer", model: null })).toMatchObject({ result: { model: null, limits: { turnsPerDay: 9 } } });
+  } finally { await door.stop(); h.done(); }
+}, 60_000);

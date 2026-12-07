@@ -1870,31 +1870,26 @@ impl ::std::default::Default for AssistantSettingsGetParams {
 ///      "type": "object",
 ///      "properties": {
 ///        "deadlineMs": {
-///          "default": 120000,
 ///          "type": "integer",
 ///          "maximum": 120000.0,
 ///          "minimum": 1000.0
 ///        },
 ///        "maxInputTokens": {
-///          "default": 32000,
 ///          "type": "integer",
 ///          "maximum": 200000.0,
 ///          "minimum": 1000.0
 ///        },
 ///        "maxOutputTokens": {
-///          "default": 8000,
 ///          "type": "integer",
 ///          "maximum": 32000.0,
 ///          "minimum": 100.0
 ///        },
 ///        "maxToolRounds": {
-///          "default": 6,
 ///          "type": "integer",
 ///          "maximum": 6.0,
 ///          "minimum": 0.0
 ///        },
 ///        "turnsPerDay": {
-///          "default": 50,
 ///          "type": "integer",
 ///          "maximum": 1000.0,
 ///          "minimum": 1.0
@@ -1902,17 +1897,27 @@ impl ::std::default::Default for AssistantSettingsGetParams {
 ///      },
 ///      "additionalProperties": false
 ///    },
+///    "model": {
+///      "anyOf": [
+///        {
+///          "type": "string",
+///          "maxLength": 100,
+///          "minLength": 1
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "retention": {
 ///      "type": "object",
 ///      "properties": {
 ///        "conversations": {
-///          "default": 200,
 ///          "type": "integer",
 ///          "maximum": 1000.0,
 ///          "minimum": 1.0
 ///        },
 ///        "days": {
-///          "default": 30,
 ///          "type": "integer",
 ///          "maximum": 365.0,
 ///          "minimum": 1.0
@@ -1946,6 +1951,8 @@ pub struct AssistantSettingsSetParams {
     pub expect_rev: ::std::num::NonZeroU64,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limits: ::std::option::Option<AssistantSettingsSetParamsLimits>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub model: ::std::option::Option<AssistantSettingsSetParamsModel>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub retention: ::std::option::Option<AssistantSettingsSetParamsRetention>,
     pub runner: ::std::option::Option<AssistantSettingsSetParamsRunner>,
@@ -2076,31 +2083,26 @@ impl ::std::convert::TryFrom<&str> for AssistantSettingsSetParamsBackend {
 ///  "type": "object",
 ///  "properties": {
 ///    "deadlineMs": {
-///      "default": 120000,
 ///      "type": "integer",
 ///      "maximum": 120000.0,
 ///      "minimum": 1000.0
 ///    },
 ///    "maxInputTokens": {
-///      "default": 32000,
 ///      "type": "integer",
 ///      "maximum": 200000.0,
 ///      "minimum": 1000.0
 ///    },
 ///    "maxOutputTokens": {
-///      "default": 8000,
 ///      "type": "integer",
 ///      "maximum": 32000.0,
 ///      "minimum": 100.0
 ///    },
 ///    "maxToolRounds": {
-///      "default": 6,
 ///      "type": "integer",
 ///      "maximum": 6.0,
 ///      "minimum": 0.0
 ///    },
 ///    "turnsPerDay": {
-///      "default": 50,
 ///      "type": "integer",
 ///      "maximum": 1000.0,
 ///      "minimum": 1.0
@@ -2115,36 +2117,100 @@ impl ::std::convert::TryFrom<&str> for AssistantSettingsSetParamsBackend {
 pub struct AssistantSettingsSetParamsLimits {
     #[serde(
         rename = "deadlineMs",
-        default = "defaults::default_u64::<i64, 120000>"
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub deadline_ms: i64,
+    pub deadline_ms: ::std::option::Option<i64>,
     #[serde(
         rename = "maxInputTokens",
-        default = "defaults::default_u64::<i64, 32000>"
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub max_input_tokens: i64,
+    pub max_input_tokens: ::std::option::Option<i64>,
     #[serde(
         rename = "maxOutputTokens",
-        default = "defaults::default_u64::<i64, 8000>"
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub max_output_tokens: i64,
-    #[serde(rename = "maxToolRounds", default = "defaults::default_u64::<i64, 6>")]
-    pub max_tool_rounds: i64,
+    pub max_output_tokens: ::std::option::Option<i64>,
+    #[serde(
+        rename = "maxToolRounds",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_tool_rounds: ::std::option::Option<i64>,
     #[serde(
         rename = "turnsPerDay",
-        default = "defaults::default_nzu64::<::std::num::NonZeroU64, 50>"
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub turns_per_day: ::std::num::NonZeroU64,
+    pub turns_per_day: ::std::option::Option<::std::num::NonZeroU64>,
 }
 impl ::std::default::Default for AssistantSettingsSetParamsLimits {
     fn default() -> Self {
         Self {
-            deadline_ms: defaults::default_u64::<i64, 120000>(),
-            max_input_tokens: defaults::default_u64::<i64, 32000>(),
-            max_output_tokens: defaults::default_u64::<i64, 8000>(),
-            max_tool_rounds: defaults::default_u64::<i64, 6>(),
-            turns_per_day: defaults::default_nzu64::<::std::num::NonZeroU64, 50>(),
+            deadline_ms: Default::default(),
+            max_input_tokens: Default::default(),
+            max_output_tokens: Default::default(),
+            max_tool_rounds: Default::default(),
+            turns_per_day: Default::default(),
         }
+    }
+}
+///`AssistantSettingsSetParamsModel`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 100,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AssistantSettingsSetParamsModel(::std::string::String);
+impl ::std::ops::Deref for AssistantSettingsSetParamsModel {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AssistantSettingsSetParamsModel> for ::std::string::String {
+    fn from(value: AssistantSettingsSetParamsModel) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AssistantSettingsSetParamsModel {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 100usize {
+            return Err("longer than 100 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for AssistantSettingsSetParamsModel {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AssistantSettingsSetParamsModel {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 ///`AssistantSettingsSetParamsRetention`
@@ -2156,13 +2222,11 @@ impl ::std::default::Default for AssistantSettingsSetParamsLimits {
 ///  "type": "object",
 ///  "properties": {
 ///    "conversations": {
-///      "default": 200,
 ///      "type": "integer",
 ///      "maximum": 1000.0,
 ///      "minimum": 1.0
 ///    },
 ///    "days": {
-///      "default": 30,
 ///      "type": "integer",
 ///      "maximum": 365.0,
 ///      "minimum": 1.0
@@ -2175,16 +2239,16 @@ impl ::std::default::Default for AssistantSettingsSetParamsLimits {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct AssistantSettingsSetParamsRetention {
-    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 200>")]
-    pub conversations: ::std::num::NonZeroU64,
-    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 30>")]
-    pub days: ::std::num::NonZeroU64,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub conversations: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub days: ::std::option::Option<::std::num::NonZeroU64>,
 }
 impl ::std::default::Default for AssistantSettingsSetParamsRetention {
     fn default() -> Self {
         Self {
-            conversations: defaults::default_nzu64::<::std::num::NonZeroU64, 200>(),
-            days: defaults::default_nzu64::<::std::num::NonZeroU64, 30>(),
+            conversations: Default::default(),
+            days: Default::default(),
         }
     }
 }
@@ -2611,22 +2675,5 @@ impl ::std::convert::From<PacerClientProtocol> for ::serde_json::Value {
 impl ::std::convert::From<::serde_json::Value> for PacerClientProtocol {
     fn from(value: ::serde_json::Value) -> Self {
         Self(value)
-    }
-}
-/// Generation of default values for serde.
-pub mod defaults {
-    pub(super) fn default_u64<T, const V: u64>() -> T
-    where
-        T: ::std::convert::TryFrom<u64>,
-        <T as ::std::convert::TryFrom<u64>>::Error: ::std::fmt::Debug,
-    {
-        T::try_from(V).unwrap()
-    }
-    pub(super) fn default_nzu64<T, const V: u64>() -> T
-    where
-        T: ::std::convert::TryFrom<::std::num::NonZeroU64>,
-        <T as ::std::convert::TryFrom<::std::num::NonZeroU64>>::Error: ::std::fmt::Debug,
-    {
-        T::try_from(::std::num::NonZeroU64::try_from(V).unwrap()).unwrap()
     }
 }

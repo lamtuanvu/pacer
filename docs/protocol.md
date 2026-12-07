@@ -1420,7 +1420,7 @@ Params JSON Schema:
 
 ### `assistant.conversations`
 
-A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.
+A page of assistant conversations, newest first, each with the account and backend it runs on and whether a turn is still running.
 
 Params JSON Schema:
 
@@ -1518,7 +1518,7 @@ Params JSON Schema:
 
 ### `assistant.settings.get`
 
-The assistant's account, backend, limits and retention, with a revision for assistant.settings.set.
+The assistant's account, backend, model, limits and retention, with a revision for assistant.settings.set.
 
 Params JSON Schema:
 
@@ -1533,7 +1533,7 @@ Params JSON Schema:
 
 ### `assistant.settings.set`
 
-Choose the account and backend the assistant answers on, and its limits and retention. Needs the current revision.
+Choose the account and backend the assistant answers on, its model, and its limits and retention. Needs the current revision. An absent `backend` or limit keeps its value. `model` is one the account offers, or null for its default; absent keeps it unless the account, backend or runner changes. A chat stays where it started: after a change, ask in a new one.
 
 Params JSON Schema:
 
@@ -1570,31 +1570,26 @@ Params JSON Schema:
       "type": "object",
       "properties": {
         "maxInputTokens": {
-          "default": 32000,
           "type": "integer",
           "minimum": 1000,
           "maximum": 200000
         },
         "maxOutputTokens": {
-          "default": 8000,
           "type": "integer",
           "minimum": 100,
           "maximum": 32000
         },
         "maxToolRounds": {
-          "default": 6,
           "type": "integer",
           "minimum": 0,
           "maximum": 6
         },
         "turnsPerDay": {
-          "default": 50,
           "type": "integer",
           "minimum": 1,
           "maximum": 1000
         },
         "deadlineMs": {
-          "default": 120000,
           "type": "integer",
           "minimum": 1000,
           "maximum": 120000
@@ -1606,13 +1601,11 @@ Params JSON Schema:
       "type": "object",
       "properties": {
         "days": {
-          "default": 30,
           "type": "integer",
           "minimum": 1,
           "maximum": 365
         },
         "conversations": {
-          "default": 200,
           "type": "integer",
           "minimum": 1,
           "maximum": 1000
@@ -1630,6 +1623,18 @@ Params JSON Schema:
       "enum": [
         "pacer",
         "executor"
+      ]
+    },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        {
+          "type": "null"
+        }
       ]
     }
   },

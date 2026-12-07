@@ -394,6 +394,8 @@ describe("fork", () => {
     const ctx = fakeCtx();
     const a = make(ctx, undefined, "One");
     expect(listConversations(ctx)[0]).toMatchObject({ id: a.conversationId, account: "ep", running: false });
+    // A chat from before its account was recorded goes by its newest turn.
+    assistantDatabase(ctx).run("UPDATE assistant_conversations SET account=NULL");
     startTurn(ctx, { conversationId: a.conversationId, question: "Two", scope: dispatch, account: "other" });
     expect(listConversations(ctx)[0]).toMatchObject({ account: "other", running: true });
   });

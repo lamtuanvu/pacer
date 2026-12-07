@@ -14,7 +14,7 @@ mod tool_lines;
 type Result<T> = std::result::Result<T, StoreError>;
 
 const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS assistant_settings(id INTEGER PRIMARY KEY CHECK(id=1), runner TEXT, account TEXT, backend TEXT, limits TEXT NOT NULL, retention TEXT NOT NULL, rev INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS assistant_settings(id INTEGER PRIMARY KEY CHECK(id=1), runner TEXT, account TEXT, backend TEXT, limits TEXT NOT NULL, retention TEXT NOT NULL, rev INTEGER NOT NULL, model TEXT);
     CREATE TABLE IF NOT EXISTS assistant_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
     CREATE INDEX IF NOT EXISTS assistant_conversations_updated ON assistant_conversations(updated_at);
     CREATE TABLE IF NOT EXISTS assistant_turns(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE, seq INTEGER NOT NULL, at REAL NOT NULL,
@@ -63,6 +63,8 @@ pub struct Settings {
     pub account: Option<String>,
     /// `pacer` unless the stored row names `executor`; a row written before the column exists reads as `pacer`.
     pub backend: String,
+    /// The model chosen for this account; `None` leaves it to the account.
+    pub model: Option<String>,
     pub limits: Vec<i64>,
     pub retention: Vec<i64>,
     pub rev: i64,
@@ -73,6 +75,7 @@ impl Settings {
             runner: None,
             account: None,
             backend: "pacer".to_owned(),
+            model: None,
             limits: LIMITS.iter().map(|f| f.default).collect(),
             retention: RETENTION.iter().map(|f| f.default).collect(),
             rev: 1,
@@ -98,7 +101,7 @@ impl Settings {
     }
     /// `AssistantSettings` as `readSettings` returns it.
     pub fn to_json(&self) -> Value {
-        json!({"runner":self.runner,"account":self.account,"backend":self.backend,"limits":self.limits_json(),"retention":self.retention_json(),"rev":self.rev})
+        json!({"runner":self.runner,"account":self.account,"backend":self.backend,"model":self.model,"limits":self.limits_json(),"retention":self.retention_json(),"rev":self.rev})
     }
 }
 
@@ -186,6 +189,9 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
     if !columns.iter().any(|column| column == "backend") {
         db.execute_batch("ALTER TABLE assistant_settings ADD COLUMN backend TEXT")?;
     }
+    if !columns.iter().any(|column| column == "model") {
+        db.execute_batch("ALTER TABLE assistant_settings ADD COLUMN model TEXT")?;
+    }
     // The backend's resume handle per conversation (spec §6), added the same way TypeScript adds it.
     let mut probe = db.prepare("PRAGMA table_info(assistant_conversations)")?;
     let columns = probe
@@ -205,6 +211,14 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
     if !columns.iter().any(|column| column == "summary_upto") {
         db.execute_batch("ALTER TABLE assistant_conversations ADD COLUMN summary_upto INTEGER")?;
     }
+    // Where a conversation runs, recorded when it starts; added the same way TypeScript adds it.
+    for column in ["account", "backend"] {
+        if !columns.iter().any(|c| c == column) {
+            db.execute_batch(&format!(
+                "ALTER TABLE assistant_conversations ADD COLUMN {column} TEXT"
+            ))?;
+        }
+    }
     // Which CLI reported an account's models, added the same way TypeScript adds it.
     let mut probe = db.prepare("PRAGMA table_info(assistant_models)")?;
     let columns = probe
@@ -221,7 +235,7 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
 pub fn read_settings(db: &Connection) -> Result<Option<Settings>> {
     let row = db
         .query_row(
-            "SELECT runner,account,backend,limits,retention,rev FROM assistant_settings WHERE id=1",
+            "SELECT runner,account,backend,limits,retention,rev,model FROM assistant_settings WHERE id=1",
             [],
             |r| {
                 Ok((
@@ -231,11 +245,12 @@ pub fn read_settings(db: &Connection) -> Result<Option<Settings>> {
                     r.get::<_, SqlValue>(3)?,
                     r.get::<_, SqlValue>(4)?,
                     r.get::<_, SqlValue>(5)?,
+                    r.get::<_, SqlValue>(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((runner, account, backend, limits, retention, rev)) = row else {
+    let Some((runner, account, backend, limits, retention, rev, model)) = row else {
         return Ok(Some(Settings::defaults()));
     };
     let text = |v: SqlValue| match v {
@@ -256,6 +271,7 @@ pub fn read_settings(db: &Connection) -> Result<Option<Settings>> {
             runner: text(runner)?,
             account: text(account)?,
             backend: backend_name(backend),
+            model: text(model)?,
             limits: fields(limits, &LIMITS)?,
             retention: fields(retention, &RETENTION)?,
             rev: rev?,
@@ -277,35 +293,59 @@ pub enum SettingsWrite {
     Unusable,
 }
 
-/// `writeSettings`. A present `limits` or `retention` is already a full,
-/// default-filled object (`schema.partial()` applies field defaults). An absent `backend`
-/// keeps the stored choice, so an older client's save never moves a turn to another backend.
-pub fn write_settings(
-    db: &Connection,
-    runner: Option<String>,
-    account: Option<String>,
-    backend: Option<String>,
-    limits: Option<Vec<i64>>,
-    retention: Option<Vec<i64>>,
-    expect_rev: i64,
-) -> Result<SettingsWrite> {
+/// What `writeSettings` is given.
+#[derive(Default)]
+pub struct SettingsChange {
+    pub runner: Option<String>,
+    pub account: Option<String>,
+    /// Absent keeps the stored choice, so an older client's save never moves a turn to another backend.
+    pub backend: Option<String>,
+    /// Absent keeps the model while the account, backend and runner stay; `Some(None)` clears it.
+    pub model: Option<Option<String>>,
+    /// In `LIMITS` order; an absent field keeps its value.
+    pub limits: Option<Vec<Option<i64>>>,
+    /// In `RETENTION` order; an absent field keeps its value.
+    pub retention: Option<Vec<Option<i64>>>,
+    pub expect_rev: i64,
+}
+
+/// `{ ...stored, ...patch }` over one list of fields.
+fn patched(stored: Vec<i64>, patch: Option<Vec<Option<i64>>>) -> Vec<i64> {
+    let patch = patch.unwrap_or_default();
+    stored
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| patch.get(i).copied().flatten().unwrap_or(value))
+        .collect()
+}
+
+/// `writeSettings`.
+pub fn write_settings(db: &Connection, change: SettingsChange) -> Result<SettingsWrite> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     let Some(current) = read_settings(&tx)? else {
         return Ok(SettingsWrite::Unusable);
     };
-    if current.rev != expect_rev {
+    if current.rev != change.expect_rev {
         return Ok(SettingsWrite::Conflict(current.rev));
     }
+    let backend = change.backend.unwrap_or_else(|| current.backend.clone());
+    let moved = change.account != current.account
+        || backend != current.backend
+        || change.runner != current.runner;
     let next = Settings {
-        runner,
-        account,
-        backend: backend.unwrap_or(current.backend),
-        limits: limits.unwrap_or(current.limits),
-        retention: retention.unwrap_or(current.retention),
+        runner: change.runner,
+        account: change.account,
+        backend,
+        // A model belongs to where it was chosen.
+        model: change
+            .model
+            .unwrap_or(if moved { None } else { current.model }),
+        limits: patched(current.limits, change.limits),
+        retention: patched(current.retention, change.retention),
         rev: current.rev + 1,
     };
-    tx.execute("INSERT INTO assistant_settings(id,runner,account,backend,limits,retention,rev) VALUES(1,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET runner=excluded.runner,account=excluded.account,backend=excluded.backend,limits=excluded.limits,retention=excluded.retention,rev=excluded.rev",
-        params![next.runner, next.account, next.backend, next.limits_json().to_string(), next.retention_json().to_string(), next.rev])?;
+    tx.execute("INSERT INTO assistant_settings(id,runner,account,backend,limits,retention,rev,model) VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET runner=excluded.runner,account=excluded.account,backend=excluded.backend,limits=excluded.limits,retention=excluded.retention,rev=excluded.rev,model=excluded.model",
+        params![next.runner, next.account, next.backend, next.limits_json().to_string(), next.retention_json().to_string(), next.rev, next.model])?;
     tx.commit()?;
     Ok(SettingsWrite::Saved(next))
 }
@@ -350,17 +390,19 @@ pub fn checkpoint(db: &Connection) {
     let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
 }
 
-/// `listConversations`: newest first, before an `updated_at` bound, with the account of the newest turn
-/// and whether that turn is still running.
+/// `listConversations`: newest first, before an `updated_at` bound, with the account and backend it runs on
+/// (the newest turn's account, on an unknown backend, when that was not recorded) and whether a turn is running.
 pub fn conversations(db: &Connection, before: f64, limit: i64) -> Result<Vec<Value>> {
     let mut stmt = db.prepare("SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM assistant_turns t WHERE t.conversation_id=c.id) AS turns,
-      (SELECT t.account FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS account,
-      (SELECT t.state FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS state
+      COALESCE(c.account,(SELECT t.account FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1)) AS account,
+      (SELECT t.state FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS state, c.backend
      FROM assistant_conversations c WHERE c.updated_at<? ORDER BY c.updated_at DESC LIMIT ?")?;
     let rows = stmt
         .query_map(params![js_bound(before), limit], |r| {
             let state: Option<String> = r.get(5)?;
-            Ok(json!({"id":sql_json(r.get(0)?),"title":sql_json(r.get(1)?),"updatedAt":sql_json(r.get(2)?),"turns":sql_json(r.get(3)?),"account":sql_json(r.get(4)?),"running":state.as_deref()==Some("running")}))
+            let backend: Option<String> = r.get(6)?;
+            let backend = backend.filter(|b| b == "pacer" || b == "executor");
+            Ok(json!({"id":sql_json(r.get(0)?),"title":sql_json(r.get(1)?),"updatedAt":sql_json(r.get(2)?),"turns":sql_json(r.get(3)?),"account":sql_json(r.get(4)?),"backend":backend,"running":state.as_deref()==Some("running")}))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
@@ -586,15 +628,17 @@ pub fn fork_conversation(
     stringify: impl Fn(&Value) -> String,
 ) -> Result<Fork> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-    let Some((title, summary, summary_upto)) = tx
+    let Some((title, account, backend, summary, summary_upto)) = tx
         .query_row(
-            "SELECT title,summary,summary_upto FROM assistant_conversations WHERE id=?",
+            "SELECT title,account,backend,summary,summary_upto FROM assistant_conversations WHERE id=?",
             [id],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
                 ))
             },
         )
@@ -619,12 +663,14 @@ pub fn fork_conversation(
     let conversation = format!("conv-{}", short_id());
     let summary = summary.filter(|s| !s.is_empty() && summary_upto.unwrap_or(0) <= last);
     tx.execute(
-        "INSERT INTO assistant_conversations(id,title,created_at,updated_at,summary,summary_upto) VALUES(?,?,?,?,?,?)",
+        "INSERT INTO assistant_conversations(id,title,created_at,updated_at,account,backend,summary,summary_upto) VALUES(?,?,?,?,?,?,?,?)",
         params![
             conversation,
             format!("{title} (copy)"),
             js_bound(now),
             js_bound(now),
+            account,
+            backend,
             summary,
             summary_upto.filter(|_| summary.is_some())
         ],
