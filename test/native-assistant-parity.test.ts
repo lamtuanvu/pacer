@@ -213,6 +213,9 @@ test("native assistant.fork matches TypeScript results, errors and tables, apart
     ["assistant.fork", {id: "nope"}, forkable],
     ["assistant.fork", {id: "c-a"}, history],
     ["assistant.fork", {id: "c-j"}, all(history, journal)],
+    // The summary stands in for turns 1 and 2, or (a seeded chat) for none; the context figure stays behind.
+    ...[["turn-f1", 2], ["turn-f2", 2], [undefined, 2], ["turn-f1", 0]].map(([uptoTurnId, upto]) => ["assistant.fork", {id: "c-f", uptoTurnId},
+      all(forkable, (home: string) => db(home).query("UPDATE assistant_conversations SET summary='So far ✓',summary_upto=?,context='{\"used\":1,\"max\":2}' WHERE id='c-f'").run(upto as number))] as Case),
     ["assistant.fork", {}],
     ["assistant.fork", {id: "", uptoTurnId: 1}],
     ["assistant.fork", {id: "c-f", uptoTurnId: ""}, forkable],

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildCard } from "../src/assistant/actions";
 import { createRedactor } from "../src/assistant/redact";
-import { assistantDatabase, conversationTurns, deleteConversations, enforceRetention, finishTurn, forkConversation, getTurn, listConversations, readBackendSession, readSettings, settleInterruptedTurns, startTurn, turnsToday, usageToday, writeBackendSession, writeSettings } from "../src/assistant/store";
+import { assistantDatabase, conversationTurns, conversationWindow, readConversationContext, readSummary, unsummarised, writeConversationContext, writeSummary, deleteConversations, enforceRetention, finishTurn, forkConversation, getTurn, listConversations, readBackendSession, readSettings, settleInterruptedTurns, startTurn, turnsToday, usageToday, writeBackendSession, writeSettings } from "../src/assistant/store";
 import { RESULT_CAP_BYTES, READ_TOOLS, runReadTool, type ReadOp } from "../src/assistant/tools";
 import type { AssistantScope } from "../src/assistant/types";
 import type { JournalItem } from "../src/assistant/journal";
@@ -319,6 +319,29 @@ describe("fork", () => {
     expect(readBackendSession(ctx, a.conversationId)).not.toBeNull();
     expect(listConversations(ctx).find(c => c.id === conversationId)?.title).toBe("First (copy)");
     expect(b.conversationId).toBe(a.conversationId);
+  });
+  test("a fork takes the summary along only with every turn it stands in for, and never the context figure", () => {
+    const ctx = fakeCtx();
+    const a = make(ctx, undefined, "One"), b = make(ctx, a.conversationId, "Two");
+    make(ctx, a.conversationId, "Three");
+    const based = unsummarised(ctx, a.conversationId, null)!;
+    expect(writeSummary(ctx, a.conversationId, based, { text: "They said one and two.", upto: 2 })).toBe(true);
+    writeConversationContext(ctx, a.conversationId, { used: 10, max: 100, estimated: false });
+    for (const upto of [undefined, b.turnId]) {
+      const copy = forkConversation(ctx, a.conversationId, upto).conversationId;
+      expect(readSummary(ctx, copy)).toEqual({ text: "They said one and two.", upto: 2 });
+      expect(readConversationContext(ctx, copy)).toBeNull();
+      // What the copy sends is what the original would: the turns after the summary.
+      expect(conversationWindow(ctx, copy, "").map(t => t.question)).toEqual(upto ? [] : ["Three"]);
+    }
+    // The summary covers a turn the copy leaves out: the copy sends its turns in full instead.
+    const early = forkConversation(ctx, a.conversationId, a.turnId).conversationId;
+    expect(readSummary(ctx, early)).toBeNull();
+    expect(conversationWindow(ctx, early, "").map(t => t.question)).toEqual(["One"]);
+    // A seeded chat's summary covers none of its own turns, so any fork keeps it.
+    const seeded = startTurn(ctx, { seedFrom: a.conversationId, question: "Seeded", scope: dispatch, account: "ep" });
+    finishTurn(ctx, seeded.turnId, { state: "done", answer: "A" });
+    expect(readSummary(ctx, forkConversation(ctx, seeded.conversationId, seeded.turnId).conversationId)).toEqual({ text: "They said one and two.", upto: 0 });
   });
   test("asking in the fork leaves the original alone, and a fork spends no usage", () => {
     const ctx = fakeCtx();

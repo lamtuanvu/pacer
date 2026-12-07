@@ -273,13 +273,14 @@ export function listConversations(ctx: Ctx, o: { before?: number; limit?: number
 /**
  * Copies a conversation, up to and including `uptoTurnId`, into a new one titled "<title> (copy)": its turns and journal
  * items under new ids, and nothing else. No backend session (the copy starts a fresh one), no usage rows (a copy is not a
- * question asked), no running turn, and no proposal still waiting for an answer, so none waits in two chats.
- * A conversation column added later is copied here by adding it to `copied`.
+ * question asked), no running turn, no proposal still waiting for an answer, so none waits in two chats, and no
+ * context figure (it describes a session the copy does not have). The summary comes along only when every turn it stands
+ * in for does: turns keep their `seq`, so `summary_upto` needs no change. Otherwise the copy sends its turns in full.
  */
 export function forkConversation(ctx: Ctx, id: string, uptoTurnId?: string): { conversationId: string } {
   const db = assistantDatabase(ctx);
   return db.transaction(() => {
-    const source = db.query<{ title: string }, [string]>("SELECT title FROM assistant_conversations WHERE id=?").get(id);
+    const source = db.query<{ title: string; summary: string | null; upto: number | null }, [string]>("SELECT title,summary,summary_upto AS upto FROM assistant_conversations WHERE id=?").get(id);
     if (!source) throw new CoreError("not_found", "Unknown conversation.");
     let upto = Number.MAX_SAFE_INTEGER;
     if (uptoTurnId !== undefined) {
@@ -288,8 +289,8 @@ export function forkConversation(ctx: Ctx, id: string, uptoTurnId?: string): { c
       upto = at.seq;
     }
     const conversationId = `conv-${randomUUID().slice(0, 12)}`;
-    const copied = { title: `${source.title} (copy)` };
-    db.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)").run(conversationId, copied.title, ctx.now, ctx.now);
+    const summarised = !!source.summary && (source.upto ?? 0) <= upto;
+    db.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at,summary,summary_upto) VALUES(?,?,?,?,?,?)").run(conversationId, `${source.title} (copy)`, ctx.now, ctx.now, summarised ? source.summary : null, summarised ? source.upto : null);
     const turns = db.query<TurnRow, [string, number]>("SELECT * FROM assistant_turns WHERE conversation_id=? AND seq<=? AND state!='running' ORDER BY seq").all(id, upto);
     for (const turn of turns) {
       const turnId = `turn-${randomUUID().slice(0, 12)}`;

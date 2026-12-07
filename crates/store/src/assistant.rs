@@ -576,8 +576,8 @@ fn short_id() -> String {
 
 /// `forkConversation`: copy a conversation, up to and including `upto`, into a new one titled
 /// "<title> (copy)". Turns and journal items get new ids; there is no backend session, no usage, no
-/// running turn and no proposal still waiting for an answer (pending or stale), with its item.
-/// A conversation column added later is copied in the INSERT of the conversation row.
+/// running turn, no context figure and no proposal still waiting for an answer (pending or stale), with its
+/// item. The summary comes along only when every turn it stands in for does.
 pub fn fork_conversation(
     db: &Connection,
     id: &str,
@@ -586,11 +586,17 @@ pub fn fork_conversation(
     stringify: impl Fn(&Value) -> String,
 ) -> Result<Fork> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-    let Some(title) = tx
+    let Some((title, summary, summary_upto)) = tx
         .query_row(
-            "SELECT title FROM assistant_conversations WHERE id=?",
+            "SELECT title,summary,summary_upto FROM assistant_conversations WHERE id=?",
             [id],
-            |r| r.get::<_, String>(0),
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                ))
+            },
         )
         .optional()?
     else {
@@ -611,13 +617,16 @@ pub fn fork_conversation(
         }
     }
     let conversation = format!("conv-{}", short_id());
+    let summary = summary.filter(|s| !s.is_empty() && summary_upto.unwrap_or(0) <= last);
     tx.execute(
-        "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)",
+        "INSERT INTO assistant_conversations(id,title,created_at,updated_at,summary,summary_upto) VALUES(?,?,?,?,?,?)",
         params![
             conversation,
             format!("{title} (copy)"),
             js_bound(now),
-            js_bound(now)
+            js_bound(now),
+            summary,
+            summary_upto.filter(|_| summary.is_some())
         ],
     )?;
     let mut stmt = tx.prepare("SELECT id,seq,at,question,answer,state,error,account,scope,tool_calls,cards,citations FROM assistant_turns WHERE conversation_id=? AND seq<=? AND state!='running' ORDER BY seq")?;
