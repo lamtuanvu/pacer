@@ -2046,11 +2046,19 @@ browserTest("assistant_keeps_a_proposals_buttons_in_view_with_a_queued_follow_up
       await openSheet(page);
       await ask(page, "please retry the failed task");
       await page.getByRole("button", { name: "Stop answer" }).waitFor();
+      // Each follow-up is waited for before the next, so a slow machine cannot race the form.
       await queueUp(page, "and then check usage");
+      await queueCards(page).getByText("and then check usage").waitFor();
       await queueUp(page, "and the budget too");
+      await queueCards(page).getByText("and the budget too").waitFor();
       await finish(page, "turn-1");
       await page.getByRole("region", { name: "Retry task" }).waitFor();
       expect(await queueCards(page).count(), `${width}x${height} queue card`).toBeGreaterThan(0);
+      // The layout settles over a frame or two after the prompt appears: wait for it, and report what it was if it never does.
+      await page.waitForFunction(() => {
+        const prompt = document.querySelector("[data-assistant-prompt]") as HTMLElement | null;
+        return !!prompt && [...prompt.querySelectorAll<HTMLElement>(".pc-assistant-prompt__actions button")].every(b => b.getBoundingClientRect().bottom <= innerHeight + 0.5);
+      }, undefined, { timeout: 5000 }).catch(() => undefined);
       expect(await promptReachable(page), `${width}x${height}`).toMatchObject({ ok: true });
       await page.close();
     }
@@ -4113,3 +4121,25 @@ browserTest("menus_screenshots", async () => {
     }
   } finally { await browser.close(); }
 }, 120_000);
+
+// D3 on a cold start: the sheet opens, then a lazy screen arrives and claims its heading, and the service's status is late.
+browserTest("assistant_keeps_focus_when_a_lazy_screen_mounts_or_status_arrives_after_it_opened", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const [order, statusDelay] of [["screen after open", 400], ["screen after open", 0], ["screen after the composer is focused", 0], ["mutation after open", 300]] as const) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await page.addInitScript(delay => { (window as any).statusDelay = delay; }, statusDelay);
+      await open(page, built, "?latescreen");
+      await page.getByRole("button", { name: "Open assistant" }).waitFor();
+      if (order === "mutation after open") { await page.evaluate(() => (window as any).showScreen()); await page.waitForTimeout(200); }
+      await page.keyboard.press("Meta+j");
+      if (order === "screen after the composer is focused") { await focused(page, 'input[aria-label="Ask pacer"]'); await page.waitForTimeout(400); await page.evaluate(() => (window as any).showScreen()); }
+      else if (order === "screen after open") await page.evaluate(() => (window as any).showScreen());
+      else await page.evaluate(() => (window as any).mutateScreen());
+      await page.waitForTimeout(1300);
+      await page.waitForFunction(() => document.activeElement?.matches('input[aria-label="Ask pacer"]'), undefined, { timeout: 2000 }).catch(async () => { throw new Error(`${order}/${statusDelay}: focus on ${await page.evaluate(() => { const a = document.activeElement as HTMLElement; return `${a?.tagName} ${a?.id} ${a?.className} open=${document.querySelector(".pc-aurora")?.getAttribute("data-state")}`; })}`); });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 40_000);
