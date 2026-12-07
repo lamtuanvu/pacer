@@ -433,6 +433,13 @@
       "w": 1440,
       "x": 1520,
       "y": 18420
+    },
+    "CanvasComments.dc.html": {
+      "h": 5000,
+      "title": "29c · Canvas comments: pins, composer, Comments tab, send bar",
+      "w": 1460,
+      "x": 0,
+      "y": 20260
     }
   },
   "createdOnFiles": {
@@ -608,7 +615,8 @@
     "Loading.dc.html",
     "SettingsApps.dc.html",
     "Canvas.dc.html",
-    "CanvasEmpty.dc.html"
+    "CanvasEmpty.dc.html",
+    "CanvasComments.dc.html"
   ],
   "pages": [],
   "title": "Pacer App Redesign"
