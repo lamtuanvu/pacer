@@ -42,8 +42,9 @@ const world = (root: unknown) => must(all(root).find(n => attr(n, "data-world") 
 function camera(root: unknown) {
   const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(String(world(root).style?.transform ?? ""));
   if (!m) throw new Error(`no transform: ${String(world(root).style?.transform)}`);
-  const k = /scale\(([-\d.]+)\)/.exec(String(must(iframes(root)[0], "a frame").style?.transform ?? ""));
-  return { x: Number(m[1]), y: Number(m[2]), k: Number(k?.[1]) };
+  // Read the zoom from where the board at index x=1280 sits: its frame can be culled when the view is far out.
+  const at = /translate\(([-\d.e]+)px/.exec(String(boardEl(root, "base/pricing").style?.transform ?? ""));
+  return { x: Number(m[1]), y: Number(m[2]), k: Number(at?.[1]) / 1280 };
 }
 const boardEl = (root: unknown, key: string) => must(all(root).find(n => attr(n, "data-board") === key), `board ${key}`);
 
@@ -79,7 +80,7 @@ async function open(handlers: Record<string, Handler>, props: { projectId?: stri
 const spread = () => projectState({ boards: [
   boardState("sign-in-a", { title: "Sign in · A", status: "ready" }),
   boardState("pricing", { title: "Pricing", x: 1280, status: "approved" }),
-  boardState("far", { title: "Far away", x: 60_000 }),
+  boardState("far", { title: "Far away", x: 1_000_000 }),
 ] });
 
 test("each visible board renders a sandboxed, no-referrer iframe under preview_base titled with the board", async () => {
@@ -262,7 +263,7 @@ test("a resized stage re-culls the frames", async () => {
   const { container } = await open({ "canvas.project.get": () => spread() });
   expect(iframes(container).length).toBe(2);
   // The window grows wide enough to show the far board at the current zoom.
-  (stage(container) as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({ left: 0, top: 0, width: 100_000, height: 800 });
+  (stage(container) as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({ left: 0, top: 0, width: 1_000_000, height: 800 });
   await act(async () => { for (const cb of observed) cb(); await tick(); });
   expect(iframes(container).length).toBe(3);
 });
