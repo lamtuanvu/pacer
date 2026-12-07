@@ -41,13 +41,15 @@ export function summaryExchange(summary: string): { question: string; answer: st
 }
 
 /**
- * The conversation as one data block of at most `max` bytes. Every turn keeps a share: the longest texts are cut first.
- * If even the smallest shares do not fit, the oldest turns are left out, never the newest: the newest turn is always
- * in the block, so the summary may cover everything up to it.
+ * The conversation as one data block of at most `max` bytes, and the last turn it holds. Every turn keeps a share: the
+ * longest texts are cut first. If even the smallest shares do not fit, the block holds the previous summary and the
+ * OLDEST turns that fit; `upto` is the last of them, so newer turns stay raw for the next question or summary and none
+ * is ever in neither. Null when not even one turn fits.
  */
-function conversationData(span: Unsummarised, clean: (text: string) => string, max: number): string {
+function conversationData(span: Unsummarised, clean: (text: string) => string, max: number): { data: string; upto: number } | null {
   const open = "<data conversation>\n", close = "\n</data>";
   const room = max - Buffer.byteLength(open + close);
+  if (room < 200) return null;
   const part = (who: string, text: string) => ({ who, text: escapeMarkup(clean(text)) });
   const summary = span.summary ? [part("Summary of still earlier messages", span.summary)] : [];
   const turns = span.turns.map(t => [part("User", t.question), part("Assistant", t.answer)]);
@@ -57,11 +59,13 @@ function conversationData(span: Unsummarised, clean: (text: string) => string, m
     while (Buffer.byteLength(body) > room && each > 32) { each = Math.floor(each * 0.8); body = build(each); }
     return Buffer.byteLength(body) > room ? null : body;
   };
-  let body: string | null = null;
-  // Oldest turns first; the summary of still older ones goes last, then the newest turn is cut as a last resort.
-  for (let from = 0; from < turns.length && body === null; from++) body = fit([...summary, ...turns.slice(from).flat()]);
-  if (body === null) body = fit(turns.at(-1)!) ?? turns.at(-1)!.map(t => `${t.who}: ${t.text}`).join("\n");
-  return `${open}${cutBytes(body, room).toWellFormed()}${close}`;
+  for (let n = turns.length; n >= 1; n--) {
+    const body = fit([...summary, ...turns.slice(0, n).flat()]);
+    if (body !== null) return { data: `${open}${body.toWellFormed()}${close}`, upto: span.turns[n - 1]!.seq };
+  }
+  // Even the previous summary and one turn at their smallest do not fit: the first turn alone, cut.
+  const first = fit(turns[0]!);
+  return first === null ? null : { data: `${open}${first.toWellFormed()}${close}`, upto: span.turns[0]!.seq };
 }
 
 export interface SummaryResult { summarised: boolean; reason?: string }
@@ -103,7 +107,9 @@ async function run(ctx: Ctx, conversationId: string, deps: AssistantDeps, o: Run
     const room = Math.min(INPUT_MAX_BYTES, (settings.limits.maxInputTokens - approxTokens(SUMMARY_SYSTEM) - approxTokens(SUMMARY_PROMPT) - 100) * 4);
     // The data is the only history entry. An assistant line after it would be the last assistant text a backend
     // returns when it stops at a limit, and would be stored as the summary.
-    const history = [{ role: "user" as const, content: conversationData(span, redactor.text, room) }];
+    const covered = conversationData(span, redactor.text, room);
+    if (!covered) return no("The assistant's input limit is too small to summarise this chat.");
+    const history = [{ role: "user" as const, content: covered.data }];
     // A cancel while admission or the redactor was awaited must not count a call that never runs.
     if (o.signal?.aborted) return no("Cancelled.");
     const turnId = `turn-${randomUUID().slice(0, 12)}`;
@@ -129,7 +135,7 @@ async function run(ctx: Ctx, conversationId: string, deps: AssistantDeps, o: Run
     const text = redactor.text(result.message).replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, " ").trim().slice(0, SUMMARY_MAX_CHARS).toWellFormed();
     if (!text) return no("The chat could not be summarised.");
     if (o.signal?.aborted) return no("Cancelled.");
-    return writeSummary(ctx, conversationId, span, { text, upto: last.seq }) ? { summarised: true } : no("The chat changed while it was being summarised.");
+    return writeSummary(ctx, conversationId, span, { text, upto: covered.upto }) ? { summarised: true } : no("The chat changed while it was being summarised.");
   } catch (e) {
     // As for a turn: a core error's message, redacted, and never raw text (SEC-2).
     return no(e instanceof CoreError && redactor ? redactor.text(e.message) : "The chat could not be summarised.");
