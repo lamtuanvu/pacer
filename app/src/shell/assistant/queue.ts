@@ -1,11 +1,12 @@
 import type { AssistantScope } from "../../../../src/assistant/types";
+import { cleanPills, type Pill } from "./menus";
 
 /**
  * Follow-ups typed while the assistant answers. They wait in this tab's session storage, each under the chat it was typed in.
- * `scope` is the context chosen when it was typed (items kept before scopes were stored have none). `sending` is written
+ * `scope` is the context chosen when it was typed (items kept before scopes were stored have none), `mentions` what it points at (none, or kept before mentions, has none). `sending` is written
  * before the ask leaves: an item still marked after a reload may already have been taken by the service.
  */
-export interface QueuedFollowUp { id: string; text: string; scope?: AssistantScope; sending?: boolean }
+export interface QueuedFollowUp { id: string; text: string; scope?: AssistantScope; mentions?: Pill[]; sending?: boolean }
 
 export const QUEUE_KEY = "pacer.assistant.queue.v1";
 /** The most follow-ups one chat holds. */
@@ -21,8 +22,9 @@ let memory: Stored = {};
 
 const valid = (item: unknown): item is QueuedFollowUp => !!item && typeof item === "object" && typeof (item as QueuedFollowUp).id === "string" && typeof (item as QueuedFollowUp).text === "string" && !!(item as QueuedFollowUp).id;
 
-const clean = ({ id, text, scope, sending }: QueuedFollowUp): QueuedFollowUp => ({
+const clean = ({ id, text, scope, mentions, sending }: QueuedFollowUp): QueuedFollowUp => ({
   id, text,
+  ...(cleanPills(mentions).length ? { mentions: cleanPills(mentions) } : {}),
   ...(scope && typeof scope === "object" && typeof (scope as { kind?: unknown }).kind === "string" ? { scope } : {}),
   ...(sending === true ? { sending: true } : {}),
 });
@@ -60,10 +62,10 @@ const put = (all: Stored, chat: string, items: QueuedFollowUp[]): Stored => {
 export function list(chat: string): QueuedFollowUp[] { return read()[chat] ?? []; }
 
 /** Adds a follow-up at the end. Refused (null) when the chat already holds five. */
-export function enqueue(chat: string, id: string, text: string, scope?: AssistantScope): QueuedFollowUp | null {
+export function enqueue(chat: string, id: string, text: string, scope?: AssistantScope, mentions?: Pill[]): QueuedFollowUp | null {
   const all = read(), items = all[chat] ?? [];
   if (items.length >= QUEUE_LIMIT) return null;
-  const item = clean({ id, text, scope });
+  const item = clean({ id, text, scope, mentions });
   write(put(all, chat, [...items, item]));
   return item;
 }

@@ -13,6 +13,7 @@ import { useDialogs } from "../../ds/useDialogs";
 import { answeredBy } from "./chats";
 import type { Assistant } from "./engine";
 import { confirmExecutorTrust } from "./executor-trust";
+import { summariseChat } from "./summarise";
 import { changeSettings, chatPlaces, placeKey, placeSet, samePlace, settingsChanged, usePlaces, type Caller, type ChatPlace, type PlaceRow, type SettingsView } from "./places";
 
 interface Failure { title: string; text: string; detail?: string | null }
@@ -128,10 +129,7 @@ export function RunsOn({ api, setup = false, chat, rev, inUse = "This chat", lea
     const summary = writing.current = { id: leaving!.id, ended: false as boolean };
     let reason: string | null = null;
     try {
-      const ask = () => api.call<{ summarised: boolean; reason?: string }>("assistant.summarise", { id: leaving!.id });
-      let result = await ask();
-      // A turn that has only just ended can still hold the service's one slot.
-      if (!gone() && !result.summarised && /still answering/i.test(result.reason ?? "")) { await wait(1500); if (!gone()) result = await ask(); }
+      const result = await summariseChat(api, leaving!.id, gone);
       // Nothing newer than the summary the chat already has: that one comes along.
       if (!result.summarised && !/nothing new/i.test(result.reason ?? "")) reason = result.reason ?? "The chat could not be summarised.";
     } catch (e) { reason = words(e, "pacer could not be reached."); }
@@ -217,10 +215,10 @@ export function RunsOnDialog({ assistant, close }: { assistant: Assistant; close
 }
 
 /** The full view's right column: where the chat on screen runs, and what it may read. */
-export function RunsOnColumn({ assistant }: { assistant: Assistant }) {
+export function RunsOnColumn({ assistant, children }: { assistant: Assistant; children?: ComponentChildren }) {
   const { places, failed, reload } = usePlaces(assistant.api!), { status } = assistant, [open, setOpen] = useState(false);
   if (assistant.setup) return <div className="pc-runs-on-column"><section aria-label="Runs on"><h2>Runs on</h2><p>Nothing is chosen yet.</p></section></div>;
-  if (failed && !places) return <div className="pc-runs-on-column"><Alert tone="error" title="Could not load accounts"><Button size="sm" onClick={() => void reload()}>Try again</Button></Alert></div>;
+  if (failed && !places) return <div className="pc-runs-on-column"><Alert tone="error" title="Could not load accounts"><Button size="sm" onClick={() => void reload()}>Try again</Button></Alert>{children}</div>;
   const set = placeSet(status), account = assistant.place?.account ?? set?.account;
   if (!places || !account) return null;
   const homes = chatPlaces(assistant.place, set, places.rows), at = homes.length === 1 ? homes[0] : null;
@@ -236,6 +234,7 @@ export function RunsOnColumn({ assistant }: { assistant: Assistant }) {
       </div>
       {row && <div className="pc-runs-on__pills"><Pill tone={row.candidate.liveTools ? "good" : "neutral"}>{row.candidate.liveTools ? "Live tools" : "Answers from a summary only"}</Pill><Pill>Read only</Pill></div>}
     </section>
+    {children}
     <section aria-label="What it can read">
       <h2>What it can read</h2>
       {row?.candidate.liveTools ? <ul>{places.reads.map(line => <li key={line}>{line}</li>)}</ul> : <p>pacer’s summary of your work, written for each question.</p>}

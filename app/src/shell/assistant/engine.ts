@@ -3,6 +3,7 @@ import { useWorkspaceKey, useWorkspaceState } from "../../workspace/state";
 import { workspaceManager } from "../../workspace/manager";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JournalItem } from "../../../../src/assistant/journal";
+import type { ContextFigure } from "../../../../src/assistant/reported";
 import type { ActionCard, AssistantScope, TurnView } from "../../../../src/assistant/types";
 import { ApiError } from "../../data/api";
 import { keys } from "../../keys/instance";
@@ -14,7 +15,9 @@ import type { QueueHold } from "./QueueCard";
 import { QUEUE_FULL, QUEUE_LIMIT, enqueue, list as listQueue, mark as markQueued, remove as removeQueued, toHead, type QueuedFollowUp } from "./queue";
 import { cardLabel, type ScopeChoice, defaultScope, reduceItems, requestId, rowsFor, scopeChoices, stateLine, type Row } from "./model";
 import { useChats } from "./chats";
+import { addPills, parsePills, toMention, type Pill } from "./menus";
 import { followTurn } from "./follow";
+import { summariseChat } from "./summarise";
 import { useDrafting, useSheetKeys } from "./composing";
 import type { ChatPlace, Place } from "./places";
 import type { Start } from "./RunsOn";
@@ -24,17 +27,23 @@ interface Status { available: boolean; configured: boolean; account?: string; /*
 type Hold = { kind: "stopped" } | { kind: "unfinished" } | { kind: "failed"; /** The queued item that was refused, or null for a typed question. */ itemId: string | null; error: string };
 /** What `send` reports: whether the service took the question, and why not when an ask failed. */
 interface Sent { sent: boolean; error?: string }
-interface SendOptions { scope?: AssistantScope; newConversation?: boolean; conversationId?: string; requestId?: string; /** The composer's text, when it is what is being asked: it leaves the field at once and comes back if the ask fails. */ draft?: string; onAccepted?: () => void }
+interface SendOptions { scope?: AssistantScope; /** A queued question's own; the composer's text takes the draft's. */ mentions?: Pill[]; newConversation?: boolean; conversationId?: string; requestId?: string; /** The composer's text, when it is what is being asked: it leaves the field at once and comes back if the ask fails. */ draft?: string; onAccepted?: () => void }
 
 /** The turn being followed. `turnId` is null until the service has accepted the question. */
 interface Pending { turnId: string | null; question: string; status: string }
 
+/** One chat as the service sends it; one from before the context meter sends no `context`. */
+interface Conversation { turns: TurnView[]; context?: ContextFigure | null }
 /** Why the chat on screen cannot be used yet: it is being read, or that failed. */
 interface ChatLoad { id: string; error: string | null }
 interface ChatState { hold: Hold | null; armed: boolean }
 const IDLE: ChatState = { hold: null, armed: false };
 const SCOPE_KEY = "pacer.assistant.scope";
 const savedScope = () => { try { return sessionStorage.getItem(SCOPE_KEY) ?? "dispatch"; } catch { return "dispatch"; } };
+/** A summary asked for from the composer: the chat it is for, and how it went. */
+interface Summary { chat: string; state: "running" | "done" | "failed"; text: string }
+/** A draft's mentions, kept as text beside it (the store of drafts keeps strings). */
+const pillField = (chat?: string) => chat ? `draft:assistant-mentions:${chat}` : "draft:assistant-mentions";
 const draftField = (chat?: string) => chat ? `draft:assistant:${chat}` : "draft:assistant";
 
 /**
@@ -69,12 +78,18 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const key = draftKeyRef.current, field = draftField(chat);
     workspaceManager.set(key, field, typeof next === "function" ? next(workspaceManager.get(key, field, "")) : next);
   }, []);
+  const [pillText] = useWorkspaceState(draftKey, pillField(conversationId), "");
+  const mentions = useMemo(() => parsePills(pillText), [pillText]);
+  const pillsOf = useCallback((chat: string | undefined) => parsePills(workspaceManager.get(draftKeyRef.current, pillField(chat), "")), []);
+  const setPills = useCallback((chat: string | undefined, next: Pill[]) => workspaceManager.set(draftKeyRef.current, pillField(chat), next.length ? JSON.stringify(next) : ""), []);
   const join = (now: string, more: string) => now && more ? `${now} ${more}` : now || more;
   /** What was typed before the chat was known joins that chat's draft. */
   const adoptDraft = useCallback((chat: string) => {
     const unnamed = workspaceManager.get(draftKeyRef.current, draftField(), "");
     if (unnamed) { setDraft(undefined, ""); setDraft(chat, now => join(now, unnamed)); }
-  }, [setDraft]);
+    const pills = pillsOf(undefined);
+    if (pills.length) { setPills(undefined, []); setPills(chat, addPills(pillsOf(chat), pills)); }
+  }, [setDraft, pillsOf, setPills]);
   const active = open || onPage;
   const { drafting, typed, end: endDraft } = useDrafting(active);
   const inSheet = useSheetKeys(surface, active);
@@ -83,6 +98,12 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   const [scopeValue, setScopeValue] = useState(savedScope);
   useEffect(() => { try { sessionStorage.setItem(SCOPE_KEY, scopeValue); } catch { /* kept for this page only */ } }, [scopeValue]);
   const [maximized, setMaximized] = useState(false);
+  // How full the chat on screen is: from its last read, then live.
+  const [contextFigure, setContextFigure] = useState<ContextFigure | null>(null);
+  // One summary at a time: the service refuses every question while it writes one.
+  const [summary, setSummary] = useState<Summary | null>(null), summaryRef = useRef(summary);
+  const changeSummary = useCallback((next: Summary | null) => { summaryRef.current = next; setSummary(next); }, []);
+  const summarising = summary?.state === "running";
   // Counts questions sent, so the log returns to the newest message even when the reader had scrolled up.
   const [sent, setSent] = useState(0);
   const scopeButton = useRef<HTMLButtonElement>(null), loaded = useRef(false);
@@ -173,10 +194,10 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     void refreshChats.current().then(async list => {
       const id = list[0]?.id;
       if (!id) return;
-      const conversation = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id });
+      const conversation = await api.call<Conversation>("assistant.conversation", { id });
       // The reader already sent a question or changed conversation while this loaded: it is no longer theirs to show.
       if (epoch.current !== started) return;
-      adoptDraft(id); showChat(id, conversation.turns);
+      adoptDraft(id); showChat(id, conversation);
     }).catch(() => { loaded.current = epoch.current !== started; });
   }, [active, connected]);
   // The list follows what other windows and finished answers change.
@@ -197,12 +218,13 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     if (chat && running) left.current[chat] = { turnId: running.turnId, question: "" };
     // Text queued for a chat that has no name yet goes back to the new chat's draft: it is neither lost nor asked in another chat.
     const unsent = earlyRef.current.map(i => i.text).join(" ");
-    if (unsent) { changeEarly([]); setDraft(undefined, now => join(now, unsent)); }
-    detach(); changeLoad(null); changeSeed(null); setTurns([]); setNotice(null); setForkError(null); setQueueNote(null);
-  }, [detach, changeEarly, changeLoad, changeSeed, setDraft]);
+    if (unsent) { setPills(undefined, addPills(pillsOf(undefined), earlyRef.current.flatMap(i => i.mentions ?? []))); changeEarly([]); setDraft(undefined, now => join(now, unsent)); }
+    detach(); changeLoad(null); changeSeed(null); setTurns([]); setContextFigure(null); setNotice(null); setForkError(null); setQueueNote(null);
+  }, [detach, changeEarly, changeLoad, changeSeed, setDraft, pillsOf, setPills]);
   const startConversation = useCallback(() => { leave(); loaded.current = true; conversationRef.current = undefined; setConversationId(undefined); }, [leave]);
   /** Puts a chat's turns on screen and follows the one still running (another window's, or from before), which is not hidden. */
-  const showChat = (id: string, all: TurnView[]) => {
+  const showChat = (id: string, { turns: all, context: figure }: Conversation) => {
+    setContextFigure(figure ?? null);
     conversationRef.current = id; setConversationId(id); setTurns(all.filter(t => t.state !== "running"));
     const running = all[all.length - 1], before = left.current[id], known = all.find(t => t.id === before?.turnId);
     delete left.current[id];
@@ -216,7 +238,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const id = conversationRef.current, started = epoch.current;
     const idle = () => conversationRef.current === id && epoch.current === started && !follower.current && !asking.current && !loadRef.current && !stalled.current;
     if (!api || !id || !idle()) return;
-    const all = (await api.call<{ turns: TurnView[] }>("assistant.conversation", { id }).catch(() => null))?.turns;
+    const read = await api.call<Conversation>("assistant.conversation", { id }).catch(() => null), all = read?.turns;
     if (!all || !idle()) return;
     const here = new Set(turnsRef.current.map(t => t.id)), newest = all[all.length - 1];
     if (!newest || all.every(t => here.has(t.id))) return;
@@ -224,6 +246,8 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const ids = new Set(all.map(t => t.id));
     setTurns(now => [...all.filter(t => t.state !== "running" || now.some(x => x.id === t.id)).map(t => now.find(x => x.id === t.id) ?? t), ...now.filter(t => !ids.has(t.id))]);
     if (here.has(newest.id)) return;
+    // This window's own newest answer has brought its figure with it.
+    setContextFigure(read.context ?? null);
     if (newest.state === "running") void trackRef.current(newest.id, newest.question, newest.items, id);
     else setAnnouncement((newest.state === "done" ? newest.answer : stateLine(newest.state, newest.error)) ?? "");
   };
@@ -234,9 +258,9 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const mine = epoch.current;
     conversationRef.current = id; setConversationId(id); changeLoad({ id, error: null }); setSent(n => n + 1); setAnnouncement("");
     try {
-      const conversation = await api.call<{ turns: TurnView[] }>("assistant.conversation", { id });
+      const conversation = await api.call<Conversation>("assistant.conversation", { id });
       if (epoch.current !== mine) return;
-      changeLoad(null); showChat(id, conversation.turns);
+      changeLoad(null); showChat(id, conversation);
       return true;
     } catch (error) { if (epoch.current === mine) changeLoad({ id, error: failure(error) }); }
   };
@@ -260,6 +284,27 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   // The chat on screen runs elsewhere than the assistant answers now: the service refuses a question in it.
   const moved = !!place && !!status?.account && !!status.backend && (place.account !== status.account || (!!place.backend && place.backend !== status.backend));
   const movedRef = useRef(moved); movedRef.current = moved;
+  /** Why the chat on screen cannot be summarised now, in words. */
+  const summariseBlocked = !context?.state.features?.ops?.has("assistant.summarise") ? "This pacer service cannot summarise a chat."
+    : summarising ? summary!.chat === conversationId ? "It is being summarised now." : "Another chat is being summarised."
+    : chatLoad ? "This chat is still loading." : !conversationId && !pending ? "There is nothing to summarise yet." : pending ? "Wait for the answer to finish."
+    : !turns.length ? "There is nothing to summarise yet." : !connected ? "pacer is reconnecting." : !status?.available ? "The assistant is unavailable."
+    : moved ? "This chat runs on another agent." : null;
+  /** Summarises the chat on screen. It can take two minutes: the chat can be left, and a question typed in it meanwhile waits in its queue. */
+  const summarise = async () => {
+    const id = conversationRef.current;
+    if (!api || !id || summariseBlocked) return;
+    changeSummary({ chat: id, state: "running", text: "Summarising this chat. It can take up to two minutes. You can keep working." });
+    setAnnouncement("Summarising this chat.");
+    let reason: string | null;
+    try {
+      const result = await summariseChat(api, id);
+      reason = result.summarised ? null : result.reason ?? "The chat could not be summarised.";
+    } catch (error) { reason = failure(error); }
+    const text = reason ? `Not summarised: ${reason}` : "Older messages are summarised. The next answer starts from the summary.";
+    if (!reason && conversationRef.current === id) setContextFigure(null);
+    changeSummary({ chat: id, state: reason ? "failed" : "done", text }); setAnnouncement(text);
+  };
   const title = chatRow?.title ?? turns[0]?.question ?? pending?.question ?? (chatLoad ? "Chat" : "New chat");
   /** A new chat where the settings now point, after the user chose that. The chat on screen is left as it is. */
   const startHere = async (start: Start) => {
@@ -283,11 +328,12 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const mine = { turnId, abort: new AbortController() };
     follower.current = mine;
     const own = () => follower.current === mine;
-    let unfinished = false;
+    let unfinished = false, measured = false;
     setPending({ turnId, question, status: "Thinking…" }); setLive(seed); setAnnouncement("");
     try {
       const outcome = await followTurn({ call: (op, params) => api.call(op, params), turnId, signal: mine.abort.signal, onFrame: frame => {
         if (!own()) return;
+        if ("context" in frame) { measured = true; setContextFigure(frame.context); return; }
         if ("status" in frame) setPending(p => p && { ...p, status: frame.status });
         setLive(items => reduceItems(items, frame, turnId));
       } });
@@ -298,6 +344,8 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
         const turn = outcome.turn;
         setAnnouncement((turn.state === "done" ? turn.answer : stateLine(turn.state, turn.error)) ?? "");
         turnEnded(chat, turn.state);
+        // Without a live figure (polled, or none reported after an automatic summary) the stored one may have changed.
+        if (!measured && chat && context?.state.features?.ops?.has("assistant.summarise")) void api.call<Conversation>("assistant.conversation", { id: chat }).then(c => { if (conversationRef.current === chat && !loadRef.current && !follower.current) setContextFigure(c.context ?? null); }, () => undefined);
       } else {
         // What was shown of it stays, at least the question, so it does not look as if it was never asked.
         unfinished = true;
@@ -316,11 +364,13 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const mine = ++epoch.current, from = conversationRef.current;
     asking.current = mine;
     setNotice(null);
-    if (o.draft !== undefined) { setDraft(from, ""); endDraft(); }
+    if (summaryRef.current && summaryRef.current.state !== "running") changeSummary(null);
+    const pills = o.mentions ?? (o.draft === undefined ? [] : pillsOf(from));
+    if (o.draft !== undefined) { setDraft(from, ""); setPills(from, []); endDraft(); }
     setPending({ turnId: null, question: asked, status: "Thinking…" }); setLive([]); setSent(n => n + 1);
     const seedFrom = from ? undefined : seedRef.current?.from ?? undefined;
     try {
-      const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(seedFrom ? { seedFrom } : {}), ...(o.newConversation ? {} : { conversationId: o.conversationId ?? conversationId }), text: asked, scope: o.scope ?? scope, requestId: o.requestId ?? requestId() });
+      const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(seedFrom ? { seedFrom } : {}), ...(o.newConversation ? {} : { conversationId: o.conversationId ?? conversationId }), text: asked, scope: o.scope ?? scope, ...(pills.length ? { mentions: pills.map(toMention) } : {}), requestId: o.requestId ?? requestId() });
       if (asking.current === mine) asking.current = 0;
       o.onAccepted?.();
       patchChat(started.conversationId, () => ({ hold: null }));
@@ -333,7 +383,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
         return { sent: true };
       }
       changeSeed(null);
-      for (const item of earlyRef.current) enqueue(started.conversationId, item.id, item.text, item.scope);
+      for (const item of earlyRef.current) enqueue(started.conversationId, item.id, item.text, item.scope, item.mentions);
       changeEarly([]);
       if (!from) adoptDraft(started.conversationId);
       conversationRef.current = started.conversationId; setConversationId(started.conversationId); listChats();
@@ -343,7 +393,11 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       if (asking.current === mine) asking.current = 0;
       const draft = o.draft;
       // The question comes back to be sent again, unless the user has typed something else since.
-      if (draft !== undefined) { setDraft(from, now => now || draft); if (conversationRef.current === from) typed(draft); }
+      if (draft !== undefined) {
+        // Its mentions come back with it, not with other text.
+        setDraft(from, now => { if (!now) setPills(from, addPills(pills, pillsOf(from))); return now || draft; });
+        if (conversationRef.current === from) typed(draft);
+      }
       const message = failure(error);
       if (epoch.current !== mine) return { sent: false, error: message };
       // The chat to start from was deleted meanwhile: the next try starts without it, and says so.
@@ -354,7 +408,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       setPending(null); setLive([]); void refresh();
       return { sent: false, error: message };
     }
-  }, [api, conversationId, scope, refresh, status?.available, context?.state.connected, track, startConversation, patchChat, typed, endDraft, changeEarly, changeSeed, setDraft, adoptDraft]);
+  }, [api, conversationId, scope, refresh, status?.available, context?.state.connected, track, startConversation, patchChat, typed, endDraft, changeEarly, changeSeed, changeSummary, setDraft, setPills, pillsOf, adoptDraft]);
 
   const stop = () => {
     const turnId = follower.current?.turnId;
@@ -376,11 +430,14 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   const queueUp = (value: string) => {
     const asked = value.trim(), chat = conversationRef.current;
     if (!asked || loadRef.current) return;
+    const pills = pillsOf(chat);
     if (!chat) {
       if (earlyRef.current.length >= QUEUE_LIMIT) { setQueueNote(QUEUE_FULL); return; }
-      changeEarly([...earlyRef.current, { id: requestId(), text: asked, scope }]);
-    } else if (!enqueue(chat, requestId(), asked, scope)) { setQueueNote(QUEUE_FULL); return; }
-    setQueueNote(null); setDraft(chat, ""); endDraft(); if (chat) setFollowUps(listQueue(chat));
+      changeEarly([...earlyRef.current, { id: requestId(), text: asked, scope, ...(pills.length ? { mentions: pills } : {}) }]);
+    } else if (!enqueue(chat, requestId(), asked, scope, pills)) { setQueueNote(QUEUE_FULL); return; }
+    // Nothing is being answered, only summarised: the queue goes on when that is done. With nothing held before it, this is the next question.
+    if (chat && summaryRef.current?.state === "running" && !pending) patchChat(chat, now => ({ armed: true, hold: listQueue(chat).length === 1 ? null : now.hold }));
+    setQueueNote(null); setDraft(chat, ""); setPills(chat, []); endDraft(); if (chat) setFollowUps(listQueue(chat));
     setAnnouncement(`Queued: ${asked}`);
   };
   const unqueue = (item: QueuedFollowUp) => {
@@ -412,7 +469,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       }
       // Written before the ask leaves: if the page goes away now, the item says it may already have been sent.
       markQueued(chat, item.id, true);
-      const result = await sendRef.current(item.text, { conversationId: chat, requestId: item.id, scope: item.scope, onAccepted: () => {
+      const result = await sendRef.current(item.text, { conversationId: chat, requestId: item.id, scope: item.scope, mentions: item.mentions ?? [], onAccepted: () => {
         removeQueued(chat, item.id); release(); patchChat(chat, () => ({ armed: false }));
         if (conversationRef.current === chat) setFollowUps(listQueue(chat));
       } });
@@ -532,16 +589,16 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   useEffect(() => {
     // Read fresh: this runs after a render, and what the last render saw may be older than a failure or a stop.
     const chat = conversationRef.current, now = chat ? chatRef.current[chat] : undefined;
-    if (!chat || loadRef.current || movedRef.current || !now?.armed || now.hold || pending || asks || !available || !connected || claim.current) return;
+    if (!chat || loadRef.current || movedRef.current || !now?.armed || now.hold || pending || asks || summaryRef.current?.state === "running" || !available || !connected || claim.current) return;
     const head = listQueue(chat)[0];
     // An item marked as sending may already have been taken (the page reloaded mid-ask): only "Send now" asks it again.
     if (head && !head.sending) void sendQueuedRef.current(head);
-  }, [armed, hold, pending, asks, followUps, available, connected, chatLoad, claiming, moved]);
+  }, [armed, hold, pending, asks, followUps, available, connected, chatLoad, claiming, moved, summarising]);
   const hasCard = proposals.length > 0;
-  const queueHold: QueueHold = hold ?? (early.length && !pending ? { kind: "failed", itemId: null, error: "" } : null) ?? (asks ? { kind: "proposal" } : moved ? { kind: "moved" } : connected && !available ? { kind: "unavailable" } : pending || armed ? { kind: "turn" } : !connected ? { kind: "offline" } : { kind: "idle" });
-  const sendBlocked = moved ? "This chat runs on another agent." : chatLoad ? "This chat is still loading." : !connected ? "Reconnecting… Send when pacer reconnects." : !available ? "The assistant is unavailable." : early.length ? pending ? "Your first question is being sent." : "Send your first question again first." : claiming ? "Another follow-up is being sent." : undefined;
+  const queueHold: QueueHold = hold ?? (early.length && !pending ? { kind: "failed", itemId: null, error: "" } : null) ?? (asks ? { kind: "proposal" } : moved ? { kind: "moved" } : connected && !available ? { kind: "unavailable" } : summarising && !pending ? { kind: "summary" } : pending || armed ? { kind: "turn" } : !connected ? { kind: "offline" } : { kind: "idle" });
+  const sendBlocked = moved ? "This chat runs on another agent." : chatLoad ? "This chat is still loading." : !connected ? "Reconnecting… Send when pacer reconnects." : !available ? "The assistant is unavailable." : early.length ? pending ? "Your first question is being sent." : "Send your first question again first." : claiming ? "Another follow-up is being sent." : summarising ? "pacer is summarising a chat." : undefined;
   return {
-    api, layer, slot, onPage, preferences, status, available, setup, connected, refresh,
+    api, layer, surface, slot, onPage, preferences, status, available, setup, connected, refresh,
     open, toggle, openSheet: () => setOpen(true), maximized, setMaximized, sent, announcement, notice,
     chats: { ...chats, list: listChats }, conversationId, chatLoad, openChat, startConversation, forking, forkError,
     /** "New chat" from the list: an empty conversation, with the composer ready. */
@@ -551,8 +608,14 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     title, place, moved, seed, startHere,
     /** The chat on screen, when a summary of it can start the next one. */
     leaving: conversationId && turns.length && !chatLoad && context?.state.features?.ops?.has("assistant.summarise") ? { id: conversationId, title } : null,
-    rows, turns, liveTurnId, pending, onTryAgain,
-    text, write: (value: string) => { setDraft(conversationId, value); typed(value); }, drafting, send, stop, queueUp,
+    rows, turns, liveTurnId, pending, onTryAgain, contextFigure,
+    /** A question typed now waits in the chat's queue. */
+    queues: !!pending || (summarising && !!conversationId),
+    summarise, summariseBlocked, summarising, /** The summary asked for in the chat on screen, in words. */ summary: summary && summary.chat === conversationId ? summary : null,
+    /** The list of chats: the menu's, or in the full view that of the frame's left panel while it is open. */
+    openChats: () => { const at = onPage && document.querySelector<HTMLElement>(".pc-assistant-page__chats input") || surface.current?.querySelector<HTMLElement>('.pc-assistant-chats > button[aria-expanded="false"]'); if (at instanceof HTMLInputElement) at.focus(); else at?.click(); },
+    mentions, setMentions: (next: Pill[]) => { const pills = addPills([], next); setPills(conversationId, pills); typed(text || (pills.length ? "@" : "")); }, scope, snapshot: context?.state.snapshot,
+    text, /** The same, read at once: in the full view the field can be drawn before this engine has caught up with a key. */ textNow: () => workspaceManager.get(draftKey, draftField(conversationId), ""), write: (value: string) => { setDraft(conversationId, value); typed(value || (pillsOf(conversationId).length ? "@" : "")); }, drafting, send, stop, queueUp,
     choices, scopeValue, setScopeValue, scopeButton,
     proposal: current ? { ...current, position: queue.indexOf(current) + 1, total: queue.length } : null, hasCard, waiting,
     /** Brings back the proposals of this chat that were set aside or held for a draft. */

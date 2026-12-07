@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { assistantEntry } from "../app/src/shell/assistant-entry";
-import { cardFailure, cardLabel, cardParams, defaultScope, parseFrames, reduceItems, rowsFor, scopeChoices, workSummary } from "../app/src/shell/assistant/model";
+import { cardFailure, cardLabel, cardParams, contextView, defaultScope, parseFrames, reduceItems, rowsFor, scopeChoices, workSummary } from "../app/src/shell/assistant/model";
+import { addPills, agentRows, matchCommands, mentionGroups, parsePills, toMention, fold, keepSettled, settleToken, tokenAt, wordAt, type Pill } from "../app/src/shell/assistant/menus";
 import type { JournalItem, ToolItem } from "../src/assistant/journal";
 import type { ActionCard, TurnView } from "../src/assistant/types";
 
@@ -249,6 +250,19 @@ describe("follow-up queue", () => {
     } finally { restore(); }
   });
 
+  test("an item keeps its mentions, and one stored before mentions, or with broken ones, still reads", async () => {
+    reset();
+    try {
+      const q = await import("../app/src/shell/assistant/queue");
+      const mentions = [{ kind: "task" as const, id: "t-1", label: "Fix it" }];
+      q.enqueue("c9", "a", "one", undefined, mentions); q.enqueue("c9", "b", "two", undefined, []);
+      q.mark("c9", "a", true); q.toHead("c9", "b");
+      expect(q.list("c9")).toEqual([{ id: "b", text: "two" }, { id: "a", text: "one", mentions, sending: true }]);
+      store.set(q.QUEUE_KEY, JSON.stringify({ c9: [{ id: "x", text: "old" }, { id: "y", text: "bad", mentions: "all" }, { id: "z", text: "half", mentions: [{ kind: "task" }, ...mentions] }] }));
+      expect(q.list("c9")).toEqual([{ id: "x", text: "old" }, { id: "y", text: "bad" }, { id: "z", text: "half", mentions }]);
+    } finally { restore(); }
+  });
+
   test("storage keeps no empty chats and at most ten, the most recently written", async () => {
     reset();
     try {
@@ -277,5 +291,101 @@ describe("a service that sends no journal", () => {
   });
   test("a turn with a journal is drawn from the journal alone", () => {
     expect(shape({ ...turn("t1", [q(), answer()]), answer: "Because." })).toEqual([["question", "why?"], ["answer", "Because."]]);
+  });
+});
+
+describe("composer menus", () => {
+  const unmark = (marked: string) => marked.split("|").join("");
+  const at = (marked: string) => { const caret = marked.indexOf("|"); return tokenAt(unmark(marked), caret); };
+  test("a slash opens the commands only while it is the whole message", () => {
+    expect(at("/|")).toEqual({ kind: "command", from: 0, to: 1, query: "" });
+    expect(at("/su|")).toMatchObject({ kind: "command", query: "su" });
+    expect(at("/SU|")).toMatchObject({ query: "su" });
+    for (const text of ["/usr/bin|", "/new chat|", "/new |", " /su|", "see /su|", "/su| now", "|/su", "/su-1|"]) expect(at(text)).toBeNull();
+  });
+  test("an at sign opens mentions at the start of a word, never inside a word or an email", () => {
+    expect(at("@|")).toEqual({ kind: "mention", from: 0, to: 1, query: "" });
+    expect(at("why did @upd| fail")).toEqual({ kind: "mention", from: 8, to: 12, query: "upd" });
+    expect(at("(@cur|")).toMatchObject({ from: 1, query: "cur" });
+    // Only what is typed up to the caret: the rest of the word is not the mention's.
+    expect(at("@up|date now")).toEqual({ kind: "mention", from: 0, to: 3, query: "up" });
+    // The sentence's marks end it, and an unfinished accented word is one.
+    for (const text of ["@codex?|", "(@codex)|", "@codex,|"]) expect(at(text)).toBeNull();
+    expect(at("xem @việ|")).toMatchObject({ query: "việ" });
+    expect(at("xem @vie\u0323\u0302|")).toMatchObject({ query: "việ" });
+    for (const text of ["me@example|", "me@|", "a@@b|", "@ |", "@one two|", "|@x"]) expect(at(text)).toBeNull();
+  });
+  test("a chosen mention keeps what was typed, and a bare at sign says the kind of thing it is", () => {
+    const chosen = (marked: string, kind: Pill["kind"] = "task") => {
+      const text = unmark(marked), token = at(marked)!, { insert, caret } = settleToken(text, token, kind), next = text.slice(0, token.to) + insert + text.slice(token.to);
+      return `${next.slice(0, caret)}|${next.slice(caret)}`;
+    };
+    expect(chosen("why did @upd| fail")).toBe("why did @upd |fail");
+    expect(chosen("why @upd|")).toBe("why @upd |");
+    expect(chosen("compare @ban|banner, then")).toBe("compare @ban |banner, then");
+    expect(chosen("look at (@upd|)")).toBe("look at (@upd|)");
+    expect(chosen("why did @| fail")).toBe("why did @task |fail");
+    expect(chosen("@|", "executor")).toBe("@agent |");
+    expect(chosen("(@|)", "repo")).toBe("(@repository|)");
+  });
+  test("a settled mention survives edits around it, and only an edit to it unsettles it", () => {
+    const text = "why did @upd fail", settled = [{ from: 8, word: "@upd" }];
+    expect(wordAt(text, 8)).toBe("@upd");
+    expect(keepSettled(settled, text, "and why did @upd fail")).toEqual([{ from: 12, word: "@upd" }]);
+    expect(keepSettled(settled, text, "why did @updfail")).toEqual([]);
+    expect(keepSettled(settled, text, "why did @upd ")).toEqual(settled);
+    expect(keepSettled(settled, "why did @upd ", "why did @upd")).toEqual(settled);
+    expect(keepSettled(settled, "why did @upd", "why did @upd?")).toEqual(settled);
+    for (const edited of ["why did @up fail", "why did @updx fail", "why did @uxpd fail", "why did upd fail", ""]) expect(keepSettled(settled, text, edited)).toEqual([]);
+    // Text that came from elsewhere meanwhile.
+    expect(keepSettled(settled, "", "w")).toEqual([]);
+  });
+  test("searching and commands look past case and accents", () => {
+    expect(fold("Việc CẦN Đọc")).toBe("viec can doc");
+    expect(at("/ré|")).toMatchObject({ kind: "command", query: "re" });
+    const codex = [{ kind: "executor" as const, id: "codex", label: "Codex", meta: "" }];
+    for (const query of ["codẽ", "CODE"]) expect(mentionGroups(query, codex, [], [])).toHaveLength(1);
+  });
+  test("pills: no item twice, at most five, and stored ones that do not validate are dropped", () => {
+    const pill = (n: number): Pill => ({ kind: "task", id: `t-${n}`, label: `Task ${n}` });
+    expect(addPills([pill(1)], [pill(1), pill(2)])).toEqual([pill(1), pill(2)]);
+    expect(addPills([], [1, 2, 3, 4, 5, 6].map(pill))).toHaveLength(5);
+    expect(parsePills("")).toEqual([]);
+    expect(parsePills("{")).toEqual([]);
+    expect(parsePills(JSON.stringify([{ ...pill(1), extra: 1 }, { kind: "file", id: "x", label: "x" }, null, { kind: "task", id: "", label: "" }]))).toEqual([pill(1)]);
+    expect(toMention({ kind: "repo", id: "github.com/a/b", label: "a/b" })).toEqual({ kind: "repo", repo: "github.com/a/b" });
+    expect(toMention({ kind: "executor", id: "team", label: "Codex · team" })).toEqual({ kind: "executor", id: "team" });
+  });
+  test("an agent's mention is its account, once, under pacer's own name for it", () => {
+    const rows = agentRows([{ id: "codex#team@devbox", account: "team", state: "ready" }, { id: "codex#team", account: "team", state: "busy" }, { id: "cursor", account: "cursor", state: "down" }]);
+    expect(rows.map(r => [r.id, r.label, r.meta])).toEqual([["team", "Codex · team", "Ready"], ["cursor", "Cursor", "Unavailable"]]);
+  });
+  test("the mention menu lists at most eight, and a short group leaves its room to the others", () => {
+    const rows = (kind: Pill["kind"], n: number) => Array.from({ length: n }, (_, i) => ({ kind, id: `${kind}-${i}`, label: `${kind} ${i}`, meta: "" }));
+    const sizes = (g: ReturnType<typeof mentionGroups>) => g.map(x => [x.title, x.rows.length]);
+    expect(sizes(mentionGroups("", rows("executor", 9), rows("task", 9), rows("repo", 9)))).toEqual([["Agents", 2], ["Tasks", 4], ["Repositories", 2]]);
+    expect(sizes(mentionGroups("", rows("executor", 9), [], []))).toEqual([["Agents", 8]]);
+    // While more may come, none takes another's room, so nothing listed goes away again.
+    expect(sizes(mentionGroups("", rows("executor", 9), [], [], false))).toEqual([["Agents", 2]]);
+    expect(sizes(mentionGroups("", rows("executor", 1), rows("task", 9), []))).toEqual([["Agents", 1], ["Tasks", 7]]);
+    expect(sizes(mentionGroups("executor 3", rows("executor", 9), rows("task", 1), rows("repo", 2)))).toEqual([["Agents", 1], ["Tasks", 1]]);
+  });
+  test("commands match by their first letters", () => {
+    const commands = ["new", "summarise", "scope", "fork", "resume"].map(name => ({ name, what: "", blocked: null, run: () => {} }));
+    const names = (q: string) => matchCommands(commands, q).map(c => c.name);
+    expect(names("")).toHaveLength(5);
+    expect(names("su")).toEqual(["summarise"]);
+    expect(names("s")).toEqual(["summarise", "scope"]);
+    expect(names("usr")).toEqual([]);
+  });
+  test("the context figure in words: the CLI's own, an estimate, never over 100%, and none", () => {
+    expect(contextView({ used: 76_000, max: 200_000, estimated: false })).toEqual({ percent: 38, caption: "38% used · 76k of 200k tokens", short: "context 38%" });
+    expect(contextView({ used: 12_160, max: 32_000, estimated: true })).toEqual({ percent: 38, caption: "about 38% used (estimated)", short: "context about 38%" });
+    expect(contextView({ used: 300, max: 200, estimated: false })!.percent).toBe(100);
+    for (const none of [null, undefined, { used: 1, max: 0, estimated: false }, { used: NaN, max: 5, estimated: false }, {} as never]) expect(contextView(none)).toBeNull();
+  });
+  test("a context frame changes no row", () => {
+    const items = [{ id: "t1:q", turnId: "t1", kind: "question" as const, seq: 0, rev: 0, text: "why?" }];
+    expect(reduceItems(items, { context: { used: 1, max: 2, estimated: true } }, "t1")).toBe(items);
   });
 });
