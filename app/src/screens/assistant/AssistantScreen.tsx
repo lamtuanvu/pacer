@@ -19,7 +19,7 @@ export function AssistantScreen({ assistant, narrow, back }: { assistant: Assist
   return <>
   <FrameSlot name="left"><ChatColumn assistant={assistant} /></FrameSlot>
   {/* Narrow layouts have no right panel: the composer's agent pill opens the same choice there. */}
-  {!assistant.setup && <FrameSlot name="right"><RunsOnColumn assistant={assistant} /></FrameSlot>}
+  <FrameSlot name="right"><RunsOnColumn assistant={assistant} /></FrameSlot>
   <div className={narrow || !panel ? "pc-assistant-page pc-assistant-page--narrow" : "pc-assistant-page"}>
     <div className="pc-assistant-page__chat">
       <header ref={head} className="pc-assistant-page__head">

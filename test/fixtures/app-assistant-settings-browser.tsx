@@ -1,6 +1,7 @@
 import { render } from "preact";
 import { AssistantSettingsSection } from "../../app/src/screens/settings/AssistantSettings";
 import { TaskContext } from "../../app/src/screens/task-shared";
+import { ApiError } from "../../app/src/data/api";
 import { initialState } from "../../app/src/data/store";
 import { assistantEntry } from "../../app/src/shell/assistant-entry";
 import { DensityContext } from "../../app/src/ds/Density";
@@ -23,7 +24,7 @@ w.assistantSettings = alreadyExecutor
     : { rev: 2, account: null, backend: "pacer", runner: null, limits: { turnsPerDay: 50 }, retention: { days: 30 } };
 w.candidates = {
   accounts: [
-    { account: "localmodel", backend: "pacer", available: true, liveTools: true, models: [{ id: "qwen", name: "Qwen" }], runners: [{ id: "opencode#localmodel", model: "qwen" }], isPlanner: false },
+    { account: "localmodel", backend: "pacer", available: true, liveTools: true, models: [{ id: "qwen", name: "Qwen" }], capabilities: caps("configured", true), runners: [{ id: "opencode#localmodel", model: "qwen" }, { id: "opencode#big", model: "qwen-big" }], isPlanner: false },
     {
       account: "oc", backend: "executor", cli: "opencode",
       available: alreadyExecutor,
@@ -56,16 +57,14 @@ const api = {
     if (op === "assistant.settings.get") return w.assistantSettings;
     if (op === "assistant.settings.set") {
       w.settingsCalls.push(params);
-      const next = params as { account: string | null; backend: string; runner: string | null; model?: string | null; expect_rev: number; limits?: { turnsPerDay: number }; retention?: { days: number } };
+      const { expect_rev, limits, retention, ...next } = params as { account?: string | null; backend?: string; runner?: string | null; model?: string | null; expect_rev: number; limits?: { turnsPerDay: number }; retention?: { days: number } };
+      if (expect_rev !== w.assistantSettings.rev) throw new ApiError("conflict", "Assistant settings changed since you loaded them.", "Reload the settings and try again.");
       w.assistantSettings = {
         ...w.assistantSettings,
         rev: w.assistantSettings.rev + 1,
-        account: next.account,
-        backend: next.backend,
-        ...(next.model !== undefined ? { model: next.model } : {}),
-        runner: next.runner,
-        ...(next.limits ? { limits: { ...w.assistantSettings.limits, ...next.limits } } : {}),
-        ...(next.retention ? { retention: next.retention } : {}),
+        ...next,
+        limits: { ...w.assistantSettings.limits, ...limits },
+        retention: { ...w.assistantSettings.retention, ...retention },
       };
       return w.assistantSettings;
     }

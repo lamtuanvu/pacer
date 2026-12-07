@@ -15,7 +15,7 @@ import { cardLabel, type ScopeChoice, defaultScope, reduceItems, requestId, rows
 import { useChats } from "./chats";
 import { followTurn } from "./follow";
 import { useDrafting, useSheetKeys } from "./composing";
-import type { Place } from "./places";
+import type { ChatPlace, Place } from "./places";
 import type { Start } from "./RunsOn";
 
 interface Status { available: boolean; configured: boolean; account?: string; /** A service from before chats had a place of their own does not say. */ backend?: Place["backend"]; model?: string; cli?: AssistantCli; reason?: string; hint?: string; retention?: { days: number } }
@@ -98,7 +98,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   // Bumped whenever the conversation changes or a question is sent, so a slower request started earlier lands nowhere.
   const epoch = useRef(0);
   // A new chat started from "Where this chat runs": the chat it leaves, and whether that one's summary comes along with the first question.
-  const [seed, setSeed] = useState<{ from: string | null; title: string } | null>(null), seedRef = useRef(seed);
+  const [seed, setSeed] = useState<{ from: string | null; title: string; /** Whether the chat it leaves has a summary, when the service said. */ has?: boolean } | null>(null), seedRef = useRef(seed);
   const changeSeed = useCallback((next: typeof seed) => { seedRef.current = next; setSeed(next); }, []);
   // A turn left running by the poll limit or a lost connection. Reopening the sheet, or reconnecting, follows it again.
   const stalled = useRef<{ turnId: string; question: string; chat?: string } | null>(null);
@@ -237,17 +237,22 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     finally { setForking(false); }
   };
   const chatRow = conversationId ? chats.rows?.find(c => c.id === conversationId) : undefined;
-  const place: Place | null = chatRow?.account && chatRow.backend ? { account: chatRow.account, backend: chatRow.backend } : null;
+  // A chat that is not among the rows read runs where its newest answer came from.
+  const account = conversationId ? chatRow ? chatRow.account : turns[turns.length - 1]?.account : null;
+  const place: ChatPlace | null = account ? { account, backend: chatRow?.backend ?? null } : null;
   // The chat on screen runs elsewhere than the assistant answers now: the service refuses a question in it.
-  const moved = !!chatRow?.account && !!status?.account && !!status.backend && (chatRow.account !== status.account || (!!chatRow.backend && chatRow.backend !== status.backend));
+  const moved = !!place && !!status?.account && !!status.backend && (place.account !== status.account || (!!place.backend && place.backend !== status.backend));
   const movedRef = useRef(moved); movedRef.current = moved;
   const title = chatRow?.title ?? turns[0]?.question ?? pending?.question ?? (chatLoad ? "Chat" : "New chat");
   /** A new chat where the settings now point, after the user chose that. The chat on screen is left as it is. */
   const startHere = async (start: Start) => {
     const from = conversationRef.current;
+    const left = from && start === "summary" ? await api?.call<{ summarised?: boolean }>("assistant.conversation", { id: from }).catch(() => undefined) : undefined;
     await refresh();
+    // Another chat was opened meanwhile.
+    if (conversationRef.current !== from) return;
     startConversation(); endDraft();
-    if (from && start !== "new") changeSeed({ from: start === "summary" ? from : null, title });
+    if (from && start !== "new") changeSeed({ from: start === "summary" && left?.summarised !== false ? from : null, title, has: left?.summarised });
     requestAnimationFrame(focusEntry);
   };
   useEffect(() => { setFollowUps(conversationId ? listQueue(conversationId) : []); }, [conversationId]);
@@ -345,6 +350,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       if (result?.cancelled === false) patchChat(chat, now => now.hold === held ? { hold: null } : {});
     }).catch(() => undefined);
   };
+  const refreshRef = useRef(refresh); refreshRef.current = refresh;
   const sendRef = useRef(send); sendRef.current = send;
   const stopRef = useRef(stop); stopRef.current = stop;
   const focusComposer = () => surface.current?.querySelector<HTMLElement>("#assistant-draft")?.focus({ preventScroll: true });
@@ -406,7 +412,8 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   useLayoutEffect(() => assistantEntry.listen(request => {
     toggle(true);
     if (request.text) void sendRef.current(request.text, { newConversation: request.newConversation });
-    else if (request.newConversation) startConversation();
+    // The settings may have just been changed.
+    else if (request.newConversation) { startConversation(); void refreshRef.current(); }
   }), [startConversation]);
   useLayoutEffect(() => {
     const off = keys.register({ keys: "Ctrl-j", label: "Ask pacer", scope: "global", allowInControl: false, run: () => toggle() });

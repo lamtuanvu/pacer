@@ -12,7 +12,7 @@ import { Pill } from "../../ds/Pill";
 import { useDialogs } from "../../ds/useDialogs";
 import type { Assistant } from "./engine";
 import { confirmExecutorTrust } from "./executor-trust";
-import { placeKey, samePlace, usePlaces, type Caller, type Place, type PlaceRow, type SettingsView } from "./places";
+import { changeSettings, chatPlaces, placeKey, placeSet, samePlace, settingsChanged, usePlaces, type Caller, type ChatPlace, type PlaceRow, type SettingsView } from "./places";
 
 interface Failure { title: string; text: string; detail?: string | null }
 /** The chat being left, when a summary of it can come along. */
@@ -25,7 +25,9 @@ export interface RunsOnProps {
   /** The first choice, inside the sheet: an introduction, and a way to add an endpoint. */
   setup?: boolean;
   /** Where the chat on screen runs; without one, the settings' own place is the one in use. */
-  chat?: Place | null;
+  chat?: ChatPlace | null;
+  /** The settings' revision where they are also changed around this list: it reads them again when that changes. */
+  rev?: number;
   inUse?: string;
   leaving?: LeavingChat | null;
   /** Called once the settings name this place. */
@@ -45,43 +47,71 @@ const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
  * "Where this chat runs": every place the assistant can answer from, with what it declares it can do. A chat stays where
  * it started, so choosing another place starts a new chat; nothing is saved before that choice is confirmed.
  */
-export function RunsOn({ api, setup = false, chat, inUse = "This chat", leaving, onStart, onChanged, children }: RunsOnProps) {
+export function RunsOn({ api, setup = false, chat, rev, inUse = "This chat", leaving, onStart, onChanged, children }: RunsOnProps) {
   const dialogs = useDialogs(), { places, failed, reload } = usePlaces(api);
   const [busy, setBusy] = useState<string | null>(null), [error, setError] = useState<Failure | null>(null);
   // The row whose "New chat here" waits for what to take along, and how far that has got.
   const [step, setStep] = useState<{ row: PlaceRow; summarising: boolean; failed?: string } | null>(null);
   // Bumped to drop a summary still being written: skipped, cancelled, or the panel closed.
   const attempt = useRef(0), alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; attempt.current++; }; }, []);
-  const settings = places?.settings, set: Place | null = settings?.account ? { account: settings.account, backend: settings.backend ?? "pacer" } : null;
-  const current = chat ?? set;
+  // The summary being written, until it has ended or the service was told to stop it.
+  const writing = useRef<{ id: string; ended: boolean } | null>(null);
+  const drop = async () => {
+    attempt.current++;
+    const summary = writing.current;
+    writing.current = null;
+    // It holds the service's one slot. A request that has not reached the service yet cannot be stopped there: try again.
+    for (let n = 0; summary && !summary.ended && n < 4; n++) {
+      if (n) await wait(250);
+      try { if ((await api.call<{ cancelled?: boolean }>("assistant.cancel", { turnId: summary.id })).cancelled) return; } catch { return; }
+    }
+  };
+  const dropRef = useRef(drop); dropRef.current = drop;
+  useEffect(() => { alive.current = true; return () => { alive.current = false; void dropRef.current(); }; }, []);
+  useEffect(() => { if (rev !== undefined && places && places.settings.rev !== rev) void reload(); }, [rev]);
+  const settings = places?.settings, set = placeSet(settings);
+  // Where the chat on screen can be asked, and whether the assistant has moved away from there.
+  const homes = chatPlaces(chat, set, places?.rows ?? []), moved = !!chat && !homes.some(p => samePlace(p, set));
 
+  // A control that goes away, or is disabled while something runs, leaves focus nowhere: it returns there, or to its row.
+  const root = useRef<HTMLElement>(null), returnTo = useRef<{ from: Element | null; key: string } | null>(null);
+  useEffect(() => {
+    const to = returnTo.current, at = document.activeElement;
+    if (!to || busy || step) return;
+    returnTo.current = null;
+    if (at && at !== document.body) return;
+    const back = to.from?.isConnected && to.from !== document.body ? to.from : root.current?.querySelector(`[data-place="${CSS.escape(to.key)}"] .pc-runs-on__line button`) ?? root.current;
+    (back as HTMLElement | null)?.focus();
+  }, [busy, step]);
   const act = async (key: string, title: string, work: () => Promise<void>) => {
     if (busy) return;
+    returnTo.current = { from: document.activeElement, key };
     setBusy(key); setError(null);
     try { await work(); }
-    catch (e) { if (alive.current) setError({ title, text: words(e, "pacer could not be reached. Try again.") }); }
+    catch (e) { if (alive.current) { setError({ title, text: words(e, "pacer could not be reached. Try again.") }); void reload(); } }
     finally { if (alive.current) setBusy(null); }
   };
   const save = async (row: PlaceRow) => {
-    const now = await api.call<SettingsView>("assistant.settings.get", {});
-    if (!samePlace(now.account ? { account: now.account, backend: now.backend ?? "pacer" } : null, row.place))
-      await api.call("assistant.settings.set", { ...row.place, runner: null, expect_rev: now.rev });
+    if (!samePlace(set, row.place)) await changeSettings(api, settings!.rev, { ...row.place, runner: null });
+    else if ((await api.call<SettingsView>("assistant.settings.get", {})).rev !== settings!.rev) throw settingsChanged();
   };
   /** An agent CLI runs as the user: switching onto one is confirmed, as it always was. */
   const trusted = async (row: PlaceRow) => row.place.backend !== "executor" || settings?.backend === "executor" || confirmExecutorTrust(dialogs.confirm, row.candidate.liveTools === true, row.candidate.cli);
   const COULD_NOT = setup ? "Could not set up the assistant" : "Could not change where the assistant runs";
   const commit = (row: PlaceRow, start: Start) => act(placeKey(row.place), COULD_NOT, async () => {
-    attempt.current++; setStep(null);
+    setStep(null);
+    await drop();
     await save(row);
     await onStart(row, start);
+    // The new chat has focus now.
+    returnTo.current = null;
     if (alive.current) await reload();
   });
   // The confirmation comes before anything is busy, so focus returns to the button that asked.
   const choose = async (row: PlaceRow) => {
     if (!(await trusted(row)) || !alive.current) return;
-    // Where the settings already moved on from the chat's place, no summary can be made there: the one it has is used.
-    if (leaving && samePlace(chat, set)) setStep({ row, summarising: false });
+    // Where the settings already moved on from the chat's place, no summary can be made there: the one it has, if any, is used.
+    if (leaving && !moved) setStep({ row, summarising: false });
     else await commit(row, leaving ? "summary" : "new");
   };
   /** Back to the place the chat on screen runs on. */
@@ -94,6 +124,7 @@ export function RunsOn({ api, setup = false, chat, inUse = "This chat", leaving,
   const summarise = async (row: PlaceRow) => {
     const mine = ++attempt.current, gone = () => attempt.current !== mine;
     setStep({ row, summarising: true }); setError(null);
+    const summary = writing.current = { id: leaving!.id, ended: false as boolean };
     let reason: string | null = null;
     try {
       const ask = () => api.call<{ summarised: boolean; reason?: string }>("assistant.summarise", { id: leaving!.id });
@@ -103,6 +134,7 @@ export function RunsOn({ api, setup = false, chat, inUse = "This chat", leaving,
       // Nothing newer than the summary the chat already has: that one comes along.
       if (!result.summarised && !/nothing new/i.test(result.reason ?? "")) reason = result.reason ?? "The chat could not be summarised.";
     } catch (e) { reason = words(e, "pacer could not be reached."); }
+    summary.ended = true;
     if (gone()) return;
     if (reason) setStep({ row, summarising: false, failed: reason }); else void commit(row, "summary");
   };
@@ -113,19 +145,19 @@ export function RunsOn({ api, setup = false, chat, inUse = "This chat", leaving,
     await reload();
   });
   const chooseModel = (model: string) => act("model", "Could not change the model", async () => {
-    const now = await api.call<SettingsView>("assistant.settings.get", {});
-    await api.call("assistant.settings.set", { account: now.account, backend: now.backend, runner: now.runner ?? null, model: model || null, expect_rev: now.rev });
+    await changeSettings(api, settings!.rev, { model: model || null });
     await onChanged?.(); if (alive.current) await reload();
   });
 
   const first = places?.rows.find(r => r.local && r.action === "start"), checking = busy && places?.rows.find(r => placeKey(r.place) === busy)?.action === "check";
   const chosen = places?.rows.find(r => samePlace(r.place, set)), source = chosen?.candidate.capabilities?.models;
   const models = source && source !== "none" ? chosen!.candidate.models : [];
-  return <section className={setup ? "pc-runs-on pc-assistant-setup" : "pc-runs-on"} data-assistant-setup={setup ? "" : undefined} tabIndex={setup ? -1 : undefined} aria-labelledby={setup ? "assistant-setup-heading" : undefined}>
+  return <section className={setup ? "pc-runs-on pc-assistant-setup" : "pc-runs-on"} data-assistant-setup={setup ? "" : undefined} ref={root} tabIndex={-1} aria-labelledby={setup ? "assistant-setup-heading" : undefined}>
     {setup && <div className="pc-assistant-setup__intro"><AuroraAvatar /><div><h2 id="assistant-setup-heading">Choose where the assistant runs</h2><p>It answers on one account and never moves to another. Through pacer’s agent it calls the account’s model directly; through an agent CLI it runs on this computer after a one-time check, reaching pacer only through pacer’s tools when that check proved them. Your question and what pacer reads for it go to that account’s model.</p></div></div>}
     {!!places?.rows.length && <ul className="pc-runs-on__rows">{places.rows.map(row => {
-      const key = placeKey(row.place), here = samePlace(row.place, current), home = here && !samePlace(current, set);
-      const used = here && row.action === "start";
+      const key = placeKey(row.place), here = homes.some(p => samePlace(p, row.place)), home = here && moved;
+      // Only a place that is known to be the chat's is called that.
+      const used = here && homes.length === 1 && row.action === "start";
       const action = row.action === "check" ? { label: "Run check", run: () => check(row) } : row.action !== "start" ? null
         : home ? { label: "Continue here", run: () => back(row) } : here && !setup ? null : { label: "New chat here", run: () => choose(row) };
       return <li key={key} className="pc-runs-on__row" data-place={key}>
@@ -140,7 +172,7 @@ export function RunsOn({ api, setup = false, chat, inUse = "This chat", leaving,
           {action && <Button size="sm" variant={setup && row === first ? "primary" : "secondary"} aria-label={`${action.label}: ${row.name}${row.name.includes(row.label) ? "" : `, ${row.label}`}`} busy={busy === key} disabled={!!busy || !!step} onClick={() => void action.run()}>{action.label}</Button>}
         </div>
         {row.detail && <Disclosure className="pc-runs-on__detail" summary="Technical details"><code className="pc-code-wrap">{row.detail}</code></Disclosure>}
-        {step && placeKey(step.row.place) === key && <TakeAlong step={step} chat={leaving!} start={() => void summarise(row)} empty={() => void commit(row, "empty")} cancel={() => { attempt.current++; setStep(null); }} />}
+        {step && placeKey(step.row.place) === key && <TakeAlong step={step} chat={leaving!} start={() => void summarise(row)} empty={() => void commit(row, "empty")} cancel={() => { returnTo.current = { from: null, key }; void drop(); setStep(null); }} />}
       </li>;
     })}</ul>}
     {checking && <p role="status">Checking. This takes a minute or two and uses a little of the account’s quota.</p>}
@@ -184,17 +216,19 @@ export function RunsOnDialog({ assistant, close }: { assistant: Assistant; close
 
 /** The full view's right column: where the chat on screen runs, and what it may read. */
 export function RunsOnColumn({ assistant }: { assistant: Assistant }) {
-  const { places } = usePlaces(assistant.api!), { status } = assistant, [open, setOpen] = useState(false);
-  const set: Place | null = status?.account ? { account: status.account, backend: status.backend ?? "pacer" } : null;
-  const at = assistant.place ?? set, row = places?.rows.find(r => samePlace(r.place, at));
-  if (!places || !at) return null;
-  const model = samePlace(at, set) ? status?.model : undefined;
+  const { places, failed, reload } = usePlaces(assistant.api!), { status } = assistant, [open, setOpen] = useState(false);
+  if (assistant.setup) return <div className="pc-runs-on-column"><section aria-label="Runs on"><h2>Runs on</h2><p>Nothing is chosen yet.</p></section></div>;
+  if (failed && !places) return <div className="pc-runs-on-column"><Alert tone="error" title="Could not load accounts"><Button size="sm" onClick={() => void reload()}>Try again</Button></Alert></div>;
+  const set = placeSet(status), account = assistant.place?.account ?? set?.account;
+  if (!places || !account) return null;
+  const homes = chatPlaces(assistant.place, set, places.rows), at = homes.length === 1 ? homes[0] : null;
+  const row = places.rows.find(r => samePlace(r.place, at)), model = samePlace(at, set) ? status?.model : undefined;
   return <div className="pc-runs-on-column">
     <section aria-label="Runs on">
       <h2>Runs on</h2>
       <div className="pc-runs-on__line">
         {row && <AgentMark agent={row.agent} size={28} labelled={false} />}
-        <div className="pc-runs-on__text"><strong>{row?.name ?? at.account}</strong><span>{[row?.candidate.models.find(m => m.id === model)?.name ?? model, row?.account ?? "No longer set up"].filter(Boolean).join(" · ")}</span></div>
+        <div className="pc-runs-on__text"><strong>{row?.name ?? account}</strong><span>{[row?.candidate.models.find(m => m.id === model)?.name ?? model, row ? row.account : !homes.length && "No longer set up"].filter(Boolean).join(" · ")}</span></div>
         <Button size="sm" onClick={() => setOpen(true)}>Change</Button>
       </div>
       {row && <div className="pc-runs-on__pills"><Pill tone={row.candidate.liveTools ? "good" : "neutral"}>{row.candidate.liveTools ? "Live tools" : "Answers from a summary only"}</Pill><Pill>Read only</Pill></div>}
@@ -204,6 +238,6 @@ export function RunsOnColumn({ assistant }: { assistant: Assistant }) {
       {row?.candidate.liveTools ? <ul>{places.reads.map(line => <li key={line}>{line}</li>)}</ul> : <p>pacer’s summary of your work, written for each question.</p>}
       <p>Never sent: goals, diffs, files, keys, terminal screens.</p>
     </section>
-    {open && <RunsOnDialog assistant={assistant} close={() => setOpen(false)} />}
+    {open && <RunsOnDialog assistant={assistant} close={() => { setOpen(false); void reload(); }} />}
   </div>;
 }

@@ -4,10 +4,13 @@ import type { AssistantSettings } from "../../../../src/assistant/types";
 import type { UsageState } from "../../../../src/types";
 import { askModeCheckCopy, assistantCliName, isAskModeCheckReason } from "../../../../src/view-model/copy";
 import { resetWords, usageView } from "../../../../src/view-model/usage";
+import { ApiError } from "../../data/api";
 import { candidateMark, type Candidate } from "./chats";
 
 /** A place the assistant can answer from: one account through one backend (an account can answer through both). */
 export interface Place { account: string; backend: "pacer" | "executor" }
+/** Where a chat runs. A chat from before its backend was recorded has none: which of its account's ways answered it is unknown. */
+export interface ChatPlace { account: string; backend: Place["backend"] | null }
 export interface AccountDetail { name: string; label?: string; usage?: string; connection?: { base_url_host: string }; usageState?: UsageState }
 export interface PlaceCandidate extends Candidate { capabilities?: HarnessCapabilities; isPlanner?: boolean; runners?: { id: string; model?: string | null }[] }
 export interface Caller { call: <T>(op: string, params: unknown) => Promise<T> }
@@ -15,6 +18,23 @@ export type SettingsView = Pick<AssistantSettings, "rev"> & Partial<AssistantSet
 
 export const placeOf = (row: Candidate): Place => ({ account: row.account, backend: row.backend ?? "pacer" });
 export const samePlace = (a: Place | null | undefined, b: Place | null | undefined): boolean => !!a && !!b && a.account === b.account && a.backend === b.backend;
+/** The assistant's own place: what the settings, or its status, name. */
+export const placeSet = (s: { account?: string | null; backend?: Place["backend"] } | null | undefined): Place | null => s?.account ? { account: s.account, backend: s.backend ?? "pacer" } : null;
+/**
+ * Where the chat on screen can be asked: its own place, or the assistant's while it has none. On an unknown backend that
+ * is the assistant's place when it is on the chat's account (the service takes the question there), else any of the account's.
+ */
+export const chatPlaces = (chat: ChatPlace | null | undefined, set: Place | null, rows: { place: Place }[]): Place[] => {
+  const { account, backend } = chat ?? {};
+  if (account && backend) return [{ account, backend }];
+  return !account || account === set?.account ? set ? [set] : [] : rows.map(r => r.place).filter(p => p.account === account);
+};
+/** Saves only what the user changed, against the revision they were looking at: a change made elsewhere is never overwritten. */
+export async function changeSettings(api: Caller, rev: number, patch: Partial<Omit<AssistantSettings, "limits" | "retention">> & { limits?: object; retention?: object }): Promise<SettingsView> {
+  try { return await api.call<SettingsView>("assistant.settings.set", { ...patch, expect_rev: rev }); }
+  catch (e) { throw e instanceof ApiError && e.code === "conflict" ? settingsChanged() : e; }
+}
+export const settingsChanged = () => new Error("The assistant’s settings were changed elsewhere. They are shown as they are now; try again if you still want your change.");
 export const placeKey = (p: Place): string => `${p.backend}:${p.account}`;
 
 export interface PlaceRow {

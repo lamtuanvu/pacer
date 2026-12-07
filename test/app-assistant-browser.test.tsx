@@ -1421,13 +1421,15 @@ browserTest("settings_assistant_maps_check_reasons_confirms_executor_and_varies_
     await page.getByLabel("Questions per day").fill("7");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByText("Saved.").waitFor();
-    expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toMatchObject({ account: "claude-digest", backend: "executor", limits: { turnsPerDay: 7 }, retention: { days: 30 } });
+    expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toEqual({ limits: { turnsPerDay: 7 }, expect_rev: 4 });
     // The model list is the agent's own.
     await page.getByLabel("Model", { exact: true }).click();
     await page.getByRole("option", { name: "Sonnet" }).click();
     await page.waitForFunction(() => (window as any).settingsCalls.at(-1).model === "sonnet");
     await page.getByRole("button", { name: "Turn off the assistant" }).click();
     await page.getByText("The assistant is off.").waitFor();
+    // Its button is gone: focus is on what it did.
+    await page.waitForFunction(() => document.activeElement?.textContent === "The assistant is off.");
     expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toMatchObject({ account: null });
   } finally { await browser.close(); }
 }, 30_000);
@@ -3104,15 +3106,23 @@ browserTest("runs_on_a_summary_can_be_skipped_or_fail_without_changing_anything"
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     expect(await settingsCalls(page)).toEqual([]);
     expect(await start.isEnabled()).toBe(true);
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("New chat here: pacer") === true);
+    // By keyboard, before anything was asked for: the same.
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Start with a summary" }).waitFor();
+    await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Start with a summary" }).waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("New chat here: pacer") === true);
     // Skipped while it is being written: the chat says it starts without it, and no seed is sent.
-    await page.evaluate(() => { (window as any).summaryDelay = 1500; });
+    await page.evaluate(() => { (window as any).summaryDelay = 120_000; });
     await start.click();
     await page.getByRole("button", { name: "Start with a summary" }).click();
     await page.getByText("Summarising this chat.").waitFor();
     await page.getByRole("button", { name: "Start without it" }).click();
     await page.getByText("This chat starts empty, without a summary of “What needs me today”.").waitFor();
-    await page.waitForTimeout(1800);
     expect(await settingsCalls(page)).toHaveLength(1);
+    // The service stopped writing it, so the next question is not refused.
+    expect(await page.evaluate(() => (window as any).cancelled)).toEqual(["conv-a"]);
     await focused(page, 'input[aria-label="Ask pacer"]');
     await ask(page, "Fresh");
     await page.waitForFunction(() => (window as any).asked.length === 1);
@@ -3122,13 +3132,21 @@ browserTest("runs_on_a_summary_can_be_skipped_or_fail_without_changing_anything"
 
 browserTest("runs_on_closing_the_panel_drops_the_summary_and_a_refused_save_keeps_the_chat", async () => {
   await inPlaces(async page => {
-    await page.evaluate(() => { (window as any).summaryDelay = 600; });
+    await page.evaluate(() => { (window as any).summaryDelay = 120_000; });
     await agentPill(page).click();
     await placeAt(page, "pacer:localmodel").getByRole("button", START).click();
     await page.getByRole("button", { name: "Start with a summary" }).click();
     await panel(page).getByRole("button", { name: "Close" }).click();
-    await page.waitForTimeout(1000);
+    await page.waitForFunction(() => (window as any).cancelled.length === 1 && !(window as any).slot);
     expect(await settingsCalls(page)).toEqual([]);
+    // Cancel ends it too: the next one is not refused.
+    await agentPill(page).click();
+    await placeAt(page, "pacer:localmodel").getByRole("button", START).click();
+    await page.getByRole("button", { name: "Start with a summary" }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.waitForFunction(() => (window as any).cancelled.length === 2 && !(window as any).slot);
+    expect(await settingsCalls(page)).toEqual([]);
+    await panel(page).getByRole("button", { name: "Close" }).click();
     await page.evaluate(() => { (window as any).failSettings = "Choose an endpoint account with a model."; (window as any).summaryDelay = 0; });
     await agentPill(page).click();
     await placeAt(page, "pacer:localmodel").getByRole("button", START).click();
@@ -3156,6 +3174,122 @@ browserTest("runs_on_a_chat_that_moved_can_be_continued_by_choosing_its_agent_ag
   });
 }, 30_000);
 
+browserTest("runs_on_a_chat_from_before_its_backend_was_recorded_is_where_it_was_answered", async () => {
+  // Its account is the one in use: the same step as any other switch, and nothing saved before it.
+  await inPlaces(async page => {
+    await agentPill(page).click();
+    await placeAt(page, "executor:oc").getByText("This chat").waitFor();
+    expect(await panel(page).getByText("This chat", { exact: true }).count()).toBe(1);
+    await placeAt(page, "pacer:localmodel").getByRole("button", START).click();
+    await page.getByRole("button", { name: "Start with a summary" }).waitFor();
+    expect(await settingsCalls(page)).toEqual([]);
+    await page.getByRole("button", { name: "Start with a summary" }).click();
+    await page.getByText("Your first question takes the summary of “What needs me today” along.").waitFor();
+    expect(await page.evaluate(() => (window as any).summaries)).toEqual([{ id: "conv-a" }]);
+  }, `${PLACES}&unrecorded&both`);
+  // The assistant moved to another account: only the chat's own rows continue it.
+  const elsewhere = (page: Page) => page.evaluate(() => { const w = window as any, to = { account: "localmodel", backend: "pacer" }; w.assistantStatus = { ...w.assistantStatus, ...to, cli: undefined }; w.assistantSettings = { ...w.assistantSettings, ...to }; });
+  await inPlaces(async page => {
+    await elsewhere(page);
+    await page.keyboard.press("Meta+j"); await page.keyboard.press("Meta+j");
+    await page.getByText("It started on oc, and the assistant now answers on localmodel.").waitFor();
+    await agentPill(page).click();
+    await placeAt(page, "executor:oc").getByText("This chat").waitFor();
+    expect(await placeAt(page, "pacer:localmodel").getByText("This chat").count()).toBe(0);
+    await placeAt(page, "executor:oc").getByRole("button", { name: /^Continue here/ }).click();
+    await page.getByRole("dialog", { name: "Answer through OpenCode?" }).getByRole("button", { name: "Use OpenCode" }).click();
+    await page.waitForFunction(() => (window as any).settingsCalls.length === 1);
+    // The button that did it is gone; focus stays in the panel.
+    await page.waitForFunction(() => !!document.activeElement?.closest("dialog"));
+    await page.keyboard.press("Escape");
+    await page.getByText("This chat runs on another agent").waitFor({ state: "detached" });
+  }, `${PLACES}&unrecorded`);
+  // Its account answers both ways and which one is unknown: neither is called this chat's, both can continue it.
+  await inPlaces(async page => {
+    await elsewhere(page);
+    await page.keyboard.press("Meta+j"); await page.keyboard.press("Meta+j");
+    await agentPill(page).click();
+    await placeAt(page, "executor:oc").getByRole("button", { name: /^Continue here/ }).waitFor();
+    expect(await placeAt(page, "pacer:oc").getByRole("button", { name: /^Continue here/ }).count()).toBe(1);
+    expect(await panel(page).getByText("This chat", { exact: true }).count()).toBe(0);
+  }, `${PLACES}&unrecorded&both`);
+}, 60_000);
+
+browserTest("runs_on_says_whether_a_summary_really_comes_along", async () => {
+  const moved = async (page: Page) => {
+    await page.evaluate(() => { const w = window as any; w.assistantStatus = { ...w.assistantStatus, account: "localmodel", backend: "pacer", cli: undefined }; });
+    await page.keyboard.press("Meta+j"); await page.keyboard.press("Meta+j");
+    await page.getByRole("button", { name: "New chat here", exact: true }).click();
+  };
+  const first = async (page: Page) => { await focused(page, 'input[aria-label="Ask pacer"]'); await ask(page, "And now?"); await page.waitForFunction(() => (window as any).asked.length === 1); return page.evaluate(() => (window as any).asked[0].seedFrom ?? null); };
+  await inPlaces(async page => {
+    await moved(page);
+    await page.getByText("“What needs me today” has no summary, so this chat starts empty.").waitFor();
+    expect(await first(page)).toBeNull();
+  });
+  await inPlaces(async page => {
+    await page.evaluate(() => { (window as any).summarised["conv-a"] = true; });
+    await moved(page);
+    await page.getByText("Your first question takes the summary of “What needs me today” along.").waitFor();
+    expect(await first(page)).toBe("conv-a");
+  });
+  await inPlaces(async page => {
+    await moved(page);
+    await page.getByText("Your first question takes the summary of “What needs me today” along, if it has one.").waitFor();
+    expect(await first(page)).toBe("conv-a");
+  }, `${PLACES}&oldservice`);
+}, 60_000);
+
+browserTest("runs_on_settings_changed_elsewhere_are_shown_and_not_overwritten", async () => {
+  await inPlaces(async page => {
+    await agentPill(page).click();
+    await placeAt(page, "pacer:localmodel").getByRole("button", START).click();
+    await page.getByRole("button", { name: "Start empty" }).waitFor();
+    await page.evaluate(() => { const w = window as any; w.assistantSettings = { ...w.assistantSettings, account: "claude-digest", rev: 9 }; });
+    await page.getByRole("button", { name: "Start empty" }).click();
+    await panel(page).getByRole("alert").getByText("The assistant’s settings were changed elsewhere.").waitFor();
+    expect(await page.evaluate(() => (window as any).assistantSettings)).toMatchObject({ account: "claude-digest", rev: 9 });
+    expect(await transcript(page).getByText(A).count()).toBe(1);
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("New chat here: pacer") === true);
+    // What it read again is what the next choice is made from.
+    await placeAt(page, "pacer:localmodel").getByRole("button", START).click();
+    await page.waitForFunction(() => (window as any).assistantSettings.account === "localmodel");
+  });
+}, 30_000);
+
+browserTest("settings_assistant_a_save_never_overwrites_a_change_made_elsewhere", async () => {
+  const built = await buildSettings();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await openSettings(page, built, "?already-executor");
+    const elsewhere = () => page.evaluate(() => { const w = window as any; w.assistantSettings = { ...w.assistantSettings, account: "localmodel", backend: "pacer", model: "qwen", rev: 9 }; });
+    await page.locator('[data-place="executor:oc"]').getByText("In use").waitFor();
+    await elsewhere();
+    await page.getByLabel("Questions per day").fill("7");
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await page.getByRole("alert").getByText("The assistant’s settings were changed elsewhere.").waitFor();
+    expect(await page.evaluate(() => (window as any).assistantSettings)).toMatchObject({ account: "localmodel", model: "qwen", rev: 9, limits: { turnsPerDay: 50 } });
+    // They are shown as they are now, and what was typed is still there.
+    await page.locator('[data-place="pacer:localmodel"]').getByText("In use").waitFor();
+    expect(await page.getByLabel("Questions per day").inputValue()).toBe("7");
+    await save.click();
+    await page.getByText("Saved.").waitFor();
+    expect(await page.evaluate(() => (window as any).assistantSettings)).toMatchObject({ account: "localmodel", backend: "pacer", model: "qwen", limits: { turnsPerDay: 7 }, retention: { days: 30 } });
+    expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toEqual({ limits: { turnsPerDay: 7 }, expect_rev: 9 });
+    // The list of places follows this page's own saves, so its next change is not a conflict with them.
+    await page.getByLabel("Model", { exact: true }).click();
+    await page.getByRole("option", { name: "Default" }).click();
+    await page.waitForFunction(() => (window as any).assistantSettings.model === null);
+    // A runner with a model the account does not list can be chosen, and taken back.
+    await page.getByLabel("Agent setup").click();
+    await page.getByRole("option", { name: /opencode#big/ }).click();
+    await page.waitForFunction(() => (window as any).assistantSettings.runner === "opencode#big");
+    expect(await page.evaluate(() => (window as any).assistantSettings.account)).toBe("localmodel");
+  } finally { await browser.close(); }
+}, 30_000);
+
 browserTest("runs_on_the_model_select_saves_the_choice_for_the_next_message", async () => {
   await inPlaces(async page => {
     await page.evaluate(() => { (window as any).checked = true; });
@@ -3168,7 +3302,7 @@ browserTest("runs_on_the_model_select_saves_the_choice_for_the_next_message", as
     await select.click();
     await page.getByRole("option", { name: "Haiku 5.5" }).click();
     await page.waitForFunction(() => (window as any).settingsCalls.at(-1).model === "haiku");
-    expect((await settingsCalls(page)).at(-1)).toEqual({ account: "claude-digest", backend: "executor", runner: null, model: "haiku", expect_rev: 5 });
+    expect((await settingsCalls(page)).at(-1)).toEqual({ model: "haiku", expect_rev: 5 });
     expect(await panel(page).getByText("The list comes from the installed CLI, not from pacer. Changes apply from the next message.").count()).toBe(1);
     await page.waitForFunction(() => [...document.querySelectorAll("dialog button")].some(b => b.textContent?.includes("Haiku 5.5")));
     await page.evaluate(() => { (window as any).failSettings = "claude-digest does not offer that model."; });
@@ -3190,4 +3324,12 @@ browserTest("runs_on_the_full_view_shows_it_in_the_right_panel_and_changes_it_fr
     await panel(page).waitFor({ state: "detached" });
     expect(await page.evaluate(() => location.hash)).toBe("#/assistant");
   });
+  // Before anything is chosen the panel says so.
+  const built = await build(), browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?unconfigured");
+    await page.evaluate(() => { location.hash = "#/assistant"; });
+    await page.getByRole("complementary", { name: "Inspector" }).getByText("Nothing is chosen yet.").waitFor();
+  } finally { await browser.close(); }
 }, 30_000);
