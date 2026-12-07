@@ -2,7 +2,7 @@ import type { QueuedFollowUp } from "./queue";
 import { Button } from "../../ds/Button";
 
 /** Why the queue is waiting, in words. Only the first card says it; the others wait behind it. */
-export type QueueHold = { kind: "turn" } | { kind: "proposal" } | { kind: "stopped" } | { kind: "unfinished" } | { kind: "failed"; itemId: string | null; error: string } | { kind: "offline" } | { kind: "unavailable" } | { kind: "idle" };
+export type QueueHold = { kind: "turn" } | { kind: "proposal" } | { kind: "stopped" } | { kind: "unfinished" } | { kind: "failed"; itemId: string | null; error: string } | { kind: "offline" } | { kind: "unavailable" } | { kind: "moved" } | { kind: "idle" };
 
 const WAITING: Record<QueueHold["kind"], string> = {
   turn: "Queued · sends when this answer finishes",
@@ -12,6 +12,7 @@ const WAITING: Record<QueueHold["kind"], string> = {
   failed: "Queued · paused",
   offline: "Queued · sends when pacer reconnects",
   unavailable: "Queued · waits until the assistant is available",
+  moved: "Queued · this chat runs on another agent",
   idle: "Queued · press Send now",
 };
 

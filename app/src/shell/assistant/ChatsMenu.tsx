@@ -24,7 +24,7 @@ export function ChatList({ assistant, grouped = false, query = "", onChosen }: {
   if (!chats.rows || !candidates) return failed || <p className="pc-assistant-chats__note" role="status">Loading chats…</p>;
   const wanted = query.trim().toLowerCase(), found = wanted ? chats.rows.filter(chat => (chat.title ?? "").toLowerCase().includes(wanted)) : chats.rows;
   const list = (rows: Chat[]) => <ul className="pc-assistant-chats__list">{rows.map(chat => {
-    const by = chat.account ? answeredBy(chat.account, candidates, status ?? undefined, assistant.executors) : null, current = chat.id === assistant.conversationId, title = chat.title ?? "Untitled chat";
+    const by = chat.account ? answeredBy(chat.account, candidates, status ?? undefined, assistant.executors, chat.backend) : null, current = chat.id === assistant.conversationId, title = chat.title ?? "Untitled chat";
     return <li key={chat.id}><Button variant="quiet" className="pc-assistant-chat" data-chat={chat.id} aria-current={current ? "true" : undefined} title={title} onClick={() => { void assistant.openChat(chat.id); onChosen?.(); }}>
       {by ? <AgentMark agent={by.agent} size={20} labelled={false} /> : <AuroraAvatar size="sm" />}
       <span className="pc-assistant-chat__text"><span className="pc-assistant-chat__title">{title}</span><span className="pc-assistant-chat__meta">{chatLine(chat, by?.name ?? null, now)}</span></span>

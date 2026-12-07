@@ -1115,7 +1115,7 @@ Params JSON Schema:
 
 ### `assistant.ask`
 
-Ask the assistant one question. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.
+Ask the assistant one question, optionally pointing at up to five tasks, agents or repositories with `mentions`. `seedFrom` starts a new chat with that chat's summary. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.
 
 Params JSON Schema:
 
@@ -1125,6 +1125,11 @@ Params JSON Schema:
   "type": "object",
   "properties": {
     "conversationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "seedFrom": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128
@@ -1196,6 +1201,71 @@ Params JSON Schema:
         }
       ]
     },
+    "mentions": {
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "task"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "executor"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "repo"
+              },
+              "repo": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "required": [
+              "kind",
+              "repo"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
     "requestId": {
       "type": "string",
       "minLength": 1,
@@ -1213,7 +1283,7 @@ Params JSON Schema:
 
 ### `assistant.cancel`
 
-Cancel a turn that is still being answered.
+Cancel a turn that is still being answered or, with a conversation's id as `turnId`, the summary being written of it.
 
 Params JSON Schema:
 
@@ -1326,7 +1396,7 @@ Params JSON Schema:
 
 ### `assistant.conversation`
 
-The turns of one conversation, with action cards and their outcomes.
+The turns of one conversation, with action cards and their outcomes, its last context figure (`{used,max,estimated}`, or null) and whether it has a summary (`summarised`).
 
 Params JSON Schema:
 
@@ -1350,7 +1420,7 @@ Params JSON Schema:
 
 ### `assistant.conversations`
 
-A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.
+A page of assistant conversations, newest first, each with the account and backend it runs on and whether a turn is still running.
 
 Params JSON Schema:
 
@@ -1395,7 +1465,7 @@ Params JSON Schema:
 
 ### `assistant.fork`
 
-Copy a conversation into a new one titled "<title> (copy)", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer.
+Copy a conversation into a new one titled "<title> (copy)", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer. It runs where the original does, and keeps its summary when every turn the summary stands in for is copied.
 
 Params JSON Schema:
 
@@ -1448,7 +1518,7 @@ Params JSON Schema:
 
 ### `assistant.settings.get`
 
-The assistant's account, backend, limits and retention, with a revision for assistant.settings.set.
+The assistant's account, backend, model, limits and retention, with a revision for assistant.settings.set.
 
 Params JSON Schema:
 
@@ -1463,7 +1533,7 @@ Params JSON Schema:
 
 ### `assistant.settings.set`
 
-Choose the account and backend the assistant answers on, and its limits and retention. Needs the current revision.
+Choose the account and backend the assistant answers on, its model, and its limits and retention. Needs the current revision. An absent field keeps its value, except a `runner` when the account changes. `model` is one the account offers, or null for its default; absent keeps it unless the account, backend or runner changes. A chat stays where it started: after a change, ask in a new one.
 
 Params JSON Schema:
 
@@ -1500,31 +1570,26 @@ Params JSON Schema:
       "type": "object",
       "properties": {
         "maxInputTokens": {
-          "default": 32000,
           "type": "integer",
           "minimum": 1000,
           "maximum": 200000
         },
         "maxOutputTokens": {
-          "default": 8000,
           "type": "integer",
           "minimum": 100,
           "maximum": 32000
         },
         "maxToolRounds": {
-          "default": 6,
           "type": "integer",
           "minimum": 0,
           "maximum": 6
         },
         "turnsPerDay": {
-          "default": 50,
           "type": "integer",
           "minimum": 1,
           "maximum": 1000
         },
         "deadlineMs": {
-          "default": 120000,
           "type": "integer",
           "minimum": 1000,
           "maximum": 120000
@@ -1536,13 +1601,11 @@ Params JSON Schema:
       "type": "object",
       "properties": {
         "days": {
-          "default": 30,
           "type": "integer",
           "minimum": 1,
           "maximum": 365
         },
         "conversations": {
-          "default": 200,
           "type": "integer",
           "minimum": 1,
           "maximum": 1000
@@ -1561,11 +1624,21 @@ Params JSON Schema:
         "pacer",
         "executor"
       ]
+    },
+    "model": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
-    "runner",
-    "account",
     "expect_rev"
   ],
   "additionalProperties": false
@@ -1583,6 +1656,30 @@ Params JSON Schema:
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {},
+  "additionalProperties": false
+}
+```
+
+### `assistant.summarise`
+
+Summarise a conversation's answered turns to free context: one turn without tools on the account it ran on, counted like any turn. Later questions send the summary in place of those turns, which stay listed. Returns `{summarised}`, with the reason when it did not; the conversation is then unchanged.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "id"
+  ],
   "additionalProperties": false
 }
 ```

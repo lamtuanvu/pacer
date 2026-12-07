@@ -79,7 +79,7 @@ export async function apiCommand(args: string[], ctx: Ctx, deps: {
     if (action === 'call') assertCallerCanInvoke(ctx, name!, params);
     // Ask-mode self-test runs several agent turns (up to ~120s each); the HTTP client's
     // default 15s abort was cutting the call off before the recorded result returned.
-    const longOp = action === 'call' && (name === 'assistant.selftest' || name === 'assistant.ask');
+    const longOp = action === 'call' && (name === 'assistant.selftest' || name === 'assistant.ask' || name === 'assistant.summarise');
     client = await (deps.connect ?? (() => connectClient(ctx, {
       protocol: 3, allowFallback: !ctx.env.PACER_PORT,
       ...(longOp ? { timeoutMs: 360_000 } : {}),

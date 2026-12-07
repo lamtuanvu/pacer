@@ -47,6 +47,71 @@ pub mod error {
 ///      "maxLength": 128,
 ///      "minLength": 1
 ///    },
+///    "mentions": {
+///      "type": "array",
+///      "items": {
+///        "oneOf": [
+///          {
+///            "type": "object",
+///            "required": [
+///              "id",
+///              "kind"
+///            ],
+///            "properties": {
+///              "id": {
+///                "type": "string",
+///                "maxLength": 128,
+///                "minLength": 1
+///              },
+///              "kind": {
+///                "type": "string",
+///                "const": "task"
+///              }
+///            },
+///            "additionalProperties": false
+///          },
+///          {
+///            "type": "object",
+///            "required": [
+///              "id",
+///              "kind"
+///            ],
+///            "properties": {
+///              "id": {
+///                "type": "string",
+///                "maxLength": 128,
+///                "minLength": 1
+///              },
+///              "kind": {
+///                "type": "string",
+///                "const": "executor"
+///              }
+///            },
+///            "additionalProperties": false
+///          },
+///          {
+///            "type": "object",
+///            "required": [
+///              "kind",
+///              "repo"
+///            ],
+///            "properties": {
+///              "kind": {
+///                "type": "string",
+///                "const": "repo"
+///              },
+///              "repo": {
+///                "type": "string",
+///                "maxLength": 4096,
+///                "minLength": 1
+///              }
+///            },
+///            "additionalProperties": false
+///          }
+///        ]
+///      },
+///      "maxItems": 5
+///    },
 ///    "requestId": {
 ///      "type": "string",
 ///      "maxLength": 128,
@@ -114,6 +179,11 @@ pub mod error {
 ///        }
 ///      ]
 ///    },
+///    "seedFrom": {
+///      "type": "string",
+///      "maxLength": 128,
+///      "minLength": 1
+///    },
 ///    "text": {
 ///      "type": "string",
 ///      "maxLength": 4000,
@@ -133,9 +203,17 @@ pub struct AssistantAskParams {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub conversation_id: ::std::option::Option<AssistantAskParamsConversationId>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub mentions: ::std::vec::Vec<AssistantAskParamsMentionsItem>,
     #[serde(rename = "requestId")]
     pub request_id: AssistantAskParamsRequestId,
     pub scope: AssistantAskParamsScope,
+    #[serde(
+        rename = "seedFrom",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub seed_from: ::std::option::Option<AssistantAskParamsSeedFrom>,
     pub text: AssistantAskParamsText,
 }
 ///`AssistantAskParamsConversationId`
@@ -183,6 +261,207 @@ impl ::std::convert::TryFrom<&str> for AssistantAskParamsConversationId {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AssistantAskParamsConversationId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`AssistantAskParamsMentionsItem`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "oneOf": [
+///    {
+///      "type": "object",
+///      "required": [
+///        "id",
+///        "kind"
+///      ],
+///      "properties": {
+///        "id": {
+///          "type": "string",
+///          "maxLength": 128,
+///          "minLength": 1
+///        },
+///        "kind": {
+///          "type": "string",
+///          "const": "task"
+///        }
+///      },
+///      "additionalProperties": false
+///    },
+///    {
+///      "type": "object",
+///      "required": [
+///        "id",
+///        "kind"
+///      ],
+///      "properties": {
+///        "id": {
+///          "type": "string",
+///          "maxLength": 128,
+///          "minLength": 1
+///        },
+///        "kind": {
+///          "type": "string",
+///          "const": "executor"
+///        }
+///      },
+///      "additionalProperties": false
+///    },
+///    {
+///      "type": "object",
+///      "required": [
+///        "kind",
+///        "repo"
+///      ],
+///      "properties": {
+///        "kind": {
+///          "type": "string",
+///          "const": "repo"
+///        },
+///        "repo": {
+///          "type": "string",
+///          "maxLength": 4096,
+///          "minLength": 1
+///        }
+///      },
+///      "additionalProperties": false
+///    }
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum AssistantAskParamsMentionsItem {
+    #[serde(rename = "task")]
+    Task {
+        id: AssistantAskParamsMentionsItemId,
+    },
+    #[serde(rename = "executor")]
+    Executor {
+        id: AssistantAskParamsMentionsItemId,
+    },
+    #[serde(rename = "repo")]
+    Repo {
+        repo: AssistantAskParamsMentionsItemRepo,
+    },
+}
+impl ::std::convert::From<&Self> for AssistantAskParamsMentionsItem {
+    fn from(value: &AssistantAskParamsMentionsItem) -> Self {
+        value.clone()
+    }
+}
+///`AssistantAskParamsMentionsItemId`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AssistantAskParamsMentionsItemId(::std::string::String);
+impl ::std::ops::Deref for AssistantAskParamsMentionsItemId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AssistantAskParamsMentionsItemId> for ::std::string::String {
+    fn from(value: AssistantAskParamsMentionsItemId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AssistantAskParamsMentionsItemId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for AssistantAskParamsMentionsItemId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AssistantAskParamsMentionsItemId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`AssistantAskParamsMentionsItemRepo`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 4096,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AssistantAskParamsMentionsItemRepo(::std::string::String);
+impl ::std::ops::Deref for AssistantAskParamsMentionsItemRepo {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AssistantAskParamsMentionsItemRepo> for ::std::string::String {
+    fn from(value: AssistantAskParamsMentionsItemRepo) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AssistantAskParamsMentionsItemRepo {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 4096usize {
+            return Err("longer than 4096 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for AssistantAskParamsMentionsItemRepo {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AssistantAskParamsMentionsItemRepo {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -435,6 +714,62 @@ impl ::std::convert::TryFrom<&str> for AssistantAskParamsScopeRepo {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AssistantAskParamsScopeRepo {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`AssistantAskParamsSeedFrom`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AssistantAskParamsSeedFrom(::std::string::String);
+impl ::std::ops::Deref for AssistantAskParamsSeedFrom {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AssistantAskParamsSeedFrom> for ::std::string::String {
+    fn from(value: AssistantAskParamsSeedFrom) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AssistantAskParamsSeedFrom {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for AssistantAskParamsSeedFrom {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AssistantAskParamsSeedFrom {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -1502,9 +1837,7 @@ impl ::std::default::Default for AssistantSettingsGetParams {
 ///{
 ///  "type": "object",
 ///  "required": [
-///    "account",
-///    "expect_rev",
-///    "runner"
+///    "expect_rev"
 ///  ],
 ///  "properties": {
 ///    "account": {
@@ -1535,31 +1868,26 @@ impl ::std::default::Default for AssistantSettingsGetParams {
 ///      "type": "object",
 ///      "properties": {
 ///        "deadlineMs": {
-///          "default": 120000,
 ///          "type": "integer",
 ///          "maximum": 120000.0,
 ///          "minimum": 1000.0
 ///        },
 ///        "maxInputTokens": {
-///          "default": 32000,
 ///          "type": "integer",
 ///          "maximum": 200000.0,
 ///          "minimum": 1000.0
 ///        },
 ///        "maxOutputTokens": {
-///          "default": 8000,
 ///          "type": "integer",
 ///          "maximum": 32000.0,
 ///          "minimum": 100.0
 ///        },
 ///        "maxToolRounds": {
-///          "default": 6,
 ///          "type": "integer",
 ///          "maximum": 6.0,
 ///          "minimum": 0.0
 ///        },
 ///        "turnsPerDay": {
-///          "default": 50,
 ///          "type": "integer",
 ///          "maximum": 1000.0,
 ///          "minimum": 1.0
@@ -1567,17 +1895,27 @@ impl ::std::default::Default for AssistantSettingsGetParams {
 ///      },
 ///      "additionalProperties": false
 ///    },
+///    "model": {
+///      "anyOf": [
+///        {
+///          "type": "string",
+///          "maxLength": 100,
+///          "minLength": 1
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
 ///    "retention": {
 ///      "type": "object",
 ///      "properties": {
 ///        "conversations": {
-///          "default": 200,
 ///          "type": "integer",
 ///          "maximum": 1000.0,
 ///          "minimum": 1.0
 ///        },
 ///        "days": {
-///          "default": 30,
 ///          "type": "integer",
 ///          "maximum": 365.0,
 ///          "minimum": 1.0
@@ -1605,6 +1943,7 @@ impl ::std::default::Default for AssistantSettingsGetParams {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct AssistantSettingsSetParams {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub account: ::std::option::Option<AssistantSettingsSetParamsAccount>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub backend: ::std::option::Option<AssistantSettingsSetParamsBackend>,
@@ -1612,7 +1951,10 @@ pub struct AssistantSettingsSetParams {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limits: ::std::option::Option<AssistantSettingsSetParamsLimits>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub model: ::std::option::Option<AssistantSettingsSetParamsModel>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub retention: ::std::option::Option<AssistantSettingsSetParamsRetention>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub runner: ::std::option::Option<AssistantSettingsSetParamsRunner>,
 }
 ///`AssistantSettingsSetParamsAccount`
@@ -1741,31 +2083,26 @@ impl ::std::convert::TryFrom<&str> for AssistantSettingsSetParamsBackend {
 ///  "type": "object",
 ///  "properties": {
 ///    "deadlineMs": {
-///      "default": 120000,
 ///      "type": "integer",
 ///      "maximum": 120000.0,
 ///      "minimum": 1000.0
 ///    },
 ///    "maxInputTokens": {
-///      "default": 32000,
 ///      "type": "integer",
 ///      "maximum": 200000.0,
 ///      "minimum": 1000.0
 ///    },
 ///    "maxOutputTokens": {
-///      "default": 8000,
 ///      "type": "integer",
 ///      "maximum": 32000.0,
 ///      "minimum": 100.0
 ///    },
 ///    "maxToolRounds": {
-///      "default": 6,
 ///      "type": "integer",
 ///      "maximum": 6.0,
 ///      "minimum": 0.0
 ///    },
 ///    "turnsPerDay": {
-///      "default": 50,
 ///      "type": "integer",
 ///      "maximum": 1000.0,
 ///      "minimum": 1.0
@@ -1780,36 +2117,100 @@ impl ::std::convert::TryFrom<&str> for AssistantSettingsSetParamsBackend {
 pub struct AssistantSettingsSetParamsLimits {
     #[serde(
         rename = "deadlineMs",
-        default = "defaults::default_u64::<i64, 120000>"
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub deadline_ms: i64,
+    pub deadline_ms: ::std::option::Option<i64>,
     #[serde(
         rename = "maxInputTokens",
-        default = "defaults::default_u64::<i64, 32000>"
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub max_input_tokens: i64,
+    pub max_input_tokens: ::std::option::Option<i64>,
     #[serde(
         rename = "maxOutputTokens",
-        default = "defaults::default_u64::<i64, 8000>"
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub max_output_tokens: i64,
-    #[serde(rename = "maxToolRounds", default = "defaults::default_u64::<i64, 6>")]
-    pub max_tool_rounds: i64,
+    pub max_output_tokens: ::std::option::Option<i64>,
+    #[serde(
+        rename = "maxToolRounds",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub max_tool_rounds: ::std::option::Option<i64>,
     #[serde(
         rename = "turnsPerDay",
-        default = "defaults::default_nzu64::<::std::num::NonZeroU64, 50>"
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
     )]
-    pub turns_per_day: ::std::num::NonZeroU64,
+    pub turns_per_day: ::std::option::Option<::std::num::NonZeroU64>,
 }
 impl ::std::default::Default for AssistantSettingsSetParamsLimits {
     fn default() -> Self {
         Self {
-            deadline_ms: defaults::default_u64::<i64, 120000>(),
-            max_input_tokens: defaults::default_u64::<i64, 32000>(),
-            max_output_tokens: defaults::default_u64::<i64, 8000>(),
-            max_tool_rounds: defaults::default_u64::<i64, 6>(),
-            turns_per_day: defaults::default_nzu64::<::std::num::NonZeroU64, 50>(),
+            deadline_ms: Default::default(),
+            max_input_tokens: Default::default(),
+            max_output_tokens: Default::default(),
+            max_tool_rounds: Default::default(),
+            turns_per_day: Default::default(),
         }
+    }
+}
+///`AssistantSettingsSetParamsModel`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 100,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AssistantSettingsSetParamsModel(::std::string::String);
+impl ::std::ops::Deref for AssistantSettingsSetParamsModel {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AssistantSettingsSetParamsModel> for ::std::string::String {
+    fn from(value: AssistantSettingsSetParamsModel) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AssistantSettingsSetParamsModel {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 100usize {
+            return Err("longer than 100 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for AssistantSettingsSetParamsModel {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AssistantSettingsSetParamsModel {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 ///`AssistantSettingsSetParamsRetention`
@@ -1821,13 +2222,11 @@ impl ::std::default::Default for AssistantSettingsSetParamsLimits {
 ///  "type": "object",
 ///  "properties": {
 ///    "conversations": {
-///      "default": 200,
 ///      "type": "integer",
 ///      "maximum": 1000.0,
 ///      "minimum": 1.0
 ///    },
 ///    "days": {
-///      "default": 30,
 ///      "type": "integer",
 ///      "maximum": 365.0,
 ///      "minimum": 1.0
@@ -1840,16 +2239,16 @@ impl ::std::default::Default for AssistantSettingsSetParamsLimits {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct AssistantSettingsSetParamsRetention {
-    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 200>")]
-    pub conversations: ::std::num::NonZeroU64,
-    #[serde(default = "defaults::default_nzu64::<::std::num::NonZeroU64, 30>")]
-    pub days: ::std::num::NonZeroU64,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub conversations: ::std::option::Option<::std::num::NonZeroU64>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub days: ::std::option::Option<::std::num::NonZeroU64>,
 }
 impl ::std::default::Default for AssistantSettingsSetParamsRetention {
     fn default() -> Self {
         Self {
-            conversations: defaults::default_nzu64::<::std::num::NonZeroU64, 200>(),
-            days: defaults::default_nzu64::<::std::num::NonZeroU64, 30>(),
+            conversations: Default::default(),
+            days: Default::default(),
         }
     }
 }
@@ -1926,6 +2325,88 @@ pub struct AssistantStatusParams {}
 impl ::std::default::Default for AssistantStatusParams {
     fn default() -> Self {
         Self {}
+    }
+}
+///`AssistantSummariseParams`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "object",
+///  "required": [
+///    "id"
+///  ],
+///  "properties": {
+///    "id": {
+///      "type": "string",
+///      "maxLength": 128,
+///      "minLength": 1
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct AssistantSummariseParams {
+    pub id: AssistantSummariseParamsId,
+}
+///`AssistantSummariseParamsId`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AssistantSummariseParamsId(::std::string::String);
+impl ::std::ops::Deref for AssistantSummariseParamsId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AssistantSummariseParamsId> for ::std::string::String {
+    fn from(value: AssistantSummariseParamsId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AssistantSummariseParamsId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for AssistantSummariseParamsId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AssistantSummariseParamsId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
     }
 }
 ///`AssistantToolParams`
@@ -2194,22 +2675,5 @@ impl ::std::convert::From<PacerClientProtocol> for ::serde_json::Value {
 impl ::std::convert::From<::serde_json::Value> for PacerClientProtocol {
     fn from(value: ::serde_json::Value) -> Self {
         Self(value)
-    }
-}
-/// Generation of default values for serde.
-pub mod defaults {
-    pub(super) fn default_u64<T, const V: u64>() -> T
-    where
-        T: ::std::convert::TryFrom<u64>,
-        <T as ::std::convert::TryFrom<u64>>::Error: ::std::fmt::Debug,
-    {
-        T::try_from(V).unwrap()
-    }
-    pub(super) fn default_nzu64<T, const V: u64>() -> T
-    where
-        T: ::std::convert::TryFrom<::std::num::NonZeroU64>,
-        <T as ::std::convert::TryFrom<::std::num::NonZeroU64>>::Error: ::std::fmt::Debug,
-    {
-        T::try_from(::std::num::NonZeroU64::try_from(V).unwrap()).unwrap()
     }
 }

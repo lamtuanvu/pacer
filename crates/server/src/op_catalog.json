@@ -782,12 +782,17 @@
     }
   },
   "assistant.ask": {
-    "description": "Ask the assistant one question. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.",
+    "description": "Ask the assistant one question, optionally pointing at up to five tasks, agents or repositories with `mentions`. `seedFrom` starts a new chat with that chat's summary. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "seedFrom": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128
@@ -859,6 +864,71 @@
             }
           ]
         },
+        "mentions": {
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "task"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "executor"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "repo"
+                  },
+                  "repo": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "kind",
+                  "repo"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
         "requestId": {
           "type": "string",
           "minLength": 1,
@@ -874,7 +944,7 @@
     }
   },
   "assistant.cancel": {
-    "description": "Cancel a turn that is still being answered.",
+    "description": "Cancel a turn that is still being answered or, with a conversation's id as `turnId`, the summary being written of it.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -963,7 +1033,7 @@
     }
   },
   "assistant.conversation": {
-    "description": "The turns of one conversation, with action cards and their outcomes.",
+    "description": "The turns of one conversation, with action cards and their outcomes, its last context figure (`{used,max,estimated}`, or null) and whether it has a summary (`summarised`).",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -981,7 +1051,7 @@
     }
   },
   "assistant.conversations": {
-    "description": "A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.",
+    "description": "A page of assistant conversations, newest first, each with the account and backend it runs on and whether a turn is still running.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1014,7 +1084,7 @@
     }
   },
   "assistant.fork": {
-    "description": "Copy a conversation into a new one titled \"<title> (copy)\", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer.",
+    "description": "Copy a conversation into a new one titled \"<title> (copy)\", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer. It runs where the original does, and keeps its summary when every turn the summary stands in for is copied.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1055,7 +1125,7 @@
     }
   },
   "assistant.settings.get": {
-    "description": "The assistant's account, backend, limits and retention, with a revision for assistant.settings.set.",
+    "description": "The assistant's account, backend, model, limits and retention, with a revision for assistant.settings.set.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1064,7 +1134,7 @@
     }
   },
   "assistant.settings.set": {
-    "description": "Choose the account and backend the assistant answers on, and its limits and retention. Needs the current revision.",
+    "description": "Choose the account and backend the assistant answers on, its model, and its limits and retention. Needs the current revision. An absent field keeps its value, except a `runner` when the account changes. `model` is one the account offers, or null for its default; absent keeps it unless the account, backend or runner changes. A chat stays where it started: after a change, ask in a new one.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1097,31 +1167,26 @@
           "type": "object",
           "properties": {
             "maxInputTokens": {
-              "default": 32000,
               "type": "integer",
               "minimum": 1000,
               "maximum": 200000
             },
             "maxOutputTokens": {
-              "default": 8000,
               "type": "integer",
               "minimum": 100,
               "maximum": 32000
             },
             "maxToolRounds": {
-              "default": 6,
               "type": "integer",
               "minimum": 0,
               "maximum": 6
             },
             "turnsPerDay": {
-              "default": 50,
               "type": "integer",
               "minimum": 1,
               "maximum": 1000
             },
             "deadlineMs": {
-              "default": 120000,
               "type": "integer",
               "minimum": 1000,
               "maximum": 120000
@@ -1133,13 +1198,11 @@
           "type": "object",
           "properties": {
             "days": {
-              "default": 30,
               "type": "integer",
               "minimum": 1,
               "maximum": 365
             },
             "conversations": {
-              "default": 200,
               "type": "integer",
               "minimum": 1,
               "maximum": 1000
@@ -1158,11 +1221,21 @@
             "pacer",
             "executor"
           ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
-        "runner",
-        "account",
         "expect_rev"
       ],
       "additionalProperties": false
@@ -1174,6 +1247,24 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {},
+      "additionalProperties": false
+    }
+  },
+  "assistant.summarise": {
+    "description": "Summarise a conversation's answered turns to free context: one turn without tools on the account it ran on, counted like any turn. Later questions send the summary in place of those turns, which stay listed. Returns `{summarised}`, with the reason when it did not; the conversation is then unchanged.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id"
+      ],
       "additionalProperties": false
     }
   },

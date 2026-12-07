@@ -33,6 +33,9 @@ const db = (home: string) => assistantDatabase(fakeCtx({pacerHome: home, home}))
 const strategy = (home: string) => writeFileSync(join(home, "strategy.yaml"), STRATEGY);
 const settings = (account: string | null, limits = '{"turnsPerDay":3}', retention = '{"conversations":200,"days":30}', backend: string | null = null) => (home: string) =>
   db(home).query("INSERT INTO assistant_settings(id,runner,account,backend,limits,retention,rev) VALUES(1,'opencode#ep',?,?,?,?,4)").run(account, backend, limits, retention);
+const model = (home: string) => db(home).run("UPDATE assistant_settings SET model='m2'");
+/** Where a chat runs: recorded, from before that (its newest turn says), and an unknown backend. */
+const homes = (home: string) => db(home).exec("UPDATE assistant_conversations SET account='other',backend='executor' WHERE id IN ('c-a','c-f'); UPDATE assistant_conversations SET backend='x' WHERE id='c-b'");
 function history(home: string) {
   db(home).exec(`
     INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('c-a','Alpha',1699990000,1699999000.5),('c-b','Beta',1699000000,1699500000),('c-old','Old',1690000000,1690000000);
@@ -42,6 +45,8 @@ function history(home: string) {
       ('turn-3','c-b',1,1699500000,'Old?',NULL,'error','boom','ep','{"repo":"/r","kind":"repo"}','[]','[]');
     INSERT INTO assistant_usage VALUES('turn-1','c-a',1699999000.5,'ep',100,50,10,NULL,'measured'),('turn-2','c-a',1699999100,NULL,0,0,NULL,NULL,'unknown'),('turn-x','c-gone',1699990000,'ep',5,6,NULL,7,'partial');
     INSERT INTO tasks(id,rev,state,created_at,updated_at,record,archived) VALUES('${TASK}',3,'done',1,1,'{"id":"${TASK}","rev":3,"state":"done","brief":{"goal":"Fix the flaky test"}}',0);
+    UPDATE assistant_conversations SET context='{"estimated":false,"max":1000000,"used":568}' WHERE id='c-a';
+    UPDATE assistant_conversations SET context='{"used":2.5,"max":10.5,"estimated":true}' WHERE id='c-b';
   `);
 }
 /** A conversation with journal items stored, a turn from before items existed that names every tool, and a running turn. */
@@ -129,13 +134,37 @@ test("native assistant settings, history and cards match TypeScript results, err
     ["assistant.settings.set", {...base, backend: 5}, strategy],
     ["assistant.settings.set", {...base, backend: null}, strategy],
     ["assistant.settings.set", "x"],
+    // A partial save keeps every other limit, and the model stays with the account, backend and runner it was chosen for.
+    ["assistant.settings.set", {...base, runner: "opencode#ep", account: "ep", expect_rev: 4, limits: {maxToolRounds: 2}, retention: {days: 9}}, all(strategy, settings("ep", '{"turnsPerDay":3,"deadlineMs":5000}', '{"conversations":20,"days":3}'), model)],
+    ["assistant.settings.set", {...base, account: "ep", expect_rev: 4}, all(strategy, settings("ep"), model)],
+    ["assistant.settings.set", {...base, runner: "opencode#ep", account: "local", expect_rev: 4}, all(strategy, settings("ep"), model)],
+    ["assistant.settings.set", {...base, runner: "opencode#ep", account: "ep", model: null, expect_rev: 4}, all(strategy, settings("ep"), model)],
+    ["assistant.settings.get", {}, all(settings("ep"), model)],
+    ["assistant.status", {}, all(settings("gone"), strategy, model)],
+    // A save of some fields leaves where the assistant runs alone.
+    ["assistant.settings.set", {expect_rev: 4, limits: {turnsPerDay: 9}}, all(strategy, settings("ep"), model)],
+    ["assistant.settings.set", {expect_rev: 4, limits: {turnsPerDay: 9}}, all(strategy, settings("gone"), model)],
+    ["assistant.settings.set", {expect_rev: 3, limits: {turnsPerDay: 9}}, all(strategy, settings("ep"), model)],
+    ["assistant.settings.set", {expect_rev: 4, limits: {turnsPerDay: 9}}, settings("claude", "{}", "{}", "executor")],
+    ["assistant.settings.set", {expect_rev: 4, model: null}, all(strategy, settings("ep"), model)],
+    ["assistant.settings.set", {expect_rev: 4, runner: null}, all(strategy, settings("ep"), model)],
+    ["assistant.settings.set", {expect_rev: 4, runner: null}, all(strategy, settings("bare"), model)],
+    ["assistant.settings.set", {expect_rev: 4, account: "local"}, all(strategy, settings("ep"), model)],
+    ["assistant.settings.set", {expect_rev: 4, account: null}, all(strategy, settings("ep"), model)],
+    ["assistant.conversation", {id: "c-f"}, all(forkable, (home: string) => { db(home).run("UPDATE assistant_conversations SET summary='So far',summary_upto=1 WHERE id='c-f'"); })],
+    ["assistant.settings.set", {...base, model: ""}],
+    ["assistant.settings.set", {...base, model: "m".repeat(101), backend: "x"}],
+    ["assistant.settings.set", {...base, model: 5}],
     ["assistant.settings.get", {}, settings("ep", '{"turnsPerDay":3}', '{"conversations":200,"days":30}', "executor")],
     ["assistant.settings.get", {}, settings("ep", '{"turnsPerDay":3}', '{"conversations":200,"days":30}', "garbage")],
     ["assistant.status", {}],
     ["assistant.status", {}, all(settings(null), history)],
     ["assistant.status", {}, all(settings("gone"), strategy, history)],
+    // An account without a connection has no pacer row, so no capabilities.
+    ["assistant.status", {}, all(settings("bare"), strategy, history)],
     ["assistant.status", {x: 1}],
     ["assistant.conversations", {}, history],
+    ["assistant.conversations", {}, all(history, homes)],
     ["assistant.conversations", {before: 1699999000.5, limit: 1}, history],
     ["assistant.conversations", {before: 1e300}, all(settings(null, "{}", '{"conversations":1}'), history)],
     ["assistant.conversations", {before: "x", limit: 0}],
@@ -143,6 +172,9 @@ test("native assistant settings, history and cards match TypeScript results, err
     ["assistant.conversation", {id: "c-a"}, history],
     ["assistant.conversation", {id: "c-b"}, history],
     ["assistant.conversation", {id: "nope"}, history],
+    // A stored figure that does not validate reads as none; one past the window reads as full.
+    ...['not json', '{"used":-1,"max":10}', '{"used":1,"max":0}', '{"used":1,"max":1e12}', '{"used":"1","max":10}', 'null', '{"used":50,"max":10}', '{"used":0.5,"max":1e8}', '{"used":0,"max":0.3}', '{"used":0.2,"max":0.5}'].map(value =>
+      ["assistant.conversation", {id: "c-a"}, all(history, (home: string) => db(home).query("UPDATE assistant_conversations SET context=? WHERE id='c-a'").run(value))] as [string, unknown, (home: string) => void]),
     ["assistant.conversation", {id: ""}],
     ["assistant.turn", {turnId: "turn-1"}, history],
     ["assistant.turn", {turnId: "turn-3"}, history],
@@ -206,6 +238,10 @@ test("native assistant.fork matches TypeScript results, errors and tables, apart
     ["assistant.fork", {id: "nope"}, forkable],
     ["assistant.fork", {id: "c-a"}, history],
     ["assistant.fork", {id: "c-j"}, all(history, journal)],
+    // The summary stands in for turns 1 and 2, or (a seeded chat) for none; the context figure stays behind.
+    ...[["turn-f1", 2], ["turn-f2", 2], [undefined, 2], ["turn-f1", 0]].map(([uptoTurnId, upto]) => ["assistant.fork", {id: "c-f", uptoTurnId},
+      all(forkable, (home: string) => db(home).query("UPDATE assistant_conversations SET summary='So far ✓',summary_upto=?,context='{\"used\":1,\"max\":2}' WHERE id='c-f'").run(upto as number))] as Case),
+    ["assistant.fork", {id: "c-f"}, all(forkable, homes)],
     ["assistant.fork", {}],
     ["assistant.fork", {id: "", uptoTurnId: 1}],
     ["assistant.fork", {id: "c-f", uptoTurnId: ""}, forkable],
@@ -230,7 +266,12 @@ test("native assistant leaves cached-status admission and TypeScript-only inputs
     // Which accounts an agent CLI can drive is the core's to say.
     ["assistant.settings.set", {...base, account: "claude", backend: "executor"}, strategy],
     ["assistant.settings.set", {...base, account: "ep", backend: "executor"}, strategy],
+    // Which models an account offers is the core's to say.
+    ["assistant.settings.set", {...base, account: "ep", model: "m1"}, strategy],
+    ["assistant.settings.set", {...base, model: "m1"}],
     ["assistant.settings.set", {...base, account: "claude", expect_rev: 4}, all(settings("ep", "{}", "{}", "executor"), strategy)],
+    ["assistant.settings.set", {runner: null, expect_rev: 4}, all(settings("ep", "{}", "{}", "executor"), strategy)],
+    ["assistant.settings.set", {model: "m1", expect_rev: 4}, all(settings("ep"), strategy)],
     ["assistant.settings.get", {}, unusable],
     ["assistant.settings.set", base, unusable],
     ["assistant.conversations", {}, unusable],

@@ -2,24 +2,15 @@
 //! keys are stripped, as `z.object` does.
 use super::MAX_SAFE;
 use pacer_foundation::api::{Code, CoreError};
-use pacer_store::assistant::{Field, LIMITS, RETENTION};
+use pacer_store::assistant::{Field, LIMITS, RETENTION, SettingsChange};
 use serde_json::{Map, Value, json};
 
 const STATES: [&str; 4] = ["done", "failed", "dismissed", "stale"];
 const BACKENDS: [&str; 2] = ["pacer", "executor"];
 
-pub(crate) struct SettingsParams {
-    pub runner: Option<String>,
-    pub account: Option<String>,
-    pub limits: Option<Vec<i64>>,
-    pub retention: Option<Vec<i64>>,
-    pub expect_rev: i64,
-    pub backend: Option<String>,
-}
-
 pub(crate) enum Params {
     Empty,
-    Settings(SettingsParams),
+    Settings(SettingsChange),
     Page {
         before: Option<f64>,
         limit: Option<i64>,
@@ -133,8 +124,13 @@ impl Issues {
         Some(n as i64)
     }
 
-    /// `schema.partial().optional()`: absent fields take their defaults.
-    fn fields(&mut self, path: &str, value: Option<&Value>, fields: &[Field]) -> Option<Vec<i64>> {
+    /// `z.object(fields).partial().optional()`: an absent field is left alone.
+    fn fields(
+        &mut self,
+        path: &str,
+        value: Option<&Value>,
+        fields: &[Field],
+    ) -> Option<Vec<Option<i64>>> {
         let value = value?;
         let Some(map) = value.as_object() else {
             self.push(
@@ -146,14 +142,14 @@ impl Issues {
             );
             return None;
         };
-        let parsed: Vec<Option<i64>> = fields
+        let parsed = fields
             .iter()
             .map(|f| match map.get(f.name) {
-                None => Some(f.default),
+                None => None,
                 v => self.int(&format!("{path}.{}", f.name), v, f.min, false, Some(f.max)),
             })
             .collect();
-        parsed.into_iter().collect()
+        Some(parsed)
     }
 
     fn nullable_string(&mut self, path: &str, value: Option<&Value>, max: usize) -> Option<String> {
@@ -201,6 +197,58 @@ impl Issues {
         }
     }
 
+    /// `mentions: z.array(mentionSchema).max(5).optional()`. `None` is an absent field (old clients); the core reads it as none.
+    fn mentions(&mut self, value: Option<&Value>) -> Option<Value> {
+        let items = match value {
+            None => return None,
+            Some(Value::Array(items)) => items,
+            v => {
+                self.push(
+                    "mentions",
+                    format_args!("Invalid input: expected array, received {}", received(v)),
+                );
+                return None;
+            }
+        };
+        let mut parsed = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let path = format!("mentions.{i}");
+            let Value::Object(mention) = item else {
+                self.push(
+                    &path,
+                    format_args!(
+                        "Invalid input: expected object, received {}",
+                        received(Some(item))
+                    ),
+                );
+                continue;
+            };
+            match mention.get("kind").and_then(Value::as_str) {
+                Some(kind @ ("task" | "executor")) => {
+                    if let Some(id) = self.string(&format!("{path}.id"), mention.get("id"), 1, 128)
+                    {
+                        parsed.push(json!({"kind": kind, "id": id}));
+                    }
+                }
+                Some("repo") => {
+                    if let Some(repo) =
+                        self.string(&format!("{path}.repo"), mention.get("repo"), 1, 4096)
+                    {
+                        parsed.push(json!({"kind": "repo", "repo": repo}));
+                    }
+                }
+                _ => self.push(
+                    &format!("{path}.kind"),
+                    "Invalid discriminator value. Expected 'task' | 'executor' | 'repo'",
+                ),
+            }
+        }
+        if items.len() > 5 {
+            self.push("mentions", "Too big: expected array to have <=5 items");
+        }
+        Some(Value::Array(parsed))
+    }
+
     fn finish<T>(self, value: T) -> Result<T, CoreError> {
         if self.0.is_empty() {
             Ok(value)
@@ -230,8 +278,12 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
     let mut issues = Issues(Vec::new());
     let parsed = match op {
         "assistant.settings.set" => {
-            let runner = issues.nullable_string("runner", p.get("runner"), 128);
-            let account = issues.nullable_string("account", p.get("account"), 64);
+            // `z.string()….nullable().optional()`: absent keeps the stored value.
+            let mut text = |name: &str, max| {
+                p.get(name)
+                    .map(|value| issues.nullable_string(name, Some(value), max))
+            };
+            let (runner, account) = (text("runner", 128), text("account", 64));
             let limits = issues.fields("limits", p.get("limits"), &LIMITS);
             let retention = issues.fields("retention", p.get("retention"), &RETENTION);
             let expect_rev = issues.int("expect_rev", p.get("expect_rev"), 0, true, None);
@@ -249,9 +301,15 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
                     }
                 },
             };
-            Params::Settings(SettingsParams {
+            // `model: z.string().min(1).max(100).nullable().optional()`: absent keeps it, null clears it.
+            let model = match p.get("model") {
+                None => None,
+                value => Some(issues.nullable_string("model", value, 100)),
+            };
+            Params::Settings(SettingsChange {
                 runner,
                 account,
+                model,
                 limits,
                 retention,
                 expect_rev: expect_rev.unwrap_or(0),
@@ -281,7 +339,9 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
             };
             Params::Page { before, limit }
         }
-        "assistant.conversation" => Params::Id(issues.string("id", p.get("id"), 1, 128)),
+        "assistant.conversation" | "assistant.summarise" => {
+            Params::Id(issues.string("id", p.get("id"), 1, 128))
+        }
         "assistant.turn" | "assistant.cancel" => {
             Params::Id(issues.string("turnId", p.get("turnId"), 1, 128))
         }
@@ -290,12 +350,23 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
                 None => None,
                 v => issues.string("conversationId", v, 1, 128),
             };
+            let seed = match p.get("seedFrom") {
+                None => None,
+                v => issues.string("seedFrom", v, 1, 128),
+            };
             let text = issues.string("text", p.get("text"), 1, 4000);
             let scope = issues.scope(p.get("scope"));
+            let mentions = issues.mentions(p.get("mentions"));
             let request = issues.string("requestId", p.get("requestId"), 1, 128);
             let mut ask = json!({"text": text, "scope": scope, "requestId": request});
+            if let Some(mentions) = mentions {
+                ask["mentions"] = mentions;
+            }
             if let Some(conversation) = conversation {
                 ask["conversationId"] = Value::String(conversation);
+            }
+            if let Some(seed) = seed {
+                ask["seedFrom"] = Value::String(seed);
             }
             Params::Ask(ask)
         }

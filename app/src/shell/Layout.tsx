@@ -136,24 +136,26 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
   // A task's screen fills the Sessions list on the left and its session details on the right.
   const workPanels = !narrow && wide && !!context && !state.sessionEnded && route.name === "dispatch";
   const [scopeOpen, setScopeOpen] = usePanelState(`${route.name}.scope`, route.name !== "dispatch", route.name === "dispatch");
+  // Panels beside a session, or a chat and its list, start open only where they leave it room; a saved choice always wins.
+  const roomy = typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches;
   const assistantAvailable = !!context && route.name !== "setup" && route.name !== "loading" && !state.sessionEnded && state.features.ops.has("assistant.status");
   // The assistant's full view fills the left panel with its chats, while its host is there to do so.
   const host = useAssistantHost(), chatPanels = !narrow && wide && route.name === "assistant" && !!host && assistantAvailable, scopePanel = workPanels || chatPanels;
   // Dispatcher › Agents opens the inspector for its agent list itself; other settings pages keep it closed.
-  const [inspectorOpen, setInspectorOpen] = usePanelState(`${route.name}.inspector`, route.name !== "dispatch" && route.name !== "settings", route.name === "dispatch");
+  const [inspectorOpen, setInspectorOpen] = usePanelState(`${route.name}.inspector`, route.name !== "dispatch" && route.name !== "settings" && (route.name !== "assistant" || roomy), route.name === "dispatch");
   const newTaskPanels = !narrow && wide && route.name === "new-task";
   // The Tasks board fills the right panel with the selected task; its own task route (with an id) renders Trace instead.
   const tasksPanels = !narrow && wide && route.name === "sessions" && !route.id;
   const tracePanels = !narrow && wide && ((route.name === "sessions" && !!route.id) || route.name === "task-review" || route.name === "task-failure");
-  // Dispatcher › Agents puts its agent list, and Who can run what its profiles and task preview, in the right panel.
-  const agentsPanels = !narrow && wide && route.name === "settings" && (route.section === "agents" || route.section === "rules");
+  // Between both panels a chat needs 1100px; with less, where it runs shows here once its list is closed (the composer's agent pill opens it too).
+  const chatRoom = useMedia("(min-width: 1100px)", true) || !scopeOpen;
+  // Dispatcher › Agents puts its agent list, Who can run what its profiles and task preview, and the assistant where its chat runs, in the right panel.
+  const agentsPanels = !narrow && wide && (chatPanels && chatRoom || route.name === "settings" && (route.section === "agents" || route.section === "rules"));
   const setupPanels = !narrow && wide && route.name === "setup";
   // The canvas lists its boards and revisions in the right panel.
   const canvasPanels = !narrow && wide && route.name === "canvas";
   const taskPanels = !narrow && wide && route.name === "terminal" && !!context && !state.sessionEnded;
   const rightInspector = workPanels || newTaskPanels || tasksPanels || tracePanels || agentsPanels || canvasPanels;
-  // Both panels start open only where the session keeps room beside them; a saved choice always wins.
-  const roomy = typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches;
   const [tasksOpen, setTasksOpen] = usePanelState("tasks", roomy);
   const [detailsOpen, setDetailsOpen] = usePanelState("session-details", roomy);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);

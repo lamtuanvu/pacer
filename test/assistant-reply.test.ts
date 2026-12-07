@@ -419,6 +419,7 @@ describe("backend choice", () => {
     const columns = (table: string) => db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all().map(c => c.name);
     expect(columns("assistant_settings")).toContain("backend");
     expect(columns("assistant_conversations")).toContain("backend_session");
+    expect(columns("assistant_conversations")).toEqual(expect.arrayContaining(["summary", "summary_upto"]));
     expect(readBackendSession(ctx, "c-old")).toBeNull();
   });
 
@@ -426,7 +427,7 @@ describe("backend choice", () => {
     const { ctx, deps } = setup();
     const rows = candidates(ctx, deps);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ account: "ep", backend: "pacer", available: true, isPlanner: false, liveTools: true });
+    expect(rows[0]).toMatchObject({ account: "ep", backend: "pacer", available: true, isPlanner: false, liveTools: true, capabilities: { liveTools: true, resume: false, contextUsage: false, models: "configured" } });
     expect(rows[0]).not.toHaveProperty("reason");
   });
 });
@@ -542,9 +543,9 @@ describe("assistant-pacer native host routing", () => {
       expect(admission).toMatchObject({ ok: false, reason });
       expect(admission.hint).toContain("Update or repair pacer");
       const rows = candidates(ctx, withStrategy);
-      expect(rows.find(r => r.account === "ep" && r.backend === "pacer")).toMatchObject({ available: false, liveTools: false, reason });
+      expect(rows.find(r => r.account === "ep" && r.backend === "pacer")).toMatchObject({ available: false, liveTools: false, capabilities: { liveTools: false }, reason });
       const status = await assistantStatus(ctx, withStrategy);
-      expect(status).toMatchObject({ available: false, configured: true, reason });
+      expect(status).toMatchObject({ available: false, configured: true, reason, liveTools: false, capabilities: { liveTools: false } });
       expect(status.hint).toContain("Update or repair pacer");
       // Admission refuses before a turn starts: there is no legacy path left to fall into.
       await expect(ask(ctx, { text: "hi", scope, requestId: req() }, withStrategy)).rejects.toThrow(/native binary is missing or outdated/);

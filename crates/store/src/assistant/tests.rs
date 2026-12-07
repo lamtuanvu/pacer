@@ -25,20 +25,28 @@ fn settings_default_parse_and_guard_revisions() {
     let defaults = read_settings(db).unwrap().unwrap();
     assert_eq!(
         defaults.to_json().to_string(),
-        r#"{"runner":null,"account":null,"backend":"pacer","limits":{"maxInputTokens":32000,"maxOutputTokens":8000,"maxToolRounds":6,"turnsPerDay":50,"deadlineMs":120000},"retention":{"days":30,"conversations":200},"rev":1}"#
+        r#"{"runner":null,"account":null,"backend":"pacer","model":null,"limits":{"maxInputTokens":32000,"maxOutputTokens":8000,"maxToolRounds":6,"turnsPerDay":50,"deadlineMs":120000},"retention":{"days":30,"conversations":200},"rev":1}"#
     );
     assert!(matches!(
-        write_settings(db, None, None, None, None, None, 2).unwrap(),
+        write_settings(
+            db,
+            SettingsChange {
+                expect_rev: 2,
+                ..Default::default()
+            }
+        )
+        .unwrap(),
         SettingsWrite::Conflict(1)
     ));
     let SettingsWrite::Saved(saved) = write_settings(
         db,
-        Some("r".into()),
-        Some("ep".into()),
-        None,
-        None,
-        Some(vec![7, 9]),
-        1,
+        SettingsChange {
+            runner: Some(Some("r".into())),
+            account: Some(Some("ep".into())),
+            retention: Some(vec![Some(7), Some(9)]),
+            expect_rev: 1,
+            ..Default::default()
+        },
     )
     .unwrap() else {
         panic!("not saved")
@@ -67,10 +75,77 @@ fn settings_default_parse_and_guard_revisions() {
             .unwrap();
         assert!(read_settings(db).unwrap().is_none(), "{bad}");
         assert!(matches!(
-            write_settings(db, None, None, None, None, None, 2).unwrap(),
+            write_settings(
+                db,
+                SettingsChange {
+                    expect_rev: 2,
+                    ..Default::default()
+                }
+            )
+            .unwrap(),
             SettingsWrite::Unusable
         ));
     }
+}
+
+#[test]
+fn a_partial_save_keeps_the_rest_and_a_model_stays_where_it_was_chosen() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    let save = |change: SettingsChange| match write_settings(db, change).unwrap() {
+        SettingsWrite::Saved(saved) => saved,
+        _ => panic!("not saved"),
+    };
+    let on = |account: &str, expect_rev| SettingsChange {
+        account: Some(Some(account.into())),
+        expect_rev,
+        ..Default::default()
+    };
+    let first = save(SettingsChange {
+        limits: Some(vec![None, None, Some(2), Some(7), None]),
+        retention: Some(vec![Some(9), None]),
+        model: Some(Some("m1".into())),
+        ..on("ep", 1)
+    });
+    assert_eq!(first.limits, vec![32_000, 8_000, 2, 7, 120_000]);
+    let second = save(SettingsChange {
+        limits: Some(vec![None, None, None, Some(8), None]),
+        retention: Some(vec![None, Some(5)]),
+        ..on("ep", 2)
+    });
+    assert_eq!(second.limits, vec![32_000, 8_000, 2, 8, 120_000]);
+    assert_eq!(second.retention, vec![9, 5]);
+    assert_eq!(second.model.as_deref(), Some("m1"));
+    assert_eq!(read_settings(db).unwrap().unwrap(), second);
+    let cleared = save(SettingsChange {
+        model: Some(None),
+        ..on("ep", 3)
+    });
+    assert_eq!(cleared.model, None);
+    let again = save(SettingsChange {
+        model: Some(Some("m1".into())),
+        ..on("ep", 4)
+    });
+    assert_eq!(again.model.as_deref(), Some("m1"));
+    // What a save does not name stays; a runner stays only with its account.
+    let runner = save(SettingsChange {
+        runner: Some(Some("r".into())),
+        model: Some(Some("m1".into())),
+        expect_rev: 5,
+        ..Default::default()
+    });
+    let limit = save(SettingsChange {
+        limits: Some(vec![None, None, None, Some(9), None]),
+        expect_rev: 6,
+        ..Default::default()
+    });
+    for saved in [runner, limit] {
+        assert_eq!(saved.account.as_deref(), Some("ep"));
+        assert_eq!(saved.runner.as_deref(), Some("r"));
+        assert_eq!(saved.model.as_deref(), Some("m1"));
+    }
+    let other = save(on("other", 7));
+    assert_eq!((other.model, other.runner), (None, None));
 }
 
 #[test]
@@ -81,7 +156,7 @@ fn history_reads_retention_and_deletes_match_typescript() {
     let page = conversations(db, 9_007_199_254_740_991.0, 2).unwrap();
     assert_eq!(
         Value::Array(page).to_string(),
-        r#"[{"id":"c-new","title":"New","updatedAt":300.5,"turns":2,"account":"cli","running":true},{"id":"c-mid","title":"Mid","updatedAt":200,"turns":0,"account":null,"running":false}]"#
+        r#"[{"id":"c-new","title":"New","updatedAt":300.5,"turns":2,"account":"cli","backend":null,"running":true},{"id":"c-mid","title":"Mid","updatedAt":200,"turns":0,"account":null,"backend":null,"running":false}]"#
     );
     let turns = conversation_turns(db, "c-new").unwrap().unwrap();
     assert_eq!(
@@ -161,7 +236,8 @@ fn an_older_store_gains_the_backend_columns() {
         let db = store.connection().unwrap();
         db.execute_batch(
             "CREATE TABLE assistant_settings(id INTEGER PRIMARY KEY CHECK(id=1), runner TEXT, account TEXT, limits TEXT NOT NULL, retention TEXT NOT NULL, rev INTEGER NOT NULL);
-             CREATE TABLE assistant_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);",
+             CREATE TABLE assistant_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+             CREATE TABLE assistant_models(account TEXT PRIMARY KEY, models TEXT NOT NULL, at REAL NOT NULL);",
         )
         .unwrap();
     }
@@ -176,6 +252,55 @@ fn an_older_store_gains_the_backend_columns() {
     };
     assert!(columns("assistant_settings").contains(&"backend".to_owned()));
     assert!(columns("assistant_conversations").contains(&"backend_session".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"context".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"summary".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"summary_upto".to_owned()));
+    assert!(columns("assistant_settings").contains(&"model".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"account".to_owned()));
+    assert!(columns("assistant_conversations").contains(&"backend".to_owned()));
+    assert!(columns("assistant_models").contains(&"models".to_owned()));
+    assert!(columns("assistant_models").contains(&"adapter".to_owned()));
+}
+
+#[test]
+fn a_conversation_reads_back_its_last_valid_context_figure() {
+    let (_dir, mut store) = open();
+    let db = database(&mut store).unwrap();
+    seed(db);
+    let figure = |text: &str| {
+        db.execute(
+            "UPDATE assistant_conversations SET context=? WHERE id='c-new'",
+            [text],
+        )
+        .unwrap();
+        conversation_context(db, "c-new").unwrap().to_string()
+    };
+    assert_eq!(conversation_context(db, "c-new").unwrap(), Value::Null);
+    assert_eq!(
+        figure(r#"{"used":568,"max":1000000,"estimated":false}"#),
+        r#"{"used":568,"max":1000000,"estimated":false}"#
+    );
+    assert_eq!(
+        figure(r#"{"used":1.4,"max":10,"estimated":true}"#),
+        r#"{"used":1,"max":10,"estimated":true}"#
+    );
+    // A figure past the window reads as full; anything that does not validate reads as none.
+    assert_eq!(
+        figure(r#"{"used":50,"max":10}"#),
+        r#"{"used":10,"max":10,"estimated":false}"#
+    );
+    for bad in [
+        "not json",
+        r#"{"used":-1,"max":10}"#,
+        r#"{"used":1,"max":0}"#,
+        r#"{"used":1,"max":1e12}"#,
+        r#"{"used":0,"max":0.3}"#,
+        r#"{"used":"1","max":10}"#,
+        "null",
+    ] {
+        assert_eq!(figure(bad), "null", "{bad}");
+    }
+    assert_eq!(conversation_context(db, "c-unknown").unwrap(), Value::Null);
 }
 
 #[test]
