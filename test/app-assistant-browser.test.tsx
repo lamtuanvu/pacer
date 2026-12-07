@@ -3266,6 +3266,32 @@ browserTest("runs_on_a_chat_from_before_its_backend_was_recorded_is_where_it_was
   }, `${PLACES}&unrecorded&both`);
 }, 60_000);
 
+browserTest("runs_on_the_chat_row_the_pill_and_the_panel_show_the_same_agent", async () => {
+  await inFullView(`${PLACES}&both`, async page => {
+    await transcript(page).getByText(A).waitFor();
+    /** The chat's mark in its three places: the vendor (or the account's initials) each one draws. */
+    const same = (id: string, mark: string) => page.waitForFunction(([id, mark]) => [`[data-chat="${id}"]`, ".pc-assistant-pill--agent", ".pc-runs-on-column"].every(at => {
+      const el = document.querySelector(`${at} .pc-agent-mark`);
+      return el && (el.classList.contains("pc-agent-mark--unknown") ? el.textContent : [...el.classList].map(c => /^pc-agent-mark--(?!hairline)(.*)/.exec(c)?.[1]).find(Boolean)) === mark;
+    }), [id, mark], { timeout: 4000 });
+    // The assistant is on OpenCode here, and so is the chat.
+    await same("conv-a", "opencode");
+    // Answered by pacer's agent on the same account: not OpenCode, wherever the assistant is now.
+    await page.evaluate(() => { const w = window as any; w.chats[0].backend = "pacer"; w.bump(); });
+    await same("conv-a", "OC");
+    // On another agent than the assistant's: still its own.
+    await column(page).getByRole("button", { name: "Why reviews" }).click();
+    await transcript(page).getByText(B).waitFor();
+    await same("conv-b", "claude-code");
+    expect(await agentPill(page).textContent()).toContain("Claude Code");
+    // An endpoint of which pacer knows no vendor, and no account at all.
+    for (const [account, mark] of [["localmodel", "LO"], ["removed", "RE"]] as const) {
+      await page.evaluate(account => { const w = window as any; Object.assign(w.chats[1], { account, backend: "pacer" }); w.bump(); }, account);
+      await same("conv-b", mark);
+    }
+  });
+}, 40_000);
+
 browserTest("runs_on_says_whether_a_summary_really_comes_along", async () => {
   const moved = async (page: Page) => {
     await page.evaluate(() => { const w = window as any; w.assistantStatus = { ...w.assistantStatus, account: "localmodel", backend: "pacer", cli: undefined }; });
