@@ -253,7 +253,9 @@ fn event_size(event: &Value) -> usize {
 /// An event as plugins get it: no comment text, also not in the message that brings comments to an
 /// agent, and nothing about where a comment points.
 fn plugin_event(mut event: Value) -> Value {
+    // Comments are always sent as the person. Any sender may choose its request id, so that alone hides nothing.
     if event["type"] == "message"
+        && event["data"]["from"] == "human"
         && event["data"]["requestId"]
             .as_str()
             .is_some_and(|id| id.starts_with("canvas:"))

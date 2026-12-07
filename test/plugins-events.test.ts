@@ -58,10 +58,10 @@ test('plugins get no comment text: canvas_comment carries only its id, project, 
 
 test('plugins get no comment text: a message that carries comments to an agent has no body',async()=>{
  const ctx=fakeCtx(),owner=new ReadOwner(ctx,manifest,['events.subscribe'],()=>true),received:any[]=[];
- const message=(id:string,requestId:string|null)=>({id,taskId:null,from:'human',to:'task:t-1',kind:'message',body:'secret',requestId});
- const rows=[message('m-1','canvas:cbt_aaaaaaaaaa'),message('m-2','other'),message('m-3',null)].map((data,n)=>({seq:n+1,at:1,type:'message',data}));
+ const message=(id:string,requestId:string|null,from='human')=>({id,taskId:null,from,to:'task:t-1',kind:'message',body:'secret',requestId});
+ const rows=[message('m-1','canvas:cbt_aaaaaaaaaa'),message('m-2','other'),message('m-3',null),message('m-4','canvas:x','task:t-9')].map((data,n)=>({seq:n+1,at:1,type:'message',data}));
  const sub=new EventSubscription(owner,['message'],{read:()=>({events:rows as any,last:rows.length,reset:false}),deliver:async event=>{received.push(event);}});
  await sub.pump();for(let i=0;i<5;i++)await tick();sub.retire();
  const {body:_,...first}=message('m-1','canvas:cbt_aaaaaaaaaa');
- expect(received.map(e=>e.data)).toEqual([first,rows[1]!.data,rows[2]!.data]);
+ expect(received.map(e=>e.data)).toEqual([first,...rows.slice(1).map(r=>r.data)]); // an agent cannot hide its own message by naming it like one
 });

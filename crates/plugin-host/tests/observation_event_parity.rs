@@ -71,15 +71,16 @@ fn plugins_get_no_comment_text() {
     thread["comments"] = json!([{"text":"secret"}]);
     thread["anchor"] = json!({"text":"secret"});
     assert_eq!(observed("canvas_comment", thread), data);
-    // Nor of a message that carries comments to an agent.
-    for (request, shown) in [
-        (json!("canvas:cbt_aaaaaaaaaa"), false),
-        (json!("other"), true),
-        (json!(null), true),
+    // Nor of a message that carries comments to an agent. An agent cannot hide its own message by naming it like one.
+    for (from, request, shown) in [
+        ("human", json!("canvas:cbt_aaaaaaaaaa"), false),
+        ("human", json!("other"), true),
+        ("human", json!(null), true),
+        ("task:t-9", json!("canvas:x"), true),
     ] {
         let data = observed(
             "message",
-            json!({"id":"m-1","from":"human","body":"secret","requestId":request}),
+            json!({"id":"m-1","from":from,"body":"secret","requestId":request}),
         );
         assert_eq!(data.get("body").is_some(), shown, "{data}");
         assert_eq!(data["id"], "m-1");

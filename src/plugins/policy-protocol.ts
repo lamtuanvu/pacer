@@ -185,8 +185,9 @@ export const POLICY_METHOD_CAPABILITY = {
 /** An event as plugins get it: no comment text, also not in the message that brings comments to an agent, and nothing about where a comment points. */
 export function pluginEvent<E extends { type: string; data: unknown }>(event: E): E {
   if (event.type === "message") {
+    // Comments are always sent as the person. Any sender may choose its request id, so that alone hides nothing.
     const { body: _, ...rest } = (event.data ?? {}) as Record<string, unknown>;
-    return String(rest.requestId ?? "").startsWith("canvas:") ? { ...event, data: rest } : event;
+    return rest.from === "human" && String(rest.requestId ?? "").startsWith("canvas:") ? { ...event, data: rest } : event;
   }
   if (event.type !== "canvas_comment") return event;
   const d = (event.data ?? {}) as Record<string, unknown>;
