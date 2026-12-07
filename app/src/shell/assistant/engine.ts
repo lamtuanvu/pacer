@@ -218,11 +218,14 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     if (!api || !id || !idle()) return;
     const all = (await api.call<{ turns: TurnView[] }>("assistant.conversation", { id }).catch(() => null))?.turns;
     if (!all || !idle()) return;
-    const fresh = all.filter(t => !turnsRef.current.some(x => x.id === t.id)), last = fresh[fresh.length - 1];
-    if (!last) return;
-    setTurns(now => [...now, ...fresh.filter(t => t.state !== "running" && !now.some(x => x.id === t.id))]);
-    if (last.state === "running") void trackRef.current(last.id, last.question, last.items, id);
-    else setAnnouncement((last.state === "done" ? last.answer : stateLine(last.state, last.error)) ?? "");
+    const here = new Set(turnsRef.current.map(t => t.id)), newest = all[all.length - 1];
+    if (!newest || all.every(t => here.has(t.id))) return;
+    // In the service's order: a turn asked before one of this window's can be read after it.
+    const ids = new Set(all.map(t => t.id));
+    setTurns(now => [...all.filter(t => t.state !== "running" || now.some(x => x.id === t.id)).map(t => now.find(x => x.id === t.id) ?? t), ...now.filter(t => !ids.has(t.id))]);
+    if (here.has(newest.id)) return;
+    if (newest.state === "running") void trackRef.current(newest.id, newest.question, newest.items, id);
+    else setAnnouncement((newest.state === "done" ? newest.answer : stateLine(newest.state, newest.error)) ?? "");
   };
   const openChat = async (id: string) => {
     if (!api || (id === conversationRef.current && !loadRef.current && !stalled.current)) return;
