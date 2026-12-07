@@ -113,9 +113,31 @@ executor, an Insights row for assistant use, and a native agent CLI backend.
 
 `assistant.ask` returns `{ conversationId, turnId }`; the answer follows on `GET /v3/assistant/turns/<turnId>/stream`
 (Server-Sent Events, same authentication as every route, in memory only, at most ten frames a second). Each `data:` line is
-JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }` or `{ "done": { "state": "done|error|cancelled", "error"? } }`.
-After `done`, read the turn with `assistant.turn`. Other windows learn that History changed from an `assistant` event that
-carries no text.
+JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journal item> }`, `{ "snapshot": [<journal item>, …] }` or
+`{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`. Other windows
+learn that History changed from an `assistant` event that carries no text.
+
+### The journal
+
+Each turn keeps a journal: an ordered list of items, `TurnView.items` on `assistant.turn` and `assistant.conversation`. An
+item has `id`, `turnId`, `seq` (fixed order) and `rev` (rises by one with every change to that item), and a `kind`:
+
+- `question`: the redacted question.
+- `tool`: one tool call, drawn by pacer and never by the model: `name`, `category`, `verb`, `target` (one line of at most
+  80 characters built from the tool's validated parameters; arguments the tool refuses are not shown, and `propose_action`
+  shows a fixed line), `state` (`running`, `done` or `failed`), `ms`, and `output` (the tool's result, at most 2 KiB,
+  with `truncated`). The output is the redacted, projected result the model saw, including its `<data tool="…">` wrapper.
+  It is kept with the turn for the retention period of the conversation.
+- `proposal`: a card, by `cardId`.
+- `answer`: the final text and the turn's `state`.
+
+Names, targets and outputs are redacted before they are shortened, so a secret is never cut below the redactor's match,
+and every string is well formed Unicode.
+
+Order on the stream: a subscriber's first frame is `{ "snapshot": [...] }` with every item so far, then one `{ "item" }`
+frame for each later change (replace the item with the same `id`; a lower `rev` is stale). Older clients ignore frames
+without `status`, `delta` or `done`. The final `answer` item arrives before the full-text `{ "delta" }` that closes a
+turn whose backend did not stream. A client must show the answer from one source, the `answer` item or the deltas, not both.
 
 ## For plugin authors
 
