@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { askModeCheckCopy } from "../../../../src/view-model/copy";
 import { AgentMark } from "../../ds/AgentMark";
 import { Alert } from "../../ds/Alert";
@@ -194,8 +194,9 @@ export function RunsOn({ api, setup = false, chat, rev, inUse = "This chat", lea
 /** What to do about the chat being left, under the row it leaves for. */
 function TakeAlong({ step, chat, start, empty, cancel }: { step: { summarising: boolean; failed?: string }; chat: LeavingChat; start: () => void; empty: () => void; cancel: () => void }) {
   const group = useRef<HTMLDivElement>(null);
-  // Its buttons replace each other as it goes: focus stays in the group.
-  useEffect(() => { group.current?.focus({ preventScroll: true }); group.current?.scrollIntoView({ block: "nearest" }); }, [step.summarising, step.failed]);
+  // Its buttons replace each other as it goes: focus stays in the group. It moves at once and only from elsewhere, so no key
+  // meant for one of the buttons reaches another.
+  useLayoutEffect(() => { if (!group.current?.contains(document.activeElement)) group.current?.focus({ preventScroll: true }); group.current?.scrollIntoView({ block: "nearest" }); }, [step.summarising, step.failed]);
   return <div ref={group} className="pc-runs-on__step" role="group" tabIndex={-1} aria-label={`Take “${chat.title}” along?`}>
     <p role="status">{step.summarising ? "Summarising this chat. It can take up to two minutes…" : step.failed ? `No summary: ${step.failed} Nothing has changed yet.` : `“${chat.title}” stays where it is. A summary of it can start the new chat; writing one is one question to the agent it runs on.`}</p>
     <div className="pc-runs-on__actions">
