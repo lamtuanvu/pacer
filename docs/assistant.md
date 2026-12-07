@@ -99,7 +99,12 @@ assistant's words: `facts` (the rows Task, Runs on and Changes), `question` (for
 `subject` (the task's title, one clipped line) and, once you answer, `decidedAt` (when, in whole seconds). Every line is
 redacted and then clipped. Refreshing a card whose task has changed redraws these from the task as it is now, so you
 confirm with the current facts, and the card's `expect_rev` becomes the task's current revision. The operation checks that
-revision when it runs: if the task changed after you saw the card, the operation is refused and the card goes stale.
+revision when it runs: if the task changed after you saw the card, the operation is refused and the card goes stale. An operation refused for any other reason (the task cannot be
+retried, its worktree is gone) leaves a failed record with that reason instead.
+
+A proposal takes the composer's place when the answer ends. If you are typing a draft it waits behind "1 proposal waiting"
+instead, and appears when you open it or finish the draft. Its buttons answer only a press made after it has been in view
+for a moment, so a double click never confirms the next one. Keys pressed in the sheet never run the page's shortcuts.
 
 ## Follow-ups while it answers
 
@@ -108,7 +113,8 @@ finishes"), up to five per chat, and the next one is asked when the answer ends.
 were typed in, are kept in this browser tab (a reload keeps them, another window has its own) and are never sent into
 another chat. **Send now** stops the running answer and asks that follow-up next; **Remove** drops it. The queue waits
 while a proposal needs your answer, and it does not send on its own after you press Stop, after an answer that failed, or
-after an ask that failed (for example at the daily limit): the card says why, and **Send now** resumes.
+after an ask that failed (for example at the daily limit): the card says why, and **Send now**, or a question the
+assistant takes, resumes.
 
 ## Limits, history and cost
 
@@ -154,6 +160,9 @@ Order on the stream: a subscriber gets `{ "status": "connected" }` first, then `
 frame for each later change (replace the item with the same `id`; a lower `rev` is stale). Older clients ignore frames
 without `status`, `delta` or `done`. The final `answer` item arrives before the full-text `{ "delta" }` that closes a
 turn whose backend did not stream. A client must show the answer from one source, the `answer` item or the deltas, not both.
+
+A turn's items are stored when it ends. Until then they exist only on its stream, so while a client has to poll
+`assistant.turn` instead, a running turn shows its question, and its tool lines appear with the answer.
 
 ## For plugin authors
 
