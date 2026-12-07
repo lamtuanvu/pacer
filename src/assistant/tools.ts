@@ -120,11 +120,13 @@ export interface ToolRunResult { name: string; content: string; ok: boolean }
 /** Run one read tool: validate, scope, redact and cap. The result is data, never instructions. */
 export async function runReadTool(ctx: Ctx, name: string, args: unknown, o: { read: ReadOp; scope: AssistantScope; redactor: Redactor }): Promise<ToolRunResult> {
   const tool = READ_TOOLS.find(t => t.name === name);
-  if (!tool) return { name, ok: false, content: JSON.stringify({ error: `Unknown tool ${name}.` }) };
+  if (!tool) return { name, ok: false, content: JSON.stringify({ error: `Unknown tool ${o.redactor.text(name)}.` }) };
   const parsed = tool.params.safeParse(args ?? {});
   if (!parsed.success) return { name, ok: false, content: JSON.stringify({ error: "Invalid tool arguments." }) };
   try {
-    const result = o.redactor.json(await tool.run(ctx, parsed.data as Record<string, unknown>, o.read, o.scope));
+    // What the op returns is redacted before projection clips any string, so a secret is never cut below the redactor's match.
+    const read: ReadOp = async (c, op, p) => o.redactor.json(await o.read(c, op, p));
+    const result = o.redactor.json(await tool.run(ctx, parsed.data as Record<string, unknown>, read, o.scope));
     // `<` is escaped so data can never close the <data> block that carries it.
     let text = JSON.stringify(result ?? null).replaceAll("<", "\\u003c");
     if (Buffer.byteLength(text) > RESULT_CAP_BYTES) {

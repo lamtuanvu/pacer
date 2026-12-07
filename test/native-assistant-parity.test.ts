@@ -7,6 +7,7 @@ import {join} from "node:path";
 import {callOp} from "../src/api/ops";
 import {toApiError} from "../src/api/errors";
 import {assistantDatabase} from "../src/assistant/store";
+import {TOOL_LINE_NAMES} from "../src/assistant/tool-lines";
 import {fakeCtx} from "./helpers";
 
 let binary: string;
@@ -43,6 +44,21 @@ function history(home: string) {
     INSERT INTO tasks(id,rev,state,created_at,updated_at,record,archived) VALUES('${TASK}',3,'done',1,1,'{"id":"${TASK}","rev":3,"state":"done","brief":{"goal":"Fix the flaky test"}}',0);
   `);
 }
+/** A conversation with journal items stored, a turn from before items existed that names every tool, and a running turn. */
+function journal(home: string) {
+  const d = db(home);
+  const calls = [...TOOL_LINE_NAMES, "constructor", "weird \u00a0\u2028 name\t\u0007\ufeff\u0085x", "x".repeat(100), "\u{1F600}".repeat(90)].map(name => ({name, ok: true}));
+  d.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('c-j','Journal',1699990000,1699999500)").run();
+  const turn = d.query("INSERT INTO assistant_turns(id,conversation_id,seq,at,question,answer,state,error,account,scope,tool_calls) VALUES(?,?,?,?,?,?,?,NULL,'ep','{\"kind\":\"dispatch\",\"days\":7}',?)");
+  turn.run("turn-j1", "c-j", 1, 1699999000, "Stored?", "Yes ✓", "done", "[]");
+  turn.run("turn-j2", "c-j", 2, 1699999100, "Before?", null, "cancelled", JSON.stringify([...calls, {nope: 1}, null, 7, {name: 5}]));
+  turn.run("turn-j3", "c-j", 3, 1699999200, "Running?", null, "running", JSON.stringify([{name: "snapshot"}]));
+  const item = d.query("INSERT INTO assistant_items(id,turn_id,seq,body) VALUES(?,?,?,?)");
+  const body = (id: string, seq: number, over: object) => JSON.stringify({id, turnId: "turn-j1", seq, rev: 2, ...over});
+  item.run("turn-j1:a", "turn-j1", 3, body("turn-j1:a", 3, {kind: "answer", text: "Yes ✓", state: "done"}));
+  item.run("turn-j1:q", "turn-j1", 1, body("turn-j1:q", 1, {kind: "question", text: "Stored?"}));
+  item.run("turn-j1:t1", "turn-j1", 2, body("turn-j1:t1", 2, {kind: "tool", name: "snapshot", category: "read", verb: "Read", target: "status", state: "done", ms: 12.5, output: "{\"2\":1,\"1\":2}", truncated: false}));
+}
 const all = (...steps: ((home: string) => void)[]) => (home: string) => { for (const step of steps) step(home); };
 
 function dump(home: string) {
@@ -51,7 +67,7 @@ function dump(home: string) {
   // Read-only handles cannot open a closed WAL database without its -shm file.
   const sqlite = new Database(path);
   try {
-    const tables = ["assistant_settings", "assistant_conversations", "assistant_turns", "assistant_usage"];
+    const tables = ["assistant_settings", "assistant_conversations", "assistant_turns", "assistant_items", "assistant_usage"];
     return Object.fromEntries(tables.map(t => [t, sqlite.query(`SELECT * FROM ${t} ORDER BY rowid`).all()]));
   } finally { sqlite.close(); }
 }
@@ -127,6 +143,13 @@ test("native assistant settings, history and cards match TypeScript results, err
     ["assistant.turn", {turnId: "turn-3"}, history],
     ["assistant.turn", {turnId: "nope"}, history],
     ["assistant.turn", {turnId: "\u{1F600}".repeat(129)}],
+    ["assistant.conversation", {id: "c-j"}, journal],
+    ["assistant.turn", {turnId: "turn-j1"}, journal],
+    ["assistant.turn", {turnId: "turn-j2"}, journal],
+    ["assistant.turn", {turnId: "turn-j3"}, journal],
+    ["assistant.delete", {id: "c-j"}, all(history, journal)],
+    ["assistant.delete", {}, all(history, journal)],
+    ["assistant.conversations", {}, all(settings(null, "{}", '{"conversations":1}'), history, journal)],
     ["assistant.delete", {id: "c-a"}, history],
     ["assistant.delete", {id: "nope"}, history],
     ["assistant.delete", {}, history],

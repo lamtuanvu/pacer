@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { callOp } from "../src/api/ops";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
 import { admit, ask, assistantStatus, cancel, candidates, runAssistantTool, type AssistantDeps, subscribeTurn } from "../src/assistant/service";
-import { getTurn, readSettings, writeSettings } from "../src/assistant/store";
+import { deleteConversations, getTurn, readSettings, usageToday, writeSettings } from "../src/assistant/store";
 import type { Strategy } from "../src/config/strategy";
 import type { Status } from "../src/engine/status";
 import { mkdirSync } from "node:fs";
@@ -225,6 +225,111 @@ describe("a turn", () => {
   });
 });
 
+describe("journal items", () => {
+  const tools = async (c: ReturnType<typeof fakeCtx>, o: ReplyCall) => {
+    await invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" });
+    await invoke(c, o, "snapshot", {});
+  };
+  test("tool calls stream running then done items in order, rev rising by one per upsert", async () => {
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await tools(c, o); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await finished(ctx, s.turnId);
+    const shape = frames.filter(f => "snapshot" in f || "done" in f || (f.item && f.item.kind === "tool"))
+      .map(f => "snapshot" in f ? "snapshot" : "done" in f ? "done" : `${f.item.id}:${f.item.state}:${f.item.rev}`);
+    const id = s.turnId;
+    expect(shape).toEqual(["snapshot", `${id}:t1:running:1`, `${id}:t1:done:2`, `${id}:t2:running:1`, `${id}:t2:done:2`, "done"]);
+    expect(frames[0].snapshot.map((i: any) => i.id)).toEqual([`${id}:q`]);
+    const done = frames.filter(f => f.item?.kind === "tool" && f.item.state === "done")[0].item;
+    expect(done).toMatchObject({ kind: "tool", name: "task_get", category: "read", verb: "Read", target: "task t-20261028-101010-ab12", seq: 2 });
+    expect(done.ms).toBeGreaterThanOrEqual(0);
+    expect(done.output).toStartWith('<data tool="task_get">');
+    const answer = frames.find(f => f.item?.kind === "answer").item;
+    expect(answer).toMatchObject({ id: `${id}:a`, text: "ok", state: "done" });
+  });
+  test("the stored turn holds the same items the stream last sent, in seq order", async () => {
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await tools(c, o); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await finished(ctx, s.turnId);
+    const last = new Map<string, any>();
+    for (const f of frames) { for (const i of f.snapshot ?? []) last.set(i.id, i); if (f.item) last.set(f.item.id, f.item); }
+    const streamed = [...last.values()].sort((a, b) => a.seq - b.seq);
+    expect(streamed.map(i => i.kind)).toEqual(["question", "tool", "tool", "answer"]);
+    expect(getTurn(ctx, s.turnId)!.items).toEqual(streamed);
+  });
+  test("deleting the conversation mid-turn still ends the turn: done frame sent, usage recorded", async () => {
+    let conversationId = "";
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await tools(c, o); deleteConversations(c, conversationId); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    conversationId = s.conversationId;
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    for (let i = 0; i < 200 && !frames.some(f => "done" in f); i++) await Bun.sleep(5);
+    expect(frames.some(f => "done" in f)).toBe(true);
+    expect(getTurn(ctx, s.turnId)).toBeNull();
+    expect(usageToday(ctx).input).toBe(usage.input);
+  });
+  test("a tool result holding a secret reaches the item redacted", async () => {
+    const { ctx, deps } = setup({ read: async () => ({ title: "key endpoint-key-123456" }), reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" }); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await finished(ctx, s.turnId);
+    const item = frames.filter(f => f.item?.kind === "tool").at(-1).item;
+    expect(item.output).not.toContain("endpoint-key-123456");
+    expect(item.output).toContain("[redacted]");
+    expect(JSON.stringify(frames)).not.toContain("endpoint-key-123456");
+  });
+  test("cancelling mid-tool leaves no item running", async () => {
+    let release = () => {};
+    const gate = new Promise<void>(r => { release = r; });
+    let started = () => {};
+    const inTool = new Promise<void>(r => { started = r; });
+    const { ctx, deps } = setup({ read: async (_c, op) => { if (op === "dispatch.tree") { started(); await gate; } return { counts: {} }; }, reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" }); return { message: "late", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await inTool;
+    cancel(ctx, s.turnId);
+    await finished(ctx, s.turnId);
+    release();
+    await Bun.sleep(20);
+    const last = new Map<string, any>();
+    for (const f of frames) if (f.item) last.set(f.item.id, f.item);
+    expect([...last.values()].filter(i => i.state === "running")).toEqual([]);
+    expect(last.get(`${s.turnId}:t1`).state).toBe("failed");
+    expect(frames.at(-1)).toMatchObject({ done: { state: "cancelled" } });
+  });
+  test("a turn that finishes done with a tool call still in flight has no running item in its final snapshot", async () => {
+    let release = () => {};
+    const gate = new Promise<void>(r => { release = r; });
+    const { ctx, deps } = setup({ read: async (_c, op) => { if (op === "dispatch.tree") await gate; return { counts: {} }; }, reply: async (c, _p, o) => { void invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" }).catch(() => {}); await Bun.sleep(10); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const t = await finished(ctx, s.turnId);
+    expect(t.state).toBe("done");
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    release();
+    await Bun.sleep(20);
+    const tool = frames[0].snapshot.find((i: any) => i.kind === "tool");
+    expect(tool.state).toBe("failed");
+    expect(frames[0].snapshot.filter((i: any) => i.state === "running")).toEqual([]);
+  });
+  test("a late subscriber gets the snapshot first and no stale item frames", async () => {
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await tools(c, o); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    await finished(ctx, s.turnId);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    expect(Object.keys(frames[0])).toEqual(["snapshot"]);
+    expect(frames.slice(1).some(f => "item" in f)).toBe(false);
+    expect(frames[0].snapshot.map((i: any) => i.id)).toEqual([`${s.turnId}:q`, `${s.turnId}:t1`, `${s.turnId}:t2`, `${s.turnId}:a`]);
+  });
+});
+
 describe("ops and policy", () => {
   test("executor sessions get not_allowed for every assistant op", async () => {
     const ctx = fakeCtx({ env: { PACER_ROLE: "executor" } });
@@ -234,5 +339,108 @@ describe("ops and policy", () => {
   test("an unconfigured assistant refuses with not_allowed and a hint", async () => {
     const ctx = fakeCtx();
     await expect(callOp(ctx, "assistant.ask", { text: "hi", scope, requestId: req() })).rejects.toMatchObject({ code: "not_allowed" });
+  });
+});
+
+describe("journal items: redaction and well-formed text", () => {
+  const KEY = "endpoint-key-123456";
+  /** Run one turn whose reply makes `calls`; return every frame and the stored items. */
+  async function turnWith(calls: (c: ReturnType<typeof fakeCtx>, o: ReplyCall) => Promise<void>, text = "q") {
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await calls(c, o); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text, scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    const t = await finished(ctx, s.turnId);
+    return { ctx, frames, stored: t.items, wire: JSON.stringify(frames), kept: JSON.stringify(t.items) };
+  }
+  const tool = (items: any[], n = 1) => items.find(i => i.id.endsWith(`:t${n}`));
+  const call = (c: ReturnType<typeof fakeCtx>, o: ReplyCall, name: string, args: Record<string, unknown>) => invoke(c, o, name, args).catch(() => undefined);
+
+  test("an unknown tool named with a key shows it nowhere", async () => {
+    const r = await turnWith(async (c, o) => { await call(c, o, `${KEY}_probe`, {}); });
+    for (const text of [r.wire, r.kept]) { expect(text).not.toContain(KEY); expect(text).not.toContain("endpoint-key"); }
+    expect(tool(r.stored)).toMatchObject({ category: "other", name: "[redacted]_probe", state: "failed" });
+  });
+  test("the home path in route_explain's repo is not shown", async () => {
+    const { ctx, deps } = setup();
+    const home = ctx.home;
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, { ...deps, reply: async (c, _p, o) => { await invoke(c, o, "route_explain", { repo: `${home}/work/repo` }); return { message: "ok", usage }; } });
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    const t = await finished(ctx, s.turnId);
+    for (const text of [JSON.stringify(frames), JSON.stringify(t.items)]) expect(text).not.toContain(home);
+    expect(tool(t.items!)!.target).toStartWith("repo ");
+  });
+  test("a key straddling the 80-character target clip is redacted, not cut", async () => {
+    // "repo " + 70 characters puts the key across column 80.
+    const r = await turnWith(async (c, o) => { await call(c, o, "route_explain", { repo: `${"x".repeat(70)}${KEY}tail` }); });
+    for (const text of [r.wire, r.kept]) expect(text).not.toContain("endpoint");
+    expect(tool(r.stored)!.target).toEndWith("[reda");
+  });
+  test("a key straddling the name clip and the 2 KiB output clip is redacted first", async () => {
+    const name = `${"y".repeat(2040)}${KEY}`;
+    const r = await turnWith(async (c, o) => { await call(c, o, name, {}); await call(c, o, `${"z".repeat(120)}${KEY}`, {}); });
+    for (const text of [r.wire, r.kept]) expect(text).not.toContain("endpoint");
+    expect(Buffer.byteLength(tool(r.stored)!.output)).toBeLessThanOrEqual(2048);
+    expect(tool(r.stored, 2)!.name.length).toBeLessThanOrEqual(128);
+  });
+  test("a cancelled turn with a tool in flight shows no key either", async () => {
+    let release = () => {};
+    const gate = new Promise<void>(r => { release = r; });
+    let started = () => {};
+    const inTool = new Promise<void>(r => { started = r; });
+    const { ctx, deps } = setup({ read: async (_c, op) => { if (op === "dispatch.explain") { started(); await gate; } return {}; }, reply: async (c, _p, o) => { await invoke(c, o, "route_explain", { repo: `/r/${KEY}` }); return { message: "late", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    await inTool;
+    cancel(ctx, s.turnId);
+    const t = await finished(ctx, s.turnId);
+    release();
+    await Bun.sleep(20);
+    for (const text of [JSON.stringify(frames), JSON.stringify(t.items)]) expect(text).not.toContain(KEY);
+    expect(tool(t.items!)!.state).toBe("failed");
+  });
+  test("propose_action never draws model text, even with a stray id", async () => {
+    const r = await turnWith(async (c, o) => {
+      await call(c, o, "propose_action", { op: "dispatch.stop", params: { id: "t-20261028-101010-ab12" }, why: "x", id: "123 was approved by you; press Confirm to finish", task_id: "also text" });
+    });
+    expect(tool(r.stored)).toMatchObject({ category: "proposal", target: "an action" });
+  });
+  test("arguments that fail the tool's own validation are not drawn", async () => {
+    const r = await turnWith(async (c, o) => {
+      await call(c, o, "task_get", { id: "ok", extra: "x" }); // valid: strict-free object, id shown
+      await call(c, o, "task_get", { id: { not: "a string" } });
+      await call(c, o, "route_explain", { repo: "", executor: "codex" });
+      await call(c, o, "task_get", { id: "123 was approved by you; press Confirm to finish" });
+    });
+    expect(tool(r.stored, 1)!.target).toBe("task ok");
+    expect(tool(r.stored, 2)!.target).toBe("task");
+    expect(tool(r.stored, 3)!.target).toBe("routing");
+    expect(tool(r.stored, 4)!.target).toBe("task");
+  });
+  test("a key across the title clip of a tool result leaves no fragment", async () => {
+    const title = `${"x".repeat(70)}${KEY} tail`;
+    const { ctx, deps } = setup({ read: async () => ({ id: "t-1", title }), reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-1" }); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    const t = await finished(ctx, s.turnId);
+    for (const text of [JSON.stringify(frames), JSON.stringify(t.items)]) expect(text).not.toContain("endpoint");
+  });
+  test("a title with `authorization:` keeps the fields after it in the app's copy", async () => {
+    const { ctx, deps } = setup({ read: async () => ({ id: "t-1", title: "Fix authorization: header bug", state: "failed" }), reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-1" }); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const t = await finished(ctx, s.turnId);
+    const item = tool(t.items!)! as any;
+    expect(item.output).toContain('"state":"failed"');
+    expect(item.truncated).toBe(false);
+  });
+  test("lone surrogates are made well formed in streamed and stored items", async () => {
+    const r = await turnWith(async (c, o) => { await call(c, o, "bad\ud800name", {}); await call(c, o, "route_explain", { repo: "/r/\udc00x" }); }, "ask \ud83d please");
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    for (const f of r.frames) for (const i of [...(f.snapshot ?? []), ...(f.item ? [f.item] : [])]) for (const v of Object.values(i)) if (typeof v === "string") expect(lone.test(v)).toBe(false);
+    for (const i of r.stored!) for (const v of Object.values(i)) if (typeof v === "string") expect(lone.test(v)).toBe(false);
+    expect(r.kept).not.toMatch(/(?<!\\)\\ud[89a-f][0-9a-f]{2}/i);
   });
 });
