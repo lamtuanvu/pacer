@@ -223,11 +223,19 @@ describe("history", () => {
       const t = startTurn(ctx, { question: "How?", scope: dispatch, account: "a" });
       finishTurn(ctx, t.turnId, { state: "done", answer: "Fine.", toolCalls: [{ name: "snapshot", ok: true }, { name: "mystery\n tool", ok: true }, { nope: 1 }] });
       expect(getTurn(ctx, t.turnId)!.items).toEqual([
-        { id: `${t.turnId}:q`, turnId: t.turnId, seq: 0, rev: 1, kind: "question", text: "How?" },
-        { id: `${t.turnId}:t1`, turnId: t.turnId, seq: 1, rev: 1, kind: "tool", name: "snapshot", category: "read", verb: "Read", target: "status", state: "done", ms: null, output: null, truncated: false },
-        { id: `${t.turnId}:t2`, turnId: t.turnId, seq: 2, rev: 1, kind: "tool", name: "mystery\n tool", category: "other", verb: "Ran", target: "mystery tool", state: "done", ms: null, output: null, truncated: false },
-        { id: `${t.turnId}:a`, turnId: t.turnId, seq: 3, rev: 1, kind: "answer", text: "Fine.", state: "done" },
+        { id: `${t.turnId}:q`, turnId: t.turnId, seq: 1, rev: 1, kind: "question", text: "How?" },
+        { id: `${t.turnId}:t1`, turnId: t.turnId, seq: 2, rev: 1, kind: "tool", name: "snapshot", category: "read", verb: "Read", target: "status", state: "done", ms: null, output: null, truncated: false },
+        { id: `${t.turnId}:t2`, turnId: t.turnId, seq: 3, rev: 1, kind: "tool", name: "mystery\n tool", category: "other", verb: "Ran", target: "mystery tool", state: "done", ms: null, output: null, truncated: false },
+        { id: `${t.turnId}:a`, turnId: t.turnId, seq: 4, rev: 1, kind: "answer", text: "Fine.", state: "done" },
       ]);
+    });
+    test("finishing a turn whose conversation was deleted keeps its usage and stores no items", () => {
+      const ctx = fakeCtx();
+      const t = startTurn(ctx, { question: "How?", scope: dispatch, account: "a" });
+      deleteConversations(ctx, t.conversationId);
+      expect(() => finishTurn(ctx, t.turnId, { state: "done", answer: "x", items: itemsOf(t.turnId), usage: { input: 7, output: 3, coverage: "measured" } })).not.toThrow();
+      expect(usageToday(ctx)).toMatchObject({ input: 7, output: 3 });
+      expect(assistantDatabase(ctx).query<{ n: number }, []>("SELECT COUNT(*) AS n FROM assistant_items").get()!.n).toBe(0);
     });
     test("a running turn with nothing stored has only its question", () => {
       const ctx = fakeCtx();

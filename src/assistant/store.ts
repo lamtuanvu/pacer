@@ -63,16 +63,16 @@ const usageOf = (db: ReturnType<typeof assistantDatabase>, id: string): Assistan
 const itemsOf = (db: ReturnType<typeof assistantDatabase>, r: TurnRow): JournalItem[] => {
   const stored = db.query<{ body: string }, [string]>("SELECT body FROM assistant_items WHERE turn_id=? ORDER BY seq").all(r.id);
   if (stored.length) return stored.map(row => JSON.parse(row.body) as JournalItem);
-  const out: JournalItem[] = [{ id: `${r.id}:q`, turnId: r.id, seq: 0, rev: 1, kind: "question", text: r.question }];
+  const out: JournalItem[] = [{ id: `${r.id}:q`, turnId: r.id, seq: 1, rev: 1, kind: "question", text: r.question }];
   let calls: unknown = [];
   try { calls = JSON.parse(r.tool_calls); } catch { /* an unreadable list synthesises no tool lines */ }
   for (const call of Array.isArray(calls) ? calls : []) {
     const name = call && typeof call === "object" ? (call as { name?: unknown }).name : undefined;
     if (typeof name !== "string") continue;
     const n = out.length;
-    out.push({ id: `${r.id}:t${n}`, turnId: r.id, seq: n, rev: 1, kind: "tool", name, ...toolLine(name, {}), state: "done", ms: null, output: null, truncated: false });
+    out.push({ id: `${r.id}:t${n}`, turnId: r.id, seq: n + 1, rev: 1, kind: "tool", name, ...toolLine(name, {}), state: "done", ms: null, output: null, truncated: false });
   }
-  if (r.state !== "running") out.push({ id: `${r.id}:a`, turnId: r.id, seq: out.length, rev: 1, kind: "answer", text: r.answer ?? "", state: r.state });
+  if (r.state !== "running") out.push({ id: `${r.id}:a`, turnId: r.id, seq: out.length + 1, rev: 1, kind: "answer", text: r.answer ?? "", state: r.state });
   return out;
 };
 const toView = (db: ReturnType<typeof assistantDatabase>, r: TurnRow): TurnView => ({
@@ -103,9 +103,10 @@ export function startTurn(ctx: Ctx, input: { conversationId?: string; question: 
 export function finishTurn(ctx: Ctx, turnId: string, input: { state: TurnView["state"]; answer?: string | null; error?: string | null; cards?: ActionCard[]; citations?: Citation[]; toolCalls?: unknown[]; usage?: AssistantUsage; items?: JournalItem[] }): void {
   const db = assistantDatabase(ctx);
   db.transaction(() => {
-    db.query("UPDATE assistant_turns SET state=?,answer=?,error=?,cards=?,citations=?,tool_calls=? WHERE id=?")
+    const updated = db.query("UPDATE assistant_turns SET state=?,answer=?,error=?,cards=?,citations=?,tool_calls=? WHERE id=?")
       .run(input.state, input.answer ?? null, input.error ?? null, JSON.stringify(input.cards ?? []), JSON.stringify(input.citations ?? []), JSON.stringify(input.toolCalls ?? []), turnId);
-    for (const item of input.items ?? []) db.query("INSERT OR REPLACE INTO assistant_items(id,turn_id,seq,body) VALUES(?,?,?,?)").run(item.id, turnId, item.seq, JSON.stringify(item));
+    // The conversation may have been deleted while the turn ran: its items have no turn to belong to, and usage is still recorded.
+    if (updated.changes > 0) for (const item of input.items ?? []) db.query("INSERT OR REPLACE INTO assistant_items(id,turn_id,seq,body) VALUES(?,?,?,?)").run(item.id, turnId, item.seq, JSON.stringify(item));
     if (input.usage) db.query("UPDATE assistant_usage SET input=?,output=?,cache_read=?,cache_write=?,coverage=? WHERE turn_id=?")
       .run(input.usage.input, input.usage.output, input.usage.cacheRead ?? null, input.usage.cacheWrite ?? null, input.usage.coverage, turnId);
     const conv = db.query<{ conversation_id: string }, [string]>("SELECT conversation_id FROM assistant_turns WHERE id=?").get(turnId);

@@ -86,7 +86,7 @@ fn history_reads_retention_and_deletes_match_typescript() {
     let turns = conversation_turns(db, "c-new").unwrap().unwrap();
     assert_eq!(
         turns[0].to_string(),
-        r#"{"id":"t-1","conversationId":"c-new","at":300.5,"question":"q","answer":"a","state":"done","error":null,"account":"ep","usage":{"input":10,"output":20,"coverage":"measured","cacheRead":5},"cards":[{"1":0,"2":0,"id":"k","b":1,"result":"r"}],"citations":[],"scope":{"kind":"task","id":"x"},"items":[{"id":"t-1:q","turnId":"t-1","seq":0,"rev":1,"kind":"question","text":"q"},{"id":"t-1:a","turnId":"t-1","seq":1,"rev":1,"kind":"answer","text":"a","state":"done"}]}"#
+        r#"{"id":"t-1","conversationId":"c-new","at":300.5,"question":"q","answer":"a","state":"done","error":null,"account":"ep","usage":{"input":10,"output":20,"coverage":"measured","cacheRead":5},"cards":[{"1":0,"2":0,"id":"k","b":1,"result":"r"}],"citations":[],"scope":{"kind":"task","id":"x"},"items":[{"id":"t-1:q","turnId":"t-1","seq":1,"rev":1,"kind":"question","text":"q"},{"id":"t-1:a","turnId":"t-1","seq":2,"rev":1,"kind":"answer","text":"a","state":"done"}]}"#
     );
     assert_eq!(turns[1]["usage"], Value::Null);
     assert!(conversation_turns(db, "nope").unwrap().is_none());
@@ -191,7 +191,7 @@ fn items_are_stored_rows_or_synthesised_and_leave_with_their_turn() {
     let synthesised = turn(db, "t-1").unwrap().unwrap()["items"].to_string();
     assert_eq!(
         synthesised,
-        r#"[{"id":"t-1:q","turnId":"t-1","seq":0,"rev":1,"kind":"question","text":"q"},{"id":"t-1:t1","turnId":"t-1","seq":1,"rev":1,"kind":"tool","name":"snapshot","category":"read","verb":"Read","target":"status","state":"done","ms":null,"output":null,"truncated":false},{"id":"t-1:t2","turnId":"t-1","seq":2,"rev":1,"kind":"tool","name":"odd \n  name","category":"other","verb":"Ran","target":"odd name","state":"done","ms":null,"output":null,"truncated":false},{"id":"t-1:a","turnId":"t-1","seq":3,"rev":1,"kind":"answer","text":"a","state":"done"}]"#
+        r#"[{"id":"t-1:q","turnId":"t-1","seq":1,"rev":1,"kind":"question","text":"q"},{"id":"t-1:t1","turnId":"t-1","seq":2,"rev":1,"kind":"tool","name":"snapshot","category":"read","verb":"Read","target":"status","state":"done","ms":null,"output":null,"truncated":false},{"id":"t-1:t2","turnId":"t-1","seq":3,"rev":1,"kind":"tool","name":"odd \n  name","category":"other","verb":"Ran","target":"odd name","state":"done","ms":null,"output":null,"truncated":false},{"id":"t-1:a","turnId":"t-1","seq":4,"rev":1,"kind":"answer","text":"a","state":"done"}]"#
     );
     let stored = turn(db, "t-2").unwrap().unwrap()["items"].to_string();
     assert_eq!(

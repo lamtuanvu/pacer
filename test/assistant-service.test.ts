@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { callOp } from "../src/api/ops";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
 import { admit, ask, assistantStatus, cancel, candidates, runAssistantTool, type AssistantDeps, subscribeTurn } from "../src/assistant/service";
-import { getTurn, readSettings, writeSettings } from "../src/assistant/store";
+import { deleteConversations, getTurn, readSettings, usageToday, writeSettings } from "../src/assistant/store";
 import type { Strategy } from "../src/config/strategy";
 import type { Status } from "../src/engine/status";
 import { mkdirSync } from "node:fs";
@@ -259,6 +259,18 @@ describe("journal items", () => {
     const streamed = [...last.values()].sort((a, b) => a.seq - b.seq);
     expect(streamed.map(i => i.kind)).toEqual(["question", "tool", "tool", "answer"]);
     expect(getTurn(ctx, s.turnId)!.items).toEqual(streamed);
+  });
+  test("deleting the conversation mid-turn still ends the turn: done frame sent, usage recorded", async () => {
+    let conversationId = "";
+    const { ctx, deps } = setup({ reply: async (c, _p, o) => { await tools(c, o); deleteConversations(c, conversationId); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    conversationId = s.conversationId;
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    for (let i = 0; i < 200 && !frames.some(f => "done" in f); i++) await Bun.sleep(5);
+    expect(frames.some(f => "done" in f)).toBe(true);
+    expect(getTurn(ctx, s.turnId)).toBeNull();
+    expect(usageToday(ctx).input).toBe(usage.input);
   });
   test("a tool result holding a secret reaches the item redacted", async () => {
     const { ctx, deps } = setup({ read: async () => ({ title: "key endpoint-key-123456" }), reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-20261028-101010-ab12" }); return { message: "ok", usage }; } });

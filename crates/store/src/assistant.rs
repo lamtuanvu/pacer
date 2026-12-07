@@ -392,7 +392,7 @@ fn items(db: &Connection, row: &[Value]) -> Result<Value> {
             .map(Value::Array);
     }
     let mut out = vec![
-        json!({"id":format!("{id}:q"),"turnId":id,"seq":0,"rev":1,"kind":"question","text":row[3]}),
+        json!({"id":format!("{id}:q"),"turnId":id,"seq":1,"rev":1,"kind":"question","text":row[3]}),
     ];
     let calls = js_parse(row[11].as_str().unwrap_or("[]")).unwrap_or(Value::Null);
     for call in calls.as_array().into_iter().flatten() {
@@ -401,7 +401,7 @@ fn items(db: &Connection, row: &[Value]) -> Result<Value> {
         };
         let n = out.len();
         let (category, verb, target) = tool_lines::tool_line(name);
-        out.push(json!({"id":format!("{id}:t{n}"),"turnId":id,"seq":n,"rev":1,"kind":"tool","name":name,"category":category,"verb":verb,"target":target,"state":"done","ms":null,"output":null,"truncated":false}));
+        out.push(json!({"id":format!("{id}:t{n}"),"turnId":id,"seq":n+1,"rev":1,"kind":"tool","name":name,"category":category,"verb":verb,"target":target,"state":"done","ms":null,"output":null,"truncated":false}));
     }
     if row[5].as_str() != Some("running") {
         let answer = if row[4].is_null() {
@@ -409,7 +409,7 @@ fn items(db: &Connection, row: &[Value]) -> Result<Value> {
         } else {
             row[4].clone()
         };
-        out.push(json!({"id":format!("{id}:a"),"turnId":id,"seq":out.len(),"rev":1,"kind":"answer","text":answer,"state":row[5]}));
+        out.push(json!({"id":format!("{id}:a"),"turnId":id,"seq":out.len()+1,"rev":1,"kind":"answer","text":answer,"state":row[5]}));
     }
     Ok(Value::Array(out))
 }
