@@ -23,18 +23,25 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
   signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
 });
 
-/** How many times a turn is read before it is left running on the service. Mutable only so a test page can shorten it. */
-export const followLimits = { rounds: 180 };
+/**
+ * How many times a turn is read before it is left running on the service, how many reads may fail in a row before that,
+ * and the first wait after a failed read (it doubles, up to 5 s: about half a minute in all). Mutable only for a test page.
+ */
+export const followLimits = { rounds: 180, readFailures: 9, backoffMs: 500 };
+
+/** Answers of the service that another read will not change. Everything else is taken as a dropped connection. */
+const FINAL = new Set(["not_found", "not_allowed", "invalid_input", "unknown_op"]);
 
 /**
  * Follows one turn until the service says it is no longer running, then returns it. The stream is joined again when it
  * drops mid-turn (its snapshot rebuilds the rows); after three failures in a row the turn is polled, and the items of each
- * read refresh the tool lines. Returns null when `signal` aborts: nothing is reported for a follower that was detached.
- * `settled` is false when the rounds ran out while the turn still ran.
+ * read refresh the tool lines. A read that fails is tried again, within `followLimits`; only an answer that cannot change
+ * (the turn is gone) is thrown. Returns null when `signal` aborts: nothing is reported for a follower that was detached.
+ * `settled` is false when the rounds or reads ran out while the turn still ran; `turn` is then the last one read, if any.
  */
-export async function followTurn(o: { call: <T>(op: string, params: unknown) => Promise<T>; turnId: string; signal: AbortSignal; onFrame: (frame: StreamFrame) => void; rounds?: number }): Promise<{ turn: TurnView; settled: boolean } | null> {
+export async function followTurn(o: { call: <T>(op: string, params: unknown) => Promise<T>; turnId: string; signal: AbortSignal; onFrame: (frame: StreamFrame) => void; rounds?: number }): Promise<{ turn: TurnView; settled: true } | { turn: TurnView | null; settled: false } | null> {
   const { call, turnId, signal, onFrame } = o;
-  let failures = 0, last: TurnView | null = null;
+  let failures = 0, readFailures = 0, last: TurnView | null = null;
   for (let round = 0; round < (o.rounds ?? followLimits.rounds); round++) {
     if (failures < 3) {
       let received = false;
@@ -43,12 +50,22 @@ export async function followTurn(o: { call: <T>(op: string, params: unknown) => 
     }
     if (signal.aborted) return null;
     // The finished turn is read from the service on `done`, not taken from the answer item, which streams before the store says done.
-    const turn = await call<TurnView>("assistant.turn", { turnId });
+    let turn: TurnView;
+    try { turn = await call<TurnView>("assistant.turn", { turnId }); }
+    catch (error) {
+      if (signal.aborted) return null;
+      if (FINAL.has((error as { code?: string })?.code ?? "")) throw error;
+      if (++readFailures >= followLimits.readFailures) break;
+      await pause(Math.min(followLimits.backoffMs * 2 ** (readFailures - 1), 5000), signal);
+      if (signal.aborted) return null;
+      continue;
+    }
     if (signal.aborted) return null;
+    readFailures = 0;
     last = turn;
     if (turn.state !== "running") return { turn, settled: true };
     for (const item of turn.items ?? []) onFrame({ item });
     await pause(failures < 3 ? 300 : 700, signal);
   }
-  return last && { turn: last, settled: false };
+  return { turn: last, settled: false };
 }

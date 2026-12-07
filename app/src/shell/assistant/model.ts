@@ -49,9 +49,12 @@ export function cardLabel(card: ActionCard): string {
   return card.question ? card.question.replace(/\?$/, "") : `${card.title}${card.subject ? ` ${card.subject}` : ""}`;
 }
 
-/** Plain words for a failed card, never a code. */
-export function cardFailure(error: { code?: string; message?: string }): { state: "stale" | "failed"; message: string } {
-  if (error.code === "conflict") return { state: "stale", message: "This changed after the assistant suggested it. Refresh the card to use the current state." };
+/**
+ * Plain words for a failed card, never a code. A conflict makes the card stale only when refreshing it can help, that is
+ * when its task has moved on (`moved`); any other conflict is the action refused, in the service's words.
+ */
+export function cardFailure(error: { code?: string; message?: string }, moved = true): { state: "stale" | "failed"; message: string } {
+  if (error.code === "conflict" && moved) return { state: "stale", message: "This changed after the assistant suggested it. Refresh the card to use the current state." };
   if (error.code === "not_allowed") return { state: "failed", message: error.message ?? "That is not allowed right now." };
   return { state: "failed", message: error.message ?? "That did not work. Try again from the task page." };
 }
@@ -98,6 +101,16 @@ export type Row =
   | { kind: "receipt"; card: ActionCard }
   | { kind: "notice"; item: Extract<JournalItem, { kind: "notice" }> };
 
+/** A turn's journal, or one made from its question and answer when the service sent none (it is older than the app). */
+function itemsOf(turn: TurnView): JournalItem[] {
+  if (turn.items?.length) return turn.items;
+  const base = { turnId: turn.id, rev: 0 };
+  return [
+    { ...base, id: `${turn.id}:q`, kind: "question", seq: 0, text: turn.question },
+    ...(turn.state === "running" ? [] : [{ ...base, id: `${turn.id}:a`, kind: "answer" as const, seq: Number.MAX_SAFE_INTEGER, text: turn.answer ?? "", state: turn.state }]),
+  ];
+}
+
 /** The turns' journals as chat rows, in turn order then `seq`. `live` items join their turn; the higher `rev` of one id wins. */
 export function rowsFor(turns: TurnView[], live: JournalItem[]): Row[] {
   const order = turns.map(t => t.id);
@@ -106,7 +119,7 @@ export function rowsFor(turns: TurnView[], live: JournalItem[]): Row[] {
   for (const turnId of order) {
     const byId = new Map<string, JournalItem>();
     const turn = turns.find(t => t.id === turnId);
-    for (const i of [...(turn?.items ?? []), ...live.filter(l => l.turnId === turnId)]) {
+    for (const i of [...(turn ? itemsOf(turn) : []), ...live.filter(l => l.turnId === turnId)]) {
       const held = byId.get(i.id);
       if (!held || i.rev > held.rev) byId.set(i.id, i);
     }

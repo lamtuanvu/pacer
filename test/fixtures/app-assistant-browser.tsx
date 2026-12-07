@@ -87,9 +87,11 @@ const api = { async call(op: string, params: any) {
     return w.assistantStatus;
   }
   // `?history` loads a conversation long enough to scroll.
-  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") || mode("race") || mode("slowopen") || mode("conflict") || mode("legacy") ? [{ id: "conv-1" }] : [] };
+  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") || mode("race") || mode("slowopen") || mode("conflict") || mode("legacy") || mode("oldservice") ? [{ id: "conv-1" }] : [] };
   if (op === "assistant.conversation" && (mode("race") || mode("slowopen"))) { await new Promise(r => setTimeout(r, mode("slowopen") ? 1500 : 500)); return { turns: [running("turn-1", "What needs me today?")] }; }
   if (op === "assistant.conversation" && mode("legacy")) return { turns: [{ ...turn("please retry the failed task", "turn-old"), cards: [{ ...card, state: "done", result: "Done." }], items: journal("turn-old", "please retry the failed task", "I suggest a retry.") }] };
+  // A service from before journals: its turns carry no `items` at all.
+  if (op === "assistant.conversation" && mode("oldservice")) { const { items: _none, ...old } = turn("please retry the failed task", "turn-old"); return { turns: [{ ...old, cards: [{ ...card, state: "done", result: "Done." }] }] }; }
   if (op === "assistant.conversation" && mode("conflict")) return { turns: w.refreshed ? [turn("please retry the failed task", "turn-1")] : [] };
   if (op === "assistant.conversation" && mode("running") && mode("hold")) return { turns: [finished.has("turn-run") ? { ...turn("What is still running?", "turn-run"), items: journal("turn-run", "What is still running?", "Finished the check.") } : running("turn-run", "What is still running?")] };
   if (op === "assistant.conversation" && mode("running")) return { turns: [turn("Earlier question", "turn-old"), running("turn-run", "What is still running?")] };
@@ -100,12 +102,15 @@ const api = { async call(op: string, params: any) {
     // A repeated request id is the same question: the service answers with the turn it already made.
     if (w.askIds[params.requestId]) return w.askIds[params.requestId];
     if (w.askDelay) await new Promise(r => setTimeout(r, w.askDelay));
+    if (w.failAfterDelay) { const message = w.failAfterDelay; w.failAfterDelay = null; throw new ApiError("limit", message); }
     if (runningIds().length) throw new ApiError("busy", "The assistant is still answering the last question.");
     const id = `turn-${++w.askCount}`, conversationId = params.conversationId ?? `conv-${w.askCount}`;
     w.texts[id] = params.text; w.convOf[id] = conversationId; last = params.text; w.asked.push(params);
     return (w.askIds[params.requestId] = { conversationId, turnId: id });
   }
   if (op === "assistant.ask") { last = params.text; w.asked.push(params); return { conversationId: "conv-1", turnId: "turn-1" }; }
+  // `failReads`: that many reads of a turn fail, as they do while the connection is down.
+  if (op === "assistant.turn" && w.failReads > 0) { w.failReads--; throw new TypeError("Failed to fetch"); }
   if (op === "assistant.turn" && mode("hold")) {
     const id = params.turnId as string, text = w.texts[id] ?? "What is still running?";
     return finished.has(id) ? turn(text, id) : running(id, text);
@@ -119,6 +124,9 @@ const api = { async call(op: string, params: any) {
   }
   if (op === "assistant.cancel") {
     w.cancelled.push(params.turnId);
+    // `cancelReplies`: one reply per press, each after its own delay.
+    const reply = w.cancelReplies?.shift();
+    if (reply) { if (reply.cancelled) setTimeout(() => w.finishTurn(params.turnId, "cancelled"), 100); await new Promise(r => setTimeout(r, reply.after ?? 0)); return reply; }
     // `cancelResult` set by the page: the service says the turn had already ended, and the page ends it itself.
     if (w.cancelResult) return w.cancelResult;
     if (mode("hold")) setTimeout(() => w.finishTurn(params.turnId, "cancelled"), w.cancelDelay ?? 150);
@@ -128,7 +136,9 @@ const api = { async call(op: string, params: any) {
   if (op === "assistant.card.record") { w.recorded.push(params); if (mode("recordfail") && params.state === "done") throw new Error("offline"); return {}; }
   // `?failretry`: the first retry is refused; `?recordfail`: the service cannot record a finished card.
   if (op === "dispatch.retry" && mode("failretry") && !w.retryFailed) { w.retryFailed = true; throw Object.assign(new Error("The task is already running."), { code: "not_allowed" }); }
-  if (op === "dispatch.retry" && mode("conflict") && !w.refreshed) throw Object.assign(new Error("changed"), { code: "conflict" });
+  if (op === "dispatch.retry" && mode("conflict") && !w.refreshed) throw Object.assign(new Error(mode("ineligible") ? "Work is not eligible for another attempt" : "Work revision changed; reload before retrying"), { code: "conflict" });
+  // The card was made at revision 3: `?ineligible` refuses the retry of a task that has not moved since.
+  if (op === "task.get") return { id: params.id, rev: mode("ineligible") ? 3 : 4 };
   if (op === "dispatch.retry" || op === "dispatch.stop") { w.recorded.push({ op, params }); return {}; }
   if (op === "account.list") return [
     { name: "localmodel", label: "Local model", usage: "unmetered", connection: { base_url_host: "localhost:1234" } },
@@ -189,6 +199,7 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch;
 const state = { ...initialState(), connected: true, snapshot: fixture as any, features: { readModel: true, ops: new Set(["assistant.status"]) } };
 if (mode("stall")) followLimits.rounds = 2;
+if (mode("deadreads")) Object.assign(followLimits, { readFailures: 2, backoffMs: 50 });
 w.swapped = [] as string[];
 function App() {
   // `swapApi` replaces the api object, as a reconnect does; calls through the new one are listed in `swapped`.
@@ -197,13 +208,19 @@ function App() {
   const [hash, setHash] = useState(location.hash || "#/dispatch");
   useEffect(() => { const update = () => setHash(location.hash); addEventListener("hashchange", update); keys.setScope((resolveRoute(hash) as Route).name); return () => removeEventListener("hashchange", update); }, [hash]);
   const route = resolveRoute(hash) as Route;
-  return <TaskContext.Provider value={{ api: current as any, state }}><NavigationProvider route={route}>
-    <Layout route={route} state={state} title="Dispatch">
+  const [connected, setConnected] = useState(true);
+  w.setConnected = setConnected;
+  const shown = connected ? state : { ...state, connected };
+  return <TaskContext.Provider value={{ api: current as any, state: shown }}><NavigationProvider route={route}>
+    <Layout route={route} state={shown} title="Dispatch">
       <Page width="full"><PageBody><Section title="Work" description="Sample page."><Button>Sample action</Button></Section></PageBody></Page>
     </Layout>
   </NavigationProvider></TaskContext.Provider>;
 }
 w.pageEscapes = 0;
+// Page shortcuts, as a task page registers them ("s" stops a session): nothing typed in the sheet may run one.
+w.pageKeys = [] as string[];
+for (const k of ["s", "g t", "Enter", "Meta-9"]) keys.register({ keys: k, label: `Page ${k}`, scope: "global", run: () => { w.pageKeys.push(k); } });
 keys.register({ keys: "Escape", label: "Page Escape", scope: "global", run: () => { w.pageEscapes++; } });
 attachKeyRegistry(keys, window);
 render(<App />, document.getElementById("app")!);

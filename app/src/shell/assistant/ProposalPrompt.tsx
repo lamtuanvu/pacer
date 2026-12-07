@@ -1,9 +1,10 @@
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import type { ActionCard } from "../../../../src/assistant/types";
 import { Button } from "../../ds/Button";
 import { Field, TextArea, TextInput } from "../../ds/Controls";
 import { Pill } from "../../ds/Pill";
 import { cardFailure, cardParams, requestId } from "./model";
+import { usePressGuard } from "./press-guard";
 
 /** Said when the action ran but the service could not store that, so the card would look unanswered after a reload. */
 const UNSAVED = "Done, but pacer could not save this to the chat. Do not run it again.";
@@ -28,11 +29,24 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const stale = card.state === "stale";
+  // The next proposal, and a refreshed one, put their buttons where these are: each must be pressed on its own.
+  const guard = usePressGuard(`${card.id}:${card.state}:${String(card.params.expect_rev)}`);
+  const acting = useRef(false);
+  /** One action at a time, whatever the last render's `busy` says. */
+  const once = async (action: () => Promise<void>) => {
+    if (acting.current) return;
+    acting.current = true; setBusy(true);
+    try { await action(); } finally { acting.current = false; setBusy(false); }
+  };
   // A stale or failed card shows why it is back; a failed one is here because the user chose to try again.
   const note = message ?? (stale || card.state === "failed" ? card.result ?? null : null);
-  const run = async () => {
-    if (busy) return;
-    setBusy(true);
+  /** Whether the card's task has changed since the card was drawn. When that cannot be read, assume so: refreshing is safe. */
+  const moved = async () => {
+    const { id, expect_rev } = card.params;
+    if (expect_rev === undefined) return false;
+    try { return (await call<{ rev?: number }>("task.get", { id })).rev !== expect_rev; } catch { return true; }
+  };
+  const run = () => once(async () => {
     try {
       const params = cardParams(card, edits);
       if (card.op === "dispatch.submit") {
@@ -46,21 +60,21 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
       const saved = await record("done", "Done.").then(() => true, () => false);
       settle("done", saved ? "Done." : UNSAVED);
     } catch (error) {
-      const failure = cardFailure(error as { code?: string; message?: string });
+      const refused = error as { code?: string; message?: string };
+      const failure = cardFailure(refused, refused.code !== "conflict" || await moved());
       settle(failure.state, failure.message);
       await record(failure.state, failure.message).catch(() => undefined);
-    } finally { setBusy(false); }
-  };
-  const dismiss = async () => {
-    setBusy(true);
+    }
+  });
+  const dismiss = () => once(async () => {
     try { await record("dismissed"); settle("dismissed"); }
     catch { setMessage("Could not dismiss this card. Try again."); }
-    finally { setBusy(false); }
-  };
-  const refresh = () => { setBusy(true); setMessage(null); void onRefresh().catch(() => setMessage("Could not refresh this card.")).finally(() => setBusy(false)); };
+  });
+  const refresh = () => once(async () => { setMessage(null); await onRefresh().catch(() => setMessage("Could not refresh this card.")); });
+  const waiting = guard.settled ? undefined : true;
   const label = VERBS[card.op.replace(/^(dispatch|task)\./, "")] ?? card.title;
   const heading = `proposal-${card.id}`;
-  return <section className="pc-assistant-prompt" data-assistant-prompt data-autofocus tabIndex={-1} aria-labelledby={heading} data-state={card.state}>
+  return <section {...guard.handlers} className="pc-assistant-prompt" data-assistant-prompt data-autofocus tabIndex={-1} aria-labelledby={heading} data-state={card.state}>
     <div className="pc-assistant-prompt__head">
       <div className="pc-assistant-prompt__title"><span className="pc-assistant-prompt__eyebrow">pacer needs your answer</span><h2 id={heading}>{card.question ?? card.title}</h2></div>
       <Pill tone="neutral">{position} of {total}</Pill>
@@ -78,11 +92,11 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
     {note && <p className="pc-aurora-card__result" role="status">{note}</p>}
     <div className="pc-assistant-prompt__actions">
       {stale
-        ? <Button size="sm" variant="primary" busy={busy} onClick={refresh}>Refresh card</Button>
-        : <Button size="sm" variant="primary" busy={busy} onClick={() => void run()}>{label}</Button>}
-      <Button size="sm" disabled={busy} onClick={() => void dismiss()}>Dismiss</Button>
+        ? <Button size="sm" variant="primary" busy={busy} aria-disabled={waiting} onClick={() => void refresh()}>Refresh card</Button>
+        : <Button size="sm" variant="primary" busy={busy} aria-disabled={waiting} onClick={() => void run()}>{label}</Button>}
+      <Button size="sm" disabled={busy} aria-disabled={waiting} onClick={() => void dismiss()}>Dismiss</Button>
       <span className="pc-assistant-prompt__spacer" />
-      <Button size="sm" variant="ghost" disabled={busy} onClick={onReply}>Reply instead</Button>
+      <Button size="sm" variant="ghost" disabled={busy} aria-disabled={waiting} onClick={onReply}>Reply instead</Button>
     </div>
     <p className="pc-assistant-prompt__note">Nothing runs until you choose. Your answer stays in the chat as a one-line record.</p>
   </section>;

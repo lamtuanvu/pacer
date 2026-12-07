@@ -37,13 +37,13 @@ const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, onTr
   const receipted = new Set(reply.flatMap(row => row.kind === "receipt" ? [row.card.id] : []));
   const cards = (turn?.cards ?? []).filter((card: ActionCard) => !receipted.has(card.id));
   const links = cards.filter(card => card.op === "navigate");
-  const older = cards.filter(card => card.op !== "navigate" && SETTLED.includes(card.state) && !turn?.items.some(i => i.kind === "proposal" && i.cardId === card.id));
+  const older = cards.filter(card => card.op !== "navigate" && SETTLED.includes(card.state) && !turn?.items?.some(i => i.kind === "proposal" && i.cardId === card.id));
   // A stopped or failed turn whose journal holds no answer item still says so in words.
   const missing = !live && turn && !reply.some(row => row.kind === "answer") ? stateLine(turn.state, turn.error) : null;
   // The log announces nothing from a turn: the sheet's announcer says the finished answer once. Only streaming text is hidden from reading.
   return <div className="pc-assistant-turn" aria-live="off">
     {question?.kind === "question" && <div className="pc-aurora-msg">{question.item.text}</div>}
-    {(reply.length > 0 || live || links.length > 0 || older.length > 0) && <div className="pc-aurora-reply"><AuroraAvatar /><div className="pc-aurora-reply__body">
+    {(reply.length > 0 || live || links.length > 0 || older.length > 0 || missing) && <div className="pc-aurora-reply"><AuroraAvatar /><div className="pc-aurora-reply__body">
       {reply.map(row => {
         if (row.kind === "work") return <WorkRun key={`${row.turnId}:work:${row.tools[0]!.id}`} tools={row.tools} running={row.live} turnLive={live} />;
         if (row.kind === "answer") {

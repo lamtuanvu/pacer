@@ -264,3 +264,18 @@ describe("follow-up queue", () => {
     } finally { restore(); }
   });
 });
+
+describe("a service that sends no journal", () => {
+  const old = (over: Partial<TurnView>): TurnView => { const { items: _none, ...rest } = turn("t1", []); return { ...rest, ...over } as TurnView; };
+  const shape = (t: TurnView, live: JournalItem[] = []) => rowsFor([t], live).map(r => [r.kind, "item" in r && "text" in r.item ? r.item.text : ""]);
+  test("its turns are drawn from the question and the answer", () => {
+    expect(shape(old({ answer: "Because." }))).toEqual([["question", "why?"], ["answer", "Because."]]);
+    expect(shape({ ...old({ answer: "Because." }), items: [] })).toEqual([["question", "why?"], ["answer", "Because."]]);
+    expect(shape(old({ state: "cancelled" }))).toEqual([["question", "why?"], ["answer", ""]]);
+    // A running turn's streamed answer is drawn once, beside its question.
+    expect(shape(old({ state: "running" }), [answer({ rev: 0, text: "so far", state: "running" })])).toEqual([["question", "why?"], ["answer", "so far"]]);
+  });
+  test("a turn with a journal is drawn from the journal alone", () => {
+    expect(shape({ ...turn("t1", [q(), answer()]), answer: "Because." })).toEqual([["question", "why?"], ["answer", "Because."]]);
+  });
+});

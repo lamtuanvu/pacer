@@ -133,6 +133,17 @@ browserTest("assistant_card_is_the_only_primary_control_and_runs_only_after_a_cl
   } finally { await browser.close(); }
 }, 20_000);
 
+/** Runs `body` on a fresh page with the sheet open. */
+async function inSheet(search: string, body: (page: Page) => Promise<void>) {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, search);
+    await openSheet(page);
+    await body(page);
+  } finally { await browser.close(); }
+}
 const ask = async (page: Page, text = "please retry the failed task") => { await page.keyboard.type(text); await page.keyboard.press("Enter"); };
 const recordedCount = (page: Page) => page.evaluate(() => (window as any).recorded.length);
 
@@ -164,7 +175,7 @@ browserTest("assistant_proposal_takes_the_composer_and_focus_and_dismissing_retu
   } finally { await browser.close(); }
 }, 30_000);
 
-browserTest("assistant_proposal_arriving_while_typing_keeps_the_draft_and_reply_instead_sets_it_aside", async () => {
+browserTest("assistant_proposal_arriving_while_typing_waits_and_never_takes_the_keys", async () => {
   const built = await build();
   const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
   try {
@@ -174,25 +185,350 @@ browserTest("assistant_proposal_arriving_while_typing_keeps_the_draft_and_reply_
     await ask(page);
     // While the turn runs the composer stays, with Stop reachable and no prompt yet.
     await page.getByRole("button", { name: "Stop answer" }).waitFor();
-    expect(await page.getByRole("region", { name: "Retry task" }).count()).toBe(0);
     await page.keyboard.type("and also the budget ");
+    // The turn ends with a proposal mid-draft: it waits behind a button, is announced, and every key stays in the draft.
+    const waiting = page.getByRole("button", { name: "1 proposal waiting" });
+    await waiting.waitFor();
+    await page.keyboard.type("sgts");
+    const input = page.locator('input[aria-label="Ask pacer"]');
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    expect(await input.inputValue()).toBe("and also the budget sgts");
+    expect(await page.getByRole("region", { name: "Retry task" }).count()).toBe(0);
+    expect(await page.evaluate(() => (window as any).pageKeys)).toEqual([]);
+    expect(await announced(page)).toContain("pacer needs your answer: Retry task");
+    await waiting.click();
     const prompt = page.getByRole("region", { name: "Retry task" });
     await prompt.waitFor();
     await focused(page, "[data-assistant-prompt]");
-    await page.keyboard.press("Enter"); await page.keyboard.press(" ");
-    expect(await recordedCount(page)).toBe(0);
     await prompt.getByRole("button", { name: "Reply instead" }).click();
-    const input = page.locator('input[aria-label="Ask pacer"]');
     await focused(page, 'input[aria-label="Ask pacer"]');
-    expect(await input.inputValue()).toBe("and also the budget ");
-    // The card stays pending; a small control brings it back.
+    expect(await input.inputValue()).toBe("and also the budget sgts");
+    // The card stays pending; the same control brings it back.
     expect(await recordedCount(page)).toBe(0);
-    await page.getByRole("button", { name: "1 proposal waiting" }).click();
-    await page.getByRole("region", { name: "Retry task" }).waitFor();
-    await page.getByRole("button", { name: "Reply instead" }).click();
-    expect(await input.inputValue()).toBe("and also the budget ");
+    await waiting.click();
+    await prompt.waitFor();
     await page.close();
   } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_proposal_that_waited_for_a_draft_takes_over_once_the_draft_is_abandoned", async () => {
+  await inSheet("?hold", async page => {
+    await ask(page);
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.keyboard.type("hm");
+    await finish(page, "turn-1");
+    await page.getByRole("button", { name: "1 proposal waiting" }).waitFor();
+    // Clearing the field to type something else is still typing.
+    await page.keyboard.press("Backspace"); await page.keyboard.press("Backspace");
+    await page.keyboard.type("so");
+    expect(await page.locator('input[aria-label="Ask pacer"]').inputValue()).toBe("so");
+    await page.keyboard.press("Backspace"); await page.keyboard.press("Backspace");
+    await page.getByRole("region", { name: "Retry task" }).waitFor({ timeout: 5000 });
+    await focused(page, "[data-assistant-prompt]");
+  });
+}, 30_000);
+
+browserTest("assistant_queue_does_not_send_while_a_proposal_waits_for_a_draft", async () => {
+  await inSheet("?hold", async page => {
+    await ask(page);
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "queued behind it");
+    await page.keyboard.type("still typing");
+    await finish(page, "turn-1");
+    await queueCards(page).getByText("Queued · sends after you answer the proposal").waitFor();
+    await page.waitForTimeout(700);
+    expect(await askedTexts(page)).toEqual(["please retry the failed task"]);
+  });
+}, 30_000);
+
+browserTest("assistant_keys_in_the_sheet_never_run_page_shortcuts", async () => {
+  await inSheet("", async page => {
+    await ask(page);
+    await page.locator("[data-assistant-prompt]").waitFor();
+    await focused(page, "[data-assistant-prompt]");
+    const pageKeys = () => page.evaluate(() => (window as any).pageKeys);
+    const mash = async () => { for (const k of ["s", "g", "t"]) await page.keyboard.press(k); };
+    await mash(); await page.keyboard.press("Enter");
+    expect(await pageKeys()).toEqual([]);
+    for (const selector of [".pc-assistant-prompt .pc-btn", ".pc-aurora__log", '[aria-label="Close assistant"]']) { await page.locator(selector).first().focus(); await mash(); }
+    expect(await pageKeys()).toEqual([]);
+    // The focused control goes away: the keys are still the sheet's, not the page's.
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await mash();
+    expect(await pageKeys()).toEqual([]);
+    // Command-key shortcuts of the app still work from the sheet, and plain ones work again on the page.
+    await page.locator("[data-assistant-prompt]").focus();
+    await page.keyboard.press("Meta+9");
+    expect(await pageKeys()).toEqual(["Meta-9"]);
+    await page.getByRole("button", { name: "Sample action" }).focus();
+    await page.keyboard.press("s");
+    expect(await pageKeys()).toEqual(["Meta-9", "s"]);
+    // With focus on nothing, Escape closes the sheet and is not the page's Escape.
+    await page.locator("[data-assistant-prompt]").focus();
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("closed");
+    expect(await page.evaluate(() => (window as any).pageEscapes)).toBe(0);
+  });
+}, 30_000);
+
+browserTest("assistant_losing_the_service_mid_draft_keeps_focus_and_the_keys_in_the_draft", async () => {
+  await inSheet("", async page => {
+    await page.keyboard.type("half a ");
+    const status = (available: boolean) => page.evaluate(on => { (window as any).assistantStatus = { ...(window as any).assistantStatus, available: on, reason: "Offline." }; document.dispatchEvent(new Event("visibilitychange")); }, available);
+    await status(false);
+    await page.locator("[data-assistant-refusal]").waitFor();
+    await page.waitForTimeout(100);
+    await page.keyboard.type("question s");
+    expect(await page.locator('input[aria-label="Ask pacer"]').inputValue()).toBe("half a question s");
+    // Back again while the reader is on the page: focus stays where they put it.
+    await page.getByRole("button", { name: "Sample action" }).focus();
+    await status(true);
+    await page.locator("[data-assistant-refusal]").waitFor({ state: "detached" });
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Sample action");
+  });
+}, 30_000);
+
+browserTest("assistant_focus_returns_to_the_composer_when_stop_goes_away_under_it", async () => {
+  await inSheet("?hold", async page => {
+    await ask(page, "What needs me today?");
+    await page.getByRole("button", { name: "Stop answer" }).focus();
+    await finish(page, "turn-1");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+  });
+}, 30_000);
+
+const ranOps = (page: Page) => page.evaluate(() => (window as any).recorded.filter((r: any) => r.op).map((r: any) => r.op));
+
+browserTest("assistant_rapid_clicks_or_a_held_enter_confirm_only_the_proposal_they_began_on", async () => {
+  await inSheet("?two", async page => {
+    await ask(page);
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    await retry.click({ trial: true });
+    const box = (await retry.boundingBox())!, x = box.x + box.width / 2, y = box.y + box.height / 2;
+    // Steady clicking on one spot for over a second: the second proposal takes the same place and must not take the clicks.
+    for (let n = 0; n < 8; n++) { await page.mouse.click(x, y); await page.waitForTimeout(150); }
+    expect(await ranOps(page)).toEqual(["dispatch.retry"]);
+    const stop = page.getByRole("button", { name: "Stop task", exact: true });
+    expect(await stop.count()).toBe(1);
+    // After a pause a new click is an answer.
+    await stop.click();
+    await page.waitForFunction(() => (window as any).recorded.some((r: any) => r.op === "dispatch.stop"));
+  });
+  await inSheet("?two", async page => {
+    await ask(page);
+    const retry = page.getByRole("button", { name: "Retry", exact: true });
+    await retry.click({ trial: true });
+    await retry.focus();
+    await page.keyboard.down("Enter");
+    await page.getByRole("region", { name: "Stop task" }).waitFor();
+    for (let n = 0; n < 12; n++) { await page.locator(".pc-assistant-prompt .pc-btn--primary").focus(); await page.keyboard.down("Enter"); await page.waitForTimeout(100); }
+    await page.keyboard.up("Enter");
+    expect(await ranOps(page)).toEqual(["dispatch.retry"]);
+    await page.waitForTimeout(800);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).recorded.some((r: any) => r.op === "dispatch.stop"));
+  });
+}, 60_000);
+
+browserTest("assistant_a_double_click_on_refresh_card_does_not_confirm_the_refreshed_card", async () => {
+  await inSheet("?conflict", async page => {
+    await ask(page);
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    const refresh = page.getByRole("button", { name: "Refresh card" });
+    await refresh.click({ trial: true });
+    const box = (await refresh.boundingBox())!;
+    await page.mouse.click(box.x + 20, box.y + box.height / 2); await page.waitForTimeout(150); await page.mouse.click(box.x + 20, box.y + box.height / 2);
+    await page.waitForTimeout(400);
+    expect(await ranOps(page)).toEqual([]);
+    await page.getByRole("button", { name: "Retry", exact: true }).waitFor();
+  });
+}, 30_000);
+
+browserTest("assistant_second_enter_during_the_ask_sends_once_and_keeps_what_is_typed_meanwhile", async () => {
+  await inSheet("?hold", async page => {
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await finish(page, "turn-1");
+    await page.getByRole("button", { name: "Send", exact: true }).waitFor();
+    await page.evaluate(() => { (window as any).askDelay = 600; });
+    await page.keyboard.type("second"); await page.keyboard.press("Enter"); await page.keyboard.press("Enter");
+    const input = page.locator('input[aria-label="Ask pacer"]');
+    expect(await input.inputValue()).toBe("");
+    await page.keyboard.type("my follow up");
+    await page.waitForFunction(() => (window as any).asked.length === 2);
+    await page.waitForTimeout(200);
+    expect(await input.inputValue()).toBe("my follow up");
+    expect(await queueCards(page).count()).toBe(0);
+    await finish(page, "turn-2");
+    await page.waitForTimeout(1000);
+    expect(await askedTexts(page)).toEqual(["first", "second"]);
+  });
+}, 30_000);
+
+browserTest("assistant_a_failed_ask_gives_the_question_back_unless_something_new_was_typed", async () => {
+  await inSheet("?hold", async page => {
+    const input = page.locator('input[aria-label="Ask pacer"]');
+    await page.evaluate(() => { (window as any).failNextAsk = "Refused."; });
+    await ask(page, "what now");
+    await page.getByText("Refused.").waitFor();
+    expect(await input.inputValue()).toBe("what now");
+    // A suggestion is not the draft: it neither clears nor replaces it.
+    await page.getByRole("button", { name: "What needs me today?" }).click();
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await input.inputValue()).toBe("what now");
+  });
+}, 30_000);
+
+browserTest("assistant_a_stopped_queue_stays_paused_when_the_next_typed_question_fails", async () => {
+  for (const stopFirst of [true, false]) await inSheet("?hold", async page => {
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    if (stopFirst) {
+      await queueUp(page, "queued one");
+      await page.getByRole("button", { name: "Stop answer" }).click();
+      await queueCards(page).getByText("Queued · paused because you stopped the answer").waitFor();
+    } else {
+      // Paused by a follow-up the service refused, instead of by Stop.
+      await queueUp(page, "queued one");
+      await page.evaluate(() => { (window as any).failNextAsk = "Refused."; });
+      await finish(page, "turn-1");
+      await queueCards(page).getByText("Queued · paused").waitFor();
+    }
+    await page.getByRole("button", { name: "Send", exact: true }).waitFor();
+    const before = await page.evaluate(() => (window as any).askAttempts.length);
+    await page.evaluate(() => { (window as any).failNextAsk = "Daily limit."; });
+    await page.locator('input[aria-label="Ask pacer"]').fill("typed new"); await page.keyboard.press("Enter");
+    await page.getByText("Daily limit.").first().waitFor();
+    await page.waitForTimeout(900);
+    expect(await page.evaluate(n => (window as any).askAttempts.slice(n).map((a: any) => a.text), before)).toEqual(["typed new"]);
+    // A question the service takes clears the pause.
+    await page.keyboard.press("Enter");
+    await queueCards(page).getByText("Queued · sends when this answer finishes").waitFor();
+    await finish(page, "turn-2");
+    await page.waitForFunction(() => (window as any).asked.at(-1).text === "queued one");
+  });
+}, 60_000);
+
+browserTest("assistant_a_late_second_stop_does_not_release_the_stopped_queue", async () => {
+  await inSheet("?hold", async page => {
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "queued one");
+    // Two presses: the first one's cancel ends the turn, the second's "nothing to cancel" answer arrives after that.
+    await page.evaluate(() => { (window as any).cancelReplies = [{ cancelled: true }, { cancelled: false, after: 900 }]; (document.querySelector('[aria-label="Stop answer"]') as HTMLElement).click(); (document.querySelector('[aria-label="Stop answer"]') as HTMLElement).click(); });
+    await queueCards(page).getByText("Queued · paused because you stopped the answer").waitFor();
+    await page.waitForTimeout(1600);
+    expect(await askedTexts(page)).toEqual(["first"]);
+  });
+}, 30_000);
+
+browserTest("assistant_failed_reads_during_a_drop_do_not_abandon_the_turn", async () => {
+  await inSheet("?drop", async page => {
+    await page.evaluate(() => { (window as any).failReads = 2; });
+    await page.getByRole("button", { name: "What needs me today?" }).click();
+    await transcript(page).getByText("Three tasks need you.").waitFor({ timeout: 10_000 });
+    expect(await transcript(page).locator(".pc-aurora-msg").count()).toBe(1);
+    expect(await page.getByText("could not be reached").count()).toBe(0);
+  });
+}, 30_000);
+
+browserTest("assistant_a_turn_lost_to_failed_reads_keeps_its_question_and_resumes_on_reconnect_or_reopen", async () => {
+  for (const way of ["reconnect", "reopen"]) await inSheet("?drop&deadreads", async page => {
+    await page.evaluate(() => { (window as any).failReads = 1000; });
+    await page.getByRole("button", { name: "What needs me today?" }).click();
+    await page.getByText("Reopen the sheet to follow it.").waitFor({ timeout: 10_000 });
+    expect(await transcript(page).locator(".pc-aurora-msg").count()).toBe(1);
+    await page.evaluate(() => { (window as any).failReads = 0; });
+    if (way === "reconnect") { await page.evaluate(() => (window as any).setConnected(false)); await page.waitForTimeout(50); await page.evaluate(() => (window as any).setConnected(true)); }
+    else { await page.keyboard.press("Meta+j"); await page.waitForFunction(() => document.querySelector(".pc-aurora")!.getAttribute("data-state") === "closed"); await page.keyboard.press("Meta+j"); }
+    await transcript(page).getByText("Three tasks need you.").waitFor({ timeout: 10_000 });
+    expect(await transcript(page).locator(".pc-aurora-msg").count()).toBe(1);
+    expect(await page.getByText("Reopen the sheet to follow it.").count()).toBe(0);
+  });
+}, 60_000);
+
+browserTest("assistant_follow_ups_typed_while_a_new_chats_first_question_is_on_its_way_are_queued", async () => {
+  await inSheet("?hold", async page => {
+    await page.evaluate(() => { (window as any).askDelay = 1500; });
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    for (let n = 1; n <= 5; n++) { await queueUp(page, `f${n}`); await page.waitForTimeout(50); }
+    expect(await askedTexts(page)).toEqual([]);
+    await expect(queueCards(page).getByRole("listitem").count()).resolves.toBe(5);
+    await queueUp(page, "f6");
+    await page.getByText("Five follow-ups are already waiting.").waitFor();
+    expect(await page.locator('input[aria-label="Ask pacer"]').inputValue()).toBe("f6");
+    await queueCards(page).getByRole("listitem").nth(1).getByRole("button", { name: "Remove" }).click();
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("pacer.assistant.queue.v1") ?? "{}")["conv-1"]?.length === 4);
+    await expect(queueCards(page).getByRole("listitem").count()).resolves.toBe(4);
+    await page.evaluate(() => { (window as any).askDelay = 0; });
+    await finish(page, "turn-1");
+    await page.waitForFunction(() => (window as any).asked.length === 2);
+    expect(await page.evaluate(() => (window as any).asked.map((a: any) => [a.text, a.conversationId]))).toEqual([["first", undefined], ["f1", "conv-1"]]);
+  });
+}, 30_000);
+
+browserTest("assistant_early_follow_ups_survive_a_failed_first_question_and_never_enter_another_chat", async () => {
+  await inSheet("?hold", async page => {
+    await page.evaluate(() => { (window as any).askDelay = 800; (window as any).failAfterDelay = "Refused."; });
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "early one");
+    await page.getByText("Refused.").waitFor();
+    await queueCards(page).getByText("Queued · paused").waitFor();
+    await queueCards(page).getByText("early one").waitFor();
+    expect(await page.locator('input[aria-label="Ask pacer"]').inputValue()).toBe("first");
+    await page.locator('input[aria-label="Ask pacer"]').fill("");
+    await page.evaluate(() => (window as any).assistantEntry.ask({ newConversation: true }));
+    await queueCards(page).waitFor({ state: "detached" });
+    expect(await page.locator('input[aria-label="Ask pacer"]').inputValue()).toBe("early one");
+  });
+}, 30_000);
+
+browserTest("assistant_a_conflict_that_is_not_a_changed_revision_fails_with_its_own_words", async () => {
+  await inSheet("?conflict&ineligible", async page => {
+    await ask(page);
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await transcript(page).getByText("Work is not eligible for another attempt").waitFor();
+    await transcript(page).getByText("Failed", { exact: true }).waitFor();
+    expect(await page.getByRole("button", { name: "Refresh card" }).count()).toBe(0);
+    await page.locator('input[aria-label="Ask pacer"]').waitFor();
+  });
+}, 30_000);
+
+browserTest("assistant_shows_history_from_a_service_that_sends_no_journal", async () => {
+  await inSheet("?oldservice", async page => {
+    await transcript(page).getByText("please retry the failed task").waitFor();
+    await transcript(page).getByText("I suggest a retry.").waitFor();
+    await transcript(page).locator(".pc-assistant-receipt").getByText("Done", { exact: true }).waitFor();
+  });
+}, 30_000);
+
+browserTest("assistant_try_again_reopens_a_card_that_was_set_aside", async () => {
+  await inSheet("?failretry", async page => {
+    await ask(page);
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    const again = transcript(page).getByRole("button", { name: "Try again" });
+    await again.click();
+    await page.getByRole("button", { name: "Reply instead" }).click();
+    await again.click();
+    await page.getByRole("region", { name: "Retry task" }).waitFor();
+  });
+}, 30_000);
+
+browserTest("assistant_queue_says_in_words_that_the_assistant_is_unavailable", async () => {
+  await inSheet("?hold", async page => {
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "queued one");
+    await page.evaluate(() => { (window as any).assistantStatus = { ...(window as any).assistantStatus, available: false, reason: "Daily limit." }; document.dispatchEvent(new Event("visibilitychange")); });
+    await page.locator("[data-assistant-refusal]").waitFor();
+    await finish(page, "turn-1");
+    await queueCards(page).getByText("Queued · waits until the assistant is available").waitFor();
+  });
 }, 30_000);
 
 browserTest("assistant_two_proposals_are_answered_oldest_first", async () => {
