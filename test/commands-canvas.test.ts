@@ -343,6 +343,7 @@ test("drafts stay the person's: comments and export show an agent only sent comm
     claudeCodePlanner: { caller: agent(ctx), tty: true },
     plannerSession: { caller: { ...ctx, env: { ...ctx.env, PACER_PLANNER_SESSION: "claude-code:s1" } }, tty: true },
     codexSession: { caller: { ...ctx, env: { ...ctx.env, CODEX_THREAD_ID: "abc" } }, tty: true },
+    cursorAgent: { caller: { ...ctx, env: { ...ctx.env, CURSOR_AGENT: "1" } }, tty: true },
     plainScript: { caller: ctx, tty: false },
     executor: { caller: asExecutor(ctx, task.id), tty: true },
   };
@@ -372,4 +373,25 @@ test("drafts stay the person's: comments and export show an agent only sent comm
   const file = readFileSync(join(out, "comments.json"), "utf8");
   for (const s of secrets) expect(file).toContain(s);
   void root;
+});
+
+test("an agent in a terminal is not the person: marked by its harness, or holding a lease", async () => {
+  const { ctx, id } = await fixture();
+  const cursor: Ctx = { ...ctx, env: { ...ctx.env, CURSOR_AGENT: "1" } };
+  const lease = parse(await canvasCmd(["attach", id, "--json"], cursor, person)).attachment.lease as string;
+  const thread = parse(await canvasCmd(["comment", id, "a", "Make it blue", "--json"], ctx, person)).thread.id as string;
+  await canvasCmd(["send", id], ctx, person);
+  const replied = parse(await canvasCmd(["reply", thread, "Done", "--json"], cursor, person));
+  expect(replied.thread.comments.at(-1)).toMatchObject({ author: "external:local", text: "Done" });
+  expect((await canvasCmd(["resolve", thread], cursor, person)).code).toBe(2);
+  // Only agents hold leases, so a call with one is an agent's whatever its environment says.
+  const unmarked = parse(await canvasCmd(["reply", thread, "Also this", "--lease", lease, "--json"], ctx, person));
+  expect(unmarked.thread.comments.at(-1).author).toBe("external:local");
+  expect(unmarked.thread.delivery).not.toBe("draft");
+});
+
+test("send says why a batch is still queued", async () => {
+  const { ctx, id } = await fixture();
+  await canvasCmd(["comment", id, "a", "x"], ctx, person);
+  expect((await canvasCmd(["send", id], ctx, person)).out).toContain("(No agent is attached.)");
 });

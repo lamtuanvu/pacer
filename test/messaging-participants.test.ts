@@ -61,6 +61,12 @@ test("the local human path needs a terminal and no executor or planner session",
   expect(localHuman({ ...ctx, env: { PACER_ROLE: "executor", PACER_TASK_ID: top.id } }, true)).toBeUndefined();
   for (const env of [{ CLAUDECODE: "1" }, { PACER_PLANNER_SESSION: "claude-code:s" }, { CODEX_THREAD_ID: "t" }, { CODEX_SANDBOX: "seatbelt" }])
     expect(localHuman({ ...ctx, env }, true)).toBeUndefined();
+  // An agent whose session pacer cannot name is not the person either; it stays the unprivileged local caller.
+  for (const env of [{ CURSOR_AGENT: "1" }, { OPENCODE: "1" }, { AI_AGENT: "anything" }]) {
+    expect(localHuman({ ...ctx, env }, true)).toBeUndefined();
+    expect(callerParticipant({ ...ctx, env }, { participant: localHuman({ ...ctx, env }, true) }).id).toBe("external:local");
+  }
+  expect(localHuman({ ...ctx, env: { CURSOR_AGENT: "", CURSOR_TRACE_ID: "x" } }, true)).toBe("human");
   // CODEX_HOME only configures the Codex CLI; it does not mean a Codex session is running.
   expect(localHuman({ ...ctx, env: { CODEX_HOME: "/tmp/codex" } }, true)).toBe("human");
 });

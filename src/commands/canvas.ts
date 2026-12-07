@@ -46,13 +46,13 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
  * Comments, attachments and hand-over run in this process, like `pacer msg`: the caller's identity comes
  * from this process's environment, which a service handling a forwarded call would not see, and a lease
  * belongs to the participant that attached. The person is the caller only from a terminal that is neither
- * an executor nor a planner session; an agent environment is its own participant, which the person-only
- * operations refuse.
+ * an executor nor a planner session, and never with a lease, which only agents hold; an agent environment is its
+ * own participant, which the person-only operations refuse.
  */
 async function local(ctx: Ctx, op: string, params: Record<string, unknown>, deps: CanvasDeps): Promise<any> {
   deps.onCall?.(op, params);
   assertCallerCanInvoke(ctx, op, params);
-  return callOp(ctx, op, params, { spawnRunner, ...deps, participant: localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY) });
+  return callOp(ctx, op, params, { spawnRunner, ...deps, participant: params.lease !== undefined ? undefined : localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY) });
 }
 
 const threadLines = (t: Thread): string[] => [
@@ -135,7 +135,8 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
       if (action === "get") {
         const { pos, flags } = parse(more, ["view"], ["json"]);
         if (pos.length !== 2) throw Error(USAGE);
-        const b = await call(ctx, "canvas.board.get", { id: pos[0], board: pos[1], ...(typeof flags.view === "string" ? { view: flags.view } : {}) }, deps) as BoardState & { preview_url?: string };
+        // In this process: which copy of a board it is depends on the caller.
+        const b = await local(ctx, "canvas.board.get", { id: pos[0], board: pos[1], ...(typeof flags.view === "string" ? { view: flags.view } : {}) }, deps) as BoardState & { preview_url?: string };
         return ok(b, [boardLine(b), terminalLine(`hash ${b.hash ?? "-"}`), terminalLine(`preview ${b.preview_url ?? "-"}`)].join("\n"));
       }
       if (action === "set") {
@@ -240,8 +241,8 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
     if (sub === "send") {
       const { pos, flags } = parse(rest, ["view"], ["json", "new-agent"]);
       if (pos.length !== 1) throw Error(USAGE);
-      const got = await local(ctx, "canvas.comment.send", { id: pos[0], ...(typeof flags.view === "string" ? { view: flags.view } : {}), ...(flags["new-agent"] ? { new_agent: true } : {}) }, deps) as { batches: { id: string; view: string; path: string; reason?: string }[]; threads: Thread[] };
-      return ok(got, [...got.batches.map(b => terminalLine(`${b.id}  ${b.view}  ${b.path}${b.reason ? `  (${b.reason})` : ""}`)), renderThreads(got.threads)].join("\n"));
+      const got = await local(ctx, "canvas.comment.send", { id: pos[0], ...(typeof flags.view === "string" ? { view: flags.view } : {}), ...(flags["new-agent"] ? { new_agent: true } : {}) }, deps) as { batches: { id: string; view: string; path: string; error?: string }[]; threads: Thread[] };
+      return ok(got, [...got.batches.map(b => terminalLine(`${b.id}  ${b.view}  ${b.path}${b.error ? `  (${b.error})` : ""}`)), renderThreads(got.threads)].join("\n"));
     }
     if (sub === "wait") {
       const { pos, flags } = parse(rest, ["lease", "view", "confirm", "timeout"], ["json"]);
