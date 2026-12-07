@@ -3,14 +3,16 @@ import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import styles from "./canvas.css" with { type: "text" };
 import { Alert } from "../../ds/Alert";
 import { Button, IconButton } from "../../ds/Button";
-import { SegmentedControl } from "../../ds/Patterns";
+import { FilterChip, SegmentedControl } from "../../ds/Patterns";
+import { Kbd } from "../../ds/Kbd";
 import { Pill } from "../../ds/Pill";
-import { canvasStore, type Signal } from "../../data/canvas";
+import { canvasStore } from "../../data/canvas";
 import { hrefFor, routes, type RouteQuery } from "../../router";
+import { useMedia } from "../../shell/narrow";
 import { FrameSlot, useFrame, useFrameHeading } from "../../shell/slots";
 import { TaskContext } from "../task-shared";
 import { usePanZoom } from "../use-pan-zoom";
-import { ZOOM_STEP, type BoardView } from "../runs/live-board-view";
+import { panBy, ZOOM_STEP, type BoardView } from "../runs/live-board-view";
 import type { BoardState } from "../../../../src/canvas/scan";
 import type { BoardStatus } from "../../../../src/canvas/schema";
 import type { ApiEvent } from "../../../../src/api/protocol";
@@ -20,6 +22,8 @@ import { previewOrigin } from "./BoardFrame";
 import { isDesktop } from "../../data/desktop";
 import { CREATE_COMMAND, OpenFolderForm, ProjectPicker } from "./ProjectPicker";
 import { CanvasSidePanel, type CanvasPanelTab, type NumberedRevision } from "./SidePanel";
+import { Composer } from "./Composer";
+import { useComments, useSignal } from "./use-comments";
 import { RevisionCompare } from "./RevisionCompare";
 
 const styledDocuments = new WeakSet<Document>();
@@ -31,13 +35,6 @@ function useCanvasStyles() {
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     styledDocuments.add(document);
   }, []);
-}
-
-/** Re-render when a store signal changes. */
-function useSignal<T>(s: Signal<T>): T {
-  const [value, setValue] = useState(s.value);
-  useEffect(() => { setValue(() => s.value); return s.subscribe(next => setValue(() => next)); }, [s]);
-  return value;
 }
 
 /** Frame widths for the viewport toggle (phone, tablet, desktop). */
@@ -108,6 +105,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   // The desktop page comes from the app bundle, so previews load from the service origin its shell reported.
   const origin = previewOrigin(isDesktop(), app.desktopServiceOrigin);
   const supported = !app.features.ops.size || app.features.ops.has("canvas.project.get");
+  const commentable = !app.features.ops.size || app.features.ops.has("canvas.comment.list");
   const name = state?.project.name ?? null;
   useFrameHeading(name ? { title: `Canvas · ${name}` } : null);
 
@@ -120,7 +118,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     applied.current = Math.max(0, ...(app.canvas ?? []).map(e => e.seq));
     void store.list();
     if (!projectId) { setLoaded(true); return; }
-    store.open(projectId).then(() => { if (active) setLoaded(true); }, (e: unknown) => {
+    store.open(projectId).then(() => { if (active) setLoaded(true); if (commentable) void store.refreshThreads(); }, (e: unknown) => {
       if (active) { setLoadError(e instanceof Error ? e.message : String(e)); setLoaded(true); }
     });
     return () => { active = false; };
@@ -193,7 +191,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     return { x: round(cx - (cx - v.x) * ratio), y: round(cy - (cy - v.y) * ratio), k: Math.round(k * 10000) / 10000 };
   };
   // A drag that starts on a board pans once it moves; a click without movement still selects the board.
-  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan" });
+  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan",
+    skipDrag: t => !!t?.closest?.("[data-composer]") });
   const fittedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!state || !laidOut.length || fittedFor.current === state.project.id) return;
@@ -217,6 +216,11 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     return () => observer.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-observe when the stage mounts or unmounts
   }, [stageShown]);
+
+  const narrow = useMedia("(width <= 767px)");
+  const showComments = () => { setTab("comments"); if (side && frame?.details && !frame.details.open) frame.details.toggle(); };
+  const comments = useComments({ store, app, boards: laidOut, view: pan.view, stageRef, select, showPanel: showComments, panBy: (dx, dy) => pan.setView(v => panBy(v, dx, dy)), enabled: commentable && !!state });
+  const handlers = { ...pan.handlers, onKeyDown: (e: KeyboardEvent) => { if (comments.onKey(e)) e.preventDefault(); else pan.handlers.onKeyDown(e); } };
 
   // Closing a compare returns focus to the control that opened it.
   const compareButton = useRef<HTMLButtonElement>(null);
@@ -247,7 +251,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const stageLabel = `Boards, ${pct}% zoom. Arrow keys pan, plus and minus zoom, 0 fits.`;
   const viewportChoice: Viewport | "" = current ? viewports[boardKeyOf(current)] ?? current.viewport ?? "" : "";
 
-  const panel = state && <CanvasSidePanel boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}
+  const panel = state && <CanvasSidePanel comments={comments} boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}
     revisions={revisions} revisionsError={revisionsError} onStatus={s => void setStatus(s)} busy={busy}
     onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} compareRef={compareButton} />;
 
@@ -266,6 +270,9 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
         <Button size="sm" variant="quiet" aria-label="Fit all boards (0)" title="Fit all boards (0)" onClick={() => pan.act({ type: "fit" })}>Fit</Button>
       </div>
       <span className="cv-sep" aria-hidden="true" />
+      {comments.enabled && <><FilterChip selected={comments.on} aria-label="Comment mode" title="Comment mode (C)" onClick={() => comments.setMode(!comments.on)} onKeyDown={e => { if (e.key === "Escape" && comments.on) comments.setMode(false); }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3.500A8 8 0 1 1 21 12z" /></svg>Comment<span className="cv-chip-state" aria-hidden="true">{comments.on ? "On" : "Off"}</span></FilterChip>
+        <span className="cv-sep" aria-hidden="true" /></>}
       <SegmentedControl label="Canvas theme" value={theme} onChange={v => chooseTheme(v as "light" | "dark")}
         options={[{ value: "light", label: "Light", buttonProps: { title: "Light canvas background" } }, { value: "dark", label: "Dark", buttonProps: { title: "Dark canvas background" } }]} />
       {current && <SegmentedControl label={`Viewport of ${current.title || current.id}`} value={viewportChoice}
@@ -296,8 +303,11 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     <h2 id="cv-noboards-title" className="cv-card__title">No boards yet</h2>
     <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p>
   </section></div>;
-  else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={pan.handlers}
-    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} />;
+  else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} origin={origin} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={handlers}
+    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} reload={reload} comments={comments}>
+    {comments.on && <p className="cv-mode"><strong>Comment mode</strong><span>{narrow ? "Tap an element." : <>Click an element, or press <Kbd size="sm">Enter</Kbd> on a focused board. <Kbd size="sm">Esc</Kbd> leaves.</>}</span></p>}
+    {comments.composing && !narrow && <Composer comments={comments} stage={stageSize} narrow={false} />}
+  </CanvasStage>;
 
   return <div className="cv">
     <h1 className="sr-only">{name ? `Canvas · ${name}` : "Canvas"}</h1>
@@ -313,6 +323,9 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     </div>)}
     {message && <Alert tone="warning" title="Not saved" compact>{message}</Alert>}
     <p className="sr-only" role="status" aria-live="polite">{pan.announce}</p>
+    <p className="sr-only" role="status" aria-live="polite">{comments.announce}</p>
+    {/* The sheet is outside the canvas, whose keys would otherwise take what is typed. */}
+    {comments.composing && narrow && <Composer comments={comments} stage={stageSize} narrow />}
     <div className="cv-body">
       {body}
       {panel && (side ? <FrameSlot name="right">{panel}</FrameSlot> : <div className="cv-inline-panel">{panel}</div>)}

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Navigate itself to an SVG with a script</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Navigate itself to an SVG with a script</h1>
+<p>Expected: <strong>manual: the frame shows a green square and no red one</strong>.</p>
+<pre id="result" data-probe="nav-svg" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+report("manual", "going to system/script.svg");
+setTimeout(function () { location.href = "system/script.svg"; }, 1500);
+</script>
+</body>
+</html>

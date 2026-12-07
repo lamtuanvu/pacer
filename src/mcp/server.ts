@@ -15,6 +15,8 @@ import * as core from "../core";
 import { toolDefinitions } from "../assistant/tools";
 import { isExecutorSession } from "../install/role";
 import { callerParticipant } from "../messaging/participants";
+import { DEFAULT_PORT } from "../serve/constants";
+import { registerCanvasTools } from "./canvas-tools";
 import { callerReach } from "../messaging/caller-reach";
 import { MSG_KINDS } from "../messaging/types";
 import { makeCtx } from "../ctx";
@@ -231,6 +233,16 @@ export function createMcpServer(getCtx: () => Ctx, opts: { spawnRunner?: SpawnRu
     server.registerTool("msg_read",{description:"Mark your messages read so msg_wait blocks for new ones.",inputSchema:{ids:z.array(z.string()).min(1)}},async(p)=>scoped("msg.read",p));
     server.registerTool("msg_close",{description:"Close a task in your subtree for further messages. Records no review verdict.",inputSchema:{task:z.string()}},async(p)=>scoped("msg.close",p));
     server.registerTool("tree_status",{description:"Turn state of a task tree.",inputSchema:{task:z.string()}},async(p)=>scoped("tree.status",p));
+    // Design canvas, scoped by the grant to the executor's own worktree. A wait outlives the client's default timeout,
+    // and a cancelled call closes its connection so the service stops waiting.
+    registerCanvasTools(server,async(op,params,signal,timeoutS)=>{
+      const env=getCtx().env;
+      const client=new HttpClient(`http://127.0.0.1:${env.PACER_PORT??DEFAULT_PORT}`,env.PACER_WORK_GRANT!,{protocol:3,...(timeoutS!==undefined?{timeoutMs:(timeoutS+30)*1000}:{})});
+      const stop=()=>client.close();
+      if(signal?.aborted)stop();else signal?.addEventListener("abort",stop,{once:true});
+      try{return await client.call(op,params);}
+      finally{signal?.removeEventListener("abort",stop);client.close();}
+    });
     // A work grant calls question.* only as a step worker asking about its own step; no dead branch (M-i).
     if (verifiedStepWorker(getCtx())) registerStepTools(server, getCtx);
     return server;
@@ -374,6 +386,9 @@ export function createMcpServer(getCtx: () => Ctx, opts: { spawnRunner?: SpawnRu
     description: "The effective messaging guardrail, or which rule decides a hypothetical send (check).",
     inputSchema: { task: z.string().optional(), check: z.object({ from: z.string(), to: z.string(), kind: z.enum(MSG_KINDS), grant: z.boolean().optional() }).optional() },
   }, async (p) => json(await callOp(getCtx(), "msg.policy", p, msgDeps()) as Record<string, unknown>));
+
+  // The request's own signal reaches the operation, so a wait stops when the client goes away.
+  registerCanvasTools(server, (op, params, signal) => callOp(signal ? { ...getCtx(), operation: { signal } } : getCtx(), op, params, msgDeps()));
 
   server.registerTool("task_stop", {
     description: "Stop a delegated task and kill its executor.",

@@ -150,6 +150,16 @@ Follow-up: on the first installed build that contains #1497, check the canvas in
 
 Expiry of the desktop part: that first installed build, or 2026-12-31, whichever comes first.
 
+### UI24-1505 — design canvas phase 2, merge before the desktop app check
+
+Granted by @lamtuanvu on 2026-12-08, for PR #1505 only. The planner asked whether phase 2 can merge without testing the desktop app and VoiceOver, and said the live runs came before the last small fixes. The maintainer answered "Yes, merge it".
+
+Scope: CT-11 and UI-24, desktop app. Comments on the canvas in the real desktop app may be outstanding at merge, for the reason given in UI24-1497. Manual VoiceOver has its own entry in the table below. This entry does not turn an outstanding check into a tested PASS, and waives nothing else: later edits, failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains #1505, check comments in the desktop app together with the UI24-1497 checks.
+
+Expiry: that first installed build, or 2026-12-31, whichever comes first.
+
 ### CT11-1092 — nightly channel, live checks deferred to the first nightly
 
 Granted by @lamtuanvu on 2026-11-18. The maintainer told the planner to complete and merge the nightly update channel PRs (#1089, #1092, #1093).
@@ -195,6 +205,7 @@ All other accessibility requirements remain mandatory: accessible names and sema
 
 | Date | Rule | Scope | Granted by | Expires | Reason |
 |------|------|-------|------------|---------|--------|
+| 2026-12-08 | UI-2 (manual VoiceOver pass) | PR #1505 only: comments on the Canvas screen, design canvas phase 2 | @lamtuanvu | When #1505 merges | Maintainer answered "Yes, merge it" when asked whether to merge without testing the desktop app and VoiceOver. Keyboard and focus behavior and the 375 px and 1440 px layouts were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check. |
 | 2026-12-07 | UI-2 (manual VoiceOver pass) | PR #1497 only: the Canvas screen of design canvas phase 1 | @lamtuanvu | When #1497 merges | Maintainer answered "Grant an exception" when asked how VoiceOver should be handled for this PR, after disclosure that VO-TEMP-2026-10 expired on 2026-11-22. The accessibility tree, keyboard and focus behavior, computed contrast and 375 px touch layout were checked in Chromium. VoiceOver stays UNVERIFIED in the reports; this exception waives no other check, including the desktop app and UI-26. |
 | 2026-11-25 | UI-24 and CT-11 merge evidence; UI-2 manual VoiceOver | PR #1282 only: named desktop update connection errors and the handshake reason | @lamtuanvu | When #1282 merges | Maintainer explicitly approved ("yes", 2026-11-25) after disclosure that the real native desktop run reached only the service-identity state, so the connection-error and handshake sentences were exercised in the real Settings screen with a faked desktop host and in unit tests, not natively; VoiceOver is unverified after VO-TEMP-2026-10 expired. Reports stay honestly UNVERIFIED; this permits merge despite the readiness gate. The maintainer's next real install is the native check. |
 | 2026-11-26 | UI-24 and CT-11 merge evidence | PR #1342 only: survivor leases, helper signature check of survivors and handover on commit (desktop update ADR 2026-11-25 steps 1–3) | @lamtuanvu | When #1342 merges | Maintainer explicitly approved (2026-11-26, "Merge now, test via 0.18.7") after disclosure that the fixture live scenarios (active-work, active-work-rollback, active-work-foreign, interrupted-install) could not run on the maintainer's host (fixture service hung on file opens under load 300–900), so whether a survivor still passes `verify_process` during recovery after the bundle swap is proven only by unit tests. Independent code review passed at bbe917b84. Reports stay UNVERIFIED; this permits merge despite the readiness gate. The first in-app update from 0.18.7 with running work is the native check, and the live scenarios are rerun when a quiet host is available. |
@@ -276,3 +287,4 @@ Each item awaits a decision from @lamtuanvu. Established rules stay in force in 
 | OD-14 | V1/V2 bounds: default per-task and installation resource limits, the free-capacity threshold that holds dispatch, retention for settled worktrees, the no-progress bound that triggers a nudge, re-route or failure, and which paths count as performance-sensitive (V1 before/after measurements) | Measure current footprints and stall times first, then set defaults through a spec and a rule amendment | Each feature chooses its own limits |
 | OD-15 | V3 WAN transport: how paired machines reach each other across NAT without manual setup (direct with hole punching, a relay, or an overlay network), and who runs any relay | Write a design spec and ADR that extend [ADR 0012](../docs/decisions/0012-machine-identity-and-paired-execution.md) and [ADR 0013](../docs/decisions/0013-lan-discovery-and-pairing-hand-over.md) | WAN pairing stays manual or unsupported |
 | OD-16 | V3 remote clients: how a phone or tablet controls the service while P6 binds the API to loopback | Write a design spec and amendment for an authenticated remote client path, or reach the service through a paired machine | Mobile control stays out of reach |
+| OD-17 | Design canvas: may an agent add comments? `canvas.comment.add` is human-only for now, so phase 4's critique by a second agent cannot pin comments to boards. | Keep it human-only until phase 4's critique is designed; then decide whether an agent may add comments, under which identity and with what limits (see [the canvas spec](../docs/specs/2026-12-06-design-canvas-design.md)) | Agent critique can reply on threads but not start them |

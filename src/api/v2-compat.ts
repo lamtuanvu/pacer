@@ -40,7 +40,7 @@ for (const op of ["assistant.status", "assistant.ask", "assistant.cancel", "assi
 for (const op of ["msg.send", "msg.inbox", "msg.wait", "msg.log", "msg.read", "msg.confirm", "msg.close", "msg.policy", "tree.status", "liveness.status"]) V3_ONLY_OPS.add(op);
 for (const op of ["project.messaging.get", "project.messaging.set", "project.messaging.remove"]) V3_ONLY_OPS.add(op);
 for (const op of ["workflow.validate", "workflow.add", "workflow.list", "run.start", "run.get", "run.list", "run.answer", "run.stop", "step.result", "step.artifact", "step.skip", "step.retry", "run.set_auto", "run.set_budget", "run.set_priority", "run.pause", "run.resume", "run.seen", "run.set_planner", "run.retry_orchestrator", "run.decide", "run.choose", "run.submit_graph", "run.sync_base", "run.publish", "run.cleanup", "question.ask", "question.answer", "question.escalate", "question.get", "question.list", "question.convert_prompt"]) V3_ONLY_OPS.add(op);
-for (const op of ["canvas.project.list", "canvas.project.open", "canvas.project.create", "canvas.project.get", "canvas.project.close", "canvas.project.export", "canvas.board.list", "canvas.board.get", "canvas.board.set", "canvas.board.remove", "canvas.board.revisions", "canvas.board.restore"]) V3_ONLY_OPS.add(op);
+for (const op of ["canvas.project.list", "canvas.project.open", "canvas.project.create", "canvas.project.get", "canvas.project.close", "canvas.project.export", "canvas.board.list", "canvas.board.get", "canvas.board.set", "canvas.board.remove", "canvas.board.revisions", "canvas.board.restore", "canvas.project.set", "canvas.attach", "canvas.detach", "canvas.comment.list", "canvas.comment.add", "canvas.comment.reply", "canvas.comment.setState", "canvas.comment.send", "canvas.comment.wait"]) V3_ONLY_OPS.add(op);
 // v2 is frozen: the UNMETERED verdict is a protocol 3 addition, so 2.x rows keep OK.
 const v2Verdict = (verdict: string) => verdict === 'UNMETERED' ? 'OK' : verdict;
 
@@ -88,7 +88,7 @@ export function toV2Snapshot(s: CompatSnapshot): SnapshotV2 {
  */
 export function v3OnlyEvent(e: {type: string; data: unknown}): boolean {
  const d=e.data as {area?:unknown;id?:unknown;key?:unknown;kind?:unknown}|null;
- return e.type==='control'||e.type==='discovery.found'||e.type==='terminal'||e.type==='canvas_project'||e.type==='canvas_board'||e.type==='config'&&d?.area==='discovery'
+ return e.type==='control'||e.type==='discovery.found'||e.type==='terminal'||e.type==='canvas_project'||e.type==='canvas_board'||e.type==='canvas_comment'||e.type==='canvas_attachment'||e.type==='config'&&d?.area==='discovery'
   ||e.type==='attention'&&(isDiscoveryItemId(d?.id)||isWorkflowAttentionId(d?.id)||d?.kind==='orchestrator_failed')
   ||e.type==='notify'&&(isDiscoveryItemId(d?.key)||isWorkflowAttentionId(d?.key));
 }
@@ -104,7 +104,7 @@ export function toV2Event(e: CompatEvent): ApiEventV2 | null {
  if(V2_EVENT in e)return stripPromptWaitFromEvent(e[V2_EVENT]??null);
  // Messaging (msg.*) is v3-only, so v2 clients get no message events either.
  // Workflow runs, decisions and structured questions are v3-only.
- if(e.type==='planner'||e.type==='assistant'||e.type==='machine'||e.type==='message'||e.type==='run'||e.type==='decision'||e.type==='question'||e.type==='discovery.found'||e.type==='control'||e.type==='terminal'||e.type==='canvas_project'||e.type==='canvas_board')return null;
+ if(e.type==='planner'||e.type==='assistant'||e.type==='machine'||e.type==='message'||e.type==='run'||e.type==='decision'||e.type==='question'||e.type==='discovery.found'||e.type==='control'||e.type==='terminal'||e.type==='canvas_project'||e.type==='canvas_board'||e.type==='canvas_comment'||e.type==='canvas_attachment')return null;
  // The machine and discovery operations are v3-only, so v2 clients have no area to refetch.
  if(e.type==='config'&&['machine','discovery'].includes(String((e.data as {area?:unknown}|null)?.area)))return null;
  return stripPromptWaitFromEvent({...e,type:e.type,seq:e.seq>=V3_CURSOR_BASE?e.seq-V3_CURSOR_BASE:e.seq});

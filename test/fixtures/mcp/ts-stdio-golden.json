@@ -11,6 +11,356 @@
         }
       },
       {
+        "name": "canvas_attach",
+        "description": "Attach this agent to a view of a canvas project (default: your own view, else base) so the person's comments reach you. Returns the attachment with its lease; keep it private and pass it to canvas_comments_wait, canvas_comments_list, canvas_comment_reply. Call again with the lease to renew. A view held by a live attachment returns conflict; one not renewed for 60 s is replaced.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1
+            },
+            "lease": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The lease canvas_attach returned."
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "description": "Change a board's index entry: title, position, size, section, viewport, status (draft or ready; approved is the person's) or variant_of (null clears the optional ones). expect_rev is the project's rev from canvas_get; a stale revision returns conflict. Returns the project state.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "board": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expect_rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "x": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "w": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 10000000
+            },
+            "h": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 10000000
+            },
+            "section": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "viewport": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "phone",
+                    "tablet",
+                    "desktop"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "ready",
+                "approved"
+              ]
+            },
+            "variant_of": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "board",
+            "expect_rev"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread. Marking addressed does not confirm receipt: first confirm by calling canvas_comments_list or canvas_comment_reply with your lease (or pass the hand_over back as confirm to a canvas_comments_wait with a small timeout_s); then mark addressed and wait again.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "thread": {
+              "type": "string",
+              "minLength": 1
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expect_rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "thread",
+            "revision"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "description": "Reply on a comment thread. Pass lease to confirm the thread's comments a canvas_comments_wait handed over. expect_rev is the thread's revision; a stale one returns conflict.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "thread": {
+              "type": "string",
+              "minLength": 1
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "lease": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The lease canvas_attach returned."
+            },
+            "expect_rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "thread",
+            "text"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "description": "The project's comment threads, oldest first; optionally one board's, state's or delivery state's. more is true when threads follow (pass the last id as after). Pass lease to confirm the listed comments a canvas_comments_wait handed over.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "board": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "open",
+                "addressed",
+                "resolved"
+              ]
+            },
+            "delivery": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "queued",
+                "delivered",
+                "read",
+                "addressed"
+              ]
+            },
+            "lease": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The lease canvas_attach returned."
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "description": "Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default 600, maximum 3000) with timedOut true. Confirm on receipt, BEFORE editing, without blocking: call canvas_comments_list or canvas_comment_reply with the lease. Passing hand_over as confirm to canvas_comments_wait also confirms, but that call then waits for new comments up to timeout_s (default 600): give it a small timeout_s (1 is the minimum), or make it the wait that ends the round. Omit confirm when hand_over was null. Marking a thread addressed does not confirm it: confirm first, or the same comments are sent again. Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed. End every round of work by calling canvas_comments_wait, and when timedOut is true and you have nothing else to do, call it again: the person's comments reach you only while you wait.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "lease": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The lease canvas_attach returned."
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1
+            },
+            "confirm": {
+              "description": "The hand_over of the previous wait. Omit it when that was null.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "timeout_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3000
+            }
+          },
+          "required": [
+            "id",
+            "lease"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_get",
+        "description": "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default your own changed copy, else base), that one board instead.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "board": {
+              "type": "string",
+              "minLength": 1
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "description": "Create a canvas project in a folder (one with no canvas.json yet) and return its state.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "path",
+            "name"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_project_open",
+        "description": "Open a folder that holds a canvas.json as a canvas project and return its state: boards, views and the revision (rev) that board writes take as expect_rev.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
         "name": "delegate",
         "description": "Hand an execution task to an executor (chosen by budget and priority unless `executor` is given). Returns a task_id immediately; poll with task_status or block with task_wait. Review the diff yourself before reporting done, then call task_review.",
         "inputSchema": {
@@ -2346,6 +2696,42 @@
         }
       },
       {
+        "name": "canvas_get",
+        "args": {
+          "id": "cnv_aaaaaaaaaa"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}"
+            }
+          ],
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "args": {
+          "id": "cnv_aaaaaaaaaa"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}"
+            }
+          ],
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
         "name": "delegate",
         "args": {
           "goal": "g",
@@ -2416,6 +2802,709 @@
       }
     ],
     "schemaFailures": [
+      {
+        "name": "canvas_attach",
+        "field": "id",
+        "args": {
+          "id": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_attach",
+        "field": "view",
+        "args": {
+          "id": "fixture",
+          "view": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received number at view"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_attach",
+        "field": "lease",
+        "args": {
+          "id": "fixture",
+          "lease": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received number at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "id",
+        "args": {
+          "id": 42,
+          "board": "fixture",
+          "expect_rev": 1
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "board": 42,
+          "expect_rev": 1
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at expect_rev"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "title",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "title": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at title"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "x": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at x"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "y": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at y"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "w": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at w"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "h": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at h"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "section",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "section": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at section"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "viewport",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "viewport": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid option: expected one of \"phone\"|\"tablet\"|\"desktop\" at viewport"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "status",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "status": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid option: expected one of \"draft\"|\"ready\"|\"approved\" at status"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "variant_of",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "variant_of": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at variant_of"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "thread",
+        "args": {
+          "thread": 42,
+          "revision": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected string, received number at thread"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "revision",
+        "args": {
+          "thread": "fixture",
+          "revision": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected string, received number at revision"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "args": {
+          "thread": "fixture",
+          "revision": "fixture",
+          "expect_rev": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected number, received string at expect_rev"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "thread",
+        "args": {
+          "thread": 42,
+          "text": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received number at thread"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "text",
+        "args": {
+          "thread": "fixture",
+          "text": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received number at text"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "lease",
+        "args": {
+          "thread": "fixture",
+          "text": "fixture",
+          "lease": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received number at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "args": {
+          "thread": "fixture",
+          "text": "fixture",
+          "expect_rev": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected number, received string at expect_rev"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "id",
+        "args": {
+          "id": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "board": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received number at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "state",
+        "args": {
+          "id": "fixture",
+          "state": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid option: expected one of \"open\"|\"addressed\"|\"resolved\" at state"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "delivery",
+        "args": {
+          "id": "fixture",
+          "delivery": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid option: expected one of \"draft\"|\"queued\"|\"delivered\"|\"read\"|\"addressed\" at delivery"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "lease",
+        "args": {
+          "id": "fixture",
+          "lease": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received number at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "after",
+        "args": {
+          "id": "fixture",
+          "after": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received number at after"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "args": {
+          "id": "fixture",
+          "limit": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected number, received string at limit"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "id",
+        "args": {
+          "id": 42,
+          "lease": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "lease",
+        "args": {
+          "id": "fixture",
+          "lease": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received number at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "view",
+        "args": {
+          "id": "fixture",
+          "lease": "fixture",
+          "view": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received number at view"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "confirm",
+        "args": {
+          "id": "fixture",
+          "lease": "fixture",
+          "confirm": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received number at confirm"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "args": {
+          "id": "fixture",
+          "lease": "fixture",
+          "timeout_s": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected number, received string at timeout_s"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_get",
+        "field": "id",
+        "args": {
+          "id": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_get: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_get",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "board": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_get: Invalid input: expected string, received number at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_get",
+        "field": "view",
+        "args": {
+          "id": "fixture",
+          "view": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_get: Invalid input: expected string, received number at view"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "field": "path",
+        "args": {
+          "path": 42,
+          "name": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_create: Invalid input: expected string, received number at path"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "field": "name",
+        "args": {
+          "path": "fixture",
+          "name": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_create: Invalid input: expected string, received number at name"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_open",
+        "field": "path",
+        "args": {
+          "path": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_open: Invalid input: expected string, received number at path"
+            }
+          ]
+        }
+      },
       {
         "name": "delegate",
         "field": "difficulty",
@@ -4248,6 +5337,241 @@
     ],
     "missingRequired": [
       {
+        "name": "canvas_attach",
+        "field": "id",
+        "args": {},
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "id",
+        "args": {
+          "board": "fixture",
+          "expect_rev": 1
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "expect_rev": 1
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received undefined at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "args": {
+          "id": "fixture",
+          "board": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received undefined at expect_rev"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "thread",
+        "args": {
+          "revision": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected string, received undefined at thread"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "revision",
+        "args": {
+          "thread": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected string, received undefined at revision"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "thread",
+        "args": {
+          "text": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received undefined at thread"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "text",
+        "args": {
+          "thread": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received undefined at text"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "id",
+        "args": {},
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "id",
+        "args": {
+          "lease": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "lease",
+        "args": {
+          "id": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received undefined at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_get",
+        "field": "id",
+        "args": {},
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_get: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "field": "path",
+        "args": {
+          "name": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_create: Invalid input: expected string, received undefined at path"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "field": "name",
+        "args": {
+          "path": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_create: Invalid input: expected string, received undefined at name"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_open",
+        "field": "path",
+        "args": {},
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_open: Invalid input: expected string, received undefined at path"
+            }
+          ]
+        }
+      },
+      {
         "name": "delegate",
         "field": "goal",
         "args": {
@@ -5800,6 +7124,729 @@
         "response": {
           "isError": true,
           "message": "MCP error -32602: Input validation error: Invalid arguments for tool pacer_question: Invalid input: expected number, received Infinity at attempt"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "0.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected int, received number at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "-1",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=0 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "9007199254740991",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "9007199254740992",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected int to be <=9007199254740991 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "0.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected int, received number at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "-1",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Too small: expected number to be >=0 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "9007199254740991",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "9007199254740992",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Too big: expected int to be <=9007199254740991 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected number, received Infinity at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "0.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected int, received number at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "-1",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Too small: expected number to be >=0 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "9007199254740991",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "9007199254740992",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Too big: expected int to be <=9007199254740991 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected number, received Infinity at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "-10000000.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "1.5",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "-10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=-10000000 at x"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "10000000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected number to be <=10000000 at x"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at x"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "-10000000.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "1.5",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "-10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=-10000000 at y"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "10000000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected number to be <=10000000 at y"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at y"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "1.5",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=1 at w"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "10000000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected number to be <=10000000 at w"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at w"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "1.5",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=1 at h"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "10000000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected number to be <=10000000 at h"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at h"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected int, received number at limit"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Too small: expected number to be >=1 at limit"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "500",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "501",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Too big: expected number to be <=500 at limit"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected number, received Infinity at limit"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected int, received number at timeout_s"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Too small: expected number to be >=1 at timeout_s"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "3000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "3001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Too big: expected number to be <=3000 at timeout_s"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected number, received Infinity at timeout_s"
         }
       },
       {
@@ -7736,6 +9783,356 @@
   "grant": {
     "tools": [
       {
+        "name": "canvas_attach",
+        "description": "Attach this agent to a view of a canvas project (default: your own view, else base) so the person's comments reach you. Returns the attachment with its lease; keep it private and pass it to canvas_comments_wait, canvas_comments_list, canvas_comment_reply. Call again with the lease to renew. A view held by a live attachment returns conflict; one not renewed for 60 s is replaced.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1
+            },
+            "lease": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The lease canvas_attach returned."
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "description": "Change a board's index entry: title, position, size, section, viewport, status (draft or ready; approved is the person's) or variant_of (null clears the optional ones). expect_rev is the project's rev from canvas_get; a stale revision returns conflict. Returns the project state.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "board": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expect_rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "x": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "y": {
+              "type": "number",
+              "minimum": -10000000,
+              "maximum": 10000000
+            },
+            "w": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 10000000
+            },
+            "h": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 10000000
+            },
+            "section": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "viewport": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "phone",
+                    "tablet",
+                    "desktop"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "ready",
+                "approved"
+              ]
+            },
+            "variant_of": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "board",
+            "expect_rev"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread. Marking addressed does not confirm receipt: first confirm by calling canvas_comments_list or canvas_comment_reply with your lease (or pass the hand_over back as confirm to a canvas_comments_wait with a small timeout_s); then mark addressed and wait again.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "thread": {
+              "type": "string",
+              "minLength": 1
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1
+            },
+            "expect_rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "thread",
+            "revision"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "description": "Reply on a comment thread. Pass lease to confirm the thread's comments a canvas_comments_wait handed over. expect_rev is the thread's revision; a stale one returns conflict.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "thread": {
+              "type": "string",
+              "minLength": 1
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000
+            },
+            "lease": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The lease canvas_attach returned."
+            },
+            "expect_rev": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "thread",
+            "text"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "description": "The project's comment threads, oldest first; optionally one board's, state's or delivery state's. more is true when threads follow (pass the last id as after). Pass lease to confirm the listed comments a canvas_comments_wait handed over.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "board": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "open",
+                "addressed",
+                "resolved"
+              ]
+            },
+            "delivery": {
+              "type": "string",
+              "enum": [
+                "draft",
+                "queued",
+                "delivered",
+                "read",
+                "addressed"
+              ]
+            },
+            "lease": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The lease canvas_attach returned."
+            },
+            "after": {
+              "type": "string",
+              "minLength": 1
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "description": "Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default 600, maximum 3000) with timedOut true. Confirm on receipt, BEFORE editing, without blocking: call canvas_comments_list or canvas_comment_reply with the lease. Passing hand_over as confirm to canvas_comments_wait also confirms, but that call then waits for new comments up to timeout_s (default 600): give it a small timeout_s (1 is the minimum), or make it the wait that ends the round. Omit confirm when hand_over was null. Marking a thread addressed does not confirm it: confirm first, or the same comments are sent again. Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed. End every round of work by calling canvas_comments_wait, and when timedOut is true and you have nothing else to do, call it again: the person's comments reach you only while you wait.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "lease": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The lease canvas_attach returned."
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1
+            },
+            "confirm": {
+              "description": "The hand_over of the previous wait. Omit it when that was null.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "timeout_s": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3000
+            }
+          },
+          "required": [
+            "id",
+            "lease"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_get",
+        "description": "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default your own changed copy, else base), that one board instead.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "board": {
+              "type": "string",
+              "minLength": 1
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "description": "Create a canvas project in a folder (one with no canvas.json yet) and return its state.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "path",
+            "name"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
+        "name": "canvas_project_open",
+        "description": "Open a folder that holds a canvas.json as a canvas project and return its state: boards, views and the revision (rev) that board writes take as expect_rev.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
         "name": "delegate",
         "description": "Delegate a scoped child. requestId makes retries safe.",
         "inputSchema": {
@@ -8606,6 +11003,24 @@
         }
       },
       {
+        "name": "canvas_get",
+        "args": {
+          "id": "cnv_aaaaaaaaaa"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}"
+            }
+          ],
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
         "name": "delegate",
         "args": {
           "goal": "",
@@ -8672,6 +11087,709 @@
       }
     ],
     "schemaFailures": [
+      {
+        "name": "canvas_attach",
+        "field": "id",
+        "args": {
+          "id": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_attach",
+        "field": "view",
+        "args": {
+          "id": "fixture",
+          "view": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received number at view"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_attach",
+        "field": "lease",
+        "args": {
+          "id": "fixture",
+          "lease": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received number at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "id",
+        "args": {
+          "id": 42,
+          "board": "fixture",
+          "expect_rev": 1
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "board": 42,
+          "expect_rev": 1
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at expect_rev"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "title",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "title": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at title"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "x": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at x"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "y": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at y"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "w": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at w"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "h": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received string at h"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "section",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "section": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at section"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "viewport",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "viewport": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid option: expected one of \"phone\"|\"tablet\"|\"desktop\" at viewport"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "status",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "status": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid option: expected one of \"draft\"|\"ready\"|\"approved\" at status"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "variant_of",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "expect_rev": 1,
+          "variant_of": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received number at variant_of"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "thread",
+        "args": {
+          "thread": 42,
+          "revision": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected string, received number at thread"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "revision",
+        "args": {
+          "thread": "fixture",
+          "revision": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected string, received number at revision"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "args": {
+          "thread": "fixture",
+          "revision": "fixture",
+          "expect_rev": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected number, received string at expect_rev"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "thread",
+        "args": {
+          "thread": 42,
+          "text": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received number at thread"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "text",
+        "args": {
+          "thread": "fixture",
+          "text": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received number at text"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "lease",
+        "args": {
+          "thread": "fixture",
+          "text": "fixture",
+          "lease": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received number at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "args": {
+          "thread": "fixture",
+          "text": "fixture",
+          "expect_rev": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected number, received string at expect_rev"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "id",
+        "args": {
+          "id": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "board": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received number at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "state",
+        "args": {
+          "id": "fixture",
+          "state": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid option: expected one of \"open\"|\"addressed\"|\"resolved\" at state"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "delivery",
+        "args": {
+          "id": "fixture",
+          "delivery": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid option: expected one of \"draft\"|\"queued\"|\"delivered\"|\"read\"|\"addressed\" at delivery"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "lease",
+        "args": {
+          "id": "fixture",
+          "lease": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received number at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "after",
+        "args": {
+          "id": "fixture",
+          "after": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received number at after"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "args": {
+          "id": "fixture",
+          "limit": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected number, received string at limit"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "id",
+        "args": {
+          "id": 42,
+          "lease": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "lease",
+        "args": {
+          "id": "fixture",
+          "lease": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received number at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "view",
+        "args": {
+          "id": "fixture",
+          "lease": "fixture",
+          "view": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received number at view"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "confirm",
+        "args": {
+          "id": "fixture",
+          "lease": "fixture",
+          "confirm": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received number at confirm"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "args": {
+          "id": "fixture",
+          "lease": "fixture",
+          "timeout_s": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected number, received string at timeout_s"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_get",
+        "field": "id",
+        "args": {
+          "id": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_get: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_get",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "board": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_get: Invalid input: expected string, received number at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_get",
+        "field": "view",
+        "args": {
+          "id": "fixture",
+          "view": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_get: Invalid input: expected string, received number at view"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "field": "path",
+        "args": {
+          "path": 42,
+          "name": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_create: Invalid input: expected string, received number at path"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "field": "name",
+        "args": {
+          "path": "fixture",
+          "name": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_create: Invalid input: expected string, received number at name"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_open",
+        "field": "path",
+        "args": {
+          "path": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_open: Invalid input: expected string, received number at path"
+            }
+          ]
+        }
+      },
       {
         "name": "delegate",
         "field": "goal",
@@ -9407,6 +12525,241 @@
       }
     ],
     "missingRequired": [
+      {
+        "name": "canvas_attach",
+        "field": "id",
+        "args": {},
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "id",
+        "args": {
+          "board": "fixture",
+          "expect_rev": 1
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "expect_rev": 1
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected string, received undefined at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "args": {
+          "id": "fixture",
+          "board": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received undefined at expect_rev"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "thread",
+        "args": {
+          "revision": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected string, received undefined at thread"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "revision",
+        "args": {
+          "thread": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected string, received undefined at revision"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "thread",
+        "args": {
+          "text": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received undefined at thread"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "text",
+        "args": {
+          "thread": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected string, received undefined at text"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "id",
+        "args": {},
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "id",
+        "args": {
+          "lease": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "lease",
+        "args": {
+          "id": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected string, received undefined at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_get",
+        "field": "id",
+        "args": {},
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_get: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "field": "path",
+        "args": {
+          "name": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_create: Invalid input: expected string, received undefined at path"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_create",
+        "field": "name",
+        "args": {
+          "path": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_create: Invalid input: expected string, received undefined at name"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_project_open",
+        "field": "path",
+        "args": {},
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_project_open: Invalid input: expected string, received undefined at path"
+            }
+          ]
+        }
+      },
       {
         "name": "delegate",
         "field": "goal",
@@ -10586,6 +13939,729 @@
         "response": {
           "isError": true,
           "message": "MCP error -32602: Input validation error: Invalid arguments for tool work_events: Invalid input: expected number, received Infinity at after"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "0.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected int, received number at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "-1",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=0 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "9007199254740991",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "9007199254740992",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected int to be <=9007199254740991 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "expect_rev",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "0.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected int, received number at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "-1",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Too small: expected number to be >=0 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "9007199254740991",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "9007199254740992",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Too big: expected int to be <=9007199254740991 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_reply",
+        "field": "expect_rev",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_reply: Invalid input: expected number, received Infinity at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "0.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected int, received number at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "-1",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Too small: expected number to be >=0 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "9007199254740991",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown comment thread cth_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown comment thread cth_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "9007199254740992",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Too big: expected int to be <=9007199254740991 at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_comment_addressed",
+        "field": "expect_rev",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comment_addressed: Invalid input: expected number, received Infinity at expect_rev"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "-10000000.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "1.5",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "-10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=-10000000 at x"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "10000000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected number to be <=10000000 at x"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "x",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at x"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "-10000000.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "1.5",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "-10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=-10000000 at y"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "10000000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected number to be <=10000000 at y"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "y",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at y"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "1.5",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=1 at w"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "10000000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected number to be <=10000000 at w"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "w",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at w"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "1.5",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too small: expected number to be >=1 at h"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "10000000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "10000001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Too big: expected number to be <=10000000 at h"
+        }
+      },
+      {
+        "name": "canvas_board_set",
+        "field": "h",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at h"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected int, received number at limit"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Too small: expected number to be >=1 at limit"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "500",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "501",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Too big: expected number to be <=500 at limit"
+        }
+      },
+      {
+        "name": "canvas_comments_list",
+        "field": "limit",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_list: Invalid input: expected number, received Infinity at limit"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected int, received number at timeout_s"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Too small: expected number to be >=1 at timeout_s"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "3000",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "3001",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Too big: expected number to be <=3000 at timeout_s"
+        }
+      },
+      {
+        "name": "canvas_comments_wait",
+        "field": "timeout_s",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_comments_wait: Invalid input: expected number, received Infinity at timeout_s"
         }
       },
       {
