@@ -3189,6 +3189,7 @@ browserTest("runs_on_a_summary_can_be_skipped_or_fail_without_changing_anything"
     // By keyboard, before anything was asked for: the same.
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Start with a summary" }).waitFor();
+    await focused(page, ".pc-runs-on__step");
     await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Start with a summary" }).waitFor({ state: "detached" });
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("New chat here: pacer") === true);
@@ -3208,6 +3209,44 @@ browserTest("runs_on_a_summary_can_be_skipped_or_fail_without_changing_anything"
     expect(await page.evaluate(() => "seedFrom" in (window as any).asked[0])).toBe(false);
   });
 }, 40_000);
+
+browserTest("runs_on_a_summary_step_never_takes_focus_from_a_reader_already_on_its_buttons", async () => {
+  await inPlaces(async page => {
+    const onCancel = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.textContent === "Cancel");
+    await agentPill(page).click();
+    const start = placeAt(page, "pacer:localmodel").getByRole("button", START);
+    await start.focus();
+    // Three Tabs, to Cancel, right after the commit that draws the step and before any deferred effect.
+    await page.evaluate(() => {
+      const seen = new MutationObserver(() => {
+        if (!document.querySelector(".pc-runs-on__step")) return;
+        seen.disconnect();
+        for (let n = 0; n < 3; n++) document.querySelector("dialog[open]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+        (window as any).tabbedTo = document.activeElement?.textContent;
+      });
+      seen.observe(document.body, { childList: true, subtree: true });
+    });
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).tabbedTo !== undefined);
+    expect(await page.evaluate(() => (window as any).tabbedTo)).toBe("Cancel");
+    await page.waitForTimeout(250);
+    expect(await onCancel()).toBe(true);
+    await page.keyboard.press("Enter");
+    await page.locator(".pc-runs-on__step").waitFor({ state: "detached" });
+    expect(await settingsCalls(page)).toEqual([]);
+    expect(await page.evaluate(() => (window as any).summaries)).toEqual([]);
+    // Nor when a summary fails while the reader is on Cancel.
+    await page.evaluate(() => { const w = window as any; w.summaryDelay = 700; w.summaryResults = [{ summarised: false, reason: "oc has no capacity left." }]; });
+    await start.click();
+    await page.getByRole("button", { name: "Start with a summary" }).click();
+    await page.getByText("Summarising this chat.").waitFor();
+    await focused(page, ".pc-runs-on__step");
+    await page.getByRole("button", { name: "Cancel", exact: true }).focus();
+    await page.getByText("No summary: oc has no capacity left.").waitFor();
+    await page.waitForTimeout(250);
+    expect(await onCancel()).toBe(true);
+  });
+}, 30_000);
 
 browserTest("runs_on_closing_the_panel_drops_the_summary_and_a_refused_save_keeps_the_chat", async () => {
   await inPlaces(async page => {
