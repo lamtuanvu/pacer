@@ -2054,11 +2054,8 @@ browserTest("assistant_keeps_a_proposals_buttons_in_view_with_a_queued_follow_up
       await finish(page, "turn-1");
       await page.getByRole("region", { name: "Retry task" }).waitFor();
       expect(await queueCards(page).count(), `${width}x${height} queue card`).toBeGreaterThan(0);
-      // The layout settles over a frame or two after the prompt appears: wait for it, and report what it was if it never does.
-      await page.waitForFunction(() => {
-        const prompt = document.querySelector("[data-assistant-prompt]") as HTMLElement | null;
-        return !!prompt && [...prompt.querySelectorAll<HTMLElement>(".pc-assistant-prompt__actions button")].every(b => b.getBoundingClientRect().bottom <= innerHeight + 0.5);
-      }, undefined, { timeout: 5000 }).catch(() => undefined);
+      // The layout settles over a few frames after the prompt appears: give it time to, then say what it was if it never does.
+      for (let n = 0; n < 50 && !(await promptReachable(page)).ok; n++) await page.waitForTimeout(100);
       expect(await promptReachable(page), `${width}x${height}`).toMatchObject({ ok: true });
       await page.close();
     }
@@ -4127,7 +4124,7 @@ browserTest("assistant_keeps_focus_when_a_lazy_screen_mounts_or_status_arrives_a
   const built = await build();
   const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
   try {
-    for (const [order, statusDelay] of [["screen after open", 400], ["screen after open", 0], ["screen after the composer is focused", 0], ["mutation after open", 300]] as const) {
+    for (const [order, statusDelay] of [["screen after open", 400], ["screen after open", 0], ["screen after the composer is focused", 0], ["mutation after open", 300], ["mutations as the status arrives", 900]] as const) {
       const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
       await page.addInitScript(delay => { (window as any).statusDelay = delay; }, statusDelay);
       await open(page, built, "?latescreen");
@@ -4136,7 +4133,9 @@ browserTest("assistant_keeps_focus_when_a_lazy_screen_mounts_or_status_arrives_a
       await page.keyboard.press("Meta+j");
       if (order === "screen after the composer is focused") { await focused(page, 'input[aria-label="Ask pacer"]'); await page.waitForTimeout(400); await page.evaluate(() => (window as any).showScreen()); }
       else if (order === "screen after open") await page.evaluate(() => (window as any).showScreen());
-      else await page.evaluate(() => (window as any).mutateScreen());
+      else if (order === "mutation after open") await page.evaluate(() => (window as any).mutateScreen());
+      // Until the status is in, focus is on the sheet's notice; the notice then goes, which leaves focus on the body for a moment.
+      else await page.evaluate(() => { const w = window as any; w.showScreen(); const end = Date.now() + 1200; (function again() { w.mutateScreen?.(); if (Date.now() < end) setTimeout(again, 4); })(); });
       await page.waitForTimeout(1300);
       await page.waitForFunction(() => document.activeElement?.matches('input[aria-label="Ask pacer"]'), undefined, { timeout: 2000 }).catch(async () => { throw new Error(`${order}/${statusDelay}: focus on ${await page.evaluate(() => { const a = document.activeElement as HTMLElement; return `${a?.tagName} ${a?.id} ${a?.className} open=${document.querySelector(".pc-aurora")?.getAttribute("data-state")}`; })}`); });
       await page.close();

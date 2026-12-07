@@ -34,9 +34,10 @@ export function useViewPosition(key: string, active: boolean) {
   const onFocus = (event: FocusEvent) => { const node = event.target as HTMLElement; if (roots().some(root => root.contains(node))) { focus = focusId(node); if (!applying) { restoring = false; remember(); } } };
   const saved = workspaceManager.get<ViewPosition | undefined>(key, 'position', undefined);
   const restore = () => {
-   // A page that arrives while the assistant sheet is open (a lazy screen, a late mutation) does not take focus from it.
+   // A page that arrives while the assistant sheet is open (a lazy screen, a late mutation) does not take focus from it,
+   // nor from the body, where focus falls for a moment when the sheet replaces what it had focused.
    const held = document.activeElement;
-   const away = !!held && held !== document.body && !!held.closest('.pc-aurora-layer');
+   const away = !!document.querySelector('.pc-aurora[data-state="open"]') && (!held || held === document.body || !!held.closest('.pc-aurora-layer'));
    applying = true;
    restoreCards();
    if (saved) restorePosition(saved, nodes(), id => {
