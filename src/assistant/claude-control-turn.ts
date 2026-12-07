@@ -15,6 +15,7 @@ import { createInterface } from "node:readline";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { AssistantHarness } from "./harness";
 import { harnessResult } from "./harness-result";
+import { cleanModels, contextFigure, type AssistantModel } from "./reported";
 
 /** Kept here (not imported from ask-mode) to avoid a cycle; keep wording aligned with ASK_TOOLS_UNAVAILABLE. */
 const TOOLS_UNAVAILABLE_NOTE =
@@ -90,10 +91,18 @@ export interface ClaudeControlTurnResult {
   toolsHealthy: boolean;
   error?: string;
   deltas: string[];
+  /** The model list the CLI reported on `initialize`, validated. Absent when it reported none. */
+  models?: AssistantModel[];
 }
+
+/** How long the figure request after the result may take; it never delays the answer past this. */
+const CONTEXT_REQUEST_MS = 1500;
 
 export interface ClaudeControlTurnHooks {
   onDelta?: (text: string) => void;
+  /** Called at most once, after the result, with the CLI's own context figure. Setting it asks the CLI for one. */
+  onContext?: (used: number, max: number) => void;
+  contextTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -221,6 +230,7 @@ export async function runClaudeControlTurn(
   let input = 0, output = 0, cacheRead = 0, cacheWrite = 0, measured = false;
   let sawInit = false;
   let finished = false;
+  let models: AssistantModel[] | undefined;
   const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
 
   const write = (frame: Json, opts: { evenIfAborted?: boolean } = {}) => {
@@ -451,7 +461,10 @@ export async function runClaudeControlTurn(
     if (hooks.signal?.aborted) throw new Error("The turn was cancelled.");
 
     // initialize with empty hooks (host answers can_use_tool; settings already disableAllHooks).
-    await controlRequest("initialize", { hooks: {} });
+    const initialized = await controlRequest("initialize", { hooks: {} });
+    // `value` is what `--model` takes; `default` is the CLI's own unset state, not a choice.
+    const listed = cleanModels(isRecord(initialized) ? initialized.models : undefined, m => [m.value === "default" ? null : m.value, m.displayName]);
+    if (listed.length) models = listed;
 
     // Real Claude (2.1.x) emits stream-json `system`/`init` only after the first user message,
     // not after `initialize`. Do not fail closed here — wait until the turn ends (below).
@@ -541,6 +554,23 @@ export async function runClaudeControlTurn(
 
     if (!sawInit && !error) error = "claude stream-json init event was missing";
 
+    // The answer has streamed already. Ask for the figure on the still-open session, briefly; a refusal, a
+    // silence or nonsense never fails the turn.
+    if (hooks.onContext && finished && !error && !hooks.signal?.aborted) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const raw = await Promise.race([
+          controlRequest("get_context_usage"),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("context request timed out")), hooks.contextTimeoutMs ?? CONTEXT_REQUEST_MS);
+            child.once("close", () => reject(new Error("closed")));
+          }),
+        ]);
+        const figure = isRecord(raw) ? contextFigure(raw.totalTokens, raw.maxTokens) : null;
+        if (figure) hooks.onContext(figure.used, figure.max);
+      } catch { pending.clear(); } finally { clearTimeout(timer); }
+    }
+
     return {
       text: textParts.join(""),
       ...(session ? { session } : {}),
@@ -554,6 +584,7 @@ export async function runClaudeControlTurn(
       toolsHealthy,
       ...(error ? { error } : {}),
       deltas,
+      ...(models ? { models } : {}),
     };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -578,10 +609,10 @@ export async function runClaudeControlTurn(
   }
 }
 
-/** Claude control-protocol harness: resumes sessions; the model list comes from the CLI, but this wrapper does not emit models or context usage yet. */
+/** Claude control-protocol harness: resumes sessions, reports its own context figure after the answer and the model list from `initialize` (recorded with Claude Code 2.1.332). */
 export const harness: AssistantHarness<ClaudeControlPlan> = {
   id: "claude",
-  capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: true, contextUsage: false, models: "reported" }),
+  capabilities: ({ liveToolsProved }) => ({ liveTools: liveToolsProved, resume: true, contextUsage: true, models: "reported" }),
   parsePlan: parseClaudeControlPlan,
-  run: async (plan, child, events, signal) => harnessResult(await runClaudeControlTurn(child, plan, { signal, onDelta: events.text })),
+  run: async (plan, child, events, signal) => harnessResult(await runClaudeControlTurn(child, plan, { signal, onDelta: events.text, onContext: events.context })),
 };

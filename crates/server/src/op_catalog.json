@@ -963,7 +963,7 @@
     }
   },
   "assistant.conversation": {
-    "description": "The turns of one conversation, with action cards and their outcomes.",
+    "description": "The turns of one conversation, with action cards and their outcomes, and its last context figure (`{used,max,estimated}`, or null).",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

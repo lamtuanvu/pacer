@@ -15,7 +15,8 @@ import { readTask } from "../tasks/store";
 import type { Ctx } from "../types";
 import { agentInfo } from "../view-model/agents";
 import { buildCard, type CardDeps, proposalSchema } from "./actions";
-import { setAssistantDeltaSink } from "./delta";
+import { setAssistantDeltaSink, setAssistantFactSink, type AssistantTurnFact } from "./delta";
+import { contextFigure, type ContextFigure } from "./reported";
 import { clipForApp, type JournalItem, type ToolItem } from "./journal";
 import { toolLine } from "./tool-lines";
 import { ASK_CONFIG_REF, ASK_GRANT_REF, askAdapterFor, askAdapterLiveTools, askSystem, askTurnFor, claudeAskConfigDir, codexAskConfigDir, claudeNeedsGrant, type AskAdapter, type AskTurn } from "./ask-mode";
@@ -24,7 +25,7 @@ import { runSelfTest, selfTestStatus, type SelfTestRecord } from "./selftest";
 import { buildDigest } from "./digest";
 import { createRedactor, type Redactor } from "./redact";
 import { harnessFor, type HarnessCapabilities } from "./harness";
-import { assistantDatabase, checkpoint, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, getTurn, readBackendSession, readSettings, settleInterruptedTurns, startTurn, turnsToday, updateCard, usageToday, writeBackendSession, writeSettings } from "./store";
+import { assistantDatabase, checkpoint, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, getTurn, readAccountModels, readBackendSession, readSettings, settleInterruptedTurns, startTurn, turnsToday, updateCard, usageToday, writeAccountModels, writeBackendSession, writeConversationContext, writeSettings } from "./store";
 import { type ReadOp, READ_TOOLS, runReadTool, toolDefinitions } from "./tools";
 import { openAssistantTurnFor, type AssistantToolState, type AssistantToolTurn } from "./turn-tools";
 import { issueAssistantGrant, revokeAssistantGrants } from "../dispatch/work";
@@ -292,8 +293,8 @@ export function saveSettings(ctx: Ctx, input: Parameters<typeof writeSettings>[1
 
 // ---- Turns -----------------------------------------------------------------------------------------------------
 
-export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] };
-interface Live { /** The turn's redactor, applied to streamed text as to the final answer; set once the turn has built it. */ redactor?: Redactor; frames: StreamFrame[]; /** The turn's journal items by id; frames carry their current state. */ items: Map<string, JournalItem>; toolCount: number; listeners: Set<(frame: StreamFrame) => void>; closed: boolean; cancelled: boolean; /** The backend streamed text itself, so the final answer must not be replayed as one more delta. */ streamed: boolean; stop: () => void; stopped: Promise<never>; abort: AbortController }
+export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] } | { context: ContextFigure };
+interface Live { /** Where the host's facts about this turn (the CLI's context figure, its model list) land; set once the turn knows its account. */ onFact?: (fact: AssistantTurnFact) => void; /** The turn's redactor, applied to streamed text as to the final answer; set once the turn has built it. */ redactor?: Redactor; frames: StreamFrame[]; /** The turn's journal items by id; frames carry their current state. */ items: Map<string, JournalItem>; toolCount: number; listeners: Set<(frame: StreamFrame) => void>; closed: boolean; cancelled: boolean; /** The backend streamed text itself, so the final answer must not be replayed as one more delta. */ streamed: boolean; stop: () => void; stopped: Promise<never>; abort: AbortController }
 const live = new Map<string, Live>();
 const inflight = new Map<string, string>();
 /** The `pag_` token this process issued for a live turn, kept so the executor backend can hand it to the CLI. */
@@ -314,6 +315,12 @@ setAssistantDeltaSink((turnId, kind, text) => {
   const clean = entry.redactor.text(text);
   if (kind === "text") entry.streamed = true;
   emit(turnId, kind === "text" ? { delta: clean } : { status: clean });
+});
+
+// Facts the host learned from the turn's agent CLI reach the turn that is live; any other is dropped.
+setAssistantFactSink((turnId, fact) => {
+  const entry = live.get(turnId);
+  if (entry && !entry.closed) entry.onFact?.(fact);
 });
 
 /** Subscribe to a turn's ephemeral stream. Frames replay from the start; nothing is persisted here. */
@@ -428,7 +435,7 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
   const cards: ActionCard[] = [], notes: string[] = [], toolLog: unknown[] = [], seenTasks = new Set<string>();
   const deadlineMs = Math.min(settings.limits.deadlineMs, ASSISTANT_MAX_DEADLINE_MS);
   const entry = live.get(turn.turnId)!;
-  let state: TurnView["state"] = "done", answer = "", error: string | null = null, reported: Coverage | null = null;
+  let state: TurnView["state"] = "done", answer = "", error: string | null = null, reported: Coverage | null = null, shown: ContextFigure | null = null;
   // Closers for the turn's tools and its `pag_` grant; both run the moment the turn ends.
   let closeTurn: (() => void) | null = null, grant: string | null = null, ask: AskTurn | null = null;
   try {
@@ -467,6 +474,19 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
       const inputTokens = () => approxTokens(system) + approxTokens(JSON.stringify(tools)) + approxTokens(digest) + approxTokens(question) + transcript.reduce((n, m) => n + approxTokens(m.content), 0);
       while (transcript.length && inputTokens() > settings.limits.maxInputTokens) transcript.shift();
       if (inputTokens() > settings.limits.maxInputTokens) throw new CoreError("invalid_input", "That question is longer than the assistant's input limit.");
+      // The meter starts from the host's estimate (system, digest and history over the input limit); a figure the agent CLI
+      // reports replaces it. Without one, the estimate is what the conversation keeps.
+      const estimate: ContextFigure = { used: approxTokens(system) + approxTokens(digest) + approxTokens(question) + transcript.reduce((n, m) => n + approxTokens(m.content), 0), max: settings.limits.maxInputTokens, estimated: true };
+      shown = estimate;
+      emit(turn.turnId, { context: estimate });
+      entry.onFact = fact => {
+        if ("context" in fact) {
+          const figure = contextFigure(fact.context.used, fact.context.max);
+          if (!figure) return;
+          shown = { ...figure, estimated: false };
+          emit(turn.turnId, { context: shown });
+        } else writeAccountModels(ctx, endpoint.name, fact.models);
+      };
       // The turn's one tool state, so the reply call's capability and the `assistant.tool` op share its budget.
       const assistantTurn: AssistantToolTurn = { turnId: turn.turnId, scope, read, redactor, cards: deps.cards ?? defaultCards, state: toolState };
       // Resume the backend's own session only on the account and backend it belongs to (spec §6).
@@ -561,6 +581,9 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
   }
   // The turn ends here: its tools close and its `pag_` grant is revoked before the final state lands.
   closeTurn?.();
+  entry.onFact = undefined;
+  // The conversation keeps the last figure it showed, so reopening it shows the meter.
+  if (shown && state !== "cancelled") writeConversationContext(ctx, turn.conversationId, shown);
   if (grant) { revokeAssistantGrants(ctx, turn.turnId); turnGrants.delete(turn.turnId); }
   ask?.cleanup();
   usage.coverage = reported ?? "unknown";
@@ -656,7 +679,10 @@ export function candidates(ctx: Ctx, deps: AssistantDeps = {}) {
     if (!adapter) return [];
     const check = deps.selfTest ? deps.selfTest(ctx, name) : selfTestStatus(ctx, name, adapter);
     const liveTools = check.ok && (check.liveTools ?? askAdapterLiveTools(adapter));
-    return [{ ...row, cli: adapter, available: check.ok, liveTools, capabilities: harnessFor(adapter).capabilities({ liveToolsProved: liveTools }), ...(check.ok ? {} : { reason: check.reason }) }];
+    // A CLI that reports its models shows the list it last reported; until then the configured one stands.
+    const capabilities = harnessFor(adapter).capabilities({ liveToolsProved: liveTools });
+    const reported = capabilities.models === "reported" ? readAccountModels(ctx, name) : [];
+    return [{ ...row, ...(reported.length ? { models: reported } : {}), cli: adapter, available: check.ok, liveTools, capabilities, ...(check.ok ? {} : { reason: check.reason }) }];
   }) : [];
   return [...pacerRows(ctx, strategy, deps), ...executor];
 }

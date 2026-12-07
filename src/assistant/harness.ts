@@ -8,6 +8,7 @@ import { harness as acpHarness, type AcpPlan } from "./acp-turn";
 import { harness as claudeHarness, type ClaudeControlPlan } from "./claude-control-turn";
 import { harness as codexHarness, type CodexPlan } from "./codex-turn";
 import type { AskAdapter } from "./ask-mode";
+import type { AssistantModel } from "./reported";
 import type { AssistantUsage } from "./types";
 
 export interface HarnessCapabilities {
@@ -15,9 +16,9 @@ export interface HarnessCapabilities {
   liveTools: boolean;
   /** A stored session handle can continue the conversation. */
   resume: boolean;
-  /** The harness reports context-window usage. */
+  /** The harness reports context-window usage: `events.context` is called after the answer when the CLI gave a figure. */
   contextUsage: boolean;
-  /** Where the model list comes from. */
+  /** Where the model list comes from: `reported` means `run` returns the CLI's own list in `models`. */
   models: "reported" | "configured" | "none";
 }
 
@@ -36,6 +37,8 @@ export interface HarnessResult {
   /** Pacer tool calls the agent made, with their status. */
   tools: { tool: string; status: string }[];
   toolsHealthy: boolean;
+  /** The model list the CLI reported, validated; null when it reported none. */
+  models: AssistantModel[] | null;
 }
 
 export type HarnessId = "pacer" | "claude" | "codex" | "acp";

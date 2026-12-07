@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { callOp } from "../src/api/ops";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
 import { admit, ask, assistantStatus, cancel, candidates, runAssistantTool, type AssistantDeps, subscribeTurn } from "../src/assistant/service";
-import { deleteConversations, getTurn, readSettings, usageToday, writeSettings } from "../src/assistant/store";
+import { deleteConversations, getTurn, readAccountModels, readSettings, usageToday, writeAccountModels, writeSettings } from "../src/assistant/store";
+import { forwardAssistantFact } from "../src/assistant/delta";
 import type { Strategy } from "../src/config/strategy";
 import type { Status } from "../src/engine/status";
 import { mkdirSync } from "node:fs";
@@ -442,5 +443,79 @@ describe("journal items: redaction and well-formed text", () => {
     for (const f of r.frames) for (const i of [...(f.snapshot ?? []), ...(f.item ? [f.item] : [])]) for (const v of Object.values(i)) if (typeof v === "string") expect(lone.test(v)).toBe(false);
     for (const i of r.stored!) for (const v of Object.values(i)) if (typeof v === "string") expect(lone.test(v)).toBe(false);
     expect(r.kept).not.toMatch(/(?<!\\)\\ud[89a-f][0-9a-f]{2}/i);
+  });
+});
+
+describe("context figure and model list", () => {
+  const approx = (t: string) => Math.ceil(t.length / 4);
+  const ctxFrames = (turnId: string) => { const frames: any[] = []; subscribeTurn(turnId, f => frames.push(f)); return frames.filter(f => "context" in f).map(f => f.context); };
+  const conversationOf = async (ctx: ReturnType<typeof fakeCtx>, id: string) => callOp(ctx, "assistant.conversation", { id }) as Promise<{ id: string; turns: unknown[]; context: unknown }>;
+
+  test("a backend with no figure gets an estimate of system + digest + history over the input limit, marked estimated", async () => {
+    const { ctx, deps, calls } = setup();
+    const first = await ask(ctx, { text: "q one", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    const second = await ask(ctx, { text: "q two", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    await finished(ctx, second.turnId);
+    const p = calls[1];
+    const used = approx(p.system) + approx(p.digest) + p.history.reduce((n: number, m: { content: string }) => n + approx(m.content), 0) + approx(p.message);
+    expect(ctxFrames(second.turnId)).toEqual([{ used, max: 32_000, estimated: true }]);
+    expect((await conversationOf(ctx, second.conversationId)).context).toEqual({ used, max: 32_000, estimated: true });
+    // The first turn had less to carry.
+    expect(ctxFrames(first.turnId)[0].used).toBeLessThan(used);
+  });
+
+  test("the CLI's own figure replaces the estimate and is stored as not estimated", async () => {
+    const { ctx, deps } = setup({ reply: async (_c, params) => { forwardAssistantFact((params as { turnId: string }).turnId, { context: { used: 5000, max: 200_000 } }); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    await finished(ctx, s.turnId);
+    const figures = ctxFrames(s.turnId);
+    expect(figures.map(f => f.estimated)).toEqual([true, false]);
+    expect(figures.at(-1)).toEqual({ used: 5000, max: 200_000, estimated: false });
+    expect((await conversationOf(ctx, s.conversationId)).context).toEqual({ used: 5000, max: 200_000, estimated: false });
+  });
+
+  test("a nonsense figure is dropped and the estimate stays", async () => {
+    const { ctx, deps } = setup({ reply: async (_c, params) => { forwardAssistantFact((params as { turnId: string }).turnId, { context: { used: -1, max: Number.NaN } }); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    await finished(ctx, s.turnId);
+    expect(ctxFrames(s.turnId).map(f => f.estimated)).toEqual([true]);
+    expect((await conversationOf(ctx, s.conversationId)).context).toMatchObject({ estimated: true });
+  });
+
+  test("an unread or unknown conversation has no figure, and a turn that is not live drops facts", async () => {
+    const { ctx } = setup();
+    forwardAssistantFact("turn-unknown", { context: { used: 1, max: 2 } });
+    forwardAssistantFact("turn-unknown", { models: [{ id: "a", name: "A" }] });
+    expect(readAccountModels(ctx, "ep")).toEqual([]);
+  });
+
+  test("the latest model list per account is kept and offered on the executor row that reports models", async () => {
+    const { ctx, deps } = setup({ reply: async (_c, params) => { forwardAssistantFact((params as { turnId: string }).turnId, { models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }] }); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    await finished(ctx, s.turnId);
+    expect(readAccountModels(ctx, "ep")).toEqual([{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }]);
+    writeAccountModels(ctx, "ep", [{ id: "haiku", name: "Haiku" }]);
+    expect(readAccountModels(ctx, "ep")).toEqual([{ id: "haiku", name: "Haiku" }]);
+    expect(readAccountModels(ctx, "other")).toEqual([]);
+
+    const claudeHome = join(ctx.home, "claude-work");
+    mkdirSync(claudeHome, { recursive: true, mode: 0o700 });
+    const st = () => ({
+      planner: { agent: "claude-code", account: "work" },
+      accounts: {
+        work: { kind: "claude", source: "pacer", home: claudeHome, model: "sonnet", name: "work" },
+        ep: { kind: "endpoint", model: null, connection: { api: "openai-compatible", base_url: "http://x/v1", key: "none", models: [{ id: "m1" }] } },
+      },
+      runners: {}, dispatch: { reservePct: 0 },
+    }) as unknown as Strategy;
+    const proved = { strategy: st, status: status(), selfTest: () => ({ ok: true, liveTools: true }) };
+    const row = () => candidates(ctx, proved).find(r => r.account === "work" && r.backend === "executor")!;
+    // Nothing reported yet: the configured model stands.
+    expect(row().models).toEqual([{ id: "sonnet", name: "sonnet" }]);
+    writeAccountModels(ctx, "work", [{ id: "opus", name: "Opus 5.5" }, { id: "sonnet", name: "Sonnet 5.5" }]);
+    expect(row().models).toEqual([{ id: "opus", name: "Opus 5.5" }, { id: "sonnet", name: "Sonnet 5.5" }]);
+    // A pacer row never takes a CLI's list.
+    expect(candidates(ctx, proved).find(r => r.account === "ep" && r.backend === "pacer")!.models).toEqual([{ id: "m1", name: "m1" }]);
   });
 });

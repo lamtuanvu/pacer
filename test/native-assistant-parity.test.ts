@@ -42,6 +42,8 @@ function history(home: string) {
       ('turn-3','c-b',1,1699500000,'Old?',NULL,'error','boom','ep','{"repo":"/r","kind":"repo"}','[]','[]');
     INSERT INTO assistant_usage VALUES('turn-1','c-a',1699999000.5,'ep',100,50,10,NULL,'measured'),('turn-2','c-a',1699999100,NULL,0,0,NULL,NULL,'unknown'),('turn-x','c-gone',1699990000,'ep',5,6,NULL,7,'partial');
     INSERT INTO tasks(id,rev,state,created_at,updated_at,record,archived) VALUES('${TASK}',3,'done',1,1,'{"id":"${TASK}","rev":3,"state":"done","brief":{"goal":"Fix the flaky test"}}',0);
+    UPDATE assistant_conversations SET context='{"estimated":false,"max":1000000,"used":568}' WHERE id='c-a';
+    UPDATE assistant_conversations SET context='{"used":2.5,"max":10.5,"estimated":true}' WHERE id='c-b';
   `);
 }
 /** A conversation with journal items stored, a turn from before items existed that names every tool, and a running turn. */
@@ -140,6 +142,9 @@ test("native assistant settings, history and cards match TypeScript results, err
     ["assistant.conversation", {id: "c-a"}, history],
     ["assistant.conversation", {id: "c-b"}, history],
     ["assistant.conversation", {id: "nope"}, history],
+    // A stored figure that does not validate reads as none; one past the window reads as full.
+    ...['not json', '{"used":-1,"max":10}', '{"used":1,"max":0}', '{"used":1,"max":1e12}', '{"used":"1","max":10}', 'null', '{"used":50,"max":10}', '{"used":0.5,"max":1e8}'].map(value =>
+      ["assistant.conversation", {id: "c-a"}, all(history, (home: string) => db(home).query("UPDATE assistant_conversations SET context=? WHERE id='c-a'").run(value))] as [string, unknown, (home: string) => void]),
     ["assistant.conversation", {id: ""}],
     ["assistant.turn", {turnId: "turn-1"}, history],
     ["assistant.turn", {turnId: "turn-3"}, history],
