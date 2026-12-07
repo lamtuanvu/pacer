@@ -67,7 +67,7 @@ pub fn view(u: &V) -> UpdateView {
             "Waiting for work to finish",
             "warn",
             "…",
-            "The update will start after active work finishes. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.",
+            "Stopping active work so the update can install. Tasks resume and terminals reopen after the update.",
         ),
         "reserved" => (
             "Preparing update",
@@ -137,9 +137,8 @@ pub fn view(u: &V) -> UpdateView {
         let n = arr(&u["blockers"]).len();
         if n > 0 {
             owned_detail = Some(format!(
-                "Update will install when {n} running task{} finish{}. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.",
+                "Stopping {n} running item{} so the update can install. Tasks resume and terminals reopen after the update.",
                 if n == 1 { "" } else { "s" },
-                if n == 1 { "es" } else { "" },
             ));
         }
     }
@@ -462,20 +461,20 @@ mod tests {
         let waiting = |blockers: serde_json::Value| {
             view(&json!({ "phase": "waiting", "actions": ["cancel"], "blockers": blockers })).detail
         };
-        let pause = "After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.";
+        let pause = "Tasks resume and terminals reopen after the update.";
         assert_eq!(
             waiting(json!([])),
-            format!("The update will start after active work finishes. {pause}")
+            format!("Stopping active work so the update can install. {pause}")
         );
         assert_eq!(
             waiting(json!([{ "kind": "task", "id": "t1", "label": "One" }])),
-            format!("Update will install when 1 running task finishes. {pause}")
+            format!("Stopping 1 running item so the update can install. {pause}")
         );
         assert_eq!(
             waiting(
                 json!([{ "kind": "task", "id": "t1", "label": "One" }, { "kind": "session", "id": "s1", "label": "Two" }])
             ),
-            format!("Update will install when 2 running tasks finish. {pause}")
+            format!("Stopping 2 running items so the update can install. {pause}")
         );
     }
 }

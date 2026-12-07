@@ -4,6 +4,7 @@ import { authorizeRoute } from "./policy-route";
 import { policySummary } from "../plugins/policy";
 import { CoreError } from "../core/errors";
 import { getWork, pendingDependencies } from "../dispatch/work";
+import { stoppingForUpdate } from "../update/desktop/pause";
 import { beginWorkSync, finishWorkSync, finishUnlaunchedWorkSync } from "../update/desktop/admission";
 import { executorExclusion } from "../executors/availability";
 import { PROJECT_STRATEGIES_LOCK } from "../config/project-strategies";
@@ -96,7 +97,7 @@ function holdForPolicy(ctx: Ctx, id: string, error: unknown): void {
 
 /** Reserve slots before spawning so concurrent drains and runners see the same capacity. */
 export async function drainQueue(ctx: Ctx, spawn: SpawnRunner = spawnRunner, deps: DrainDeps = defaults): Promise<string[]> {
-  if (ctx.readOnly) return [];
+  if (ctx.readOnly || stoppingForUpdate(ctx)) return []; // queued work waits for the desktop update
   let operation: string;
   try { operation = beginWorkSync(ctx, { kind: "operation", id: "queue-drain", label: "Queue drain" }); }
   catch { return []; } // Queued work retains its existing retry intent.

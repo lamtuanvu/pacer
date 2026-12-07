@@ -35,3 +35,11 @@ This narrows part C's "Pause agents, update, resume them" rejection. Pausing is 
 - A paused headless run restarts with a fresh prompt and the existing worktree. It does not resume its session. A forced stop can interrupt a half-finished action, which is the risk part C named.
 - A paused retry counts against the task's attempt limit. A task with no attempts left stays stopped, and the service log names it.
 - After 10 minutes, a hung non-survivor process keeps running old code until it exits.
+
+## Amendment, 2026-12-07: stop and resume
+
+The maintainer chose stop and resume over keeping work alive. Points 1 to 3 are replaced:
+
+- **No survivors in desktop updates.** The vendored updater deletes the replaced bundle as soon as it is swapped. macOS then cannot identify a process started from it, so the helper's later checks fail, including those used for recovery. This supersedes the survivor part of the 2026-11-25 decision for desktop updates.
+- **Stopping starts when the restart is confirmed.** Running tasks are retried afterwards. Open terminals close, and shells reopen as new shells; programs running in them end. Commands pacer started are not rerun.
+- **Nothing blocks after 2 minutes.**

@@ -7,6 +7,7 @@ import type { SpawnRunner } from "../tasks/api";
 import { launchTaskRunner, spawnRunner } from "../tasks/api";
 import { createTask, readTask, TASK_DB_BUSY_TIMEOUT_MS, taskDatabase, updateTask } from "../tasks/store";
 import { TERMINAL_STATES, type TaskRecord } from "../tasks/types";
+import { readPaused } from "../update/desktop/pause";
 import { stop as stopTaskCore } from "../core/tasks";
 import { appendActivity } from "../activity/log";
 import { isPlannerRunner, parseRunnerId, resolveRunner } from "../config/runner-id";
@@ -1878,11 +1879,13 @@ export async function orchestrateRuns(ctx: Ctx, deps: OrchestratorDeps = {}): Pr
       }
       adoptDiscoveredPlannerSession(ctx, row.run_id, row.id, task);
       // Limit outcomes and post-launch budget refusals share the planner-at-limit path.
-      const countFailure = task.state !== "limit" && !budgetRefusal;
+      // Stopped only so the desktop app can update: not a failure, and due again at once.
+      const paused = task.state === "stopped" && readPaused(ctx).includes(task.id);
+      const countFailure = task.state !== "limit" && !budgetRefusal && !paused;
       const turn = getTurn(ctx, row.id);
       const resetAt = (task.state === "limit" || budgetRefusal) && turn
         ? (defaultPlannerPacing(ctx, turn.planner).until ?? ctx.now + 3600)
-        : undefined;
+        : paused ? ctx.now : undefined;
       await settleTurn(ctx, row.id, {
         outcome: "failed",
         reason: budgetRefusal ? "planner at limit" : task.state,

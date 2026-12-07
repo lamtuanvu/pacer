@@ -24,7 +24,7 @@ const candidate: Candidate = { version: "1.1.0", arch: "aarch64", sha256: "a".re
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanups.splice(0)) fn(); });
 function deferred<T>() { let resolve!: (v:T) => void; const promise = new Promise<T>(r=>{resolve=r;}); return {promise,resolve}; }
-function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attached"; hold?: Promise<void>; holdDownload?: Promise<void>; afterAuthorized?: Promise<void>; authorize?: Promise<boolean>; late?: boolean; lostAck?: boolean; reservation?: Promise<void>; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void>; rejectChannel?: boolean; reserve?: (options: any) => { reserved: boolean; blockers: any[] }; pause?: PauseDeps } = {}) {
+function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attached"; hold?: Promise<void>; holdDownload?: Promise<void>; afterAuthorized?: Promise<void>; authorize?: Promise<boolean>; late?: boolean; lostAck?: boolean; reservation?: Promise<void>; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void>; rejectChannel?: boolean; reserve?: (options: any) => { reserved: boolean; blockers: any[] }; pause?: PauseDeps; stopStrays?: (signal: string) => number } = {}) {
   const ctx = fakeCtx(); mkdirSync(ctx.pacerHome);
   const installation: Installation = { id: "desktop", appPath: "/tmp/private-desktop.app", bundleId:"dev.pacer.desktop", ownerUid:process.getuid?.()??0, arch:"aarch64", pacerHome:ctx.pacerHome, port:7433, serviceLabel:"com.pacer.serve", ownership:options.ownership??"managed", version:"1.0.0" };
   const closed=deferred<void>(); let visible=!options.late; let alive=true, boot="boot-1", now=100, reconnects=0;
@@ -63,6 +63,7 @@ function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attach
     schedule:(callback,delay)=>{scheduled.push({callback,delay});return()=>{};},publish:async status=>{await options.publish?.(status);publications.push(status);},
     admission:{reserveIdle:async(_ctx,_tx,reserveOptions)=>{calls.push("reserve");reserveOptionsSeen.push(reserveOptions);reserveEntered.resolve();await options.reservation;return options.reserve?options.reserve(reserveOptions):{reserved:true,blockers:[]};},releaseReservation:async()=>{calls.push("release");await options.release?.();},reconcileAdmission:async()=>{}},
     ...(options.pause?{pause:options.pause}:{}),
+    stopStrays:async(_c,_app,_keep,signal)=>options.stopStrays?.(signal)??0,
     handover:async()=>{handovers.push(readUpdate(ctx,"desktop").phase);handoverAfter.push([...calls]);return{summary:"handed over"};},
   });
   if(options.autoDownload===false){const record=readUpdate(ctx,installation.id);writeUpdate(ctx,{...record,autoDownload:false},record.revision);}
@@ -814,12 +815,12 @@ test("a helper that predates channels rejecting a nightly check surfaces an upda
   expect(f.commands).toEqual([]);
 });
 
-test("a supported update reserves with survivors and hands over once, after the commit is recorded",async()=>{
+test("a supported update keeps nothing running through the swap and hands over once, after the commit is recorded",async()=>{
   const f=fixture();await f.ready();
   await callOp(f.ctx,"desktop.update.restart",{...f.request("restart"),version:"1.1.0"});
   await f.runtime.tick();await f.runtime.settled();await Bun.sleep(0);
   // 1.0.0 installed (helper and rollback target) and 1.1.0 target both postdate SURVIVOR_LEASES_SINCE.
-  expect(f.reserveOptionsSeen).toEqual([{survivors:true,target:"1.1.0"}]);
+  expect(f.reserveOptionsSeen).toEqual([{survivors: false, force: { level: 1, ignorable: expect.any(Function) },target:"1.1.0"}]);
   expect(f.handovers).toEqual(["complete"]);
   // The reservation is released before runners are asked to hand over, so replacements can start.
   expect(f.handoverAfter).toEqual([["reserve","release"]]);
@@ -901,7 +902,7 @@ test("an update never waits forever: work is paused after the grace period, then
   f.setNow(100 + PAUSE_AFTER_MS / 1000);
   await f.runtime.tick(); await f.runtime.settled();
   expect(stopped).toEqual(["t-20261206-000000-aaaa"]);
-  expect(levels).toEqual([0, 1]);
+  expect(levels).toEqual([1, 1]);
   expect(f.runtime.status("desktop")).toMatchObject({ phase: "complete", current: "1.1.0" });
   // The settled update resumes what it paused, once.
   await f.runtime.tick(); await f.runtime.tick();
@@ -980,3 +981,27 @@ test("the bundle install time is the latest executable change and unknown when n
   const since = bundleInstalledSince(app)!;
   expect(Math.abs(since - Date.now() / 1000)).toBeLessThan(5);
 });
+
+test("stray programs are ended only under the reservation, once, and never hold the update", async () => {
+  const signals: string[] = [], order: string[] = [];
+  const f = fixture({ reserve: () => { order.push("reserve"); return { reserved: true, blockers: [] }; },
+    stopStrays: signal => { order.push("strays"); signals.push(signal); return 3; } }); // respawning: never reaches zero
+  await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  await f.runtime.tick(); await f.runtime.settled();
+  expect(order[0]).toBe("reserve");
+  expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+  expect(f.runtime.status("desktop")).toMatchObject({ phase: "complete", current: "1.1.0" });
+}, 10000);
+
+test("cancelling while strays are ended releases the reservation and installs nothing", async () => {
+  let cancel: () => Promise<unknown> = async () => {};
+  const f = fixture({ stopStrays: signal => { if (signal === "SIGTERM") void cancel(); return 1; } });
+  await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  cancel = () => f.runtime.cancel(f.request("cancel"));
+  await f.runtime.tick(); await f.runtime.settled();
+  expect(readUpdate(f.ctx, "desktop").phase).toBe("ready");
+  expect(f.calls).toEqual(["reserve", "release"]);
+}, 10000);
+
