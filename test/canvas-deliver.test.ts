@@ -266,7 +266,9 @@ test("delivery does not overwrite a reply or an answer that arrived meanwhile", 
     setThreadState(ctx, d, "addressed", `task:${t}`, { revision: "r1" });
     return { delivery: "turn_started", message: {} as never };
   } }));
-  expect([thread(ctx, id, c).delivery, thread(ctx, id, d).delivery]).toEqual(["draft", "addressed"]);
+  // Until the send ends, nobody knows that the agent has the comment it addressed.
+  expect([thread(ctx, id, c).delivery, thread(ctx, id, d).delivery, thread(ctx, id, d).state]).toEqual(["draft", "delivered", "addressed"]);
+  expect([c, d].flatMap(x => thread(ctx, id, x).comments.map(m => !!(m.undelivered ?? m.unsent)))).toEqual([false, true, false]);
 });
 
 test("a queued batch whose threads all moved on is dropped", async () => {
@@ -819,4 +821,116 @@ test("a message carries every comment of the person's not delivered yet, whateve
   expect(last).toContain("comment C");
   expect(last).not.toContain("comment A");
   expect(last).not.toContain("comment B");
+});
+
+const HASH = "a".repeat(64);
+const addressedBy = (ctx: Ctx, c: string, by: string) => setThreadState(ctx, c, "addressed", by, { revision: HASH });
+/** What the next send carries. */
+const bodyOf = async (ctx: Ctx, id: string, c: string): Promise<string> => {
+  await sendBatch(ctx, id, "base", [c], fakes());
+  return batchMessage(getProject(ctx, id)!, [thread(ctx, id, c)]);
+};
+
+test("wait: an addressed comment is not sent again, and the follow-up alone is", async () => {
+  const { ctx, id } = setup(), c = comment(ctx, id, "comment A"), who = "external:claude-code";
+  const a = attach(ctx, id, "base", { kind: "session", ref: "s", participant: who });
+  await sendBatch(ctx, id, "base", [c], fakes());
+  const got = handOverId(ctx, takeComments(ctx, id, "base", a.lease))!;
+  expect(addressedBy(ctx, c, who)).toMatchObject({ state: "addressed", delivery: "addressed" });
+  expect(takeComments(ctx, id, "base", a.lease, { confirm: got })).toEqual([]);
+  replyThread(ctx, c, "comment B", "human");
+  const body = await bodyOf(ctx, id, c);
+  expect(body).toContain("comment B");
+  expect(body).not.toContain("comment A");
+});
+
+test("wait: a follow-up sent after the hand-over survives the agent addressing the thread", async () => {
+  const { ctx, id } = setup(), c = comment(ctx, id, "comment A"), who = "external:claude-code";
+  const a = attach(ctx, id, "base", { kind: "session", ref: "s", participant: who });
+  await sendBatch(ctx, id, "base", [c], fakes());
+  const got = handOverId(ctx, takeComments(ctx, id, "base", a.lease))!;
+  replyThread(ctx, c, "comment B", "human");
+  await sendBatch(ctx, id, "base", [c], fakes());
+  expect(addressedBy(ctx, c, who)).toMatchObject({ state: "addressed", delivery: "queued" });
+  const body = batchMessage(getProject(ctx, id)!, [thread(ctx, id, c)]);
+  expect(body).toContain("comment B");
+  expect(body).not.toContain("comment A");
+  expect(takeComments(ctx, id, "base", a.lease, { confirm: got }).map(t => t.id)).toEqual([c]);
+  // Now the agent has it.
+  expect(addressedBy(ctx, c, who).delivery).toBe("addressed");
+  replyThread(ctx, c, "comment C", "human");
+  expect(await bodyOf(ctx, id, c)).not.toContain("comment B");
+});
+
+test("addressing says nothing of comments another agent was handed, or not handed at all", async () => {
+  const { ctx, id } = setup(), c = comment(ctx, id, "comment A");
+  const a = attach(ctx, id, "base", { kind: "session", ref: "s", participant: "external:claude-code" });
+  await sendBatch(ctx, id, "base", [c], fakes());
+  expect(addressedBy(ctx, c, "external:claude-code").delivery).toBe("queued");
+  takeComments(ctx, id, "base", a.lease);
+  expect(addressedBy(ctx, c, "external:codex").delivery).toBe("queued");
+  expect(takeComments(ctx, id, "base", a.lease).map(t => t.id)).toEqual([c]);
+});
+
+test("lane: an addressed comment is not sent again; a follow-up the lane did not take still arrives", async () => {
+  const { ctx, id } = setup(), t = task(ctx, "running"), c = comment(ctx, id, "comment A");
+  attachTask(ctx, id, t);
+  // The agent is so quick that it addresses the thread before the delivery is recorded.
+  const quick = fakes({ lanes: [t], lane: async () => { expect(addressedBy(ctx, c, `task:${t}`).delivery).toBe("queued"); } });
+  expect((await sendBatch(ctx, id, "base", [c], quick)).path).toBe("lane");
+  expect(thread(ctx, id, c)).toMatchObject({ state: "addressed", delivery: "delivered" });
+  replyThread(ctx, c, "comment B", "human");
+  const busy = fakes({ lanes: [t], delivery: "queued", lane: async () => { throw new CoreError("conflict", "busy"); } });
+  expect((await sendBatch(ctx, id, "base", [c], busy)).path).toBe("queued");
+  expect(addressedBy(ctx, c, `task:${t}`)).toMatchObject({ state: "addressed", delivery: "queued" });
+  const free = fakes({ lanes: [t] });
+  ctx.now += 15;
+  await deliveryTick(ctx, free);
+  expect(free.calls.lane).toHaveLength(1);
+  expect(free.calls.lane[0]![1]).toContain("comment B");
+  expect(free.calls.lane[0]![1]).not.toContain("comment A");
+  expect(addressedBy(ctx, c, `task:${t}`).delivery).toBe("addressed");
+});
+
+test("inbox: an addressed comment is not sent again; a follow-up still in the inbox still arrives", async () => {
+  const { ctx, id } = setup(), c = comment(ctx, id, "comment A"), who = "external:claude-code:s1";
+  attach(ctx, id, "base", { kind: "session", ref: who, participant: who });
+  const real = deliverDeps({ caller: "human" });
+  const first = await sendBatch(ctx, id, "base", [c], real);
+  expect(addressedBy(ctx, c, who).delivery).toBe("queued"); // its message is unread
+  markRead(ctx, who, [byRequest(ctx, "human", `canvas:${first.id}`)!.id]);
+  expect(addressedBy(ctx, c, "external:codex").delivery).toBe("queued"); // another agent read it
+  replyThread(ctx, c, "comment B", "human");
+  const second = await sendBatch(ctx, id, "base", [c], real);
+  expect(addressedBy(ctx, c, who)).toMatchObject({ state: "addressed", delivery: "queued" });
+  const due = () => batchMessage(getProject(ctx, id)!, [thread(ctx, id, c)]);
+  expect(due()).toContain("comment B");
+  expect(due()).not.toContain("comment A");
+  markRead(ctx, who, [byRequest(ctx, "human", `canvas:${second.id}`)!.id]);
+  expect(addressedBy(ctx, c, who).delivery).toBe("addressed"); // read, though no tick ran
+  ctx.now += 15;
+  await deliveryTick(ctx, real);
+  replyThread(ctx, c, "comment C", "human");
+  await sendBatch(ctx, id, "base", [c], real);
+  expect(due()).toContain("comment C");
+  expect(due()).not.toContain("comment B");
+});
+
+test("a comment whose thread left the batch before it was delivered is still owed", async () => {
+  for (const path of ["turn", "inbox"]) {
+    const { ctx, id } = setup(), c = comment(ctx, id, "comment A"), d = comment(ctx, id, "other");
+    const who = path === "turn" ? `task:${task(ctx, "running")}` : "external:claude-code:s1";
+    const deps = path === "turn" ? fakes() : deliverDeps({ caller: "human" });
+    const b = await sendBatch(ctx, id, "base", [c, d], fakes()); // nobody is attached
+    replyThread(ctx, c, "comment B", "human");
+    attach(ctx, id, "base", { kind: path === "turn" ? "task" : "session", ref: who.replace("task:", ""), participant: who });
+    ctx.now += 15;
+    await deliveryTick(ctx, deps);
+    if (path === "inbox") markRead(ctx, who, [byRequest(ctx, "human", `canvas:${b.id}`)!.id]);
+    addressedBy(ctx, c, who);
+    await sendBatch(ctx, id, "base", [c], fakes({ delivery: "held" }));
+    const body = batchMessage(getProject(ctx, id)!, [thread(ctx, id, c)]);
+    expect(body).toContain("comment A");
+    expect(body).toContain("comment B");
+  }
 });

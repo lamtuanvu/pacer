@@ -577,3 +577,15 @@ test("with two waits on one lease, waiting lasts until the last one ends", async
     }
   }
 });
+
+test("an agent that listed a queued comment and addressed it is not sent it again", async () => {
+  const { ctx, agent, id, add } = await setup();
+  const t = await add();
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
+  const revision = listRevisions(ctx, id, "a.html")[0]!.hash;
+  const address = async () => (await call(agent, "canvas.comment.setState", { thread: t.id, state: "addressed", revision })).thread;
+  expect(await address()).toMatchObject({ state: "addressed", delivery: "queued" });
+  await call(agent, "canvas.comment.list", { id });
+  expect(getThread(ctx, t.id)!.delivery).toBe("queued");
+  expect(await address()).toMatchObject({ state: "addressed", delivery: "addressed" });
+});

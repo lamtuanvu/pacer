@@ -3,6 +3,8 @@
 // never bump the project revision (the project rev tracks the canvas index only).
 import { randomBytes } from "node:crypto";
 import { CoreError } from "../core/errors";
+import { byRequest } from "../messaging/store";
+import type { Message } from "../messaging/types";
 import type { Ctx } from "../types";
 import { anchorSchema, type Anchor } from "./anchor";
 import { canvasDatabase, getProject } from "./store";
@@ -100,6 +102,34 @@ export function agentThread(t: Thread): Thread | null {
   return comments.some(c => c.author === HUMAN) ? { ...t, comments } : null;
 }
 
+/** The message that carries a batch, if one was sent. */
+const batchMessageOf = (ctx: Ctx, batchId: string): Message | null => byRequest(ctx, HUMAN, `canvas:${batchId}`);
+/** The message was claimed by a turn of its recipient, or read. */
+export const taken = (m: Pick<Message, "status"> | null): boolean => m?.status === "delivered" || m?.status === "read";
+
+/** Notes which undelivered comments this agent was shown. It may not have received them: they count as delivered once it acts on them. */
+export function noteShown(ctx: Ctx, threads: Thread[], participant: string): void {
+  const ids = threads.flatMap(t => t.comments.filter(c => c.undelivered).map(c => c.id));
+  if (ids.length) canvasDatabase(ctx).query("UPDATE canvas_comments SET handed_to = ? WHERE id IN (SELECT value FROM json_each(?))").run(participant, JSON.stringify(ids));
+}
+
+/**
+ * Marks delivered the thread's sent comments whose message was taken (`by` narrows it to that agent's) or
+ * that `by` was shown. Returns whether any sent comment is left undelivered.
+ */
+export function markReceived(ctx: Ctx, threadId: string, by: string | null): boolean {
+  const db = canvasDatabase(ctx);
+  const due = db.query<{ id: string; batch_id: string | null; handed_to: string | null }, [string, string]>(
+    "SELECT id, batch_id, handed_to FROM canvas_comments WHERE thread_id = ? AND author = ? AND sent = 1 AND delivered = 0").all(threadId, HUMAN);
+  const left = due.filter(c => {
+    if (by !== null && c.handed_to === by) return false;
+    const m = c.batch_id === null ? null : batchMessageOf(ctx, c.batch_id);
+    return !(m && taken(m) && (by === null || m.to === by));
+  });
+  for (const c of due) if (!left.includes(c)) db.query("UPDATE canvas_comments SET delivered = 1 WHERE id = ?").run(c.id);
+  return left.length > 0;
+}
+
 /** A new open draft thread with its first comment. Does not move the project revision. */
 export function addThread(ctx: Ctx, projectId: string, anchor: Anchor, text: string, author: string): Thread {
   anchor = checkAnchor(anchor);
@@ -139,7 +169,10 @@ export function replyThread(ctx: Ctx, threadId: string, text: string, author: st
   }).immediate();
 }
 
-/** `addressed` needs the revision that addresses it; `by` is recorded as the addresser. Other states clear that record. */
+/**
+ * `addressed` needs the revision that addresses it; `by` is recorded as the addresser. Other states clear that
+ * record. An agent addresses only the comments it has: with another one sent, the thread stays queued for it.
+ */
 export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, by: string, opts: { revision?: string; expectRev?: number } = {}): Thread {
   if (!THREAD_STATES.includes(state)) throw new CoreError("invalid_input", `unknown thread state ${String(state)}`);
   checkAuthor(by);
@@ -153,10 +186,11 @@ export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, b
     checkRev(cur, opts.expectRev);
     if (by !== HUMAN && cur.state === "resolved") throw new CoreError("not_allowed", "The person resolved this comment thread.");
     const addressed = state === "addressed";
-    // An agent cannot have addressed what the person has not sent yet: it stays in the next send.
-    const unsent = by !== HUMAN && cur.delivery === "draft";
+    // An agent cannot have addressed what the person has not sent yet, or what has not reached it.
+    const missed = addressed && by !== HUMAN && markReceived(ctx, threadId, by);
+    const unsettled = by !== HUMAN && (cur.delivery === "draft" || missed && cur.delivery === "queued");
     db.query("UPDATE canvas_threads SET state = ?, delivery = ?, addressed_by = ?, addressed_revision = ?, rev = rev + 1, updated_at = ? WHERE id = ?")
-      .run(state, addressed && !unsent ? "addressed" : cur.delivery, addressed ? by : null, addressed ? opts.revision! : null, ctx.now, threadId);
+      .run(state, addressed && !unsettled ? "addressed" : cur.delivery, addressed ? by : null, addressed ? opts.revision! : null, ctx.now, threadId);
     return load(db, threadId);
   }).immediate();
 }
@@ -177,6 +211,7 @@ export function setDelivery(ctx: Ctx, threadIds: string[], state: DeliveryState,
        WHERE id = ?5 AND (?6 IS NULL OR delivery = ?6) AND (?7 IS NULL OR batch_id = ?7)`,
     ).run(state, opts.sentTo ?? null, opts.batch ?? null, ctx.now, id, opts.from ?? null, opts.ofBatch ?? null).changes > 0;
     if (changed && sent) db.query("UPDATE canvas_comments SET sent = 1, delivered = MAX(delivered, ?) WHERE thread_id = ?").run(delivered, id);
+    if (changed && opts.batch) db.query("UPDATE canvas_comments SET batch_id = ? WHERE thread_id = ? AND delivered = 0").run(opts.batch, id);
     return changed;
   })).immediate();
 }

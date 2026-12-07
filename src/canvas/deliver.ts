@@ -8,7 +8,6 @@ import { isClosed } from "../messaging/closed";
 import { sendMessage, type SendInput, type SendResult } from "../messaging/send";
 import { byRequest, markRead, releaseRequest } from "../messaging/store";
 import { turnWorktree, type Delivery } from "../messaging/turns";
-import type { Message } from "../messaging/types";
 import { directInputAvailable, send } from "../session/send";
 import type { SpawnRunner } from "../tasks/api";
 import { readTask, updateTask } from "../tasks/store";
@@ -17,7 +16,7 @@ import type { Ctx } from "../types";
 import { SELECTOR_MAX, TEXT_MAX } from "./anchor";
 import { ATTACH_STALE_S, attach, attachmentOf, detach, isWaiting } from "./attach";
 import { HANDED } from "./attention";
-import { listThreads, newBatchId, setDelivery, type Thread } from "./comments";
+import { listThreads, markReceived, newBatchId, noteShown, setDelivery, taken, type Thread } from "./comments";
 import { canvasDatabase, getProject, type ProjectRow } from "./store";
 import { taskView } from "./views";
 
@@ -198,6 +197,11 @@ function trim(ctx: Ctx, row: RawBatch): { live: string[]; changed: string[] } {
     // A resolved comment is a draft again, so it can be sent if the person reopens it.
     const changed = setDelivery(ctx, mine.filter(t => t.state === "resolved").map(t => t.id), "draft");
     if (keep.length !== (JSON.parse(row.thread_ids) as string[]).length) {
+      // What leaves is no longer brought by this batch's next message, unless the last one was taken.
+      for (const id of (JSON.parse(row.thread_ids) as string[]).filter(id => !keep.includes(id))) {
+        markReceived(ctx, id, null);
+        db.query("UPDATE canvas_comments SET batch_id = NULL WHERE batch_id = ? AND thread_id = ?").run(row.id, id);
+      }
       retract(ctx, row.id);
       db.query("UPDATE canvas_batches SET thread_ids = ? WHERE id = ?").run(JSON.stringify(keep), row.id);
     }
@@ -242,6 +246,7 @@ function openBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[
     const id = newBatchId();
     db.query(`INSERT INTO canvas_batches(id, project_id, view, thread_ids, path, target, sender, state, error, at, delivered_at, claimed_at)
       VALUES(?,?,?,?,'queued',NULL,?,'queued',NULL,?,NULL,?)`).run(id, projectId, view, JSON.stringify(sending), SENDER, ctx.now, ctx.now);
+    for (const t of sending) markReceived(ctx, t, null); // the new message leaves out what an earlier one brought
     setDelivery(ctx, sending, "queued", { batch: id });
     for (const r of open) if (!busy.includes(r)) reset.push(...trim(ctx, r).changed);
     return { id, projectId, view, threadIds: sending, path: "queued", target: null, at: ctx.now };
@@ -259,6 +264,8 @@ function settle(ctx: Ctx, batch: Batch, out: Outcome, deps: DeliverDeps): Batch 
   const changed = db.transaction((): string[] => {
     const moved = db.query("UPDATE canvas_batches SET path = ?, target = ?, error = ?, state = ?, delivered_at = ?, claimed_at = NULL WHERE id = ? AND state = 'queued'")
       .run(out.path, out.target, out.error ?? null, delivered ? "delivered" : "queued", delivered ? ctx.now : null, batch.id).changes > 0;
+    // Whatever its thread's state is by now, a comment in this batch arrived.
+    if (moved && delivered) db.query("UPDATE canvas_comments SET delivered = 1 WHERE batch_id = ? AND thread_id IN (SELECT value FROM json_each(?))").run(batch.id, JSON.stringify(batch.threadIds));
     // Only this batch's threads still queued: one the person replied to or sent again belongs to that newer
     // batch, and one an agent addressed stays addressed.
     return moved && delivered ? setDelivery(ctx, batch.threadIds, "delivered", { from: "queued", ofBatch: batch.id, sentTo: out.target ?? undefined }) : [];
@@ -314,9 +321,6 @@ const WAIT_REASONS: Partial<Record<Delivery, string>> = {
 const GONE_REASONS = ["msg_worktree_unavailable", "msg_node_closed"];
 const isGone = (e: unknown): boolean => e instanceof CoreError && e.code === "conflict" && GONE_REASONS.includes(String(e.data?.reason));
 const reasonOf = (e: unknown): string => line(e instanceof Error ? e.message : String(e), 300);
-
-/** The batch's message was claimed by a turn of its recipient, or read. */
-const taken = (m: Pick<Message, "status"> | null): boolean => m?.status === "delivered" || m?.status === "read";
 
 /** Withdraws the batch's message unless its recipient took it, so the comments can go elsewhere without reaching two agents. */
 function retract(ctx: Ctx, batchId: string): void {
@@ -495,7 +499,9 @@ export function takeComments(ctx: Ctx, projectId: string, view: string, lease: s
     db.query("UPDATE canvas_batches SET target = ?1, error = ?2, handed_at = COALESCE(?4, handed_at), handed_to = ?3, claimed_at = NULL WHERE id = ?5").run(a.participant, PICKUP, lease, handedTo(ctx, id) ? null : ctx.now, id);
     ids.push(...live);
   }
-  return threadsById(ctx, projectId, ids);
+  const threads = threadsById(ctx, projectId, ids);
+  noteShown(ctx, threads, a.participant);
+  return threads;
 }
 
 /** Names one takeComments result, for the agent to pass back as `confirm`. Null for an empty one. */
