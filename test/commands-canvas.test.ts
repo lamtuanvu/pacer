@@ -8,6 +8,7 @@ import { canvasCmd } from "../src/commands/canvas";
 import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
 
+const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id>";
 const HUMAN = { participant: "human" };
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, file: `${id}.html`, title: id.toUpperCase(), x: 0, y: 0, w: 400, h: 300, status: "draft", ...extra });
 
@@ -36,8 +37,7 @@ test("the command is registered with the exact usage", () => {
 test("an unknown subcommand prints the usage and exits 2", async () => {
   const r = await canvasCmd(["bogus"], cliCtx());
   expect(r.code).toBe(2);
-  expect(r.err).toContain("usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board set <id> <board>");
-  expect(r.err).toContain("close <id>");
+  expect(r.err).toBe(`pacer: ${USAGE_TEXT}`);
   const none = await canvasCmd([], cliCtx());
   expect(none.code).toBe(2);
 });
@@ -144,4 +144,24 @@ test("printed fields from boards and projects pass through the terminal sanitize
   expect(boards.out).not.toContain("\u001b");
   const list = await canvasCmd(["list"], ctx);
   expect(list.out).not.toContain("\u001b");
+});
+
+test("board get prints status, view, problem, hash and preview; --view and --json work", async () => {
+  const { ctx, id } = await fixture();
+  const r = await canvasCmd(["board", "get", id, "a"], ctx);
+  expect(r.code).toBe(0);
+  expect(r.out).toMatch(/^a\s+draft\s+base\s+-\s+A$/m);
+  expect(r.out).toMatch(/hash [0-9a-f]{64}/);
+  expect(r.out).toContain("preview /canvas-preview/");
+  const j = JSON.parse((await canvasCmd(["board", "get", id, "a", "--view", "base", "--json"], ctx)).out);
+  expect(j.id).toBe("a");
+  expect(j.preview_url).toContain("/canvas-preview/");
+});
+
+test("board set --variant-of sets and none clears", async () => {
+  const { ctx, id } = await fixture();
+  const set = await canvasCmd(["board", "set", id, "b", "--variant-of", "a", "--json"], ctx);
+  expect(JSON.parse(set.out).boards.find((b: { id: string }) => b.id === "b").variantOf).toBe("a");
+  const clear = await canvasCmd(["board", "set", id, "b", "--variant-of", "none", "--json"], ctx);
+  expect(JSON.parse(clear.out).boards.find((b: { id: string }) => b.id === "b").variantOf).toBeUndefined();
 });

@@ -12,7 +12,7 @@ import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
 import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 
-const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id>";
+const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id>";
 
 /** Test hook: sees every operation call in order. */
 export interface CanvasDeps extends OpDeps { onCall?: (op: string, params: Record<string, unknown>) => void }
@@ -29,6 +29,11 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
 
 const projectLine = (p: Pick<ProjectRow, "id" | "name" | "root" | "rev" | "indexError">, extra: string[] = []): string =>
   terminalLine([p.id, p.name, `rev ${p.rev}`, p.root, ...extra, ...(p.indexError ? [`index error: ${p.indexError}`] : [])].join("  "));
+
+const isoOrRaw = (at: number): string => {
+  const d = new Date(at);
+  return Number.isNaN(d.getTime()) ? String(at) : d.toISOString();
+};
 
 const boardLine = (b: BoardState): string =>
   terminalLine([b.id, b.status, b.view, b.problem ?? "-", b.title].join("  "));
@@ -87,13 +92,20 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
     }
     if (sub === "board") {
       const [action, ...more] = rest;
+      if (action === "get") {
+        const { pos, flags } = commandArgs(more, ["view"], ["json"]);
+        if (pos.length !== 2) throw Error(USAGE);
+        const b = await call(ctx, "canvas.board.get", { id: pos[0], board: pos[1], ...(typeof flags.view === "string" ? { view: flags.view } : {}) }, deps) as BoardState & { preview_url?: string };
+        return ok(b, [boardLine(b), terminalLine(`hash ${b.hash ?? "-"}`), terminalLine(`preview ${b.preview_url ?? "-"}`)].join("\n"));
+      }
       if (action === "set") {
-        const { pos, flags } = commandArgs(more, ["title", "status", "x", "y", "w", "h", "section", "viewport"], ["json"]);
+        const { pos, flags } = commandArgs(more, ["title", "status", "x", "y", "w", "h", "section", "viewport", "variant-of"], ["json"]);
         if (pos.length !== 2) throw Error(USAGE);
         if (flags.status !== undefined && !["draft", "ready", "approved"].includes(String(flags.status))) throw Error(USAGE);
         if (flags.viewport !== undefined && !["phone", "tablet", "desktop"].includes(String(flags.viewport))) throw Error(USAGE);
         const change: Record<string, unknown> = {};
         for (const key of ["title", "status", "section", "viewport"]) if (flags[key] !== undefined) change[key] = String(flags[key]);
+        if (flags["variant-of"] !== undefined) change.variant_of = flags["variant-of"] === "none" ? null : String(flags["variant-of"]);
         for (const key of ["x", "y", "w", "h"]) { const n = num(flags, key); if (n !== undefined) change[key] = n; }
         if (!Object.keys(change).length) throw Error(USAGE);
         const state = await call(ctx, "canvas.board.set", { id: pos[0], board: pos[1], expect_rev: await rev(ctx, pos[0]!, deps), ...change }, deps) as ProjectState;
@@ -111,7 +123,7 @@ export async function canvasCmd(args: string[], ctx: Ctx, deps: CanvasDeps = {})
       const { pos } = commandArgs(rest, [], ["json"]);
       if (pos.length !== 2) throw Error(USAGE);
       const got = await call(ctx, "canvas.board.revisions", { id: pos[0], board: pos[1] }, deps) as { revisions: RevisionRow[] };
-      return ok(got, got.revisions.map(r => terminalLine(`${r.hash}  ${r.author}  ${new Date(r.at).toISOString()}`)).join("\n"));
+      return ok(got, got.revisions.map(r => terminalLine(`${r.hash}  ${r.author}  ${isoOrRaw(r.at)}`)).join("\n"));
     }
     if (sub === "restore") {
       const { pos } = commandArgs(rest, [], ["json"]);

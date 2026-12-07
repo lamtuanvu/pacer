@@ -250,7 +250,8 @@ pacer canvas open <path>
 pacer canvas create <path> --name <name>
 pacer canvas show <id>
 pacer canvas boards <id>
-pacer canvas board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop]
+pacer canvas board get <id> <board> [--view <view>]
+pacer canvas board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none]
 pacer canvas board remove <id> <board>
 pacer canvas revisions <id> <board>
 pacer canvas restore <id> <board> <hash>
