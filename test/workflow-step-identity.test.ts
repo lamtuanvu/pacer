@@ -203,6 +203,8 @@ describe("a step worker's credential", () => {
       "dispatch.child", "dispatch.events", "dispatch.stop", "dispatch.tree", "dispatch.wait",
       "msg.close", "msg.inbox", "msg.log", "msg.policy", "msg.read", "msg.send", "msg.wait", "tree.status",
       "task.diff", "task.get", "task.log", "task.wait",
+      "canvas.project.open", "canvas.project.create", "canvas.project.get", "canvas.board.list", "canvas.board.get", "canvas.board.set",
+      "canvas.attach", "canvas.detach", "canvas.comment.list", "canvas.comment.reply", "canvas.comment.setState", "canvas.comment.wait",
     ].sort());
     const me = worker(ctx, own, credentials(ctx, own, "pwg"));
     for (const op of ["step.skip", "step.retry", "question.answer", "question.escalate", "question.get", "question.list", "run.stop", "run.start", "task.ask"]) {

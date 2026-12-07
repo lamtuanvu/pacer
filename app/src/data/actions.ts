@@ -43,6 +43,7 @@ export function uiHref(params: Record<string, unknown>): string {
     // The thread lives in the workspace's Messages panel.
     case "task": return id ? params.tab === "messages" ? `#/workspace?task=${id}&panel=messages` : `#/tasks/${id}${params.tab === "answer" ? "?tab=answer" : ""}` : "#/tasks";
     case "session": return id ? `#/workspace?task=${id}${params.tab === "messages" ? "&panel=messages" : ""}` : "#/tasks";
+    case "canvas": return id ? `#/canvas/${id}` : "#/canvas";
     case "settings": {
       const path = settingsPath(params.section);
       // An item about one agent opens that agent in Dispatcher › Agents.

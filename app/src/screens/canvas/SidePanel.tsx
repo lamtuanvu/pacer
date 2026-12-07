@@ -13,9 +13,11 @@ import { BOARD_STATUSES, type BoardStatus } from "../../../../src/canvas/schema"
 import type { RevisionRow } from "../../../../src/canvas/store";
 import { authorLabel, originWords, PROBLEM_WORDS, STATUS_WORDS } from "./BoardFrame";
 import { sectionTitle } from "./canvas-layout";
+import { ThreadPanel } from "./ThreadPanel";
+import type { Comments } from "./use-comments";
 import { boardKeyOf } from "./CanvasStage";
 
-export type CanvasPanelTab = "boards" | "revisions";
+export type CanvasPanelTab = "boards" | "revisions" | "comments";
 /** A revision with its 1-based number (oldest first) for display. */
 export type NumberedRevision = RevisionRow & { n: number };
 
@@ -140,8 +142,8 @@ function Revisions({ board, revisions, error, onCompare, onRestore, busy, compar
   </div>;
 }
 
-export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef }: {
-  boards: BoardState[]; sections: Map<string, string>; selected: BoardState | null; onSelect: (key: string) => void;
+export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef, comments }: {
+  comments: Comments; boards: BoardState[]; sections: Map<string, string>; selected: BoardState | null; onSelect: (key: string) => void;
   tab: CanvasPanelTab; onTab: (tab: CanvasPanelTab) => void;
   revisions: NumberedRevision[] | null; revisionsError: string | null;
   onStatus: (status: BoardStatus) => void;
@@ -154,11 +156,15 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   const key = selected ? boardKeyOf(selected) : null;
   return <div className="cv-panel">
     <PanelTabs id="cv-panel" label="Canvas panel" value={tab} onChange={t => onTab(t as CanvasPanelTab)}
-      tabs={[{ id: "boards", label: "Boards", badge: boards.length, badgeLabel: ["board", "boards"] }, { id: "revisions", label: "Revisions" }]} />
+      tabs={[{ id: "boards", label: "Boards", badge: boards.length, badgeLabel: ["board", "boards"] }, { id: "revisions", label: "Revisions" },
+        ...(comments.enabled ? [{ id: "comments", label: "Comments", badge: comments.threads.filter(t => t.state !== "resolved").length, badgeLabel: ["open comment", "open comments"] as const }] : [])]} />
     {tab === "boards"
       ? <div id="cv-panel-boards-panel" role="tabpanel" aria-labelledby="cv-panel-boards-tab" className="cv-panel__body">
         <BoardList boards={boards} sections={sections} selected={key} onSelect={onSelect} />
         {selected && <SelectedBoard board={selected} revisions={revisions} onStatus={onStatus} onShowRevisions={() => onTab("revisions")} busy={busy} />}
+      </div>
+      : tab === "comments" ? <div id="cv-panel-comments-panel" role="tabpanel" aria-labelledby="cv-panel-comments-tab" className="cv-panel__body">
+        <ThreadPanel comments={comments} boards={boards} selected={selected} revisions={revisions} onCompare={onCompare} />
       </div>
       : <div id="cv-panel-revisions-panel" role="tabpanel" aria-labelledby="cv-panel-revisions-tab" className="cv-panel__body">
         {selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} compareRef={compareRef} />

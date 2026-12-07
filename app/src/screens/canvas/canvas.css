@@ -10,7 +10,7 @@
 .cv-error { color: var(--bad-fg); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .cv-sep { width: var(--size-1); height: var(--size-20); background: var(--line); flex-shrink: 0; }
 /* The sizer is excluded (zero specificity): its width and height attributes are its CSS size, and WebKit relays out the shrink-to-fit board when they change only if no author width rule overrides them. */
-.cv svg:where(:not(.cv-sizer)) { width: var(--size-16); height: var(--size-16); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.cv svg:where(:not(.cv-sizer)):where(:not(.cv-outline)) { width: var(--size-16); height: var(--size-16); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 
 /* Toolbar */
 .cv-toolbar { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-40); padding: 0 var(--space-2\.5) 0 var(--space-3); border-bottom: 1px solid var(--line); background: var(--surface-card); flex-shrink: 0; flex-wrap: wrap; }
@@ -41,7 +41,7 @@
 .cv-banner__text { display: flex; flex-direction: column; gap: var(--space-half); min-width: 0; }
 
 /* Stage. Its data-theme scopes the colour tokens, so the Light/Dark choice holds whatever the app's theme is. */
-.cv-stage { position: relative; color: var(--ink); flex-grow: 1; min-width: 0; min-height: var(--size-360); overflow: hidden; background-color: var(--surface-lane); background-image: radial-gradient(var(--line) var(--size-1), transparent var(--size-1)); background-size: var(--space-5) var(--space-5); touch-action: none; cursor: grab; user-select: none; }
+.cv-stage { position: relative; color: var(--ink); flex-grow: 1; min-width: 0; min-height: var(--size-360); overflow: clip; background-color: var(--surface-lane); background-image: radial-gradient(var(--line) var(--size-1), transparent var(--size-1)); background-size: var(--space-5) var(--space-5); touch-action: none; cursor: grab; user-select: none; }
 .cv-stage[data-theme="light"] { color-scheme: light; }
 .cv-stage[data-theme="dark"] { color-scheme: dark; }
 .cv-stage.is-dragging { cursor: grabbing; }
@@ -65,6 +65,33 @@
 .cv-sizer { display: block; }
 .cv-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: var(--surface-page); pointer-events: none; }
 .cv-board.is-selected .cv-frame { pointer-events: auto; }
+/* Comment mode: the canvas gets the pointer, so a click picks and a drag still pans. */
+.cv-stage.is-commenting .cv-board .cv-frame, .cv-stage.is-writing .cv-board .cv-frame { pointer-events: none; }
+.cv-stage.is-commenting .cv-board { cursor: crosshair; }
+.cv-pins { position: absolute; inset: 0; pointer-events: none; }
+.cv-pins > button { position: absolute; left: 0; top: 0; pointer-events: auto; }
+.cv-pins > .is-selected { z-index: var(--layer-base); }
+.cv-pins > span { position: absolute; left: 0; top: 0; }
+.cv-pins > .cv-unplaced { left: auto; right: var(--space-1\.5); top: var(--space-1\.5); pointer-events: auto; }
+.cv-unplaced button { border-style: dashed; border-color: var(--ink); background: var(--surface-page); white-space: nowrap; }
+.cv-pins > .cv-away { position: absolute; left: 0; bottom: 0; z-index: var(--layer-sticky); width: max-content; max-width: max(100%, var(--size-200)); box-sizing: border-box; pointer-events: auto; cursor: auto; }
+.cv-away { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1\.5); padding: var(--space-1\.5) var(--space-2); border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn-fg); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.cv-outlines { position: absolute; inset: 0; overflow: hidden; }
+/* Two tones: the board under it may be any colour. */
+.cv-outline { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 1px solid var(--surface-page); outline: var(--stroke-focus) solid var(--focus); outline-offset: calc(-1px - var(--stroke-focus)); }
+.cv-outline__name { position: absolute; left: 0; top: 0; max-width: 100%; height: var(--size-20); padding: 0 var(--space-1\.5); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; outline: 1px solid var(--ink-on-ink); outline-offset: -1px; background: var(--ink); color: var(--ink-on-ink); font-size: var(--type-caption-size); line-height: var(--size-20); font-weight: var(--type-label-weight); }
+
+/* Comment mode banner and composer, over the canvas */
+.cv-mode { position: absolute; z-index: var(--layer-sticky); top: var(--space-2\.5); left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: var(--space-2); max-width: calc(100% - var(--space-6)); box-sizing: border-box; margin: 0; padding: var(--space-1) var(--space-3); border: 1px solid var(--ink); border-radius: var(--radius-sm); background: var(--surface-card); box-shadow: var(--shadow-popover); white-space: nowrap; pointer-events: none; }
+.cv-mode span { color: var(--ink-secondary); }
+.cv-chip-state { padding-left: var(--space-2); border-left: 1px solid currentColor; }
+.cv-composer { position: absolute; z-index: var(--layer-overlay); left: 0; top: 0; box-sizing: border-box; width: calc(var(--size-280) + var(--space-2)); max-width: calc(100% - var(--space-4)); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-card); box-shadow: var(--shadow-popover); cursor: auto; user-select: text; touch-action: auto; }
+.cv-compose { display: flex; flex-direction: column; gap: var(--space-2); }
+.cv-compose__where { color: var(--ink-secondary); font-size: var(--type-caption-size); line-height: var(--type-caption-line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-compose textarea, .cv-thread textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.cv-compose p, .cv-comments p { margin: 0; }
+.cv-compose__actions { display: flex; align-items: center; gap: var(--space-2); }
+.cv-compose__keys { margin-left: auto; white-space: nowrap; }
 .cv-incoming { display: inline-flex; align-items: center; height: var(--size-18); padding: 0 var(--space-1\.5); border: 1px dashed var(--ink-muted); border-radius: var(--radius-xs); font-size: var(--type-label-size); font-weight: var(--type-label-weight); color: var(--ink); flex-shrink: 0; }
 .cv-placeholder, .cv-problem { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); padding: var(--space-4); text-align: center; overflow: hidden; }
 .cv-placeholder { background: var(--surface-card); }
@@ -97,6 +124,29 @@
 .cv-selected__facts { display: flex; flex-direction: column; gap: var(--space-half); }
 .cv-selected__title { margin: 0; font-size: var(--type-sheet-body-size); line-height: var(--type-sheet-body-line); font-weight: var(--type-headline-weight); }
 .cv-selected__status { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1\.5); }
+/* The list scrolls above the send bar, so the bar never covers it. With too little room the whole panel scrolls. */
+.cv-comments { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
+.cv-agent { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3\.5); border-bottom: 1px solid var(--line); }
+.cv-agent__dot { box-sizing: border-box; width: var(--size-10); height: var(--size-10); flex-shrink: 0; border: var(--stroke-focus) solid var(--ink-muted); border-radius: var(--radius-full); }
+.cv-agent--waiting .cv-agent__dot { border-color: var(--good-fill); background: var(--good-fill); }
+.cv-comments__list { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); flex: 1 0 var(--size-200); overflow: auto; padding: var(--space-2) var(--space-1\.5); }
+.cv-comments__list > * { flex-shrink: 0; }
+.cv-comments__list > [role="group"] { align-self: flex-start; margin: 0 var(--space-2); }
+.cv-comments__list h3 { margin: 0; }
+.cv-comments__list .pc-disclosure { padding: var(--space-2); }
+.cv-comments__none, .cv-comments__empty { padding: var(--space-2); }
+.cv-comments__empty { display: flex; flex-direction: column; gap: var(--space-2); }
+.cv-thread-item.is-open { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-page); }
+.cv-thread { display: flex; flex-direction: column; gap: var(--space-2\.5); padding: var(--space-2) var(--space-2) var(--space-3); }
+.cv-message__by { display: flex; align-items: center; gap: var(--space-1\.5); }
+.cv-message__text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cv-addressed { padding: var(--space-2); border-radius: var(--radius-sm); background: var(--surface-lane); }
+.cv-linkish { text-decoration: underline; }
+.cv-changed, .cv-queued { padding: var(--space-2) var(--space-2\.5); border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn-fg); overflow-wrap: anywhere; }
+.cv-queued { display: flex; flex-direction: column; gap: var(--space-2); }
+.cv-thread__actions { display: flex; align-items: center; gap: var(--space-2); }
+.cv-send { display: flex; flex-shrink: 0; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-3\.5); border-top: 1px solid var(--line); background: var(--surface-card); }
+.cv-send__mode { display: flex; align-items: center; gap: var(--space-2); }
 .cv-revisions { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2\.5) var(--space-2); }
 .cv-revisions__head { display: flex; align-items: center; gap: var(--space-1\.5); padding: 0 var(--space-2); }
 .cv-revisions__head strong { flex-grow: 1; }
@@ -116,6 +166,15 @@
 .cv-compare .cv-frame { pointer-events: auto; }
 
 @media (max-width: 767px) {
+  .cv-hint { display: none; }
+  /* The page scrolls as one: nothing sticks over the list, and the Ask pacer button (also in Search) gives way. */
+  .cv-inline-panel, .cv-panel__body { overflow: visible; }
+  .cv-send__mode .cv-cap { display: none; }
+  .cv-comments, .cv-comments__list { flex: none; overflow: visible; }
+  .cv-comments__list .pc-disclosure > summary { min-height: var(--control-touch); }
+  .pc-work-wrap:has(.cv-comments) .pc-aurora-launcher[aria-expanded="false"] { display: none; }
+  .cv-mode { left: var(--space-3); right: var(--space-3); transform: none; justify-content: center; }
+  .cv-compose__actions { flex-direction: column; align-items: stretch; }
   .cv-body { flex-direction: column; }
   .cv-inline-panel { width: auto; border-left: 0; border-top: 1px solid var(--line); }
 }

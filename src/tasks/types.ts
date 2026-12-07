@@ -397,6 +397,8 @@ export interface TaskRecord {
   fromPanel?: boolean;
   /** The diagnostics check this task was started to fix (`doctor.fix.delegate`). */
   diagnosticCheck?: string;
+  /** The canvas comment batch this task was started for. */
+  canvas?: { projectId: string; view: string; batchId: string };
   /** The rerun of `diagnosticCheck` after the task was accepted; passed only if the check passes. */
   diagnosticRecheck?: { at: number; passed: boolean; level: "ok" | "warn" | "fail" | "info" | null; detail: string };
   childPid?: number;

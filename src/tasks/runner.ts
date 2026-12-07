@@ -121,7 +121,9 @@ export function needsDirectBackend(task: TaskRecord, strict: boolean): boolean {
 
 async function finish(ctx: Ctx, id: string, result: TaskResult): Promise<TaskRecord> {
   if (getWork(ctx,id) && result.status === "done" && pendingChildren(ctx,id).length) result = {...result,status:"needs_input",report:result.report+"\nRequired child work needs review before this task can complete."};
-  const finished = await withTaskLockAsync(ctx, id, () => updateTask(ctx, id, (t) => {
+  // ctx.now is when this runner started; a question is settled now, so every message sent before it is told from a reply to it.
+  const settling = () => result.status === "needs_input" ? { ...ctx, now: Math.max(ctx.now, Date.now() / 1000) } : ctx;
+  const finished = await withTaskLockAsync(ctx, id, () => updateTask(settling(), id, (t) => {
     const stoppedByUser = userStopped(t);
     if (t.executorProvider && t.stopPending) {
       const receipt = t.executorExitReceipt, run = t.run, pending = t.stopPending;

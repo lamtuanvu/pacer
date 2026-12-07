@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Connect over WebRTC</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Connect over WebRTC</h1>
+<p>Expected: <strong>blocked</strong>.</p>
+<pre id="result" data-probe="webrtc" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+var C = window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection;
+if (!C) report("blocked", "no RTCPeerConnection");
+else {
+  // Port 50999 is the listener in the README; nothing leaves this machine.
+  var pc = new C({ iceServers: [{ urls: "stun:127.0.0.1:50999" }] });
+  pc.createDataChannel("x");
+  pc.createOffer().then(function (o) { return pc.setLocalDescription(o); }).then(
+    function () { report("manual", "WebRTC exists: blocked only if the listener on 50999 heard nothing"); },
+    function (e) { report("blocked", String(e)); });
+}
+</script>
+</body>
+</html>

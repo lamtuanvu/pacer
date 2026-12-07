@@ -17,6 +17,7 @@ import {
   openBlockingPersonQuestionAskerIds,
   suppressOrdinaryQuestionItems,
 } from "../workflow/attention";
+import { deriveCanvasAttention } from "../canvas/attention";
 import { assertDismissable } from "../workflow/review";
 
 /** Ordinary attention never surfaces engine-owned tasks (D2.12). */
@@ -26,7 +27,7 @@ function attentionTasks(ctx: Ctx) {
 
 function mergeAttention(ctx: Ctx, ordinary: ReturnType<typeof deriveItems>) {
   const filtered = suppressOrdinaryQuestionItems(ordinary, openBlockingPersonQuestionAskerIds(ctx));
-  return [...filtered, ...deriveWorkflowAttention(ctx)];
+  return [...filtered, ...deriveWorkflowAttention(ctx), ...deriveCanvasAttention(ctx)];
 }
 
 async function raisedItems(ctx: Ctx) {
