@@ -77,7 +77,8 @@ export function canvasDatabase(ctx: Ctx): Database {
       CREATE INDEX IF NOT EXISTS canvas_comments_thread ON canvas_comments(thread_id, seq);
       CREATE TABLE IF NOT EXISTS canvas_batches(
         id TEXT PRIMARY KEY, project_id TEXT NOT NULL, view TEXT NOT NULL, thread_ids TEXT NOT NULL, path TEXT NULL,
-        target TEXT NULL, sender TEXT NOT NULL, state TEXT NOT NULL, error TEXT NULL, at REAL NOT NULL, delivered_at REAL NULL, claimed_at REAL NULL);
+        target TEXT NULL, sender TEXT NOT NULL, state TEXT NOT NULL, error TEXT NULL, at REAL NOT NULL, delivered_at REAL NULL, claimed_at REAL NULL,
+        handed_to TEXT NULL, handed_at REAL NULL);
       CREATE TABLE IF NOT EXISTS canvas_attachments(
         project_id TEXT NOT NULL, view TEXT NOT NULL, lease TEXT NOT NULL, participant TEXT NOT NULL, task_id TEXT NULL,
         hook_family TEXT NULL, kind TEXT NOT NULL DEFAULT 'session', ref TEXT NOT NULL DEFAULT '',

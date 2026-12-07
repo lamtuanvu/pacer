@@ -146,12 +146,13 @@ test("Rust raises the same undelivered canvas comment items as TS", async () => 
   canvasDatabase(ctx).query("INSERT INTO canvas_batches(id,project_id,view,thread_ids,sender,state,at) VALUES(?,?,?,?,'human','queued',?)").run(id,project.id,view,JSON.stringify(ids),at);
   return ids;
  };
- queue("cbt_1","base",2,ctx.now-400);queue("cbt_2","base",1,ctx.now-300);queue("cbt_3","task:t-1",1,ctx.now-300.5);queue("cbt_4","checkout:x",1,ctx.now-299);
+ queue("cbt_1","base",2,ctx.now-400);queue("cbt_2","base",1,ctx.now-300);queue("cbt_3","task:t-1",1,ctx.now-300.5);canvasDatabase(ctx).query("UPDATE canvas_batches SET target='task:t-1' WHERE id='cbt_3'").run();queue("cbt_4","checkout:x",1,ctx.now-299);
  for(const t of queue("cbt_5","checkout:y",1,ctx.now-400))setThreadState(ctx,t,"resolved","human");
  const expected=await liveSnapshot(ctx,options);
  const items=expected.snapshot.attention.filter(i=>i.kind==="canvas_delivery");
  expect(items.map(i=>i.id)).toEqual([`canvas_delivery:${project.id}/base`,`canvas_delivery:${project.id}/task:t-1`]);
  expect(items[0]!.detail).toStartWith("3 comments on “Café");
+ expect(items[1]!.detail).toStartWith("The agent has not picked up 1 comment on “Café");
  const actual=await rustSnapshot(ctx,expected,options,3) as typeof expected;
  expect(JSON.stringify(actual.snapshot.attention)).toBe(JSON.stringify(expected.snapshot.attention));
  const {liveV2Snapshot}=await import("../src/api/events");

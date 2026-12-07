@@ -25,16 +25,16 @@ fn a_view_with_comments_queued_for_300_seconds_raises_one_item() {
     db.execute_batch(&format!(
         "CREATE TABLE canvas_projects(id TEXT, name TEXT);
          CREATE TABLE canvas_threads(id TEXT, delivery TEXT, state TEXT, batch_id TEXT);
-         CREATE TABLE canvas_batches(id TEXT, project_id TEXT, view TEXT, thread_ids TEXT, state TEXT, at REAL);
+         CREATE TABLE canvas_batches(id TEXT, project_id TEXT, view TEXT, thread_ids TEXT, state TEXT, at REAL, target TEXT);
          INSERT INTO canvas_projects VALUES('cnv_a', 'Site');
          INSERT INTO canvas_threads VALUES
            ('t1','queued','open','b1'),('t2','queued','addressed','b2'),('t3','draft','open','b1'),
            ('t4','delivered','open','b4'),('t5','queued','resolved','b3');
          INSERT INTO canvas_batches VALUES
-           ('b1','cnv_a','base','[\"t1\",\"t3\"]','queued',{NOW}),
-           ('b2','cnv_a','base','[\"t2\"]','queued',{NOW}),
-           ('b3','cnv_a','task:t-1','[\"t5\"]','queued',{NOW}),
-           ('b4','cnv_a','checkout:x','[\"t4\"]','delivered',{NOW});"
+           ('b1','cnv_a','base','[\"t1\",\"t3\"]','queued',{NOW},NULL),
+           ('b2','cnv_a','base','[\"t2\"]','queued',{NOW},NULL),
+           ('b3','cnv_a','task:t-1','[\"t5\"]','queued',{NOW},NULL),
+           ('b4','cnv_a','checkout:x','[\"t4\"]','delivered',{NOW},NULL);"
     ))
     .expect("seed");
 
@@ -54,6 +54,17 @@ fn a_view_with_comments_queued_for_300_seconds_raises_one_item() {
             })]
         );
     }
+    db.execute(
+        "UPDATE canvas_batches SET target='task:t-1' WHERE id='b1'",
+        [],
+    )
+    .expect("holder");
+    let held = items(&ctx);
+    assert_eq!(held[0]["title"], "Design comments are not picked up yet");
+    assert_eq!(
+        held[0]["detail"],
+        "The agent has not picked up 2 comments on “Site” yet. pacer keeps trying."
+    );
     db.execute("UPDATE canvas_batches SET state='delivered'", [])
         .expect("deliver");
     assert!(items(&ctx).is_empty());

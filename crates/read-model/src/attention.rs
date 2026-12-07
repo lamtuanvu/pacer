@@ -1415,7 +1415,7 @@ fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
     };
     // The statement does not prepare until the canvas tables exist.
     let Ok(mut stmt) = db.prepare(
-        "SELECT b.project_id, b.view, p.name, MIN(b.at), COUNT(DISTINCT t.id)
+        "SELECT b.project_id, b.view, p.name, MIN(b.at), COUNT(DISTINCT t.id), MAX(b.target)
          FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id
          JOIN canvas_threads t ON t.batch_id = b.id AND t.delivery = 'queued' AND t.state <> 'resolved'
          WHERE b.state = 'queued' AND ?1 - b.at >= 300
@@ -1432,13 +1432,23 @@ fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
             format!(" ({view})")
         };
         let s = if n == 1 { "" } else { "s" };
+        let what = format!("{n} comment{s} on “{name}”{place}");
+        let (title, detail) = if r.get::<_, Option<String>>(5)?.is_some() {
+            (
+                "Design comments are not picked up yet",
+                format!("The agent has not picked up {what} yet. pacer keeps trying."),
+            )
+        } else {
+            (
+                "Design comments are not delivered",
+                format!("{what} did not reach an agent. pacer keeps trying."),
+            )
+        };
         Ok(item(
             "canvas_delivery",
             &format!("{project}/{view}"),
-            "Design comments are not delivered",
-            &format!(
-                "{n} comment{s} on “{name}”{place} did not reach an agent. pacer keeps trying."
-            ),
+            title,
+            &detail,
             vec![open("Open canvas", json!({"view":"canvas","id":project}))],
             ctx.now,
             json!({"since":number(at),"raisedAt":number(at)}),

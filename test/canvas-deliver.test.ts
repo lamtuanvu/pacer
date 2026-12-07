@@ -7,7 +7,7 @@ import { applyStore } from "../src/attention/store";
 import { deriveCanvasAttention } from "../src/canvas/attention";
 import { ATTACH_STALE_S, attach, attachmentOf, detach, markWaiting } from "../src/canvas/attach";
 import { addThread, listThreads, replyThread, setThreadState, type Anchor, type Thread } from "../src/canvas/comments";
-import { batchMessage, deliverDeps, deliveryTick, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../src/canvas/deliver";
+import { batchMessage, confirmComments, deliverDeps, deliveryTick, handOverId, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../src/canvas/deliver";
 import { canvasDatabase, getProject, openProject } from "../src/canvas/store";
 import type { SendInput } from "../src/messaging/send";
 import { promptHook } from "../src/messaging/hooks";
@@ -133,13 +133,15 @@ test("an unreachable agent leaves the batch queued; one attention item after 300
   expect(await at(299)).toEqual([]);
   const [first, ...more] = await at(300);
   expect(more).toEqual([]);
-  expect(first).toMatchObject({ id: `canvas_delivery:${id}/base`, kind: "canvas_delivery", notify: "important", detail: "1 comment on “Site” did not reach an agent. pacer keeps trying." });
+  expect(first).toMatchObject({ id: `canvas_delivery:${id}/base`, kind: "canvas_delivery", notify: "important", detail: "The agent has not picked up 1 comment on “Site” yet. pacer keeps trying." });
   expect(await at(600)).toEqual([first!]);
   expect([deps.calls.lane, deps.calls.message, deps.calls.delegate]).toEqual([[], [], []]);
   // The agent comes back and waits: its wait call takes the comments, and the item clears.
   const a = attach(ctx, id, "base", { kind: "session", ref: "s", participant: "external:local" });
   markWaiting(ctx, id, "base", a.lease, ctx.now + 1000);
-  expect(takeComments(ctx, id, "base", a.lease).map(t => t.id)).toEqual([c]);
+  const got = takeComments(ctx, id, "base", a.lease);
+  expect(got.map(t => t.id)).toEqual([c]);
+  confirmComments(ctx, id, "base", a.lease, { handOver: handOverId(ctx, got)! });
   expect(await at(601)).toEqual([]);
   expect(thread(ctx, id, c).delivery).toBe("delivered");
 });
@@ -147,6 +149,8 @@ test("an unreachable agent leaves the batch queued; one attention item after 300
 test("no attached agent leaves the batch queued", async () => {
   const { ctx, id } = setup();
   expect(await sendBatch(ctx, id, "base", [comment(ctx, id)], fakes())).toMatchObject({ path: "queued", target: null, error: "No agent is attached." });
+  ctx.now += 300;
+  expect(deriveCanvasAttention(ctx)).toMatchObject([{ title: "Design comments are not delivered", detail: "1 comment on “Site” did not reach an agent. pacer keeps trying." }]);
 });
 
 test("an accepted task: the person's comments start a new task that later comments follow", async () => {
@@ -491,25 +495,59 @@ test("M6: a holder that ends first loses the message and attention is raised", a
   }
 });
 
-test("takeComments hands queued comments once, only to the lease's holder", async () => {
+test("takeComments hands queued comments to the lease's holder until it confirms them", async () => {
   const me = "external:claude-code:s1", { ctx, id } = setup(), c = comment(ctx, id), gone = comment(ctx, id), seen: string[][] = [];
   const deps = { ...fakes(), message: inboxed("pull") };
+  const changed: DeliverDeps["changed"] = (_c, _p, ids) => { seen.push(ids); };
   const a = attach(ctx, id, "base", { kind: "session", ref: "s", participant: me });
   const b = await sendBatch(ctx, id, "base", [c, gone], deps);
   setThreadState(ctx, gone, "resolved", "human");
   expect(() => takeComments(ctx, id, "base", "other")).toThrow("not attached");
-  expect(takeComments(ctx, id, "base", a.lease, { changed: (_c, _p, ids) => { seen.push(ids); } }).map(t => t.id)).toEqual([c]);
-  expect(seen).toEqual([[gone], [c]]);
-  expect(row(ctx, b)).toMatchObject({ state: "delivered", path: "session", target: me });
+  const take = (confirm?: string) => takeComments(ctx, id, "base", a.lease, { changed, confirm });
+  const first = take();
+  expect(first.map(t => t.id)).toEqual([c]);
+  expect(seen).toEqual([[gone]]);
+  // Not confirmed: no inbox copy beside the hand-over for a while, then the usual path again.
+  await deliveryTick(ctx, deps);
   expect(unread(ctx, me)).toEqual([]);
-  expect(takeComments(ctx, id, "base", a.lease)).toEqual([]);
-  // While a request is sending the comments, the wait call leaves them alone.
+  ctx.now += 300;
+  await deliveryTick(ctx, deps);
+  expect(unread(ctx, me)).toHaveLength(1);
+  expect(take().map(t => t.id)).toEqual([c]);
+  expect(unread(ctx, me)).toEqual([]);
+  // A comment sent since is handed over by the wait that confirms the first.
   const d = comment(ctx, id);
   await sendBatch(ctx, id, "base", [d], { ...deps, message: async (ctx, input) => {
-    expect(takeComments(ctx, id, "base", a.lease)).toEqual([]);
+    expect(take().map(t => t.id)).toEqual([c]); // being sent now
     return inboxed("pull")(ctx, input);
   } });
-  expect(takeComments(ctx, id, "base", a.lease).map(t => t.id)).toEqual([d]);
+  expect(take(handOverId(ctx, first)!).map(t => t.id)).toEqual([d]);
+  expect(row(ctx, b)).toMatchObject({ state: "delivered", path: "session", target: me });
+  expect(thread(ctx, id, c)).toMatchObject({ delivery: "delivered", sentTo: me });
+  expect(seen.at(-1)).toEqual([c]);
+  expect([handOverId(ctx, []), take("cbt_unknown").map(t => t.id)]).toEqual([null, [d]]);
+});
+
+test("listing or answering handed-over comments confirms just those", async () => {
+  const { ctx, id } = setup(), [c, d, e] = [comment(ctx, id), comment(ctx, id), comment(ctx, id)], deps = fakes();
+  const a = attach(ctx, id, "base", { kind: "session", ref: "s", participant: "external:local" });
+  const b = await sendBatch(ctx, id, "base", [c, d], deps), other = await sendBatch(ctx, id, "base", [e], deps);
+  const confirm = (threadIds: string[], lease = a.lease) => {
+    confirmComments(ctx, id, "base", lease, { threadIds });
+    return [c, d, e].map(x => thread(ctx, id, x).delivery);
+  };
+  expect(confirm([c, d, e])).toEqual(["queued", "queued", "queued"]); // not handed over yet
+  const got = takeComments(ctx, id, "base", a.lease);
+  expect(handOverId(ctx, got)!.split(".").sort()).toEqual([b.id, other.id].sort());
+  expect(confirm([c, d, e], "cat_other")).toEqual(["queued", "queued", "queued"]);
+  expect(confirm([c])).toEqual(["delivered", "queued", "queued"]);
+  expect(takeComments(ctx, id, "base", a.lease).map(t => t.id)).toEqual([d, e]);
+  // A reply sent again is new: the old hand-over does not confirm it.
+  replyThread(ctx, d, "And this", "human");
+  await sendBatch(ctx, id, "base", [d], deps);
+  confirmComments(ctx, id, "base", a.lease, { handOver: handOverId(ctx, [{ id: e }])! + "." + b.id });
+  expect([c, d, e].map(x => thread(ctx, id, x).delivery)).toEqual(["delivered", "queued", "delivered"]);
+  expect([row(ctx, b).state, row(ctx, other).state]).toEqual(["superseded", "delivered"]);
 });
 
 test("a queued batch of a deleted project is dropped", async () => {
@@ -517,4 +555,45 @@ test("a queued batch of a deleted project is dropped", async () => {
   canvasDatabase(ctx).query("DELETE FROM canvas_projects WHERE id = ?").run(id);
   await deliveryTick(ctx, fakes());
   expect(canvasDatabase(ctx).query("SELECT state FROM canvas_batches WHERE id = ? AND state = 'queued'").get(b.id)).toBeNull();
+});
+
+// --- Fix round 2 ---
+
+test("N1: comments handed to a wait that dropped are handed over again and raise attention", async () => {
+  const { ctx, id } = setup(), c = comment(ctx, id), deps = fakes();
+  const a = attach(ctx, id, "base", { kind: "session", ref: "s", participant: "external:claude-code" });
+  const b = await sendBatch(ctx, id, "base", [c], deps);
+  takeComments(ctx, id, "base", a.lease); // the result never reaches the agent
+  expect(thread(ctx, id, c).delivery).toBe("queued");
+  ctx.now += 5000;
+  await deliveryTick(ctx, deps);
+  expect([row(ctx, b).state, thread(ctx, id, c).delivery]).toEqual(["queued", "queued"]);
+  expect(deriveCanvasAttention(ctx)).toHaveLength(1);
+  expect(takeComments(ctx, id, "base", a.lease).map(t => t.id)).toEqual([c]);
+});
+
+test("N3: changed is never called inside a transaction", async () => {
+  const { ctx, id } = setup(), t = task(ctx, "done"), c = comment(ctx, id), d = comment(ctx, id), seen: boolean[] = [];
+  const deps = fakes({ changed: ctx => { seen.push(canvasDatabase(ctx).inTransaction); } });
+  await sendBatch(ctx, id, "base", [c], deps);
+  setThreadState(ctx, c, "resolved", "human");
+  await sendBatch(ctx, id, "base", [d], deps); // trims the first batch
+  expect(thread(ctx, id, c).delivery).toBe("draft");
+  setThreadState(ctx, c, "open", "human");
+  const a = attachTask(ctx, id, t);
+  await sendBatch(ctx, id, "base", [c], fakes({ ...deps, delivery: "cap" }));
+  takeComments(ctx, id, "base", a.lease, deps);
+  await deliveryTick(ctx, deps);
+  expect(seen.length).toBeGreaterThan(3);
+  expect(seen).not.toContain(true);
+});
+
+test("N4: with an agent on the view, attention says the comments are not picked up yet", async () => {
+  for (const n of [1, 2]) {
+    const { ctx, id } = setup(), t = task(ctx, "running"), deps = { ...fakes(), message: inboxed("queued") };
+    attachTask(ctx, id, t);
+    await sendBatch(ctx, id, "base", Array.from({ length: n }, () => comment(ctx, id)), deps);
+    ctx.now += 300;
+    expect(deriveCanvasAttention(ctx)).toMatchObject([{ title: "Design comments are not picked up yet", detail: `The agent has not picked up ${n === 1 ? "1 comment" : "2 comments"} on “Site” yet. pacer keeps trying.` }]);
+  }
 });

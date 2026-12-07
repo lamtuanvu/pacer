@@ -183,28 +183,26 @@ const sendable = (t: Thread, takeOver = false): boolean => t.state !== "resolved
 /**
  * Brings a queued batch that nobody is sending in line with its threads: those the person replied to
  * (drafts again), sent in a newer batch or resolved leave it, and a batch with none left is superseded.
- * A message that quotes threads that left is withdrawn. Returns the threads still to deliver.
+ * A message that quotes threads that left is withdrawn. Returns the threads still to deliver, and those
+ * it changed: the caller notifies about them once no transaction is open.
  */
-function trim(ctx: Ctx, row: RawBatch, deps: DeliverDeps): string[] {
+function trim(ctx: Ctx, row: RawBatch): { live: string[]; changed: string[] } {
   const db = canvasDatabase(ctx);
-  let reset: string[] = [];
-  const live = db.transaction((): string[] => {
+  return db.transaction(() => {
     const mine = db.query<{ id: string; state: string }, [string]>("SELECT id, state FROM canvas_threads WHERE batch_id = ? AND delivery = 'queued' ORDER BY rowid").all(row.id);
     const keep = mine.filter(t => t.state !== "resolved").map(t => t.id);
     // A resolved comment is a draft again, so it can be sent if the person reopens it.
-    reset = setDelivery(ctx, mine.filter(t => t.state === "resolved").map(t => t.id), "draft");
+    const changed = setDelivery(ctx, mine.filter(t => t.state === "resolved").map(t => t.id), "draft");
     if (keep.length !== (JSON.parse(row.thread_ids) as string[]).length) {
       retract(ctx, row.id);
       db.query("UPDATE canvas_batches SET thread_ids = ? WHERE id = ?").run(JSON.stringify(keep), row.id);
     }
     if (!keep.length) db.query("UPDATE canvas_batches SET state = 'superseded', claimed_at = NULL WHERE id = ?").run(row.id);
-    return keep;
+    return { live: keep, changed };
   }).immediate();
-  notify(ctx, deps, row.project_id, reset);
-  return live;
 }
 
-/** Tells the caller which threads changed; its failure never fails a delivery. */
+/** Tells the caller which threads changed; its failure never fails a delivery. Never inside a transaction: the caller may publish, which takes its own locks. */
 function notify(ctx: Ctx, deps: DeliverDeps, projectId: string, threadIds: string[]): void {
   if (!threadIds.length) return;
   try { deps.changed?.(ctx, projectId, threadIds); } catch { /* The state is written; clients catch up on their next read. */ }
@@ -216,6 +214,7 @@ function notify(ctx: Ctx, deps: DeliverDeps, projectId: string, threadIds: strin
  */
 function openBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[], takeOver: boolean, deps: DeliverDeps): Batch {
   const db = canvasDatabase(ctx);
+  const reset: string[] = [];
   const batch = db.transaction((): Batch => {
     const ids = [...new Set(threadIds)];
     const found = threadsById(ctx, projectId, ids);
@@ -235,10 +234,10 @@ function openBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[
     db.query(`INSERT INTO canvas_batches(id, project_id, view, thread_ids, path, target, sender, state, error, at, delivered_at, claimed_at)
       VALUES(?,?,?,?,'queued',NULL,?,'queued',NULL,?,NULL,?)`).run(id, projectId, view, JSON.stringify(sending), SENDER, ctx.now, ctx.now);
     setDelivery(ctx, sending, "queued", { batch: id });
-    for (const r of open) if (!busy.includes(r)) trim(ctx, r, deps);
+    for (const r of open) if (!busy.includes(r)) reset.push(...trim(ctx, r).changed);
     return { id, projectId, view, threadIds: sending, path: "queued", target: null, at: ctx.now };
   }).immediate();
-  notify(ctx, deps, projectId, batch.threadIds);
+  notify(ctx, deps, projectId, [...batch.threadIds, ...reset]);
   return batch;
 }
 
@@ -320,11 +319,23 @@ function retract(ctx: Ctx, batchId: string): void {
 
 const pathTo = (participant: string): DeliveryPath => participant.startsWith("task:") ? "resume" : "session";
 
+/** How long a wait call's hand-over holds back the other paths. */
+const CONFIRM_S = 300;
+/** The agent on the view whose wait call lately returned the batch and has not confirmed it. */
+function handedTo(ctx: Ctx, batch: Batch): string | null {
+  const a = attachmentOf(ctx, batch.projectId, batch.view);
+  if (!a) return null;
+  return canvasDatabase(ctx).query("SELECT 1 FROM canvas_batches WHERE id = ? AND handed_to = ? AND handed_at > ?").get(batch.id, a.lease, ctx.now - CONFIRM_S) ? a.participant : null;
+}
+
 async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: Thread[], deps: DeliverDeps): Promise<Outcome> {
   const prior = byRequest(ctx, SENDER, requestId(batch.id));
   // An earlier attempt's message was taken after all.
   if (prior && taken(prior)) return { path: pathTo(prior.to), target: prior.to };
   const route = chooseRoute(ctx, project.id, batch.view, deps);
+  // The agent's wait call returned the comments: give it time to confirm before sending them another way too.
+  const handed = route.path === "gone" ? null : handedTo(ctx, batch);
+  if (handed) return { path: "queued", target: handed, error: PICKUP };
   if (prior && (route.path === "gone" || route.path === "queued" || prior.to !== route.to)) retract(ctx, batch.id);
   if (route.path === "gone") return startTask(ctx, project, batch, threads, deps);
   if (route.path === "queued") return { path: "queued", target: route.to, error: route.error };
@@ -434,7 +445,8 @@ export async function deliveryTick(ctx: Ctx, deps: DeliverDeps): Promise<void> {
   for (const row of rows) {
     const current = claim(ctx, row.id);
     if (!current) continue;
-    const live = trim(ctx, current, deps);
+    const { live, changed } = trim(ctx, current);
+    notify(ctx, deps, current.project_id, changed);
     const project = getProject(ctx, current.project_id);
     if (!project) {
       retract(ctx, current.id);
@@ -449,25 +461,61 @@ export async function deliveryTick(ctx: Ctx, deps: DeliverDeps): Promise<void> {
 
 /**
  * Hands a view's queued comments to the agent that holds its lease: the wait call's side of delivery.
- * Settles them as delivered, withdraws any inbox copy, and returns the threads (none while they are
- * being sent another way).
+ * They stay queued, and are handed over again, until the agent confirms them: the wait call's result may
+ * never arrive. `confirm` is the hand-over id (handOverId) of an earlier result the agent did receive.
+ * Returns none while the comments are being sent another way.
  */
-export function takeComments(ctx: Ctx, projectId: string, view: string, lease: string, deps: Pick<DeliverDeps, "changed"> = {}): Thread[] {
+export function takeComments(ctx: Ctx, projectId: string, view: string, lease: string, deps: Pick<DeliverDeps, "changed"> & { confirm?: string } = {}): Thread[] {
   const a = attachmentOf(ctx, projectId, view);
   if (a?.lease !== lease) throw new CoreError("not_allowed", `view ${view} is not attached under this lease`);
-  const d = { ...deps } as DeliverDeps;
+  if (deps.confirm) confirmComments(ctx, projectId, view, lease, { handOver: deps.confirm }, deps);
+  const d = deps as DeliverDeps, db = canvasDatabase(ctx);
   const ids: string[] = [];
-  const open = canvasDatabase(ctx).query<{ id: string }, [string, string]>("SELECT id FROM canvas_batches WHERE project_id = ? AND view = ? AND state = 'queued' ORDER BY at, id").all(projectId, view);
+  const open = db.query<{ id: string }, [string, string]>("SELECT id FROM canvas_batches WHERE project_id = ? AND view = ? AND state = 'queued' ORDER BY at, id").all(projectId, view);
   for (const { id } of open) {
     const row = claim(ctx, id);
     if (!row) continue;
-    const live = trim(ctx, row, d);
+    const { live, changed } = trim(ctx, row);
+    notify(ctx, d, projectId, changed);
     if (!live.length) continue;
-    const prior = byRequest(ctx, SENDER, requestId(row.id));
-    retract(ctx, row.id);
-    settle(ctx, { ...toBatch(row), threadIds: live }, { path: "session", target: a.participant }, d);
-    // A message the agent already took carried these threads to it.
-    if (!(prior && taken(prior) && prior.to === a.participant)) ids.push(...live);
+    const prior = byRequest(ctx, SENDER, requestId(id));
+    if (prior && taken(prior)) { // The message carried them already.
+      settle(ctx, { ...toBatch(row), threadIds: live }, { path: pathTo(prior.to), target: prior.to }, d);
+      continue;
+    }
+    retract(ctx, id);
+    db.query("UPDATE canvas_batches SET target = ?, error = ?, handed_to = ?, handed_at = ?, claimed_at = NULL WHERE id = ?").run(a.participant, PICKUP, lease, ctx.now, id);
+    ids.push(...live);
   }
   return threadsById(ctx, projectId, ids);
+}
+
+/** Names one takeComments result, for the agent to pass back as `confirm`. Null for an empty one. */
+export function handOverId(ctx: Ctx, threads: Pick<Thread, "id">[]): string | null {
+  const q = canvasDatabase(ctx).query<{ batch_id: string | null }, [string]>("SELECT batch_id FROM canvas_threads WHERE id = ?");
+  return [...new Set(threads.flatMap(t => q.get(t.id)?.batch_id ?? []))].join(".") || null;
+}
+
+/**
+ * Settles comments that takeComments handed to this lease and the agent now has: all of a hand-over it
+ * names, or the threads it just listed or answered. Anything else, and a lease no longer held, is ignored.
+ */
+export function confirmComments(ctx: Ctx, projectId: string, view: string, lease: string, seen: { handOver?: string; threadIds?: string[] }, deps: Pick<DeliverDeps, "changed"> = {}): void {
+  const a = attachmentOf(ctx, projectId, view);
+  if (a?.lease !== lease) return;
+  const db = canvasDatabase(ctx), named = seen.handOver?.split(".") ?? [];
+  const changed = db.transaction(() => {
+    const rows = db.query<RawBatch, [string, string, string]>("SELECT * FROM canvas_batches WHERE project_id = ? AND view = ? AND handed_to = ? AND state = 'queued'").all(projectId, view, lease);
+    return rows.flatMap(row => {
+      const live = db.query<{ id: string }, [string]>("SELECT id FROM canvas_threads WHERE batch_id = ? AND delivery = 'queued' AND state <> 'resolved' ORDER BY rowid").all(row.id).map(t => t.id);
+      const got = named.includes(row.id) ? live : live.filter(id => seen.threadIds?.includes(id));
+      if (!got.length) return [];
+      retract(ctx, row.id); // it names threads the agent has
+      const rest = live.filter(id => !got.includes(id));
+      if (rest.length) db.query("UPDATE canvas_batches SET thread_ids = ? WHERE id = ?").run(JSON.stringify(rest), row.id);
+      else db.query("UPDATE canvas_batches SET path = 'session', target = ?, error = NULL, state = 'delivered', delivered_at = ?, claimed_at = NULL WHERE id = ?").run(a.participant, ctx.now, row.id);
+      return setDelivery(ctx, got, "delivered", { from: "queued", ofBatch: row.id, sentTo: a.participant });
+    });
+  }).immediate();
+  notify(ctx, deps as DeliverDeps, projectId, changed);
 }
