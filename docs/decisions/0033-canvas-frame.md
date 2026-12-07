@@ -1,0 +1,46 @@
+# ADR 0033 — Canvas frame: pacer shows agent design work and takes comments on it
+
+Date: 2026-12-06
+
+Status: Proposed. Accepted when the maintainer merges it. The maintainer decided the architecture and the SEC-8 amendment below on 2026-12-06.
+
+Source: [design canvas design](../specs/2026-12-06-design-canvas-design.md).
+
+## Context
+
+The maintainer designs with Claude Design, which works only with Claude. They use several agent harnesses (Claude Code, Codex, Cursor, OpenCode) and want pacer to own the same capability: any agent gets design tools, a design skill and a design workflow, the result appears on a canvas in the pacer app, and the person previews it and comments directly on it. Comments must reach the agent that owns the work.
+
+Three things stand in the way:
+
+- Agents write HTML that pacer must treat as untrusted, so previews need isolation.
+- Comments, attention items and tasks live in the service. The canvas needs first-party access to them.
+- [ADR 0016](0016-plugin-web-surfaces-and-work-capabilities.md) (proposed, unbuilt) plans sandboxed plugin web surfaces and plugin tools, but not a skill contribution.
+
+## Approaches considered
+
+1. **A plugin on the web-surface foundation.** Build ADR 0016's sandboxed web surfaces first, then write design as a plugin. Rejected: the canvas would sit in a locked frame with message passing only, so comments, notifications and task links are indirect, and the foundation is a large project before any design feature exists.
+2. **A built-in feature.** Operations, canvas and design tools all in the core. Rejected: it puts design knowledge (tokens, typography, critique rules) in the core, against P13 and the [workflow frame](0029-workflow-frame.md) precedent.
+3. **A canvas frame in the core, design as a bundled plugin.** Chosen.
+
+## Decisions
+
+1. **pacer owns the canvas frame; design is a plugin.** The core holds the neutral parts: canvas projects and boards (plain HTML files with an index), a registry, a file watcher with revisions, isolated preview, comment threads, delivery to agents, findings, and the `canvas.*` operations, events and tools. The bundled `pacer-design` plugin holds the knowledge: design system, checks, critique rubric, skill and workflow. The core names no design kind.
+2. **P13 and ARCH-12 justification.** ARCH-12 keeps a capability in the host when a plugin cannot hold it. The frame meets that test for two reasons. The canvas needs first-party access to comments, attention and tasks, which a plugin surface would reach only through message passing. And preview isolation is a host security duty: a plugin cannot be trusted to sandbox its own output. The maintainer confirms this reading by accepting this ADR. Version 1 is local only; the frame can later hold other agent output such as diagrams and reports.
+3. **Preview isolation reuses ADR 0016's layers.** Board HTML is served under an unguessable per-project path with a `sandbox` CSP on every response, no credentials, `Cross-Origin-Resource-Policy`, no network egress, and a sandboxed iframe per board. A small bridge script reports hit-tested elements through a message port. The canvas itself is first-party app code, so ADR 0016's sandboxed plugin web surface is not built here.
+4. **Adoption of ADR 0016, in part.**
+   - Adopted: the plugin tool and command part (`plugin__<plugin-id>__<tool>` in the MCP server and `pacer x <plugin-id> <command>`, with an executor's file access limited to its worktree). It is built with the canvas phases and lands as the next plugin protocol minor after 1.12.0.
+   - Not adopted: the sandboxed plugin web surface (`contributes.ui.web`). ADR 0016 stays proposed for that part.
+5. **Reversal of ADR 0016's skills row.** The ADR 0016 spec says "Designer or role skills for agents: no new host contribution." This ADR reverses that row. A new `agentSkill` plugin contribution lets a plugin declare skills that the existing harness installer writes to each detected harness in its native form, with the same ownership journal and undo as the pacer skill. The person's own harness is the main way in, so the skill must be discoverable there. The plugin also serves the same guidance from a tool for harnesses without a skill mechanism.
+6. **A second new extension point.** `canvas.check` lets a plugin return findings when a board changes, with a bounded deadline; a slow or failing check produces an `info` finding and never blocks the canvas.
+7. **Consent.** `pacer-design` ships bundled but off. Turning on the kind (in the app or with `pacer canvas enable design`) is one step that lists the plugin's tools to planner sessions and executors, lets the plugin read and write only inside registered canvas project folders and the design system sources they link, and installs the skill into each detected harness.
+8. **Authority.** Setting a board `approved` and resolving a comment thread need the `human` participant and are refused for agent callers. `ready` is refused while a `block` finding is open unless the person overrides it.
+9. **Amendment to SEC-8 (decided by the maintainer on 2026-12-06).** Desktop windows load only the bundled app origin and the CSP has `frame-src 'none'`. Board previews in the desktop app need one exception. The CSP may frame only `http://127.0.0.1:*/canvas-preview/`, and that frame receives no Tauri capability and no IPC. Rejected: a Tauri-side custom protocol (it duplicates the isolation layers and their tests) and browser-only previews (the desktop app would have no canvas). The security reviewer reviews the amendment. The canvas in a browser needs no rule change. The exact text is recorded in [rules/security.md](../../.project/rules/security.md) and the constitution's "Amendment 0.28.0".
+
+## Consequences
+
+- New additive `/v3` operations (`canvas.project.*`, `canvas.board.*`, `canvas.comment.*`, `canvas.attach`, `canvas.detach`, `canvas.finding.*`, `canvas.check.run`) with CLI equivalents under `pacer canvas`, events, and MCP tools. All are v3-only. ARCH-8 holds: the CLI does everything except show the picture.
+- Comment threads and revisions live under the pacer data home, written atomically with mode 0600 (SEC-7). `canvas.project.export` writes threads next to the boards.
+- Plugin protocol gains tools and commands, `canvas.check` and `agentSkill` in the next minor after 1.12.0.
+- A hostile-surface conformance kit is built for board previews on Chromium, Firefox, WKWebView and WebKitGTK. A probe that fails on an engine is listed as a known gap.
+- The frame adds a first-party canvas screen to the app, subject to the UI rules.
+- The work is delivered in phases, each with live validation (CT-11) and independent review (REPO-10). Phase 1 is the read side: files, registry, watcher, revisions, operations, isolated preview, the canvas screen and the CLI.
