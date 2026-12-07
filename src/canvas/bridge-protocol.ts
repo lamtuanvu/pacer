@@ -25,7 +25,11 @@ export type ToFrame =
   | { t: "pick"; on: boolean }
   | { t: "locate"; id: number; anchors: LocateAnchor[] }
   | { t: "highlight"; selector: string | null }
-  | { t: "scroll"; selector: string };
+  | { t: "scroll"; selector: string }
+  /** Which element is at this point of the frame's viewport? Answered with `element`. */
+  | { t: "probe"; id: number; x: number; y: number }
+  /** The next (or previous) element in reading order after `from`; null starts at the first (or last). Answered with `element`. */
+  | { t: "step"; id: number; from: string | null; by: 1 | -1 };
 
 export type LocatedItem = { key: string; bySelector: ElementHit | null; byText: ElementHit | null };
 
@@ -34,7 +38,10 @@ export type FromFrame =
   | { t: "ready"; v: 1; size: { w: number; h: number } }
   | { t: "hit"; hit: ElementHit | null; point: { x: number; y: number } }
   | { t: "located"; id: number; items: LocatedItem[] }
-  | { t: "resized"; size: { w: number; h: number } };
+  | { t: "resized"; size: { w: number; h: number } }
+  /** Answers `probe` and `step`; a null hit is the board itself (or the end of its elements). */
+  | { t: "element"; id: number; hit: ElementHit | null }
+  | { t: "scrolled"; x: number; y: number };
 
 const num = z.number().finite();
 const size = z.object({ w: num, h: num }).strict();
@@ -53,6 +60,8 @@ export const fromFrameSchema: z.ZodType<FromFrame> = z.discriminatedUnion("t", [
     items: z.array(z.object({ key: z.string().max(KEY_MAX), bySelector: hitSchema.nullable(), byText: hitSchema.nullable() }).strict()).max(LOCATE_MAX),
   }).strict(),
   z.object({ t: z.literal("resized"), size }).strict(),
+  z.object({ t: z.literal("element"), id: z.number().int(), hit: hitSchema.nullable() }).strict(),
+  z.object({ t: z.literal("scrolled"), x: num, y: num }).strict(),
 ]);
 
 /** What the selector builder needs from an element. */
@@ -108,6 +117,7 @@ export function buildSelector(el: ElementLike, count: (selector: string) => numb
  */
 export function parseToFrame(data: unknown): ToFrame | null {
   const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
+  const int = (v: unknown): v is number => Number.isInteger(v);
   if (!data || typeof data !== "object") return null;
   const d = data as Record<string, unknown>;
   if (d.t === "pick") return typeof d.on === "boolean" ? { t: "pick", on: d.on } : null;
@@ -117,7 +127,7 @@ export function parseToFrame(data: unknown): ToFrame | null {
     return str(d.selector, LIMITS.selector) ? { t: "highlight", selector: d.selector } : null;
   }
   if (d.t === "locate") {
-    if (typeof d.id !== "number" || !Number.isInteger(d.id) || !Array.isArray(d.anchors) || d.anchors.length > LIMITS.items) return null;
+    if (!int(d.id) || !Array.isArray(d.anchors) || d.anchors.length > LIMITS.items) return null;
     const anchors: { key: string; selector?: string; text?: string }[] = [];
     for (const a of d.anchors as unknown[]) {
       if (!a || typeof a !== "object") return null;
@@ -129,6 +139,11 @@ export function parseToFrame(data: unknown): ToFrame | null {
       anchors.push(out);
     }
     return { t: "locate", id: d.id, anchors };
+  }
+  if (d.t === "probe") return int(d.id) && Number.isFinite(d.x) && Number.isFinite(d.y) ? { t: "probe", id: d.id, x: d.x as number, y: d.y as number } : null;
+  if (d.t === "step") {
+    if (!int(d.id) || d.by !== 1 && d.by !== -1 || d.from !== null && !str(d.from, LIMITS.selector)) return null;
+    return { t: "step", id: d.id, from: d.from, by: d.by };
   }
   return null;
 }

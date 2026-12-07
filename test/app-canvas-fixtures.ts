@@ -1,5 +1,7 @@
 /** Canvas project fixtures shared by the canvas store and page tests. */
 import type { BoardState, ProjectState } from "../src/canvas/scan";
+import type { Thread } from "../src/canvas/comments";
+import type { PublicAttachment } from "../src/canvas/attach";
 import type { CanvasProjectState } from "../app/src/data/canvas";
 
 export const PROJECT_ID = "cnv_abcdefghij";
@@ -22,6 +24,18 @@ export function projectState(over: { boards?: BoardState[]; rev?: number; indexE
     branch: over.branch ?? null,
   };
   return { ...state, preview_base: `/canvas-preview/tok/` };
+}
+
+/** A comment thread with one comment by the person. */
+export function thread(id: string, text: string, over: Omit<Partial<Thread>, "anchor"> & { anchor?: Partial<Thread["anchor"]> } = {}): Thread {
+  const { anchor, ...rest } = over;
+  return { id, projectId: PROJECT_ID, state: "open", delivery: "draft", rev: 0, createdAt: 1000, updatedAt: 1000,
+    comments: [{ id: `ccm_${id}`, threadId: id, author: "human", text, at: 1000 }],
+    ...rest, anchor: { board: "sign-in-a", view: "base", file: "sign-in-a.html", boardX: 100, boardY: 100, ...anchor } };
+}
+export function attachment(over: Partial<PublicAttachment> = {}): PublicAttachment {
+  return { projectId: PROJECT_ID, view: "base", kind: "session", ref: "external:codex:s1", participant: "external:codex:s1", hookFamily: "codex", taskId: null,
+    attachedAt: 1, lastSeenAt: 1, waitingUntil: null, stale: false, holder: null, waiting: false, ...over };
 }
 
 export type Call = { op: string; params: Record<string, unknown> };

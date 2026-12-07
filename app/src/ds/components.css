@@ -225,6 +225,21 @@ code.pc-code-wrap{display:block;min-width:0;max-width:100%;white-space:pre-wrap;
 .pc-switch:checked::before{transform:translateX(var(--switch-travel))}
 .pc-dialog{width:min(var(--dialog-width),calc(100% - var(--space-8)));max-height:90vh;overflow:auto;border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-5);background:var(--surface-page);color:var(--ink)}
 .pc-dialog::backdrop{background:var(--backdrop)}
+/* Comment pins: 24px, drawn over content of any colour, so the fill is ink inside a page-coloured ring. The lower left corner is the point. */
+.pc-comment-pin{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;box-sizing:border-box;width:var(--size-24);height:var(--size-24);margin:0;padding:0;border:var(--stroke-focus) solid var(--surface-page);border-radius:var(--radius-full) var(--radius-full) var(--radius-full) var(--radius-xs);outline:1px solid var(--ink);background:var(--ink);color:var(--ink-on-ink);font-family:var(--font-sans);font-size:var(--type-label-size);line-height:var(--type-label-line);font-weight:var(--type-headline-weight);font-variant-numeric:tabular-nums}
+button.pc-comment-pin{cursor:pointer}
+.pc-comment-pin--several{border-radius:var(--radius-sm)}
+.pc-comment-pin--addressed{border-color:var(--ink);outline-color:var(--surface-page);background:var(--surface-page);color:var(--ink)}
+.pc-comment-pin--resolved,.pc-comment-pin--new{border-color:var(--ink-muted);border-style:dashed;outline-color:var(--surface-page);background:var(--surface-page);color:var(--ink-muted)}
+.pc-comment-pin--new{border-color:var(--ink);color:var(--ink)}
+.pc-comment-pin--changed{outline:var(--stroke-focus) solid var(--warn-fg)}
+.pc-comment-pin.is-selected,button.pc-comment-pin:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus)}
+.pc-comment-pin__mark{position:absolute;top:calc(var(--space-1\.5) * -1);right:calc(var(--space-1\.5) * -1);display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:var(--size-12);height:var(--size-12);border-radius:var(--radius-full);background:var(--ink);color:var(--ink-on-ink);font-size:var(--type-label-size);line-height:var(--type-label-line)}
+.pc-comment-pin--resolved .pc-comment-pin__mark{background:var(--ink-muted)}
+.pc-comment-pin--changed .pc-comment-pin__mark{border:1px solid var(--warn-fg);background:var(--warn-bg);color:var(--warn-fg)}
+@media(pointer:coarse){button.pc-comment-pin::after{content:"";position:absolute;left:50%;top:50%;width:var(--control-touch);height:var(--control-touch);transform:translate(-50%,-50%)}}
+.pc-dialog--sheet{width:100%;max-width:100%;margin:auto 0 0;border-width:1px 0 0;border-radius:var(--radius-lg) var(--radius-lg) 0 0;padding:var(--space-4)}
+.pc-dialog--sheet .pc-dialog__head{margin-bottom:var(--space-3)}
 .pc-dialog-popover{position:fixed;inset:auto auto calc(var(--size-28) + var(--space-2)) var(--space-3);margin:0;width:min(var(--size-560),calc(100vw - var(--space-6)));max-height:min(70vh,var(--size-560));overflow:hidden;padding:0;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card);box-shadow:var(--shadow-popover);color:var(--ink);font-size:var(--type-body-size);line-height:var(--type-body-line)}
 .pc-dialog-popover[open]{display:flex;flex-direction:column}
 .pc-dialog-popover__head{display:flex;align-items:center;gap:var(--space-2);flex:none;box-sizing:border-box;height:var(--size-44);padding:var(--space-2) var(--space-4);border-bottom:1px solid var(--line)}

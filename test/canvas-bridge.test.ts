@@ -308,3 +308,62 @@ test("locate reads a bounded amount of text from a large board", () => {
   expect(items[1].byText).toBeNull();
   expect(reads).toBeLessThanOrEqual(2 * 2001);
 });
+
+test("probe names the element at a point, and the bare board as none", () => {
+  const b = runBridge();
+  b.init();
+  b.posted.length = 0;
+  b.toFrame({ t: "probe", id: 4, x: 5, y: 6 });
+  expect(b.posted[0]).toMatchObject({ t: "element", id: 4, hit: { selector: "#link" } });
+  b.doc.elementFromPoint = () => b.doc.body;
+  b.toFrame({ t: "probe", id: 5, x: 5, y: 6 });
+  expect(b.posted[1]).toEqual({ t: "element", id: 5, hit: null });
+  for (const m of b.posted) expect(fromFrameSchema.safeParse(m).success).toBe(true);
+});
+
+test("step walks visible elements with their own text or a control role, both ways, and ends with none", () => {
+  const b = runBridge();
+  const text = (data: string) => ({ nodeType: 3, data, nextSibling: null });
+  const wrap = el("div", { id: "wrap" }), title = Object.assign(el("h1", { id: "title" }), { firstChild: text("Hello") });
+  const style = Object.assign(el("style", { id: "css" }), { firstChild: text("a{}") });
+  const hidden = Object.assign(el("p", { id: "hidden" }), { firstChild: text("x"), getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) });
+  const button = el("button", { id: "go" });
+  const els = [wrap, title, style, hidden, button];
+  (b.doc.body as any).getElementsByTagName = () => els;
+  b.doc.querySelector = (s: string) => els.find(e => `#${e.id}` === s) ?? null;
+  b.doc.querySelectorAll = (s: string) => els.filter(e => `#${e.id}` === s);
+  b.win.innerHeight = 600;
+  b.init();
+  b.posted.length = 0;
+  const ask = (from: string | null, by: 1 | -1) => { b.toFrame({ t: "step", id: 1, from, by }); const m = b.posted.at(-1); expect(fromFrameSchema.safeParse(m).success).toBe(true); return m.hit?.selector ?? null; };
+  expect(ask(null, 1)).toBe("#title");
+  expect(ask("#title", 1)).toBe("#go");
+  expect(ask("#go", 1)).toBeNull();
+  expect(ask(null, -1)).toBe("#go");
+  expect(ask("#go", -1)).toBe("#title");
+  expect(ask("#title", -1)).toBeNull();
+  expect(ask("#removed", 1)).toBe("#title");
+});
+
+test("the frame reports where it is scrolled to, at most every 50 ms", async () => {
+  const b = runBridge();
+  b.init();
+  b.posted.length = 0;
+  b.win.pageYOffset = 120;
+  for (let i = 0; i < 20; i++) b.fire("scroll", {});
+  await new Promise(r => setTimeout(r, 80));
+  expect(b.posted).toEqual([{ t: "scrolled", x: 0, y: 120 }]);
+  expect(fromFrameSchema.safeParse(b.posted[0]).success).toBe(true);
+});
+
+test("probe and step are validated and bounded like the other messages", () => {
+  expect(parseToFrame({ t: "probe", id: 1, x: 2, y: 3, z: 4 })).toEqual({ t: "probe", id: 1, x: 2, y: 3 });
+  expect(parseToFrame({ t: "probe", id: 1, x: NaN, y: 3 })).toBeNull();
+  expect(parseToFrame({ t: "probe", id: 1.5, x: 1, y: 3 })).toBeNull();
+  expect(parseToFrame({ t: "step", id: 1, from: null, by: 1 })).toEqual({ t: "step", id: 1, from: null, by: 1 });
+  expect(parseToFrame({ t: "step", id: 1, from: "x".repeat(513), by: 1 })).toBeNull();
+  expect(parseToFrame({ t: "step", id: 1, from: "#a", by: 2 })).toBeNull();
+  expect(fromFrameSchema.safeParse({ t: "element", id: 1, hit, extra: 1 }).success).toBe(false);
+  expect(fromFrameSchema.safeParse({ t: "element", id: 1, hit: { ...hit, selector: "x".repeat(513) } }).success).toBe(false);
+  expect(fromFrameSchema.safeParse({ t: "scrolled", x: Infinity, y: 0 }).success).toBe(false);
+});

@@ -48,6 +48,30 @@ function byText(t) {
   }
   return hitOf(m);
 }
+var scrolling = false;
+function scrolled() {
+  if (scrolling) return;
+  scrolling = true;
+  setTimeout(function () { scrolling = false; send({ t: "scrolled", x: win.pageXOffset || 0, y: win.pageYOffset || 0 }); }, 50);
+}
+function stop(el) {
+  var n = el.tagName.toUpperCase(), r = el.getBoundingClientRect(), c = el.firstChild, i;
+  if (el === mark || el.ownerSVGElement || r.width <= 0 || r.height <= 0 || /^(SCRIPT|STYLE|NOSCRIPT|OPTION)$/.test(n)) return false;
+  if (/^(A|BUTTON|INPUT|SELECT|TEXTAREA|IMG|SVG|VIDEO|CANVAS)$/.test(n)) return true;
+  for (i = 0; c && i < 50; i++, c = c.nextSibling) if (c.nodeType === 3 && /\\S/.test(c.data)) return true;
+  return false;
+}
+function step(from, by) {
+  var all = doc.body ? doc.body.getElementsByTagName("*") : [], n = Math.min(all.length, 2000), at = by > 0 ? -1 : n, i, h = null;
+  if (from !== null) { try { var el = doc.querySelector(from); for (i = 0; i < n; i++) if (all[i] === el) at = i; } catch (e) {} }
+  for (i = at + by; i >= 0 && i < n; i += by) {
+    if (!stop(all[i])) continue;
+    var r = all[i].getBoundingClientRect();
+    if (r.top < 0 || r.bottom > win.innerHeight) win.scrollTo({ top: r.top + (win.pageYOffset || 0) - win.innerHeight / 3, behavior: "instant" });
+    if ((h = hitOf(all[i]))) return h;
+  }
+  return null;
+}
 function size() { var e = doc.documentElement; return { w: Math.ceil(e.scrollWidth), h: Math.ceil(e.scrollHeight) }; }
 function resized() {
   if (queued) return;
@@ -83,6 +107,11 @@ function onMessage(e) {
     pick = m.on;
   } else if (m.t === "locate") {
     send({ t: "located", id: m.id, items: m.anchors.map(function (a) { return { key: a.key, bySelector: a.selector ? bySel(a.selector) : null, byText: a.text ? byText(a.text) : null }; }) });
+  } else if (m.t === "probe") {
+    var at = doc.elementFromPoint(m.x, m.y);
+    send({ t: "element", id: m.id, hit: at === doc.body || at === doc.documentElement ? null : hitOf(at) });
+  } else if (m.t === "step") {
+    send({ t: "element", id: m.id, hit: step(m.from, m.by) });
   } else if (m.t === "highlight") {
     highlight(m.selector);
   } else if (m.t === "scroll") {
@@ -101,9 +130,11 @@ function onInit(e) {
   var s = size();
   last = s.w + "x" + s.h;
   send({ t: "ready", v: ${BRIDGE_VERSION}, size: s });
+  win.addEventListener("scroll", scrolled);
   if (win.ResizeObserver) new win.ResizeObserver(resized).observe(doc.documentElement);
 }
 win.addEventListener("message", onInit, true);
 `;
 
-export const BRIDGE_SOURCE = `(function(){"use strict";var LIMITS=${JSON.stringify(LIMITS)};var buildSelector=${buildSelector.toString()};var parseToFrame=${parseToFrame.toString()};${BODY}})();`;
+/** Indentation is dropped: the script is inlined into every board, and no string in it spans lines. */
+export const BRIDGE_SOURCE = `(function(){"use strict";var LIMITS=${JSON.stringify(LIMITS)};var buildSelector=${buildSelector.toString()};var parseToFrame=${parseToFrame.toString()};${BODY}})();`.replace(/\n +/g, "\n");
