@@ -470,6 +470,15 @@ fn bundled_pair_manifest() -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Desktop-only hello fields. `desktopServiceOrigin` is the loopback origin this shell
+/// talks to, so the bundled page can frame canvas previews from it (the page itself is
+/// served from the app bundle, not by the service). It always overwrites anything the
+/// service sent under that name.
+fn annotate_hello(hello: &mut Value, origin: &str, manifest: Option<&Value>) {
+    hello["desktopBuildDiagnostic"] = build_diagnostic(hello, manifest);
+    hello["desktopServiceOrigin"] = Value::String(origin.to_owned());
+}
+
 #[tauri::command]
 pub async fn service_hello(
     window: WebviewWindow,
@@ -484,7 +493,7 @@ pub async fn service_hello(
     if response.status == 200 {
         if let Ok(mut hello) = serde_json::from_slice::<Value>(&response.body) {
             if hello.is_object() {
-                hello["desktopBuildDiagnostic"] = build_diagnostic(&hello, bundled_pair_manifest().as_ref());
+                annotate_hello(&mut hello, &session.origin, bundled_pair_manifest().as_ref());
                 if let Ok(body) = serde_json::to_vec(&hello) { response.body = body; }
             }
         }
@@ -1558,6 +1567,13 @@ mod warning_tests {
 #[cfg(test)]
 mod build_diagnostic_tests {
     use super::*;
+    #[test]
+    fn hello_carries_the_service_origin_over_any_service_claim() {
+        let mut hello = json!({"pacer":"1.0.0","desktopServiceOrigin":"http://evil.example"});
+        annotate_hello(&mut hello, "http://127.0.0.1:52835", None);
+        assert_eq!(hello["desktopServiceOrigin"], "http://127.0.0.1:52835");
+        assert_eq!(hello["desktopBuildDiagnostic"]["status"], "unknown");
+    }
     #[test]
     fn compares_claims_without_granting_proof() {
         let core = json!({"schemaVersion":1,"releaseVersion":"1.2.3","buildId":"a","role":"core","targetOs":"darwin","targetArch":"arm64"});

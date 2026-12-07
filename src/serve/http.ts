@@ -13,6 +13,7 @@ import { refreshObservations } from "../dispatch/refresh";
 import { desktopCaptureRoute } from "./desktop-capture";
 import { attachmentRoute } from "./attachment-routes";
 import { artifactRoute } from "./artifact-routes";
+import { canvasPreviewRoute } from "./canvas-preview-routes";
 import { resetCaptureBroker } from "../desktop/capture-broker";
 import { configuredNativeServices } from "../update/desktop/native-provider";
 import type { PairedNativeBootstrap } from "../update/desktop/native-paired-bootstrap";
@@ -200,6 +201,8 @@ export function startServer(
           return new Response("unauthorized\n", { status: 401 });
         }
         const authKind = req.headers.get("x-pacer-auth") ?? "bearer";
+        // The front door forwards board previews credential-free; only the preview route may answer them.
+        if (authKind === "preview") return canvasPreviewRoute(req, getCtx()) ?? new Response(null, { status: 404 });
         if (authKind !== "bearer" && authKind !== "cookie" && authKind !== "task") return new Response("forbidden\n", { status: 403 });
         bearer = authKind === "bearer";
         if (authKind === "task") {
@@ -721,6 +724,9 @@ export function startServer(
           return Response.json(await recordObservations(getCtx(), batch, { network: radioNetwork() }));
         }
       } else {
+        // Board previews are keyed by their per-project path token alone: no cookie or bearer (SEC-3, ADR 0033).
+        const previewResponse = canvasPreviewRoute(req, getCtx());
+        if (previewResponse) return previewResponse;
         if (req.method === "OPTIONS") return pathname.startsWith("/app/") ? appPage("Method not allowed.", 405) : new Response("method not allowed\n", { status: 405 });
         const headers = { "X-Pacer": "1" };
         if (req.method === "GET" && pathname === "/health") return Response.json({ ok: true, pid: process.pid }, { headers });

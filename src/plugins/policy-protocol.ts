@@ -47,6 +47,8 @@ export const POLICY_EVENT_TYPES = [
   "discovery.found",
   "control",
   "terminal",
+  "canvas_project",
+  "canvas_board",
 ] as const;
 export const POLICY_TASK_STATES = [
   "queued",

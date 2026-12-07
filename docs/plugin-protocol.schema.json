@@ -98,7 +98,9 @@
             "assistant",
             "discovery.found",
             "control",
-            "terminal"
+            "terminal",
+            "canvas_project",
+            "canvas_board"
           ]
         },
         "data": {
@@ -9354,7 +9356,9 @@
               "assistant",
               "discovery.found",
               "control",
-              "terminal"
+              "terminal",
+              "canvas_project",
+              "canvas_board"
             ]
           }
         }

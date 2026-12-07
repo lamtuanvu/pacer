@@ -42,6 +42,8 @@ pub const POLICY_EVENT_TYPES: &[&str] = &[
     "discovery.found",
     "control",
     "terminal",
+    "canvas_project",
+    "canvas_board",
 ];
 pub(crate) const TASK_STATES: &[&str] = &[
     "queued",

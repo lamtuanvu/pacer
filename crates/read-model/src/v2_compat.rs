@@ -214,6 +214,8 @@ pub fn event(value: &Value, legacy: Option<&Value>) -> Value {
             | "discovery.found"
             | "control"
             | "terminal"
+            | "canvas_project"
+            | "canvas_board"
     ) || kind == "config"
         && matches!(
             string(&value["data"]["area"]).as_str(),

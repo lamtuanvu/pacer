@@ -417,6 +417,22 @@
       "x": 6480,
       "y": 6240,
       "is_interactive": true
+    },
+    "Canvas.dc.html": {
+      "expand": "fill",
+      "h": 900,
+      "is_interactive": true,
+      "title": "29 · Canvas: live boards, incoming variants, problems",
+      "w": 1440,
+      "x": 0,
+      "y": 18420
+    },
+    "CanvasEmpty.dc.html": {
+      "h": 1720,
+      "title": "29b · Canvas states: empty, project picker, index error, missing view, revisions",
+      "w": 1440,
+      "x": 1520,
+      "y": 18420
     }
   },
   "createdOnFiles": {
@@ -531,6 +547,14 @@
       "size": "m",
       "fill": "orange",
       "text": "Adopted 2026-10-30.\n\nTwo places, one job each.\n\nTask page (25, 25b, 25c): understand and decide. Every task title opens it. Header and state actions stay put (Review: Reject / Accept, Running: Take over, Failed: Retry). Overview: the now card, cost, dispatch trace, acceptance. Open workspace / Take over go to 26.\n\nWorkspace (26), replacing 5b: left, tasks with their sessions nested (agent sessions, your shell, ended attempts); click a session to open it as a panel, click the card to show that task on the right. Middle, tabs of any kind: agent session (following or you drive), shell, file, diff; + opens a shell, a new agent session on this task, or a file. Right, the selected task: Overview (same component as 25), Changes (files open as diff panels), Notes.\n\nRetired: 4, 5b, 5d, 22, 23 (kept for reference, titled Retired). The rail Terminal item is now Workspace; Ctrl+` still toggles the bottom terminal panel."
+    },
+    "row10": {
+      "kind": "title1",
+      "maxW": 3000,
+      "text": "Canvas · design boards from files, reviewed in pacer",
+      "w": 240,
+      "x": 0,
+      "y": 18120
     }
   },
   "order": [
@@ -582,7 +606,9 @@
     "TaskPageFailed.dc.html",
     "Workspace.dc.html",
     "Loading.dc.html",
-    "SettingsApps.dc.html"
+    "SettingsApps.dc.html",
+    "Canvas.dc.html",
+    "CanvasEmpty.dc.html"
   ],
   "pages": [],
   "title": "Pacer App Redesign"

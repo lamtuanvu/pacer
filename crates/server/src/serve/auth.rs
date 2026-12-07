@@ -17,6 +17,8 @@ pub enum AuthKind {
     Bearer,
     Cookie,
     Task,
+    /// A canvas board preview: no cookie or bearer, the path token is the only key (ADR 0033).
+    Preview,
 }
 
 pub enum Decision {
@@ -139,6 +141,15 @@ pub fn classify<B>(req: &Request<B>, port: u16, token: &str, ctx: &Ctx) -> Decis
     // The core routes on the normalized path, so every check here must see that same path.
     if !normalized(path) {
         return reject(StatusCode::BAD_REQUEST, "bad request\n", None);
+    }
+    // Board previews carry no credentials: the core checks the per-project path token.
+    if path.starts_with("/canvas-preview/") {
+        if req.method() != "GET" && req.method() != "HEAD" {
+            return reject(StatusCode::METHOD_NOT_ALLOWED, "method not allowed\n", None);
+        }
+        return Decision::Forward {
+            auth: AuthKind::Preview,
+        };
     }
     if path.starts_with("/_internal/") {
         return reject(StatusCode::NOT_FOUND, "not found\n", None);
@@ -427,6 +438,72 @@ mod tests {
                 Verdict::Rejected(StatusCode::UNAUTHORIZED),
                 "{bearer}"
             );
+        }
+    }
+
+    fn preview(method: Method, path: &str, host: &str) -> Decision {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", host)
+            .body(())
+            .unwrap();
+        let ctx = Ctx::with(
+            "/nonexistent".into(),
+            "/nonexistent".into(),
+            HashMap::new(),
+            1.0,
+        );
+        classify(&request, PORT, SERVICE_TOKEN, &ctx)
+    }
+
+    #[test]
+    fn a_cookieless_preview_get_forwards_without_credentials() {
+        let host = format!("127.0.0.1:{PORT}");
+        let path = format!("/canvas-preview/{HEX}/base/a.html");
+        for method in [Method::GET, Method::HEAD] {
+            assert!(matches!(
+                preview(method, &path, &host),
+                Decision::Forward {
+                    auth: AuthKind::Preview
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn a_preview_with_another_method_is_405() {
+        let host = format!("127.0.0.1:{PORT}");
+        let path = format!("/canvas-preview/{HEX}/base/a.html");
+        for method in [Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS] {
+            let Decision::Reject(response) = preview(method.clone(), &path, &host) else {
+                panic!("{method} was not rejected");
+            };
+            assert_eq!(
+                response.status(),
+                StatusCode::METHOD_NOT_ALLOWED,
+                "{method}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_preview_with_a_foreign_host_or_encoded_dots_is_refused() {
+        let path = format!("/canvas-preview/{HEX}/base/a.html");
+        let Decision::Reject(response) = preview(Method::GET, &path, "evil.example") else {
+            panic!("foreign host was forwarded");
+        };
+        assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+        let host = format!("127.0.0.1:{PORT}");
+        for path in [
+            format!("/canvas-preview/{HEX}/base/%2e%2e/secret.html"),
+            format!("/canvas-preview/{HEX}/base/..%2fsecret.html"),
+            format!("/canvas-preview/{HEX}/base/../secret.html"),
+        ] {
+            let Decision::Reject(response) = preview(Method::GET, &path, &host) else {
+                panic!("{path} was forwarded");
+            };
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
         }
     }
 

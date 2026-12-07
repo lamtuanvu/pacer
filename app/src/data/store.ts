@@ -21,13 +21,17 @@ export interface StoreState {
   snapshot: SnapshotV2 | null; connectionRevision: number; connected: boolean; sessionEnded: boolean; needsSnapshot: boolean;
   invalidations: Record<string, number>; version: string | null;
   desktopBuildDiagnostic: 'unverified' | 'mismatch' | 'legacy' | 'unknown';
+  /** The loopback service origin the desktop shell talks to (it adds this to hello); null in the browser or an older shell. */
+  desktopServiceOrigin?: string | null;
   features: Features; jobs: Record<string, Job>; activity: ActivityEntry[];
   pluginStates: Record<string, { state: string; error: string | null }>;
+  /** Recent canvas_project/canvas_board events, newest last, for the Canvas screen to apply by seq. */
+  canvas?: ApiEvent[];
 }
 type EventType = ApiEvent["type"] | EntityEventType;
 export type StoreAction = { type: "waiting"; waiting: NonNullable<SnapshotV2["service"]>["waiting"] } | { type: "snapshot"; snapshot: LinkSnapshot | SnapshotV2 } | { type: "event"; event: Omit<ApiEvent, "type"> & { type: EventType } } | { type: "disconnected" | "connected" | "reconnected" | "session-ended" } | { type: "hello"; hello: Hello };
 const V1_EVENTS = ["budget", "task", "mode", "alert", "config", "reset"] as const;
-const TASK_CAP = 200, ACTIVITY_CAP = 200;
+const TASK_CAP = 200, ACTIVITY_CAP = 200, CANVAS_CAP = 200;
 type WindowTask = {
   id?: string; updatedAt?: number; runStep?: boolean; engineOwned?: boolean; kind?: string | null;
   state?: string; activeAgentSessions?: number; question?: { answer?: unknown } | null; retriedBy?: unknown; dismissed?: boolean;
@@ -59,9 +63,11 @@ function retainTasks<T extends WindowTask>(items: T[]): T[] {
   return items.filter(item => kept.has(item));
 }
 export function initialState(): StoreState {
-  return { snapshot: null, connectionRevision: 0, connected: false, sessionEnded: false, needsSnapshot: true, invalidations: {}, version: null, desktopBuildDiagnostic: 'unknown', features: { readModel: false, terminalEvents: false, ops: new Set() }, jobs: {}, activity: [], pluginStates: {} };
+  return { snapshot: null, connectionRevision: 0, connected: false, sessionEnded: false, needsSnapshot: true, invalidations: {}, version: null, desktopBuildDiagnostic: 'unknown', desktopServiceOrigin: null, features: { readModel: false, terminalEvents: false, ops: new Set() }, jobs: {}, activity: [], pluginStates: {} };
 }
 /** The 2.1 read model is on when the service says protocol >= 2.1 and announces attention events. */
+/** The only origin the desktop shell connects to: loopback by address, never "localhost". */
+export const LOOPBACK_ORIGIN = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
 export function featuresOf(hello: Hello): Features {
   const [major = 0, minor = 0] = hello.protocol.split(".").map(Number);
   return { readModel: (major > 2 || (major === 2 && minor >= 1)) && hello.events.includes("attention"), terminalEvents: hello.events.includes("terminal"), ops: new Set(hello.ops) };
@@ -164,7 +170,9 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
     case "hello": {
       const d = action.hello.desktopBuildDiagnostic;
       const diagnostic = isObj(d) && d.proof === "unverified" && (d.status === "mismatch" || d.status === "unverified" || d.status === "legacy") ? d.status : "unknown";
-      return { ...state, version: action.hello.pacer, desktopBuildDiagnostic: diagnostic, features: featuresOf(action.hello) };
+      const origin = action.hello.desktopServiceOrigin;
+      const desktopServiceOrigin = typeof origin === "string" && LOOPBACK_ORIGIN.test(origin) ? origin : null;
+      return { ...state, version: action.hello.pacer, desktopBuildDiagnostic: diagnostic, desktopServiceOrigin, features: featuresOf(action.hello) };
     }
     case "event": {
       const event = action.event;
@@ -194,6 +202,10 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
       // A terminal tab changed (create, rename, close or shell exit); the Terminal screen
       // refetches terminal.list on this counter instead of polling.
       if (event.type === "terminal") return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, invalidations: { ...state.invalidations, terminal: (state.invalidations.terminal ?? 0) + 1 } };
+      // Canvas entities are not in the snapshot; the Canvas screen applies them to its own project state.
+      if (event.type === "canvas_project" || event.type === "canvas_board") {
+        return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, canvas: [...(state.canvas ?? []), event as ApiEvent].slice(-CANVAS_CAP) };
+      }
       // 2.1 entities carry fields the v1 envelope parser would strip, so they skip it.
       if (state.features.readModel && (event.type === "task" || READ_MODEL_EVENTS.includes(event.type))) return reduceReadModel(state, state.snapshot, event.type, event.data, event.seq, event.at);
       // Workflow entities: bump runs invalidation so the Runs store refetches; keep seq fresh.

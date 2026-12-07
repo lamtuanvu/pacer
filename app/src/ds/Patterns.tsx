@@ -37,9 +37,10 @@ export function ListRowLink({ className, children, layout, ...props }: JSX.Ancho
   const density = useDensity();
   return <a {...props} className={classes('pc-list-row', `pc-list-row--${density}`, layout && `pc-list-row--${layout}`, 'pc-list-row--link', className)}>{children}</a>;
 }
-export function SelectableRow({ selected, className, ...props }: ButtonProps & { selected?: boolean }) {
+/** `layout="list"`: a borderless row in a compact list (a panel's or menu's items), 40px minimum, pressed or current shown by fill and an ink bar. */
+export function SelectableRow({ selected, className, layout, ...props }: ButtonProps & { selected?: boolean; layout?: "list" }) {
   return <Button {...props} variant="quiet" aria-pressed={selected ?? props['aria-pressed']}
-    className={classes('pc-selectable-row', className)} />;
+    className={classes('pc-selectable-row', layout && `pc-selectable-row--${layout}`, className)} />;
 }
 export function ChoiceCard({ layout, ...props }: ButtonProps & { selected?: boolean; layout?: "agent" | "alias" }) {
   return <SelectableRow {...props} className={classes('pc-choice-card', layout && `pc-choice-card--${layout}`, props.className)} />;

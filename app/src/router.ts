@@ -10,12 +10,13 @@ type RouteBase =
   | { name: "review" | "sessions" | "terminal"; id?: string; view?: "trace"; panel?: string }
   | { name: "runs"; id?: string }
   | { name: "live"; id?: string; view?: "journey" }
+  | { name: "canvas"; id?: string; board?: string }
   | { name: "settings"; section?: string; agent?: string; account?: string }
   | { name: "hosts"; alias?: string }
   ;
 export type Route = RouteBase & { query: RouteQuery };
 export type RouteName = Route["name"];
-export type PrimaryRoute = "insights" | "dispatch" | "review" | "sessions" | "runs" | "settings" | null;
+export type PrimaryRoute = "insights" | "dispatch" | "review" | "sessions" | "runs" | "canvas" | "settings" | null;
 type TargetQuery = Partial<RouteQuery>;
 export type RouteTarget =
   | { name: "task-failure" | "task-review"; id: string; query?: TargetQuery }
@@ -23,6 +24,7 @@ export type RouteTarget =
   | { name: "new-task" | "dispatch" | "review" | "setup" | "insights"; query?: TargetQuery }
   | { name: "runs"; id?: string; query?: TargetQuery }
   | { name: "live"; id?: string; view?: "journey"; query?: TargetQuery }
+  | { name: "canvas"; id?: string; board?: string; query?: TargetQuery }
   | { name: "sessions"; id?: string; view?: "trace"; query?: TargetQuery }
   | { name: "terminal"; id: string; panel?: string; query?: TargetQuery }
   | { name: "settings"; section?: string; agent?: string; account?: string; query?: TargetQuery }
@@ -45,6 +47,8 @@ export const routes = {
     ? withTargetQuery({ name: "runs", id } as const, query)
     : withTargetQuery({ name: "runs" } as const, id),
   live: (id?: string, view?: "journey", query?: TargetQuery) => withTargetQuery({ name: "live", ...(id ? { id } : {}), ...(id && view ? { view } : {}) } as const, query),
+  /** The design canvas, optionally with a project open and one of its boards selected (a board needs a project). */
+  canvas: (id?: string, board?: string, query?: TargetQuery) => withTargetQuery({ name: "canvas", ...(id ? { id } : {}), ...(id && board ? { board } : {}) } as const, query),
   newTask: (query?: TargetQuery) => withTargetQuery({ name: "new-task" } as const, query),
   tasks: (query?: TargetQuery) => withTargetQuery({ name: "sessions" } as const, query),
   trace: (id: string, query?: TargetQuery) => withTargetQuery({ name: "sessions", id, view: "trace" } as const, query),
@@ -77,6 +81,7 @@ export function hrefFor(target: RouteTarget, current: RouteQuery = EMPTY_QUERY):
     case "review": href = "#/needs-you"; break;
     case "runs": href = target.id ? `#/runs/${encodeURIComponent(target.id)}` : "#/runs"; break;
     case "live": href = target.id ? `#/live/${encodeURIComponent(target.id)}${target.view === "journey" ? "/journey" : ""}` : "#/live"; break;
+    case "canvas": href = target.id ? `#/canvas/${encodeURIComponent(target.id)}${target.board ? `/${encodeURIComponent(target.board)}` : ""}` : "#/canvas"; break;
     case "new-task": href = "#/tasks/new"; break;
     case "sessions": href = target.id ? `#/tasks/${encodeURIComponent(target.id)}` : "#/tasks"; break;
     case "terminal": href = `#/workspace?task=${encodeURIComponent(target.id)}${target.panel ? `&panel=${encodeURIComponent(target.panel)}` : ""}`; break;
@@ -105,7 +110,7 @@ export function parentFor(route: Route): RouteTarget | null {
   return null;
 }
 /** Insights, Runs and the Live boards carry their own in-page h1, so the top bar omits its title there (UI-9). */
-export function pageOwnsTitle(route: Route): boolean { return route.name === "insights" || route.name === "runs" || route.name === "live" || route.name === "task-failure" || route.name === "task-review" || (route.name === "sessions" && !!route.id); }
+export function pageOwnsTitle(route: Route): boolean { return route.name === "insights" || route.name === "runs" || route.name === "live" || route.name === "canvas" || route.name === "task-failure" || route.name === "task-review" || (route.name === "sessions" && !!route.id); }
 export function titleFor(route: Route, pluginTitle = "Plugin view"): string {
   if (route.name === "task-failure") return "Inspect failures";
   if (route.name === "task-review") return "Review result";
@@ -114,6 +119,7 @@ export function titleFor(route: Route, pluginTitle = "Plugin view"): string {
   if (route.name === "terminal") return "Workspace";
   if (route.name === "hosts" && route.alias) return "Host";
   if (route.name === "insights") return "Insights";
+  if (route.name === "canvas") return "Canvas";
   if (route.name === "live") return route.view === "journey" ? "Journey replay" : route.id ? "Live board" : "Several runs";
   if (route.name === "plugin") return pluginTitle;
   if (route.name === "settings") return route.section?.startsWith("plugins/") ? "Plugin settings" : settingsPageTitle(route.section);
@@ -124,6 +130,7 @@ export function primaryFor(route: Route): PrimaryRoute {
   if (route.name === "new-task" || route.name === "terminal") return "sessions";
   if (route.name === "insights") return "insights";
   if (route.name === "runs" || route.name === "live") return "runs";
+  if (route.name === "canvas") return "canvas";
   return route.name === "dispatch" || route.name === "review" || route.name === "sessions" ? route.name : route.name === "settings" || route.name === "hosts" || route.name === "add-executor" ? "settings" : null;
 }
 
@@ -206,6 +213,12 @@ function match(path: string): RouteBase {
   if (path === "/needs-you") return {name:"review"};
   if (path === "/runs") return { name: "runs" };
   if (path === "/live") return { name: "live" };
+  if (path === "/canvas") return { name: "canvas" };
+  const canvas = /^\/canvas\/([^/]+)(?:\/([^/]+))?$/.exec(path);
+  if (canvas) {
+    const id = decode(canvas[1]!), board = canvas[2] === undefined ? undefined : decode(canvas[2]);
+    return id === null || board === null ? { name: "dispatch" } : { name: "canvas", id, ...(board ? { board } : {}) };
+  }
   const liveBoard = /^\/live\/([^/]+)(\/journey)?$/.exec(path);
   if (liveBoard) { const id = decode(liveBoard[1]!); return id === null ? { name: "dispatch" } : { name: "live", id, ...(liveBoard[2] ? { view: "journey" as const } : {}) }; }
   const runView = /^\/runs\/([^/]+)$/.exec(path);
