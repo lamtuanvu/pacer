@@ -346,7 +346,7 @@ export function acpPlan(o: {
 /** Build the Codex app-server plan stdin the host pins for one ask-mode turn. */
 export function codexPlan(o: {
   prompt: string; fallbackPrompt?: string; session?: string; system: string; model: string | null; tools: boolean; turnId: string;
-  pacer: string[];
+  pacer: string[]; listModels?: boolean;
 }): CodexPlan {
   const [command, ...mcpArgs] = o.pacer.length ? [...o.pacer, "mcp", "--assistant"] : ["pacer", "mcp", "--assistant"];
   return {
@@ -362,6 +362,7 @@ export function codexPlan(o: {
     mcpEnvKeys: [...ASK_MCP_ENV_KEYS],
     tools: o.tools,
     turnId: o.turnId,
+    ...(o.listModels ? { listModels: true } : {}),
   };
 }
 
@@ -552,6 +553,8 @@ export function codexAskTurn(ctx: Ctx, o: {
   turnId: string; conversationId: string; account: AccountCfg; grant: string; model: string | null; session?: string;
   system: string; question: string; history: readonly { role: "user" | "assistant"; content: string }[]; timeoutMs: number;
   tools?: boolean;
+  /** Ask the CLI for its model list after the answer. */
+  listModels?: boolean;
 }): AskTurn {
   const configDir = codexAskConfigDir(ctx, o.account);
   if (!configDir) throw new Error(`${o.account.name ?? "account"} has no Codex home.`);
@@ -575,7 +578,7 @@ export function codexAskTurn(ctx: Ctx, o: {
     prompt: o.session ? o.question : seeded,
     system: o.system,
     ...(o.session ? { session: o.session, fallbackPrompt: seeded } : {}),
-    model: o.model, tools, turnId: o.turnId, pacer,
+    model: o.model, tools, turnId: o.turnId, pacer, listModels: o.listModels,
   }));
   const command: AskCommand = { argv: [...CODEX_LIVE_ARGV], cwd, env, stdin: plan, timeoutMs: o.timeoutMs };
   return { adapter: "codex", command, config: "", grant: o.grant, cleanup: () => rmSync(runDir, { recursive: true, force: true }) };
@@ -585,6 +588,8 @@ export function codexAskTurn(ctx: Ctx, o: {
 export function askTurnFor(ctx: Ctx, account: AccountCfg, o: {
   turnId: string; conversationId: string; grant: string; model: string | null; session?: string;
   system: string; question: string; history: readonly { role: "user" | "assistant"; content: string }[]; timeoutMs: number;
+  /** Codex only: ask for its model list after the answer. */
+  listModels?: boolean;
 }): AskTurn {
   const adapter = askAdapterFor(ctx, account);
   if (adapter === "claude-code") return claudeAskTurn(ctx, { ...o, account });

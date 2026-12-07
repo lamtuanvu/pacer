@@ -143,7 +143,7 @@ test("native assistant settings, history and cards match TypeScript results, err
     ["assistant.conversation", {id: "c-b"}, history],
     ["assistant.conversation", {id: "nope"}, history],
     // A stored figure that does not validate reads as none; one past the window reads as full.
-    ...['not json', '{"used":-1,"max":10}', '{"used":1,"max":0}', '{"used":1,"max":1e12}', '{"used":"1","max":10}', 'null', '{"used":50,"max":10}', '{"used":0.5,"max":1e8}'].map(value =>
+    ...['not json', '{"used":-1,"max":10}', '{"used":1,"max":0}', '{"used":1,"max":1e12}', '{"used":"1","max":10}', 'null', '{"used":50,"max":10}', '{"used":0.5,"max":1e8}', '{"used":0,"max":0.3}', '{"used":0.2,"max":0.5}'].map(value =>
       ["assistant.conversation", {id: "c-a"}, all(history, (home: string) => db(home).query("UPDATE assistant_conversations SET context=? WHERE id='c-a'").run(value))] as [string, unknown, (home: string) => void]),
     ["assistant.conversation", {id: ""}],
     ["assistant.turn", {turnId: "turn-1"}, history],

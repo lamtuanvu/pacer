@@ -26,6 +26,11 @@ export interface HarnessEvents {
   text(delta: string): void;
   note(text: string): void;
   context(used: number, max: number): void;
+  /**
+   * The outcome is final: nothing the CLI sends later changes it. `answered` marks an answer without an error, after
+   * which the turn needs no tools. Returns the milliseconds left for asking the CLI anything more.
+   */
+  settled(answered: boolean): number;
 }
 
 export interface HarnessResult {

@@ -13,8 +13,9 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:/\-[\]]{0,99}$/;
 /** A reported `used` of `max` tokens, or null when either is not a finite, non-negative, sane number. */
 export function contextFigure(used: unknown, max: unknown): { used: number; max: number } | null {
   if (typeof used !== "number" || typeof max !== "number" || !Number.isFinite(used) || !Number.isFinite(max)) return null;
-  if (used < 0 || max <= 0 || max > MAX_TOKENS) return null;
-  return { used: Math.min(Math.round(used), Math.round(max)), max: Math.round(max) };
+  const window = Math.round(max);
+  if (used < 0 || window <= 0 || window > MAX_TOKENS) return null;
+  return { used: Math.min(Math.round(used), window), max: window };
 }
 
 /** A stored figure read back; anything that does not validate reads as none. */
@@ -30,7 +31,7 @@ export function storedContext(text: string | null): ContextFigure | null {
 /** One model entry, or null when its id is not a plain identifier. The name is one line of at most 80 characters. */
 export function cleanModel(id: unknown, name: unknown): AssistantModel | null {
   if (typeof id !== "string" || !ID.test(id)) return null;
-  const line = typeof name === "string" ? name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80) : "";
+  const line = typeof name === "string" ? Array.from(name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim()).slice(0, 80).join("").toWellFormed() : "";
   return { id, name: line || id };
 }
 

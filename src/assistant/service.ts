@@ -25,7 +25,7 @@ import { runSelfTest, selfTestStatus, type SelfTestRecord } from "./selftest";
 import { buildDigest } from "./digest";
 import { createRedactor, type Redactor } from "./redact";
 import { harnessFor, type HarnessCapabilities } from "./harness";
-import { assistantDatabase, checkpoint, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, getTurn, readAccountModels, readBackendSession, readSettings, settleInterruptedTurns, startTurn, turnsToday, updateCard, usageToday, writeAccountModels, writeBackendSession, writeConversationContext, writeSettings } from "./store";
+import { assistantDatabase, checkpoint, conversationHistory, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, freshAccountModels, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, settleInterruptedTurns, startTurn, turnsToday, updateCard, usageToday, writeAccountModels, writeBackendSession, writeConversationContext, writeSettings } from "./store";
 import { type ReadOp, READ_TOOLS, runReadTool, toolDefinitions } from "./tools";
 import { openAssistantTurnFor, type AssistantToolState, type AssistantToolTurn } from "./turn-tools";
 import { issueAssistantGrant, revokeAssistantGrants } from "../dispatch/work";
@@ -319,7 +319,8 @@ setAssistantDeltaSink((turnId, kind, text) => {
 
 // Facts the host learned from the turn's agent CLI reach the turn that is live; any other is dropped.
 setAssistantFactSink((turnId, fact) => {
-  const entry = live.get(turnId);
+  // A reseeded session's run carries its own id (its text is not streamed), but its facts are the turn's.
+  const entry = live.get(turnId.replace(/-reseed$/, ""));
   if (entry && !entry.closed) entry.onFact?.(fact);
 });
 
@@ -474,18 +475,28 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
       const inputTokens = () => approxTokens(system) + approxTokens(JSON.stringify(tools)) + approxTokens(digest) + approxTokens(question) + transcript.reduce((n, m) => n + approxTokens(m.content), 0);
       while (transcript.length && inputTokens() > settings.limits.maxInputTokens) transcript.shift();
       if (inputTokens() > settings.limits.maxInputTokens) throw new CoreError("invalid_input", "That question is longer than the assistant's input limit.");
-      // The meter starts from the host's estimate (system, digest and history over the input limit); a figure the agent CLI
-      // reports replaces it. Without one, the estimate is what the conversation keeps.
-      const estimate: ContextFigure = { used: approxTokens(system) + approxTokens(digest) + approxTokens(question) + transcript.reduce((n, m) => n + approxTokens(m.content), 0), max: settings.limits.maxInputTokens, estimated: true };
-      shown = estimate;
-      emit(turn.turnId, { context: estimate });
+      const adapter = settings.backend === "executor" ? askAdapterFor(ctx, endpoint.account) : null;
+      // A CLI that reports its own figure is never estimated, and an estimate never replaces a figure a CLI reported.
+      // The estimate counts the whole conversation, not the part that is sent, so the meter can fill up. Best effort.
+      try {
+        if (!harnessFor(adapter ?? "pacer").capabilities({ liveToolsProved: false }).contextUsage && readConversationContext(ctx, turn.conversationId)?.estimated !== false) {
+          const used = [system, digest, question, ...conversationHistory(ctx, turn.conversationId, turn.turnId).flatMap(h => [h.question, h.answer])].reduce((n, text) => n + approxTokens(text), 0);
+          const figure = contextFigure(used, settings.limits.maxInputTokens);
+          if (figure) { shown = { ...figure, estimated: true }; emit(turn.turnId, { context: shown }); }
+        }
+      } catch { /* no meter this turn */ }
       entry.onFact = fact => {
-        if ("context" in fact) {
+        if ("answered" in fact) {
+          // The answer is final while the CLI may still run for a moment: its tools and grant end now, not with the process.
+          closeTurn?.();
+          turnGrants.delete(turn.turnId);
+          if (grant) revokeAssistantGrants(ctx, turn.turnId);
+        } else if ("context" in fact) {
           const figure = contextFigure(fact.context.used, fact.context.max);
           if (!figure) return;
           shown = { ...figure, estimated: false };
           emit(turn.turnId, { context: shown });
-        } else writeAccountModels(ctx, endpoint.name, fact.models);
+        } else if (adapter) writeAccountModels(ctx, endpoint.name, adapter, fact.models);
       };
       // The turn's one tool state, so the reply call's capability and the `assistant.tool` op share its budget.
       const assistantTurn: AssistantToolTurn = { turnId: turn.turnId, scope, read, redactor, cards: deps.cards ?? defaultCards, state: toolState };
@@ -495,10 +506,12 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
       // Executor turns: the host builds the restricted CLI commands (opencode ACP plan + config;
       // grant only as a secret env binding). The plugin gets command shapes and references, never secrets.
       if (settings.backend === "executor" && grant) {
-        const claudeTools = askAdapterFor(ctx, endpoint.account) === "claude-code";
+        const claudeTools = adapter === "claude-code";
+        let listModels = false;
+        try { listModels = adapter === "codex" && !freshAccountModels(ctx, endpoint.name, adapter); } catch { /* the list can wait */ }
         ask = askTurnFor(ctx, endpoint.account, { turnId: turn.turnId, conversationId: turn.conversationId, grant, model: endpoint.model, ...(session ? { session } : {}),
           system: askSystem(system, digest, { tools: claudeTools }),
-          question, history: transcript, timeoutMs: Math.max(1000, deadlineMs - 5000) });
+          question, history: transcript, timeoutMs: Math.max(1000, deadlineMs - 5000), listModels });
       }
       const params = {
         conversationId: turn.conversationId, turnId: turn.turnId, account: endpoint.name,
@@ -582,10 +595,10 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
   // The turn ends here: its tools close and its `pag_` grant is revoked before the final state lands.
   closeTurn?.();
   entry.onFact = undefined;
-  // The conversation keeps the last figure it showed, so reopening it shows the meter.
-  if (shown && state !== "cancelled") writeConversationContext(ctx, turn.conversationId, shown);
   if (grant) { revokeAssistantGrants(ctx, turn.turnId); turnGrants.delete(turn.turnId); }
   ask?.cleanup();
+  // The conversation keeps the last figure an answered turn showed, so reopening it shows the meter. Best effort.
+  if (shown && state === "done") try { writeConversationContext(ctx, turn.conversationId, shown); } catch { /* the turn still ends */ }
   usage.coverage = reported ?? "unknown";
   const citations: Citation[] = [...seenTasks].filter(id => answer.includes(id)).slice(0, 6).map(id => ({ label: id, href: `#/tasks/${encodeURIComponent(id)}` }));
   if (state === "cancelled") answer = "";
@@ -679,10 +692,12 @@ export function candidates(ctx: Ctx, deps: AssistantDeps = {}) {
     if (!adapter) return [];
     const check = deps.selfTest ? deps.selfTest(ctx, name) : selfTestStatus(ctx, name, adapter);
     const liveTools = check.ok && (check.liveTools ?? askAdapterLiveTools(adapter));
-    // A CLI that reports its models shows the list it last reported; until then the configured one stands.
+    // A CLI that reports its models shows the list it last reported, then the configured and runner models it did not name.
     const capabilities = harnessFor(adapter).capabilities({ liveToolsProved: liveTools });
-    const reported = capabilities.models === "reported" ? readAccountModels(ctx, name) : [];
-    return [{ ...row, ...(reported.length ? { models: reported } : {}), cli: adapter, available: check.ok, liveTools, capabilities, ...(check.ok ? {} : { reason: check.reason }) }];
+    const models = capabilities.models !== "reported" ? row.models
+      : [...readAccountModels(ctx, name, adapter), ...row.models, ...[account.model, ...row.runners.map(r => r.model)].flatMap(m => m ? [{ id: m, name: m }] : [])]
+        .filter((m, i, all) => all.findIndex(o => o.id === m.id) === i);
+    return [{ ...row, models, cli: adapter, available: check.ok, liveTools, capabilities, ...(check.ok ? {} : { reason: check.reason }) }];
   }) : [];
   return [...pacerRows(ctx, strategy, deps), ...executor];
 }

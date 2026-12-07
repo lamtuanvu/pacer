@@ -21,8 +21,8 @@ export function forwardAssistantDelta(turnId: string, kind: AssistantDeltaKind, 
   sink?.(turnId, kind, text);
 }
 
-/** Something the host learned about a running turn from its agent CLI: a context figure, or the model list. */
-export type AssistantTurnFact = { context: { used: number; max: number } } | { models: AssistantModel[] };
+/** Something the host learned about a running turn from its agent CLI: a context figure, the model list, or that it has answered. */
+export type AssistantTurnFact = { answered: true } | { context: { used: number; max: number } } | { models: AssistantModel[] };
 export type AssistantFactSink = (turnId: string, fact: AssistantTurnFact) => void;
 
 let factSink: AssistantFactSink | null = null;
@@ -32,7 +32,7 @@ export function setAssistantFactSink(next: AssistantFactSink): void {
   factSink = next;
 }
 
-/** Forward one fact of a turn the host is driving; a turn that is not running drops it. */
+/** Forward one fact of a turn the host is driving; a turn that is not running drops it. Best effort: a fact never fails its turn. */
 export function forwardAssistantFact(turnId: string, fact: AssistantTurnFact): void {
-  factSink?.(turnId, fact);
+  try { factSink?.(turnId, fact); } catch { /* the turn's answer matters more than what it reported on the side */ }
 }

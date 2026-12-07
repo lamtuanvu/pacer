@@ -13,6 +13,7 @@
  *   leak-on-resume — on resume, leak a shell tool
  *   gone — thread/resume fails for th_gone
  *   managed-mcp — config/read reports a non-overridable layer (type from `$FAKE_DIR/managed-layer`)
+ *   silent-models — answer, then never answer model/list
  *   malformed — respond to initialize with garbage (fail closed)
  */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -135,6 +136,7 @@ async function runTurn(frame) {
     });
   }
 
+  if (process.env.FAKE_ANSWER_AT) await new Promise((r) => setTimeout(r, Math.max(0, Number(process.env.FAKE_ANSWER_AT) - Date.now())));
   const input = Array.isArray(frame.params?.input) ? frame.params.input : [];
   const promptText = input.map((p) => p.text ?? "").join("");
   const answer = `answer to: ${promptText.split("\n").at(-1) || promptText}`;
@@ -224,6 +226,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     }
     case "model/list": {
       // The recorded list (codex-cli 0.173.0), unless a mode asks for a refusal or a hostile entry.
+      if (mode() === "silent-models") return;
       if (mode() === "no-models") return fail("model/list is unavailable");
       const recorded = JSON.parse(readFileSync(new URL("./assistant-context/codex.json", import.meta.url), "utf8")).modelList;
       return reply(mode() === "hostile-models"
