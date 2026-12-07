@@ -208,8 +208,9 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   const settle = (turnId: string, card: ActionCard, state: ActionCard["state"], result?: string) => {
     setTurns(all => all.map(t => t.id !== turnId ? t : { ...t, cards: t.cards.map(c => {
       if (c.id !== card.id) return c;
-      const { result: _old, ...rest } = c;
-      return { ...rest, state, ...(result === undefined ? {} : { result }) };
+      const { result: _old, decidedAt: _at, ...rest } = c;
+      // The time is the service's; until the turn is read again the receipt uses this one, which is the same moment to the second.
+      return { ...rest, state, ...(result === undefined ? {} : { result }), ...(state === "stale" ? {} : { decidedAt: Math.floor(Date.now() / 1000) }) };
     }) }));
     // A card the user has answered no longer needs its edits or its place in the queue, and a failed one keeps its edits for a second try. A stale one is still open.
     if (state === "done" || state === "dismissed") setEdits(all => { const { [card.id]: _gone, ...rest } = all; return rest; });

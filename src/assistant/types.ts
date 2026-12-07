@@ -45,6 +45,14 @@ export interface ActionCard {
   /** The assistant's own words, shown beneath the card and labelled as such. */
   why: string; href?: string;
   state: "pending" | "done" | "failed" | "dismissed" | "stale"; result?: string;
+  /**
+   * Drawn by the host from pacer's own records when the card is made, never from model text: the rows the prompt shows
+   * (Task, Runs on, Changes), the question it asks, and the task it concerns. Absent on cards made before they existed,
+   * and dropped when a stale card is refreshed. Each is one clipped line, redacted before clipping.
+   */
+  facts?: { label: string; value: string }[]; question?: string; subject?: string;
+  /** When the user settled the card, in whole seconds. Set by the host when the decision is recorded. */
+  decidedAt?: number;
 }
 
 export interface Citation { label: string; href: string }

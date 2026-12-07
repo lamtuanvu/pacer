@@ -558,6 +558,7 @@ pub fn assistant_card_record(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         else {
             unreachable!("card params")
         };
+        let now = ctx.now;
         let update = with_db(ctx, |db| {
             assistant::update_card(
                 db,
@@ -567,6 +568,12 @@ pub fn assistant_card_record(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                     card.insert("state".into(), json!(state));
                     if let Some(result) = result {
                         card.insert("result".into(), json!(result));
+                    }
+                    // When the user settled the card, in whole seconds; a stale card is still open.
+                    if state == "stale" {
+                        card.shift_remove("decidedAt");
+                    } else {
+                        card.insert("decidedAt".into(), json!(now.floor() as i64));
                     }
                 },
                 stringify,
@@ -618,6 +625,10 @@ pub fn assistant_card_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             |card| {
                 card.insert("state".into(), json!("pending"));
                 card.shift_remove("result");
+                // What was drawn from the old state is dropped with it; the prompt falls back to the card's title and summary.
+                for key in ["decidedAt", "facts", "question"] {
+                    card.shift_remove(key);
+                }
                 card.insert("params".into(), Value::Object(next));
             },
             stringify,

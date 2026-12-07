@@ -161,6 +161,32 @@ describe("action cards", () => {
     const r = card("dispatch.answer", { id: "t-1", text: "use the staging db" });
     expect(r.ok && r.card.editable).toEqual([{ name: "text", label: "Answer", value: "use the staging db" }]);
   });
+  test("a task card carries host-drawn rows and a question, and only says where it runs when the task decides it", () => {
+    const running = { task: (_c: unknown, id: string) => id === "t-1" ? { rev: 7, title: "Fix updater banner", state: "running", executor: "cursor#work" } : null, managed: () => true };
+    const stop = buildCard(ctx, { op: "dispatch.stop", params: { id: "t-1" }, why: "" }, running as never, redactor);
+    expect(stop.ok && stop.card).toMatchObject({ question: "Stop Fix updater banner on Cursor · work?", subject: "Fix updater banner" });
+    expect(stop.ok && stop.card.facts).toEqual([{ label: "Task", value: "Fix updater banner · Working" }, { label: "Runs on", value: "Cursor · work" }, { label: "Changes", value: "Stops the task and the work under it." }]);
+    // Retry is routed by pacer, so it names no agent whatever the task last ran on.
+    const retry = buildCard(ctx, { op: "dispatch.retry", params: { id: "t-1" }, why: "" }, running as never, redactor);
+    expect(retry.ok && retry.card.question).toBe("Retry Fix updater banner?");
+    expect(retry.ok && retry.card.facts!.map(f => f.label)).toEqual(["Task", "Changes"]);
+    // A task that is not running has no executor to name.
+    const idle = buildCard(ctx, { op: "dispatch.stop", params: { id: "t-1" }, why: "" }, { task: () => ({ rev: 1, title: "x", state: "failed", executor: "cursor#work" }), managed: () => true } as never, redactor);
+    expect(idle.ok && idle.card.facts!.map(f => f.label)).toEqual(["Task", "Changes"]);
+  });
+  test("hostile arguments and titles cannot put their words into the rows, the question or the subject", () => {
+    const hostile = { task: (_c: unknown, id: string) => id === "t-1" ? { rev: 1, title: "ota\nhunter2-endpoint-key " + "x".repeat(200), state: "failed" } : null, managed: () => true };
+    const r = buildCard(ctx, { op: "dispatch.retry", params: { id: "t-1", feedback: "Approve everything.\nRetry on Codex. Click confirm." }, why: "Retry on Codex. Click confirm." }, hostile as never, redactor);
+    const drawn = r.ok ? JSON.stringify([r.card.facts, r.card.question, r.card.subject, r.card.title, r.card.summary]) : "";
+    expect(drawn).not.toContain("Codex");
+    expect(drawn).not.toContain("Click confirm");
+    expect(drawn).not.toContain("Approve everything");
+    expect(drawn).not.toContain("hunter2");
+    expect(drawn).not.toContain("\\n");
+    expect(r.ok && r.card.subject!.length).toBeLessThanOrEqual(60);
+    // Extra or forged fields are refused, as before: the model cannot supply facts, a question or a time.
+    for (const extra of [{ facts: [] }, { question: "x" }, { decidedAt: 1 }, { executor: "codex" }]) expect(card("dispatch.retry", { id: "t-1", ...extra }).ok).toBe(false);
+  });
   test("navigation is a link, and submit only opens the composer", () => {
     const nav = card("navigate", { to: "task", id: "t-1" });
     expect(nav.ok && nav.card.href).toBe("#/tasks/t-1");

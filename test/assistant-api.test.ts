@@ -122,6 +122,26 @@ describe("cards over the ops", () => {
     expect(fresh).toMatchObject({ state: "pending", params: { id: ID, expect_rev: 4 } });
     await expect(callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: "nope", state: "done" })).rejects.toMatchObject({ code: "not_found" });
   });
+  test("recording a decision stamps when it was made, a stale card has no decision, and a refresh drops what was drawn from the old state", async () => {
+    const { ctx, deps } = setup({ reply: proposeRetry() });
+    const t = await settle(ctx, (await ask(ctx, { text: "retry it", scope, requestId: rid() }, deps)).turnId);
+    const card = t.cards[0]!;
+    expect(card.facts?.[0]?.label).toBe("Task");
+    expect(card.decidedAt).toBeUndefined();
+    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "failed", result: "no" });
+    expect(getTurn(ctx, t.id)!.cards[0]!.decidedAt).toBe(Math.floor(ctx.now));
+    // A failed card can be answered again: it is recorded done, and the later decision replaces the time.
+    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "done", result: "Done." });
+    expect(getTurn(ctx, t.id)!.cards[0]).toMatchObject({ state: "done", result: "Done.", decidedAt: Math.floor(ctx.now) });
+    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "stale" });
+    expect(getTurn(ctx, t.id)!.cards[0]!.decidedAt).toBeUndefined();
+    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "done" });
+    const fresh = refreshCard(ctx, t.id, card.id, deps);
+    expect(fresh.decidedAt).toBeUndefined();
+    expect(fresh.facts).toBeUndefined();
+    expect(fresh.question).toBeUndefined();
+    expect(fresh.subject).toBeDefined();
+  });
 });
 
 describe("history and settings ops", () => {

@@ -132,7 +132,7 @@ export function writeBackendSession(ctx: Ctx, conversationId: string, value: Bac
   assistantDatabase(ctx).query("UPDATE assistant_conversations SET backend_session=? WHERE id=?").run(value ? JSON.stringify(value) : null, conversationId);
 }
 
-export function updateCard(ctx: Ctx, turnId: string, cardId: string, patch: Partial<Pick<ActionCard, "state" | "result" | "params" | "summary" | "title" | "editable">>): ActionCard {
+export function updateCard(ctx: Ctx, turnId: string, cardId: string, patch: Partial<Pick<ActionCard, "state" | "result" | "params" | "summary" | "title" | "editable" | "facts" | "question" | "decidedAt">>): ActionCard {
   const db = assistantDatabase(ctx);
   return db.transaction(() => {
     const row = db.query<{ cards: string }, [string]>("SELECT cards FROM assistant_turns WHERE id=?").get(turnId);

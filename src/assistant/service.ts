@@ -78,7 +78,7 @@ function defaultRead(deps: AssistantDeps): ReadOp {
 }
 
 const defaultCards: CardDeps = {
-  task(ctx, id) { const t = readTask(ctx, id); return t ? { rev: t.rev, state: t.state, title: taskTitle(t) } : null; },
+  task(ctx, id) { const t = readTask(ctx, id); return t ? { rev: t.rev, state: t.state, title: taskTitle(t), ...((t.run?.executor ?? t.executor) ? { executor: (t.run?.executor ?? t.executor)! } : {}) } : null; },
 };
 
 function defaultKeys(ctx: Ctx, strategy: Strategy): Promise<string[]> {
@@ -607,7 +607,7 @@ export function refreshCard(ctx: Ctx, turnId: string, cardId: string, deps: Assi
   const id = typeof card.params.id === "string" ? card.params.id : null;
   const task = id ? (deps.cards ?? defaultCards).task(ctx, id) : null;
   if (!task) throw new CoreError("not_found", "That task no longer exists.");
-  return updateCard(ctx, turnId, cardId, { state: "pending", result: undefined, params: { ...card.params, expect_rev: task.rev } });
+  return updateCard(ctx, turnId, cardId, { state: "pending", result: undefined, decidedAt: undefined, facts: undefined, question: undefined, params: { ...card.params, expect_rev: task.rev } });
 }
 
 /**

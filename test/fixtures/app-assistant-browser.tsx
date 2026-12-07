@@ -24,6 +24,8 @@ w.assistantSettings = { rev: 4, backend: "pacer", account: null };
 const withExecutors = location.search.includes("executors");
 const card = { id: "card-1", op: "dispatch.retry", params: { id: "t-20261028-101010-ab12", expect_rev: 3 }, title: "Retry task", summary: "Retry “ota: stale plan” as a new attempt in the same worktree, on the executor pacer routes it to.", editable: [{ name: "feedback", label: "Feedback for the new attempt", value: "" }], why: "It failed on a removed worktree.", state: "pending" };
 const card2 = { ...card, id: "card-2", op: "dispatch.stop", params: { id: "t-20261028-101010-cd34", expect_rev: 1 }, title: "Stop task", summary: "Stop “ota: stale plan” and free its worktree.", editable: [], why: "" };
+// What the host draws for a card when it knows the task (`?facts`).
+const drawn = { question: "Retry Fix updater banner?", subject: "Fix updater banner", facts: [{ label: "Task", value: "Fix updater banner · Failed" }, { label: "Changes", value: "Starts a new attempt in the same worktree." }] };
 const mode = (name: string) => location.search.includes(name);
 const tool = (turnId: string, seq: number, o: Record<string, unknown> = {}) => ({ id: `${turnId}:t${seq}`, turnId, seq, rev: 1, kind: "tool", name: "snapshot.get", category: "read", verb: "Read", target: "3 tasks that need you", state: "done", ms: 600, output: "Fix updater banner  failed twice", truncated: false, ...o });
 const journal = (id: string, question: string, answer: string | null, tools: unknown[] = []) => [
@@ -33,7 +35,7 @@ const journal = (id: string, question: string, answer: string | null, tools: unk
 const finishedTools = (id: string) => mode("tools") ? [tool(id, 2), tool(id, 3, { verb: "Checked", target: "Claude weekly usage", category: "usage", ms: 200, output: "21% used" })] : mode("drop") ? [tool(id, 2)] : [];
 const turn = (text: string, id = "turn-1") => {
   const answer = /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
-  return { id, conversationId: "conv-1", at: 1, question: text, answer, state: "done", error: null, account: "localmodel", usage: null, cards: /retry/i.test(text) ? (mode("two") ? [card, card2] : [card]) : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: journal(id, text, answer, finishedTools(id)) };
+  return { id, conversationId: "conv-1", at: 1, question: text, answer, state: "done", error: null, account: "localmodel", usage: null, cards: /retry/i.test(text) ? (mode("two") ? [card, card2] : [mode("facts") ? { ...card, ...drawn } : card]) : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: journal(id, text, answer, finishedTools(id)) };
 };
 const running = (id: string, question: string) => ({ ...turn(question, id), answer: null, state: "running", cards: [], citations: [], items: journal(id, question, null) });
 const finished = new Set<string>();

@@ -62,10 +62,13 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
   const heading = `proposal-${card.id}`;
   return <section className="pc-assistant-prompt" data-assistant-prompt data-autofocus tabIndex={-1} aria-labelledby={heading} data-state={card.state}>
     <div className="pc-assistant-prompt__head">
-      <div className="pc-assistant-prompt__title"><span className="pc-assistant-prompt__eyebrow">pacer needs your answer</span><h2 id={heading}>{card.title}</h2></div>
+      <div className="pc-assistant-prompt__title"><span className="pc-assistant-prompt__eyebrow">pacer needs your answer</span><h2 id={heading}>{card.question ?? card.title}</h2></div>
       <Pill tone="neutral">{position} of {total}</Pill>
     </div>
-    <p className="pc-assistant-prompt__summary">{card.summary}</p>
+    {/* The rows say what the summary would; showing both would state each fact twice. */}
+    {card.facts?.length
+      ? <dl className="pc-assistant-prompt__facts">{card.facts.map(fact => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}</dl>
+      : <p className="pc-assistant-prompt__summary">{card.summary}</p>}
     {card.editable.map(field => <Field key={field.name} label={field.label}>
       {field.name === "text" || field.name === "goal"
         ? <TextArea value={edits[field.name] ?? field.value} onInput={event => onEdit(field.name, event.currentTarget.value)} rows={3} />

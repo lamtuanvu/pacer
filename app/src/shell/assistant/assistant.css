@@ -70,3 +70,9 @@
 .pc-assistant-prompt__spacer{flex:1}
 .pc-assistant-prompt__note{margin:0;color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
 .pc-assistant-waiting{align-self:flex-start}
+.pc-assistant-prompt__facts{display:flex;flex-direction:column;gap:var(--space-1);margin:0}
+.pc-assistant-prompt__facts>div{display:grid;grid-template-columns:var(--size-100) minmax(0,1fr);column-gap:var(--space-3)}
+.pc-assistant-prompt__facts dt{color:var(--ink-secondary)}
+.pc-assistant-prompt__facts dd{margin:0;overflow-wrap:anywhere}
+.pc-assistant-receipt__text{flex:1;min-width:0;overflow-wrap:anywhere}
+.pc-assistant-receipt__time{margin-left:auto;font-variant-numeric:tabular-nums}
