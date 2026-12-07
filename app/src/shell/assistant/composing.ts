@@ -27,11 +27,12 @@ export function useDrafting(open: boolean) {
  * nothing because the control that had focus in the sheet was just removed or disabled. Returns whether the user was
  * last in the sheet.
  */
-export function useSheetKeys(layer: RefObject<HTMLElement>, open: boolean): RefObject<boolean> {
+export function useSheetKeys(layer: { readonly current: HTMLElement | null }, open: boolean): RefObject<boolean> {
   const inSheet = useRef(false);
   useLayoutEffect(() => {
     if (!open) return;
-    const inside = (target: unknown) => target instanceof Node && !!layer.current?.contains(target);
+    // The full view's chats are in the frame's side panel, apart from the page itself.
+    const inside = (target: unknown) => target instanceof Element && !!(layer.current?.contains(target) || target.closest("[data-assistant-chats]"));
     const nothing = (target: unknown) => target === document.body || target === document.documentElement || target === document;
     const note = (event: Event) => { inSheet.current = inside(event.target); };
     inSheet.current = inside(document.activeElement);

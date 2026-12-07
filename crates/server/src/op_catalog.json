@@ -981,7 +981,7 @@
     }
   },
   "assistant.conversations": {
-    "description": "A page of assistant conversations, newest first.",
+    "description": "A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1010,6 +1010,29 @@
           "maxLength": 128
         }
       },
+      "additionalProperties": false
+    }
+  },
+  "assistant.fork": {
+    "description": "Copy a conversation into a new one titled \"<title> (copy)\", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "uptoTurnId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id"
+      ],
       "additionalProperties": false
     }
   },

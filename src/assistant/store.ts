@@ -160,9 +160,53 @@ export function conversationTurns(ctx: Ctx, id: string): TurnView[] {
 
 export function listConversations(ctx: Ctx, o: { before?: number; limit?: number } = {}): ConversationView[] {
   const db = assistantDatabase(ctx);
-  return db.query<{ id: string; title: string; updated_at: number; turns: number }, [number, number]>(
-    "SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM assistant_turns t WHERE t.conversation_id=c.id) AS turns FROM assistant_conversations c WHERE c.updated_at<? ORDER BY c.updated_at DESC LIMIT ?")
-    .all(o.before ?? Number.MAX_SAFE_INTEGER, Math.min(o.limit ?? 30, 100)).map(r => ({ id: r.id, title: r.title, updatedAt: r.updated_at, turns: r.turns }));
+  // `account` and `running` come from the newest turn: who answered last, and whether an answer is still coming.
+  return db.query<{ id: string; title: string; updated_at: number; turns: number; account: string | null; state: string | null }, [number, number]>(
+    `SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM assistant_turns t WHERE t.conversation_id=c.id) AS turns,
+      (SELECT t.account FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS account,
+      (SELECT t.state FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS state
+     FROM assistant_conversations c WHERE c.updated_at<? ORDER BY c.updated_at DESC LIMIT ?`)
+    .all(o.before ?? Number.MAX_SAFE_INTEGER, Math.min(o.limit ?? 30, 100)).map(r => ({ id: r.id, title: r.title, updatedAt: r.updated_at, turns: r.turns, account: r.account, running: r.state === "running" }));
+}
+
+/**
+ * Copies a conversation, up to and including `uptoTurnId`, into a new one titled "<title> (copy)": its turns and journal
+ * items under new ids, and nothing else. No backend session (the copy starts a fresh one), no usage rows (a copy is not a
+ * question asked), no running turn, and no proposal still waiting for an answer, so none waits in two chats.
+ * A conversation column added later is copied here by adding it to `copied`.
+ */
+export function forkConversation(ctx: Ctx, id: string, uptoTurnId?: string): { conversationId: string } {
+  const db = assistantDatabase(ctx);
+  return db.transaction(() => {
+    const source = db.query<{ title: string }, [string]>("SELECT title FROM assistant_conversations WHERE id=?").get(id);
+    if (!source) throw new CoreError("not_found", "Unknown conversation.");
+    let upto = Number.MAX_SAFE_INTEGER;
+    if (uptoTurnId !== undefined) {
+      const at = db.query<{ seq: number }, [string, string]>("SELECT seq FROM assistant_turns WHERE id=? AND conversation_id=?").get(uptoTurnId, id);
+      if (!at) throw new CoreError("not_found", "Unknown turn.");
+      upto = at.seq;
+    }
+    const conversationId = `conv-${randomUUID().slice(0, 12)}`;
+    const copied = { title: `${source.title} (copy)` };
+    db.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)").run(conversationId, copied.title, ctx.now, ctx.now);
+    const turns = db.query<TurnRow, [string, number]>("SELECT * FROM assistant_turns WHERE conversation_id=? AND seq<=? AND state!='running' ORDER BY seq").all(id, upto);
+    for (const turn of turns) {
+      const turnId = `turn-${randomUUID().slice(0, 12)}`;
+      // A proposal still open (pending or stale) stays with the original, with its item. A link card runs nothing: it is copied.
+      const cards = (JSON.parse(turn.cards) as ActionCard[]).filter(card => card.op === "navigate" || card.state !== "pending" && card.state !== "stale");
+      db.query("INSERT INTO assistant_turns(id,conversation_id,seq,at,question,answer,state,error,account,scope,tool_calls,cards,citations) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .run(turnId, conversationId, turn.seq, turn.at, turn.question, turn.answer, turn.state, turn.error, turn.account, turn.scope, turn.tool_calls, JSON.stringify(cards), turn.citations);
+      const kept = new Set(cards.map(card => card.id));
+      for (const row of db.query<{ seq: number; body: string }, [string]>("SELECT seq,body FROM assistant_items WHERE turn_id=? ORDER BY seq").all(turn.id)) {
+        const item = JSON.parse(row.body) as JournalItem;
+        if (item.kind === "proposal" && !kept.has(item.cardId)) continue;
+        // Item ids embed their turn's id (`<turnId>:q`): the copy's carry the new one.
+        const itemId = item.id.startsWith(`${turn.id}:`) ? `${turnId}${item.id.slice(turn.id.length)}` : `${turnId}:${item.id}`;
+        db.query("INSERT INTO assistant_items(id,turn_id,seq,body) VALUES(?,?,?,?)").run(itemId, turnId, row.seq, JSON.stringify({ ...item, id: itemId, turnId }));
+      }
+    }
+    return { conversationId };
+  }).immediate();
 }
 
 /** The conversation window sent to the backend: the last 20 turns or 24 KiB, whichever is smaller. Earlier turns stay here. */

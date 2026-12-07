@@ -30,6 +30,7 @@
     "assistant.conversation",
     "assistant.conversations",
     "assistant.delete",
+    "assistant.fork",
     "assistant.selftest",
     "assistant.settings.get",
     "assistant.settings.set",

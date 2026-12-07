@@ -505,6 +505,23 @@ pub fn assistant_delete(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
+pub fn assistant_fork(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        refuse(ctx)?;
+        let Params::Fork { id, upto } = parse("assistant.fork", params)? else {
+            unreachable!("fork params")
+        };
+        let now = ctx.now;
+        match with_db(ctx, |db| {
+            assistant::fork_conversation(db, &id, upto.as_deref(), now, stringify)
+        })? {
+            assistant::Fork::UnknownConversation => Err(not_found("Unknown conversation.")),
+            assistant::Fork::UnknownTurn => Err(not_found("Unknown turn.")),
+            assistant::Fork::Forked(conversation) => Ok(json!({"conversationId":conversation})),
+        }
+    })
+}
+
 fn card_result(update: CardUpdate) -> Result<Value, CoreError> {
     match update {
         CardUpdate::Updated(card) => Ok(card),

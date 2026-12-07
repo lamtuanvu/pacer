@@ -12,7 +12,7 @@ fn seed(db: &Connection) {
         "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES('c-old','Old',1.0,100.0),('c-new','New',2.0,300.5),('c-mid','Mid',3.0,200.0);
          INSERT INTO assistant_turns(id,conversation_id,seq,at,question,answer,state,error,account,scope,cards,citations) VALUES
            ('t-1','c-new',1,300.5,'q','a','done',NULL,'ep','{\"kind\":\"task\",\"id\":\"x\"}','[{\"id\":\"k\",\"b\":1,\"2\":0,\"1\":0,\"result\":\"r\"}]','[]'),
-           ('t-2','c-new',2,301.0,'q2',NULL,'running',NULL,NULL,'{\"kind\":\"dispatch\",\"days\":7}','[]','[]');
+           ('t-2','c-new',2,301.0,'q2',NULL,'running',NULL,'cli','{\"kind\":\"dispatch\",\"days\":7}','[]','[]');
          INSERT INTO assistant_usage VALUES('t-1','c-new',300.5,'ep',10,20,5,NULL,'measured'),('t-gone','c-x',400.0,NULL,1,2,NULL,NULL,'unknown');",
     )
     .unwrap();
@@ -81,7 +81,7 @@ fn history_reads_retention_and_deletes_match_typescript() {
     let page = conversations(db, 9_007_199_254_740_991.0, 2).unwrap();
     assert_eq!(
         Value::Array(page).to_string(),
-        r#"[{"id":"c-new","title":"New","updatedAt":300.5,"turns":2},{"id":"c-mid","title":"Mid","updatedAt":200,"turns":0}]"#
+        r#"[{"id":"c-new","title":"New","updatedAt":300.5,"turns":2,"account":"cli","running":true},{"id":"c-mid","title":"Mid","updatedAt":200,"turns":0,"account":null,"running":false}]"#
     );
     let turns = conversation_turns(db, "c-new").unwrap().unwrap();
     assert_eq!(

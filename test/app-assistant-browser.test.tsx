@@ -8,8 +8,11 @@ const browserTest = test.skipIf(!browserPath);
 // The desktop app is a WebKit window. Run with PACER_TEST_WEBKIT=1 after `bunx playwright-core install webkit`.
 const webkitTest = test.skipIf(!process.env.PACER_TEST_WEBKIT);
 
-async function build() {
-  const result = await Bun.build({ entrypoints: ["test/fixtures/app-assistant-browser.tsx"], target: "browser", splitting: false });
+/** `hostFails`: the assistant's lazy chunk cannot be fetched while the page's `hostFails` is true, as after an update. */
+async function build({ hostFails = false } = {}) {
+  const result = await Bun.build({ entrypoints: ["test/fixtures/app-assistant-browser.tsx"], target: "browser", splitting: false, plugins: hostFails ? [{ name: "host-fails", setup(b) {
+    b.onLoad({ filter: /shell\/(Layout|assistant-entry)\.tsx?$/ }, async ({ path }) => ({ loader: "tsx", contents: (await Bun.file(path).text()).replace(/import\("(\.\/assistant\/AssistantHost)"\)(?=\.then)/, '((window as any).hostFails ? Promise.reject(new Error("gone")) : import("$1"))') }));
+  } }] : [] });
   expect(result.success).toBe(true);
   const css = [generateTokensCss(readTokens("app/src/ds")), ...await Promise.all(["app/src/ds/components.css", "app/src/ds/feedback.css", "app/src/styles.css", "app/src/shell/assistant/assistant.css"].map(path => Bun.file(path).text()))].join("\n");
   return { source: await result.outputs[0]!.text(), css };
@@ -2227,6 +2230,845 @@ browserTest("assistant_a_tall_proposal_scrolls_to_its_end_by_keyboard_and_a_shor
     await roomy.close();
   } finally { await browser.close(); }
 }, 30_000);
+
+// Chats: the menu in the sheet and the full view at #/assistant (`?chats`, with `?hold` so a turn runs until the page ends it).
+const pill = (page: Page) => page.getByRole("button", { name: /^Chats:/ });
+const menu = (page: Page) => page.getByRole("dialog", { name: "Chats" });
+const column = (page: Page) => page.getByRole("navigation", { name: "Chats" });
+const draft = (page: Page) => page.locator('input[aria-label="Ask pacer"]');
+const asks = (page: Page) => page.evaluate(() => (window as any).asked.map((a: any) => [a.text, a.conversationId]));
+const streams = (page: Page) => page.evaluate(() => (window as any).streams);
+async function choose(page: Page, title: string) { await pill(page).click(); await menu(page).getByRole("button", { name: title }).click(); await menu(page).waitFor({ state: "detached" }); }
+async function fullView(page: Page) { await page.getByRole("link", { name: "Full view" }).click(); await column(page).waitFor(); }
+async function backToSheet(page: Page) { await page.getByRole("link", { name: "Back to sheet" }).click(); await page.getByRole("region", { name: "Assistant" }).waitFor(); }
+/** A page with the full view open from its own address, as after a reload. */
+async function inFullView(search: string, body: (page: Page) => Promise<void>, viewport = { width: 1440, height: 900 }) {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport });
+    await open(page, built, search);
+    await page.evaluate(() => { location.hash = "#/assistant"; });
+    await page.getByRole("link", { name: "Back to sheet" }).waitFor();
+    await body(page);
+  } finally { await browser.close(); }
+}
+const A = "Nothing needs you.", B = "Most tasks finish on Sunday.";
+
+browserTest("assistant_chats_menu_lists_newest_first_with_marks_and_opens_the_chosen_chat", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await expect(pill(page).textContent()).resolves.toBe("What needs me today");
+    await pill(page).click();
+    const rows = menu(page).getByRole("listitem");
+    await rows.first().waitFor();
+    const texts = await rows.allTextContents();
+    expect(texts.map(t => /What needs|Why reviews|Retry the/.exec(t)![0])).toEqual(["What needs", "Why reviews", "Retry the"]);
+    // The mark is the vendor of the account that answered last; its name is in words, and an account now gone keeps its name.
+    expect(await rows.nth(0).locator(".pc-agent-mark--opencode").count()).toBe(1);
+    expect(await rows.nth(1).locator(".pc-agent-mark--claude-code").count()).toBe(1);
+    expect(texts[1]).toContain("Claude Code");
+    expect(texts[2]).toContain("gone-account");
+    // pacer's agent on an endpoint is not OpenCode, even when OpenCode also runs on that account.
+    await page.evaluate(() => { const w = window as any; w.chats[2].account = "localmodel"; w.bump(); });
+    await rows.nth(2).getByText("localmodel").waitFor();
+    expect(await rows.nth(2).locator(".pc-agent-mark--unknown").textContent()).toBe("LO");
+    await menu(page).getByText("Kept for 30 days").waitFor();
+    // The chat on screen is marked, and has focus; arrows move between chats.
+    await focused(page, '[data-chat="conv-a"][aria-current="true"]');
+    await page.keyboard.press("ArrowDown");
+    await focused(page, '[data-chat="conv-b"]');
+    await page.keyboard.press("Enter");
+    await menu(page).waitFor({ state: "detached" });
+    await transcript(page).getByText(B).waitFor();
+    expect(await transcript(page).getByText(A).count()).toBe(0);
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    // Escape closes the menu only, and focus returns to its button.
+    await pill(page).click();
+    await focused(page, '[data-chat="conv-b"]');
+    await page.keyboard.press("Escape");
+    await menu(page).waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("Chats:"));
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("open");
+    // New chat clears the conversation; the next question starts another one.
+    await pill(page).click();
+    await menu(page).getByRole("button", { name: "New chat" }).click();
+    await menu(page).waitFor({ state: "detached" });
+    expect(await transcript(page).locator(".pc-aurora-msg").count()).toBe(0);
+    await expect(pill(page).textContent()).resolves.toBe("New chat");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await ask(page, "a fresh question");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await asks(page)).toEqual([["a fresh question", undefined]]);
+  });
+}, 40_000);
+
+browserTest("assistant_chat_list_says_when_it_is_loading_failed_or_empty", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await page.evaluate(() => { (window as any).chats = []; (window as any).listDelay = 600; });
+    await page.evaluate(() => { location.hash = "#/assistant"; });
+    await column(page).waitFor();
+    await column(page).getByText("No chats yet.").waitFor();
+  });
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    // A read that fails keeps the rows that were there, and says so.
+    await page.evaluate(() => { (window as any).failList = true; });
+    await pill(page).click();
+    await menu(page).getByText("Could not load your chats").waitFor();
+    await expect(menu(page).getByRole("listitem").count()).resolves.toBe(3);
+    await page.evaluate(() => { (window as any).failList = false; });
+    await menu(page).getByRole("button", { name: "Try again" }).click();
+    await menu(page).getByText("Could not load your chats").waitFor({ state: "detached" });
+    // A chat that cannot be read says so in its place and can be tried again; nothing is asked in it meanwhile.
+    await page.evaluate(() => { (window as any).failConversation = "conv-b"; });
+    await menu(page).getByRole("button", { name: "Why reviews" }).click();
+    await page.getByText("Could not open this chat").waitFor();
+    await draft(page).fill("do not lose me"); await page.keyboard.press("Enter");
+    expect(await asks(page)).toEqual([]);
+    await page.evaluate(() => { (window as any).failConversation = null; });
+    await page.getByRole("button", { name: "Try again" }).click();
+    await transcript(page).getByText(B).waitFor();
+    expect(await draft(page).inputValue()).toBe("do not lose me");
+  });
+}, 60_000);
+
+browserTest("assistant_full_view_shows_the_sheets_chat_and_returns_to_it", async () => {
+  await inSheet("?hold&chats", async page => {
+    await choose(page, "Why reviews");
+    await transcript(page).getByText(B).waitFor();
+    await draft(page).fill("half a thought");
+    await fullView(page);
+    expect(await page.evaluate(() => location.hash)).toBe("#/assistant");
+    await transcript(page).getByText(B).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Why reviews pile up on Mondays" }).waitFor();
+    await expect(page.getByRole("heading", { level: 1 }).count()).resolves.toBe(1);
+    expect(await draft(page).inputValue()).toBe("half a thought");
+    // One face at a time: no sheet, no launcher, one composer, and the page is the app's main region.
+    expect(await page.locator(".pc-aurora, .pc-aurora-launcher").count()).toBe(0);
+    await expect(draft(page).count()).resolves.toBe(1);
+    expect(await page.evaluate(() => !!document.querySelector("#main-content .pc-assistant-page"))).toBe(true);
+    // The shortcut goes to the composer.
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await column(page).getByRole("button", { name: "What needs me today" }).focus();
+    await page.keyboard.press("Meta+j");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await column(page).getByRole("button", { name: "What needs me today" }).focus();
+    await page.keyboard.press("Control+j");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    // Escape leaves nothing: there is no sheet here to close.
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => location.hash)).toBe("#/assistant");
+    await backToSheet(page);
+    await page.waitForFunction(() => location.hash === "#/dispatch");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await transcript(page).getByText(B).waitFor();
+    expect(await draft(page).inputValue()).toBe("half a thought");
+    // Leaving the full view by the app's own navigation does not open the sheet.
+    await fullView(page);
+    await page.evaluate(() => { location.hash = "#/tasks"; });
+    await page.getByRole("button", { name: "Open assistant" }).waitFor();
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("closed");
+  });
+}, 50_000);
+
+browserTest("assistant_full_view_opened_from_its_address_reads_the_newest_chat", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await expect(column(page).locator('[aria-current="true"]').getAttribute("data-chat")).resolves.toBe("conv-a");
+    await expect(column(page).getByText("Older", { exact: true }).isVisible()).resolves.toBe(true);
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    // Two columns, side by side, and nothing scrolls sideways.
+    const [list, chat] = await Promise.all([column(page).boundingBox(), transcript(page).boundingBox()]);
+    expect(list!.width).toBeGreaterThan(240);
+    expect(chat!.x).toBeGreaterThanOrEqual(list!.x + list!.width);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= document.scrollingElement!.clientWidth)).toBe(true);
+    // "Back to sheet" with nowhere to return to opens it over the home page.
+    await backToSheet(page);
+    await transcript(page).getByText(A).waitFor();
+  });
+}, 40_000);
+
+browserTest("assistant_one_follower_and_one_sender_serve_the_sheet_and_the_full_view", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "second");
+    await fullView(page);
+    await page.getByText("Working", { exact: true }).waitFor();
+    await queueCards(page).getByText("second").waitFor();
+    await queueUp(page, "third");
+    await backToSheet(page);
+    await fullView(page);
+    expect(await streams(page)).toEqual(["turn-1"]);
+    expect(await page.evaluate(() => (window as any).aborted)).toEqual([]);
+    await finish(page, "turn-1");
+    await page.waitForFunction(() => (window as any).asked.length === 2);
+    await page.waitForTimeout(500);
+    expect(await asks(page)).toEqual([["first", "conv-a"], ["second", "conv-a"]]);
+    expect(await streams(page)).toEqual(["turn-1", "turn-2"]);
+    await backToSheet(page);
+    await queueCards(page).getByText("third").waitFor();
+    await finish(page, "turn-2");
+    await page.waitForFunction(() => (window as any).asked.length === 3);
+    await page.waitForTimeout(500);
+    expect((await asks(page)).map((a: string[]) => a[0])).toEqual(["first", "second", "third"]);
+    expect(await streams(page)).toEqual(["turn-1", "turn-2", "turn-3"]);
+  });
+}, 50_000);
+
+browserTest("assistant_an_answer_asked_in_another_window_joins_the_chat_on_screen", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await draft(page).fill("half a question");
+    // The other window's turn ends: the service announces it, and this window reads the chat again.
+    const other = (id: string, conv: string, text: string) => page.evaluate(([id, conv, text]) => { const w = window as any; w.texts[id!] = text; w.convOf[id!] = conv; w.finishTurn(id); w.bump(); }, [id, conv, text]);
+    await other("turn-other", "conv-a", "asked in window two");
+    await transcript(page).getByText("asked in window two", { exact: true }).waitFor();
+    expect(await transcript(page).getByText(A).count()).toBe(1);
+    expect(await announced(page)).toContain("Three tasks need you.");
+    await expect(draft(page).inputValue()).resolves.toBe("half a question");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    // Another chat's answer, or one this window has already, changes nothing here.
+    await other("turn-elsewhere", "conv-b", "asked in another chat");
+    await page.evaluate(() => (window as any).bump());
+    await page.waitForTimeout(300);
+    expect(await transcript(page).getByText("asked in another chat").count()).toBe(0);
+    expect(await transcript(page).getByText("asked in window two", { exact: true }).count()).toBe(1);
+    // A turn of this window's own is never shown twice.
+    await draft(page).fill("");
+    await ask(page, "mine");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.evaluate(() => (window as any).bump());
+    await finish(page, "turn-1");
+    await page.evaluate(() => (window as any).bump());
+    await page.getByRole("button", { name: "Stop answer" }).waitFor({ state: "detached" });
+    await page.waitForTimeout(300);
+    expect(await transcript(page).getByText("mine", { exact: true }).count()).toBe(1);
+    expect(await streams(page)).toEqual(["turn-1"]);
+  });
+}, 40_000);
+
+browserTest("assistant_another_windows_answer_read_late_keeps_its_place_in_the_chat", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    const reads = () => page.evaluate(() => (window as any).calls.filter((c: any) => c.op === "assistant.conversation").length), before = await reads();
+    // The other window's answer ends; reading it here is slow, and a question is asked here meanwhile.
+    await page.evaluate(() => { const w = window as any; w.convDelay = { "conv-a": 1200 }; w.texts["turn-other"] = "asked in window two"; w.convOf["turn-other"] = "conv-a"; w.finishTurn("turn-other", "cancelled"); w.bump(); });
+    await page.waitForFunction(n => (window as any).calls.filter((c: any) => c.op === "assistant.conversation").length > n, before);
+    await ask(page, "mine");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.waitForTimeout(1400);
+    await finish(page, "turn-1");
+    await page.waitForFunction(() => document.querySelector("[data-assistant-announcer]")?.textContent?.includes("Three tasks need you."));
+    await page.evaluate(() => { const w = window as any; w.convDelay = {}; w.bump(); });
+    await transcript(page).getByText("asked in window two", { exact: true }).waitFor();
+    // It was asked first, so it is above, and what is announced is still the newest answer.
+    expect(await announced(page)).toContain("Three tasks need you.");
+    const text = (await transcript(page).textContent())!, at = ["What needs me today?", "asked in window two", "mine"].map(t => text.indexOf(t));
+    expect(at.every(n => n >= 0) && at[0]! < at[1]! && at[1]! < at[2]!, text).toBe(true);
+  });
+}, 40_000);
+
+browserTest("assistant_switching_chats_mid_turn_detaches_and_following_resumes_on_return", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "a long one");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "waits in the first chat");
+    await fullView(page);
+    await column(page).getByRole("button", { name: "Why reviews" }).click();
+    await transcript(page).getByText(B).waitFor();
+    expect(await page.evaluate(() => (window as any).aborted)).toEqual(["turn-1"]);
+    // The other chat is quiet: no Stop, no queue, and the first says in words that it is being answered.
+    expect(await page.getByRole("button", { name: "Stop answer" }).count()).toBe(0);
+    await expect(queueCards(page).count()).resolves.toBe(0);
+    await column(page).getByRole("listitem").filter({ hasText: "What needs me today" }).getByText("answering now").waitFor();
+    // Back while it runs: followed again, with its queue.
+    await column(page).getByRole("button", { name: "What needs me today" }).click();
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueCards(page).getByText("waits in the first chat").waitFor();
+    expect(await streams(page)).toEqual(["turn-1", "turn-1"]);
+    // Away again; it ends while nobody follows it, and nothing of it lands in the chat on screen.
+    await column(page).getByRole("button", { name: "Why reviews" }).click();
+    await transcript(page).getByText(B).waitFor();
+    await finish(page, "turn-1");
+    await page.waitForTimeout(900);
+    expect(await transcript(page).locator(".pc-aurora-msg").count()).toBe(1);
+    expect(await asks(page)).toEqual([["a long one", "conv-a"]]);
+    // On return the answer is there, and the follow-up it was promised goes out once, in its own chat.
+    await column(page).getByRole("button", { name: "What needs me today" }).click();
+    await page.waitForFunction(() => (window as any).asked.length === 2);
+    await page.waitForTimeout(500);
+    expect(await asks(page)).toEqual([["a long one", "conv-a"], ["waits in the first chat", "conv-a"]]);
+  });
+}, 60_000);
+
+browserTest("assistant_queue_stays_paused_on_return_to_a_chat_whose_answer_failed_meanwhile", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "will fail");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "only after a good answer");
+    await choose(page, "Why reviews");
+    await transcript(page).getByText(B).waitFor();
+    await finish(page, "turn-1", "error");
+    await choose(page, "What needs me today");
+    await queueCards(page).getByText("Queued · paused because the last answer did not finish").waitFor();
+    await page.waitForTimeout(500);
+    expect(await asks(page)).toEqual([["will fail", "conv-a"]]);
+  });
+}, 40_000);
+
+browserTest("assistant_a_slow_chat_never_lands_over_the_one_chosen_after_it", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await page.evaluate(() => { (window as any).convDelay = { "conv-b": 900 }; });
+    await column(page).getByRole("button", { name: "Why reviews" }).click();
+    await page.getByText("Loading this chat…").waitFor();
+    await column(page).getByRole("button", { name: "What needs me today" }).click();
+    await transcript(page).getByText(A).waitFor();
+    await page.waitForTimeout(1200);
+    expect(await transcript(page).getByText(B).count()).toBe(0);
+    await page.getByRole("heading", { level: 1, name: "What needs me today" }).waitFor();
+  });
+}, 40_000);
+
+browserTest("assistant_set_aside_proposals_and_drafts_stay_with_their_chat_on_both_faces", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await draft(page).fill("draft of the first chat");
+    await choose(page, "Retry the failed updater");
+    const prompt = page.getByRole("region", { name: "Retry task" });
+    await prompt.waitFor();
+    await page.waitForTimeout(700);
+    await prompt.getByRole("button", { name: "Reply instead" }).click();
+    await page.getByRole("button", { name: "1 proposal waiting" }).waitFor();
+    expect(await draft(page).inputValue()).toBe("");
+    await draft(page).fill("draft of the third chat");
+    // Neither the proposal nor the draft follows to another chat.
+    await choose(page, "What needs me today");
+    await transcript(page).getByText(A).waitFor();
+    expect(await page.getByRole("button", { name: "1 proposal waiting" }).count()).toBe(0);
+    expect(await draft(page).inputValue()).toBe("draft of the first chat");
+    await fullView(page);
+    expect(await draft(page).inputValue()).toBe("draft of the first chat");
+    await column(page).getByRole("button", { name: "Retry the failed updater" }).click();
+    await page.getByRole("button", { name: "1 proposal waiting" }).waitFor();
+    expect(await draft(page).inputValue()).toBe("draft of the third chat");
+    await page.getByRole("button", { name: "1 proposal waiting" }).click();
+    await prompt.waitFor();
+    // The chats and the way back stay in reach while a proposal holds the composer's place.
+    await backToSheet(page);
+    await prompt.waitFor();
+    await choose(page, "What needs me today");
+    await prompt.waitFor({ state: "detached" });
+    // A new chat starts empty and takes no chat's draft away.
+    await pill(page).click();
+    await menu(page).getByRole("button", { name: "New chat" }).click();
+    expect(await draft(page).inputValue()).toBe("");
+    await choose(page, "What needs me today");
+    expect(await draft(page).inputValue()).toBe("draft of the first chat");
+  });
+}, 60_000);
+
+browserTest("assistant_a_question_refused_after_switching_returns_to_its_own_chats_draft", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await page.evaluate(() => { (window as any).askDelay = 800; (window as any).failAfterDelay = "Refused."; });
+    await ask(page, "asked in the first chat");
+    await choose(page, "Why reviews");
+    await transcript(page).getByText(B).waitFor();
+    await page.waitForTimeout(1000);
+    expect(await draft(page).inputValue()).toBe("");
+    expect(await page.getByText("Refused.").count()).toBe(0);
+    await choose(page, "What needs me today");
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>("#assistant-draft")?.value === "asked in the first chat");
+  });
+}, 40_000);
+
+browserTest("assistant_a_question_still_on_its_way_is_followed_when_its_chat_is_opened_again", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await page.evaluate(() => { (window as any).askDelay = 1500; });
+    await ask(page, "slow to be taken");
+    await choose(page, "Why reviews");
+    await transcript(page).getByText(B).waitFor();
+    await choose(page, "What needs me today");
+    await transcript(page).getByText(A).waitFor();
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.waitForTimeout(400);
+    expect(await streams(page)).toEqual(["turn-1"]);
+    expect(await asks(page)).toEqual([["slow to be taken", "conv-a"]]);
+    await finish(page, "turn-1");
+    await transcript(page).getByText("Three tasks need you.").waitFor();
+  });
+}, 40_000);
+
+browserTest("assistant_unmounting_while_a_question_is_on_its_way_starts_no_follower", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await page.evaluate(() => { (window as any).askDelay = 600; });
+    await ask(page, "never followed");
+    await page.evaluate(() => (window as any).unmount());
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    await page.waitForTimeout(400);
+    expect(await streams(page)).toEqual([]);
+  });
+}, 30_000);
+
+browserTest("assistant_keys_on_the_full_view_never_run_page_shortcuts", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await draft(page).focus();
+    await page.keyboard.type("sgts");
+    await page.keyboard.press("Meta+9");
+    await page.keyboard.press("Escape");
+    await column(page).getByLabel("Find a chat").focus();
+    await page.keyboard.type("sgt");
+    await column(page).getByLabel("Find a chat").fill("");
+    await column(page).getByRole("button", { name: "What needs me today" }).focus();
+    await page.keyboard.type("sgts");
+    await transcript(page).focus();
+    await page.keyboard.type("sgts");
+    expect(await page.evaluate(() => [(window as any).pageKeys, (window as any).pageEscapes])).toEqual([["Meta-9"], 0]);
+    // Outside the page's own content they work as everywhere.
+    await page.locator(".pc-rail__item").first().focus();
+    await page.keyboard.press("s");
+    expect(await page.evaluate(() => (window as any).pageKeys)).toEqual(["Meta-9", "s"]);
+  });
+}, 40_000);
+
+browserTest("assistant_a_proposal_never_takes_focus_from_the_chat_list", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "please retry the failed task");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await column(page).getByLabel("Find a chat").fill("why");
+    await finish(page, "turn-1");
+    await page.getByRole("region", { name: "Retry task" }).waitFor();
+    await page.waitForTimeout(200);
+    await page.keyboard.type(" rev");
+    expect(await column(page).getByLabel("Find a chat").inputValue()).toBe("why rev");
+    await expect(column(page).getByRole("listitem").count()).resolves.toBe(1);
+  });
+}, 40_000);
+
+browserTest("assistant_a_proposal_leaves_the_sheets_open_chat_menu_and_its_focus_alone", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "please retry the failed task");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await pill(page).click();
+    await focused(page, '[data-chat="conv-a"]');
+    await page.keyboard.press("ArrowDown");
+    await focused(page, '[data-chat="conv-b"]');
+    await menu(page).evaluate(el => { (el as any).kept = true; });
+    // The list is read again when the answer ends; the row with focus also moves to the top.
+    await page.evaluate(() => { const w = window as any; w.chats.find((c: any) => c.id === "conv-b").updatedAt += 500; });
+    await finish(page, "turn-1");
+    await page.getByRole("region", { name: "Retry task" }).waitFor();
+    await page.waitForFunction(() => document.querySelector("[data-chat]")?.getAttribute("data-chat") === "conv-b");
+    await page.waitForTimeout(200);
+    await focused(page, '[data-chat="conv-b"]');
+    expect(await menu(page).evaluate(el => (el as any).kept)).toBe(true);
+    expect(await announced(page)).toContain("pacer needs your answer: Retry task");
+    // Answering the proposal from here, too, keeps one menu: Escape returns to its button, and the prompt is still there.
+    await page.keyboard.press("Escape");
+    await menu(page).waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("Chats:"));
+    await expect(page.getByRole("region", { name: "Retry task" }).isVisible()).resolves.toBe(true);
+    // Going away again (Reply instead) does not close a menu opened over the prompt either.
+    await page.waitForTimeout(700);
+    await page.locator(".pc-assistant-prompt").getByRole("button", { name: "Reply instead" }).evaluate(el => (el as HTMLElement).focus());
+    await page.keyboard.press("Enter");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+  });
+}, 40_000);
+
+browserTest("assistant_full_view_keeps_the_repository_scope_there_back_and_after_a_reload", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?hold&chats");
+    await page.evaluate(() => { location.hash = "#/insights?repo=acme"; });
+    await openSheet(page);
+    await transcript(page).getByText(A).waitFor();
+    const scope = page.getByRole("combobox", { name: "Change context" }).or(page.getByRole("button", { name: "Change context" })).first();
+    await scope.click();
+    await page.getByRole("option", { name: /repository/i }).click();
+    const shown = () => page.waitForFunction(() => /repository/i.test(document.querySelector(".pc-aurora-scope")?.textContent ?? ""));
+    await shown();
+    await fullView(page);
+    expect(await page.evaluate(() => location.hash)).toBe("#/assistant?repo=acme");
+    await shown();
+    // The browser's own Back and Forward keep it.
+    await page.goBack(); await page.waitForFunction(() => location.hash === "#/insights?repo=acme");
+    await page.goForward(); await column(page).waitFor();
+    await shown();
+    await draft(page).focus();
+    await ask(page, "about this repository");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await page.evaluate(() => (window as any).asked[0].scope)).toEqual({ kind: "repo", repo: "acme" });
+    await finish(page, "turn-1");
+    await backToSheet(page);
+    expect(await page.evaluate(() => location.hash)).toBe("#/insights?repo=acme");
+    await shown();
+    // Reloaded on the full view: the same choice, and the way back stays in the repository.
+    await fullView(page);
+    await page.reload();
+    await page.evaluate(css => { document.head.insertAdjacentHTML("beforeend", `<style>${css}</style>`); }, built.css);
+    await page.evaluate(async code => { const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); await import(url); URL.revokeObjectURL(url); }, built.source);
+    await column(page).waitFor();
+    await shown();
+    await backToSheet(page);
+    expect(await page.evaluate(() => location.hash)).toBe("#/?repo=acme");
+  } finally { await browser.close(); }
+}, 60_000);
+
+browserTest("assistant_full_view_says_when_it_cannot_load_and_tries_again", async () => {
+  const built = await build({ hostFails: true });
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.addInitScript(() => { (window as any).hostFails = true; });
+    await open(page, built, "?hold&chats");
+    await page.evaluate(() => { location.hash = "#/assistant"; });
+    const heading = page.getByRole("heading", { level: 1 });
+    await page.getByRole("alert").getByText("Could not load the assistant.").waitFor();
+    await expect(heading.allTextContents()).resolves.toEqual(["Assistant"]);
+    const box = (await heading.boundingBox())!;
+    expect(box.x - (await page.locator("#main-content").boundingBox())!.x).toBeGreaterThanOrEqual(16);
+    expect(await page.locator(".pc-side-panel").count()).toBe(0);
+    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByRole("alert").getByText("Could not load the assistant.").waitFor();
+    await page.evaluate(() => { (window as any).hostFails = false; });
+    await page.getByRole("button", { name: "Try again" }).click();
+    await transcript(page).getByText(A).waitFor();
+    await expect(heading.allTextContents()).resolves.toEqual(["What needs me today"]);
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    // Operations not known (yet): still a page with its name.
+    await page.evaluate(() => (window as any).setOps([]));
+    await page.getByRole("status").getByText("Loading the assistant…").waitFor();
+    await expect(heading.allTextContents()).resolves.toEqual(["Assistant"]);
+    await page.evaluate(() => (window as any).setOps(["task.get"]));
+    await page.getByText("Update pacer to use the assistant.").waitFor();
+    await expect(heading.allTextContents()).resolves.toEqual(["Assistant"]);
+    await page.evaluate(() => (window as any).endSession());
+    await page.getByRole("heading", { level: 1, name: "Session ended." }).waitFor();
+  } finally { await browser.close(); }
+}, 40_000);
+
+browserTest("assistant_full_view_keeps_a_long_title_readable_at_every_width", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await column(page).getByRole("button", { name: "Why reviews" }).click();
+    await transcript(page).getByText(B).waitFor();
+    await draft(page).focus();
+    await ask(page, "keep working");
+    await page.getByText("Working", { exact: true }).waitFor();
+    for (const width of [1440, 1100, 900, 800, 768, 767, 700, 600, 561, 560, 375, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(150);
+      const h1 = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+      expect(h1.width, `${width}px`).toBeGreaterThanOrEqual(150);
+      expect(h1.x + h1.width, `${width}px`).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= document.scrollingElement!.clientWidth), `${width}px`).toBe(true);
+      // The chats are in the side panel where the app has one, and in a menu elsewhere.
+      await expect(column(page).count(), `${width}px`).resolves.toBe(width >= 768 ? 1 : 0);
+      await expect(pill(page).count(), `${width}px`).resolves.toBe(width >= 768 ? 0 : 1);
+    }
+  });
+}, 60_000);
+
+browserTest("assistant_chat_column_is_the_frames_left_panel", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await expect(page.locator(".pc-body > .pc-side-panel--left").getByRole("navigation", { name: "Chats" }).count()).resolves.toBe(1);
+    expect(await page.evaluate(() => !!document.querySelector("#main-content nav[aria-label=Chats]"))).toBe(false);
+    expect((await page.locator(".pc-body > .pc-side-panel--left").boundingBox())!.width).toBe(264);
+    const toggle = page.getByRole("button", { name: "Toggle left panel" });
+    await toggle.click();
+    await column(page).waitFor({ state: "detached" });
+    // Closed, the chats are a menu in the page's head, so they stay in reach.
+    await pill(page).click();
+    await menu(page).getByRole("button", { name: "Why reviews" }).click();
+    await transcript(page).getByText(B).waitFor();
+    await toggle.click();
+    await column(page).waitFor();
+    await expect(pill(page).count()).resolves.toBe(0);
+    // Another page's frame does not keep it.
+    await page.evaluate(() => { location.hash = "#/insights"; });
+    await column(page).waitFor({ state: "detached" });
+    expect(await page.locator(".pc-side-panel--left").count()).toBe(0);
+  });
+}, 40_000);
+
+browserTest("assistant_chat_column_keeps_focus_on_a_row_the_list_moves", async () => {
+  await inFullView("?hold&chats", async page => {
+    const touch = (id: string) => page.evaluate(at => { const w = window as any; w.chats.find((c: any) => c.id === at).updatedAt = Math.floor(Date.now() / 1000) + (w.later = (w.later ?? 0) + 10); }, id);
+    const first = (id: string) => page.waitForFunction(at => document.querySelector("[data-chat]")?.getAttribute("data-chat") === at, id);
+    await transcript(page).getByText(A).waitFor();
+    // The list is read again when the answer ends: in a new order, and (the first time) with the row in another group.
+    for (const [n, id] of ["conv-c", "conv-b", "conv-a"].entries()) {
+      await draft(page).focus();
+      await ask(page, `question ${n}`);
+      await page.getByRole("button", { name: "Stop answer" }).waitFor();
+      await column(page).locator(`[data-chat="${id}"]`).focus();
+      await touch(id);
+      await finish(page, `turn-${n + 1}`);
+      await first(id);
+      await page.waitForTimeout(200);
+      await focused(page, `[data-chat="${id}"]`);
+    }
+    // Focus that was put down on the page is not taken back to the row.
+    await page.evaluate(() => { const box = document.createElement("div"); box.id = "blank"; box.style.cssText = "position:fixed;left:50%;top:50%;width:20px;height:20px;z-index:9999"; document.body.append(box); });
+    await page.locator("#blank").click();
+    await touch("conv-c");
+    await page.evaluate(() => (window as any).bump());
+    await first("conv-c");
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  });
+}, 40_000);
+
+browserTest("assistant_chat_column_hands_focus_to_the_chats_menu_when_closed_and_takes_it_back", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await column(page).locator('[data-chat="conv-b"]').focus();
+    await page.keyboard.press("ControlOrMeta+b");
+    await column(page).waitFor({ state: "detached" });
+    await focused(page, 'button[aria-label^="Chats:"]');
+    await page.keyboard.press("ControlOrMeta+b");
+    await column(page).waitFor();
+    await focused(page, 'nav[aria-label="Chats"] input');
+    await page.keyboard.press("ControlOrMeta+b");
+    await focused(page, 'button[aria-label^="Chats:"]');
+    // From the composer the panel comes and goes without touching focus.
+    await draft(page).focus();
+    for (const state of ["attached", "detached"] as const) {
+      await page.keyboard.press("ControlOrMeta+b");
+      await column(page).waitFor({ state });
+      await page.waitForTimeout(100);
+      await focused(page, 'input[aria-label="Ask pacer"]');
+    }
+  });
+}, 40_000);
+
+browserTest("assistant_chat_column_goes_when_the_service_loses_the_assistant", async () => {
+  await inFullView("?hold&chats", async page => {
+    await column(page).waitFor();
+    const before = await page.evaluate(() => [...(window as any).ops]);
+    for (const [ops, says] of [[["task.get"], "Update pacer to use the assistant."], [[], "Loading the assistant…"]] as const) {
+      await page.evaluate(names => (window as any).setOps(names), ops as unknown as string[]);
+      await page.getByText(says).waitFor();
+      expect(await page.locator(".pc-side-panel").count()).toBe(0);
+      expect(await page.getByRole("button", { name: "Toggle left panel" }).isDisabled()).toBe(true);
+    }
+    await page.evaluate(names => (window as any).setOps(names), before);
+    await column(page).getByRole("button", { name: "Why reviews" }).waitFor();
+  });
+}, 40_000);
+
+browserTest("assistant_queue_sends_on_return_after_a_turn_that_stalled_here_but_finished", async () => {
+  await inSheet("?hold&chats&stall", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "a very long one");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "after the long one");
+    await page.getByText("The assistant is still working.").waitFor({ timeout: 10_000 });
+    await finish(page, "turn-1");
+    await choose(page, "Why reviews");
+    await transcript(page).getByText(B).waitFor();
+    await choose(page, "What needs me today");
+    await page.waitForFunction(() => (window as any).asked.length === 2);
+    expect(await asks(page)).toEqual([["a very long one", "conv-a"], ["after the long one", "conv-a"]]);
+  });
+  // Choosing the chat again, as the notice says, is the same; and one that was stopped stays paused.
+  for (const state of ["done", "cancelled"]) await inFullView("?hold&chats&stall", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "a very long one");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "after the long one");
+    await page.getByText("Choose this chat again to follow it.").waitFor({ timeout: 10_000 });
+    await finish(page, "turn-1", state);
+    await column(page).getByRole("button", { name: "What needs me today" }).click();
+    if (state === "done") await page.waitForFunction(() => (window as any).asked.length === 2);
+    await page.waitForTimeout(500);
+    expect((await asks(page)).length).toBe(state === "done" ? 2 : 1);
+  });
+}, 90_000);
+
+browserTest("assistant_a_queued_ask_refused_after_its_chat_was_left_says_so_on_return", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "second");
+    await page.evaluate(() => { (window as any).askDelay = 900; (window as any).failAfterDelay = "No more questions today."; });
+    await finish(page, "turn-1");
+    await page.waitForFunction(() => (window as any).askAttempts.length === 2);
+    await choose(page, "Why reviews");
+    await transcript(page).getByText(B).waitFor();
+    await page.waitForTimeout(1200);
+    expect(await page.getByText("No more questions today.").count()).toBe(0);
+    await choose(page, "What needs me today");
+    await queueCards(page).getByText("No more questions today.").waitFor();
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => (window as any).askAttempts.length)).toBe(2);
+  });
+}, 40_000);
+
+browserTest("assistant_a_queue_is_not_stranded_by_another_chats_ask_still_on_its_way", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await queueUp(page, "queued in the first");
+    await choose(page, "Why reviews");
+    await transcript(page).getByText(B).waitFor();
+    await finish(page, "turn-1");
+    await ask(page, "asked in the second");
+    await page.waitForFunction(() => (window as any).asked.length === 2);
+    await queueUp(page, "queued in the second");
+    // The second chat's queued ask is slow and is refused; meanwhile the first, whose answer ended, is opened.
+    await page.evaluate(() => { (window as any).askDelay = 1200; (window as any).failAfterDelay = "Refused."; });
+    await finish(page, "turn-2");
+    await page.waitForFunction(() => (window as any).askAttempts.length === 3);
+    await choose(page, "What needs me today");
+    await page.waitForFunction(() => (window as any).asked.length === 3, undefined, { timeout: 6000 });
+    expect((await asks(page)).at(-1)).toEqual(["queued in the first", "conv-a"]);
+  });
+}, 40_000);
+
+browserTest("assistant_fork_shows_the_copy_unless_the_reader_moved_on", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await page.getByRole("button", { name: "Fork chat" }).click();
+    await page.getByRole("heading", { level: 1, name: "What needs me today (copy)" }).waitFor();
+    await transcript(page).getByText(A).waitFor();
+    expect(await page.evaluate(() => (window as any).calls.filter((c: any) => c.op === "assistant.fork").map((c: any) => c.params))).toEqual([{ id: "conv-a" }]);
+  });
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await page.evaluate(() => { (window as any).forkDelay = 700; });
+    await page.getByRole("button", { name: "Fork chat" }).click();
+    await column(page).getByRole("button", { name: "Why reviews" }).click();
+    await transcript(page).getByText(B).waitFor();
+    await column(page).getByRole("button", { name: "What needs me today (copy)" }).waitFor();
+    await transcript(page).getByText(B).waitFor();
+    // Refused: said in words, in the chat it was asked from.
+    await page.evaluate(() => { (window as any).failFork = true; (window as any).forkDelay = 0; });
+    await page.getByRole("button", { name: "Fork chat" }).click();
+    await page.getByText("Unknown conversation.").waitFor();
+    // Copied, but the copy cannot be read: the page does not say you are in it.
+    await page.evaluate(() => { (window as any).failFork = false; (window as any).failConversation = "conv-copy"; });
+    await page.getByRole("button", { name: "Fork chat" }).click();
+    await page.getByText("Could not open this chat").waitFor();
+    expect(await announced(page)).not.toContain("Copied");
+    // A chat that does not exist yet has nothing to copy.
+    await column(page).getByRole("button", { name: "New chat" }).click();
+    expect(await page.getByRole("button", { name: "Fork chat" }).count()).toBe(0);
+  });
+}, 60_000);
+
+browserTest("assistant_chat_column_pages_through_many_chats_and_finds_one", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await page.evaluate(() => { const w = window as any, now = Math.floor(Date.now() / 1000); w.chats.push(...Array.from({ length: 130 }, (_, i) => ({ id: `conv-m${i}`, title: `Older chat ${i}`, updatedAt: now - 86400 * 2 - i * 60, turns: 1, account: "localmodel" }))); });
+    await fullView(page);
+    await column(page).getByRole("button", { name: "Older chat 0", exact: false }).first().waitFor();
+    await expect(column(page).getByRole("listitem").count()).resolves.toBe(100);
+    // Only the chats read so far are searched, and that is said.
+    await column(page).getByLabel("Find a chat").fill("older chat 129");
+    await column(page).getByText("No match in the chats shown.").waitFor();
+    await column(page).getByLabel("Find a chat").fill("");
+    await column(page).getByRole("button", { name: "Show older chats" }).click();
+    await page.waitForFunction(() => document.querySelectorAll('nav[aria-label="Chats"] li').length === 133);
+    expect(await column(page).getByRole("button", { name: "Show older chats" }).count()).toBe(0);
+    await column(page).getByLabel("Find a chat").fill("OLDER CHAT 129");
+    await expect(column(page).getByRole("listitem").count()).resolves.toBe(1);
+    await column(page).getByLabel("Find a chat").fill("nothing like it");
+    await column(page).getByText("No chat matches.").waitFor();
+    // The page itself never scrolls: the list scrolls inside its column, and the composer stays in view.
+    await column(page).getByLabel("Find a chat").fill("");
+    const box = (await draft(page).boundingBox())!;
+    expect(box.y + box.height).toBeLessThan(900);
+  });
+}, 60_000);
+
+browserTest("assistant_chats_and_the_full_view_fit_phone_width", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 375, height: 780 } });
+    await open(page, built, "?hold&chats");
+    await openSheet(page);
+    await transcript(page).getByText(A).waitFor();
+    const fits = async (name: string) => {
+      const box = (await menu(page).boundingBox())!;
+      expect(box.x, name).toBeGreaterThanOrEqual(0); expect(box.x + box.width, name).toBeLessThanOrEqual(375); expect(box.y, name).toBeGreaterThanOrEqual(0); expect(box.y + box.height, name).toBeLessThanOrEqual(780);
+      for (const row of await menu(page).getByRole("button").all()) expect((await row.boundingBox())!.height, name).toBeGreaterThanOrEqual(36);
+      expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= document.scrollingElement!.clientWidth), name).toBe(true);
+    };
+    await pill(page).click();
+    await menu(page).getByRole("listitem").first().waitFor();
+    await fits("sheet");
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: "Full view" }).click();
+    await page.getByRole("link", { name: "Back to sheet" }).waitFor();
+    // One column: the chats are a menu here too.
+    expect(await column(page).count()).toBe(0);
+    await pill(page).click();
+    await menu(page).getByRole("listitem").first().waitFor();
+    await fits("full view");
+    await menu(page).getByRole("button", { name: "Why reviews" }).click();
+    await transcript(page).getByText(B).waitFor();
+    const box = (await draft(page).boundingBox())!, nav = (await page.locator(".pc-bottom-bar").boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(nav.y);
+    await page.getByRole("link", { name: "Back to sheet" }).click();
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await transcript(page).getByText(B).waitFor();
+  } finally { await browser.close(); }
+}, 40_000);
+
+browserTest("assistant_chats_screenshots", async () => {
+  const dir = process.env.PACER_SHOTS_DIR;
+  if (!dir) return;
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const [name, viewport] of [["1440", { width: 1440, height: 900 }], ["375", { width: 375, height: 780 }], ["800", { width: 800, height: 800 }], ["600", { width: 600, height: 800 }]] as const) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        const page = await browser.newPage({ viewport, colorScheme });
+        await open(page, built, "?hold&chats");
+        await openSheet(page);
+        await transcript(page).getByText(A).waitFor();
+        await ask(page, "Which tasks need me right now, and what should I do first?");
+        await page.getByRole("button", { name: "Stop answer" }).waitFor();
+        await queueUp(page, "Then compare this week with last week.");
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: `${dir}/sheet-${name}-${colorScheme}.png` });
+        await pill(page).click();
+        await menu(page).getByText("answering now").waitFor();
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: `${dir}/sheet-menu-${name}-${colorScheme}.png` });
+        await page.keyboard.press("Escape");
+        await page.getByRole("link", { name: "Full view" }).click();
+        await page.getByRole("link", { name: "Back to sheet" }).waitFor();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: `${dir}/full-${name}-${colorScheme}.png` });
+        if (name === "375") { await pill(page).click(); await menu(page).getByText("answering now").waitFor(); await page.screenshot({ path: `${dir}/full-menu-${name}-${colorScheme}.png` }); await page.keyboard.press("Escape"); }
+        await finish(page, "turn-1", "cancelled");
+        if (name === "1440") { await column(page).getByRole("button", { name: "Retry the failed updater" }).click(); await page.getByRole("region", { name: "Retry task" }).waitFor(); await page.waitForTimeout(300); await page.screenshot({ path: `${dir}/full-prompt-${name}-${colorScheme}.png` }); }
+        await page.close();
+      }
+    }
+  } finally { await browser.close(); }
+}, 120_000);
 
 // D3: the status can arrive between the sheet's render and its focus, which takes the notice away just before it would be focused.
 browserTest("assistant_focuses_the_composer_whenever_its_status_arrives", async () => {

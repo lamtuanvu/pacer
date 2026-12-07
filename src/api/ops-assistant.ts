@@ -15,7 +15,7 @@ export const assistantOps: Record<string, OpDef> = {
     params: z.object({ conversationId: id.optional(), text: z.string().min(1).max(4000), scope: scopeSchema, requestId: id }),
     handler: async (ctx, p) => (await svc()).ask(ctx, p) }),
   "assistant.cancel": op({ description: "Cancel a turn that is still being answered.", params: z.object({ turnId: id }), handler: async (ctx, p) => (await svc()).cancel(ctx, p.turnId) }),
-  "assistant.conversations": op({ description: "A page of assistant conversations, newest first.", params: z.object({ before: z.number().optional(), limit: z.number().int().min(1).max(100).optional() }),
+  "assistant.conversations": op({ description: "A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.", params: z.object({ before: z.number().optional(), limit: z.number().int().min(1).max(100).optional() }),
     handler: async (ctx, p) => ({ conversations: (await svc()).listHistory(ctx, p) }) }),
   "assistant.conversation": op({ description: "The turns of one conversation, with action cards and their outcomes.", params: z.object({ id }), handler: async (ctx, p) => ({ id: p.id, turns: (await store()).conversationTurns(ctx, p.id) }) }),
   "assistant.turn": op({ description: "One turn, for reading its final state after a stream ends.", params: z.object({ turnId: id }), handler: async (ctx, p) => {
@@ -24,6 +24,8 @@ export const assistantOps: Record<string, OpDef> = {
     return turn;
   } }),
   "assistant.delete": op({ description: "Delete one conversation, or every conversation without an id. Usage figures stay, without the text.", params: z.object({ id: id.optional() }), handler: async (ctx, p) => (await svc()).deleteConversations(ctx, p.id) }),
+  "assistant.fork": op({ description: "Copy a conversation into a new one titled \"<title> (copy)\", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer.", params: z.object({ id, uptoTurnId: id.optional() }),
+    handler: async (ctx, p) => (await store()).forkConversation(ctx, p.id, p.uptoTurnId) }),
   "assistant.settings.get": op({ description: "The assistant's account, backend, limits and retention, with a revision for assistant.settings.set.", params: z.object({}), handler: async ctx => (await store()).readSettings(ctx) }),
   "assistant.settings.set": op({ description: "Choose the account and backend the assistant answers on, and its limits and retention. Needs the current revision.",
     params: z.object({ runner: z.string().min(1).max(128).nullable(), account: z.string().min(1).max(64).nullable(), limits: assistantLimitsSchema.partial().optional(), retention: retentionSchema.partial().optional(), expect_rev: z.number().int().positive(), backend: backendSchema.optional() }),
