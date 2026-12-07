@@ -9,11 +9,19 @@ export const DELIVERY_ATTENTION_S = 300;
 /** Comments the view's holder was handed (takeComments): it may work a while before it confirms them. From the first hand-over to it. */
 export const CONFIRM_ATTENTION_S = 1800;
 
+/**
+ * Batch `b` was handed to attachment `a`, the view's holder now, which may still confirm it. A task can only
+ * in the attempt that took the comments; later, the usual delivery applies.
+ */
+export const HANDED = `a.project_id = b.project_id AND a.view = b.view AND a.lease = b.handed_to
+    AND (a.task_id IS NULL OR EXISTS (SELECT 1 FROM tasks k WHERE k.id = a.task_id AND k.state IN ('queued', 'running')
+      AND COALESCE(json_extract(k.record, '$.attemptStartedAt'), 0) <= b.handed_at))`;
+
 const SQL = `SELECT b.project_id AS project, b.view AS view, p.name AS name, MIN(b.at) AS at, COUNT(DISTINCT t.id) AS n, MAX(b.target) AS holder,
     MIN(a.lease IS NOT NULL) AS handed
   FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id
   JOIN canvas_threads t ON t.batch_id = b.id AND t.delivery = 'queued' AND t.state <> 'resolved'
-  LEFT JOIN canvas_attachments a ON a.project_id = b.project_id AND a.view = b.view AND a.lease = b.handed_to
+  LEFT JOIN canvas_attachments a ON ${HANDED}
   WHERE b.state = 'queued' AND CASE WHEN a.lease IS NULL THEN ?1 - b.at >= ${DELIVERY_ATTENTION_S} ELSE ?1 - b.handed_at >= ${CONFIRM_ATTENTION_S} END
   GROUP BY b.project_id, b.view ORDER BY b.project_id, b.view`;
 

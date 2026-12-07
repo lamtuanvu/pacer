@@ -154,12 +154,21 @@ test("Rust raises the same undelivered canvas comment items as TS", async () => 
   const {lease}=attach(ctx,project.id,view,{kind:"session",ref:"s",participant:"external:local"});
   canvasDatabase(ctx).query("UPDATE canvas_batches SET handed_to=?,handed_at=? WHERE id=?").run(lease,ctx.now-age,`cbt_${view}`);
  }
+ // Handed to a task: one still in its attempt, one in a later attempt.
+ const {createTask,updateTask}=await import("../src/tasks/store");
+ for(const [view,after] of [["checkout:t1",-100],["checkout:t2",100]] as const){
+  const t=createTask(ctx,{brief:{goal:"x",repo:ctx.home},kind:null,requestedExecutor:null,timeoutS:600});
+  updateTask(ctx,t.id,x=>{x.state="running";x.runnerPid=process.pid;x.attemptStartedAt=ctx.now-400+after;});
+  queue(`cbt_${view}`,view,1,ctx.now-500);
+  const {lease}=attach(ctx,project.id,view,{kind:"task",ref:t.id,participant:`task:${t.id}`});
+  canvasDatabase(ctx).query("UPDATE canvas_batches SET handed_to=?,handed_at=?,target=? WHERE id=?").run(lease,ctx.now-400,`task:${t.id}`,`cbt_${view}`);
+ }
  const expected=await liveSnapshot(ctx,options);
  const items=expected.snapshot.attention.filter(i=>i.kind==="canvas_delivery");
- expect(items.map(i=>i.id)).toEqual([`canvas_delivery:${project.id}/base`,`canvas_delivery:${project.id}/checkout:h1`,`canvas_delivery:${project.id}/task:t-1`]);
+ expect(items.map(i=>i.id)).toEqual([`canvas_delivery:${project.id}/base`,`canvas_delivery:${project.id}/checkout:h1`,`canvas_delivery:${project.id}/checkout:t2`,`canvas_delivery:${project.id}/task:t-1`]);
  expect(items[0]!.detail).toStartWith("3 comments on “Café");
  expect(items[1]!.detail).toStartWith("The agent has not confirmed 1 comment on “Café");
- expect(items[2]!.detail).toStartWith("The agent has not picked up 1 comment on “Café");
+ expect(items[3]!.detail).toStartWith("The agent has not picked up 1 comment on “Café");
  const actual=await rustSnapshot(ctx,expected,options,3) as typeof expected;
  expect(JSON.stringify(actual.snapshot.attention)).toBe(JSON.stringify(expected.snapshot.attention));
  const {liveV2Snapshot}=await import("../src/api/events");

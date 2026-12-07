@@ -26,7 +26,8 @@ fn a_view_with_comments_queued_for_300_seconds_raises_one_item() {
         "CREATE TABLE canvas_projects(id TEXT, name TEXT);
          CREATE TABLE canvas_threads(id TEXT, delivery TEXT, state TEXT, batch_id TEXT);
          CREATE TABLE canvas_batches(id TEXT, project_id TEXT, view TEXT, thread_ids TEXT, state TEXT, at REAL, target TEXT, handed_to TEXT, handed_at REAL);
-         CREATE TABLE canvas_attachments(project_id TEXT, view TEXT, lease TEXT);
+         CREATE TABLE canvas_attachments(project_id TEXT, view TEXT, lease TEXT, task_id TEXT);
+         CREATE TABLE tasks(id TEXT, state TEXT, record TEXT);
          INSERT INTO canvas_projects VALUES('cnv_a', 'Site');
          INSERT INTO canvas_threads VALUES
            ('t1','queued','open','b1'),('t2','queued','addressed','b2'),('t3','draft','open','b1'),
@@ -68,7 +69,7 @@ fn a_view_with_comments_queued_for_300_seconds_raises_one_item() {
     );
     // Handed to the view's holder: 1800 s from the hand-over, while it holds the view.
     db.execute_batch(&format!(
-        "INSERT INTO canvas_attachments VALUES('cnv_a','base','cat_1');
+        "INSERT INTO canvas_attachments VALUES('cnv_a','base','cat_1',NULL);
          UPDATE canvas_batches SET handed_to='cat_1', handed_at={NOW}+100;"
     ))
     .expect("hand over");
@@ -82,6 +83,22 @@ fn a_view_with_comments_queued_for_300_seconds_raises_one_item() {
         "The agent has not confirmed 2 comments on “Site” yet."
     );
     ctx.now = NOW + 600.0;
+    // A task: only in the attempt that took the comments, while it is queued or running.
+    db.execute("UPDATE canvas_attachments SET task_id='t-1'", [])
+        .expect("task holder");
+    assert_eq!(items(&ctx), held, "no such task");
+    for (state, started, lapsed) in [
+        ("running", 50.0, false),
+        ("queued", 100.0, false),
+        ("running", 101.0, true),
+        ("done", 50.0, true),
+    ] {
+        db.execute_batch(&format!(
+            "DELETE FROM tasks; INSERT INTO tasks VALUES('t-1','{state}',json_object('attemptStartedAt',{NOW}+{started}));"
+        ))
+        .expect("task");
+        assert_eq!(!items(&ctx).is_empty(), lapsed, "{state} {started}");
+    }
     db.execute("DELETE FROM canvas_attachments", [])
         .expect("detach");
     assert_eq!(items(&ctx), held);

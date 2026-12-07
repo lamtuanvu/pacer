@@ -681,3 +681,75 @@ test("N7: a comment resolved while it is being sent does not stay queued under a
   expect(row(ctx, b).state).toBe("delivered");
   expect([c, d].map(x => thread(ctx, id, x).delivery)).toEqual(["delivered", "delivered"]); // both were in the message
 });
+
+// --- Fix round 4 ---
+
+/** A running task that took comment `c` with its wait call and has not confirmed it. */
+const handedTask = async (ctx: Ctx, id: string, c: string) => {
+  const t = task(ctx, "running"), started = ctx.now;
+  updateTask(ctx, t, x => { x.attemptStartedAt = started; });
+  const a = attachTask(ctx, id, t);
+  await sendBatch(ctx, id, "base", [c], fakes({ delivery: "cap" }));
+  ctx.now += 10;
+  const got = takeComments(ctx, id, "base", a.lease);
+  expect(got.map(x => x.id)).toEqual([c]);
+  ctx.now += 400;
+  return { t, a, got };
+};
+const endTurn = (ctx: Ctx, t: string) => updateTask(ctx, t, x => { x.state = "done"; delete x.attemptStartedAt; });
+const newAttempt = (ctx: Ctx, t: string) => updateTask(ctx, t, x => { x.state = "running"; x.attemptStartedAt = ctx.now; });
+
+test("N10: a task that ended its turn without confirming is resumed with the comments", async () => {
+  const { ctx, id } = setup(), c = comment(ctx, id), { t } = await handedTask(ctx, id, c), deps = fakes();
+  await deliveryTick(ctx, deps);
+  expect([deps.calls.message, deriveCanvasAttention(ctx)]).toEqual([[], []]); // still running: no repeat
+  updateTask(ctx, t, x => { x.state = "queued"; });
+  await deliveryTick(ctx, deps);
+  expect([deps.calls.message, deriveCanvasAttention(ctx)]).toEqual([[], []]);
+  endTurn(ctx, t);
+  expect(deriveCanvasAttention(ctx)).toMatchObject([{ title: "Design comments are not picked up yet" }]);
+  await deliveryTick(ctx, deps);
+  expect(deps.calls.message.map(m => [m.to, m.body.includes(c)])).toEqual([[`task:${t}`, true]]);
+  expect(thread(ctx, id, c).delivery).toBe("delivered");
+});
+
+test("N10: an attempt that began after the hand-over gets the comments, by the tick or its own wait", async () => {
+  for (const how of ["tick", "wait"] as const) {
+    const { ctx, id } = setup(), c = comment(ctx, id), { t, a } = await handedTask(ctx, id, c), deps = fakes({ lanes: [t] });
+    newAttempt(ctx, t);
+    expect(deriveCanvasAttention(ctx)).toHaveLength(1);
+    if (how === "wait") {
+      ctx.now += 5;
+      expect(takeComments(ctx, id, "base", a.lease).map(x => x.id)).toEqual([c]);
+      expect(deriveCanvasAttention(ctx)).toEqual([]); // handed to this attempt now
+    }
+    await deliveryTick(ctx, deps);
+    expect(deps.calls.lane.map(x => x[0])).toEqual(how === "tick" ? [t] : []);
+  }
+});
+
+test("N10: a confirmed batch is not sent again after the turn ends", async () => {
+  const { ctx, id } = setup(), c = comment(ctx, id), { t, a, got } = await handedTask(ctx, id, c), deps = fakes({ lanes: [t] });
+  confirmComments(ctx, id, "base", a.lease, { handOver: handOverId(ctx, got)! });
+  for (const move of [endTurn, newAttempt]) {
+    move(ctx, t);
+    await deliveryTick(ctx, deps);
+  }
+  expect([deps.calls.lane, deps.calls.message, deriveCanvasAttention(ctx)]).toEqual([[], [], []]);
+});
+
+test("N10: a later comment carries the unconfirmed one with it", async () => {
+  for (const move of [endTurn, newAttempt]) {
+    const { ctx, id } = setup(), c = comment(ctx, id), { t } = await handedTask(ctx, id, c), deps = fakes();
+    const early = comment(ctx, id, "While it works");
+    expect((await sendBatch(ctx, id, "base", [early], deps)).threadIds).toEqual([early]);
+    move(ctx, t);
+    const later = comment(ctx, id, "Later");
+    const b = await sendBatch(ctx, id, "base", [later], deps);
+    expect(b.threadIds.toSorted()).toEqual([c, later].toSorted());
+    expect([c, later].map(x => deps.calls.message.at(-1)!.body.includes(x))).toEqual([true, true]);
+    await deliveryTick(ctx, deps);
+    expect(deps.calls.message).toHaveLength(2);
+    expect(thread(ctx, id, c).delivery).toBe("delivered");
+  }
+});

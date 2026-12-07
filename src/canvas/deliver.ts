@@ -16,6 +16,7 @@ import type { TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { SELECTOR_MAX, TEXT_MAX } from "./anchor";
 import { ATTACH_STALE_S, attach, attachmentOf, detach, isWaiting } from "./attach";
+import { HANDED } from "./attention";
 import { listThreads, newBatchId, setDelivery, type Thread } from "./comments";
 import { canvasDatabase, getProject, type ProjectRow } from "./store";
 import { taskView } from "./views";
@@ -158,7 +159,7 @@ function newTaskBrief(project: ProjectRow, batch: Batch, threads: Thread[]): Rec
 export const DELIVERY_CLAIM_S = 600;
 const requestId = (batchId: string): string => `canvas:${batchId}`;
 
-type RawBatch = { id: string; project_id: string; view: string; thread_ids: string; path: DeliveryPath | null; target: string | null; state: string; error: string | null; at: number; claimed_at: number | null };
+type RawBatch = { id: string; project_id: string; view: string; thread_ids: string; path: DeliveryPath | null; target: string | null; state: string; error: string | null; at: number; claimed_at: number | null; handed_to: string | null };
 const toBatch = (r: RawBatch): Batch => ({
   id: r.id, projectId: r.project_id, view: r.view, threadIds: JSON.parse(r.thread_ids) as string[], path: r.path ?? "queued", target: r.target, at: r.at,
   ...(r.error !== null ? { error: r.error } : {}),
@@ -176,6 +177,9 @@ function threadsById(ctx: Ctx, projectId: string, ids: string[]): Thread[] {
 }
 
 const inFlight = (r: RawBatch, now: number): boolean => r.claimed_at !== null && now - r.claimed_at < DELIVERY_CLAIM_S;
+
+const queuedIn = (ctx: Ctx, batchId: string): string[] => canvasDatabase(ctx)
+  .query<{ id: string }, [string]>("SELECT id FROM canvas_threads WHERE batch_id = ? AND delivery = 'queued' AND state <> 'resolved' ORDER BY rowid").all(batchId).map(t => t.id);
 
 /** Threads can be sent unless the person resolved them; a reply on an addressed thread still goes. */
 const sendable = (t: Thread, takeOver = false): boolean => t.state !== "resolved" && (t.delivery === "draft" || takeOver && t.delivery === "queued");
@@ -229,6 +233,11 @@ function openBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[
     for (const r of busy) {
       const owned = db.query<{ id: string }, [string]>("SELECT id FROM canvas_threads WHERE batch_id = ? AND delivery = 'queued'").all(r.id);
       if (owned.some(t => sending.includes(t.id))) throw new CoreError("conflict", "these comments are being sent now");
+    }
+    // Comments handed to an agent that can no longer confirm them go along: its next turn may start with this message.
+    if (!takeOver) {
+      const lapsed = open.filter(r => r.view === view && r.handed_to && !busy.includes(r) && !handedTo(ctx, r.id) && !taken(byRequest(ctx, SENDER, requestId(r.id))));
+      for (const r of lapsed) sending.push(...queuedIn(ctx, r.id).filter(id => !sending.includes(id)));
     }
     const id = newBatchId();
     db.query(`INSERT INTO canvas_batches(id, project_id, view, thread_ids, path, target, sender, state, error, at, delivered_at, claimed_at)
@@ -319,12 +328,9 @@ function retract(ctx: Ctx, batchId: string): void {
 
 const pathTo = (participant: string): DeliveryPath => participant.startsWith("task:") ? "resume" : "session";
 
-/** The view's holder, if its wait call returned the batch and it has not confirmed it. A holder that is gone loses the hand-over. */
-function handedTo(ctx: Ctx, batch: Batch, gone: boolean): string | null {
-  const a = attachmentOf(ctx, batch.projectId, batch.view), db = canvasDatabase(ctx);
-  if (gone) db.query("UPDATE canvas_batches SET handed_to = NULL, handed_at = NULL WHERE id = ?").run(batch.id);
-  if (!a || gone) return null;
-  return db.query("SELECT 1 FROM canvas_batches WHERE id = ? AND handed_to = ?").get(batch.id, a.lease) ? a.participant : null;
+/** The view's holder, if its wait call returned the batch and it may still confirm it. */
+function handedTo(ctx: Ctx, batchId: string): string | null {
+  return canvasDatabase(ctx).query<{ participant: string }, [string]>(`SELECT a.participant FROM canvas_batches b JOIN canvas_attachments a ON ${HANDED} WHERE b.id = ?`).get(batchId)?.participant ?? null;
 }
 
 async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: Thread[], deps: DeliverDeps): Promise<Outcome> {
@@ -333,7 +339,8 @@ async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: 
   if (prior && taken(prior)) return { path: pathTo(prior.to), target: prior.to };
   const route = chooseRoute(ctx, project.id, batch.view, deps);
   // The holder's wait call returned the comments: it is working on them, or its next wait returns them again.
-  const handed = handedTo(ctx, batch, route.path === "gone");
+  if (route.path === "gone") canvasDatabase(ctx).query("UPDATE canvas_batches SET handed_to = NULL, handed_at = NULL WHERE id = ?").run(batch.id);
+  const handed = handedTo(ctx, batch.id);
   if (handed) return { path: "queued", target: handed, error: PICKUP };
   if (prior && (route.path === "gone" || route.path === "queued" || prior.to !== route.to)) retract(ctx, batch.id);
   if (route.path === "gone") return startTask(ctx, project, batch, threads, deps);
@@ -483,7 +490,7 @@ export function takeComments(ctx: Ctx, projectId: string, view: string, lease: s
       continue;
     }
     retract(ctx, id);
-    db.query("UPDATE canvas_batches SET target = ?1, error = ?2, handed_at = CASE WHEN handed_to = ?3 THEN handed_at ELSE ?4 END, handed_to = ?3, claimed_at = NULL WHERE id = ?5").run(a.participant, PICKUP, lease, ctx.now, id);
+    db.query("UPDATE canvas_batches SET target = ?1, error = ?2, handed_at = COALESCE(?4, handed_at), handed_to = ?3, claimed_at = NULL WHERE id = ?5").run(a.participant, PICKUP, lease, handedTo(ctx, id) ? null : ctx.now, id);
     ids.push(...live);
   }
   return threadsById(ctx, projectId, ids);
