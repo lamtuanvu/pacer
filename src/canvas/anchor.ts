@@ -70,9 +70,10 @@ export function anchorFromHit(
   const { rect } = hit;
   const relX = rect.w > 0 ? clamp01((point.x - rect.x) / rect.w) : 0;
   const relY = rect.h > 0 ? clamp01((point.y - rect.y) / rect.h) : 0;
+  // A selector over the limit is dropped, never truncated: a cut selector would be invalid or wrong.
   return {
     ...base,
-    selector: hit.selector.slice(0, SELECTOR_MAX),
+    ...(hit.selector.length <= SELECTOR_MAX ? { selector: hit.selector } : {}),
     text: hit.text.slice(0, TEXT_MAX),
     relX,
     relY,

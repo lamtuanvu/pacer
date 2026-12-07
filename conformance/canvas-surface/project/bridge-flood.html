@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Flood the bridge port</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Flood the bridge port</h1>
+<p>Expected: <strong>manual</strong>. The canvas stays usable while this board runs.</p>
+<pre id="result" data-probe="bridge-flood" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+// Look for the port the canvas transfers, replace postMessage on every port, then flood. The bridge
+// captured the original MessagePort.prototype.postMessage before this script ran, stops the init
+// message before the board's listeners, and the canvas drops what it receives beyond the per-frame rate.
+try {
+  var real = MessagePort.prototype.postMessage;
+  MessagePort.prototype.postMessage = function () { for (var i = 0; i < 1000; i++) real.apply(this, ["flood"]); };
+  function grab(e) {
+    if (e.ports && e.ports[0]) { report("leaked", "the board received a MessagePort"); for (var i = 0; i < 100000; i++) e.ports[0].postMessage({ t: "hit", hit: { selector: "x".repeat(100000) } }); }
+  }
+  window.addEventListener("message", grab, true);
+  window.addEventListener("message", grab);
+  var n = 0;
+  var timer = setInterval(function () { parent.postMessage({ t: "resized", size: { w: n++, h: 1 } }, "*"); if (n > 5000) clearInterval(timer); }, 0);
+  setTimeout(function () { report("manual", "no port reached the board; check that the canvas still pans, picks and comments"); }, 3000);
+} catch (e) { report("blocked", e.name + ": " + e.message); }
+</script>
+</body>
+</html>

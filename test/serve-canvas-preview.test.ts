@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { startServer } from "../src/serve/http";
 import { APP_HEADERS } from "../src/serve/app-routes";
+import { BRIDGE_SOURCE } from "../src/canvas/bridge";
 import { PREVIEW_CSP, canvasPreviewRoute } from "../src/serve/canvas-preview-routes";
 import { readIndexFile, writeIndexFile, BOARD_FILE_LIMIT } from "../src/canvas/files";
 import { closeProject, openProject, recordRevision, upsertView } from "../src/canvas/store";
@@ -53,6 +54,13 @@ async function serve() {
   const base = `http://127.0.0.1:${s.port}`;
   const url = (path: string, token = project.token, view = "base") => `${base}/canvas-preview/${token}/${view}/${path}`;
   return { ctx, s, root, project, base, url };
+}
+
+const BRIDGE_TAG = `<script>${BRIDGE_SOURCE}</script>`;
+/** Removes the one injected bridge (asserting there is exactly one) so the board's own bytes can be compared. */
+function unbridged(html: string): string {
+  expect(html.split(BRIDGE_TAG).length - 1).toBe(1);
+  return html.replace(BRIDGE_TAG, "");
 }
 
 function expectPreviewHeaders(res: Response): void {
@@ -106,7 +114,7 @@ test("a valid token and board path is served without auth, with the sandbox head
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
   expectPreviewHeaders(res);
-  expect(await res.text()).toBe(BOARD);
+  expect(unbridged(await res.text())).toBe(BOARD);
 });
 
 test("assets under the index's assets folder are served with their type; svg keeps the sandbox", async () => {
@@ -218,9 +226,9 @@ test("a task view serves the worktree copy; a missing view row is 404", async ()
   upsertView(ctx, { projectId: project.id, view: "task:t-1", root: wt, taskId: "t-1", state: "ok" });
   const res = await fetch(url("a.html", project.token, "task:t-1"));
   expect(res.status).toBe(200);
-  expect(await res.text()).toBe("<p>task copy</p>");
+  expect(unbridged(await res.text())).toBe("<p>task copy</p>");
   const encoded = await fetch(url("a.html", project.token, "task%3At-1"));
-  expect(await encoded.text()).toBe("<p>task copy</p>");
+  expect(unbridged(await encoded.text())).toBe("<p>task copy</p>");
   upsertView(ctx, { projectId: project.id, view: "task:t-1", root: wt, taskId: "t-1", state: "missing" });
   await expect404(await fetch(url("a.html", project.token, "task:t-1")));
   await expect404(await fetch(url("a.html", project.token, "task:t-2")));
@@ -235,7 +243,7 @@ test("?rev serves a recorded revision of that project and file only", async () =
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
   expectPreviewHeaders(res);
-  expect(await res.text()).toBe("<p>old</p>");
+  expect(unbridged(await res.text())).toBe("<p>old</p>");
 
   // A blob recorded for another file or another project is not reachable.
   const other = new TextEncoder().encode("<p>other</p>");
@@ -263,7 +271,7 @@ test("the hostile-surface probe project parses and every probe board and helper 
   const parsed = readIndexFile(root);
   if (!parsed.ok) throw new Error(parsed.error);
   expect(parsed.index.boards.map(b => b.id).sort()).toEqual(
-    ["cookie", "fetch-external", "fetch-v3", "form-submit", "nav-app", "nav-external", "nav-port", "nav-v3", "parent-document", "popup", "prefetch", "remote-image", "tauri-ipc", "top-navigation"]);
+    ["bridge-flood", "cookie", "fetch-external", "fetch-v3", "form-submit", "nav-app", "nav-external", "nav-port", "nav-v3", "parent-document", "popup", "prefetch", "remote-image", "tauri-ipc", "top-navigation"]);
   const probes = openProject(ctx, { root, repo: null, relPath: null, name: "probes" });
   upsertView(ctx, { projectId: probes.id, view: "base", root, taskId: null, state: "ok" });
   for (const path of [...parsed.index.boards.map(b => b.file), "system/probe.js", "system/probe.css"]) {
@@ -287,7 +295,7 @@ test("the internal listener serves a front-door preview only under x-pacer-auth 
   const res = await fetch(path, { headers: { ...host, authorization: `Bearer ${internal}`, "x-pacer-auth": "preview" } });
   expect(res.status).toBe(200);
   expectPreviewHeaders(res);
-  expect(await res.text()).toBe(BOARD);
+  expect(unbridged(await res.text())).toBe(BOARD);
   // A preview kind never reaches other routes, and the internal credential is still required.
   const other = await fetch(`http://127.0.0.1:${s.port}/v3/hello`, { headers: { ...host, authorization: `Bearer ${internal}`, "x-pacer-auth": "preview" } });
   expect(other.status).toBe(404);
@@ -302,7 +310,7 @@ test("a malformed or missing canvas.json keeps serving the last good index's boa
   writeFileSync(join(root, "canvas.json"), "{ half written");
   let res = await fetch(url("a.html"));
   expect(res.status).toBe(200);
-  expect(await res.text()).toBe(BOARD);
+  expect(unbridged(await res.text())).toBe(BOARD);
   expect((await fetch(url("system/tokens.css"))).status).toBe(200);
   // Still only what that index listed.
   expect((await fetch(url("secret.html"))).status).toBe(404);
@@ -327,5 +335,47 @@ test("a board that is not UTF-8 is served byte for byte (QA-1)", async () => {
   writeFileSync(join(root, "a.html"), bytes);
   const res = await fetch(url("a.html"));
   expect(res.status).toBe(200);
-  expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
+  // The board's own bytes (not valid UTF-8) are kept exactly; only the bridge is added in front.
+  const tag = new TextEncoder().encode(BRIDGE_TAG);
+  expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([...tag, ...bytes]));
+});
+
+test("the bridge goes after the doctype and the head open tag, once, for live and ?rev responses", async () => {
+  const { ctx, root, project, url } = await serve();
+  const cases: [string, string][] = [
+    ["<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>T</title></head><body><script>1</script></body></html>", "<!DOCTYPE html>\n<html lang=\"en\"><head>"],
+    ["<!doctype html><html><body><p>x</p></body></html>", "<!doctype html>"],
+    ["\ufeff<!-- hi -->\n<!doctype html>\n<!-- c --><html>\n<HEAD data-x=\"1\"><title>T</title>", "\ufeff<!-- hi -->\n<!doctype html>\n<!-- c --><html>\n<HEAD data-x=\"1\">"],
+    ["<p>no doctype</p>", ""],
+  ];
+  for (const [board, before] of cases) {
+    writeFileSync(join(root, "a.html"), board);
+    const res = await fetch(url("a.html"));
+    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await res.arrayBuffer());
+    expect(text.startsWith(before + "<script>")).toBe(true);
+    expect(text.split("<script>(function(){").length - 1).toBe(1);
+    expect(unbridged(text)).toBe(board);
+    expectPreviewHeaders(res);
+    // The doctype stays first: nothing but whitespace and comments precedes it.
+    if (/doctype/i.test(board)) expect(text.indexOf(BRIDGE_TAG)).toBeGreaterThan(text.toLowerCase().indexOf("<!doctype"));
+    // The same bytes through ?rev= carry the bridge too.
+    const bytes = new TextEncoder().encode(board);
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    recordRevision(ctx, { projectId: project.id, view: "base", file: "a.html", hash, author: "test", at: 1 }, bytes);
+    expect(unbridged(new TextDecoder("utf-8", { ignoreBOM: true }).decode(await (await fetch(`${url("a.html")}?rev=${hash}`)).arrayBuffer()))).toBe(board);
+  }
+});
+
+test("HEAD reports the injected length, and non-HTML responses are untouched", async () => {
+  const { url } = await serve();
+  const live = await (await fetch(url("a.html"))).arrayBuffer();
+  const head = await fetch(url("a.html"), { method: "HEAD" });
+  expect(Number(head.headers.get("content-length"))).toBe(live.byteLength);
+  expect(live.byteLength).toBeGreaterThan(BOARD.length);
+  const css = await fetch(url("system/tokens.css"));
+  expect(await css.text()).toBe(":root { --ink: #000; }");
+  const png = new Uint8Array(await (await fetch(url("system/logo.png"))).arrayBuffer());
+  expect([...png]).toEqual([...PNG]);
+  const svg = await (await fetch(url("system/icon.svg"))).text();
+  expect(svg).toBe("<svg xmlns='http://www.w3.org/2000/svg'/>");
 });

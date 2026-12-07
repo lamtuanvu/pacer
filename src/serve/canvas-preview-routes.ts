@@ -6,6 +6,7 @@
 // Host header before this route runs (SEC-3).
 import { timingSafeEqual } from "node:crypto";
 import { posix } from "node:path";
+import { BRIDGE_SOURCE } from "../canvas/bridge";
 import { ASSET_FILE_LIMIT, readBoardFile, readIndexFile } from "../canvas/files";
 import type { CanvasIndex } from "../canvas/schema";
 import { listProjects, listRevisions, listViews, readBlob, viewIndex, type ProjectRow } from "../canvas/store";
@@ -53,8 +54,32 @@ function securityHeaders(): Record<string, string> {
 const empty = (status: number): Response => new Response(null, { status, headers: securityHeaders() });
 const notFound = (): Response => empty(404);
 
+const BRIDGE_TAG = Buffer.from(`<script>${BRIDGE_SOURCE}</script>`);
+const SKIP = String.raw`(?:\s|<!--[\s\S]*?-->)*`;
+const DOCTYPE = new RegExp(String.raw`^(?:\xEF\xBB\xBF)?${SKIP}<!doctype(?=[\s>])[^>]*>`, "i");
+const HEAD_OPEN = new RegExp(String.raw`^${SKIP}(?:<html(?=[\s>/])[^>]*>${SKIP})?<head(?=[\s>/])[^>]*>`, "i");
+
+/** Where the bridge goes: right after the head open tag, else right after the doctype, never before
+ *  a doctype (that would put the board in quirks mode). With no doctype it goes first, after any BOM. */
+function bridgeOffset(html: Uint8Array): number {
+  const prefix = Buffer.from(html.subarray(0, 8192)).toString("latin1");
+  const doctype = DOCTYPE.exec(prefix);
+  if (!doctype) return prefix.startsWith("\xEF\xBB\xBF") ? 3 : 0;
+  const after = doctype[0].length;
+  const head = HEAD_OPEN.exec(prefix.slice(after));
+  return head ? after + head[0].length : after;
+}
+
+function withBridge(html: Uint8Array): Uint8Array {
+  const at = bridgeOffset(html);
+  return Buffer.concat([html.subarray(0, at), BRIDGE_TAG, html.subarray(at)]);
+}
+
 function ok(bytes: Uint8Array, type: string, head: boolean): Response {
-  return new Response(head ? null : new Uint8Array(bytes), { status: 200, headers: { ...securityHeaders(), "Content-Type": type } });
+  const body = type.startsWith("text/html") ? withBridge(bytes) : bytes;
+  const headers: Record<string, string> = { ...securityHeaders(), "Content-Type": type };
+  if (head) headers["Content-Length"] = String(body.length);
+  return new Response(head ? null : new Uint8Array(body), { status: 200, headers });
 }
 
 /** Refuses empty and malformed tokens (closed projects carry "") before any lookup, then looks the
