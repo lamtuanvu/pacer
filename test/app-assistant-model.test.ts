@@ -184,3 +184,49 @@ describe("workSummary", () => {
     expect(cardLabel(card({ title: "Retry task", subject: "Fix updater banner" }))).toBe("Retry task Fix updater banner");
   });
 });
+
+describe("follow-up queue", () => {
+  const store = new Map<string, string>();
+  const real = (globalThis as any).sessionStorage;
+  const install = (impl: unknown) => Object.defineProperty(globalThis, "sessionStorage", { value: impl, configurable: true });
+  const fake = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+  const reset = () => { store.clear(); install(fake); };
+  const restore = () => install(real);
+
+  test("follow-ups wait in order, five at most per chat, and each chat has its own", async () => {
+    reset();
+    try {
+      const q = await import("../app/src/shell/assistant/queue");
+      for (let n = 1; n <= 5; n++) expect(q.enqueue("c1", `i${n}`, `text ${n}`)).toEqual({ id: `i${n}`, text: `text ${n}` });
+      expect(q.enqueue("c1", "i6", "text 6")).toBeNull();
+      expect(q.list("c1").map(i => i.id)).toEqual(["i1", "i2", "i3", "i4", "i5"]);
+      expect(q.list("c2")).toEqual([]);
+      expect(q.enqueue("c2", "j1", "other chat")).not.toBeNull();
+      q.remove("c1", "i2");
+      expect(q.list("c1").map(i => i.id)).toEqual(["i1", "i3", "i4", "i5"]);
+      expect(q.list("c2").map(i => i.text)).toEqual(["other chat"]);
+      // It survives a reload of the tab: the next read comes from storage.
+      expect(JSON.parse(store.get(q.QUEUE_KEY)!).c1).toHaveLength(4);
+      for (const id of ["i1", "i3", "i4", "i5"]) q.remove("c1", id);
+      expect(JSON.parse(store.get(q.QUEUE_KEY)!)).toEqual({ c2: [{ id: "j1", text: "other chat" }] });
+    } finally { restore(); }
+  });
+
+  test("malformed storage is ignored and unavailable storage still queues in memory", async () => {
+    const q = await import("../app/src/shell/assistant/queue");
+    reset();
+    try {
+      for (const junk of ["not json", "[]", "null", '{"c1":"x"}', '{"c1":[1,null,{"id":5},{"id":"a","text":"ok"},{"id":"","text":"x"}]}']) {
+        store.set(q.QUEUE_KEY, junk);
+        expect(() => q.list("c1")).not.toThrow();
+        expect(q.list("c1").every(i => typeof i.id === "string" && typeof i.text === "string")).toBe(true);
+      }
+      expect(q.list("c1")).toEqual([{ id: "a", text: "ok" }]);
+      install({ getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } });
+      expect(() => q.enqueue("m", "k1", "kept in memory")).not.toThrow();
+      expect(q.list("m").map(i => i.id)).toEqual(["k1"]);
+      q.remove("m", "k1");
+      expect(q.list("m")).toEqual([]);
+    } finally { restore(); }
+  });
+});

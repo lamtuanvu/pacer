@@ -101,6 +101,15 @@ redacted and then clipped. Refreshing a card whose task has changed redraws thes
 confirm with the current facts, and the card's `expect_rev` becomes the task's current revision. The operation checks that
 revision when it runs: if the task changed after you saw the card, the operation is refused and the card goes stale.
 
+## Follow-ups while it answers
+
+You can keep typing while an answer is running. Enter queues the text as a card ("Queued · sends when this answer
+finishes"), up to five per chat, and the next one is asked when the answer ends. Queued follow-ups belong to the chat they
+were typed in, are kept in this browser tab (a reload keeps them, another window has its own) and are never sent into
+another chat. **Send now** stops the running answer and asks that follow-up next; **Remove** drops it. The queue waits
+while a proposal needs your answer, and it does not send on its own after you press Stop, after an answer that failed, or
+after an ask that failed (for example at the daily limit): the card says why, and **Send now** resumes.
+
 ## Limits, history and cost
 
 Defaults: 32,000 input and 8,000 output tokens per question, 6 tool rounds, one question at a time, 50 a day. History is

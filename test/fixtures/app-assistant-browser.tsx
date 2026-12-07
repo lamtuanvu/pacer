@@ -13,6 +13,7 @@ import { Button } from "../../app/src/ds/Button";
 import { Prose } from "../../app/src/ds/Prose";
 import { assistantEntry } from "../../app/src/shell/assistant-entry";
 import { options } from "preact";
+import { ApiError } from "../../app/src/data/api";
 import { followLimits } from "../../app/src/shell/assistant/follow";
 
 // Browser fixture for the assistant sheet: the real Layout and lazy host, with a stub service and a stub per-turn stream.
@@ -34,8 +35,10 @@ const journal = (id: string, question: string, answer: string | null, tools: unk
 ];
 const finishedTools = (id: string) => mode("tools") ? [tool(id, 2), tool(id, 3, { verb: "Checked", target: "Claude weekly usage", category: "usage", ms: 200, output: "21% used" })] : mode("drop") ? [tool(id, 2)] : [];
 const turn = (text: string, id = "turn-1") => {
-  const answer = /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
-  return { id, conversationId: "conv-1", at: 1, question: text, answer, state: "done", error: null, account: "localmodel", usage: null, cards: /retry/i.test(text) ? (mode("two") ? [card, card2] : [mode("facts") ? { ...card, ...drawn } : card]) : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: journal(id, text, answer, finishedTools(id)) };
+  const settled = w.turnStates?.[id] ?? "done";
+  const full = /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
+  const answer = settled === "cancelled" ? null : full;
+  return { id, conversationId: w.convOf?.[id] ?? "conv-1", at: 1, question: text, answer, state: settled, error: null, account: "localmodel", usage: null, cards: /retry/i.test(text) ? (mode("two") ? [card, card2] : [mode("facts") ? { ...card, ...drawn } : card]) : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: settled === "cancelled" ? [...journal(id, text, null), { id: `${id}:a`, turnId: id, seq: 90, rev: 1, kind: "answer", text: "", state: "cancelled" }] : journal(id, text, answer, finishedTools(id)) };
 };
 const running = (id: string, question: string) => ({ ...turn(question, id), answer: null, state: "running", cards: [], citations: [], items: journal(id, question, null) });
 const finished = new Set<string>();
@@ -45,6 +48,11 @@ w.assistantEntry = assistantEntry;
 const diffed = options.diffed;
 options.diffed = vnode => { if (vnode.type === Prose) { const key = String((vnode.props as any).text).slice(0, 12); w.proseRenders[key] = (w.proseRenders[key] ?? 0) + 1; } diffed?.(vnode); };
 let last = "";
+// `?hold`: turns stay running until the page calls `finishTurn`, and the service refuses a question while one runs, as it does.
+w.convOf = {} as Record<string, string>; w.texts = {} as Record<string, string>; w.turnStates = {} as Record<string, string>; w.askCount = 0; w.askIds = {} as Record<string, any>; w.askAttempts = [] as any[]; w.failNextAsk = null as string | null;
+const controllers = new Map<string, { send: (f: unknown) => void; close: () => void }>();
+w.finishTurn = (id: string, state = "done") => { w.turnStates[id] = state; finished.add(id); const c = controllers.get(id); if (c) { c.send({ done: { state } }); c.close(); controllers.delete(id); } };
+const runningIds = () => [...Object.keys(w.texts), "turn-run"].filter(id => !finished.has(id) && (id !== "turn-run" || mode("running")));
 const api = { async call(op: string, params: any) {
   if (op === "assistant.settings.get") return w.assistantSettings;
   if (op === "assistant.settings.set") {
@@ -83,9 +91,24 @@ const api = { async call(op: string, params: any) {
   if (op === "assistant.conversation" && (mode("race") || mode("slowopen"))) { await new Promise(r => setTimeout(r, mode("slowopen") ? 1500 : 500)); return { turns: [running("turn-1", "What needs me today?")] }; }
   if (op === "assistant.conversation" && mode("legacy")) return { turns: [{ ...turn("please retry the failed task", "turn-old"), cards: [{ ...card, state: "done", result: "Done." }], items: journal("turn-old", "please retry the failed task", "I suggest a retry.") }] };
   if (op === "assistant.conversation" && mode("conflict")) return { turns: w.refreshed ? [turn("please retry the failed task", "turn-1")] : [] };
+  if (op === "assistant.conversation" && mode("running") && mode("hold")) return { turns: [finished.has("turn-run") ? { ...turn("What is still running?", "turn-run"), items: journal("turn-run", "What is still running?", "Finished the check.") } : running("turn-run", "What is still running?")] };
   if (op === "assistant.conversation" && mode("running")) return { turns: [turn("Earlier question", "turn-old"), running("turn-run", "What is still running?")] };
   if (op === "assistant.conversation") return { turns: Array.from({ length: 12 }, (_, i) => { const answer = `Answer ${i}\n${"- a line of detail\n".repeat(6)}`; return { ...turn(`Question ${i}`, `turn-h${i}`), answer, items: journal(`turn-h${i}`, `Question ${i}`, answer) }; }) };
+  if (op === "assistant.ask" && mode("hold")) {
+    w.askAttempts.push(params);
+    if (w.failNextAsk) { const message = w.failNextAsk; w.failNextAsk = null; throw new ApiError("limit", message); }
+    // A repeated request id is the same question: the service answers with the turn it already made.
+    if (w.askIds[params.requestId]) return w.askIds[params.requestId];
+    if (runningIds().length) throw new ApiError("busy", "The assistant is still answering the last question.");
+    const id = `turn-${++w.askCount}`, conversationId = params.conversationId ?? `conv-${w.askCount}`;
+    w.texts[id] = params.text; w.convOf[id] = conversationId; last = params.text; w.asked.push(params);
+    return (w.askIds[params.requestId] = { conversationId, turnId: id });
+  }
   if (op === "assistant.ask") { last = params.text; w.asked.push(params); return { conversationId: "conv-1", turnId: "turn-1" }; }
+  if (op === "assistant.turn" && mode("hold")) {
+    const id = params.turnId as string, text = w.texts[id] ?? "What is still running?";
+    return finished.has(id) ? turn(text, id) : running(id, text);
+  }
   if (op === "assistant.turn") {
     if (params.turnId === "turn-run") return finished.has("turn-run") ? { ...turn("What is still running?", "turn-run"), answer: "Finished the check.", items: journal("turn-run", "What is still running?", "Finished the check.") } : running("turn-run", "What is still running?");
     if (mode("drop") && !finished.has(params.turnId)) return running(params.turnId, last);
@@ -93,7 +116,7 @@ const api = { async call(op: string, params: any) {
     if (mode("stall") && !w.stallDone) return running(params.turnId, last);
     return turn(last, params.turnId);
   }
-  if (op === "assistant.cancel") { w.cancelled.push(params.turnId); return {}; }
+  if (op === "assistant.cancel") { w.cancelled.push(params.turnId); if (mode("hold")) setTimeout(() => w.finishTurn(params.turnId, "cancelled"), w.cancelDelay ?? 150); return {}; }
   if (op === "assistant.card.refresh") { w.refreshes.push(params); w.refreshed = true; return {}; }
   if (op === "assistant.card.record") { w.recorded.push(params); if (mode("recordfail") && params.state === "done") throw new Error("offline"); return {}; }
   // `?failretry`: the first retry is refused; `?recordfail`: the service cannot record a finished card.
@@ -123,8 +146,12 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   const body = new ReadableStream({ start(c) {
     const send = (f: unknown) => c.enqueue(enc.encode(`data: ${JSON.stringify(f)}\n\n`));
     const end = (at: number, state = "done") => setTimeout(() => { finished.add(id); send({ done: { state } }); c.close(); }, at);
-    const question = journal(id, last || "What is still running?", null);
-    if (mode("deltas")) {
+    const question = journal(id, w.texts[id] ?? (last || "What is still running?"), null);
+    if (mode("hold")) {
+      controllers.set(id, { send, close: () => c.close() });
+      send({ snapshot: question }); send({ status: "Thinking…" });
+      if (finished.has(id)) w.finishTurn(id, w.turnStates[id]);
+    } else if (mode("deltas")) {
       send({ status: "Thinking…" });
       for (let n = 1; n <= 5; n++) setTimeout(() => send({ delta: `piece ${n} ` }), n * 120);
       end(900);

@@ -19,12 +19,20 @@ import { usageView } from "../../../../src/view-model/usage";
 import { assistantPreferences, watchAssistantPreferences, assistantEntry } from "../assistant-entry";
 import { ComposerMenu } from "./ComposerMenu";
 import { ProposalPrompt } from "./ProposalPrompt";
+import { QueueCards, type QueueHold } from "./QueueCard";
+import { QUEUE_FULL, enqueue, list as listQueue, remove as removeQueued, type QueuedFollowUp } from "./queue";
 import { Transcript } from "./Transcript";
 import { confirmExecutorTrust } from "./executor-trust";
 import { cardLabel, type ScopeChoice, type StreamFrame, defaultScope, reduceItems, requestId, rowsFor, scopeChoices, stateLine, type Row } from "./model";
 import { followTurn } from "./follow";
 
 interface Status { available: boolean; configured: boolean; account?: string; cli?: AssistantCli; reason?: string; hint?: string }
+/** Why queued follow-ups are not sending: the user stopped the answer, it did not finish, or the last ask failed. A new question clears it. */
+type Hold = { kind: "stopped" } | { kind: "unfinished" } | { kind: "failed"; error: string };
+/** What `send` reports: whether the service took the question, and why not when an ask failed. */
+interface Sent { sent: boolean; error?: string }
+interface SendOptions { newConversation?: boolean; conversationId?: string; requestId?: string; keepDraft?: boolean; onAccepted?: () => void }
+
 /** The turn being followed. `turnId` is null until the service has accepted the question. */
 interface Pending { turnId: string | null; question: string; status: string }
 
@@ -60,6 +68,16 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   // A turn the poll limit left running. Reopening the sheet follows it again.
   const stalled = useRef<{ turnId: string; question: string } | null>(null);
   const conversationRef = useRef<string | undefined>(undefined); conversationRef.current = conversationId;
+  // Follow-ups typed while a turn runs, of the chat on screen. Storage holds every chat's; a chat only ever sends its own.
+  const [followUps, setFollowUps] = useState<QueuedFollowUp[]>([]);
+  const [hold, setHold] = useState<Hold | null>(null);
+  // True once a turn followed by this page has ended: only then may the queue send by itself. A reloaded page waits for that or for "Send now".
+  const [armed, setArmed] = useState(false);
+  const [queueNote, setQueueNote] = useState<string | null>(null);
+  // The follow-up being sent, so a re-render, a reconnect or "Send now" racing the end of the turn cannot send it twice.
+  const claim = useRef<string | null>(null);
+  // A question is on its way to the service and its turn is not followed yet.
+  const asking = useRef(false);
   // What a screen reader is told, once, when a turn finishes (the log itself announces nothing from a turn).
   const [announcement, setAnnouncement] = useState("");
   const taskId = route.name === "sessions" && route.id ? route.id : null;
@@ -104,7 +122,8 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     follower.current?.abort.abort(); follower.current = null;
     setPending(null); setLive([]);
   }, []);
-  const startConversation = useCallback(() => { detach(); setTurns([]); setConversationId(undefined); setNotice(null); }, [detach]);
+  const startConversation = useCallback(() => { detach(); setTurns([]); setConversationId(undefined); setNotice(null); setHold(null); setArmed(false); setQueueNote(null); }, [detach]);
+  useEffect(() => { setFollowUps(conversationId ? listQueue(conversationId) : []); }, [conversationId]);
   // Unmounting also bumps the epoch, so a fetch or question still in flight cannot start a follower afterwards.
   useEffect(() => () => { epoch.current++; stalled.current = null; follower.current?.abort.abort(); follower.current = null; }, []);
 
@@ -125,35 +144,96 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       if (!own() || !outcome) return;
       const turn = outcome.turn;
       setTurns(t => t.some(x => x.id === turn.id) ? t.map(x => x.id === turn.id ? turn : x) : [...t, turn]);
-      if (outcome.settled) setAnnouncement((turn.state === "done" ? turn.answer : stateLine(turn.state, turn.error)) ?? "");
-      else { stalled.current = { turnId, question }; setNotice("The assistant is still working. Reopen the sheet to follow it."); }
+      if (outcome.settled) {
+        setAnnouncement((turn.state === "done" ? turn.answer : stateLine(turn.state, turn.error)) ?? "");
+        // Only a finished answer sends the queue on; one the user stopped or that failed leaves it paused.
+        setArmed(true);
+        if (turn.state === "cancelled") setHold(held => held ?? { kind: "stopped" });
+        else if (turn.state === "error" || turn.state === "refused") setHold(held => held ?? { kind: "unfinished" });
+      } else { stalled.current = { turnId, question }; setNotice("The assistant is still working. Reopen the sheet to follow it."); }
     } catch (error) { if (own()) setNotice(failure(error)); }
     finally { if (own()) { follower.current = null; setPending(null); setLive([]); void refresh(); } }
   }, [api, refresh]);
   const trackRef = useRef(track); trackRef.current = track;
 
-  const send = useCallback(async (question: string, o: { newConversation?: boolean } = {}) => {
+  const send = useCallback(async (question: string, o: SendOptions = {}): Promise<Sent> => {
     const asked = question.trim();
-    if (!asked || (pending && !o.newConversation) || !api || !context?.state.connected || !status?.available) return;
+    if (!asked || ((follower.current || asking.current) && !o.newConversation) || !api || !context?.state.connected || !status?.available) return { sent: false };
     if (o.newConversation) startConversation();
     const mine = ++epoch.current;
-    setNotice(null);
+    asking.current = true;
+    setNotice(null); setHold(null);
     setPending({ turnId: null, question: asked, status: "Thinking…" }); setLive([]); setSent(n => n + 1);
     try {
-      const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(o.newConversation ? {} : { conversationId }), text: asked, scope, requestId: requestId() });
+      const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(o.newConversation ? {} : { conversationId: o.conversationId ?? conversationId }), text: asked, scope, requestId: o.requestId ?? requestId() });
+      asking.current = false;
+      o.onAccepted?.();
       // The conversation changed while the service took the question: that turn is not this screen's to follow.
-      if (epoch.current !== mine) return;
-      setText(""); setConversationId(started.conversationId);
+      if (epoch.current !== mine) return { sent: true };
+      if (!o.keepDraft) setText("");
+      setConversationId(started.conversationId);
       await track(started.turnId, asked);
+      return { sent: true };
     } catch (error) {
-      if (epoch.current !== mine) return;
-      setNotice(failure(error));
+      asking.current = false;
+      if (epoch.current !== mine) return { sent: false };
+      const message = failure(error);
+      setNotice(message);
       setPending(null); setLive([]); void refresh();
+      return { sent: false, error: message };
     }
-  }, [api, conversationId, pending, scope, refresh, status?.available, context?.state.connected, track, startConversation]);
+  }, [api, conversationId, scope, refresh, status?.available, context?.state.connected, track, startConversation]);
 
-  const stop = () => { const turnId = follower.current?.turnId; if (turnId) void api?.call("assistant.cancel", { turnId }).catch(() => undefined); };
+  const stop = () => {
+    const turnId = follower.current?.turnId;
+    if (!turnId) return;
+    // The user chose to stop: what is queued does not go out on its own after this.
+    setHold({ kind: "stopped" });
+    void api?.call("assistant.cancel", { turnId }).catch(() => undefined);
+  };
   const sendRef = useRef(send); sendRef.current = send;
+  const stopRef = useRef(stop); stopRef.current = stop;
+  const focusComposer = () => layer.current?.querySelector<HTMLElement>("#assistant-draft")?.focus({ preventScroll: true });
+
+  /** Types into the queue instead of asking: the chat on screen keeps it until its turn ends. */
+  const queueUp = (value: string) => {
+    const asked = value.trim(), chat = conversationRef.current;
+    if (!asked || !chat) return;
+    if (!enqueue(chat, requestId(), asked)) { setQueueNote(QUEUE_FULL); return; }
+    setQueueNote(null); setText(""); setFollowUps(listQueue(chat));
+    setAnnouncement(`Queued: ${asked}`);
+  };
+  const unqueue = (item: QueuedFollowUp) => {
+    const chat = conversationRef.current;
+    if (!chat) return;
+    removeQueued(chat, item.id); setFollowUps(listQueue(chat)); setQueueNote(null);
+    setAnnouncement("Removed the queued follow-up."); focusComposer();
+  };
+  /**
+   * Asks one queued follow-up in its own chat. `stopFirst` is "Send now": the running answer is cancelled and the ask waits
+   * until it has settled, since the service takes one question at a time. The item leaves the queue only once the service
+   * has taken it, and it is asked under its own id, so a second try after a lost reply is the same question.
+   */
+  const sendQueued = async (item: QueuedFollowUp, stopFirst = false) => {
+    const chat = conversationRef.current;
+    if (claim.current || !chat) return;
+    claim.current = item.id; setArmed(false);
+    const release = () => { if (claim.current === item.id) claim.current = null; };
+    try {
+      const started = epoch.current;
+      if (stopFirst) {
+        if (follower.current) stopRef.current();
+        while ((follower.current || asking.current) && epoch.current === started) await new Promise(resolve => setTimeout(resolve, 25));
+        if (epoch.current !== started || conversationRef.current !== chat) return;
+      }
+      const result = await sendRef.current(item.text, { conversationId: chat, requestId: item.id, keepDraft: true, onAccepted: () => {
+        removeQueued(chat, item.id); release(); setArmed(false);
+        if (conversationRef.current === chat) setFollowUps(listQueue(chat));
+      } });
+      if (!result.sent && result.error) setHold({ kind: "failed", error: result.error });
+    } finally { release(); }
+  };
+  const sendQueuedRef = useRef(sendQueued); sendQueuedRef.current = sendQueued;
   useEffect(() => assistantEntry.listen(request => {
     setOpen(true);
     if (request.text) void sendRef.current(request.text, { newConversation: request.newConversation });
@@ -232,8 +312,20 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     if (active && active !== document.body && !layer.current?.contains(active)) { if (currentId) setAnnouncement(`pacer needs your answer: ${current!.card.title}`); return; }
     layer.current?.querySelector<HTMLElement>(currentId ? "[data-assistant-prompt]" : "[data-autofocus]")?.focus({ preventScroll: true });
   }, [currentId, open]);
+  // The queue sends when a turn this page followed has ended, nothing is paused, and no proposal holds the composer slot
+  // (a proposal the user set aside with "Reply instead" does not). `claim` keeps this from running twice for one item.
+  const connected = !!context?.state.connected;
+  useEffect(() => {
+    if (!armed || hold || pending || current || !followUps.length || !available || !connected || claim.current) return;
+    void sendQueuedRef.current(followUps[0]!);
+  }, [armed, hold, pending, current, followUps, available, connected]);
   if (!api) return null;
   const hasCard = proposals.length > 0;
+  const queueHold: QueueHold = hold ?? (current ? { kind: "proposal" } : pending || armed ? { kind: "turn" } : !connected ? { kind: "offline" } : { kind: "idle" });
+  const queueView = <>
+    <QueueCards items={followUps} hold={queueHold} onSendNow={item => { void sendQueued(item, true); focusComposer(); }} onRemove={unqueue} />
+    {queueNote && followUps.length > 0 && <p className="pc-assistant-queue__note" role="status">{queueNote}</p>}
+  </>;
   const account = status?.account ?? "";
   const pickerOptions = choices.map(c => ({ value: c.value, label: account ? `${c.label} · ${account}` : c.label }));
   return <DensityContext.Provider value={narrow ? "touch" : "compact"}><div ref={layer} data-setup={setup ? "true" : "false"} data-available={available ? "true" : "false"} data-still={preferences.stillAurora ? "true" : "false"} className={narrow ? "pc-aurora-layer pc-aurora-layer--narrow" : "pc-aurora-layer"}><div className="pc-assistant-positioner">
@@ -255,7 +347,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
           : "Waiting for the service. Try reopening the sheet if this continues."}</Alert></div>}
       </>}
       suggestions={!pending && !current && available ? SUGGESTIONS.map(s => <Button key={s} size="sm" className="pc-aurora-chip" onClick={() => void send(s)}>{s}</Button>) : undefined}
-      composer={!setup && (current ? <ProposalPrompt key={current.card.id} card={current.card} position={queue.indexOf(current) + 1} total={queue.length}
+      composer={!setup && <>{queueView}{current ? <ProposalPrompt key={current.card.id} card={current.card} position={queue.indexOf(current) + 1} total={queue.length}
         edits={edits[current.card.id] ?? {}} onEdit={(name, value) => setEdits(all => ({ ...all, [current.card.id]: { ...all[current.card.id], [name]: value } }))}
         call={(op, params) => api.call(op, params)}
         record={async (state, result) => { await api.call("assistant.card.record", { turnId: current.turn.id, cardId: current.card.id, state, ...(result ? { result } : {}) }); }}
@@ -267,14 +359,13 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
         onNewTask={goal => { saveDraft(goal, current.turn); onNewTaskRef.current(); }}
         settle={(state, result) => settle(current.turn.id, current.card, state, result)}
         onReply={() => setAside(ids => [...ids, current.card.id])} />
-      : <>{waiting > 0 && <Button size="sm" variant="quiet" className="pc-assistant-waiting" onClick={() => setAside([])}>{waiting} {waiting === 1 ? "proposal" : "proposals"} waiting</Button>}<form className="pc-aurora-composer" onSubmit={event => { event.preventDefault(); void send(text); }}>
+      : <>{waiting > 0 && <Button size="sm" variant="quiet" className="pc-assistant-waiting" onClick={() => setAside([])}>{waiting} {waiting === 1 ? "proposal" : "proposals"} waiting</Button>}<form className="pc-aurora-composer" onSubmit={event => { event.preventDefault(); if (pending) queueUp(text); else void send(text); }}>
         <ComposerMenu sheetOpen={open} canStartNew={turns.length > 0 || !!conversationId} busy={!!pending} onNew={startConversation} onContext={() => scopeButton.current?.click()} />
         {!context?.state.connected&&<span id="assistant-offline-reason" className="muted">Reconnecting… Send when pacer reconnects.</span>}<TextInput id="assistant-draft" disabled={!available} aria-describedby={!available?"assistant-unavailable-reason":undefined} data-autofocus value={text} aria-label="Ask pacer" placeholder="Ask about your tasks, dispatch or budget" onInput={event => setText(event.currentTarget.value)} />
         <ChoicePicker ref={scopeButton} className="pc-aurora-scope" aria-label="Change context" value={choices.some(c => c.value === scopeValue) ? scopeValue : "dispatch"} options={pickerOptions} onValueChange={setScopeValue} />
-        {pending
-          ? <IconButton icon="end-session" size="sm" className="pc-aurora-send" variant="secondary" aria-label="Stop answer" onClick={stop} />
-          : <IconButton type="submit" icon="send" size="sm" className="pc-aurora-send" variant={hasCard ? "secondary" : "primary"} aria-label="Send" aria-describedby={!available?"assistant-unavailable-reason":!context?.state.connected?"assistant-offline-reason":undefined} disabled={!context?.state.connected || !available || !text.trim()} title={!context?.state.connected ? "Reconnecting… Send when pacer reconnects." : undefined} />}
-      </form></>)} />
+        {pending && <IconButton icon="end-session" size="sm" className="pc-aurora-send" variant="secondary" aria-label="Stop answer" onClick={stop} />}
+        <IconButton type="submit" icon="send" size="sm" className="pc-aurora-send" variant={pending || hasCard ? "secondary" : "primary"} aria-label={pending ? "Queue follow-up" : "Send"} aria-describedby={!available?"assistant-unavailable-reason":!context?.state.connected?"assistant-offline-reason":undefined} disabled={!context?.state.connected || !available || !text.trim() || (!!pending && !conversationId)} title={!context?.state.connected ? "Reconnecting… Send when pacer reconnects." : undefined} />
+      </form></>}</>} />
     <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-assistant-announcer>{announcement}</div>
     {preferences.showButton && !open && <AuroraLauncher open={false} onClick={() => toggle()} shortcut={!narrow ? isMac() ? "⌘J" : "Ctrl J" : undefined} />}
   </div></div></DensityContext.Provider>;

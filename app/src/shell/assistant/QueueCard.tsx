@@ -1,0 +1,34 @@
+import type { QueuedFollowUp } from "./queue";
+import { Button } from "../../ds/Button";
+
+/** Why the queue is waiting, in words. Only the first card says it; the others wait behind it. */
+export type QueueHold = { kind: "turn" } | { kind: "proposal" } | { kind: "stopped" } | { kind: "unfinished" } | { kind: "failed"; error: string } | { kind: "offline" } | { kind: "idle" };
+
+const WAITING: Record<QueueHold["kind"], string> = {
+  turn: "Queued · sends when this answer finishes",
+  proposal: "Queued · sends after you answer the proposal",
+  stopped: "Queued · paused because you stopped the answer",
+  unfinished: "Queued · paused because the last answer did not finish",
+  failed: "Queued · paused",
+  offline: "Queued · sends when pacer reconnects",
+  idle: "Queued · not sent yet",
+};
+
+/**
+ * The follow-ups waiting for the assistant, in the composer's place or above it. What the user typed is their own
+ * text; every other word is the host's. "Send now" stops the running answer, if any, and asks this one next.
+ */
+export function QueueCards({ items, hold, onSendNow, onRemove }: { items: QueuedFollowUp[]; hold: QueueHold; onSendNow: (item: QueuedFollowUp) => void; onRemove: (item: QueuedFollowUp) => void }) {
+  if (!items.length) return null;
+  return <section className="pc-assistant-queue" aria-label="Queued follow-ups">
+    <ul>{items.map((item, at) => <li key={item.id} className="pc-assistant-queue__card">
+      <div className="pc-assistant-queue__text">
+        <span className="pc-assistant-queue__eyebrow">{at === 0 ? WAITING[hold.kind] : "Queued · after the one above"}</span>
+        <span id={`queued-${item.id}`} className="pc-assistant-queue__body">{item.text}</span>
+        {at === 0 && hold.kind === "failed" && <span className="pc-assistant-queue__error" role="status">Could not send: {hold.error}</span>}
+      </div>
+      <Button size="sm" aria-describedby={`queued-${item.id}`} onClick={() => onSendNow(item)}>Send now</Button>
+      <Button size="sm" variant="ghost" aria-describedby={`queued-${item.id}`} onClick={() => onRemove(item)}>Remove</Button>
+    </li>)}</ul>
+  </section>;
+}
