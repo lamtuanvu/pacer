@@ -4,7 +4,7 @@ import { CoreError } from "../core/errors";
 import { ASSISTANT_MAX_DEADLINE_MS } from "../plugins/protocol";
 import type { Ctx } from "../types";
 import { cutBytes } from "./digest";
-import { admit, approxTokens, askCallFor, callReply, claimSlot, endpointFor, pruneConversationDirs, redactorFor, servingReply, type AssistantDeps } from "./service";
+import { admit, approxTokens, askCallFor, callReply, claimSlot, endpointFor, pruneConversationDirs, redactorFor, runsElsewhere, servingReply, type AssistantDeps } from "./service";
 import type { Redactor } from "./redact";
 import { finishUsage, readConversationContext, readSettings, readSummary, settleInterruptedTurns, startUsage, unsummarised, writeSummary, type Unsummarised } from "./store";
 
@@ -77,11 +77,11 @@ export interface SummaryResult { summarised: boolean; reason?: string }
 export async function summarise(ctx: Ctx, conversationId: string, deps: AssistantDeps = {}): Promise<SummaryResult> {
   if (!unsummarised(ctx, conversationId, null)) throw new CoreError("not_found", "Unknown conversation.");
   // The summary holds the one-question slot, so a question cannot start under it.
-  const slot = claimSlot(ctx, "summary");
+  const slot = claimSlot(ctx, conversationId);
   if (!slot.ok) return { summarised: false, reason: slot.reason };
   try {
     settleInterruptedTurns(ctx, null);
-    return await run(ctx, conversationId, deps, {});
+    return await run(ctx, conversationId, deps, { signal: slot.signal, stopped: slot.stopped });
   } finally { slot.release(); }
 }
 
@@ -96,7 +96,8 @@ async function run(ctx: Ctx, conversationId: string, deps: AssistantDeps, o: Run
   const last = span.turns.at(-1);
   if (!last) return no("There is nothing new to summarise.");
   const settings = readSettings(ctx);
-  if (last.account !== settings.account) return no(`This chat ran on ${last.account ?? "another account"}. Choose it in Settings › Assistant to summarise the chat there.`);
+  const moved = runsElsewhere(ctx, conversationId, settings, deps);
+  if (moved) return no(`This chat runs on ${moved.chat}${moved.gone ? ", which is no longer set up." : ". Choose it in Settings › Assistant to summarise the chat there."}`);
   let redactor: Redactor | null = null;
   try {
     const admission = await admit(ctx, deps);

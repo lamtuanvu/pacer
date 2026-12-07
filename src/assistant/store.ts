@@ -13,7 +13,7 @@ export function assistantDatabase(ctx: Ctx) {
   const db = taskDatabase(ctx);
   db.run("PRAGMA secure_delete = ON");
   db.exec(`
-    CREATE TABLE IF NOT EXISTS assistant_settings(id INTEGER PRIMARY KEY CHECK(id=1), runner TEXT, account TEXT, backend TEXT, limits TEXT NOT NULL, retention TEXT NOT NULL, rev INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS assistant_settings(id INTEGER PRIMARY KEY CHECK(id=1), runner TEXT, account TEXT, backend TEXT, limits TEXT NOT NULL, retention TEXT NOT NULL, rev INTEGER NOT NULL, model TEXT);
     CREATE TABLE IF NOT EXISTS assistant_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
     CREATE INDEX IF NOT EXISTS assistant_conversations_updated ON assistant_conversations(updated_at);
     CREATE TABLE IF NOT EXISTS assistant_turns(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE, seq INTEGER NOT NULL, at REAL NOT NULL,
@@ -29,6 +29,8 @@ export function assistantDatabase(ctx: Ctx) {
   // A store written before `backend` gained it at the end; the column is nullable and reads as `pacer`.
   if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_settings)").all().some(column => column.name === "backend"))
     db.run("ALTER TABLE assistant_settings ADD COLUMN backend TEXT");
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_settings)").all().some(column => column.name === "model"))
+    db.run("ALTER TABLE assistant_settings ADD COLUMN model TEXT");
   // The backend's resume handle per conversation (spec §6), added the same way; never shown to clients.
   if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_conversations)").all().some(column => column.name === "backend_session"))
     db.run("ALTER TABLE assistant_conversations ADD COLUMN backend_session TEXT");
@@ -36,7 +38,8 @@ export function assistantDatabase(ctx: Ctx) {
   if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_conversations)").all().some(column => column.name === "context"))
     db.run("ALTER TABLE assistant_conversations ADD COLUMN context TEXT");
   // The summary that stands in for a conversation's turns up to `summary_upto`, added the same way.
-  for (const [column, type] of [["summary", "TEXT"], ["summary_upto", "INTEGER"]] as const)
+  // `account` and `backend` are where a conversation runs, recorded when it starts.
+  for (const [column, type] of [["summary", "TEXT"], ["summary_upto", "INTEGER"], ["account", "TEXT"], ["backend", "TEXT"]] as const)
     if (!db.query<{ name: string }, []>("PRAGMA table_info(assistant_conversations)").all().some(c => c.name === column))
       db.run(`ALTER TABLE assistant_conversations ADD COLUMN ${column} ${type}`);
   // Which CLI reported an account's models, added the same way; a row without one is never offered.
@@ -46,23 +49,33 @@ export function assistantDatabase(ctx: Ctx) {
   return db;
 }
 
-const defaults = (): AssistantSettings => ({ runner: null, account: null, backend: "pacer", limits: assistantLimitsSchema.parse({}), retention: retentionSchema.parse({}), rev: 1 });
+const defaults = (): AssistantSettings => ({ runner: null, account: null, backend: "pacer", model: null, limits: assistantLimitsSchema.parse({}), retention: retentionSchema.parse({}), rev: 1 });
 
 export function readSettings(ctx: Ctx): AssistantSettings {
-  const row = assistantDatabase(ctx).query<{ runner: string | null; account: string | null; backend: string | null; limits: string; retention: string; rev: number }, []>("SELECT runner,account,backend,limits,retention,rev FROM assistant_settings WHERE id=1").get();
+  const row = assistantDatabase(ctx).query<{ runner: string | null; account: string | null; backend: string | null; model: string | null; limits: string; retention: string; rev: number }, []>("SELECT runner,account,backend,model,limits,retention,rev FROM assistant_settings WHERE id=1").get();
   if (!row) return defaults();
-  return { runner: row.runner, account: row.account, backend: row.backend === "executor" ? "executor" : "pacer", limits: assistantLimitsSchema.parse(JSON.parse(row.limits)), retention: retentionSchema.parse(JSON.parse(row.retention)), rev: row.rev };
+  return { runner: row.runner, account: row.account, backend: row.backend === "executor" ? "executor" : "pacer", model: row.model, limits: assistantLimitsSchema.parse(JSON.parse(row.limits)), retention: retentionSchema.parse(JSON.parse(row.retention)), rev: row.rev };
 }
 
-export function writeSettings(ctx: Ctx, input: { runner: string | null; account: string | null; backend?: AssistantBackend; limits?: Partial<AssistantLimits>; retention?: Partial<AssistantRetention>; expect_rev: number }): AssistantSettings {
+export interface SettingsInput { runner?: string | null; account?: string | null; backend?: AssistantBackend; model?: string | null; limits?: Partial<AssistantLimits>; retention?: Partial<AssistantRetention>; expect_rev: number }
+
+/** Where a save leaves the assistant: an absent field keeps its value, so a save of something else never moves it. A runner stays only with its account. */
+export function savedPlace(current: AssistantSettings, input: SettingsInput): Pick<AssistantSettings, "account" | "backend" | "runner"> {
+  const account = input.account === undefined ? current.account : input.account;
+  return { runner: input.runner !== undefined ? input.runner : account === current.account ? current.runner : null, account, backend: input.backend ?? current.backend };
+}
+
+export function writeSettings(ctx: Ctx, input: SettingsInput): AssistantSettings {
   const db = assistantDatabase(ctx);
   return db.transaction(() => {
     const current = readSettings(ctx);
     if (current.rev !== input.expect_rev) throw new CoreError("conflict", "Assistant settings changed since you loaded them.", "Reload the settings and try again.", { rev: current.rev });
-    // Absent keeps the stored choice, so an older client's save never moves a turn to another backend.
-    const next: AssistantSettings = { runner: input.runner, account: input.account, backend: input.backend ?? current.backend, limits: assistantLimitsSchema.parse({ ...current.limits, ...input.limits }), retention: retentionSchema.parse({ ...current.retention, ...input.retention }), rev: current.rev + 1 };
-    db.query("INSERT INTO assistant_settings(id,runner,account,backend,limits,retention,rev) VALUES(1,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET runner=excluded.runner,account=excluded.account,backend=excluded.backend,limits=excluded.limits,retention=excluded.retention,rev=excluded.rev")
-      .run(next.runner, next.account, next.backend, JSON.stringify(next.limits), JSON.stringify(next.retention), next.rev);
+    const place = savedPlace(current, input);
+    // A model belongs to where it was chosen: absent keeps it there, and a change of account, backend or runner drops it.
+    const moved = place.account !== current.account || place.backend !== current.backend || place.runner !== current.runner;
+    const next: AssistantSettings = { ...place, model: input.model !== undefined ? input.model : moved ? null : current.model, limits: assistantLimitsSchema.parse({ ...current.limits, ...input.limits }), retention: retentionSchema.parse({ ...current.retention, ...input.retention }), rev: current.rev + 1 };
+    db.query("INSERT INTO assistant_settings(id,runner,account,backend,limits,retention,rev,model) VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET runner=excluded.runner,account=excluded.account,backend=excluded.backend,limits=excluded.limits,retention=excluded.retention,rev=excluded.rev,model=excluded.model")
+      .run(next.runner, next.account, next.backend, JSON.stringify(next.limits), JSON.stringify(next.retention), next.rev, next.model);
     return next;
   }).immediate();
 }
@@ -94,15 +107,17 @@ const toView = (db: ReturnType<typeof assistantDatabase>, r: TurnRow): TurnView 
   items: itemsOf(db, r),
 });
 
-export function startTurn(ctx: Ctx, input: { conversationId?: string; /** Start the new conversation with this one's summary. */ seedFrom?: string; question: string; scope: AssistantScope; account: string | null }): { conversationId: string; turnId: string } {
+export function startTurn(ctx: Ctx, input: { conversationId?: string; /** Start the new conversation with this one's summary. */ seedFrom?: string; question: string; scope: AssistantScope; account: string | null; backend?: AssistantBackend }): { conversationId: string; turnId: string } {
   const db = assistantDatabase(ctx);
   return db.transaction(() => {
     let conversationId = input.conversationId;
     if (conversationId) {
       if (!db.query("SELECT 1 FROM assistant_conversations WHERE id=?").get(conversationId)) throw new CoreError("not_found", "Unknown conversation.");
+      // A chat from before this was recorded stays, from now on, where this question runs.
+      if (input.backend) db.query("UPDATE assistant_conversations SET account=COALESCE(account,?),backend=COALESCE(backend,?) WHERE id=?").run(input.account, input.backend, conversationId);
     } else {
       conversationId = `conv-${randomUUID().slice(0, 12)}`;
-      db.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)").run(conversationId, input.question.replace(/\s+/g, " ").slice(0, 80), ctx.now, ctx.now);
+      db.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at,account,backend) VALUES(?,?,?,?,?,?)").run(conversationId, input.question.replace(/\s+/g, " ").slice(0, 80), ctx.now, ctx.now, input.account, input.backend ?? null);
       if (input.seedFrom) {
         const source = db.query<{ summary: string | null }, [string]>("SELECT summary FROM assistant_conversations WHERE id=?").get(input.seedFrom);
         if (!source) throw new CoreError("not_found", "Unknown conversation.");
@@ -184,6 +199,14 @@ export function writeSummary(ctx: Ctx, conversationId: string, based: Pick<Unsum
     .run(next.text, next.upto, conversationId, based.summary, based.upto, conversationId, based.tip).changes > 0;
 }
 
+const backendName = (value: string | null): AssistantBackend | null => value === "executor" || value === "pacer" ? value : null;
+
+/** Where a conversation runs. One from before this was recorded takes its newest turn's account, on an unknown backend. Null when it does not exist. */
+export function conversationHome(ctx: Ctx, id: string): { account: string | null; backend: AssistantBackend | null } | null {
+  const row = assistantDatabase(ctx).query<{ account: string | null; backend: string | null }, [string]>(`SELECT COALESCE(c.account,(SELECT t.account FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1)) AS account, c.backend FROM assistant_conversations c WHERE c.id=?`).get(id);
+  return row ? { account: row.account, backend: backendName(row.backend) } : null;
+}
+
 /** A backend's resume handle for one conversation, with the account and backend it belongs to. */
 export interface BackendSession { handle: string; account: string; backend: AssistantBackend }
 
@@ -261,25 +284,26 @@ export function conversationTurns(ctx: Ctx, id: string): TurnView[] {
 
 export function listConversations(ctx: Ctx, o: { before?: number; limit?: number } = {}): ConversationView[] {
   const db = assistantDatabase(ctx);
-  // `account` and `running` come from the newest turn: who answered last, and whether an answer is still coming.
-  return db.query<{ id: string; title: string; updated_at: number; turns: number; account: string | null; state: string | null }, [number, number]>(
+  // `account` and `backend` are where the chat runs (see `conversationHome`); `running` is whether an answer is still coming.
+  return db.query<{ id: string; title: string; updated_at: number; turns: number; account: string | null; backend: string | null; state: string | null }, [number, number]>(
     `SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM assistant_turns t WHERE t.conversation_id=c.id) AS turns,
-      (SELECT t.account FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS account,
+      COALESCE(c.account,(SELECT t.account FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1)) AS account, c.backend,
       (SELECT t.state FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS state
      FROM assistant_conversations c WHERE c.updated_at<? ORDER BY c.updated_at DESC LIMIT ?`)
-    .all(o.before ?? Number.MAX_SAFE_INTEGER, Math.min(o.limit ?? 30, 100)).map(r => ({ id: r.id, title: r.title, updatedAt: r.updated_at, turns: r.turns, account: r.account, running: r.state === "running" }));
+    .all(o.before ?? Number.MAX_SAFE_INTEGER, Math.min(o.limit ?? 30, 100)).map(r => ({ id: r.id, title: r.title, updatedAt: r.updated_at, turns: r.turns, account: r.account, backend: backendName(r.backend), running: r.state === "running" }));
 }
 
 /**
  * Copies a conversation, up to and including `uptoTurnId`, into a new one titled "<title> (copy)": its turns and journal
  * items under new ids, and nothing else. No backend session (the copy starts a fresh one), no usage rows (a copy is not a
- * question asked), no running turn, and no proposal still waiting for an answer, so none waits in two chats.
- * A conversation column added later is copied here by adding it to `copied`.
+ * question asked), no running turn, no proposal still waiting for an answer, so none waits in two chats, and no
+ * context figure (it describes a session the copy does not have). The summary comes along only when every turn it stands
+ * in for does: turns keep their `seq`, so `summary_upto` needs no change. Otherwise the copy sends its turns in full.
  */
 export function forkConversation(ctx: Ctx, id: string, uptoTurnId?: string): { conversationId: string } {
   const db = assistantDatabase(ctx);
   return db.transaction(() => {
-    const source = db.query<{ title: string }, [string]>("SELECT title FROM assistant_conversations WHERE id=?").get(id);
+    const source = db.query<{ title: string; account: string | null; backend: string | null; summary: string | null; upto: number | null }, [string]>("SELECT title,account,backend,summary,summary_upto AS upto FROM assistant_conversations WHERE id=?").get(id);
     if (!source) throw new CoreError("not_found", "Unknown conversation.");
     let upto = Number.MAX_SAFE_INTEGER;
     if (uptoTurnId !== undefined) {
@@ -288,8 +312,8 @@ export function forkConversation(ctx: Ctx, id: string, uptoTurnId?: string): { c
       upto = at.seq;
     }
     const conversationId = `conv-${randomUUID().slice(0, 12)}`;
-    const copied = { title: `${source.title} (copy)` };
-    db.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)").run(conversationId, copied.title, ctx.now, ctx.now);
+    const summarised = !!source.summary && (source.upto ?? 0) <= upto;
+    db.query("INSERT INTO assistant_conversations(id,title,created_at,updated_at,account,backend,summary,summary_upto) VALUES(?,?,?,?,?,?,?,?)").run(conversationId, `${source.title} (copy)`, ctx.now, ctx.now, source.account, source.backend, summarised ? source.summary : null, summarised ? source.upto : null);
     const turns = db.query<TurnRow, [string, number]>("SELECT * FROM assistant_turns WHERE conversation_id=? AND seq<=? AND state!='running' ORDER BY seq").all(id, upto);
     for (const turn of turns) {
       const turnId = `turn-${randomUUID().slice(0, 12)}`;

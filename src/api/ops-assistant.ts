@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CoreError } from "../core/errors";
 import type { OpDef } from "./ops";
-import { assistantLimitsSchema, backendSchema, mentionsSchema, retentionSchema, scopeSchema } from "../assistant/types";
+import { backendSchema, limitsPatchSchema, mentionsSchema, retentionPatchSchema, scopeSchema } from "../assistant/types";
 
 const id = z.string().min(1).max(128);
 const op = <P extends z.ZodTypeAny>(definition: OpDef<P>) => definition as unknown as OpDef;
@@ -14,16 +14,16 @@ export const assistantOps: Record<string, OpDef> = {
   "assistant.ask": op({ description: "Ask the assistant one question, optionally pointing at up to five tasks, agents or repositories with `mentions`. `seedFrom` starts a new chat with that chat's summary. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.",
     params: z.object({ conversationId: id.optional(), seedFrom: id.optional(), text: z.string().min(1).max(4000), scope: scopeSchema, mentions: mentionsSchema.optional(), requestId: id }),
     handler: async (ctx, p) => (await svc()).ask(ctx, p) }),
-  "assistant.cancel": op({ description: "Cancel a turn that is still being answered.", params: z.object({ turnId: id }), handler: async (ctx, p) => (await svc()).cancel(ctx, p.turnId) }),
+  "assistant.cancel": op({ description: "Cancel a turn that is still being answered or, with a conversation's id as `turnId`, the summary being written of it.", params: z.object({ turnId: id }), handler: async (ctx, p) => (await svc()).cancel(ctx, p.turnId) }),
   "assistant.summarise": op({ description: "Summarise a conversation's answered turns to free context: one turn without tools on the account it ran on, counted like any turn. Later questions send the summary in place of those turns, which stay listed. Returns `{summarised}`, with the reason when it did not; the conversation is then unchanged.", params: z.object({ id }),
     handler: async (ctx, p) => (await import("../assistant/summarise")).summarise(ctx, p.id) }),
-  "assistant.conversations": op({ description: "A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.", params: z.object({ before: z.number().optional(), limit: z.number().int().min(1).max(100).optional() }),
+  "assistant.conversations": op({ description: "A page of assistant conversations, newest first, each with the account and backend it runs on and whether a turn is still running.", params: z.object({ before: z.number().optional(), limit: z.number().int().min(1).max(100).optional() }),
     handler: async (ctx, p) => ({ conversations: (await svc()).listHistory(ctx, p) }) }),
-  "assistant.conversation": op({ description: "The turns of one conversation, with action cards and their outcomes, and its last context figure (`{used,max,estimated}`, or null).", params: z.object({ id }), handler: async (ctx, p) => {
+  "assistant.conversation": op({ description: "The turns of one conversation, with action cards and their outcomes, its last context figure (`{used,max,estimated}`, or null) and whether it has a summary (`summarised`).", params: z.object({ id }), handler: async (ctx, p) => {
     const db = await store();
     // The turns first: an unknown conversation is refused there. The figure is the last one the chat showed, or null.
     const turns = db.conversationTurns(ctx, p.id);
-    return { id: p.id, turns, context: db.readConversationContext(ctx, p.id) };
+    return { id: p.id, turns, context: db.readConversationContext(ctx, p.id), summarised: !!db.readSummary(ctx, p.id) };
   } }),
   "assistant.turn": op({ description: "One turn, for reading its final state after a stream ends.", params: z.object({ turnId: id }), handler: async (ctx, p) => {
     const turn = (await store()).getTurn(ctx, p.turnId);
@@ -31,11 +31,11 @@ export const assistantOps: Record<string, OpDef> = {
     return turn;
   } }),
   "assistant.delete": op({ description: "Delete one conversation, or every conversation without an id. Usage figures stay, without the text.", params: z.object({ id: id.optional() }), handler: async (ctx, p) => (await svc()).deleteConversations(ctx, p.id) }),
-  "assistant.fork": op({ description: "Copy a conversation into a new one titled \"<title> (copy)\", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer.", params: z.object({ id, uptoTurnId: id.optional() }),
+  "assistant.fork": op({ description: "Copy a conversation into a new one titled \"<title> (copy)\", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer. It runs where the original does, and keeps its summary when every turn the summary stands in for is copied.", params: z.object({ id, uptoTurnId: id.optional() }),
     handler: async (ctx, p) => (await store()).forkConversation(ctx, p.id, p.uptoTurnId) }),
-  "assistant.settings.get": op({ description: "The assistant's account, backend, limits and retention, with a revision for assistant.settings.set.", params: z.object({}), handler: async ctx => (await store()).readSettings(ctx) }),
-  "assistant.settings.set": op({ description: "Choose the account and backend the assistant answers on, and its limits and retention. Needs the current revision.",
-    params: z.object({ runner: z.string().min(1).max(128).nullable(), account: z.string().min(1).max(64).nullable(), limits: assistantLimitsSchema.partial().optional(), retention: retentionSchema.partial().optional(), expect_rev: z.number().int().positive(), backend: backendSchema.optional() }),
+  "assistant.settings.get": op({ description: "The assistant's account, backend, model, limits and retention, with a revision for assistant.settings.set.", params: z.object({}), handler: async ctx => (await store()).readSettings(ctx) }),
+  "assistant.settings.set": op({ description: "Choose the account and backend the assistant answers on, its model, and its limits and retention. Needs the current revision. An absent field keeps its value, except a `runner` when the account changes. `model` is one the account offers, or null for its default; absent keeps it unless the account, backend or runner changes. A chat stays where it started: after a change, ask in a new one.",
+    params: z.object({ runner: z.string().min(1).max(128).nullable().optional(), account: z.string().min(1).max(64).nullable().optional(), limits: limitsPatchSchema.optional(), retention: retentionPatchSchema.optional(), expect_rev: z.number().int().positive(), backend: backendSchema.optional(), model: z.string().min(1).max(100).nullable().optional() }),
     handler: async (ctx, p) => (await svc()).saveSettings(ctx, p) }),
   "assistant.selftest": op({ description: "Run the fail-closed ask-mode check for one account the executor backend drives: canary turns in ask mode must attempt and be denied a shell command, a file read outside the run directory and a URL fetch, on a first and a resumed turn. Records the result for that account and the installed CLI version. Runs the agent CLI and spends the account's tokens.", params: z.object({ account: z.string().min(1).max(64) }).strict(), handler: async (ctx, p) => (await svc()).selfTest(ctx, p.account) }),
   "assistant.candidates": op({ description: "Endpoint accounts the assistant could run on, each with the backend it answers on, whether it is available and why not, and what the assistant is allowed to read.", params: z.object({}), handler: async ctx => { const m = await svc(); return { accounts: m.candidates(ctx), reads: m.READS_SUMMARY }; } }),

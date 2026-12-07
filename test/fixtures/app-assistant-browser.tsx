@@ -26,6 +26,14 @@ w.settingsCalls = []; w.asked = [] as any[]; w.recorded = [] as any[]; w.selftes
 w.assistantStatus = { available: !location.search.includes("unconfigured"), configured: !location.search.includes("unconfigured"), account: "localmodel", limits: {}, today: { turns: 0, input: 0, output: 0 }, retention: { days: 30 } };
 w.assistantSettings = { rev: 4, backend: "pacer", account: null };
 const mode = (name: string) => location.search.includes(name);
+// `?places`: a service that says where a chat runs. It answers on `oc` (OpenCode); the Claude chat is elsewhere.
+const places = location.search.includes("places");
+const caps = (liveTools: boolean, resume: boolean, models: string) => ({ liveTools, resume, contextUsage: false, models });
+if (places) {
+  w.assistantStatus = { ...w.assistantStatus, account: "oc", backend: "executor", cli: "opencode" };
+  w.assistantSettings = { rev: 4, backend: "executor", account: "oc", runner: null, model: null };
+}
+w.slot = null; w.summarised = {} as Record<string, boolean>; w.summaries = [] as any[]; w.summaryResults = [] as any[];
 const withExecutors = location.search.includes("executors") || location.search.includes("chats");
 const card = { id: "card-1", op: "dispatch.retry", params: { id: "t-20261028-101010-ab12", expect_rev: 3 }, title: "Retry task", summary: "Retry “ota: stale plan” as a new attempt in the same worktree when it still exists, on the executor pacer routes it to.", editable: [{ name: "feedback", label: "Feedback for the new attempt", value: "" }], why: mode("longwhy") ? "It failed on a removed worktree. ".repeat(30) : "It failed on a removed worktree.", state: "pending" };
 const card2 = { ...card, id: "card-2", op: "dispatch.stop", params: { id: "t-20261028-101010-cd34", expect_rev: 1 }, title: "Stop task", summary: "Stop “ota: stale plan” and free its worktree.", editable: [], why: "" };
@@ -42,7 +50,7 @@ const turn = (text: string, id = "turn-1") => {
   const settled = w.turnStates?.[id] ?? "done";
   const full = /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
   const answer = settled === "cancelled" ? null : full;
-  return { id, conversationId: w.convOf?.[id] ?? "conv-1", at: 1, question: text, answer, state: settled, error: null, account: "localmodel", usage: null, cards: /retry/i.test(text) ? (mode("two") ? [card, card2] : [mode("facts") ? { ...card, ...drawn } : card]) : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: settled === "cancelled" ? [...journal(id, text, null), { id: `${id}:a`, turnId: id, seq: 90, rev: 1, kind: "answer", text: "", state: "cancelled" }] : journal(id, text, answer, finishedTools(id)) };
+  return { id, conversationId: w.convOf?.[id] ?? "conv-1", at: 1, question: text, answer, state: settled, error: null, account: places ? w.assistantStatus.account : "localmodel", usage: null, cards: /retry/i.test(text) ? (mode("two") ? [card, card2] : [mode("facts") ? { ...card, ...drawn } : card]) : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: settled === "cancelled" ? [...journal(id, text, null), { id: `${id}:a`, turnId: id, seq: 90, rev: 1, kind: "answer", text: "", state: "cancelled" }] : journal(id, text, answer, finishedTools(id)) };
 };
 const running = (id: string, question: string) => ({ ...turn(question, id), answer: null, state: "running", cards: [], citations: [], items: journal(id, question, null) });
 const finished = new Set<string>();
@@ -70,6 +78,9 @@ w.book = {
   "conv-b": [past("conv-b", 1, "Why do reviews pile up?", "Most tasks finish on Sunday.")],
   "conv-c": [past("conv-c", 1, "Retry the updater", "I suggest a retry.", { cards: mode("two") ? [{ ...card }, { ...card2 }] : [{ ...card }] })],
 } as Record<string, any[]>;
+if (places) { w.chats = w.chats.slice(0, 2); w.chats[0].backend = "executor"; w.chats[1].backend = "executor"; }
+// `?unrecorded`: chats from before a chat's backend was recorded. `?both`: the account of the first answers both ways.
+if (mode("unrecorded")) for (const chat of w.chats) chat.backend = null;
 w.calls = [] as { op: string; params: any }[];
 const asked = (conv: string) => Object.keys(w.texts).filter(id => w.convOf[id] === conv).map(id => finished.has(id) ? turn(w.texts[id], id) : running(id, w.texts[id]));
 async function chatCall(op: string, params: any): Promise<any> {
@@ -77,7 +88,7 @@ async function chatCall(op: string, params: any): Promise<any> {
   if (op === "assistant.conversations") {
     if (w.listDelay) await new Promise(r => setTimeout(r, w.listDelay));
     if (w.failList) throw new ApiError("unavailable", "down");
-    for (const id of Object.values(w.convOf) as string[]) if (!w.chats.some((c: any) => c.id === id)) w.chats.push({ id, title: w.texts[Object.keys(w.convOf).find(t => w.convOf[t] === id)!], updatedAt: at + 10, turns: 1, account: "localmodel" });
+    for (const id of Object.values(w.convOf) as string[]) if (!w.chats.some((c: any) => c.id === id)) w.chats.push({ id, title: w.texts[Object.keys(w.convOf).find(t => w.convOf[t] === id)!], updatedAt: at + 10, turns: 1, account: places ? w.assistantStatus.account : "localmodel", ...(places ? { backend: w.assistantStatus.backend } : {}) });
     const rows = w.chats.map((c: any) => ({ ...c, running: asked(c.id).some(t => t.state === "running") })).sort((x: any, y: any) => y.updatedAt - x.updatedAt);
     return { conversations: rows.filter((c: any) => params.before === undefined || c.updatedAt < params.before).slice(0, params.limit ?? 30) };
   }
@@ -85,7 +96,8 @@ async function chatCall(op: string, params: any): Promise<any> {
     const turns = [...(w.book[params.id] ?? []), ...asked(params.id)];
     if (w.convDelay?.[params.id]) await new Promise(r => setTimeout(r, w.convDelay[params.id]));
     if (w.failConversation === params.id) throw new ApiError("unavailable", "That chat could not be read.");
-    return { turns };
+    // `?oldservice`: a service that does not say whether the chat has a summary.
+    return { turns, ...(mode("oldservice") ? {} : { summarised: w.summarised[params.id] === true }) };
   }
   if (op === "assistant.fork") {
     if (w.forkDelay) await new Promise(r => setTimeout(r, w.forkDelay));
@@ -101,11 +113,33 @@ const api = { async call(op: string, params: any) {
   if (op === "assistant.settings.get") return w.assistantSettings;
   if (op === "assistant.settings.set") {
     w.settingsCalls.push(params);
-    w.assistantSettings = { ...w.assistantSettings, rev: w.assistantSettings.rev + 1, account: params.account, backend: params.backend ?? "pacer" };
-    w.assistantStatus = { ...w.assistantStatus, configured: true, available: true, account: params.account };
+    if (w.failSettings) { const message = w.failSettings; w.failSettings = null; throw new ApiError("invalid_input", message); }
+    if (params.expect_rev !== w.assistantSettings.rev) throw new ApiError("conflict", "Assistant settings changed since you loaded them.", "Reload the settings and try again.");
+    const { expect_rev: _rev, ...changes } = params, next = w.assistantSettings = { ...w.assistantSettings, ...changes, rev: w.assistantSettings.rev + 1 };
+    w.assistantStatus = { ...w.assistantStatus, configured: true, available: true, account: next.account, ...(places ? { backend: next.backend, cli: next.account === "oc" ? "opencode" : next.backend === "executor" ? "claude-code" : undefined } : {}) };
     return {};
   }
+  if (op === "assistant.summarise") {
+    w.summaries.push(params);
+    if (w.slot) return { summarised: false, reason: "The assistant is summarising a chat. Try again in a moment." };
+    // It holds the service's one slot until it ends or is cancelled, as it does.
+    const mine = { id: params.id, cancel: () => {} };
+    w.slot = mine;
+    const cancelled = await new Promise<boolean>(r => { mine.cancel = () => { w.slot = null; r(true); }; setTimeout(() => r(false), w.summaryDelay ?? 0); });
+    if (w.slot === mine) w.slot = null;
+    const result = cancelled ? { summarised: false, reason: "Cancelled." } : w.summaryResults.shift() ?? { summarised: true };
+    if (result.summarised) w.summarised[params.id] = true;
+    return result;
+  }
   if (op === "assistant.candidates") {
+    if (places) return { reads: ["Counts and attention items.", "Titles and states of tasks."], accounts: [
+      { account: "oc", backend: "executor", cli: "opencode", available: true, liveTools: true, capabilities: caps(true, true, "none"), models: [{ id: "glm", name: "GLM" }], runners: [] },
+      ...(mode("both") ? [{ account: "oc", backend: "pacer", available: true, liveTools: true, capabilities: caps(true, false, "configured"), models: [], runners: [] }] : []),
+      { account: "localmodel", backend: "pacer", available: true, liveTools: true, capabilities: caps(true, false, "configured"), models: [{ id: "qwen", name: "Qwen" }], runners: [] },
+      { account: "claude-digest", backend: "executor", cli: "claude-code", available: w.checked === true, liveTools: w.checked === true, capabilities: caps(w.checked === true, true, "reported"), ...(w.checked ? {} : { reason: "claude changed since claude-digest passed the ask-mode check." }), models: [{ id: "opus", name: "Opus 5.5" }, { id: "haiku", name: "Haiku 5.5" }], runners: [], isPlanner: true },
+      { account: "codex", backend: "executor", cli: "codex", available: true, liveTools: false, capabilities: caps(false, true, "reported"), models: [], runners: [] },
+      { account: "broken", backend: "pacer", available: false, liveTools: false, capabilities: caps(false, false, "configured"), reason: "Pacer's assistant needs an update or repair: its native binary is missing or outdated.", models: [], runners: [] },
+    ] };
     if (!withExecutors) return { accounts: [{ account: "localmodel", models: [{ id: "qwen", name: "Qwen" }] }, { account: "cloud", models: [{ id: "cloud-model", name: "Cloud model" }] }] };
     return { accounts: [
       { account: "localmodel", backend: "pacer", available: true, liveTools: true, models: [{ id: "qwen", name: "Qwen" }], runners: [{ id: "opencode#localmodel" }] },
@@ -116,6 +150,7 @@ const api = { async call(op: string, params: any) {
   }
   if (op === "assistant.selftest") {
     w.selftestCalls.push(params);
+    if (places && mode("passes")) { w.checked = true; return { passed: true }; }
     if (location.search.includes("auth-fail")) {
       return { passed: false, reason: "Failed to authenticate: this login reached its time limit and cannot be renewed" };
     }
@@ -149,6 +184,7 @@ const api = { async call(op: string, params: any) {
     if (w.askIds[params.requestId]) return w.askIds[params.requestId];
     if (w.askDelay) await new Promise(r => setTimeout(r, w.askDelay));
     if (w.failAfterDelay) { const message = w.failAfterDelay; w.failAfterDelay = null; throw new ApiError("limit", message); }
+    if (w.slot) throw new ApiError("conflict", "The assistant is summarising a chat. Try again in a moment.");
     if (runningIds().length) throw new ApiError("busy", "The assistant is still answering the last question.");
     const id = `turn-${++w.askCount}`, conversationId = params.conversationId ?? `conv-${w.askCount}`;
     w.texts[id] = params.text; w.convOf[id] = conversationId; last = params.text; w.asked.push(params);
@@ -170,6 +206,7 @@ const api = { async call(op: string, params: any) {
   }
   if (op === "assistant.cancel") {
     w.cancelled.push(params.turnId);
+    if (w.slot?.id === params.turnId) { w.slot.cancel(); return { cancelled: true }; }
     // `cancelReplies`: one reply per press, each after its own delay.
     const reply = w.cancelReplies?.shift();
     if (reply) { if (reply.cancelled) setTimeout(() => w.finishTurn(params.turnId, "cancelled"), 100); await new Promise(r => setTimeout(r, reply.after ?? 0)); return reply; }
@@ -191,6 +228,7 @@ const api = { async call(op: string, params: any) {
     { name: "cloud", label: "Cloud", usage: "metered", connection: { base_url_host: "api.example.test" } },
     { name: "oc", label: "Local model", usage: "unmetered", connection: { base_url_host: "localhost:1234" } },
     { name: "claude-digest", label: "Claude digest", usage: "unmetered", connection: { base_url_host: "localhost:1234" } },
+    { name: "codex", label: "My Codex", usage: "metered", usageState: { figure: { usedPct: 100, window: "weekly", resetsAt: at + 2 * 86400 }, limit: { until: at + 2 * 86400, observedAt: at, manual: false }, verdict: "EXHAUSTED", source: "provider-cli", windows: [], observedAt: at, freshness: "fresh" } },
     { name: "oc-bad", label: "Unchecked", usage: "unmetered", connection: { base_url_host: "localhost:1234" } },
   ];
   return {};
@@ -245,7 +283,7 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   } });
   return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
 }) as typeof fetch;
-const state = { ...initialState(), connected: true, snapshot: fixture as any, features: { readModel: true, ops: new Set(["assistant.status", "assistant.fork"]) } };
+const state = { ...initialState(), connected: true, snapshot: fixture as any, features: { readModel: true, ops: new Set(["assistant.status", "assistant.fork", ...(places ? ["assistant.summarise"] : [])]) } };
 if (mode("stall")) followLimits.rounds = 2;
 if (mode("deadreads")) Object.assign(followLimits, { readFailures: 2, backoffMs: 50 });
 w.swapped = [] as string[];

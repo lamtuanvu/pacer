@@ -16,8 +16,10 @@ import { cardLabel, type ScopeChoice, defaultScope, reduceItems, requestId, rows
 import { useChats } from "./chats";
 import { followTurn } from "./follow";
 import { useDrafting, useSheetKeys } from "./composing";
+import type { ChatPlace, Place } from "./places";
+import type { Start } from "./RunsOn";
 
-interface Status { available: boolean; configured: boolean; account?: string; cli?: AssistantCli; reason?: string; hint?: string; retention?: { days: number } }
+interface Status { available: boolean; configured: boolean; account?: string; /** A service from before chats had a place of their own does not say. */ backend?: Place["backend"]; model?: string; cli?: AssistantCli; reason?: string; hint?: string; retention?: { days: number } }
 /** Why queued follow-ups are not sending: the user stopped the answer, it did not finish, or the last ask failed. A question the service takes clears it. */
 type Hold = { kind: "stopped" } | { kind: "unfinished" } | { kind: "failed"; /** The queued item that was refused, or null for a typed question. */ itemId: string | null; error: string };
 /** What `send` reports: whether the service took the question, and why not when an ask failed. */
@@ -96,6 +98,9 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   const [forking, setForking] = useState(false), [forkError, setForkError] = useState<string | null>(null);
   // Bumped whenever the conversation changes or a question is sent, so a slower request started earlier lands nowhere.
   const epoch = useRef(0);
+  // A new chat started from "Where this chat runs": the chat it leaves, and whether that one's summary comes along with the first question.
+  const [seed, setSeed] = useState<{ from: string | null; title: string; /** Whether the chat it leaves has a summary, when the service said. */ has?: boolean } | null>(null), seedRef = useRef(seed);
+  const changeSeed = useCallback((next: typeof seed) => { seedRef.current = next; setSeed(next); }, []);
   // A turn left running by the poll limit or a lost connection. Reopening the sheet, or reconnecting, follows it again.
   const stalled = useRef<{ turnId: string; question: string; chat?: string } | null>(null);
   const conversationRef = useRef<string | undefined>(undefined); conversationRef.current = conversationId;
@@ -193,8 +198,8 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     // Text queued for a chat that has no name yet goes back to the new chat's draft: it is neither lost nor asked in another chat.
     const unsent = earlyRef.current.map(i => i.text).join(" ");
     if (unsent) { changeEarly([]); setDraft(undefined, now => join(now, unsent)); }
-    detach(); changeLoad(null); setTurns([]); setNotice(null); setForkError(null); setQueueNote(null);
-  }, [detach, changeEarly, changeLoad, setDraft]);
+    detach(); changeLoad(null); changeSeed(null); setTurns([]); setNotice(null); setForkError(null); setQueueNote(null);
+  }, [detach, changeEarly, changeLoad, changeSeed, setDraft]);
   const startConversation = useCallback(() => { leave(); loaded.current = true; conversationRef.current = undefined; setConversationId(undefined); }, [leave]);
   /** Puts a chat's turns on screen and follows the one still running (another window's, or from before), which is not hidden. */
   const showChat = (id: string, all: TurnView[]) => {
@@ -248,6 +253,25 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     } catch (error) { if (epoch.current === started) setForkError(failure(error)); }
     finally { setForking(false); }
   };
+  const chatRow = conversationId ? chats.rows?.find(c => c.id === conversationId) : undefined;
+  // A chat that is not among the rows read runs where its newest answer came from.
+  const account = conversationId ? chatRow ? chatRow.account : turns[turns.length - 1]?.account : null;
+  const place: ChatPlace | null = account ? { account, backend: chatRow?.backend ?? null } : null;
+  // The chat on screen runs elsewhere than the assistant answers now: the service refuses a question in it.
+  const moved = !!place && !!status?.account && !!status.backend && (place.account !== status.account || (!!place.backend && place.backend !== status.backend));
+  const movedRef = useRef(moved); movedRef.current = moved;
+  const title = chatRow?.title ?? turns[0]?.question ?? pending?.question ?? (chatLoad ? "Chat" : "New chat");
+  /** A new chat where the settings now point, after the user chose that. The chat on screen is left as it is. */
+  const startHere = async (start: Start) => {
+    const from = conversationRef.current;
+    const left = from && start === "summary" ? await api?.call<{ summarised?: boolean }>("assistant.conversation", { id: from }).catch(() => undefined) : undefined;
+    await refresh();
+    // Another chat was opened meanwhile.
+    if (conversationRef.current !== from) return;
+    startConversation(); endDraft();
+    if (from && start !== "new") changeSeed({ from: start === "summary" && left?.summarised !== false ? from : null, title, has: left?.summarised });
+    requestAnimationFrame(focusEntry);
+  };
   useEffect(() => { setFollowUps(conversationId ? listQueue(conversationId) : []); }, [conversationId]);
   // Unmounting also bumps the epoch, so a fetch or question still in flight cannot start a follower afterwards.
   useEffect(() => () => { epoch.current++; conversationRef.current = undefined; stalled.current = null; follower.current?.abort.abort(); follower.current = null; }, []);
@@ -287,15 +311,16 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
 
   const send = useCallback(async (question: string, o: SendOptions = {}): Promise<Sent> => {
     const asked = question.trim();
-    if (!asked || ((follower.current || asking.current || loadRef.current) && !o.newConversation) || !api || !context?.state.connected || !status?.available) return { sent: false };
+    if (!asked || ((follower.current || asking.current || loadRef.current || movedRef.current) && !o.newConversation) || !api || !context?.state.connected || !status?.available) return { sent: false };
     if (o.newConversation) startConversation();
     const mine = ++epoch.current, from = conversationRef.current;
     asking.current = mine;
     setNotice(null);
     if (o.draft !== undefined) { setDraft(from, ""); endDraft(); }
     setPending({ turnId: null, question: asked, status: "Thinking…" }); setLive([]); setSent(n => n + 1);
+    const seedFrom = from ? undefined : seedRef.current?.from ?? undefined;
     try {
-      const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(o.newConversation ? {} : { conversationId: o.conversationId ?? conversationId }), text: asked, scope: o.scope ?? scope, requestId: o.requestId ?? requestId() });
+      const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(seedFrom ? { seedFrom } : {}), ...(o.newConversation ? {} : { conversationId: o.conversationId ?? conversationId }), text: asked, scope: o.scope ?? scope, requestId: o.requestId ?? requestId() });
       if (asking.current === mine) asking.current = 0;
       o.onAccepted?.();
       patchChat(started.conversationId, () => ({ hold: null }));
@@ -307,6 +332,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
         else left.current[started.conversationId] = { turnId: started.turnId, question: asked };
         return { sent: true };
       }
+      changeSeed(null);
       for (const item of earlyRef.current) enqueue(started.conversationId, item.id, item.text, item.scope);
       changeEarly([]);
       if (!from) adoptDraft(started.conversationId);
@@ -320,13 +346,15 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       if (draft !== undefined) { setDraft(from, now => now || draft); if (conversationRef.current === from) typed(draft); }
       const message = failure(error);
       if (epoch.current !== mine) return { sent: false, error: message };
+      // The chat to start from was deleted meanwhile: the next try starts without it, and says so.
+      if (seedFrom && error instanceof ApiError && error.code === "not_found") changeSeed(seedRef.current && { ...seedRef.current, from: null });
       // A failed ask pauses the queue, or leaves it paused as it was.
       patchChat(o.conversationId ?? conversationId, now => ({ hold: now.hold ?? { kind: "failed", itemId: null, error: message } }));
       setNotice(message);
       setPending(null); setLive([]); void refresh();
       return { sent: false, error: message };
     }
-  }, [api, conversationId, scope, refresh, status?.available, context?.state.connected, track, startConversation, patchChat, typed, endDraft, changeEarly, setDraft, adoptDraft]);
+  }, [api, conversationId, scope, refresh, status?.available, context?.state.connected, track, startConversation, patchChat, typed, endDraft, changeEarly, changeSeed, setDraft, adoptDraft]);
 
   const stop = () => {
     const turnId = follower.current?.turnId;
@@ -339,6 +367,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       if (result?.cancelled === false) patchChat(chat, now => now.hold === held ? { hold: null } : {});
     }).catch(() => undefined);
   };
+  const refreshRef = useRef(refresh); refreshRef.current = refresh;
   const sendRef = useRef(send); sendRef.current = send;
   const stopRef = useRef(stop); stopRef.current = stop;
   const focusComposer = () => surface.current?.querySelector<HTMLElement>("#assistant-draft")?.focus({ preventScroll: true });
@@ -400,7 +429,8 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   useLayoutEffect(() => assistantEntry.listen(request => {
     toggle(true);
     if (request.text) void sendRef.current(request.text, { newConversation: request.newConversation });
-    else if (request.newConversation) startConversation();
+    // The settings may have just been changed.
+    else if (request.newConversation) { startConversation(); void refreshRef.current(); }
   }), [startConversation]);
   useLayoutEffect(() => {
     const off = keys.register({ keys: "Ctrl-j", label: "Ask pacer", scope: "global", allowInControl: false, run: () => toggle() });
@@ -502,14 +532,14 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   useEffect(() => {
     // Read fresh: this runs after a render, and what the last render saw may be older than a failure or a stop.
     const chat = conversationRef.current, now = chat ? chatRef.current[chat] : undefined;
-    if (!chat || loadRef.current || !now?.armed || now.hold || pending || asks || !available || !connected || claim.current) return;
+    if (!chat || loadRef.current || movedRef.current || !now?.armed || now.hold || pending || asks || !available || !connected || claim.current) return;
     const head = listQueue(chat)[0];
     // An item marked as sending may already have been taken (the page reloaded mid-ask): only "Send now" asks it again.
     if (head && !head.sending) void sendQueuedRef.current(head);
-  }, [armed, hold, pending, asks, followUps, available, connected, chatLoad, claiming]);
+  }, [armed, hold, pending, asks, followUps, available, connected, chatLoad, claiming, moved]);
   const hasCard = proposals.length > 0;
-  const queueHold: QueueHold = hold ?? (early.length && !pending ? { kind: "failed", itemId: null, error: "" } : null) ?? (asks ? { kind: "proposal" } : connected && !available ? { kind: "unavailable" } : pending || armed ? { kind: "turn" } : !connected ? { kind: "offline" } : { kind: "idle" });
-  const sendBlocked = chatLoad ? "This chat is still loading." : !connected ? "Reconnecting… Send when pacer reconnects." : !available ? "The assistant is unavailable." : early.length ? pending ? "Your first question is being sent." : "Send your first question again first." : claiming ? "Another follow-up is being sent." : undefined;
+  const queueHold: QueueHold = hold ?? (early.length && !pending ? { kind: "failed", itemId: null, error: "" } : null) ?? (asks ? { kind: "proposal" } : moved ? { kind: "moved" } : connected && !available ? { kind: "unavailable" } : pending || armed ? { kind: "turn" } : !connected ? { kind: "offline" } : { kind: "idle" });
+  const sendBlocked = moved ? "This chat runs on another agent." : chatLoad ? "This chat is still loading." : !connected ? "Reconnecting… Send when pacer reconnects." : !available ? "The assistant is unavailable." : early.length ? pending ? "Your first question is being sent." : "Send your first question again first." : claiming ? "Another follow-up is being sent." : undefined;
   return {
     api, layer, slot, onPage, preferences, status, available, setup, connected, refresh,
     open, toggle, openSheet: () => setOpen(true), maximized, setMaximized, sent, announcement, notice,
@@ -518,7 +548,9 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     newChat: () => { startConversation(); endDraft(); requestAnimationFrame(focusEntry); }, focusEntry: () => { requestAnimationFrame(focusEntry); },
     /** Offered only where the service can do it. */
     fork: conversationId && !chatLoad && context?.state.features?.ops?.has("assistant.fork") ? fork : null,
-    title: (conversationId ? chats.rows?.find(c => c.id === conversationId)?.title : undefined) ?? turns[0]?.question ?? pending?.question ?? (chatLoad ? "Chat" : "New chat"),
+    title, place, moved, seed, startHere,
+    /** The chat on screen, when a summary of it can start the next one. */
+    leaving: conversationId && turns.length && !chatLoad && context?.state.features?.ops?.has("assistant.summarise") ? { id: conversationId, title } : null,
     rows, turns, liveTurnId, pending, onTryAgain,
     text, write: (value: string) => { setDraft(conversationId, value); typed(value); }, drafting, send, stop, queueUp,
     choices, scopeValue, setScopeValue, scopeButton,

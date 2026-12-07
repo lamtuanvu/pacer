@@ -1036,31 +1036,26 @@
           "type": "object",
           "properties": {
             "maxInputTokens": {
-              "default": 32000,
               "type": "integer",
               "minimum": 1000,
               "maximum": 200000
             },
             "maxOutputTokens": {
-              "default": 8000,
               "type": "integer",
               "minimum": 100,
               "maximum": 32000
             },
             "maxToolRounds": {
-              "default": 6,
               "type": "integer",
               "minimum": 0,
               "maximum": 6
             },
             "turnsPerDay": {
-              "default": 50,
               "type": "integer",
               "minimum": 1,
               "maximum": 1000
             },
             "deadlineMs": {
-              "default": 120000,
               "type": "integer",
               "minimum": 1000,
               "maximum": 120000
@@ -1072,13 +1067,11 @@
           "type": "object",
           "properties": {
             "days": {
-              "default": 30,
               "type": "integer",
               "minimum": 1,
               "maximum": 365
             },
             "conversations": {
-              "default": 200,
               "type": "integer",
               "minimum": 1,
               "maximum": 1000
@@ -1097,11 +1090,21 @@
             "pacer",
             "executor"
           ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
-        "runner",
-        "account",
         "expect_rev"
       ],
       "additionalProperties": false

@@ -28,6 +28,9 @@ export function storedContext(text: string | null): ContextFigure | null {
   } catch { return null; }
 }
 
+/** Whether a model the user configured can be an argument's value as it is: one short word that is not a flag. */
+export const isArgumentSafe = (id: string): boolean => id.length <= 100 && /^[^\s\p{C}-][^\s\p{C}]*$/u.test(id);
+
 /** One model entry, or null when its id is not a plain identifier. The name is one line of at most 80 characters. */
 export function cleanModel(id: unknown, name: unknown): AssistantModel | null {
   if (typeof id !== "string" || !ID.test(id)) return null;

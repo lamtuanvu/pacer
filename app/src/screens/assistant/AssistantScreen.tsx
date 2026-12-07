@@ -9,6 +9,7 @@ import { ChatList, ChatsMenu, keptFor } from "../../shell/assistant/ChatsMenu";
 import { ChatMessages, suggestions } from "../../shell/assistant/ChatMessages";
 import { Composer } from "../../shell/assistant/Composer";
 import type { Assistant } from "../../shell/assistant/engine";
+import { RunsOnColumn } from "../../shell/assistant/RunsOn";
 
 /** The assistant's full view (AssistantFull board): the conversation the sheet shows, with the chats in the frame's left panel. Where that is closed or there is no room for it, the chats are a menu in the head. */
 export function AssistantScreen({ assistant, narrow, back }: { assistant: Assistant; narrow: boolean; back: string }) {
@@ -17,6 +18,8 @@ export function AssistantScreen({ assistant, narrow, back }: { assistant: Assist
   const head = useChatFocus(!!panel?.open);
   return <>
   <FrameSlot name="left"><ChatColumn assistant={assistant} /></FrameSlot>
+  {/* Narrow layouts have no right panel: the composer's agent pill opens the same choice there. */}
+  <FrameSlot name="right"><RunsOnColumn assistant={assistant} /></FrameSlot>
   <div className={narrow || !panel ? "pc-assistant-page pc-assistant-page--narrow" : "pc-assistant-page"}>
     <div className="pc-assistant-page__chat">
       <header ref={head} className="pc-assistant-page__head">
