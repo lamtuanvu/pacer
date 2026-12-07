@@ -21,6 +21,10 @@ export interface Thread {
 }
 
 export const COMMENT_TEXT_LIMIT = 4000;
+/** Each change publishes the whole thread as one event, so a thread's size is bounded. */
+export const THREAD_COMMENT_LIMIT = 100;
+export const THREAD_TEXT_LIMIT = 64_000;
+export const PROJECT_THREAD_LIMIT = 2000;
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const THREAD_STATES: readonly ThreadState[] = ["open", "addressed", "resolved"];
 const DELIVERY_STATES: readonly DeliveryState[] = ["draft", "queued", "delivered", "read", "addressed"];
@@ -81,6 +85,13 @@ function checkRev(t: Thread, expectRev: number | undefined): void {
   if (expectRev !== undefined && t.rev !== expectRev) throw new CoreError("conflict", `comment thread ${t.id} is at revision ${t.rev}, not ${expectRev}`);
 }
 
+export function getThread(ctx: Ctx, id: string): Thread | null {
+  try { return load(canvasDatabase(ctx), id); } catch (e) {
+    if (e instanceof CoreError && e.code === "not_found") return null;
+    throw e;
+  }
+}
+
 /** A new open draft thread with its first comment. Does not move the project revision. */
 export function addThread(ctx: Ctx, projectId: string, anchor: Anchor, text: string, author: string): Thread {
   anchor = checkAnchor(anchor);
@@ -89,6 +100,8 @@ export function addThread(ctx: Ctx, projectId: string, anchor: Anchor, text: str
   if (!getProject(ctx, projectId)) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
   const db = canvasDatabase(ctx);
   return db.transaction((): Thread => {
+    const count = db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM canvas_threads WHERE project_id = ?").get(projectId)!.n;
+    if (count >= PROJECT_THREAD_LIMIT) throw new CoreError("too_large", `a canvas project is limited to ${PROJECT_THREAD_LIMIT} comment threads`);
     const id = newThreadId();
     db.query(`INSERT INTO canvas_threads(id, project_id, view, file, board, anchor, state, delivery, addressed_by, addressed_revision, rev, created_at, updated_at)
       VALUES(?,?,?,?,?,?,'open','draft',NULL,NULL,0,?,?)`)
@@ -109,6 +122,8 @@ export function replyThread(ctx: Ctx, threadId: string, text: string, author: st
   return db.transaction((): Thread => {
     const cur = load(db, threadId);
     checkRev(cur, expectRev);
+    const size = cur.comments.reduce((n, c) => n + c.text.length, text.length);
+    if (cur.comments.length >= THREAD_COMMENT_LIMIT || size > THREAD_TEXT_LIMIT) throw new CoreError("too_large", "this comment thread is full; start a new one");
     insertComment(db, threadId, author, text, ctx.now);
     const delivery = author === HUMAN && cur.delivery !== "draft" ? "draft" : cur.delivery;
     db.query("UPDATE canvas_threads SET rev = rev + 1, updated_at = ?, delivery = ? WHERE id = ?").run(ctx.now, delivery, threadId);
@@ -128,9 +143,12 @@ export function setThreadState(ctx: Ctx, threadId: string, state: ThreadState, b
   return db.transaction((): Thread => {
     const cur = load(db, threadId);
     checkRev(cur, opts.expectRev);
+    if (by !== HUMAN && cur.state === "resolved") throw new CoreError("not_allowed", "The person resolved this comment thread.");
     const addressed = state === "addressed";
+    // An agent cannot have addressed what the person has not sent yet: it stays in the next send.
+    const unsent = by !== HUMAN && cur.delivery === "draft";
     db.query("UPDATE canvas_threads SET state = ?, delivery = ?, addressed_by = ?, addressed_revision = ?, rev = rev + 1, updated_at = ? WHERE id = ?")
-      .run(state, addressed ? "addressed" : cur.delivery, addressed ? by : null, addressed ? opts.revision! : null, ctx.now, threadId);
+      .run(state, addressed && !unsent ? "addressed" : cur.delivery, addressed ? by : null, addressed ? opts.revision! : null, ctx.now, threadId);
     return load(db, threadId);
   }).immediate();
 }

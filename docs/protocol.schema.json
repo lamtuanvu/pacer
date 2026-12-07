@@ -1100,6 +1100,27 @@
       ],
       "additionalProperties": false
     },
+    "CanvasAttachParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
     "CanvasBoardGetParams": {
       "type": "object",
       "properties": {
@@ -1297,6 +1318,259 @@
       ],
       "additionalProperties": false
     },
+    "CanvasCommentAddParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "anchor": {
+          "type": "object",
+          "properties": {
+            "board": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "selector": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "relX": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "relY": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "boardX": {
+              "type": "number"
+            },
+            "boardY": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "board",
+            "view",
+            "file",
+            "boardX",
+            "boardY"
+          ],
+          "additionalProperties": false
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "id",
+        "anchor",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasCommentListParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "addressed",
+            "resolved"
+          ]
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "queued",
+            "delivered",
+            "read",
+            "addressed"
+          ]
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^cth_[a-z2-7]{10}$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasCommentReplyParams": {
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": "string",
+          "pattern": "^cth_[a-z2-7]{10}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "thread",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasCommentSendParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "threads": {
+          "minItems": 1,
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^cth_[a-z2-7]{10}$"
+          }
+        },
+        "new_agent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasCommentSetStateParams": {
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": "string",
+          "pattern": "^cth_[a-z2-7]{10}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "addressed",
+            "resolved"
+          ]
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "thread",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasCommentWaitParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3000
+        }
+      },
+      "required": [
+        "id",
+        "lease"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasDetachParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        }
+      },
+      "required": [
+        "id",
+        "lease"
+      ],
+      "additionalProperties": false
+    },
     "CanvasProjectCloseParams": {
       "type": "object",
       "properties": {
@@ -1378,6 +1652,27 @@
       },
       "required": [
         "path"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasProjectSetParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "send_mode": {
+          "type": "string",
+          "enum": [
+            "batch",
+            "immediate"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "send_mode"
       ],
       "additionalProperties": false
     },

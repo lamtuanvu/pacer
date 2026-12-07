@@ -1,0 +1,72 @@
+// Entity events for comment threads and attachments (canvas_comment, canvas_attachment). Values are
+// read under the publish lock, so a slower publisher never appends an older state after a newer one
+// (ruling R21). A thread is published only when its revision moved since it last was, so a delivery
+// retry that changed nothing is silent. Attachment values never carry the lease.
+import type { EntityData, OutboxEvent } from "../link/envelope";
+import { publish } from "../link/publish";
+import type { SpawnRunner } from "../tasks/api";
+import type { Ctx } from "../types";
+import { attachmentOf, listAttachments, publicAttachment } from "./attach";
+import { getThread } from "./comments";
+import { deliverDeps, deliveryTick, type DeliverDeps } from "./deliver";
+import { canvasDatabase } from "./store";
+
+const entity = (data: EntityData): OutboxEvent => ({ type: "entity", data });
+
+function attachmentEvent(ctx: Ctx, projectId: string, view: string): OutboxEvent {
+  const id = `${projectId}/${view}`, a = attachmentOf(ctx, projectId, view);
+  return entity(a ? { kind: "canvas_attachment", id, value: publicAttachment(a, ctx.now) } : { kind: "canvas_attachment", id, removed: true });
+}
+
+export async function publishAttachment(ctx: Ctx, projectId: string, view: string): Promise<void> {
+  await publish(ctx, () => [attachmentEvent(ctx, projectId, view)]);
+}
+
+/** Threads of open projects whose current revision was not published yet; only `ids` when given. */
+function unpublished(ctx: Ctx, ids: string[] | null): string[] {
+  return canvasDatabase(ctx).query<{ id: string }, [string | null]>(
+    `SELECT t.id FROM canvas_threads t JOIN canvas_projects p ON p.id = t.project_id
+     WHERE t.rev > t.published_rev AND p.token IS NOT NULL AND (?1 IS NULL OR t.id IN (SELECT value FROM json_each(?1))) ORDER BY t.rowid`,
+  ).all(ids && JSON.stringify(ids)).map(r => r.id);
+}
+
+/** Publishes the threads that changed (all of them with no `ids`). What could not be published stays due. */
+export async function publishThreads(ctx: Ctx, ids: string[] | null = null): Promise<void> {
+  if (!unpublished(ctx, ids).length) return;
+  const mark = (id: string, rev: number) => canvasDatabase(ctx).query("UPDATE canvas_threads SET published_rev = ? WHERE id = ?").run(rev, id);
+  const taken: string[] = [];
+  const report = await publish(ctx, () => {
+    const threads = unpublished(ctx, ids).flatMap(id => getThread(ctx, id) ?? []);
+    for (const t of threads) { mark(t.id, t.rev); taken.push(t.id); }
+    // A delivery that started a task also attached it to the view.
+    const held = new Map<string, OutboxEvent>();
+    for (const t of threads) {
+      if (!t.sentTo?.startsWith("task:")) continue;
+      for (const a of listAttachments(ctx, t.projectId)) {
+        if (a.participant === t.sentTo) held.set(`${a.projectId}/${a.view}`, attachmentEvent(ctx, a.projectId, a.view));
+      }
+    }
+    return [...threads.map(t => entity({ kind: "canvas_comment", id: t.id, value: t })), ...held.values()];
+  });
+  if (report.errors.length) for (const id of taken) mark(id, -1);
+}
+
+/** A delivery's `changed` hook, and `done` to wait until what it reported is published. */
+export function commentChanges(): { changed: NonNullable<DeliverDeps["changed"]>; done(): Promise<void> } {
+  const pending: Promise<void>[] = [];
+  return {
+    changed: (ctx, _projectId, threadIds) => { pending.push(publishThreads(ctx, threadIds)); },
+    done: async () => { await Promise.all(pending); },
+  };
+}
+
+/** The background worker's turn: retries queued batches, then publishes what is still due. No caller, so it never starts a task. */
+export async function canvasDeliveryTick(ctx: Ctx, spawnRunner?: SpawnRunner, deps: Partial<DeliverDeps> = {}): Promise<void> {
+  const changes = commentChanges();
+  try {
+    await deliveryTick(ctx, { ...deliverDeps({ caller: "broker", spawnRunner, changed: changes.changed }), ...deps });
+  } finally {
+    await changes.done();
+    await publishThreads(ctx);
+  }
+}

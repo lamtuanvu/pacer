@@ -30,19 +30,21 @@ import { BOARD_STATUSES, canvasIndexSchema, type BoardEntry, type CanvasIndex } 
 import { boardKey, forgetProjectState, projectState, scanProject, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
 import {
   bumpProject, clearApproval, closeProject, getProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
+  SEND_MODES, setSendMode,
   type ProjectRow,
 } from "../canvas/store";
 import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
 import { exportThreads } from "../canvas/comments";
+import { listAttachments, publicAttachment } from "../canvas/attach";
 
 const COMMENTS_FILE = "comments.json";
 
-const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
+export const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
 
-const projectId = z.string().regex(/^cnv_[a-z2-7]{10}$/);
-const boardId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
-const view = z.string().regex(VIEW_PATTERN);
+export const projectId = z.string().regex(/^cnv_[a-z2-7]{10}$/);
+export const boardId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
+export const view = z.string().regex(VIEW_PATTERN);
 const absPath = z.string().min(1).max(4096).refine(p => isAbsolute(p) && !p.includes("\0"), "must be an absolute path");
 const expectRev = z.number().int().nonnegative();
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
@@ -114,15 +116,32 @@ export function assertCanvasPathAllowed(ctx: Ctx, path: string): void {
   if (!within(realOrAncestor(path), worktree)) throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
 }
 
+/** What only the person does, with the refusal an agent caller gets; null for anything else. */
+function personOnly(name: string, params: Record<string, unknown>): string | null {
+  if (name === "canvas.board.set" && params?.status === "approved") return CANVAS_APPROVE_REFUSAL;
+  if (name === "canvas.project.set") return "Canvas project settings are for the person.";
+  if (name === "canvas.comment.add") return "Adding a comment to a board is for the person; agents reply on an existing thread.";
+  if (name === "canvas.comment.send") return "Sending comments to an agent is for the person.";
+  if (name === "canvas.comment.setState" && params?.state !== "addressed") return "Resolving or reopening a comment thread is for the person; agents can only mark it addressed.";
+  return null;
+}
+
 export const CANVAS_APPROVE_REFUSAL = "Setting a board's status to approved is for the person; agent callers cannot approve.";
 
 /** Caller checks shared by the operations and, before a call is forwarded on the
- *  operator token, by assertCallerCanInvoke: approval and the executor's worktree scope. */
+ *  operator token, by assertCallerCanInvoke: what only the person does, and the executor's worktree scope. */
 export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, unknown>, deps: OpDeps = {}, clientSide = false): void {
-  if (name === "canvas.board.set" && params?.status === "approved") {
+  const refusal = personOnly(name, params);
+  if (refusal !== null) {
     let me: string;
     try { me = callerParticipant(ctx, deps).id; } catch { me = ""; }
-    if (me !== "human") throw new CoreError("not_allowed", CANVAS_APPROVE_REFUSAL);
+    if (me !== "human") throw new CoreError("not_allowed", refusal);
+  }
+  // Operations on a thread name no project: before forwarding, it is found through the thread.
+  if (clientSide && typeof params?.thread === "string") {
+    const thread = peek<{ project_id: string; view: string }>(ctx, "SELECT project_id, view FROM canvas_threads WHERE id = ?", params.thread);
+    const place = thread && peekProject(ctx, thread.project_id);
+    if (thread && place && !seesView(projectFolder(ctx, place), thread.view)) throw new CoreError("not_found", `unknown comment thread ${params.thread}`);
   }
   if ((name === "canvas.project.open" || name === "canvas.project.create") && typeof params?.path === "string") assertCanvasPathAllowed(ctx, params.path);
   if (name === "canvas.project.export" && typeof params?.out === "string") assertCanvasPathAllowed(ctx, params.out);
@@ -135,20 +154,24 @@ export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, 
 
 type Place = Pick<ProjectRow, "root" | "repo" | "relPath" | "commonDir">;
 
-/** The stored place of a project, read without creating or migrating the store; null when unknown. */
-function peekProject(ctx: Ctx, id: string): Place | null {
+/** One row, read without creating or migrating the store; null when unknown. */
+function peek<T>(ctx: Ctx, sql: string, id: string): T | null {
   const path = join(ctx.pacerHome, "state", "tasks.db");
   let db: Database | null = null;
   try {
     db = new Database(path, { readonly: true });
-    const r = db.query<{ root: string; repo: string | null; rel_path: string | null; common_dir?: string | null }, [string]>(
-      "SELECT * FROM canvas_projects WHERE id = ?").get(id);
-    return r ? { root: r.root, repo: r.repo, relPath: r.rel_path, commonDir: r.common_dir ?? null } : null;
+    return db.query<T, [string]>(sql).get(id);
   } catch {
     return null; // No store or no canvas table yet: nothing to check before forwarding.
   } finally {
     db?.close();
   }
+}
+
+/** The stored place of a project; null when unknown. */
+function peekProject(ctx: Ctx, id: string): Place | null {
+  const r = peek<{ root: string; repo: string | null; rel_path: string | null; common_dir?: string | null }>(ctx, "SELECT * FROM canvas_projects WHERE id = ?", id);
+  return r ? { root: r.root, repo: r.repo, relPath: r.rel_path, commonDir: r.common_dir ?? null } : null;
 }
 
 /** The project folder's real path, or null when it cannot be resolved. */
@@ -177,10 +200,10 @@ function projectFolder(ctx: Ctx, project: Place): { root: string | null; view: s
   throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
 }
 
-interface Access { project: ProjectRow; root: string | null; view: string; taskId: string | null }
+export interface Access { project: ProjectRow; root: string | null; view: string; taskId: string | null }
 
 /** An open project the caller may act on, with the folder it acts on (null when the folder is gone). */
-function requireProject(ctx: Ctx, id: string): Access {
+export function requireProject(ctx: Ctx, id: string): Access {
   const project = getProject(ctx, id);
   if (!project || !project.token) throw new CoreError("not_found", `unknown canvas project ${id}`);
   return { project, ...projectFolder(ctx, project) };
@@ -197,10 +220,12 @@ function requireProjectFiles(ctx: Ctx, id: string): Access & { root: string } {
  * What a caller may see of a project's state: everything, or for an executor only the base
  * view and its own task's view (never other tasks' worktrees).
  */
+export const seesView = (access: Pick<Access, "taskId">, view: string): boolean =>
+  access.taskId === null || view === BASE_VIEW || view === taskView(access.taskId);
+
 function scoped(access: Pick<Access, "taskId">, state: ProjectState): ProjectState {
   if (access.taskId === null) return state;
-  const own = taskView(access.taskId);
-  const shown = (view: string) => view === BASE_VIEW || view === own;
+  const shown = (view: string) => seesView(access, view);
   return { ...state, views: state.views.filter(v => shown(v.view)), boards: state.boards.filter(b => shown(b.view)) };
 }
 
@@ -389,7 +414,7 @@ function copyAsset(root: string, rel: string, out: string): void {
   }
 }
 
-function exportProject(ctx: Ctx, projectId: string, root: string, outPath: string): { out: string; files: number } {
+function exportProject(ctx: Ctx, access: Pick<Access, "taskId">, projectId: string, root: string, outPath: string): { out: string; files: number } {
   const index = readIndexFile(root);
   if (!index.ok) throw new CoreError("invalid_input", `canvas.json cannot be exported until it is fixed: ${index.error}`);
   // comments.json is written by the export itself, last; a file of that name in the project would collide with it.
@@ -429,8 +454,10 @@ function exportProject(ctx: Ctx, projectId: string, root: string, outPath: strin
       throw e;
     }
   }
+  const all = exportThreads(ctx, projectId);
+  const doc = { ...all, threads: all.threads.filter(t => seesView(access, t.anchor.view)) };
   const fd = createOut(out, COMMENTS_FILE, 0o600);
-  try { writeAll(fd, new TextEncoder().encode(`${JSON.stringify(exportThreads(ctx, projectId), null, 2)}\n`)); } finally { closeSync(fd); }
+  try { writeAll(fd, new TextEncoder().encode(`${JSON.stringify(doc, null, 2)}\n`)); } finally { closeSync(fd); }
   return { out, files: written + 1 };
 }
 
@@ -525,12 +552,23 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.get": op({
-    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under. A board whose file says approved without a matching approval by the person is shown as ready with status_note.",
+    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note.",
     params: z.object({ id: projectId }),
     handler: (ctx, p) => {
       const access = requireProject(ctx, p.id);
       const state = scoped(access, projectState(ctx, p.id));
-      return { ...state, preview_base: previewBase(state.project) };
+      const attachments = listAttachments(ctx, p.id).filter(a => seesView(access, a.view)).map(a => publicAttachment(a, ctx.now));
+      return { ...state, attachments, preview_base: previewBase(state.project) };
+    },
+  }),
+  "canvas.project.set": op({
+    description: "Change a canvas project's settings; only for the person. send_mode batch (the default) keeps comments as drafts until canvas.comment.send; immediate sends each one as the person writes it.",
+    params: z.object({ id: projectId, send_mode: z.enum(SEND_MODES) }),
+    handler: async (ctx, p, deps) => {
+      assertCanvasCall(ctx, "canvas.project.set", p, deps);
+      const access = requireProject(ctx, p.id);
+      setSendMode(ctx, p.id, p.send_mode);
+      return settled(ctx, access, p.id);
     },
   }),
   "canvas.project.close": op({
@@ -554,9 +592,9 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (last; refused when the project folder already has one). Nothing else is copied; links are not followed.",
     params: z.object({ id: projectId, out: absPath }),
     handler: (ctx, p) => {
-      const { root } = requireProjectFiles(ctx, p.id);
+      const access = requireProjectFiles(ctx, p.id);
       assertCanvasPathAllowed(ctx, p.out);
-      return exportProject(ctx, p.id, root, p.out);
+      return exportProject(ctx, access, p.id, access.root, p.out);
     },
   }),
   "canvas.board.list": op({

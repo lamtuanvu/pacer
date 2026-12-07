@@ -49,6 +49,8 @@ export const POLICY_EVENT_TYPES = [
   "terminal",
   "canvas_project",
   "canvas_board",
+  "canvas_comment",
+  "canvas_attachment",
 ] as const;
 export const POLICY_TASK_STATES = [
   "queued",

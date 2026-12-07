@@ -29,6 +29,8 @@ fn host_observation_types_cover_the_generated_control_discovery_and_terminal_eve
         "terminal",
         "canvas_project",
         "canvas_board",
+        "canvas_comment",
+        "canvas_attachment",
     ] {
         assert!(
             POLICY_EVENT_TYPES.contains(&event),

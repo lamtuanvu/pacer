@@ -11,7 +11,7 @@ import { setOutboxCrossPost } from "../link/store";
 import { holdOwnerKey } from "../plugins/host-bridge";
 import { advanceRuns } from "../workflow/tick";
 import { recoverOrphanTurns } from "../workflow/orchestrator";
-import { deliverDeps, deliveryTick } from "../canvas/deliver";
+import { canvasDeliveryTick } from "../canvas/publish";
 import { startCanvasWatcher, type CanvasWatcher } from "../canvas/watch";
 import { publish } from "../link/publish";
 
@@ -143,7 +143,7 @@ function runLoops(): void {
   // Workflow runs advance from task changes on their own short cadence.
   loop("workflow", 1000, 500, c => advanceRuns(c, spawn));
   // Sent canvas comments that have not reached an agent. No caller here, so this never starts a task.
-  loop("canvas", 15_000, 1500, c => deliveryTick(c, deliverDeps({ caller: "broker", spawnRunner: spawn })));
+  loop("canvas", 15_000, 1500, c => canvasDeliveryTick(c, spawn));
   // Design canvas: board file changes become revisions and entity events.
   // A publish report with errors makes the watcher re-emit the change on its next scan.
   canvasWatcher = startCanvasWatcher(fresh, events => publish(fresh(), events));

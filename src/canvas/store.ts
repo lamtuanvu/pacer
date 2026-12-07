@@ -24,7 +24,11 @@ export interface ProjectRow {
   indexHash: string | null;
   /** The repository's shared git directory (real path); null outside git and for rows opened before it was recorded. */
   commonDir: string | null;
+  /** `immediate` sends each comment as the person writes it; `batch` (the default) waits for "Send". */
+  sendMode: SendMode;
 }
+export const SEND_MODES = ["batch", "immediate"] as const;
+export type SendMode = (typeof SEND_MODES)[number];
 /** `indexError`: this view's own canvas.json could not be read (its last good entries are used). */
 export interface ViewRow { projectId: string; view: string; root: string; taskId: string | null; state: "ok" | "missing"; indexError?: string | null }
 /** A folder of the project opened from another checkout that no task owns (a plain extra view). */
@@ -65,7 +69,7 @@ export function canvasDatabase(ctx: Ctx): Database {
       CREATE TABLE IF NOT EXISTS canvas_threads(
         id TEXT PRIMARY KEY, project_id TEXT NOT NULL, view TEXT NOT NULL, file TEXT NOT NULL, board TEXT NOT NULL,
         anchor TEXT NOT NULL, state TEXT NOT NULL, delivery TEXT NOT NULL, addressed_by TEXT NULL, addressed_revision TEXT NULL, sent_to TEXT NULL,
-        rev INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+        rev INTEGER NOT NULL DEFAULT 0, published_rev INTEGER NOT NULL DEFAULT -1, created_at REAL NOT NULL, updated_at REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS canvas_threads_project ON canvas_threads(project_id, created_at);
       CREATE TABLE IF NOT EXISTS canvas_comments(
         id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
@@ -83,6 +87,7 @@ export function canvasDatabase(ctx: Ctx): Database {
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_projects)").all().map(c => c.name);
     if (!columns.includes("index_hash")) db.exec("ALTER TABLE canvas_projects ADD COLUMN index_hash TEXT NULL");
     if (!columns.includes("common_dir")) db.exec("ALTER TABLE canvas_projects ADD COLUMN common_dir TEXT NULL");
+    if (!columns.includes("send_mode")) db.exec("ALTER TABLE canvas_projects ADD COLUMN send_mode TEXT NULL");
     const viewColumns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_views)").all().map(c => c.name);
     if (!viewColumns.includes("index_error")) db.exec("ALTER TABLE canvas_views ADD COLUMN index_error TEXT NULL");
   }).immediate();
@@ -101,12 +106,13 @@ const newToken = (): string => randomBytes(32).toString("hex");
 type RawProject = {
   id: string; root: string; repo: string | null; rel_path: string | null; name: string;
   token: string | null; rev: number; opened_at: number; index_error: string | null; index_hash: string | null;
-  common_dir: string | null;
+  common_dir: string | null; send_mode: string | null;
 };
 const toProject = (r: RawProject): ProjectRow => ({
   id: r.id, root: r.root, repo: r.repo, relPath: r.rel_path, name: r.name,
   token: r.token ?? "", rev: r.rev, openedAt: r.opened_at, indexError: r.index_error,
   indexHash: r.index_hash ?? null, commonDir: r.common_dir ?? null,
+  sendMode: r.send_mode === "immediate" ? "immediate" : "batch",
 });
 
 export function getProject(ctx: Ctx, id: string): ProjectRow | null {
@@ -249,6 +255,11 @@ export function bumpProject(ctx: Ctx, id: string, expectRev: number | undefined,
     db.query("UPDATE canvas_projects SET rev = rev + 1, index_error = ?, index_hash = ? WHERE id = ?").run(indexError, indexHash, id);
     return toProject(db.query<RawProject, [string]>("SELECT * FROM canvas_projects WHERE id = ?").get(id)!);
   }).immediate();
+}
+
+/** Whether comments are sent as they are written. Does not move the revision, which tracks the canvas index. */
+export function setSendMode(ctx: Ctx, id: string, mode: SendMode): void {
+  canvasDatabase(ctx).query("UPDATE canvas_projects SET send_mode = ? WHERE id = ?").run(mode, id);
 }
 
 /** Records the index hash without moving the revision. */

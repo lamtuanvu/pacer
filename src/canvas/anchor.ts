@@ -40,9 +40,9 @@ export const TEXT_MAX = 200;
 const unit = z.number().min(0).max(1);
 
 export const anchorSchema: z.ZodType<Anchor> = z.object({
-  board: z.string().min(1),
-  view: z.string().min(1),
-  file: z.string().min(1),
+  board: z.string().min(1).max(64),
+  view: z.string().min(1).max(160),
+  file: z.string().min(1).max(1024),
   selector: z.string().max(SELECTOR_MAX).optional(),
   text: z.string().max(TEXT_MAX).optional(),
   relX: unit.optional(),

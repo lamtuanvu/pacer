@@ -114,6 +114,25 @@ export function attachmentOf(ctx: Ctx, projectId: string, view: string): Attachm
   return { ...a, stale: isStale(a, ctx.now), holder };
 }
 
+/** A project's attachments, one per view. */
+export function listAttachments(ctx: Ctx, projectId: string): AttachmentInfo[] {
+  return canvasDatabase(ctx).query<{ view: string }, [string]>("SELECT view FROM canvas_attachments WHERE project_id = ? ORDER BY view").all(projectId)
+    .flatMap(r => attachmentOf(ctx, projectId, r.view) ?? []);
+}
+
+/** The attachment held under `lease` in this project, or null. */
+export function attachmentByLease(ctx: Ctx, projectId: string, lease: string): Attachment | null {
+  const raw = canvasDatabase(ctx).query<Raw, [string, string]>("SELECT * FROM canvas_attachments WHERE project_id = ? AND lease = ?").get(projectId, lease);
+  return raw ? toAttachment(raw) : null;
+}
+
+/** What anyone may see of an attachment: everything but the lease, which is the holder's proof. */
+export type PublicAttachment = Omit<AttachmentInfo, "lease"> & { waiting: boolean };
+export function publicAttachment(a: AttachmentInfo, now: number): PublicAttachment {
+  const { lease: _, ...rest } = a;
+  return { ...rest, waiting: isWaiting(a, now) };
+}
+
 /** Waiting counts only while the wait is unexpired and the holder is still renewing. */
 export function isWaiting(a: Pick<Attachment, "waitingUntil" | "lastSeenAt">, now: number): boolean {
   return a.waitingUntil !== null && now < Math.min(a.waitingUntil, a.lastSeenAt + ATTACH_STALE_S);

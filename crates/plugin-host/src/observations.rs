@@ -44,6 +44,8 @@ pub const POLICY_EVENT_TYPES: &[&str] = &[
     "terminal",
     "canvas_project",
     "canvas_board",
+    "canvas_comment",
+    "canvas_attachment",
 ];
 pub(crate) const TASK_STATES: &[&str] = &[
     "queued",
