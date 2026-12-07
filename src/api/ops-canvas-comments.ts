@@ -5,7 +5,8 @@
 // Authority: adding, sending, resolving and reopening are the person's. Delivery always speaks as the
 // person, so nothing here reaches it for another caller. An executor sees threads on the base view and
 // its own task's view of projects in its worktree, and acts on those no other agent holds. The holder of
-// an attachment is whoever presents its lease: two sessions of one agent share a participant.
+// an attachment proves it with its lease (two sessions of one agent share a participant) and its
+// participant; only canvas.attach ever returns the lease.
 import { z } from "zod";
 import type { OpDef, OpDeps } from "./ops";
 import { assertCanvasCall, boardId, op, projectId, requireProject, seesView, view, type Access } from "./ops-canvas";
@@ -19,7 +20,7 @@ import { attach, attachmentByLease, attachmentOf, detach, markWaiting, renew, ty
 import {
   addThread, COMMENT_TEXT_LIMIT, getThread, listThreads, replyThread, setDelivery, setThreadState, type Thread,
 } from "../canvas/comments";
-import { deliverDeps, sendBatch, sendThreads, sendToNewAgent, type Batch, type DeliverDeps } from "../canvas/deliver";
+import { deliverDeps, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../canvas/deliver";
 import { commentChanges, publishAttachment, publishThreads } from "../canvas/publish";
 import { projectState } from "../canvas/scan";
 import { canvasDatabase, getProject, listRevisions } from "../canvas/store";
@@ -32,7 +33,6 @@ const text = z.string().min(1).max(COMMENT_TEXT_LIMIT);
 const expectRev = z.number().int().nonnegative();
 
 const PAGE = 500;
-const WAIT_PAGE = 100;
 const WAIT_POLL_MS = 500;
 /** Well inside ATTACH_STALE_S, so a waiting holder never goes stale. */
 const WAIT_RENEW_MS = 30_000;
@@ -60,10 +60,8 @@ function assertActs(ctx: Ctx, access: Access, thread: Thread): void {
   }
 }
 
-/** The caller is the agent this attachment stands for: its task, or (for a session) an agent that is not a task. */
-function isHolder(a: Attachment, me: string): boolean {
-  return a.taskId !== null ? me === taskView(a.taskId) : me.startsWith("external:");
-}
+/** The lease alone is not enough: the caller must also be the participant that attached. */
+const isHolder = (a: Attachment, me: string): boolean => a.participant === me;
 
 function requireHeld(ctx: Ctx, projectId: string, leaseId: string, me: string, wanted?: string): Attachment {
   const a = attachmentByLease(ctx, projectId, leaseId);
@@ -252,27 +250,26 @@ export const canvasCommentOps: Record<string, OpDef> = {
       const timeoutS = p.timeout_s ?? 600;
       const until = Date.now() + timeoutS * 1000;
       // Checked again before each read: a closed project, an ended grant or a lost lease must not consume comments.
-      const check = (c: Ctx): { held: Attachment; access: Access } => {
-        const access = requireProject(c, p.id);
-        return { held: requireHeld(c, p.id, p.lease, callerParticipant(c, deps).id, p.view), access };
+      const check = (c: Ctx): Attachment => {
+        requireProject(c, p.id);
+        return requireHeld(c, p.id, p.lease, callerParticipant(c, deps).id, p.view);
       };
       const start = atNow(ctx);
-      const { held } = check(start);
+      const held = check(start);
       markWaiting(start, p.id, held.view, p.lease, start.now + timeoutS);
       await publishAttachment(start, p.id, held.view);
       let renewed = Date.now();
       try {
         for (;;) {
           const c = atNow(ctx);
-          const { access } = check(c);
-          // A task is its own inbox on every view it sees; a session's lease is for one view.
-          const any = canvasDatabase(c).query("SELECT 1 FROM canvas_threads WHERE project_id = ? AND delivery = 'delivered' AND sent_to = ? LIMIT 1").get(p.id, held.participant);
-          const mine = !any ? [] : listThreads(c, p.id, { delivery: "delivered" })
-            .filter(t => t.sentTo === held.participant && seesView(access, t.anchor.view) && (held.taskId !== null || t.anchor.view === held.view)).slice(0, WAIT_PAGE);
-          if (mine.length) {
-            markReceived(c, p.id, held.participant, mine);
-            await publishThreads(c, mine.map(t => t.id));
-            return { participant: held.participant, threads: reread(c, mine), timedOut: false };
+          check(c);
+          const changes = commentChanges();
+          const taken = takeComments(c, p.id, held.view, p.lease, { changed: changes.changed });
+          if (taken.length) setDelivery(c, taken.map(t => t.id), "read", { from: "delivered" });
+          await changes.done();
+          if (taken.length) {
+            await publishThreads(c, taken.map(t => t.id));
+            return { participant: held.participant, threads: reread(c, taken), timedOut: false };
           }
           if (Date.now() >= until) return { participant: held.participant, threads: [], timedOut: true };
           if (Date.now() - renewed >= WAIT_RENEW_MS) {

@@ -12,7 +12,7 @@ import type { Batch } from "../src/canvas/deliver";
 import { canvasDeliveryTick, publishThreads } from "../src/canvas/publish";
 import type { ProjectState } from "../src/canvas/scan";
 import { canvasDatabase, listRevisions } from "../src/canvas/store";
-import { byRequest, inbox } from "../src/messaging/store";
+import { inbox, markRead } from "../src/messaging/store";
 import { outboxPath } from "../src/link/paths";
 import { createTask, updateTask } from "../src/tasks/store";
 import type { Ctx } from "../src/types";
@@ -44,8 +44,9 @@ async function setup() {
   updateTask(ctx, t.id, x => { x.state = "running"; x.worktree = worktree; });
   const executor: Ctx = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: t.id } };
   const agent: Ctx = { ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } };
+  const session: Ctx = { ...ctx, env: { ...ctx.env, PACER_PLANNER_SESSION: "claude-code:s1" } };
   const add = async (text = "Make it blue", o = {}, project = id) => (await call<{ thread: Thread }>(ctx, "canvas.comment.add", { id: project, anchor: at(o), text }, HUMAN)).thread;
-  return { ctx, executor, agent, id, outside, root, worktree, taskId: t.id, add };
+  return { ctx, executor, agent, session, id, outside, root, worktree, taskId: t.id, add };
 }
 
 test("only the person adds, sends, resolves and changes the send mode", async () => {
@@ -117,15 +118,19 @@ test("each mutation publishes one canvas_comment event with the whole thread; th
 });
 
 test("repeated failing delivery ticks publish no event; a lost publish is retried by the tick", async () => {
-  const { ctx, id, add } = await setup();
+  const { ctx, session, id, add } = await setup();
   const t = await add();
   const { batches } = await call<{ batches: Batch[] }>(ctx, "canvas.comment.send", { id }, HUMAN);
   expect(batches).toMatchObject([{ path: "queued", error: "No agent is attached." }]);
   const s = seq(ctx);
   for (let i = 0; i < 4; i++) { ctx.now += 15; await canvasDeliveryTick(ctx); }
   expect(seq(ctx)).toBe(s);
-  // A tick that does move the thread publishes it once.
-  const { attachment } = await call({ ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } }, "canvas.attach", { id });
+  // A tick that does move the thread publishes it once: here the attached session took its message.
+  const { attachment } = await call<{ attachment: Attachment }>({ ...session, now: ctx.now }, "canvas.attach", { id });
+  for (let i = 0; i < 2; i++) { ctx.now += 15; await canvasDeliveryTick(ctx); }
+  expect(events(ctx, "canvas_comment", s)).toEqual([]);
+  const [message] = inbox(ctx, attachment.participant, { unreadOnly: true });
+  markRead(ctx, attachment.participant, [message!.id]);
   ctx.now += 15;
   await canvasDeliveryTick(ctx);
   expect(getThread(ctx, t.id)).toMatchObject({ delivery: "delivered", sentTo: attachment.participant });
@@ -220,34 +225,81 @@ test("wait is for the attached caller, returns when a send delivers, and clears 
   expect((events(ctx, "canvas_attachment").at(-1)!.data as PublicAttachment).waiting).toBe(true);
   const started = Date.now();
   const { batches } = await call<{ batches: Batch[] }>(ctx, "canvas.comment.send", { id }, HUMAN);
-  expect(batches).toMatchObject([{ path: "session", target: "external:claude-code" }]);
+  expect(batches).toMatchObject([{ path: "queued", target: "external:claude-code" }]);
   const got = await waiting;
   expect(Date.now() - started).toBeLessThan(5000);
   expect(got).toMatchObject({ participant: "external:claude-code", timedOut: false, threads: [{ id: t.id, delivery: "read" }] });
-  // The delivery message was read with it, so a hook does not repeat the comments.
-  expect(byRequest(ctx, "human", `canvas:${batches[0]!.id}`)!.status).toBe("read");
-  expect(inbox(ctx, "external:claude-code", { unreadOnly: true })).toEqual([]);
+  expect(inbox(ctx, "external:claude-code")).toEqual([]);
   const last = events(ctx, "canvas_attachment").at(-1)!.data as PublicAttachment;
   expect([last.waiting, last.waitingUntil]).toEqual([false, null]);
   expect(await call(agent, "canvas.comment.wait", { id, lease: a.lease, timeout_s: 1 })).toEqual({ participant: "external:claude-code", threads: [], timedOut: true });
+});
+
+test("a generic session takes comments queued before it waits; its lease does not work for another participant", async () => {
+  const { ctx, agent, session, id, add } = await setup();
+  const t = await add();
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
+  const { attachment: a } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
+  await canvasDeliveryTick(ctx);
+  expect(getThread(ctx, t.id)!.delivery).toBe("queued");
+  for (const [c, lease] of [[agent, "cat_aaaaaaaaaa"], [session, a.lease], [ctx, a.lease]] as const)
+    await rejects(call(c, "canvas.comment.wait", { id, lease, timeout_s: 1 }), "not_allowed");
+  expect(getThread(ctx, t.id)!.delivery).toBe("queued");
+  const s = seq(ctx);
+  expect(await call(agent, "canvas.comment.wait", { id, lease: a.lease, timeout_s: 5 })).toMatchObject({ timedOut: false, threads: [{ id: t.id }] });
+  expect(events(ctx, "canvas_comment", s)).toHaveLength(1);
+});
+
+test("a session with its own inbox gets the comments once: the wait withdraws the message", async () => {
+  const { ctx, session, id, add } = await setup();
+  const t = await add();
+  const { attachment: a } = await call<{ attachment: Attachment }>(session, "canvas.attach", { id });
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
+  expect(inbox(ctx, a.participant, { unreadOnly: true })).toHaveLength(1);
+  expect((await call(session, "canvas.comment.wait", { id, lease: a.lease, timeout_s: 5 })).threads.map((x: Thread) => x.id)).toEqual([t.id]);
+  expect(inbox(ctx, a.participant, { unreadOnly: true })).toEqual([]);
+});
+
+test("the lease appears only in the attach reply", async () => {
+  const { ctx, agent, session, executor, id, add } = await setup();
+  const t = await add();
+  const { attachment: { lease } } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
+  const seen: unknown[] = [];
+  for (const c of [session, executor]) {
+    await call(c, "canvas.attach", { id }).catch(e => seen.push({ code: e.code, message: e.message, hint: e.hint, data: e.data }));
+    for (const name of ["canvas.project.get", "canvas.project.list", "canvas.board.list", "canvas.comment.list"]) seen.push(await call(c, name, name === "canvas.project.list" ? {} : { id }));
+    seen.push(await call(c, "canvas.detach", { id, lease: "cat_aaaaaaaaaa" }));
+  }
+  expect(seen.filter(x => (x as { code?: string }).code === "conflict")).toHaveLength(2);
+  seen.push(await call(ctx, "canvas.comment.send", { id }, HUMAN));
+  seen.push(await call(agent, "canvas.comment.wait", { id, lease, timeout_s: 5 }));
+  seen.push(await call(agent, "canvas.comment.reply", { thread: t.id, text: "ok" }));
+  seen.push(eventsSince(ctx, 0, 3).events);
+  expect(JSON.stringify(seen)).not.toContain(lease);
+  expect(JSON.stringify(seen)).toContain("canvas_attachment");
+  expect(readFileSync(outboxPath(ctx), "utf8")).not.toContain(lease);
 });
 
 test("a wait ends without consuming comments when its project closes or its lease is replaced", async () => {
   const { agent, ctx, id, add } = await setup();
   const { attachment: a } = await call<{ attachment: Attachment }>(agent, "canvas.attach", { id });
   const t = await add();
-  const replaced = call(agent, "canvas.comment.wait", { id, lease: a.lease, timeout_s: 20 });
+  const waitWith = (lease: string) => {
+    const w = call(agent, "canvas.comment.wait", { id, lease, timeout_s: 20 });
+    w.catch(() => {}); // Bun's `rejects` would block what comes after it.
+    return w;
+  };
+  const replaced = waitWith(a.lease);
   canvasDatabase(ctx).query("UPDATE canvas_attachments SET lease = 'cat_zzzzzzzzzz'").run();
-  setDelivery(ctx, [t.id], "delivered", { sentTo: a.participant });
+  await call(ctx, "canvas.comment.send", { id }, HUMAN);
   await rejects(replaced, "not_allowed");
-  expect(getThread(ctx, t.id)!.delivery).toBe("delivered");
-  setDelivery(ctx, [t.id], "read");
-  const waiting = call(agent, "canvas.comment.wait", { id, lease: "cat_zzzzzzzzzz", timeout_s: 20 });
-  waiting.catch(() => {}); // Bun's `rejects` would block the close below.
+  expect(getThread(ctx, t.id)!.delivery).toBe("queued");
+  await call(agent, "canvas.comment.wait", { id, lease: "cat_zzzzzzzzzz", timeout_s: 5 });
+  await call(ctx, "canvas.comment.reply", { thread: t.id, text: "again" }, HUMAN);
+  const waiting = waitWith("cat_zzzzzzzzzz");
   await call(ctx, "canvas.project.close", { id }, HUMAN);
-  setDelivery(ctx, [t.id], "delivered");
   await rejects(waiting, "not_found");
-  expect(getThread(ctx, t.id)!.delivery).toBe("delivered");
+  expect(getThread(ctx, t.id)!.delivery).toBe("draft");
 });
 
 test("list marks read only what was delivered to the caller", async () => {

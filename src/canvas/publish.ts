@@ -53,10 +53,12 @@ export async function publishThreads(ctx: Ctx, ids: string[] | null = null): Pro
 
 /** A delivery's `changed` hook, and `done` to wait until what it reported is published. */
 export function commentChanges(): { changed: NonNullable<DeliverDeps["changed"]>; done(): Promise<void> } {
-  const pending: Promise<void>[] = [];
+  // Only noted here: the hook may run inside a store transaction, where taking the publish lock could deadlock.
+  const ids = new Set<string>();
+  let at: Ctx | null = null;
   return {
-    changed: (ctx, _projectId, threadIds) => { pending.push(publishThreads(ctx, threadIds)); },
-    done: async () => { await Promise.all(pending); },
+    changed: (ctx, _projectId, threadIds) => { at = ctx; for (const id of threadIds) ids.add(id); },
+    done: async () => { if (at) await publishThreads(at, [...ids]); },
   };
 }
 

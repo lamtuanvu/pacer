@@ -45,7 +45,7 @@ pub fn v3_only(e: &Value) -> bool {
         "discovery.found" => true,
         "terminal" | "canvas_project" | "canvas_board" | "canvas_comment" | "canvas_attachment" => {
             true
-        },
+        }
         "config" => d["area"] == "discovery",
         "attention" => {
             discovery_id(&d["id"])
