@@ -76,7 +76,8 @@ export function canvasDatabase(ctx: Ctx): Database {
         target TEXT NULL, sender TEXT NOT NULL, state TEXT NOT NULL, error TEXT NULL, at REAL NOT NULL, delivered_at REAL NULL);
       CREATE TABLE IF NOT EXISTS canvas_attachments(
         project_id TEXT NOT NULL, view TEXT NOT NULL, lease TEXT NOT NULL, participant TEXT NOT NULL, task_id TEXT NULL,
-        hook_family TEXT NULL, attached_at REAL NOT NULL, last_seen_at REAL NOT NULL, waiting_until REAL NULL,
+        hook_family TEXT NULL, kind TEXT NOT NULL DEFAULT 'session', ref TEXT NOT NULL DEFAULT '',
+        attached_at REAL NOT NULL, last_seen_at REAL NOT NULL, waiting_until REAL NULL,
         PRIMARY KEY(project_id, view));
     `);
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_projects)").all().map(c => c.name);
