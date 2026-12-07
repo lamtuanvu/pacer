@@ -204,7 +204,7 @@ async function http(home: string, forward: string, requests: Call[]) {
     for (let i = 0; ; i++) {
       try {
         token = readFileSync(join(home, ".pacer", "token"), "utf8").trim();
-        const hello = await fetch(`${base}/v3/hello`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2000) });
+        const hello = await fetch(`${base}/health`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2000) });
         await hello.arrayBuffer();
         if (hello.ok) break;
       } catch { /* not listening yet */ }

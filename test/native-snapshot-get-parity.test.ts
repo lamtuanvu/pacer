@@ -1,6 +1,6 @@
 import { childEnv, fakeServiceManager } from "./child-env";
 import { expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
@@ -141,4 +141,80 @@ test.skipIf(!front)("snapshot recent and old active selection matches forced for
   expect(forwarded.error).toBeUndefined();
   expect(native.result.snapshot.tasks).toEqual(forwarded.result.snapshot.tasks);
   expect(native.result.snapshot.tasks.map((task: { id: string }) => task.id).sort()).toEqual(selected.sort());
+}, 120_000);
+
+function freePort(): number {
+  return 20000 + Math.floor(Math.random() * 20000);
+}
+
+// The Rust front door over HTTP: `/v3/snapshot` answered natively must match
+// the same route forced to forward to the TypeScript core.
+async function serveSnapshot(home: string, forward: boolean): Promise<Record<string, unknown>> {
+  const port = freePort();
+  const child = Bun.spawn([front!, "serve", "--port", String(port)], {
+    env: {
+      ...childEnv(home),
+      PACER_PORT: String(port),
+      PATH: `${fakeServiceManager(home)}:${agentFreePath}`,
+      PACER_CORE_ARGV: core,
+      PACER_NO_UPDATE_CHECK: "1",
+      PACER_NO_SELF_REPAIR: "1",
+      PACER_DISCOVERY: "off",
+      ...(forward ? { PACER_FORWARD_OPS: "http.snapshot" } : {}),
+    },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  try {
+    const tokenFile = join(home, ".pacer", "token");
+    let up = false;
+    for (let n = 0; n < 1200 && !up; n++) {
+      try {
+        const token = readFileSync(tokenFile, "utf8").trim();
+        const response = await fetch(`http://127.0.0.1:${port}/health`, {
+          headers: { authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(1000),
+        });
+        await response.arrayBuffer();
+        up = response.ok;
+      } catch {}
+      if (!up) await Bun.sleep(20);
+    }
+    if (!up) throw new Error("native front door did not become ready");
+    const token = readFileSync(tokenFile, "utf8").trim();
+    const response = await fetch(`http://127.0.0.1:${port}/v3/snapshot`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    expect(response.status, await response.text()).toBe(200);
+    return (await response.json()) as Record<string, unknown>;
+  } finally {
+    if (child.exitCode === null) {
+      child.kill("SIGTERM");
+      await child.exited;
+    }
+  }
+}
+
+test.skipIf(!front)("HTTP /v3/snapshot matches forced forwarding over the Rust door", async () => {
+  const ctx = fakeCtx({ which: () => null });
+  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true, mode: 0o700 });
+  mkdirSync(join(ctx.pacerHome, "link"), { recursive: true, mode: 0o700 });
+  const nativeHome = mkdtempSync(join(tmpdir(), "pacer-snapshot-http-native-"));
+  const forwardHome = mkdtempSync(join(tmpdir(), "pacer-snapshot-http-forward-"));
+  cpSync(ctx.home, nativeHome, { recursive: true });
+  cpSync(ctx.home, forwardHome, { recursive: true });
+  try {
+    const native = await serveSnapshot(nativeHome, false);
+    const forwarded = await serveSnapshot(forwardHome, true);
+    const norm = (reply: Record<string, unknown>) =>
+      normalize({ ...reply, snapshot: stripVolatile(reply.snapshot as Record<string, unknown>) });
+    expect(native.protocol).toBe("3.0.0");
+    expect(forwarded.protocol).toBe("3.0.0");
+    expect(norm(native)).toEqual(norm(forwarded));
+  } finally {
+    rmSync(nativeHome, { recursive: true, force: true });
+    rmSync(forwardHome, { recursive: true, force: true });
+  }
 }, 120_000);

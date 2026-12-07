@@ -176,7 +176,7 @@ async function exercise(binary: string[], label: string, root: string) {
     for (let n = 0; n < 1000 && !up; n++) {
       try {
         const token = readFileSync(join(env.PACER_HOME, "token"), "utf8").trim();
-        const response = await fetch(`${url}/v3/hello`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1000) });
+        const response = await fetch(`${url}/health`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1000) });
         await response.arrayBuffer();
         up = response.ok;
       } catch {}

@@ -43,6 +43,10 @@ async fn listener_with_core(
         plugins: crate::native::plugins::Service::default(),
         forward_log_follow: forwarded,
         forward_events: false,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
     });
     let app = Router::new()
         .fallback(any(handle))
