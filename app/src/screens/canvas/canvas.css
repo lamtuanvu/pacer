@@ -124,11 +124,13 @@
 .cv-selected__facts { display: flex; flex-direction: column; gap: var(--space-half); }
 .cv-selected__title { margin: 0; font-size: var(--type-sheet-body-size); line-height: var(--type-sheet-body-line); font-weight: var(--type-headline-weight); }
 .cv-selected__status { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1\.5); }
-.cv-comments { display: flex; flex-direction: column; flex-grow: 1; }
+/* The list scrolls above the send bar, so the bar never covers it. With too little room the whole panel scrolls. */
+.cv-comments { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; }
 .cv-agent { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3\.5); border-bottom: 1px solid var(--line); }
 .cv-agent__dot { box-sizing: border-box; width: var(--size-10); height: var(--size-10); flex-shrink: 0; border: var(--stroke-focus) solid var(--ink-muted); border-radius: var(--radius-full); }
 .cv-agent--waiting .cv-agent__dot { border-color: var(--good-fill); background: var(--good-fill); }
-.cv-comments__list { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); flex-grow: 1; padding: var(--space-2) var(--space-1\.5); }
+.cv-comments__list { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); flex: 1 0 var(--size-200); overflow: auto; padding: var(--space-2) var(--space-1\.5); }
+.cv-comments__list > * { flex-shrink: 0; }
 .cv-comments__list > [role="group"] { align-self: flex-start; margin: 0 var(--space-2); }
 .cv-comments__list h3 { margin: 0; }
 .cv-comments__list .pc-disclosure { padding: var(--space-2); }
@@ -143,7 +145,7 @@
 .cv-changed, .cv-queued { padding: var(--space-2) var(--space-2\.5); border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn-fg); overflow-wrap: anywhere; }
 .cv-queued { display: flex; flex-direction: column; gap: var(--space-2); }
 .cv-thread__actions { display: flex; align-items: center; gap: var(--space-2); }
-.cv-send { position: sticky; bottom: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-3\.5); border-top: 1px solid var(--line); background: var(--surface-card); }
+.cv-send { display: flex; flex-shrink: 0; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-3\.5); border-top: 1px solid var(--line); background: var(--surface-card); }
 .cv-send__mode { display: flex; align-items: center; gap: var(--space-2); }
 .cv-revisions { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2\.5) var(--space-2); }
 .cv-revisions__head { display: flex; align-items: center; gap: var(--space-1\.5); padding: 0 var(--space-2); }
@@ -168,7 +170,8 @@
   /* The page scrolls as one: nothing sticks over the list, and the Ask pacer button (also in Search) gives way. */
   .cv-inline-panel, .cv-panel__body { overflow: visible; }
   .cv-send__mode .cv-cap { display: none; }
-  .cv-send { position: static; }
+  .cv-comments, .cv-comments__list { flex: none; overflow: visible; }
+  .cv-comments__list .pc-disclosure > summary { min-height: var(--control-touch); }
   .pc-work-wrap:has(.cv-comments) .pc-aurora-launcher[aria-expanded="false"] { display: none; }
   .cv-mode { left: var(--space-3); right: var(--space-3); transform: none; justify-content: center; }
   .cv-compose__actions { flex-direction: column; align-items: stretch; }

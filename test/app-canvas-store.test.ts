@@ -205,12 +205,47 @@ test("a list read that started before a newer change does not undo it", async ()
   expect(store.threads.value.map(t => t.id)).toEqual(["cth_a", "cth_new"]);
 });
 
+test("a comment whose answer was lost is stored once: saved again, it has the same request id, until it or its place changes", async () => {
+  let ok = false;
+  const answer = () => { if (!ok) throw new TypeError("Failed to fetch"); return { thread: thread("cth_a", "One") }; };
+  const { store, calls } = await opened({ ...listed(), "canvas.comment.add": answer, "canvas.comment.reply": answer });
+  const anchor = thread("x", "x").anchor, t = thread("cth_a", "One");
+  expect(await store.addComment(anchor, "New")).toEqual({ ok: false, message: "The service could not be reached. Try again." });
+  await store.addComment(anchor, "Other");
+  await store.addComment({ ...anchor, boardX: 7 }, "New");
+  ok = true;
+  await store.addComment(anchor, "New");
+  await store.addComment(anchor, "New");
+  ok = false;
+  await store.replyTo(t, "New");
+  await store.replyTo({ ...t, rev: 1 }, "New");
+  const ids = calls.filter(c => /add|reply/.test(c.op)).map(c => c.params.request_id);
+  expect(ids.every(x => typeof x === "string" && x.length > 0 && x.length <= 128)).toBe(true);
+  expect(ids.map(x => ids.indexOf(x))).toEqual([0, 1, 2, 0, 4, 5, 5]);
+});
+
+test("a comment on a board that was removed says so in words", async () => {
+  const { store } = await opened({ ...listed(), "canvas.comment.add": () => { throw Object.assign(new Error("unknown board a in view base"), { code: "not_found" }); } });
+  expect((await store.addComment(thread("x", "x").anchor, "New")).message).toBe("This board is no longer on the canvas. Your text is kept for another board.");
+});
+
+test("reading the project again is no news of an agent that has not been heard of since", async () => {
+  let lastSeenAt = 1;
+  const { store } = await opened({ "canvas.project.get": () => ({ ...projectState(), attachments: [attachment({ waiting: true, lastSeenAt })] }) });
+  store.attachments.value = store.attachments.value.map(a => ({ ...a, seenMs: 5 }));
+  await store.open(PROJECT_ID);
+  expect(store.attachments.value[0]!.seenMs).toBe(5);
+  lastSeenAt = 2;
+  await store.open(PROJECT_ID);
+  expect(store.attachments.value[0]!.seenMs).toBeGreaterThan(5);
+});
+
 test("a reply or state change names the revision it saw; a conflict shows the latest and says so", async () => {
   const { store, calls } = await opened({ ...listed(thread("cth_a", "One", { rev: 5 })), "canvas.comment.reply": () => { throw Object.assign(new Error("stale"), { code: "conflict" }); } });
   const result = await store.replyTo(thread("cth_a", "One", { rev: 4 }), "More");
   expect(result.ok).toBe(false);
   expect(result.message).toContain("your text is kept");
-  expect(calls.find(c => c.op === "canvas.comment.reply")!.params).toEqual({ thread: "cth_a", text: "More", expect_rev: 4 });
+  expect(calls.find(c => c.op === "canvas.comment.reply")!.params).toEqual({ thread: "cth_a", text: "More", expect_rev: 4, request_id: expect.any(String) });
   expect(store.threads.value[0]!.rev).toBe(5);
 });
 

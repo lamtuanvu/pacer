@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { anchorFromHit, type Anchor, type ElementHit } from "../../../../src/canvas/anchor";
 import type { BoardView } from "../runs/live-board-view";
 import { connectFrame, type FrameBridge } from "./bridge-host";
-import { boardFor, elementChanged, elementWords, groupOf, isDraft, NO_GEOMETRY, numberThreads, sendPlan, type FrameGeometry, type GroupId, type Numbered, type ThreadFilter } from "./comment-model";
+import { agentName, boardFor, elementChanged, elementWords, groupOf, isDraft, NO_GEOMETRY, numberThreads, sendPlan, type FrameGeometry, type GroupId, type Numbered, type ThreadFilter } from "./comment-model";
+import type { DeliveryState } from "../../../../src/canvas/comments";
 import type { LaidOutBoard } from "./CanvasStage";
 import type { CanvasStore, Signal } from "../../data/canvas";
 import type { StoreState } from "../../data/store";
@@ -18,7 +19,10 @@ export function useSignal<T>(s: Signal<T>): T {
 
 /** Text being written, per project and thread: it outlives every refetch and remount until it is saved or discarded. */
 const kept = new Map<string, string>(), watchers = new Set<() => void>();
-function keep(key: string, text: string) { if (text) kept.set(key, text); else kept.delete(key); for (const w of [...watchers]) w(); }
+/** A reload or a closed tab would lose it: the browser asks first. */
+const askToLeave = (e: Event) => e.preventDefault();
+function guardText() { if (kept.size) window.addEventListener("beforeunload", askToLeave); else window.removeEventListener?.("beforeunload", askToLeave); }
+function keep(key: string, text: string) { if (text) kept.set(key, text); else kept.delete(key); guardText(); for (const w of [...watchers]) w(); }
 /** For tests: nothing is being written. */
 export const forgetText = () => kept.clear();
 export function useKeptText(key: string): [string, (next: string) => void] {
@@ -34,6 +38,8 @@ const FIELD = "textarea,input,select,[contenteditable]:not([contenteditable=fals
 const isWriting = (el: HTMLElement | null) => !!el && (!!el.matches?.(FIELD) || !!el.closest?.(WRITING));
 /** How often a moving pointer asks a board what is under it, and how often a board is asked where its pins are. */
 const HOVER_MS = 100, LOCATE_MS = 250;
+
+const NEWS: Partial<Record<DeliveryState, string>> = { delivered: "delivered", read: "read by the agent", addressed: "addressed" };
 
 type Point = { x: number; y: number };
 /** Something picked on a board: an element, or the board itself. */
@@ -327,8 +333,22 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
     showPanel();
   };
   const changed = (t: Numbered) => elementChanged(t, geometry[boardFor(t, boards)?.key ?? ""] ?? NO_GEOMETRY);
-  const reasonFor = (v: string): string => reasons[v] ?? app.snapshot?.attention?.find(i => i.id === `canvas_delivery:${projectId}/${v}`)?.detail ?? "They arrive at the agent's next turn.";
+  const reasonFor = (v: string): string => reasons[v] ?? (app.snapshot?.attention?.some(i => i.id === `canvas_delivery:${projectId}/${v}`) ? "pacer keeps trying." : "They arrive at the agent's next turn.");
   const authorOf = (task: string): string | undefined => boards.find(b => b.view === `task:${task}`)?.author ?? app.snapshot?.tasks.find(t => t.id === task)?.executor ?? undefined;
+
+  // What happens to sent comments by itself, read aloud. The person's own writes say so where they are made.
+  const before = useRef(new Map<string, Numbered>());
+  useEffect(() => {
+    const news = threads.flatMap(t => {
+      const was = before.current.get(t.id), reply = t.comments.slice(was?.comments.length).findLast(m => m.author !== "human");
+      return !was ? [] : [
+        ...(reply ? [`${agentName(reply.author, authorOf)} replied to comment ${t.n}`] : []),
+        ...(t.delivery !== was.delivery && was.delivery !== "draft" && NEWS[t.delivery] ? [`Comment ${t.n} ${NEWS[t.delivery]}`] : []),
+      ];
+    });
+    before.current = new Map(threads.map(t => [t.id, t]));
+    if (news.length) setAnnounce(news.length > 3 ? `${news.slice(0, 3).join(". ")}. ${news.length - 3} more changes` : news.join(". "));
+  }, [threads]);
 
   // Another project: nothing of this one stays open.
   useEffect(() => { setOpenId(null); setComposing(null); setPicking(null); setHover(null); setGeometry({}); gone.current.clear(); setAway(new Set()); setSaveError(null); ticket.current++; }, [projectId]);

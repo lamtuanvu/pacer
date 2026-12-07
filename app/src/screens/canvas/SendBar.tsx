@@ -37,8 +37,8 @@ export function SendBar({ comments: c }: { comments: Comments }) {
     {error && <p className="cv-error" role="alert">{error}</p>}
     <Button variant="primary" busy={busy} disabled={!drafts} onClick={() => void send()}>{!drafts ? "Send comments" : startViews ? "Send to an agent" : `Send ${commentCount(drafts)}`}</Button>
     <div className="cv-send__mode">
-      <span className="cv-row__text"><strong id="cv-send-mode">Send as I write</strong><span className="cv-cap">This project · each comment is sent when you save it</span></span>
-      <Switch size="sm" aria-labelledby="cv-send-mode" checked={immediate} disabled={busy} onChange={() => void run(() => c.store.setSendMode(immediate ? "batch" : "immediate"), "")} />
+      <span className="cv-row__text"><strong><label id="cv-send-mode" htmlFor="cv-send-switch">Send as I write</label></strong><span className="cv-cap">This project · each comment is sent when you save it</span></span>
+      <Switch id="cv-send-switch" size="sm" aria-labelledby="cv-send-mode" checked={immediate} disabled={busy} onChange={() => void run(() => c.store.setSendMode(immediate ? "batch" : "immediate"), "")} />
       <strong aria-hidden="true">{immediate ? "On" : "Off"}</strong>
     </div>
     <p className="sr-only" role="status">{said}</p>

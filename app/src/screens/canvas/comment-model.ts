@@ -73,6 +73,8 @@ export const reachesAgent = (attachments: SeenAttachment[], view: string): boole
 
 /** Sessions pacer's hooks reach at their next turn; any other session gets comments only while it waits. */
 const HOOKED = /^external:(claude-code|codex):./;
+/** A session does not say when it ends; a task's state is known. */
+const silent = (a: SeenAttachment, nowMs: number): boolean => a.kind === "session" && nowMs - a.lastSeenAt * 1000 >= WAITING_MS;
 export interface AgentStatus { tone: "waiting" | "idle" | "none"; title: string; detail: string; agent: string | null }
 export function agentStatus(attachments: SeenAttachment[], view: string, nowMs: number, authorOf: (task: string) => string | undefined): AgentStatus {
   const a = listener(attachments, view), task = view.startsWith("task:") ? `task:${view.slice(5)}` : null;
@@ -80,7 +82,9 @@ export function agentStatus(attachments: SeenAttachment[], view: string, nowMs: 
   const who = a?.participant ?? task!, name = agentName(who, authorOf), agent = agentOf(who, authorOf);
   if (a && isWaiting(a, nowMs)) return { tone: "waiting", title: `${name} is waiting for comments`, detail: "A comment you send arrives straight away.", agent };
   if (!a) return { tone: "idle", title: `${name} made this board`, detail: "Comments you send go to its task.", agent };
-  return { tone: "idle", title: `${name} is attached, not waiting`, detail: a.kind === "task" || HOOKED.test(a.participant) ? "It reads comments at its next turn." : "It gets comments when it next waits for them.", agent };
+  const turn = a.kind === "task" || HOOKED.test(a.participant);
+  if (silent(a, nowMs)) return { tone: "idle", title: `${name} is not waiting`, detail: `No word from it lately. ${turn ? "It reads comments at its next turn, if it has one." : "It gets comments if it waits for them again."}`, agent };
+  return { tone: "idle", title: `${name} is attached, not waiting`, detail: turn ? "It reads comments at its next turn." : "It gets comments when it next waits for them.", agent };
 }
 
 // --- The list and the send bar ----------------------------------------------

@@ -137,7 +137,7 @@ test("comment mode puts the boards in pick mode; a click on an element opens the
   expect(dom!.doc.activeElement as unknown).toBe(input);
   await write(input, "Add a visible label.");
   await fire(button(root, /^Save draft$/), "click");
-  expect(called(calls, "canvas.comment.add")).toEqual([{ id: PROJECT_ID, text: "Add a visible label.", anchor: { board: "sign-in-a", view: "base", file: "sign-in-a.html", selector: EMAIL.selector, text: EMAIL.text, relX: 0.25, relY: 0.5, boardX: 700, boardY: 320 } }]);
+  expect(called(calls, "canvas.comment.add")).toEqual([{ id: PROJECT_ID, request_id: expect.any(String), text: "Add a visible label.", anchor: { board: "sign-in-a", view: "base", file: "sign-in-a.html", selector: EMAIL.selector, text: EMAIL.text, relX: 0.25, relY: 0.5, boardX: 700, boardY: 320 } }]);
   expect(field(root)).toBeUndefined();
   expect(pins(root).map(p => attr(p, "aria-label"))).toEqual(["Comment 1, draft. Add a visible label."]);
 });
@@ -376,7 +376,12 @@ test("with no agent the tab says so, and an agent that stopped renewing is not w
   expect(text(root)).toContain("No agent is listening");
   const seen = { ...attachment({ waiting: true }), seenMs: 0 };
   expect(agentStatus([seen], "base", 30_000, () => undefined).tone).toBe("waiting");
-  expect(agentStatus([seen], "base", 90_000, () => undefined)).toMatchObject({ tone: "idle", title: "Codex is attached, not waiting", detail: "It reads comments at its next turn." });
+  expect(agentStatus([seen], "base", 59_000, () => undefined).tone).toBe("waiting");
+  // A session says nothing when it ends: one not heard of lately is not said to be there.
+  expect(agentStatus([seen], "base", 3_601_000, () => undefined)).toMatchObject({ tone: "idle", title: "Codex is not waiting", detail: "No word from it lately. It reads comments at its next turn, if it has one." });
+  expect(agentStatus([{ ...seen, participant: "external:opencode:s1" }], "base", 3_601_000, () => undefined).detail).toBe("No word from it lately. It gets comments if it waits for them again.");
+  expect(agentStatus([{ ...seen, waiting: false }], "base", 30_000, () => undefined)).toMatchObject({ title: "Codex is attached, not waiting", detail: "It reads comments at its next turn." });
+  expect(agentStatus([{ ...seen, kind: "task", taskId: "t-1", participant: "task:t-1", holder: { taskState: "done", worktreeExists: true } }], "base", 3_601_000, () => "codex").title).toBe("Codex is attached, not waiting");
 });
 
 test("the send bar sends the drafts, and has nothing to send without one", async () => {
@@ -431,11 +436,12 @@ test("times: the service gives a comment's in seconds", async () => {
   expect(text(root)).not.toContain("1970");
 });
 
-test("queued comments after a reload take their reason from Needs you", async () => {
-  const state = stateWith({ snapshot: { seq: 1, at: 1, tasks: [], attention: [{ id: `canvas_delivery:${PROJECT_ID}/base`, kind: "canvas_delivery", detail: "Its task ended." }] } as never });
+test("queued comments after a reload do not count twice", async () => {
+  const state = stateWith({ snapshot: { seq: 1, at: 1, tasks: [], attention: [{ id: `canvas_delivery:${PROJECT_ID}/base`, kind: "canvas_delivery", detail: "The agent has not picked up 4 comments on “Checkout” yet. pacer keeps trying." }] } as never });
   const { root } = await open({ state, threads: [thread("cth_a", "One", { delivery: "queued" })] });
   await comments(root);
-  expect(text(root)).toContain("Its task ended.");
+  expect(text(root)).toMatch(/1 comment sent .* ago\. pacer keeps trying\./);
+  expect(text(root)).not.toContain("4 comments");
 });
 
 test("Send as I write is a switch for the project, in words; saving then sends", async () => {
@@ -553,6 +559,52 @@ test("I1: an agent's reply while the person writes keeps the same text box, focu
   expect(field(root, "Reply")).toBe(box);
   expect(box.value).toBe("Typing");
   expect(dom!.doc.activeElement as unknown).toBe(box);
+});
+
+test("an agent's reply and what becomes of sent comments are announced; what the person does is not repeated", async () => {
+  const a = thread("cth_a", "One", { delivery: "queued" }), b = thread("cth_b", "Two", { delivery: "draft" });
+  const { root, render, server } = await open({ threads: [a, b] });
+  const said = () => all(root).filter(n => attr(n, "role") === "status").map(text).join("|");
+  expect(said()).not.toContain("Comment 1");
+  let seq = 3;
+  const becomes = async (...next: Thread[]) => { for (const t of next) server[server.findIndex(x => x.id === t.id)] = t; await render(stateWith({ canvas: next.map(t => event(seq++, "canvas_comment", t)) })); };
+  await becomes({ ...a, rev: 2, delivery: "delivered" });
+  expect(said()).toContain("Comment 1 delivered");
+  await becomes({ ...agentReply({ ...a, delivery: "read" }, 3) });
+  expect(said()).toContain("Codex replied to comment 1");
+  await becomes({ ...agentReply(a, 4), delivery: "addressed", state: "addressed" }, { ...b, rev: 1, delivery: "queued" });
+  expect(said()).toContain("Comment 1 addressed");
+  expect(said()).not.toContain("omment 2");
+});
+
+test("text being written asks before the page is left, and only then", async () => {
+  const t = thread("cth_a", "One", { delivery: "read" }), leaving = new Set<(e: unknown) => void>();
+  const o = await open({ threads: [t] }), w = g.window as Ev;
+  w.addEventListener = (type: string, f: (e: unknown) => void) => { if (type === "beforeunload") leaving.add(f); };
+  w.removeEventListener = (type: string, f: (e: unknown) => void) => { if (type === "beforeunload") leaving.delete(f); };
+  const asks = () => { let stopped = false; for (const f of leaving) f({ preventDefault() { stopped = true; } }); return stopped; };
+  await openRow(o.root, 1);
+  expect(asks()).toBe(false);
+  await write(field(o.root, "Reply")!, "Half a thought");
+  expect(asks()).toBe(true);
+  await write(field(o.root, "Reply")!, "");
+  expect(asks()).toBe(false);
+});
+
+test("the words beside the Send as I write switch turn it", async () => {
+  const { root } = await open();
+  await comments(root);
+  const label = must(all(root).find(n => n.tagName === "label" && text(n) === "Send as I write"), "label"), box = must(all(root).find(n => attr(n, "role") === "switch"), "switch");
+  const id = attr(box, "id") ?? (box as unknown as { id?: string }).id;
+  expect(id).toBeTruthy();
+  expect(attr(label, "for") ?? (label as unknown as { htmlFor?: string }).htmlFor ?? attr(label, "htmlFor")).toBe(id!);
+});
+
+test("U1: the send bar is below the list, never over an open thread's buttons; small screens get touch targets", async () => {
+  const css = await Bun.file(new URL("../app/src/screens/canvas/canvas.css", import.meta.url)).text();
+  expect(css).not.toContain("sticky; bottom");
+  expect(css).toMatch(/\.cv-comments__list \{[^}]*overflow: auto/);
+  expect(css).toMatch(/max-width: 767px[\s\S]*\.pc-disclosure > summary \{ min-height: var\(--control-touch\)/);
 });
 
 test("I1: a conflict caused by an agent's reply says so, and the text is kept", async () => {

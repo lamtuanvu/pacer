@@ -237,7 +237,7 @@ button.pc-comment-pin{cursor:pointer}
 .pc-comment-pin__mark{position:absolute;top:calc(var(--space-1\.5) * -1);right:calc(var(--space-1\.5) * -1);display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:var(--size-12);height:var(--size-12);border-radius:var(--radius-full);background:var(--ink);color:var(--ink-on-ink);font-size:var(--type-label-size);line-height:var(--type-label-line)}
 .pc-comment-pin--resolved .pc-comment-pin__mark{background:var(--ink-muted)}
 .pc-comment-pin--changed .pc-comment-pin__mark{border:1px solid var(--warn-fg);background:var(--warn-bg);color:var(--warn-fg)}
-@media(pointer:coarse){button.pc-comment-pin::after{content:"";position:absolute;left:50%;top:50%;width:var(--control-touch);height:var(--control-touch);transform:translate(-50%,-50%)}}
+@media(pointer:coarse),(max-width:767px){button.pc-comment-pin::after{content:"";position:absolute;left:50%;top:50%;width:var(--control-touch);height:var(--control-touch);transform:translate(-50%,-50%)}}
 .pc-dialog--sheet{width:100%;max-width:100%;margin:auto 0 0;border-width:1px 0 0;border-radius:var(--radius-lg) var(--radius-lg) 0 0;padding:var(--space-4)}
 .pc-dialog--sheet .pc-dialog__head{margin-bottom:var(--space-3)}
 .pc-dialog-popover{position:fixed;inset:auto auto calc(var(--size-28) + var(--space-2)) var(--space-3);margin:0;width:min(var(--size-560),calc(100vw - var(--space-6)));max-height:min(70vh,var(--size-560));overflow:hidden;padding:0;border:1px solid var(--line);border-radius:var(--radius-lg);background:var(--surface-card);box-shadow:var(--shadow-popover);color:var(--ink);font-size:var(--type-body-size);line-height:var(--type-body-line)}

@@ -43,6 +43,7 @@ type Keyed = Record<string, unknown>;
 const isObj = (v: unknown): v is Keyed => typeof v === "object" && v !== null && !Array.isArray(v);
 const boardKey = (b: Pick<BoardState, "view" | "id">) => `${b.view}/${b.id}`;
 const errorCode = (e: unknown): string | undefined => isObj(e) && typeof e.code === "string" ? e.code : undefined;
+const REQUEST_LOST = /^(TypeError: )?(Failed to fetch|Load failed|NetworkError)/i;
 const errorText = (e: unknown): string => e instanceof Error ? e.message : String(e);
 
 /** Event data arrives as the entity value ({ id, removed } when gone); the {kind, id, value} envelope is unwrapped. */
@@ -85,7 +86,9 @@ export function canvasStore(client: CanvasClient) {
     const next = await client.call<CanvasProjectState>("canvas.project.get", { id });
     if (ticket !== opening) return;
     if (state.value?.project.id !== next.project.id) { threads.value = []; threadsError.value = null; queuedReason.value = {}; }
-    attachments.value = (next.attachments ?? []).map(a => ({ ...a, seenMs: Date.now() }));
+    // What was known of an agent already is no news of it.
+    const known = attachments.value;
+    attachments.value = (next.attachments ?? []).map(a => ({ ...a, seenMs: known.find(k => k.projectId === a.projectId && k.view === a.view && k.attachedAt === a.attachedAt && k.lastSeenAt === a.lastSeenAt)?.seenMs ?? Date.now() }));
     state.value = next;
   }
   /** Adopt a state a write returned (settled, without preview_base). */
@@ -162,6 +165,20 @@ export function canvasStore(client: CanvasClient) {
       } while (readAgain);
     })().finally(() => { reading = null; });
   }
+  const commentProblem = (op: string, e: unknown): string => {
+    const said = errorText(e);
+    if (REQUEST_LOST.test(said)) return "The service could not be reached. Try again.";
+    return op === "canvas.comment.add" && /^unknown board /.test(said) ? "This board is no longer on the canvas. Your text is kept for another board." : said;
+  };
+  /** Comments whose save failed, by what they say and where: saved again they carry the same id, so one that did arrive is stored once. */
+  const unsure = new Map<string, string>();
+  async function writeOnce(op: string, params: Keyed, what: unknown[]): Promise<CommentResult> {
+    const key = JSON.stringify([op, ...what]), request_id = unsure.get(key) ?? globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    unsure.set(key, request_id);
+    const result = await commentWrite(op, { ...params, request_id });
+    if (result.ok) unsure.delete(key);
+    return result;
+  }
   /** A comment write: what it returns is shown, and a failure is returned, not thrown, so no text is lost. */
   async function commentWrite(op: string, params: Keyed): Promise<CommentResult> {
     try {
@@ -176,14 +193,14 @@ export function canvasStore(client: CanvasClient) {
       return { ok: true, thread: r.thread, batches };
     } catch (e) {
       if (errorCode(e) === "not_allowed" && typeof params.thread === "string" && op === "canvas.comment.setState") refused.value = new Set([...refused.value, params.thread]);
-      if (errorCode(e) !== "conflict" || params.expect_rev === undefined) return { ok: false, message: errorText(e) };
+      if (errorCode(e) !== "conflict" || params.expect_rev === undefined) return { ok: false, message: commentProblem(op, e) };
       await refreshThreads();
       return { ok: false, message: THREAD_CONFLICT_MESSAGE };
     }
   }
   const projectParam = () => ({ id: state.value?.project.id });
-  const addComment = (anchor: Anchor, text: string) => commentWrite("canvas.comment.add", { ...projectParam(), anchor, text });
-  const replyTo = (t: Thread, text: string) => commentWrite("canvas.comment.reply", { thread: t.id, text, expect_rev: t.rev });
+  const addComment = (anchor: Anchor, text: string) => writeOnce("canvas.comment.add", { ...projectParam(), anchor, text }, [state.value?.project.id, anchor, text]);
+  const replyTo = (t: Thread, text: string) => writeOnce("canvas.comment.reply", { thread: t.id, text, expect_rev: t.rev }, [t.id, text]);
   const setThreadState = (t: Thread, to: "open" | "resolved") => commentWrite("canvas.comment.setState", { thread: t.id, state: to, expect_rev: t.rev });
   /** Sends the person's drafts, of the open project unless `project` says; `newAgent` starts a task for them instead of using the attached agent. */
   const sendComments = (o: { project?: string; view?: string; threads?: string[]; newAgent?: boolean } = {}) =>
@@ -192,7 +209,7 @@ export function canvasStore(client: CanvasClient) {
     try {
       adopt(await client.call<ProjectState>("canvas.project.set", { ...projectParam(), send_mode: mode }));
       return { ok: true };
-    } catch (e) { return { ok: false, message: errorText(e) }; }
+    } catch (e) { return { ok: false, message: commentProblem("canvas.project.set", e) }; }
   }
 
   function applyEvent(e: ApiEvent): void {
