@@ -17,7 +17,8 @@ export function CommentLayer({ board, zoom, comments: c }: { board: LaidOutBoard
   const box = pick && (pick.hit ? outlineRect(pick.hit.rect, board, zoom, g.scroll) : { x: 0, y: 0, w: board.w * zoom, h: board.h * zoom });
   const placing = c.composing?.key === board.key ? placePins([{ id: "new", anchor: { boardX: c.composing.point.x, boardY: c.composing.point.y } } as never], board, zoom, { at: { new: { ...c.composing.point, found: "element" } }, scroll: g.scroll }, null).pins[0] : null;
   const title = board.title || board.id;
-  if (c.away.has(board.key)) return <div className="cv-pins"><div className="cv-away"><span>Another page. Comments are paused.</span><Button size="xs" onClick={e => { e.stopPropagation(); c.bringBack(board.key); }}>Back to {title}</Button></div></div>;
+  // The composer on this board says so itself.
+  if (c.away.has(board.key)) return c.composing?.key === board.key ? null : <div className="cv-pins"><div className="cv-away"><span>Another page. Comments are paused.</span><Button size="xs" onClick={e => { e.stopPropagation(); c.bringBack(board.key); }}>Back to {title}</Button></div></div>;
   // A board has its own colours, whatever the canvas's theme: what is drawn over it always looks the same.
   return <div className="cv-pins">
     {box && <div className="cv-outlines" data-theme="light" aria-hidden="true">

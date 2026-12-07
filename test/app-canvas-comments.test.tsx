@@ -545,6 +545,8 @@ test("I1: an agent's reply while the person writes keeps the same text box, focu
   server[0] = agentReply(t);
   await render(stateWith({ canvas: [event(3, "canvas_comment", server[0])] }));
   expect(text(root)).toContain("Which one?");
+  // It stays in the group it was opened in.
+  expect(text(root)).toContain("With the agent 2");
   expect(field(root, "Reply")).toBe(box);
   expect(box.value).toBe("Typing");
   expect(dom!.doc.activeElement as unknown).toBe(box);
@@ -769,6 +771,9 @@ test("I6: when a board is ready it is asked where its comments are", async () =>
   const { root } = await open({ threads: [thread("cth_a", "One", { anchor: { selector: SUBMIT.selector, text: SUBMIT.text } })] });
   await settle(20);
   const board = await load(root, "Sign in · A", [SUBMIT]);
+  await settle(300);
+  board.heard.length = 0;
+  await board.say({ t: "ready", v: 1, size: { w: 1200, h: 800 } });
   await settle(300);
   expect(board.heard.filter(m => m.t === "locate")).toHaveLength(1);
 });
