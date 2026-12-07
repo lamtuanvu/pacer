@@ -14,8 +14,8 @@ export function RunsOnButton({ assistant }: { assistant: Assistant }) {
   // The full view has the meter in its right panel, while that is open.
   const inPanel = !!useFrame()?.right && assistant.onPage, context = inPanel ? null : contextView(assistant.contextFigure)?.short;
   const account = assistant.place?.account ?? status?.account;
-  // The status describes the agent of a chat that runs where the assistant does; another chat's is read.
-  const backend = assistant.place ? assistant.place.backend : status?.backend, here = !!status && account === status.account && (backend ?? status.backend) === status.backend;
+  // The status describes the agent of a chat that runs where the assistant does, unless that agent is gone (no CLI is named); any other is read.
+  const backend = assistant.place ? assistant.place.backend : status?.backend, here = !!status && (!!status.cli || status.backend !== "executor") && account === status.account && (backend ?? status.backend) === status.backend;
   const candidates = useCandidates(assistant.api, !!account && !!status && !here, status?.account);
   if (!account) return null;
   const { agent, name } = answeredBy(account, here ? [{ account, backend: status.backend ?? (status.cli ? "executor" : "pacer"), cli: status.cli, models: [] }] : candidates ?? [], status ?? undefined, assistant.executors, backend);
