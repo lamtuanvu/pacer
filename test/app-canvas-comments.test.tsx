@@ -426,6 +426,8 @@ test("a send error comes up directly above the button that was pressed, once, ea
     // In the new-task notice, directly above the button's row, not up by the Send button.
     expect(after(found()[0]!)).toBe(parent(newTask()));
     expect(newTask().disabled).toBeFalsy();
+    // A second click of a double click can land on the error, which has moved the button down: focus stays where it was.
+    expect((await fire(found()[0]!, "mousedown")).defaultPrevented).toBe(true);
   }
   expect(seen).toEqual([]);
 });
@@ -781,6 +783,34 @@ test("I3, I6: a board that takes focus from a text box loses it again, under the
   await focus(reply);
   await steal(true);
   expect(doc.activeElement).toBe(frame());
+});
+
+test("a board that takes focus does not leave the page scrolled away where the person was", async () => {
+  const listeners: Record<string, ((e: unknown) => void)[]> = {};
+  listening = (t: string, f: (e: unknown) => void) => { (listeners[t] ??= []).push(f); };
+  const { root } = await open({ threads: [thread("cth_a", "One", { delivery: "read" })] });
+  const emit = async (t: string, e: unknown = {}) => { await act(async () => { for (const f of listeners[t] ?? []) f(e); await tick(); }); };
+  await openRow(root, 1);
+  const doc = dom!.doc as unknown as { activeElement: unknown };
+  const frame = () => must(all(root).find(n => n.tagName === "iframe" && attr(n, "title") === "Sign in · A"), "frame");
+  (stage(root) as unknown as Ev).contains = () => true;
+  const box = field(root, "Reply")!, reply = button(root, /^Reply$/);
+  (box as unknown as Ev).matches = (q: string) => /textarea/.test(q);
+  // The page's scroller. A board that takes focus makes the browser scroll its frame into view.
+  const page = { scrollTop: 0, contains: () => true };
+  const focus = async (n: Node) => { doc.activeElement = n; await emit("focusin", { target: n }); };
+  const steal = async () => { const f = frame(); (f as unknown as Ev).tagName = "IFRAME"; (f as unknown as Ev).matches = () => false; doc.activeElement = f; page.scrollTop = 0; await emit("scroll", { target: page }); await emit("blur"); (f as unknown as Ev).tagName = "iframe"; };
+  await focus(reply);
+  // The person scrolled to the end.
+  page.scrollTop = 580; await emit("scroll", { target: page });
+  await steal();
+  expect(doc.activeElement).toBe(reply);
+  expect(page.scrollTop).toBe(580);
+  // Again, and with the person writing.
+  await focus(box);
+  await steal();
+  expect(doc.activeElement).toBe(box);
+  expect(page.scrollTop).toBe(580);
 });
 
 test("I5: leaving comment mode during a slow save neither saves twice nor drops what is written next", async () => {

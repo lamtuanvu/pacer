@@ -20,7 +20,8 @@ export function SendBar({ comments: c }: { comments: Comments }) {
     if (!result) return;
     if (result.ok) setSaid(done); else { setSaid(""); setError({ text: result.message ?? "That did not work.", at }); }
   };
-  const errorAt = (at: string) => error?.at === at ? <p className="cv-error" role="alert">{error.text}</p> : null;
+  // The error moves the button down: a second click of a double click may land on it, and that must not take the focus off the button.
+  const errorAt = (at: string) => error?.at === at ? <p className="cv-error" role="alert" onMouseDown={e => e.preventDefault()}>{error.text}</p> : null;
   // The project is the one shown when the button was pressed, for every view.
   const send = () => run("send", async () => {
     // Exactly the drafts the label counts, not ones made meanwhile in another tab.

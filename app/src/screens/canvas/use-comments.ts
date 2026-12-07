@@ -171,6 +171,13 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
   useEffect(() => {
     if (!enabled) return;
     let last: HTMLElement | null = null, tabbed = 0;
+    // Focus in a frame makes the browser scroll the frame into view, which on a phone is the page. Where the person had it is noted
+    // while no frame has the focus, and put back when the focus goes back.
+    const tops = new Map<Element, number>();
+    const scrolled = (e: Event) => {
+      const el = ((e.target as Document).scrollingElement ?? e.target) as Element | null;
+      if (el && document.activeElement?.tagName !== "IFRAME" && el.contains?.(stageRef.current)) tops.set(el, el.scrollTop);
+    };
     const focused = (e: Event) => { const el = e.target as HTMLElement; if (el.tagName !== "IFRAME") { last = el; tabbed = 0; setWriting(isWriting(el)); } };
     const key = (e: KeyboardEvent) => { if (e.key === "Tab") tabbed = Date.now(); };
     // Only once the browser has settled where focus went: moving it back any earlier leaves the keys with the board.
@@ -184,13 +191,15 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
       }
       const typing = isWriting(last) && last!.isConnected;
       if (!latest.current.on && !typing && (el.matches(":hover") || Date.now() - tabbed < 500)) return;
+      for (const [at, top] of tops) if (at.scrollTop !== top) at.scrollTop = top;
       if (last?.isConnected) last.focus({ preventScroll: true }); else el.blur();
     });
     document.addEventListener("focusin", focused);
+    document.addEventListener("scroll", scrolled, true);
     document.addEventListener("keydown", key, true);
     document.addEventListener("focusout", blurred);
     window.addEventListener("blur", blurred);
-    return () => { document.removeEventListener("focusout", blurred); document.removeEventListener("focusin", focused); document.removeEventListener("keydown", key, true); window.removeEventListener("blur", blurred); };
+    return () => { document.removeEventListener("focusout", blurred); document.removeEventListener("focusin", focused); document.removeEventListener("scroll", scrolled, true); document.removeEventListener("keydown", key, true); window.removeEventListener("blur", blurred); };
   }, [enabled]);
 
   // --- Comment mode, picking and the composer -----------------------------------
