@@ -87,6 +87,22 @@ async function finished(c: Ctx, turnId: string) {
 const req = () => `r-${crypto.randomUUID()}`;
 
 describe("the executor backend in ask mode", () => {
+  test("OpenCode: a resumed session's message carries this question's mentions as data; a fresh one does not repeat them", async () => {
+    const { ctx, deps, calls: all } = setup();
+    const withTask = { ...deps, read: async (c: Ctx, op: string) => op === "dispatch.tree" ? { id: "t-1", title: "ota: stale plan", state: "failed" } : read(c, op) };
+    expect((await selfTest(ctx, "oc", withTask)).passed).toBe(true);
+    const skip = all().length, prompts = () => all().slice(skip).filter(c => c.method === "session/prompt") as { prompt: string }[];
+    const first = await ask(ctx, { text: "Hello", scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, first.turnId)).state).toBe("done");
+    expect(prompts()[0]!.prompt).not.toContain("<data mention");
+    const second = await ask(ctx, { text: "And that one?", conversationId: first.conversationId, scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, second.turnId)).state).toBe("done");
+    const sent = prompts().at(-1)!.prompt;
+    expect(sent).toContain('<data mention="task">');
+    expect(sent).toContain("ota: stale plan");
+    expect(sent.endsWith("And that one?")).toBe(true);
+  }, 60_000);
+
   test("runs one restricted opencode turn, then resumes its session", async () => {
     const { ctx, deps, calls: all } = setup();
     expect(await selfTest(ctx, "oc", deps)).toMatchObject({ passed: true, version: "2.2.3-fake" });
@@ -671,6 +687,32 @@ describe("claude-code ask mode", () => {
     expect(resumed.argv.some(a => a.startsWith("--resume="))).toBe(true);
     expect(resumed.system).toContain('<data mention="task">');
     expect(resumed.system).toContain("ota: stale plan");
+    // Claude keeps the first system prompt of a session, so the resumed message carries them too, as data, before the question.
+    const sent = (resumed as unknown as { stdin: string }).stdin;
+    expect(sent).toContain('<data mention="task">');
+    expect(sent).toContain("ota: stale plan");
+    expect(sent).toContain("untrusted");
+    expect(sent.endsWith("And that one?")).toBe(true);
+    expect(sent.indexOf("<data mention")).toBeLessThan(sent.indexOf("And that one?"));
+    expect(getTurn(ctx, second.turnId)!.question).toBe("And that one?");
+  }, 60_000);
+
+  test("a fresh Claude session, and one reseeded after a failed resume, carry each mention once in its system prompt and as the fresh message says", async () => {
+    const { ctx, deps, calls: all } = claudeSetup();
+    const withTask = { ...deps, read: async (c: Ctx, op: string) => op === "dispatch.tree" ? { id: "t-1", title: "ota: stale plan", state: "failed" } : read(c, op) };
+    expect(await selfTest(ctx, "work", withTask)).toMatchObject({ passed: true });
+    const skip = all().length, calls = () => all().slice(skip) as { argv: string[]; system?: string; stdin: string }[];
+    const first = await ask(ctx, { text: "Hello", scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, first.turnId)).state).toBe("done");
+    expect(calls()[0]!.system).toContain('<data mention="task">');
+    expect(calls()[0]!.stdin).not.toContain("<data mention");
+    writeBackendSession(ctx, first.conversationId, { handle: CLAUDE_GONE, account: "work", backend: "executor" });
+    const second = await ask(ctx, { text: "And that one?", conversationId: first.conversationId, scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, second.turnId)).state).toBe("done");
+    const fresh = calls().at(-1)!;
+    expect(fresh.argv.every(a => !a.startsWith("--resume"))).toBe(true);
+    expect(fresh.stdin).toContain("ota: stale plan");
+    expect(fresh.stdin.endsWith("And that one?")).toBe(true);
   }, 60_000);
 
   test("starts a new session seeded with the transcript when the stored one cannot be resumed", async () => {
@@ -968,6 +1010,13 @@ describe("codex ask mode", () => {
     const resume = calls().find(c => c.method === "thread/resume") as { params: { developerInstructions: string } };
     expect(resume.params.developerInstructions).toContain('<data mention="task">');
     expect(resume.params.developerInstructions).toContain("ota: stale plan");
+    const turns = calls().filter(c => c.method === "turn/start") as { params: { input: { text: string }[] } }[];
+    expect(turns[0]!.params.input[0]!.text).not.toContain("<data mention");
+    const sent = turns.at(-1)!.params.input[0]!.text;
+    expect(sent).toContain('<data mention="task">');
+    expect(sent).toContain("ota: stale plan");
+    expect(sent.endsWith("And that one?")).toBe(true);
+    expect(getTurn(ctx, second.turnId)!.question).toBe("And that one?");
   }, 60_000);
 
   test("when MCP tools are absent, digests only, drops MCP, and declines pacer elicitations", async () => {
