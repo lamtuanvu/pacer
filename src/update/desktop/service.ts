@@ -3,19 +3,19 @@ import {readAdoption,listAdoptions} from "./adoption-store";
 import {adoptionPending} from "./adoption-state";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
 import { compareVersions } from "../version";
-import { defaultPauseDeps, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
+import { defaultPauseDeps, hasPaused, resumePaused, type PauseDeps } from "./pause";
 import { updateChannel } from "../channel";
 import * as admission from "./admission";
 import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
 import { AdapterError, runAdapterCommand, type AdapterFailure, type AdapterRequest, type PreparedFrame, type VerifiedPipeFactory } from "./adapter";
 import { cancelRestart, checkDue, checksEnabled, reconcileStaleCandidate, rememberRequest, replayRequest, requestRestart, updateStatus } from "./policy";
 import { readUpdate, writeUpdate } from "./store";
-import { assertIdentifier, type Installation, type UpdateRecord, type UpdateRequest, type RestartRequest, type UpdateStatus, type UpdateAction, type Blocker } from "./types";
+import { assertIdentifier, type Installation, type UpdateRecord, type UpdateRequest, type RestartRequest, type UpdateStatus, type UpdateAction } from "./types";
 
 /** Internal proof from local signature/process/service verification. Never construct from public client registration or environment paths. */
 export interface VerifiedNativeSession {
@@ -116,15 +116,6 @@ export const desktopUpdateCancel = (ctx: Ctx, request: UpdateRequest): Promise<U
 export const desktopUpdateConfigure = (ctx: Ctx, request: UpdateRequest & { autoDownload: boolean }): UpdateStatus => desktopUpdateRuntime(ctx).configure(request);
 
 type Active = { controller: AbortController; previous: UpdateRecord; phase: "checking" | "downloading" | "reserved" | "recovering"; transactionId: string | null };
-/** When the bundle's executables last changed (latest ctime, epoch seconds); undefined when unreadable. */
-export function bundleInstalledSince(appPath: string): number | undefined {
-  let latest: number | undefined;
-  for (const path of ["Contents/MacOS/pacer", "Contents/Resources/pacer", "Contents/Resources/pacer-core"]) {
-    try { const ctime = statSync(join(appPath, path)).ctimeMs / 1000; latest = latest === undefined ? ctime : Math.max(latest, ctime); }
-    catch { /* A missing executable does not date the install. */ }
-  }
-  return latest === undefined ? undefined : Math.floor(latest);
-}
 export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdateDeps = {}): DesktopUpdateRuntime {
   const native = deps.native ?? unavailableNative, gate = deps.admission ?? admission;
   const clock = deps.clock ?? { nowS: () => Date.now() / 1000, monotonicMs: () => performance.now(), bootId: () => ownProcessIdentity()?.bootId ?? "" };
@@ -140,8 +131,6 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const checkRetries = new Map<string, { count: number; retryAt: number }>();
   /** Transactions whose commit already asked older runners to hand over in this service. */
   const handedOver = new Set<string>();
-  /** When each waiting transaction was first seen, on monotonic time; drives the never-wait-forever levels. */
-  const waitStarted = new Map<string, number>();
   const pauseDeps = deps.pause ?? defaultPauseDeps;
   let resuming = false;
   const handover = deps.handover ?? (async (c: Ctx) => {
@@ -497,7 +486,8 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   };
   /** Resume tasks paused for an update once no installation has one in flight (committed, rolled back or cancelled). */
   const resumeWhenSettled = async () => {
-    if (resuming || !hasPaused(ctx())) return;
+    // Only work an earlier version paused: 0.21.1 to 0.21.4 stopped tasks after two minutes of waiting.
+    if (resuming || !hasPaused(ctx()) || admission.admissionReserved(ctx())) return;
     // Stored records count too: a service restarted without its desktop still resumes.
     for (const id of new Set([...known.keys(), ...storedInstallationIds(ctx())])) {
       if (active.has(id) || pendingPhase(record(id))) return;
@@ -524,14 +514,10 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     if (!session || value.requesterBootId !== clock.bootId() || value.requestedBy !== session.desktopClientId || waitingSessions.get(tx) !== session.sessionId) { revokeWaiting(id); return; }
     await native.reverify(session);
     if (!isCurrent(session) || stopped) { revokeWaiting(id); return; }
-    const survivors = admission.survivorSupport(installation(id).version, value.candidate?.version);
-    if (!waitStarted.has(tx)) waitStarted.set(tx, clock.monotonicMs());
-    const level = waitLevel(clock.monotonicMs() - waitStarted.get(tx)!);
-    // Work that cannot survive the swap is paused after the grace period and resumed afterwards.
-    if (level >= 1 && installation(id).ownership !== "attached") await pauseForUpdate(ctx(), value.blockers, pauseDeps);
-    const force = level >= 1 ? { level: level as 1 | 2, ignorable: (blocker: Blocker) => ignorableBlocker(ctx(), blocker, level, pauseDeps) } : undefined;
-    const installedSince = bundleInstalledSince(installation(id).appPath);
-    const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors, target: value.candidate?.version, ...(force ? { force } : {}), ...(installedSince !== undefined ? { installedSince } : {}) });
+    // Wait for all open work. Nothing runs through the swap: the installer deletes the replaced bundle, after which
+    // macOS cannot identify a process started from it and the helper's later checks fail. Nothing is stopped
+    // automatically either: that lost and corrupted tasks and workflows.
+    const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors: false, target: value.candidate?.version });
     value = record(id);
     if (value.phase !== "waiting" || value.transactionId !== tx || !isCurrent(session) || stopped) {
       if (reservation.reserved) await release(id, tx);
