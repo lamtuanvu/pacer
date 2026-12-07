@@ -48,17 +48,21 @@ Firefox skips loopback in WebRTC unless `media.peerconnection.ice.loopback` is t
 
 ## Known gaps
 
-Found with about 200 loopback probes on 2026-12-07 (Chromium 158 and 159, Firefox 161, WKWebView on macOS 27). WebKitGTK was not run.
-In the canvas, none of them lets a board send a request with content to another host.
+Checked on 2026-12-07 with about 200 loopback probes (Chromium 145 and 159, Firefox 161, WKWebView on macOS 27) and with real clicks
+(Chromium 145, Firefox 161) and keys (Chromium 145). Real clicks in WKWebView, the desktop app and WebKitGTK were not tested. A probe set shows
+what was tried, not that nothing else exists. Treat a board from someone you do not trust as a web page that can see what is on the board.
 
 1. **Firefox: a board can make the browser open a connection to a host it names**, by focusing a link to it. No request is
    sent, but the host name is looked up, and a name can spell out data. The same is true of Chromium without
    `Connection-Allowlist` support (145 has none, 158 does) when a board navigates its own frame, although the frame refuses the page.
 2. **Firefox and WebKit: a preview address opened by itself, outside the canvas**, can navigate to any site, with data in the
-   address. Nothing in the app opens one, and a board cannot.
+   address. The app does not open one, and the guard stops modified and middle clicks on links between boards, but a person can
+   (gap 4).
 3. **Desktop app: a board can send its frame to `/canvas-preview/` on another port of this machine** (SEC-8 allows any port,
    because the service's own can change). Only a program already running here could be listening.
-4. **A person's own click** on a link a board placed may open a connection to its host in WebKit and Firefox.
+4. **What a person does with a link on a board.** "Open in new tab" from the context menu, or dragging a link to the tab bar, opens
+   any address the board chose, with data in it, or opens a board by itself (gap 2). No script can stop either. A plain
+   click on a link to another host sends no request, but the browser may connect to the host.
 5. Name lookups themselves (`dns-prefetch`) were not observed. Responses carry `X-DNS-Prefetch-Control: off`.
 
 `manual` means the board cannot see the outcome itself; the person checks it as the row says and records it.

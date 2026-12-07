@@ -440,6 +440,20 @@ test("no board code can come before the guard, however the first tags are writte
   }
 });
 
+test("a board is served with no link, srcdoc or declarative shadow root, live and ?rev", async () => {
+  const { ctx, root, project, url } = await serve();
+  const board = `<!doctype html><link rel=preconnect href="//x"><iframe srcdoc="x"></iframe><p><template shadowrootmode=open></template></p>`;
+  writeFileSync(join(root, "a.html"), board);
+  const sha = createHash("sha256").update(board).digest("hex");
+  recordRevision(ctx, { projectId: project.id, view: "base", file: "a.html", hash: sha, author: "test", at: 1 }, new TextEncoder().encode(board));
+  for (const path of ["a.html", `a.html?rev=${sha}`]) {
+    const res = await fetch(url(path)), html = (await res.text()).replace(BRIDGE_TAG, "");
+    expect({ path, status: res.status }).toEqual({ path, status: 200 });
+    expect(html).toContain("<iframe");
+    expect(html).not.toMatch(/<link|srcdoc=|shadowrootmode=/i);
+  }
+});
+
 test("a UTF-16 board is served as UTF-8 with the guard", async () => {
   const { root, url } = await serve();
   const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("<!doctype html><p>h\u00ef</p>", "utf16le")]);
