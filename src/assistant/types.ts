@@ -62,4 +62,5 @@ export interface TurnView {
   /** The turn's journal, in `seq` order: always at least its question. */
   items: JournalItem[];
 }
-export interface ConversationView { id: string; title: string; updatedAt: number; turns: number }
+/** `account` is the one that answered last (null before any turn is stored); `running` is whether that turn is still being answered. */
+export interface ConversationView { id: string; title: string; updatedAt: number; turns: number; account: string | null; running: boolean }

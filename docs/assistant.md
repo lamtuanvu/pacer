@@ -116,6 +116,20 @@ while a proposal needs your answer, and it does not send on its own after you pr
 after an ask that failed (for example at the daily limit): the card says why, and **Send now**, or a question the
 assistant takes, resumes.
 
+## Chats and the full view
+
+The button with the chat's title opens your chats, newest first, each with the mark of the account that answered last and
+either the time or "answering now". Choosing one shows it; a chat you leave while it is being answered keeps going, and is
+followed again when you return. Every chat keeps its own draft, queued follow-ups and proposals. A follow-up queued in a
+chat you left is asked when you come back to it, if the answer it waited for finished. The assistant still answers one
+question at a time, so a question in another chat is refused until then. **New chat** starts an empty one.
+
+**Full view** opens the same chat as a page (`#/assistant`), in the repository you were in, with **Fork chat**, which
+copies the chat and shows the copy. The chats are in the left panel, where you can search them; where that is closed, or the
+window has no room for it, they are a menu. **Back to sheet** returns to the page you came from with the sheet open. The
+sheet and the page are one assistant: what you typed, the running answer and the queue carry over. On the page ⌘J (Ctrl-J)
+goes to the composer, and the "Ask pacer" pill is hidden.
+
 ## Limits, history and cost
 
 Defaults: 32,000 input and 8,000 output tokens per question, 6 tool rounds, one question at a time, 50 a day. History is
@@ -138,6 +152,22 @@ executor, an Insights row for assistant use, and a native agent CLI backend.
 JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journal item> }`, `{ "snapshot": [<journal item>, …] }` or
 `{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`. Other windows
 learn that History changed from an `assistant` event that carries no text.
+
+### Chats and forks
+
+`assistant.conversations` lists chats newest first. Each row has `id`, `title`, `updatedAt`, `turns`, the `account` that
+answered last (null before any turn) and `running`, whether that newest turn is still being answered. The app draws the
+agent mark from the account: if the account can answer both through pacer's agent and through an agent CLI, the mark is the
+one the assistant is set to now.
+
+`assistant.fork { id, uptoTurnId? }` copies a chat into a new one titled "<title> (copy)" and returns
+`{ conversationId }`. It copies the turns up to and including `uptoTurnId` (all when absent) with their journal items, in
+one transaction, under new turn and item ids. The copy has no backend session (its first turn starts a fresh one), no usage
+rows (a fork is not a question, so nothing counts toward `turnsPerDay`), no running turn, and no proposal still waiting for
+an answer: a pending or stale one, and the proposal item that points at it, stay with the original so it does not wait in
+two chats. Links the answer offers and the receipts of settled cards are copied; a failed one can be tried again from the
+copy, under the same revision check as in the original. An unknown chat, or a turn that is not in it, is `not_found`. Executors
+cannot use it, like every `assistant.*` op.
 
 ### The journal
 

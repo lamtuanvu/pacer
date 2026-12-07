@@ -8,6 +8,7 @@ import { initialState } from "../../app/src/data/store";
 import { resolveRoute, type Route } from "../../app/src/router";
 import { attachKeyRegistry } from "../../app/src/keys/registry";
 import { keys } from "../../app/src/keys/instance";
+import { AssistantSlot } from "../../app/src/screens/assistant/AssistantSlot";
 import { Page, PageBody, Section } from "../../app/src/ds/Page";
 import { Button } from "../../app/src/ds/Button";
 import { Prose } from "../../app/src/ds/Prose";
@@ -22,10 +23,10 @@ import { followLimits } from "../../app/src/shell/assistant/follow";
 const w = window as any;
 w.refreshes = [] as any[]; w.refreshed = false;
 w.settingsCalls = []; w.asked = [] as any[]; w.recorded = [] as any[]; w.selftestCalls = [] as any[];
-w.assistantStatus = { available: !location.search.includes("unconfigured"), configured: !location.search.includes("unconfigured"), account: "localmodel", limits: {}, today: { turns: 0, input: 0, output: 0 } };
+w.assistantStatus = { available: !location.search.includes("unconfigured"), configured: !location.search.includes("unconfigured"), account: "localmodel", limits: {}, today: { turns: 0, input: 0, output: 0 }, retention: { days: 30 } };
 w.assistantSettings = { rev: 4, backend: "pacer", account: null };
 const mode = (name: string) => location.search.includes(name);
-const withExecutors = location.search.includes("executors");
+const withExecutors = location.search.includes("executors") || location.search.includes("chats");
 const card = { id: "card-1", op: "dispatch.retry", params: { id: "t-20261028-101010-ab12", expect_rev: 3 }, title: "Retry task", summary: "Retry “ota: stale plan” as a new attempt in the same worktree when it still exists, on the executor pacer routes it to.", editable: [{ name: "feedback", label: "Feedback for the new attempt", value: "" }], why: mode("longwhy") ? "It failed on a removed worktree. ".repeat(30) : "It failed on a removed worktree.", state: "pending" };
 const card2 = { ...card, id: "card-2", op: "dispatch.stop", params: { id: "t-20261028-101010-cd34", expect_rev: 1 }, title: "Stop task", summary: "Stop “ota: stale plan” and free its worktree.", editable: [], why: "" };
 // What the host draws for a card when it knows the task (`?facts`).
@@ -56,7 +57,47 @@ w.convOf = {} as Record<string, string>; w.texts = {} as Record<string, string>;
 const controllers = new Map<string, { send: (f: unknown) => void; close: () => void }>();
 w.finishTurn = (id: string, state = "done") => { w.turnStates[id] = state; finished.add(id); const c = controllers.get(id); if (c) { c.send({ done: { state } }); c.close(); controllers.delete(id); } };
 const runningIds = () => [...Object.keys(w.texts), "turn-run"].filter(id => !finished.has(id) && (id !== "turn-run" || mode("running")));
+// `?chats`: several chats kept by the stub service, each with its own turns. Used with `?hold`.
+const at = Math.floor(Date.now() / 1000);
+const past = (conv: string, n: number, text: string, answer: string, extra: Record<string, unknown> = {}) => { const id = `turn-${conv}-${n}`; return { ...turn(text, id), conversationId: conv, answer, items: journal(id, text, answer), cards: [], citations: [], ...extra }; };
+w.chats = [
+  { id: "conv-a", title: "What needs me today", updatedAt: at - 30, turns: 1, account: "oc" },
+  { id: "conv-b", title: "Why reviews pile up on Mondays and what would spread them out across the rest of the working week", updatedAt: at - 60, turns: 1, account: "claude-digest" },
+  { id: "conv-c", title: "Retry the failed updater", updatedAt: at - 12 * 86400, turns: 1, account: "gone-account" },
+] as any[];
+w.book = {
+  "conv-a": [past("conv-a", 1, "What needs me today?", "Nothing needs you.")],
+  "conv-b": [past("conv-b", 1, "Why do reviews pile up?", "Most tasks finish on Sunday.")],
+  "conv-c": [past("conv-c", 1, "Retry the updater", "I suggest a retry.", { cards: mode("two") ? [{ ...card }, { ...card2 }] : [{ ...card }] })],
+} as Record<string, any[]>;
+w.calls = [] as { op: string; params: any }[];
+const asked = (conv: string) => Object.keys(w.texts).filter(id => w.convOf[id] === conv).map(id => finished.has(id) ? turn(w.texts[id], id) : running(id, w.texts[id]));
+async function chatCall(op: string, params: any): Promise<any> {
+  w.calls.push({ op, params });
+  if (op === "assistant.conversations") {
+    if (w.listDelay) await new Promise(r => setTimeout(r, w.listDelay));
+    if (w.failList) throw new ApiError("unavailable", "down");
+    for (const id of Object.values(w.convOf) as string[]) if (!w.chats.some((c: any) => c.id === id)) w.chats.push({ id, title: w.texts[Object.keys(w.convOf).find(t => w.convOf[t] === id)!], updatedAt: at + 10, turns: 1, account: "localmodel" });
+    const rows = w.chats.map((c: any) => ({ ...c, running: asked(c.id).some(t => t.state === "running") })).sort((x: any, y: any) => y.updatedAt - x.updatedAt);
+    return { conversations: rows.filter((c: any) => params.before === undefined || c.updatedAt < params.before).slice(0, params.limit ?? 30) };
+  }
+  if (op === "assistant.conversation") {
+    const turns = [...(w.book[params.id] ?? []), ...asked(params.id)];
+    if (w.convDelay?.[params.id]) await new Promise(r => setTimeout(r, w.convDelay[params.id]));
+    if (w.failConversation === params.id) throw new ApiError("unavailable", "That chat could not be read.");
+    return { turns };
+  }
+  if (op === "assistant.fork") {
+    if (w.forkDelay) await new Promise(r => setTimeout(r, w.forkDelay));
+    if (w.failFork) throw new ApiError("not_found", "Unknown conversation.");
+    const from = w.chats.find((c: any) => c.id === params.id);
+    w.chats.push({ ...from, id: "conv-copy", title: `${from.title} (copy)`, updatedAt: at + 100 });
+    w.book["conv-copy"] = w.book[params.id].map((t: any) => ({ ...t, id: `${t.id}-copy`, conversationId: "conv-copy", items: t.items.map((i: any) => ({ ...i, id: `${i.id}-copy`, turnId: `${t.id}-copy` })) }));
+    return { conversationId: "conv-copy" };
+  }
+}
 const api = { async call(op: string, params: any) {
+  if (mode("chats") && ["assistant.conversations", "assistant.conversation", "assistant.fork"].includes(op)) return chatCall(op, params);
   if (op === "assistant.settings.get") return w.assistantSettings;
   if (op === "assistant.settings.set") {
     w.settingsCalls.push(params);
@@ -173,6 +214,8 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       controllers.set(id, { send, close: () => c.close() });
       send({ snapshot: question }); send({ status: "Thinking…" });
       if (finished.has(id)) w.finishTurn(id, w.turnStates[id]);
+      // `?hold&stall`: each stream drops at once, so the poll limit set below is soon reached while the turn still runs.
+      else if (mode("stall")) setTimeout(() => { if (controllers.delete(id)) c.close(); }, 50);
     } else if (mode("deltas")) {
       send({ status: "Thinking…" });
       for (let n = 1; n <= 5; n++) setTimeout(() => send({ delta: `piece ${n} ` }), n * 120);
@@ -202,7 +245,7 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   } });
   return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
 }) as typeof fetch;
-const state = { ...initialState(), connected: true, snapshot: fixture as any, features: { readModel: true, ops: new Set(["assistant.status"]) } };
+const state = { ...initialState(), connected: true, snapshot: fixture as any, features: { readModel: true, ops: new Set(["assistant.status", "assistant.fork"]) } };
 if (mode("stall")) followLimits.rounds = 2;
 if (mode("deadreads")) Object.assign(followLimits, { readFailures: 2, backoffMs: 50 });
 w.swapped = [] as string[];
@@ -222,14 +265,20 @@ function App() {
   const [current, setCurrent] = useState<typeof api>(api);
   w.swapApi = () => setCurrent({ ...api, call: (op: string, params: any) => { w.swapped.push(op); return api.call(op, params); } });
   const [hash, setHash] = useState(location.hash || "#/dispatch");
-  useEffect(() => { const update = () => setHash(location.hash); addEventListener("hashchange", update); keys.setScope((resolveRoute(hash) as Route).name); return () => removeEventListener("hashchange", update); }, [hash]);
+  useEffect(() => { const update = () => setHash(location.hash); addEventListener("hashchange", update); update(); keys.setScope((resolveRoute(hash) as Route).name); return () => removeEventListener("hashchange", update); }, [hash]);
   const route = resolveRoute(hash) as Route;
   const [connected, setConnected] = useState(true);
   w.setConnected = setConnected;
-  const shown = connected ? state : { ...state, connected };
+  w.hash = hash;
+  const [ended, setEnded] = useState(false), [ops, setOps] = useState(state.features.ops);
+  w.endSession = () => setEnded(true); w.ops = ops; w.setOps = (names: string[]) => setOps(new Set(names));
+  // `bump` is another window's change to the chats, as the service's event reports it.
+  const [changes, setChanges] = useState(0);
+  w.bump = () => setChanges(n => n + 1);
+  const shown = { ...state, invalidations: { assistant: changes }, connected, sessionEnded: ended, features: { ...state.features, ops } };
   return <TaskContext.Provider value={{ api: current as any, state: shown }}><NavigationProvider route={route}>
     <Layout route={route} state={shown} title="Dispatch">
-      <Page width="full">{late && <LateScreen />}<PageBody><Section title="Work" description="Sample page."><Button>Sample action</Button></Section></PageBody></Page>
+      {route.name === "assistant" ? <AssistantSlot /> : <Page width="full">{late && <LateScreen />}<PageBody><Section title="Work" description="Sample page."><Button>Sample action</Button></Section></PageBody></Page>}
     </Layout>
   </NavigationProvider></TaskContext.Provider>;
 }

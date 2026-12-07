@@ -897,6 +897,25 @@
       },
       "additionalProperties": false
     },
+    "AssistantForkParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "uptoTurnId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
     "AssistantSelftestParams": {
       "type": "object",
       "properties": {

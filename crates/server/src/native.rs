@@ -1130,6 +1130,10 @@ static OPS: &[NativeOp] = &[
         call: assistant_ops::assistant_turn,
     },
     NativeOp {
+        name: "assistant.fork",
+        call: assistant_ops::assistant_fork,
+    },
+    NativeOp {
         name: "assistant.delete",
         call: assistant_ops::assistant_delete,
     },
