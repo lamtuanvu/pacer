@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { eventsSince } from "../src/api/events";
 import { join } from "node:path";
 import { fakeCtx, tmpDir } from "./helpers";
-import { getProject, listRevisions, openProject } from "../src/canvas/store";
+import { closeProject, getProject, listRevisions, openProject } from "../src/canvas/store";
 import { forgetProjectState, projectState, publishScan, scanProject, writeProjectIndex, type CanvasEvent } from "../src/canvas/scan";
 import { BOARD_FILE_LIMIT } from "../src/canvas/files";
 import type { BoardEntry } from "../src/canvas/schema";
@@ -168,6 +168,16 @@ test("two publishers cannot publish an older board state after a newer one (R21)
   // Events are computed under the lock: the last state appended is the newest.
   expect(appended.at(-1)).toBe(sha("<p>v3</p>"));
   expect(appended).not.toContain(sha("<p>v2</p>"));
+});
+
+test("a scan of a closed project publishes nothing, so a late watcher scan cannot re-add it", async () => {
+  const { ctx, root, project } = setup();
+  writeFileSync(join(root, "a.html"), "<p>one</p>");
+  closeProject(ctx, project.id);
+  writeFileSync(join(root, "a.html"), "<p>two</p>");
+  let sends = 0;
+  expect(await publishScan(ctx, project.id, () => { sends += 1; })).toBe(true);
+  expect(sends).toBe(0);
 });
 
 test("a board file that is not UTF-8 is listed and its revision round-trips byte for byte (QA-1)", () => {

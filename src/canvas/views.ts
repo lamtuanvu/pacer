@@ -128,7 +128,7 @@ export interface ProjectPlace { root: string; repo: string | null; relPath: stri
 /**
  * The identity of the project in `folder`: the repository's shared git directory and the
  * folder's path inside its checkout. The base folder is the main checkout's copy when it
- * exists, else `folder` itself. `opened` is set when `folder` lies in another checkout.
+ * holds a canvas.json, else `folder` itself. `opened` is set when `folder` lies in another checkout.
  */
 export function projectPlace(folder: string): ProjectPlace {
   const top = gitToplevel(folder);
@@ -139,10 +139,15 @@ export function projectPlace(folder: string): ProjectPlace {
   const realMain = main ? realOr(main) : null;
   if (realMain && realMain !== top) {
     const copy = join(realMain, relPath);
-    if (isDirectory(copy)) return { root: realOr(copy), repo: realMain, relPath, commonDir, opened: { top } };
+    if (hasIndexFile(copy)) return { root: realOr(copy), repo: realMain, relPath, commonDir, opened: { top } };
   }
   return { root: folder, repo: top, relPath, commonDir, opened: null };
 }
+
+/** Whether `folder` holds a canvas.json (even a malformed one): only then is it a project folder fit to be a base. */
+const hasIndexFile = (folder: string): boolean => {
+  try { return statSync(join(folder, "canvas.json")).isFile(); } catch { return false; }
+};
 
 const realOr = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
 
@@ -163,7 +168,7 @@ export function settleBaseRoot(ctx: Ctx, project: ProjectRow): ProjectRow {
   if (!main) return project;
   const realMain = realOr(main);
   const copy = join(realMain, project.relPath);
-  if (copy === project.root || realOr(copy) === project.root || !isDirectory(copy)) return project;
+  if (copy === project.root || realOr(copy) === project.root || !hasIndexFile(copy)) return project;
   const root = realOr(copy);
   if (!setProjectRoot(ctx, project.id, root, realMain)) return project;
   const oldTop = gitToplevel(project.root);

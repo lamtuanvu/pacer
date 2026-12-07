@@ -119,3 +119,39 @@ test("an executor reaches the project through its own worktree copy and sees onl
   expect(readFileSync(join(mainProject, "canvas.json"), "utf8")).toBe(before);
   expect(JSON.parse(readFileSync(join(sideProject, "canvas.json"), "utf8")).boards.find((b: { id: string }) => b.id === "b").title).toBe("B by the task");
 });
+
+/** A repository whose main checkout has a tracked folder `docs` without canvas.json, and a linked worktree "side". */
+function repoWithPlainFolder() {
+  const base = realpathSync(tmpDir());
+  const main = join(base, "repo");
+  mkdirSync(join(main, "docs"), { recursive: true });
+  writeFileSync(join(main, "docs", "notes.txt"), "x");
+  writeFileSync(join(main, "README"), "x");
+  git(main, "init", "-q", "-b", "main");
+  git(main, "add", ".");
+  git(main, "commit", "-q", "-m", "init");
+  const side = join(base, "side");
+  git(main, "worktree", "add", "-q", "-b", "side", side);
+  return { main, side };
+}
+
+// "docs" exists in the main checkout without canvas.json; "" is the repository root, which always exists there.
+for (const rel of ["docs", ""]) {
+  test(`a project created in a worktree keeps its own folder as base when the main checkout's ${rel ? "folder" : "root"} has no canvas.json`, async () => {
+    const ctx = fakeCtx();
+    const { main, side } = repoWithPlainFolder();
+    const folder = rel ? join(side, rel) : side;
+    const created = await callOp(ctx, "canvas.project.create", { path: folder, name: "New" }, HUMAN) as ProjectState;
+    expect(created.project.root).toBe(folder);
+    expect(created.project.root).not.toBe(rel ? join(main, rel) : main);
+    expect(created.project.indexError).toBeNull();
+    // A board added in the folder shows in the base, and a person can edit it.
+    writeFileSync(join(folder, "canvas.json"), index(["a"]));
+    writeFileSync(join(folder, "a.html"), "<p>a</p>");
+    const got = await callOp(ctx, "canvas.project.get", { id: created.project.id }) as ProjectState;
+    expect(got.project.root).toBe(folder);
+    expect(got.boards.map(b => `${b.view}/${b.id}`)).toEqual(["base/a"]);
+    const set = await callOp(ctx, "canvas.board.set", { id: created.project.id, board: "a", expect_rev: got.project.rev, title: "Renamed" }, HUMAN) as ProjectState;
+    expect(set.boards.find(b => b.id === "a")!.title).toBe("Renamed");
+  });
+}

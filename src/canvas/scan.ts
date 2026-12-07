@@ -311,19 +311,6 @@ async function sent(send: () => unknown): Promise<boolean> {
   }
 }
 
-/**
- * Sends a scan's events. A failed send marks the project, so the next scan re-emits its
- * state, and nothing is lost. Resolves true on success.
- */
-export async function deliverScanEvents(
-  ctx: Ctx, projectId: string, events: CanvasEvent[], send: (events: CanvasEvent[]) => unknown,
-): Promise<boolean> {
-  if (!events.length) return true;
-  const ok = await sent(() => send(events));
-  if (!ok) markScanUnpublished(ctx, projectId);
-  return ok;
-}
-
 /** Whether a scan has anything to publish. */
 const hasChanges = (r: ScanResult): boolean => r.changed.index || r.changed.boards.length > 0;
 
@@ -337,6 +324,8 @@ const hasChanges = (r: ScanResult): boolean => r.changed.index || r.changed.boar
 export async function publishScan(
   ctx: Ctx, projectId: string, send: (events: () => CanvasEvent[]) => unknown, pre?: ScanResult,
 ): Promise<boolean> {
+  // A closed project has no token and nothing to publish: its events would re-add it to the app's list.
+  try { if (!getProject(ctx, projectId)?.token) return true; } catch { return true; }
   let first = pre;
   if (!first) {
     try { first = scanProject(ctx, projectId, { commit: false }); } catch { return true; }
