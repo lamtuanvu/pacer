@@ -448,7 +448,8 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
   stopped.catch(() => undefined);
   live.set(started.turnId, { frames: [], items: new Map(), toolCount: 0, listeners: new Set(), closed: false, cancelled: false, streamed: false, stop, stopped, abort: new AbortController() });
   upsertItem(started.turnId, { id: `${started.turnId}:q`, turnId: started.turnId, kind: "question", text: stored });
-  if (input.seedFrom) notice(started.turnId, readSummary(ctx, started.conversationId) ? "This chat starts from a summary of an earlier one." : "This chat starts without the earlier one's context: that chat has no summary yet.");
+  // A note, best effort: a failed read must not leave the slot held by a turn that never starts.
+  if (input.seedFrom) try { notice(started.turnId, readSummary(ctx, started.conversationId) ? "This chat starts from a summary of an earlier one." : "This chat starts without the earlier one's context: that chat has no summary yet."); } catch { /* the turn still runs */ }
   void runTurn(ctx, started, text, scope, mentions, settings, deps).finally(() => release(ctx, started.turnId));
   return started;
 }

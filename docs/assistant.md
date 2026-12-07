@@ -52,7 +52,7 @@ The turn stream carries `{ "context": { "used", "max", "estimated" } }`. A harne
 own figure (`estimated: false`, `max` is the model's window) and never an estimate. Every other harness sends the host's
 estimate (`estimated: true`): the system text, digest, question and the conversation's answered history, including turns
 too old to be sent, over the account's input limit. With a [summary](#summaries), the history is the summary and the turns after it.
- An estimate counts up to that limit, so it can reach 100%.
+An estimate counts up to that limit, so it can reach 100%.
 
 An answered turn stores its figure with the conversation, returned as `context` by `assistant.conversation` (`null` when
 there is none). An estimate, or a turn that failed, was digest-only or brought no figure, never replaces a figure a CLI reported.
@@ -80,15 +80,21 @@ A summary is one turn on the account the conversation last ran on, with no tools
 limit, so its summary is cut at 4,000 characters. The turn counts against the daily limit and pacing and its usage is
 recorded, but it adds no question, answer or card. If the settings now name another account, the summary is refused.
 
-The old turns go to the model as untrusted data, at most 96 KiB and within the input limit (the longest texts are cut
-first). The summary is redacted before it is cut and stored, and it is sent ahead of the later turns in a `<data summary>`
+The old turns go to the model as untrusted data, at most 96 KiB and within the input limit. The previous summary goes in
+whole; the longest raw texts are cut first, none below 300 bytes. If the turns do not all fit, the summary covers the oldest
+that do and the newer ones stay as they are for the next question or summary. If not even the previous summary and one turn
+fit, the summary is refused. A summary from an agent CLI that ends in an error, even after some text, is refused. The summary is redacted before it is cut and stored, and it is sent ahead of the later turns in a `<data summary>`
 block, as data. It never reaches the event outbox or a log. Storing it also drops the agent's session and the stored
 context figure in the same write, so the next question starts a new session from the summary.
 
 pacer summarises on its own before a question when the conversation is 90% full: of the CLI's own figure when the harness
 reports one and one is stored, else of the estimate. The stream then shows `{ "status": "Summarising earlier messages…" }`
 and the turn's journal gets a `notice`. It does not when a summary would free too little (the question without its history
-is over 80% of the limit), and after a summary, or one that failed, it waits for four more answers. If a summary fails or is
+is over 80% of the limit), and after a summary, or one that failed, it waits for four more answers. A summary that covers
+only part of the chat can leave it over 90%; it then runs again once four more answers wait. The trigger is 90% of the
+limit, but a question sends at most the last 20 answers (24 KiB): between those sizes, on a backend that keeps no session
+of its own (pacer's agent, OpenCode), older answers are in neither the window nor a summary.
+On pacer's agent a summary that reaches the 1,000-token output limit is dropped; a model that counts its reasoning as output may never get one. If a summary fails or is
 refused, the question runs with the history as before.
 
 Only one thing runs at a time: a question during a summary is refused with `conflict`, and a summary during a question is
