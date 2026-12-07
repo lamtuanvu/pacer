@@ -134,7 +134,7 @@ item has `id`, `turnId`, `seq` (fixed order) and `rev` (rises by one with every 
 Names, targets and outputs are redacted before they are shortened, so a secret is never cut below the redactor's match,
 and every string is well formed Unicode.
 
-Order on the stream: a subscriber's first frame is `{ "snapshot": [...] }` with every item so far, then one `{ "item" }`
+Order on the stream: a subscriber gets `{ "status": "connected" }` first, then `{ "snapshot": [...] }` with every item so far, then one `{ "item" }`
 frame for each later change (replace the item with the same `id`; a lower `rev` is stale). Older clients ignore frames
 without `status`, `delta` or `done`. The final `answer` item arrives before the full-text `{ "delta" }` that closes a
 turn whose backend did not stream. A client must show the answer from one source, the `answer` item or the deltas, not both.

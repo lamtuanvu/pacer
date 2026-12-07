@@ -154,12 +154,13 @@ export async function runAssistantTool(ctx: Ctx, call: ProposedCall, o: { read: 
   if (!turnId || !entry || entry.closed) return dispatchTool(ctx, call, o);
   // The item is drawn by the host from the call (toolLine); its output is the same projected, redacted string the backend gets.
   const id = `${turnId}:t${++entry.toolCount}`, started = Date.now(), line = toolLine(call.name, shownArguments(call), o.redactor.text);
+  // `content` is redacted once at its source (runReadTool, the unknown-tool error, a card note), so it is not redacted again as one JSON line.
   // Redaction comes before any clip, here and in toolLine, so a secret is never cut below the redactor's match.
   const base = { id, turnId, kind: "tool" as const, name: oneLineName(o.redactor.text(call.name)), ...line };
   upsertItem(turnId, { ...base, state: "running", ms: null, output: null, truncated: false });
   const settle = (st: "done" | "failed", content: string) => {
     if (entry.items.get(id)?.kind === "tool" && (entry.items.get(id) as ToolItem).state !== "running") return;
-    upsertItem(turnId, { ...base, state: st, ms: Date.now() - started, ...clipForApp(o.redactor.text(content)) });
+    upsertItem(turnId, { ...base, state: st, ms: Date.now() - started, ...clipForApp(content) });
   };
   try {
     const out = await dispatchTool(ctx, call, o);

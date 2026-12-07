@@ -419,6 +419,23 @@ describe("journal items: redaction and well-formed text", () => {
     expect(tool(r.stored, 3)!.target).toBe("routing");
     expect(tool(r.stored, 4)!.target).toBe("task");
   });
+  test("a key across the title clip of a tool result leaves no fragment", async () => {
+    const title = `${"x".repeat(70)}${KEY} tail`;
+    const { ctx, deps } = setup({ read: async () => ({ id: "t-1", title }), reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-1" }); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const frames: any[] = [];
+    subscribeTurn(s.turnId, f => frames.push(f));
+    const t = await finished(ctx, s.turnId);
+    for (const text of [JSON.stringify(frames), JSON.stringify(t.items)]) expect(text).not.toContain("endpoint");
+  });
+  test("a title with `authorization:` keeps the fields after it in the app's copy", async () => {
+    const { ctx, deps } = setup({ read: async () => ({ id: "t-1", title: "Fix authorization: header bug", state: "failed" }), reply: async (c, _p, o) => { await invoke(c, o, "task_get", { id: "t-1" }); return { message: "ok", usage }; } });
+    const s = await ask(ctx, { text: "q", scope, requestId: req() }, deps);
+    const t = await finished(ctx, s.turnId);
+    const item = tool(t.items!)! as any;
+    expect(item.output).toContain('"state":"failed"');
+    expect(item.truncated).toBe(false);
+  });
   test("lone surrogates are made well formed in streamed and stored items", async () => {
     const r = await turnWith(async (c, o) => { await call(c, o, "bad\ud800name", {}); await call(c, o, "route_explain", { repo: "/r/\udc00x" }); }, "ask \ud83d please");
     const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
