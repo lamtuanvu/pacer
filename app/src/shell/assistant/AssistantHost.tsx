@@ -315,9 +315,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
 
   const available = status?.available === true;
   const setup = status?.configured === false;
-  const placed = useRef(false), openedFrom = useRef<Element | null>(null);
-  // Where focus was when the sheet opened, noted before any deferred effect can move it.
-  useLayoutEffect(() => { if (open) openedFrom.current = document.activeElement; }, [open]);
+  const placed = useRef(false);
   useEffect(() => {
     if (!open) { placed.current = false; return; }
     // Status may arrive after opening. Focus a usable target for each state, after the sheet's own open effect.
@@ -325,8 +323,6 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       // A later change of status takes focus from nobody who is on the page or in the middle of a draft.
       const active = document.activeElement, first = !placed.current;
       placed.current = true;
-      // The user has put focus somewhere else on the page since the sheet opened: it is theirs.
-      if (first && active && active !== document.body && active !== openedFrom.current && !layer.current?.contains(active)) return;
       if (!first && active && active !== document.body && (!layer.current?.contains(active) || (active instanceof HTMLInputElement && active.id === "assistant-draft" && !!active.value))) return;
       const selector = setup ? "[data-assistant-setup]" : available ? '[data-autofocus]' : '[data-assistant-refusal]';
       layer.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
