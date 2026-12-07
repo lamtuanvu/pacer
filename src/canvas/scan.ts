@@ -259,7 +259,7 @@ export function scanProject(ctx: Ctx, projectId: string, opts: { commit?: boolea
   const branch = base.state === "ok" ? checkoutBranch(base.root) : null;
   const state: ProjectState = { project, views, boards, sections: indexSections, branch };
   const boardKeys = new Map(boards.map(b => [boardKey(b), JSON.stringify(b)]));
-  const projectKey = JSON.stringify([project.name, project.root, project.rev, project.indexError, indexBoards, indexSections, branch, views]);
+  const projectKey = JSON.stringify([project.name, project.root, project.rev, project.indexError, project.sendMode, indexBoards, indexSections, branch, views]);
   const changedBoards = [...boardKeys].filter(([k, v]) => diffBase?.boardKeys.get(k) !== v).map(([k]) => k);
   // Removed boards: against the last scan, plus removals an undelivered scan reported.
   const removed = new Set([...(prev?.boardKeys.keys() ?? []), ...(prev?.dirty ? prev.removed : [])]);
@@ -280,7 +280,7 @@ export function scanEvents(result: ScanResult): CanvasEvent[] {
   if (changed.index) {
     events.push({ type: "entity", data: { kind: "canvas_project", id: project.id, value: {
       id: project.id, name: project.name, root: project.root, rev: project.rev, index_error: project.indexError,
-      boards: state.boards.filter(b => !b.incoming).length, views: state.views, sections: state.sections, branch: state.branch,
+      boards: state.boards.filter(b => !b.incoming).length, views: state.views, sections: state.sections, branch: state.branch, send_mode: project.sendMode,
     } } });
   }
   const byKey = new Map(state.boards.map(b => [boardKey(b), b]));

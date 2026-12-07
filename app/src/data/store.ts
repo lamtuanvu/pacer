@@ -25,7 +25,7 @@ export interface StoreState {
   desktopServiceOrigin?: string | null;
   features: Features; jobs: Record<string, Job>; activity: ActivityEntry[];
   pluginStates: Record<string, { state: string; error: string | null }>;
-  /** Recent canvas_project/canvas_board events, newest last, for the Canvas screen to apply by seq. */
+  /** Recent canvas_* events, newest last, for the Canvas screen to apply by seq. */
   canvas?: ApiEvent[];
 }
 type EventType = ApiEvent["type"] | EntityEventType;
@@ -203,7 +203,7 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
       // refetches terminal.list on this counter instead of polling.
       if (event.type === "terminal") return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, invalidations: { ...state.invalidations, terminal: (state.invalidations.terminal ?? 0) + 1 } };
       // Canvas entities are not in the snapshot; the Canvas screen applies them to its own project state.
-      if (event.type === "canvas_project" || event.type === "canvas_board") {
+      if (event.type.startsWith("canvas_")) {
         return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, canvas: [...(state.canvas ?? []), event as ApiEvent].slice(-CANVAS_CAP) };
       }
       // 2.1 entities carry fields the v1 envelope parser would strip, so they skip it.

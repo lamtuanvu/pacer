@@ -293,6 +293,8 @@ export function restartWorkForTurn(ctx: Ctx, id: string, turn: NonNullable<TaskR
    db.query("DELETE FROM work_reservations WHERE task_id=?").run(id);
    const next = updateTask(ctx, id, t => {
     t.pendingTurn = turn; t.requestedExecutor = turn.executor;
+    // As in startTurnIfIdle: kept, it would settle this turn as needs_input again and hold what arrives meanwhile.
+    if (t.question && t.question.answer === undefined) delete t.question;
     t.worktree = t.worktree ?? t.result?.worktree;
     t.state = "queued"; t.queue = {reason:"waiting_retry",detail:"Message turn requested",since:ctx.now,position:1,nextAt:ctx.now};
     delete t.settledAt; delete t.result; delete t.review; delete t.resolved; delete t.resolutionCheckedAt; delete t.reviewRequest;
@@ -379,6 +381,8 @@ export function authorizeWorkOperation(ctx:Ctx,name:string,params:unknown):void{
  if(name==="task.review"&&isExecutorSession(ctx))assertExecutorTaskReview(ctx,params);
  const token=ctx.env.PACER_WORK_GRANT;if(!token){if(ctx.env.PACER_ROLE==="executor"&&name.startsWith("dispatch."))throw new CoreError("not_allowed","A scoped work grant is required");return;}
  if(["msg.send","msg.inbox","msg.wait","msg.log","msg.read","msg.close","msg.policy","tree.status","liveness.status"].includes(name)){authorizeWorkGrant(ctx,token);return;}
+ // Design canvas: the operations limit the caller to its own worktree's projects and views. Never comment.add or comment.send.
+ if(["canvas.project.open","canvas.project.create","canvas.project.get","canvas.board.list","canvas.board.get","canvas.board.set","canvas.attach","canvas.detach","canvas.comment.list","canvas.comment.reply","canvas.comment.setState","canvas.comment.wait"].includes(name)){authorizeWorkGrant(ctx,token);return;}
  const caller=authorizeWorkGrant(ctx,token);
  const allowed=["dispatch.child","dispatch.tree","dispatch.events","dispatch.wait","dispatch.review","dispatch.retry","dispatch.answer","dispatch.stop","task.get","task.wait","task.log","task.diff","task.review"];
  if(!allowed.includes(name))throw new CoreError("not_allowed","Operation is not allowed by this work grant");

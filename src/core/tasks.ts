@@ -33,7 +33,7 @@ import { CoreError, toCoreError } from "./errors";
 import { withLock, withLockSync } from "./lock";
 import { callerParticipant, parentOf, rootOf } from "../messaging/participants";
 import * as msgStore from "../messaging/store";
-import { beginTurn, notifyMessage, readMessages } from "../messaging/turns";
+import { beginTurn, moveMessagesToRetry, notifyMessage, readMessages } from "../messaging/turns";
 
 export { canContinue };
 
@@ -568,6 +568,8 @@ async function retryTask(
         // A workflow step follows its retry before the new task can report.
         // A failure here must not undo the retry: the engine tick adopts it too.
         try{adoptRetriedStep(ctx,task.id,next.id);}catch(error){console.warn(`pacer: ${next.id} did not take over its workflow step yet: ${String(error)}`);}
+        // Nor must this one: the broker moves what is left.
+        try{moveMessagesToRetry(ctx,task.id);}catch(error){console.warn(`pacer: messages waiting for ${task.id} did not move to ${next.id} yet: ${String(error)}`);}
         const retried=readTask(ctx,next.id)??next;
         taskActivity(ctx,retried,"retry",`Delegated “${taskTitle(retried)}” to ${executorName(retried.executor??retried.requestedExecutor)}`);
         if(answerFromBase)taskActivity(ctx,retried,"message",`The asking worktree was removed; the answer starts from the recorded base ${answerBase!.slice(0,12)}`);
