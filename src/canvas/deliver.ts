@@ -12,7 +12,7 @@ import type { Message } from "../messaging/types";
 import { directInputAvailable, send } from "../session/send";
 import type { SpawnRunner } from "../tasks/api";
 import { readTask, updateTask } from "../tasks/store";
-import type { TaskRecord } from "../tasks/types";
+import { awaitsAnswer, type TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 import { SELECTOR_MAX, TEXT_MAX } from "./anchor";
 import { ATTACH_STALE_S, attach, attachmentOf, detach, isWaiting } from "./attach";
@@ -294,6 +294,8 @@ function chooseRoute(ctx: Ctx, projectId: string, view: string, deps: DeliverDep
   if (taskId) {
     const task = readTask(ctx, taskId), to = `task:${taskId}`;
     if (!task || taskGone(task)) return { path: "gone", to };
+    // A message would start a turn, which drops the question.
+    if (awaitsAnswer(task)) return { path: "queued", to, error: "The task is waiting for an answer to its question." };
     return { path: deps.laneAvailable(task) ? "lane" : "resume", to, task };
   }
   if (!a) return { path: "queued", to: null, error: "No agent is attached." };

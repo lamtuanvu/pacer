@@ -156,9 +156,9 @@ test("Rust raises the same undelivered canvas comment items as TS", async () => 
  }
  // Handed to a task: one still in its attempt, one in a later attempt.
  const {createTask,updateTask}=await import("../src/tasks/store");
- for(const [view,after] of [["checkout:t1",-100],["checkout:t2",100]] as const){
+ for(const [view,after] of [["checkout:t1",-100],["checkout:t2",100],["checkout:t3",-100]] as const){
   const t=createTask(ctx,{brief:{goal:"x",repo:ctx.home},kind:null,requestedExecutor:null,timeoutS:600});
-  updateTask(ctx,t.id,x=>{x.state="running";x.runnerPid=process.pid;x.attemptStartedAt=ctx.now-400+after;});
+  updateTask(ctx,t.id,x=>{x.state="running";x.runnerPid=process.pid;x.attemptStartedAt=ctx.now-400+after;if(view==="checkout:t3"){x.state="needs_input";x.question={text:"?",at:ctx.now-390};}});
   queue(`cbt_${view}`,view,1,ctx.now-500);
   const {lease}=attach(ctx,project.id,view,{kind:"task",ref:t.id,participant:`task:${t.id}`});
   canvasDatabase(ctx).query("UPDATE canvas_batches SET handed_to=?,handed_at=?,target=? WHERE id=?").run(lease,ctx.now-400,`task:${t.id}`,`cbt_${view}`);

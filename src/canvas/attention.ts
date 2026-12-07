@@ -11,10 +11,13 @@ export const CONFIRM_ATTENTION_S = 1800;
 
 /**
  * Batch `b` was handed to attachment `a`, the view's holder now, which may still confirm it. A task can only
- * in the attempt that took the comments; later, the usual delivery applies.
+ * in the attempt that took the comments, or while the person has not answered its question (`awaitsAnswer`
+ * in tasks/types.ts); later, the usual delivery applies.
  */
 export const HANDED = `a.project_id = b.project_id AND a.view = b.view AND a.lease = b.handed_to
-    AND (a.task_id IS NULL OR EXISTS (SELECT 1 FROM tasks k WHERE k.id = a.task_id AND k.state IN ('queued', 'running')
+    AND (a.task_id IS NULL OR EXISTS (SELECT 1 FROM tasks k WHERE k.id = a.task_id AND (k.state IN ('queued', 'running')
+      OR k.state = 'needs_input' AND json_extract(k.record, '$.question') IS NOT NULL AND json_type(k.record, '$.question.answer') IS NULL
+      AND json_extract(k.record, '$.retriedBy') IS NULL AND NOT COALESCE(json_extract(k.record, '$.dismissed'), 0))
       AND COALESCE(json_extract(k.record, '$.attemptStartedAt'), 0) <= b.handed_at))`;
 
 const SQL = `SELECT b.project_id AS project, b.view AS view, p.name AS name, MIN(b.at) AS at, COUNT(DISTINCT t.id) AS n, MAX(b.target) AS holder,

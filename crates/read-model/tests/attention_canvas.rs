@@ -99,6 +99,18 @@ fn a_view_with_comments_queued_for_300_seconds_raises_one_item() {
         .expect("task");
         assert_eq!(!items(&ctx).is_empty(), lapsed, "{state} {started}");
     }
+    // A question the person has not answered holds it too.
+    for (record, lapsed) in [
+        (r#"{"question":{"text":"?"}}"#, false),
+        (r#"{"question":{"text":"?","answer":"a"}}"#, true),
+        (r#"{"question":{"text":"?"},"retriedBy":"t-2"}"#, true),
+        (r#"{"question":{"text":"?"},"dismissed":true}"#, true),
+        ("{}", true),
+    ] {
+        db.execute("UPDATE tasks SET state='needs_input', record=?1", [record])
+            .expect("question");
+        assert_eq!(!items(&ctx).is_empty(), lapsed, "{record}");
+    }
     db.execute("DELETE FROM canvas_attachments", [])
         .expect("detach");
     assert_eq!(items(&ctx), held);

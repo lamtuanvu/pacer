@@ -1420,7 +1420,9 @@ fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
          FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id
          JOIN canvas_threads t ON t.batch_id = b.id AND t.delivery = 'queued' AND t.state <> 'resolved'
          LEFT JOIN canvas_attachments a ON a.project_id = b.project_id AND a.view = b.view AND a.lease = b.handed_to
-           AND (a.task_id IS NULL OR EXISTS (SELECT 1 FROM tasks k WHERE k.id = a.task_id AND k.state IN ('queued', 'running')
+           AND (a.task_id IS NULL OR EXISTS (SELECT 1 FROM tasks k WHERE k.id = a.task_id AND (k.state IN ('queued', 'running')
+             OR k.state = 'needs_input' AND json_extract(k.record, '$.question') IS NOT NULL AND json_type(k.record, '$.question.answer') IS NULL
+             AND json_extract(k.record, '$.retriedBy') IS NULL AND NOT COALESCE(json_extract(k.record, '$.dismissed'), 0))
              AND COALESCE(json_extract(k.record, '$.attemptStartedAt'), 0) <= b.handed_at))
          WHERE b.state = 'queued' AND CASE WHEN a.lease IS NULL THEN ?1 - b.at >= 300 ELSE ?1 - b.handed_at >= 1800 END
          GROUP BY b.project_id, b.view ORDER BY b.project_id, b.view",

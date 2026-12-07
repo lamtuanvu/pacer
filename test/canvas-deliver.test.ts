@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeCtx } from "./helpers";
 import { CoreError } from "../src/core/errors";
@@ -751,5 +751,40 @@ test("N10: a later comment carries the unconfirmed one with it", async () => {
     await deliveryTick(ctx, deps);
     expect(deps.calls.message).toHaveLength(2);
     expect(thread(ctx, id, c).delivery).toBe("delivered");
+  }
+});
+
+// --- Fix round 5 ---
+
+test("N11: comments wait for a task's unanswered question, with the real senders", async () => {
+  for (const how of ["handed over", "queued before", "sent while asking"] as const) {
+    const { ctx, id } = setup(), spawned: string[] = [], deps = deliverDeps({ caller: "human", spawnRunner: (_c, t) => { spawned.push(t); return 1; } });
+    writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "execution: {launch_mode: headless}\nplanner: claude-code\nproviders: {claude-code: {}, codex: {}}\n");
+    const t = task(ctx, "running"), started = ctx.now, c = comment(ctx, id);
+    updateTask(ctx, t, x => { x.attemptStartedAt = started; });
+    const a = attachTask(ctx, id, t), send = () => sendBatch(ctx, id, "base", [c], deps);
+    if (how !== "sent while asking") await send();
+    ctx.now += 10;
+    if (how === "handed over") expect(takeComments(ctx, id, "base", a.lease)).toHaveLength(1);
+    const ask = (x: NonNullable<ReturnType<typeof readTask>>) => {
+      x.state = "needs_input"; x.question = { text: "Which blue?", at: ctx.now }; delete x.attemptStartedAt;
+      x.run = { dir: ctx.home, attempt: 1, executor: "codex", startedAt: 1, mode: "new", workdir: x.worktree!, logFile: "/dev/null", agentSession: { id: "sid-1", source: "header" } };
+      x.attempts = [{ executor: "codex", model: null, startedAt: 1, endedAt: 2, exitCode: 0, timedOut: false, limitHit: false, log: "" }];
+      x.result = { status: "needs_input", executor: "codex", model: null, files: "", report: "", backend: "direct" };
+    };
+    updateTask(ctx, t, ask);
+    if (how === "sent while asking") expect(await send()).toMatchObject({ path: "queued", target: `task:${t}`, error: expect.stringContaining("question") });
+    ctx.now += 400;
+    for (let i = 0; i < 2; i++) await deliveryTick(ctx, deps);
+    expect([how, spawned, readTask(ctx, t)!.state, readTask(ctx, t)!.question?.text]).toEqual([how, [], "needs_input", "Which blue?"]);
+    expect([thread(ctx, id, c).delivery, unread(ctx, `task:${t}`)]).toEqual(["queued", []]);
+    expect(deriveCanvasAttention(ctx)).toHaveLength(how === "handed over" ? 0 : 1);
+    // Answered: the next attempt gets the comments once it began, or the task is resumed when it ended.
+    updateTask(ctx, t, x => { x.question!.answer = "Navy"; x.state = "running"; x.attemptStartedAt = ctx.now; delete x.run; });
+    await deliveryTick(ctx, deps);
+    expect(unread(ctx, `task:${t}`).map(m => m.body.includes(c))).toEqual([true]);
+    updateTask(ctx, t, x => { const q = x.question!; ask(x); x.question = q; x.state = "done"; });
+    await deliveryTick(ctx, deps);
+    expect([spawned, thread(ctx, id, c).delivery]).toEqual([[t], "delivered"]);
   }
 });
