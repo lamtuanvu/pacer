@@ -1,4 +1,6 @@
 import type { JournalItem, ToolItem } from "../../../../src/assistant/journal";
+import type { ContextFigure } from "../../../../src/assistant/reported";
+import { compactCount } from "../../../../src/view-model/task-tree";
 import type { ActionCard, AssistantScope, TurnView } from "../../../../src/assistant/types";
 
 export interface ScopeChoice { value: string; label: string; scope: AssistantScope }
@@ -16,7 +18,7 @@ export function defaultScope(choices: ScopeChoice[], previous?: string): string 
   return choices.find(c => c.value === "task")?.value ?? choices.find(c => c.value === previous)?.value ?? "dispatch";
 }
 
-export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] };
+export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] } | { context: ContextFigure };
 
 /** Parses `data:` lines of the per-turn SSE stream. Incomplete trailing text is returned for the next chunk. */
 export function parseFrames(buffer: string): { frames: StreamFrame[]; rest: string } {
@@ -155,6 +157,14 @@ export function toolTime(ms: number): string {
 /** "Checked 3 things · 4s": the count of tool calls and their summed time. */
 export function workSummary(tools: ToolItem[]): string {
   return `Checked ${tools.length} ${tools.length === 1 ? "thing" : "things"} · ${toolTime(tools.reduce((n, t) => n + (t.ms ?? 0), 0))}`;
+}
+
+/** How full a chat's context is, for the meter, its caption and the agent pill. Null when there is no usable figure. */
+export function contextView(figure: ContextFigure | null | undefined): { percent: number; caption: string; short: string } | null {
+  if (!figure || !(figure.max > 0) || !(figure.used >= 0)) return null;
+  const percent = Math.min(100, Math.round(figure.used / figure.max * 100));
+  return figure.estimated ? { percent, caption: `about ${percent}% used (estimated)`, short: `context about ${percent}%` }
+    : { percent, caption: `${percent}% used · ${compactCount(figure.used)} of ${compactCount(figure.max)} tokens`, short: `context ${percent}%` };
 }
 
 /** The words for an answer that ended without text, or with a failure. A state is never a blank bubble. */

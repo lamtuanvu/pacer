@@ -40,8 +40,9 @@
 .pc-runs-on-column ul{margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:var(--radius-lg)}
 .pc-runs-on-column li{padding:var(--space-2) var(--space-3)}
 .pc-runs-on-column li+li{border-top:1px solid var(--surface-lane)}
-.pc-btn.pc-assistant-pill--agent{max-width:var(--size-220);color:var(--ink-secondary)}
-.pc-btn.pc-assistant-pill--agent>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-btn.pc-assistant-pill--agent{max-width:var(--size-280);color:var(--ink-secondary)}
+.pc-btn.pc-assistant-pill--agent>.pc-assistant-pill__context{flex:none;margin-left:calc(-1*var(--space-1\.5));white-space:pre}
+.pc-btn.pc-assistant-pill--agent>.pc-agent-mark~span:not(.pc-assistant-pill__context){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:767px){.pc-runs-on__rows .pc-runs-on__line{flex-wrap:wrap}.pc-runs-on__rows .pc-runs-on__text{flex-basis:70%}.pc-runs-on__rows .pc-runs-on__line>.pc-btn{margin-left:calc(var(--size-28) + var(--space-3))}}
 
 .pc-assistant-preferences{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3)}
@@ -141,6 +142,14 @@
 .pc-aurora--narrow .pc-aurora-scope,.pc-assistant-page--narrow .pc-aurora-scope{order:1;flex:1 1 var(--size-120);min-width:0}
 .pc-aurora--narrow .pc-assistant-composer .pc-aurora-send,.pc-assistant-page--narrow .pc-assistant-composer .pc-aurora-send{order:1}
 .pc-aurora--narrow .pc-assistant-composer__row>.grow,.pc-assistant-page--narrow .pc-assistant-composer__row>.grow{display:none}
+
+.pc-assistant-composer .pc-input{text-overflow:ellipsis}
+.pc-assistant-mentions{display:flex;flex-wrap:wrap;gap:var(--space-1\.5);margin:0;padding:0 var(--space-1);list-style:none;min-width:0}
+.pc-assistant-mentions>li{display:flex;min-width:0;max-width:var(--size-280)}
+.pc-aurora--narrow .pc-assistant-mentions{order:-2}
+.pc-aurora--narrow .pc-assistant-mentions .pc-file-chip,.pc-assistant-page--narrow .pc-assistant-mentions .pc-file-chip{height:var(--control-touch);padding-right:0}
+.pc-aurora--narrow .pc-assistant-mentions .pc-icon-button,.pc-assistant-page--narrow .pc-assistant-mentions .pc-icon-button{width:var(--control-touch);height:100%}
+.pc-assistant-summary{flex:none;margin:0;padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-card);color:var(--ink-secondary)}
 
 /* The chats: a panel over the composer in the sheet, under the head of a narrow full view, and the left side panel of a wide one. */
 .pc-assistant-chats{display:flex;flex:0 1 auto;min-width:0;max-width:var(--size-220)}

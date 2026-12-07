@@ -10,8 +10,8 @@ import type { Assistant } from "./engine";
 const SUGGESTIONS = ["What needs me today?", "Summarise today’s dispatch", "How much of my week is left?"];
 
 /** Questions to start from, while nothing is being answered or waiting for the user. */
-export function suggestions({ pending, proposal, available, moved, chatLoad, send }: Assistant) {
-  return !pending && !proposal && available && !moved && !chatLoad ? SUGGESTIONS.map(s => <Button key={s} size="sm" className="pc-aurora-chip" onClick={() => void send(s)}>{s}</Button>) : undefined;
+export function suggestions({ pending, proposal, available, moved, chatLoad, summarising, send }: Assistant) {
+  return !pending && !proposal && available && !moved && !chatLoad && !summarising ? SUGGESTIONS.map(s => <Button key={s} size="sm" className="pc-aurora-chip" onClick={() => void send(s)}>{s}</Button>) : undefined;
 }
 
 /** The log's content on both faces: the chat on screen, or what stands in its way. */
