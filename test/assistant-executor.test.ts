@@ -692,6 +692,19 @@ describe("claude-code ask mode", () => {
     expect(readBackendSession(ctx, first.conversationId)!.handle).toMatch(CLAUDE_SESSION_ID);
   }, 60_000);
 
+  test("a Claude turn with no history after an earlier turn takes a new session id, and the first one keeps the stable id", () => {
+    const { ctx } = claudeSetup();
+    const account = { kind: "claude" as const, source: "pacer" as const, home: join(ctx.home, "claude-work"), name: "work", model: "sonnet",
+      orcaAccount: null, usage: "quota" as const, usageSource: "native" as const, quotaSource: null, provider: null, weeklyUsd: null, weeklyTokens: null, cooldownS: 0, allowPaid: false };
+    const idOf = (o: { priorTurns?: boolean }) => {
+      const ask = claudeAskTurn(ctx, { turnId: "t-prior", conversationId: "c-prior", account, grant: `pag_${"ab".repeat(32)}`, model: "sonnet", system: "s", question: "hi", history: [], timeoutMs: 30_000, ...o });
+      try { return ask.command.argv.find(a => a.startsWith("--session-id=")); } finally { ask.cleanup(); }
+    };
+    expect(idOf({})).toBe(`--session-id=${claudeSessionIdFor("c-prior")}`);
+    expect(idOf({ priorTurns: true })).not.toBe(idOf({}));
+    expect(idOf({ priorTurns: true })).toBe(`--session-id=${claudeSessionIdFor("c-prior", "fresh:t-prior")}`);
+  });
+
   test("rejects a non-UUID resume handle that could inject argv flags", () => {
     const { ctx } = claudeSetup();
     const account = { kind: "claude" as const, source: "pacer" as const, home: join(ctx.home, "claude-work"), name: "work", model: "sonnet",

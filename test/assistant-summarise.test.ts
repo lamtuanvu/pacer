@@ -104,6 +104,27 @@ describe("a summary", () => {
     expect(options[0].assistantTurn).toBeUndefined();
   });
 
+  test("sends the conversation as data without an assistant filler a limit could return as the summary", async () => {
+    const { ctx, deps, summaries } = setup();
+    const { conversationId } = await say(ctx, deps, "q");
+    await summarise(ctx, conversationId, deps);
+    expect(summaries[0]!.history).toHaveLength(1);
+    expect(summaries[0]!.history.every((h: any) => h.role === "user")).toBe(true);
+    expect(JSON.stringify(summaries[0])).not.toContain("I have read the conversation");
+  });
+
+  test("with a small input limit drops the oldest turns, keeps the newest, and never moves past a turn it left out", async () => {
+    const { ctx, deps, summaries } = setup();
+    writeSettings(ctx, { runner: null, account: "ep", limits: { turnsPerDay: 500, maxInputTokens: 1000 }, expect_rev: readSettings(ctx).rev });
+    const id = fill(ctx, undefined, Array.from({ length: 60 }, (_, i) => `turn-${i}: ${"word ".repeat(200)}`));
+    expect((await summarise(ctx, id, deps)).summarised).toBe(true);
+    const data = summaries[0]!.history[0].content as string;
+    expect(data).toContain("turn-59:");
+    expect(data).not.toContain("turn-0:");
+    expect(Buffer.byteLength(data)).toBeLessThan(4000);
+    expect(readSummary(ctx, id)!.upto).toBe(60);
+  });
+
   test("counts as a turn with its usage, and adds no turn, item or conversation", async () => {
     const { ctx, deps } = setup();
     const { conversationId } = await say(ctx, deps, "q");
@@ -278,8 +299,25 @@ describe("concurrency", () => {
     expect(readSummary(ctx, id)).toBeNull();
     expect(asks).toHaveLength(0);
   });
+  test("cancelled before its call starts, it spends no turn and never calls the backend", async () => {
+    let keyCalls = 0, release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    // The second key lookup is the summary's own, just before its call would start.
+    const { ctx, deps, summaries, asks } = setup({ keys: async () => { if (++keyCalls === 2) await gate; return ["endpoint-key-123456"]; } });
+    const id = fill(ctx, undefined, ["a".repeat(130_000)]);
+    const before = usageToday(ctx).turns;
+    const s = await ask(ctx, { text: "q", conversationId: id, scope, requestId: req() }, deps);
+    await until(() => keyCalls >= 2);
+    expect(cancel(ctx, s.turnId)).toEqual({ cancelled: true });
+    release();
+    expect((await finished(ctx, s.turnId)).state).toBe("cancelled");
+    expect(keyCalls).toBeGreaterThanOrEqual(2);
+    expect(summaries).toHaveLength(0);
+    expect(asks).toHaveLength(0);
+    expect(usageToday(ctx).turns).toBe(before + 1);
+  });
   test("deleting the chat while its turn summarises ends the turn", async () => {
-    const { ctx, deps, summaries, open } = gated();
+    const { ctx, deps, asks, summaries, open } = gated();
     const id = fill(ctx, undefined, ["a".repeat(130_000)]);
     const s = await ask(ctx, { text: "q", conversationId: id, scope, requestId: req() }, deps);
     await until(() => summaries.length === 1);
@@ -287,6 +325,10 @@ describe("concurrency", () => {
     open();
     await until(() => frames(s.turnId).some(f => f.done));
     expect(row(ctx, id)).toBeNull();
+    // The question is never sent for a chat that no longer exists, and the slot is free again.
+    expect(asks).toHaveLength(0);
+    expect(frames(s.turnId).find(f => f.done)!.done.state).toBe("cancelled");
+    expect((await say(ctx, deps, "fresh chat")).turn.state).toBe("done");
   });
 });
 

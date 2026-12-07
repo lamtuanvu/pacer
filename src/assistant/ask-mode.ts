@@ -453,6 +453,8 @@ export function claudeAskTurn(ctx: Ctx, o: {
   system: string; question: string; history: readonly { role: "user" | "assistant"; content: string }[]; timeoutMs: number;
   /** False: only the digest-only command, without its note that tools are missing. */
   tools?: boolean;
+  /** An earlier turn of this chat ran, even if no history reaches this one (trimmed, or it failed). */
+  priorTurns?: boolean;
 }): AskTurn {
   const noTools = o.tools === false;
   const configDir = claudeAskConfigDir(ctx, o.account);
@@ -469,7 +471,7 @@ export function claudeAskTurn(ctx: Ctx, o: {
   const pacer = pacerArgv(ctx.env);
   const mcpConfig = claudePacerMcpConfig(pacer);
   // Claude Code refuses a `--session-id` it has used, so a conversation that starts over (a summary cleared its session) takes a new one.
-  const sessionId = claudeSessionIdFor(o.conversationId, o.history.length ? `fresh:${o.turnId}` : "");
+  const sessionId = claudeSessionIdFor(o.conversationId, o.history.length || o.priorTurns ? `fresh:${o.turnId}` : "");
   const resume = claudeResumeSession(o.session);
   const allowedTools = claudePacerToolNames();
   const expectTools = allowedTools.join(",");
@@ -597,6 +599,8 @@ export function askTurnFor(ctx: Ctx, account: AccountCfg, o: {
   listModels?: boolean;
   /** False: no pacer tools, no MCP server and no grant (a summary). Built-in tools stay off as on every ask-mode turn. */
   tools?: boolean;
+  /** Claude only: an earlier turn of this chat ran, so its first session id may be used up. */
+  priorTurns?: boolean;
 }): AskTurn {
   const adapter = askAdapterFor(ctx, account);
   if (adapter === "claude-code") return claudeAskTurn(ctx, { ...o, account });
