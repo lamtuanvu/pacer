@@ -197,7 +197,7 @@ impl Issues {
         }
     }
 
-    /// `mentions: z.array(mentionSchema).max(5).default([])`. `None` is an absent field (old clients).
+    /// `mentions: z.array(mentionSchema).max(5).optional()`. `None` is an absent field (old clients); the core reads it as none.
     fn mentions(&mut self, value: Option<&Value>) -> Option<Value> {
         let items = match value {
             None => return None,
