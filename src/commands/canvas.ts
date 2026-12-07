@@ -13,7 +13,7 @@ import type { BoardState, ProjectState } from "../canvas/scan";
 import type { Screenshot } from "../canvas/screenshot";
 import type { ProjectRow, RevisionRow } from "../canvas/store";
 import { localHuman } from "../messaging/participants";
-import { isExecutorSession } from "../install/role";
+import { inProcessExecutor } from "../install/role";
 import { spawnRunner } from "../tasks/api";
 import type { Ctx } from "../types";
 import { commandArgs } from "./accounts";
@@ -28,9 +28,6 @@ export interface CanvasDeps extends OpDeps {
   /** Test hook: whether stdin is a terminal, for the local-human check. */
   isTTY?: boolean;
 }
-
-/** A planner-delegated executor has no work grant, and its client may not use the operator token: its canvas work runs in this process, under its scope (ruling P3-R9). */
-export const inProcessExecutor = (ctx: Ctx): boolean => isExecutorSession(ctx) && !ctx.env.PACER_WORK_GRANT;
 
 async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps: CanvasDeps): Promise<unknown> {
   deps.onCall?.(op, params);
@@ -63,15 +60,18 @@ async function local(ctx: Ctx, op: string, params: Record<string, unknown>, deps
   return callOp(ctx, op, params, { spawnRunner, ...deps, participant: params.lease !== undefined ? undefined : localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY) });
 }
 
-/** Only the service takes one: in this process the client refuses it. */
+/** A service takes it for a person or planner (their client refuses it in this process); an executor without a grant takes it here, under its scope (ruling P3-R9). */
 async function screenshot(ctx: Ctx, params: Record<string, unknown>, deps: CanvasDeps): Promise<Screenshot> {
   deps.onCall?.("canvas.board.screenshot", params);
   assertCallerCanInvoke(ctx, "canvas.board.screenshot", params);
-  // Requests are answered in this process, so no service is needed: an executor takes it here, under its scope.
-  if (inProcessExecutor(ctx)) return await callOp(ctx, "canvas.board.screenshot", params, { ...deps, participant: undefined }) as Screenshot;
+  const hinted = (e: unknown) => { const hint = (e as { hint?: unknown })?.hint; return e instanceof Error && typeof hint === "string" && hint ? Error(`${e.message}: ${hint}`) : e; };
+  // Requests are answered in this process, so no service is needed.
+  if (inProcessExecutor(ctx)) {
+    try { return await callOp(ctx, "canvas.board.screenshot", params, { ...deps, participant: undefined }) as Screenshot; } catch (e) { throw hinted(e); }
+  }
   const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
   try { return await client.call<Screenshot>("canvas.board.screenshot", params); }
-  catch (e) { throw e instanceof ApiError && e.hint ? Error(`${e.message}: ${e.hint}`) : e; }
+  catch (e) { throw hinted(e); }
   finally { client.close(); }
 }
 

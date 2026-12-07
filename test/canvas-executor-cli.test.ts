@@ -113,3 +113,30 @@ test("a screenshot run by the CLI that is killed leaves no browser and no profil
   const left = (d: string) => { try { return readdirSync(d).filter(n => n.startsWith(`pacer-shot-${proc.pid}-`)); } catch { return []; } };
   expect([...left(require("node:os").tmpdir()), ...left("/tmp"), ...left(join(executor.pacerHome, "run"))]).toEqual([]);
 }, 60000);
+
+test("an executor cannot close the project or remove or restore a board; the person and a planner still can", async () => {
+  const { ctx, executor, id, wt } = await fixture();
+  // The person and the planner are not in the task worktree.
+  const away = async <T>(run: () => Promise<T>): Promise<T> => { process.chdir(cwd); try { return await run(); } finally { process.chdir(wt); } };
+  const rev = () => away(async () => (await callOp(ctx, "canvas.project.get", { id }) as ProjectState).project.rev);
+  const hash = "0".repeat(64);
+  const calls = async (): Promise<[string, Record<string, unknown>][]> => [["canvas.project.close", { id }], ["canvas.board.remove", { id, board: "a", expect_rev: await rev() }], ["canvas.board.restore", { id, board: "a", hash, expect_rev: await rev() }]];
+  for (const [op, params] of await calls()) {
+    let code = ""; try { await callOp(executor, op, params); } catch (e) { code = (e as { code: string }).code; }
+    expect([op, code]).toEqual([op, "not_allowed"]);
+  }
+  for (const args of [["close", id], ["board", "remove", id, "a"]]) expect([args[0], (await canvasCmd(args, executor)).code]).toEqual([args[0], 2]);
+  // nothing happened: the project is open and the board is there
+  expect((await away(() => callOp(ctx, "canvas.board.list", { id })) as { boards: unknown[] }).boards.length).toBeGreaterThan(0);
+  const planner: Ctx = { ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } };
+  const expect_rev = await rev();
+  expect(await away(() => callOp(ctx, "canvas.board.remove", { id, board: "a", expect_rev }, HUMAN))).toBeTruthy();
+  expect(await away(() => callOp(planner, "canvas.project.close", { id }))).toEqual({ closed: true });
+});
+
+test.skipIf(!browser)("an executor's screenshot without a browser keeps the error's hint", async () => {
+  const { executor, id } = await fixture({ PACER_CANVAS_BROWSER: "none" });
+  const r = await canvasCmd(["screenshot", id, "a"], executor);
+  expect(r.code).not.toBe(0);
+  expect(r.err).toContain("Screenshots need");
+});

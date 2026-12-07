@@ -119,6 +119,12 @@ export function assertCanvasPathAllowed(ctx: Ctx, path: string): void {
   if (!within(realOrAncestor(path), worktree)) throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
 }
 
+/** The operations an executor never runs: closing the person's project (its preview token, pictures and reports go with it), and removing or restoring a board. */
+const NOT_FOR_EXECUTORS = new Set(["canvas.project.close", "canvas.board.remove", "canvas.board.restore"]);
+const executorRefusal = (ctx: Ctx, name: string): void => {
+  if (NOT_FOR_EXECUTORS.has(name) && (ctx.env.PACER_WORK_GRANT || isExecutorSession(ctx))) throw new CoreError("not_allowed", "PACER_ROLE=executor: closing a canvas project and removing or restoring a board are for the person and the planner.");
+};
+
 /** What only the person does, with the refusal an agent caller gets; null for anything else. */
 function personOnly(name: string, params: Record<string, unknown>): string | null {
   if (name === "canvas.board.set" && params?.status === "approved") return CANVAS_APPROVE_REFUSAL;
@@ -134,6 +140,7 @@ export const CANVAS_APPROVE_REFUSAL = "Setting a board's status to approved is f
 /** Caller checks shared by the operations and, before a call is forwarded on the
  *  operator token, by assertCallerCanInvoke: what only the person does, and the executor's worktree scope. */
 export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, unknown>, deps: OpDeps = {}, clientSide = false): void {
+  executorRefusal(ctx, name);
   const refusal = personOnly(name, params);
   if (refusal !== null) {
     let me: string;
@@ -623,6 +630,7 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.",
     params: z.object({ id: projectId }),
     handler: async (ctx, p) => {
+      executorRefusal(ctx, "canvas.project.close");
       requireProject(ctx, p.id);
       let boards: BoardState[] = [];
       try { boards = scanProject(ctx, p.id, { commit: false }).state.boards; } catch { /* a gone folder: no boards to report */ }
@@ -715,6 +723,7 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.",
     params: z.object({ id: projectId, board: boardId, expect_rev: expectRev }),
     handler: async (ctx, p) => {
+      executorRefusal(ctx, "canvas.board.remove");
       const access = requireProjectFiles(ctx, p.id);
       const { project, root } = access;
       const index = currentIndex(ctx, project, root, p.expect_rev);
@@ -747,6 +756,7 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev. A revision whose stored content no longer matches its hash is refused before the file is touched.",
     params: z.object({ id: projectId, board: boardId, hash, expect_rev: expectRev }),
     handler: async (ctx, p) => {
+      executorRefusal(ctx, "canvas.board.restore");
       const access = requireProjectFiles(ctx, p.id);
       const { project, root } = access;
       const index = currentIndex(ctx, project, root, p.expect_rev);

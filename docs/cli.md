@@ -281,7 +281,7 @@ pacer canvas wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [
 Writes read the project's current revision first and send it as `expect_rev`, so a
 concurrent change returns `conflict`. Setting `approved` is for the person.
 
-`screenshot` needs a running service and Chrome, Chromium, Edge or Brave on its machine;
+`screenshot` needs a running service (an executor takes it in its own process, under its worktree's scope) and Chrome, Chromium, Edge or Brave on its machine;
 `PACER_CANVAS_BROWSER`, in the service's environment, names a browser's program elsewhere. It
 shows the board at its own size, or `--viewport`, in a browser with no network, and prints
 the path of the PNG, or copies it to `--out`. Without a browser it fails with `no_renderer`.
