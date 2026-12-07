@@ -1356,3 +1356,87 @@ test("a batch does not go on saying that the agent is starting once its task was
     expect([pending, (await sendToNewAgent(ctx, b.projectId, b.view, b.threadIds, fakes())).path]).toEqual([pending, "new_task"]);
   }
 });
+
+// --- Comments a run took always settle first ---
+
+/** The run ends with a question, as the runner records it. */
+const endAsking = (ctx: Ctx, id: string) => {
+  ctx.now += 5;
+  updateTask(ctx, id, x => {
+    x.state = "needs_input"; x.question = { text: "Which blue?", at: ctx.now };
+    x.attempts.push({ ...x.attempts[0]!, startedAt: ctx.now - 4, endedAt: ctx.now }); x.result = { ...x.result!, status: "needs_input" };
+  });
+};
+
+test("comments a run took are delivered, however it ended before the next tick", async () => {
+  for (const how of ["question", "question, then retried", "question, then closed", "question, retried and closed"]) {
+    const { ctx, id, t, c, make, send, tick, deps, spawned } = await resumable();
+    await send();
+    expect(claimTurnMessages(ctx, readTask(ctx, t)!)!.messages).toHaveLength(1);
+    endAsking(ctx, t);
+    await onRunEnded(ctx, t, (_c, x) => { spawned.push(x); return 1; });
+    if (how.includes("retried")) { const next = make(); updateTask(ctx, t, x => { x.retriedBy = next; }); moveMessagesToRetry(ctx, t); }
+    if (how.includes("closed")) updateTask(ctx, t, x => { x.msgClosed = true; });
+    if (how === "question") expect((await failure(sendToNewAgent(ctx, id, "base", [c], deps))).message).toContain("already sent");
+    await tick();
+    expect([how, thread(ctx, id, c).delivery, thread(ctx, id, c).sentTo, spawned]).toEqual([how, "delivered", `task:${t}`, [t]]);
+  }
+});
+
+test("a retry's first run takes no messages: if it asks, the comments are withdrawn from it and wait", async () => {
+  for (const closed of [false, true]) {
+    const { ctx, id, t, c, make, send, tick, spawned } = await resumable();
+    endAsking(ctx, t);
+    const b = await send();
+    const next = make(), to = `task:${next}`;
+    updateTask(ctx, t, x => { x.retriedBy = next; });
+    updateTask(ctx, next, x => { x.state = "running"; });
+    await tick();
+    const m = byRequest(ctx, "human", `canvas:${b.id}`)!;
+    expect([m.to, m.status, claimTurnMessages(ctx, readTask(ctx, next)!)]).toEqual([to, "pending", null]);
+    endAsking(ctx, next);
+    await onRunEnded(ctx, next, (_c, x) => { spawned.push(x); return 1; });
+    for (let i = 0; i < 21; i++) await tick();
+    // Withdrawn, which messages know only as read. No agent read it.
+    expect(inbox(ctx, to).map(x => [x.id, x.status, x.requestId, x.turnId])).toEqual([[m.id, "read", null, null]]);
+    expect([thread(ctx, id, c).delivery, row(ctx, b).error, spawned]).toEqual(["queued", "The task is waiting for an answer to its question.", []]);
+    expect(deriveCanvasAttention(ctx)).toHaveLength(1);
+    if (closed) {
+      updateTask(ctx, next, x => { x.msgClosed = true; });
+      await tick();
+      expect([thread(ctx, id, c).delivery, row(ctx, b).error]).toEqual(["queued", "The attached task is closed. Send these comments to a new agent."]);
+      continue;
+    }
+    updateTask(ctx, next, x => { x.question!.answer = "Navy"; x.state = "done"; });
+    await tick();
+    expect(claimTurnMessages(ctx, readTask(ctx, next)!)!.messages.map(x => x.body.includes(c))).toEqual([true]);
+    await tick();
+    expect([thread(ctx, id, c).delivery, spawned]).toEqual(["delivered", [next]]);
+  }
+});
+
+test("comments a run takes while its task closes do not start a new task", async () => {
+  for (const refused of [true, false]) {
+    const { ctx, id, t, c, deps, tick } = await resumable(), delegated = fakes();
+    updateTask(ctx, t, x => { x.state = "running"; });
+    const racing: DeliverDeps = { ...deps, delegate: delegated.delegate, message: async (cx, input) => {
+      const sent = await deps.message(cx, input);
+      claimPending(ctx, `task:${t}`, `${t}#1.1`);
+      updateTask(ctx, t, x => { x.msgClosed = true; });
+      if (refused) throw new CoreError("conflict", "closed", undefined, { reason: "msg_node_closed" });
+      return { ...sent, delivery: "closed" };
+    } };
+    await sendBatch(ctx, id, "base", [c], racing);
+    await tick();
+    expect([refused, delegated.calls.delegate.length, thread(ctx, id, c).delivery, thread(ctx, id, c).sentTo]).toEqual([refused, 0, "delivered", `task:${t}`]);
+  }
+});
+
+test("a batch whose message was taken settles, not superseded, when its agent confirms an earlier hand-over", async () => {
+  const { ctx, id, t, c, send, deps } = await resumable(), a = attachmentOf(ctx, id, "base")!, b = await send();
+  claimTurnMessages(ctx, readTask(ctx, t)!);
+  canvasDatabase(ctx).query("UPDATE canvas_batches SET handed_to = ?, handed_at = ? WHERE id = ?").run(a.lease, ctx.now, b.id);
+  setThreadState(ctx, c, "resolved", "human");
+  confirmComments(ctx, id, "base", a.lease, { threadIds: [c] }, deps);
+  expect(row(ctx, b)).toMatchObject({ state: "delivered", target: `task:${t}` });
+});

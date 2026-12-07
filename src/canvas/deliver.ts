@@ -451,17 +451,16 @@ async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: 
       // Someone is driving the terminal, or it just closed: the message goes to the task's inbox.
     }
   }
+  // A run may have claimed the message just before its task closed: the next tick settles it.
+  const closed = (): Outcome | Promise<Outcome> => retract(ctx, batch.id) ? startTask(ctx, project, batch, threads, deps) : { path: "queued", target: route.to, error: PICKUP };
   let sent: Awaited<ReturnType<DeliverDeps["message"]>>;
   try {
     sent = await deps.message(ctx, { to: route.to, body: text, requestId: requestId(batch.id) });
   } catch (e) {
-    if (isGone(e)) return startTask(ctx, project, batch, threads, deps);
+    if (isGone(e)) return closed();
     throw e;
   }
-  if (sent.delivery === "closed") {
-    retract(ctx, batch.id);
-    return startTask(ctx, project, batch, threads, deps);
-  }
+  if (sent.delivery === "closed") return closed();
   // In an inbox the comments are delivered only once the message is taken: the recipient may end first, also before
   // the run of a turn just started claimed it.
   if (taken(ctx, byRequest(ctx, SENDER, requestId(batch.id)) ?? sent.message)) return { path: pathTo(route.to), target: route.to };
@@ -609,6 +608,8 @@ export function confirmComments(ctx: Ctx, projectId: string, view: string, lease
   const a = attachmentOf(ctx, projectId, view);
   if (a?.lease !== lease) return;
   const db = canvasDatabase(ctx), named = seen.handOver?.split(".") ?? [];
+  // One whose comments a message brought since settles as that message's.
+  for (const row of db.query<RawBatch, [string, string, string]>("SELECT * FROM canvas_batches WHERE project_id = ? AND view = ? AND handed_to = ? AND state = 'queued'").all(projectId, view, lease)) settleTaken(ctx, row, deps as DeliverDeps);
   const changed = db.transaction(() => {
     const rows = db.query<RawBatch, [string, string, string]>("SELECT * FROM canvas_batches WHERE project_id = ? AND view = ? AND handed_to = ? AND state = 'queued'").all(projectId, view, lease);
     return rows.flatMap(row => {
