@@ -10,6 +10,7 @@ import { Disclosure, Field } from "../../ds/Controls";
 import { Dialog } from "../../ds/Dialog";
 import { Pill } from "../../ds/Pill";
 import { useDialogs } from "../../ds/useDialogs";
+import { answeredBy } from "./chats";
 import type { Assistant } from "./engine";
 import { confirmExecutorTrust } from "./executor-trust";
 import { changeSettings, chatPlaces, placeKey, placeSet, samePlace, settingsChanged, usePlaces, type Caller, type ChatPlace, type PlaceRow, type SettingsView } from "./places";
@@ -222,12 +223,13 @@ export function RunsOnColumn({ assistant }: { assistant: Assistant }) {
   const set = placeSet(status), account = assistant.place?.account ?? set?.account;
   if (!places || !account) return null;
   const homes = chatPlaces(assistant.place, set, places.rows), at = homes.length === 1 ? homes[0] : null;
+  const { agent } = answeredBy(account, places.rows.map(r => r.candidate), status ?? undefined, assistant.executors, assistant.place ? assistant.place.backend : set?.backend);
   const row = places.rows.find(r => samePlace(r.place, at)), model = samePlace(at, set) ? status?.model : undefined;
   return <div className="pc-runs-on-column">
     <section aria-label="Runs on">
       <h2>Runs on</h2>
       <div className="pc-runs-on__line">
-        {row && <AgentMark agent={row.agent} size={28} labelled={false} />}
+        <AgentMark agent={agent} size={28} labelled={false} />
         <div className="pc-runs-on__text"><strong>{row?.name ?? account}</strong><span>{[row?.candidate.models.find(m => m.id === model)?.name ?? model, row ? row.account : !homes.length && "No longer set up"].filter(Boolean).join(" · ")}</span></div>
         <Button size="sm" onClick={() => setOpen(true)}>Change</Button>
       </div>

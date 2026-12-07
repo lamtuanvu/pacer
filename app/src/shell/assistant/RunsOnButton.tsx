@@ -1,9 +1,8 @@
 import { createPortal } from "preact/compat";
 import { useState } from "preact/hooks";
-import { agentKey, markAgent } from "../../../../src/view-model/agents";
-import { assistantCliName } from "../../../../src/view-model/copy";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
+import { answeredBy, useCandidates } from "./chats";
 import type { Assistant } from "./engine";
 import { RunsOnDialog } from "./RunsOn";
 
@@ -11,11 +10,13 @@ import { RunsOnDialog } from "./RunsOn";
 export function RunsOnButton({ assistant }: { assistant: Assistant }) {
   const [open, setOpen] = useState(false), { status } = assistant;
   const account = assistant.place?.account ?? status?.account;
+  // The status describes the agent of a chat that runs where the assistant does; another chat's is read.
+  const backend = assistant.place ? assistant.place.backend : status?.backend, here = !!status && account === status.account && (backend ?? status.backend) === status.backend;
+  const candidates = useCandidates(assistant.api, !!account && !!status && !here, status?.account);
   if (!account) return null;
-  // The chat's own agent is named by its CLI only while it is the one the status describes.
-  const cli = account === status?.account && (assistant.place?.backend ?? status.backend) === status.backend ? status.cli : undefined, name = cli ? assistantCliName(cli) : account;
+  const { agent, name } = answeredBy(account, here ? [{ account, backend: status.backend ?? (status.cli ? "executor" : "pacer"), cli: status.cli, models: [] }] : candidates ?? [], status ?? undefined, assistant.executors, backend);
   return <>
-    <Button size="sm" className="pc-assistant-pill pc-assistant-pill--agent" aria-haspopup="dialog" aria-label={`Where this chat runs: ${name}`} title="Where this chat runs" onClick={() => setOpen(true)}><AgentMark agent={agentKey(cli ?? markAgent(assistant.executors?.find(e => e.account === account)?.id ?? account)) ?? account} size={16} labelled={false} /><span>{name}</span></Button>
+    <Button size="sm" className="pc-assistant-pill pc-assistant-pill--agent" aria-haspopup="dialog" aria-label={`Where this chat runs: ${name}`} title="Where this chat runs" onClick={() => setOpen(true)}><AgentMark agent={agent} size={16} labelled={false} /><span>{name}</span></Button>
     {/* Outside the composer's form, so nothing pressed in it asks a question. */}
     {open && createPortal(<RunsOnDialog assistant={assistant} close={() => setOpen(false)} />, document.body)}
   </>;
