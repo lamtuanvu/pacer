@@ -330,12 +330,17 @@ pub fn checkpoint(db: &Connection) {
     let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
 }
 
-/// `listConversations`: newest first, before an `updated_at` bound.
+/// `listConversations`: newest first, before an `updated_at` bound, with the account of the newest turn
+/// and whether that turn is still running.
 pub fn conversations(db: &Connection, before: f64, limit: i64) -> Result<Vec<Value>> {
-    let mut stmt = db.prepare("SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM assistant_turns t WHERE t.conversation_id=c.id) AS turns FROM assistant_conversations c WHERE c.updated_at<? ORDER BY c.updated_at DESC LIMIT ?")?;
+    let mut stmt = db.prepare("SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM assistant_turns t WHERE t.conversation_id=c.id) AS turns,
+      (SELECT t.account FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS account,
+      (SELECT t.state FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS state
+     FROM assistant_conversations c WHERE c.updated_at<? ORDER BY c.updated_at DESC LIMIT ?")?;
     let rows = stmt
         .query_map(params![js_bound(before), limit], |r| {
-            Ok(json!({"id":sql_json(r.get(0)?),"title":sql_json(r.get(1)?),"updatedAt":sql_json(r.get(2)?),"turns":sql_json(r.get(3)?)}))
+            let state: Option<String> = r.get(5)?;
+            Ok(json!({"id":sql_json(r.get(0)?),"title":sql_json(r.get(1)?),"updatedAt":sql_json(r.get(2)?),"turns":sql_json(r.get(3)?),"account":sql_json(r.get(4)?),"running":state.as_deref()==Some("running")}))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
@@ -493,6 +498,146 @@ pub fn delete_conversations(db: &Connection, id: Option<&str>) -> Result<Option<
     };
     tx.commit()?;
     Ok(Some(deleted))
+}
+
+/// What `fork_conversation` did.
+pub enum Fork {
+    UnknownConversation,
+    UnknownTurn,
+    Forked(String),
+}
+
+/// `randomUUID().slice(0, 12)`: eight hex digits, a hyphen and three more.
+fn short_id() -> String {
+    format!(
+        "{:08x}-{:03x}",
+        rand::random::<u32>(),
+        rand::random::<u16>() & 0xfff
+    )
+}
+
+/// `forkConversation`: copy a conversation, up to and including `upto`, into a new one titled
+/// "<title> (copy)". Turns and journal items get new ids; there is no backend session, no usage, no
+/// running turn and no card still waiting for an answer (pending or stale), with its proposal item.
+/// A conversation column added later is copied in the INSERT of the conversation row.
+pub fn fork_conversation(
+    db: &Connection,
+    id: &str,
+    upto: Option<&str>,
+    now: f64,
+    stringify: impl Fn(&Value) -> String,
+) -> Result<Fork> {
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let Some(title) = tx
+        .query_row(
+            "SELECT title FROM assistant_conversations WHERE id=?",
+            [id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    else {
+        return Ok(Fork::UnknownConversation);
+    };
+    let mut last = i64::MAX;
+    if let Some(turn) = upto {
+        match tx
+            .query_row(
+                "SELECT seq FROM assistant_turns WHERE id=? AND conversation_id=?",
+                [turn, id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+        {
+            Some(seq) => last = seq,
+            None => return Ok(Fork::UnknownTurn),
+        }
+    }
+    let conversation = format!("conv-{}", short_id());
+    tx.execute(
+        "INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)",
+        params![
+            conversation,
+            format!("{title} (copy)"),
+            js_bound(now),
+            js_bound(now)
+        ],
+    )?;
+    let mut stmt = tx.prepare("SELECT id,seq,at,question,answer,state,error,account,scope,tool_calls,cards,citations FROM assistant_turns WHERE conversation_id=? AND seq<=? AND state!='running' ORDER BY seq")?;
+    let turns = stmt
+        .query_map(params![id, last], |r| {
+            (0..12)
+                .map(|i| r.get::<_, SqlValue>(i))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for row in turns {
+        let SqlValue::Text(old) = &row[0] else {
+            continue;
+        };
+        let turn = format!("turn-{}", short_id());
+        let mut cards = js_parse(match &row[10] {
+            SqlValue::Text(text) => text,
+            _ => "[]",
+        })?;
+        if let Some(list) = cards.as_array_mut() {
+            list.retain(|card| {
+                !matches!(
+                    card.get("state").and_then(Value::as_str),
+                    Some("pending" | "stale")
+                )
+            });
+        }
+        let kept: Vec<String> = cards
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|card| card.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        let mut values = row.clone();
+        values[0] = SqlValue::Text(turn.clone());
+        values[10] = SqlValue::Text(stringify(&cards));
+        // id, conversation, then the stored columns after `id`.
+        let mut args = vec![values[0].clone(), SqlValue::Text(conversation.clone())];
+        args.extend(values[1..].iter().cloned());
+        tx.execute(
+            "INSERT INTO assistant_turns(id,conversation_id,seq,at,question,answer,state,error,account,scope,tool_calls,cards,citations) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rusqlite::params_from_iter(args),
+        )?;
+        let mut items =
+            tx.prepare("SELECT seq,body FROM assistant_items WHERE turn_id=? ORDER BY seq")?;
+        let bodies = items
+            .query_map([old], |r| {
+                Ok((r.get::<_, SqlValue>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (seq, body) in bodies {
+            let mut item = js_parse(&body)?;
+            if item.get("kind").and_then(Value::as_str) == Some("proposal")
+                && !item
+                    .get("cardId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|card| kept.iter().any(|k| k == card))
+            {
+                continue;
+            }
+            let item_id = item.get("id").and_then(Value::as_str).unwrap_or("");
+            let item_id = match item_id.strip_prefix(&format!("{old}:")) {
+                Some(rest) => format!("{turn}:{rest}"),
+                None => format!("{turn}:{item_id}"),
+            };
+            if let Some(map) = item.as_object_mut() {
+                map.insert("id".into(), json!(item_id));
+                map.insert("turnId".into(), json!(turn));
+            }
+            tx.execute(
+                "INSERT INTO assistant_items(id,turn_id,seq,body) VALUES(?,?,?,?)",
+                params![item_id, turn, seq, stringify(&item)],
+            )?;
+        }
+    }
+    drop(stmt);
+    tx.commit()?;
+    Ok(Fork::Forked(conversation))
 }
 
 pub enum CardUpdate {

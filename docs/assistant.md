@@ -139,6 +139,20 @@ JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journa
 `{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`. Other windows
 learn that History changed from an `assistant` event that carries no text.
 
+### Chats and forks
+
+`assistant.conversations` lists chats newest first. Each row has `id`, `title`, `updatedAt`, `turns`, the `account` that
+answered last (null before any turn) and `running`, whether that newest turn is still being answered. The app draws the
+agent mark from the account.
+
+`assistant.fork { id, uptoTurnId? }` copies a chat into a new one titled "<title> (copy)" and returns
+`{ conversationId }`. It copies the turns up to and including `uptoTurnId` (all when absent) with their journal items, in
+one transaction, under new turn and item ids. The copy has no backend session (its first turn starts a fresh one), no usage
+rows (a fork is not a question, so nothing counts toward `turnsPerDay`), no running turn, and no card still waiting for an
+answer: a pending or stale card, and the proposal item that points at it, stay with the original so a proposal is never
+runnable twice. Settled cards keep their receipts. An unknown chat, or a turn that is not in it, is `not_found`. Executors
+cannot use it, like every `assistant.*` op.
+
 ### The journal
 
 Each turn keeps a journal: an ordered list of items, `TurnView.items` on `assistant.turn` and `assistant.conversation`. An

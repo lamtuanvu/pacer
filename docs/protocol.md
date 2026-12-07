@@ -1350,7 +1350,7 @@ Params JSON Schema:
 
 ### `assistant.conversations`
 
-A page of assistant conversations, newest first.
+A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.
 
 Params JSON Schema:
 
@@ -1389,6 +1389,35 @@ Params JSON Schema:
       "maxLength": 128
     }
   },
+  "additionalProperties": false
+}
+```
+
+### `assistant.fork`
+
+Copy a conversation into a new one titled "<title> (copy)", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "uptoTurnId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "id"
+  ],
   "additionalProperties": false
 }
 ```
