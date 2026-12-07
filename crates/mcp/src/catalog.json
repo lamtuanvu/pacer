@@ -10,6 +10,356 @@
       }
     },
     {
+      "name": "canvas_attach",
+      "description": "Attach this agent to a view of a canvas project (default: your own view, else base) so the person's comments reach you. Returns the attachment with its lease; keep it private and pass it to canvas_comments_wait, canvas_comments_list, canvas_comment_reply. Call again with the lease to renew. A view held by a live attachment returns conflict; one not renewed for 60 s is replaced.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lease": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lease canvas_attach returned."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_board_set",
+      "description": "Change a board's index entry: title, position, size, section, viewport, status (draft or ready; approved is the person's) or variant_of (null clears the optional ones). expect_rev is the project's rev from canvas_get; a stale revision returns conflict. Returns the project state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expect_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "x": {
+            "type": "number",
+            "minimum": -10000000,
+            "maximum": 10000000
+          },
+          "y": {
+            "type": "number",
+            "minimum": -10000000,
+            "maximum": 10000000
+          },
+          "w": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "h": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "viewport": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "phone",
+                  "tablet",
+                  "desktop"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "ready",
+              "approved"
+            ]
+          },
+          "variant_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "board",
+          "expect_rev"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_comment_addressed",
+      "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expect_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "thread",
+          "revision"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_comment_reply",
+      "description": "Reply on a comment thread. Pass lease to confirm the thread's comments a canvas_comments_wait handed over. expect_rev is the thread's revision; a stale one returns conflict.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "lease": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lease canvas_attach returned."
+          },
+          "expect_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "thread",
+          "text"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_comments_list",
+      "description": "The project's comment threads, oldest first; optionally one board's, state's or delivery state's. more is true when threads follow (pass the last id as after). Pass lease to confirm the listed comments a canvas_comments_wait handed over.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "addressed",
+              "resolved"
+            ]
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "queued",
+              "delivered",
+              "read",
+              "addressed"
+            ]
+          },
+          "lease": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lease canvas_attach returned."
+          },
+          "after": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_comments_wait",
+      "description": "Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default 600, maximum 3000) with timedOut true. Confirm on receipt, BEFORE editing: call canvas_comments_wait again with hand_over as confirm, or call canvas_comments_list or canvas_comment_reply with the lease. Omit confirm when hand_over was null. Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "lease": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lease canvas_attach returned."
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          },
+          "confirm": {
+            "description": "The hand_over of the previous wait. Omit it when that was null.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000
+          }
+        },
+        "required": [
+          "id",
+          "lease"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_get",
+      "description": "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default base), that one board instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_project_create",
+      "description": "Create a canvas project in a folder (one with no canvas.json yet) and return its state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_project_open",
+      "description": "Open a folder that holds a canvas.json as a canvas project and return its state: boards, views and the revision (rev) that board writes take as expect_rev.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "delegate",
       "description": "Hand an execution task to an executor (chosen by budget and priority unless `executor` is given). Returns a task_id immediately; poll with task_status or block with task_wait. Review the diff yourself before reporting done, then call task_review.",
       "inputSchema": {
@@ -1215,6 +1565,356 @@
     }
   ],
   "grant": [
+    {
+      "name": "canvas_attach",
+      "description": "Attach this agent to a view of a canvas project (default: your own view, else base) so the person's comments reach you. Returns the attachment with its lease; keep it private and pass it to canvas_comments_wait, canvas_comments_list, canvas_comment_reply. Call again with the lease to renew. A view held by a live attachment returns conflict; one not renewed for 60 s is replaced.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lease": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lease canvas_attach returned."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_board_set",
+      "description": "Change a board's index entry: title, position, size, section, viewport, status (draft or ready; approved is the person's) or variant_of (null clears the optional ones). expect_rev is the project's rev from canvas_get; a stale revision returns conflict. Returns the project state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expect_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "x": {
+            "type": "number",
+            "minimum": -10000000,
+            "maximum": 10000000
+          },
+          "y": {
+            "type": "number",
+            "minimum": -10000000,
+            "maximum": 10000000
+          },
+          "w": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "h": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000000
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "viewport": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "phone",
+                  "tablet",
+                  "desktop"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "ready",
+              "approved"
+            ]
+          },
+          "variant_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "board",
+          "expect_rev"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_comment_addressed",
+      "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expect_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "thread",
+          "revision"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_comment_reply",
+      "description": "Reply on a comment thread. Pass lease to confirm the thread's comments a canvas_comments_wait handed over. expect_rev is the thread's revision; a stale one returns conflict.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "lease": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lease canvas_attach returned."
+          },
+          "expect_rev": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "thread",
+          "text"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_comments_list",
+      "description": "The project's comment threads, oldest first; optionally one board's, state's or delivery state's. more is true when threads follow (pass the last id as after). Pass lease to confirm the listed comments a canvas_comments_wait handed over.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "addressed",
+              "resolved"
+            ]
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "queued",
+              "delivered",
+              "read",
+              "addressed"
+            ]
+          },
+          "lease": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lease canvas_attach returned."
+          },
+          "after": {
+            "type": "string",
+            "minLength": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_comments_wait",
+      "description": "Wait for the person's comments; needs the lease from canvas_attach. Returns { threads, hand_over, timedOut }: as soon as there are comments, or after timeout_s seconds (default 600, maximum 3000) with timedOut true. Confirm on receipt, BEFORE editing: call canvas_comments_wait again with hand_over as confirm, or call canvas_comments_list or canvas_comment_reply with the lease. Omit confirm when hand_over was null. Comments you do not confirm come back on the next wait. The canvas shows you as waiting meanwhile, and the lease is renewed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "lease": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The lease canvas_attach returned."
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          },
+          "confirm": {
+            "description": "The hand_over of the previous wait. Omit it when that was null.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000
+          }
+        },
+        "required": [
+          "id",
+          "lease"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_get",
+      "description": "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default base), that one board instead.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_project_create",
+      "description": "Create a canvas project in a folder (one with no canvas.json yet) and return its state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "path",
+          "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_project_open",
+      "description": "Open a folder that holds a canvas.json as a canvas project and return its state: boards, views and the revision (rev) that board writes take as expect_rev.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
     {
       "name": "delegate",
       "description": "Delegate a scoped child. requestId makes retries safe.",

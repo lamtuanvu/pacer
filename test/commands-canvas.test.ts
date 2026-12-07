@@ -9,7 +9,7 @@ import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
 import { createTask, updateTask } from "../src/tasks/store";
 
-const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id>";
+const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>]";
 const HUMAN = { participant: "human" };
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, file: `${id}.html`, title: id.toUpperCase(), x: 0, y: 0, w: 400, h: 300, status: "draft", ...extra });
 
@@ -190,4 +190,124 @@ test("a person at a plain terminal approves; an executor shell is refused", asyn
 test("the command registry's summary names every subcommand, board get included", () => {
   const usage = findCommand("canvas")!.usage;
   for (const sub of ["list", "open", "create", "show", "boards", "board get", "board set", "board remove", "revisions", "restore", "export", "close"]) expect(usage).toContain(sub);
+});
+
+// Comments, attachments and hand-over. The person acts only from a terminal; an agent runs in its own environment.
+const person = { isTTY: true };
+const agent = (ctx: Ctx): Ctx => ({ ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } });
+const asExecutor = (ctx: Ctx, taskId: string): Ctx => ({ ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: taskId } });
+const parse = (r: { code: number; out: string; err: string }) => { expect(r.err).toBe(""); expect(r.code).toBe(0); return JSON.parse(r.out); };
+
+test("comment adds a draft as the person, with a position and a view; send delivers it", async () => {
+  const { ctx, id } = await fixture();
+  const added = parse(await canvasCmd(["comment", id, "a", "Make it blue", "--at", "10,20.5", "--json"], ctx, person));
+  expect(added.thread).toMatchObject({ state: "open", delivery: "draft", anchor: { board: "a", view: "base", file: "a.html", boardX: 10, boardY: 20.5 } });
+  expect(added.thread.comments[0]).toMatchObject({ author: "human", text: "Make it blue" });
+  const text = await canvasCmd(["comment", id, "a", "No position"], ctx, person);
+  expect(text.code).toBe(0);
+  expect(text.out).toContain("cth_");
+  const unknown = await canvasCmd(["comment", id, "nope", "x"], ctx, person);
+  expect(unknown.code).toBe(2);
+  expect((await canvasCmd(["comment", id, "a", "x", "--at", "abc"], ctx, person)).code).toBe(2);
+  const sent = parse(await canvasCmd(["send", id, "--json"], ctx, person));
+  expect(sent.threads.map((t: { delivery: string }) => t.delivery)).toEqual(["queued", "queued"]);
+  expect((await canvasCmd(["send", id], ctx, person)).code).toBe(2);
+});
+
+test("comment, send, resolve, reopen and set act as the person only from a terminal", async () => {
+  const { ctx, id } = await fixture();
+  const task = createTask(ctx, { brief: { goal: "g", repo: tmpDir() }, kind: null, requestedExecutor: null, timeoutS: 60 });
+  const thread = parse(await canvasCmd(["comment", id, "a", "hello", "--json"], ctx, person)).thread.id as string;
+  const commands = [["comment", id, "a", "x"], ["send", id], ["resolve", thread], ["reopen", thread], ["set", id, "--send-mode", "immediate"]];
+  const unattended: Record<string, Ctx> = { executor: asExecutor(ctx, task.id), planner: agent(ctx), plain: ctx };
+  for (const [who, caller] of Object.entries(unattended)) {
+    for (const args of commands) {
+      // Even a terminal does not make an agent session the person.
+      const r = await canvasCmd(args, caller, who === "plain" ? { isTTY: false } : person);
+      expect({ who, args: args[0], code: r.code }).toEqual({ who, args: args[0], code: 2 });
+      expect(r.err).toContain("pacer:");
+    }
+  }
+  const state = parse(await canvasCmd(["show", id, "--json"], ctx));
+  expect(state.project.sendMode).toBe("batch");
+  expect((await canvasCmd(["resolve", thread], ctx, person)).code).toBe(0);
+  expect((await canvasCmd(["reopen", thread], ctx, person)).code).toBe(0);
+  const set = await canvasCmd(["set", id, "--send-mode", "immediate", "--json"], ctx, person);
+  expect(parse(set).project.sendMode).toBe("immediate");
+  expect((await canvasCmd(["set", id, "--send-mode", "bogus"], ctx, person)).code).toBe(2);
+  expect((await canvasCmd(["set", id], ctx, person)).code).toBe(2);
+});
+
+test("attach prints the lease; comments, reply, addressed and detach take it", async () => {
+  const { ctx, root, id } = await fixture();
+  const bot = agent(ctx);
+  const attached = parse(await canvasCmd(["attach", id, "--json"], bot));
+  const lease = attached.attachment.lease as string;
+  expect(lease).toMatch(/^cat_/);
+  const line = await canvasCmd(["attach", id, "--lease", lease], bot);
+  expect(line.out).toContain(lease);
+  // Another session of the same agent cannot take the view while this lease is live.
+  expect((await canvasCmd(["attach", id], bot)).code).toBe(2);
+  const thread = parse(await canvasCmd(["comment", id, "a", "Make it blue", "--json"], ctx, person)).thread.id as string;
+  await canvasCmd(["send", id], ctx, person);
+  const listed = parse(await canvasCmd(["comments", id, "--board", "a", "--state", "open", "--lease", lease, "--json"], bot));
+  expect(listed.threads.map((t: { id: string }) => t.id)).toEqual([thread]);
+  const text = await canvasCmd(["comments", id], ctx, person);
+  expect(text.out).toContain(thread);
+  expect(text.out).toContain("Make it blue");
+  expect((await canvasCmd(["comments", id, "--state", "bogus"], ctx)).code).toBe(2);
+  const replied = parse(await canvasCmd(["reply", thread, "On it", "--lease", lease, "--json"], bot));
+  expect(replied.thread.comments.at(-1).text).toBe("On it");
+  writeFileSync(join(root, "a.html"), "<p>blue</p>");
+  const hash = (parse(await canvasCmd(["revisions", id, "a", "--json"], ctx)).revisions as { hash: string }[])[0]!.hash;
+  const addressed = parse(await canvasCmd(["addressed", thread, "--revision", hash, "--json"], bot));
+  expect(addressed.thread.state).toBe("addressed");
+  expect((await canvasCmd(["addressed", thread], bot)).code).toBe(2);
+  expect((await canvasCmd(["resolve", thread], bot)).code).toBe(2);
+  expect(parse(await canvasCmd(["detach", id, "--lease", lease, "--json"], bot)).detached).toBe(true);
+  expect((await canvasCmd(["detach", id], bot)).code).toBe(2);
+});
+
+test("wait prints the threads as JSON with a hand_over, and --confirm settles them", async () => {
+  const { ctx, id } = await fixture();
+  const bot = agent(ctx);
+  const lease = parse(await canvasCmd(["attach", id, "--json"], bot)).attachment.lease as string;
+  const thread = parse(await canvasCmd(["comment", id, "a", "Make it blue", "--json"], ctx, person)).thread.id as string;
+  await canvasCmd(["send", id], ctx, person);
+  const first = parse(await canvasCmd(["wait", id, "--lease", lease, "--timeout", "2", "--json"], bot));
+  expect(first.threads.map((t: { id: string }) => t.id)).toEqual([thread]);
+  expect(first.hand_over).toMatch(/^cbt_/);
+  expect(JSON.stringify(first)).not.toContain(lease);
+  const text = await canvasCmd(["wait", id, "--lease", lease, "--timeout", "2"], bot);
+  expect(text.out).toContain(thread);
+  expect(text.out).toContain("hand_over");
+  const done = parse(await canvasCmd(["wait", id, "--lease", lease, "--confirm", first.hand_over, "--timeout", "1", "--json"], bot));
+  expect(done).toMatchObject({ threads: [], hand_over: null, timedOut: true });
+  const idle = await canvasCmd(["wait", id, "--lease", lease, "--timeout", "1"], bot);
+  expect(idle.code).toBe(0);
+  expect(idle.out).toContain("no comments");
+  for (const args of [["wait", id], ["wait", id, "--lease", lease, "--timeout", "0"], ["wait", id, "--lease", lease, "--timeout", "abc"]]) expect((await canvasCmd(args, bot)).code).toBe(2);
+});
+
+test("an executor's comment commands run in its own environment and reach only its view", async () => {
+  const { ctx, id } = await fixture();
+  const task = createTask(ctx, { brief: { goal: "g", repo: tmpDir() }, kind: null, requestedExecutor: null, timeoutS: 60 });
+  const r = await canvasCmd(["attach", id, "--json"], asExecutor(ctx, task.id));
+  // The fixture project lies outside this executor's worktree.
+  expect(r.code).toBe(2);
+  expect(r.err).toContain("pacer:");
+});
+
+test("comments and export run in this process as the person from a terminal, so their drafts show", async () => {
+  const { ctx, id } = await fixture();
+  await canvasCmd(["comment", id, "a", "my private draft"], ctx, person);
+  const listed = parse(await canvasCmd(["comments", id, "--json"], ctx, person));
+  expect(listed.threads).toHaveLength(1);
+  expect(listed.threads[0].delivery).toBe("draft");
+  const out = join(realpathSync(tmpDir()), "exported");
+  const calls: string[] = [];
+  const exp = await canvasCmd(["export", id, "--out", out], ctx, { ...person, onCall: op => calls.push(op) });
+  expect(exp.code).toBe(0);
+  expect(calls).toEqual(["canvas.project.export"]);
+  expect(readFileSync(join(out, "comments.json"), "utf8")).toContain("my private draft");
 });
