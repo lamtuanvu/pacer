@@ -69,12 +69,14 @@ export function BoardProblem({ board }: { board: BoardState }) {
 }
 
 /** The sandboxed preview frame. Never add allow-same-origin: the board is untrusted HTML. */
-export function PreviewFrame({ src, title, width, height, scale, interactive = true, onFrame }: { src: string; title: string; width: number; height: number; scale: number; interactive?: boolean;
+export function PreviewFrame({ src, title, width, height, scale, interactive = true, inert, onFrame }: { src: string; title: string; width: number; height: number; scale: number; interactive?: boolean;
+  /** Nothing in the frame can take focus. */
+  inert?: boolean;
   /** Called once per mounted frame, before it loads; the returned cleanup runs when it unmounts. */
   onFrame?: (frame: HTMLIFrameElement) => () => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => onFrame?.(ref.current!), []);
-  return <iframe ref={ref} className="cv-frame" src={src} title={title} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"
+  return <iframe ref={ref} inert={inert || undefined} className="cv-frame" src={src} title={title} sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy"
     width={width} height={height} tabIndex={interactive ? 0 : -1} style={{ transform: `scale(${scale})` }} />;
 }
 
@@ -103,6 +105,7 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
   const status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft;
   const title = board.title || board.id;
   const originText = board.incoming ? `${originWords(board)}${board.variantOf && baseTitle ? ` · variant of ${baseTitle}` : ""}` : "";
+  const src = previewSrc(previewBase, board, undefined, origin);
   const show = headerParts(frameWidth * zoom, !!board.incoming);
   // The title is the board's control (a toggle button); the box selects on click too, for the mouse. The live
   // preview is not inside the button, so a selected board's frame stays its own focus stop.
@@ -127,7 +130,8 @@ export function BoardFrame({ board, previewBase, origin = "", zoom, frameWidth, 
       {/* SVG width/height attributes size the box to the board at this zoom without inline lengths. */}
       <svg className="cv-sizer" aria-hidden="true" width={Math.max(1, frameWidth * zoom)} height={Math.max(1, board.h * zoom)} />
       {board.problem ? <BoardProblem board={board} />
-        : live && board.hash ? <PreviewFrame key={`${board.hash}:${reload}`} src={previewSrc(previewBase, board, undefined, origin)} title={title} width={frameWidth} height={board.h} scale={zoom} interactive={selected && !commenting} onFrame={comments?.attach(key)} />
+        // Every load the page asks for is a new frame: a second load in one frame is the board's own doing (bridge-host).
+        : live && board.hash ? <PreviewFrame key={`${src}:${board.hash}:${reload}:${comments?.returns[key] ?? 0}`} src={src} title={title} width={frameWidth} height={board.h} scale={zoom} interactive={selected && !commenting && !comments?.writing} inert={comments?.writing} onFrame={comments?.attach(key)} />
         : <div className="cv-placeholder" data-placeholder=""><span className="cv-cap">{live ? "Loading…" : "Preview loads when in view"}</span></div>}
     </div>
     {comments?.enabled && <CommentLayer board={board} zoom={zoom} comments={comments} />}

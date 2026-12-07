@@ -5,12 +5,14 @@ import { initialState, type StoreState } from "../app/src/data/store";
 import { TaskContext } from "../app/src/screens/task-shared";
 import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { agentStatus, composerPosition, groupThreads, numberThreads, numberWords, placePins, sendPlan } from "../app/src/screens/canvas/comment-model";
+import { fromFrameSchema } from "../src/canvas/bridge-protocol";
+import { outlineRect } from "../app/src/screens/canvas/comment-model";
 import { forgetText } from "../app/src/screens/canvas/use-comments";
 import type { ElementHit } from "../src/canvas/anchor";
 import type { Thread } from "../src/canvas/comments";
 import type { ApiEvent } from "../src/api/protocol";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
-import { attachment, boardState, fakeClient, PROJECT_ID, projectState, thread, type Handler } from "./app-canvas-fixtures";
+import { attachment, boardState, fakeClient, OTHER_ID, PROJECT_ID, projectState, thread, type Handler } from "./app-canvas-fixtures";
 
 type Ev = Record<string, unknown>;
 type Node = { childNodes: Node[]; nodeType: number; tagName: string; data?: string; style: Record<string, unknown>; l?: Record<string, (e: unknown) => void>; _listeners: Record<string, (e: unknown) => void>; getAttribute(n: string): string | null; value?: unknown; disabled?: unknown; contentWindow?: unknown; getBoundingClientRect?: () => unknown };
@@ -49,10 +51,13 @@ interface FakeBoard { port: MessagePort; heard: Ev[]; say(m: unknown): Promise<v
 async function load(root: unknown, title: string, elements: ElementHit[] = []): Promise<FakeBoard> {
   const frame = must(all(root).find(n => n.tagName === "iframe" && attr(n, "title") === title), `frame ${title}`);
   let port: MessagePort | null = null;
-  frame.contentWindow = { postMessage: (_m: unknown, _o: string, ports: MessagePort[]) => { port = ports[0]!; } };
-  frame._listeners.load!({});
+  // One window for as long as the frame stays in the page, as in a browser.
+  const inbox = (frame.contentWindow ??= { take: (_: MessagePort) => {}, postMessage(_m: unknown, _o: string, ports: MessagePort[]) { (this as any).take(ports[0]!); } } as never) as unknown as { take: (p: MessagePort) => void };
+  inbox.take = p => { port = p; };
+  await act(async () => { frame._listeners.load!({}); });
   const heard: Ev[] = [], p = port as unknown as MessagePort;
   const find = (s: unknown) => elements.find(e => e.selector === s) ?? null;
+  if (!p) return { port: p, heard, say: async () => {} };
   p.onmessage = e => {
     const m = e.data as Ev;
     heard.push(m);
@@ -61,13 +66,17 @@ async function load(root: unknown, title: string, elements: ElementHit[] = []): 
     if (m.t === "locate") p.postMessage({ t: "located", id: m.id, items: (m.anchors as Ev[]).map(a => ({ key: a.key, bySelector: find(a.selector), byText: elements.find(x => x.text === a.text) ?? null })) });
   };
   const say = async (m: unknown) => { await act(async () => { p.postMessage(m); await new Promise(r => setTimeout(r, 60)); }); };
-  await say({ t: "ready", size: { w: 1200, h: 800 } });
+  await say({ t: "ready", v: 1, size: { w: 1200, h: 800 } });
   return { port: p, heard, say };
 }
 const EMAIL: ElementHit = { selector: "form > input:nth-of-type(1)", text: "Your work email", rect: { x: 600, y: 300, w: 400, h: 40 } };
 const SUBMIT: ElementHit = { selector: "form > button:nth-of-type(1)", text: "Sign in", rect: { x: 600, y: 400, w: 200, h: 40 } };
 
 let dom: TestDom | null = null;
+/** Takes the page's own event listeners, which the test DOM would drop. */
+let listening: ((type: string, f: (e: unknown) => void) => void) | null = null;
+/** Shows another project in the mounted page. */
+let show: (id: string) => Promise<void>;
 const g = globalThis as Record<string, unknown>;
 const previous = { ResizeObserver: g.ResizeObserver, cancelAnimationFrame: g.cancelAnimationFrame };
 beforeEach(() => {
@@ -77,11 +86,13 @@ beforeEach(() => {
 afterEach(async () => {
   if (dom) { await unmount(dom); dom.restore(); dom = null; }
   forgetText();
+  listening = null;
   for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete g[key]; else g[key] = value; }
 });
 
 async function open({ threads = [], handlers = {}, project = projectState(), narrow = false, state = stateWith() }: { threads?: Thread[]; handlers?: Record<string, Handler>; project?: ReturnType<typeof projectState>; narrow?: boolean; state?: StoreState } = {}) {
   dom = installDom();
+  if (listening) { (dom.doc as unknown as Ev).addEventListener = listening; (g.window as Ev).addEventListener = listening; }
   if (narrow) (g.window as Ev).matchMedia = (q: string) => ({ matches: /<=|max-width/.test(q), addEventListener() {}, removeEventListener() {} });
   // A little service: the thread list is whatever the writes left.
   const server = [...threads];
@@ -91,7 +102,8 @@ async function open({ threads = [], handlers = {}, project = projectState(), nar
     "canvas.comment.add": p => { const t = thread(`cth_${server.length + 1}`, String(p.text), { anchor: p.anchor as never }); server.push(t); return { thread: t }; },
     ...handlers,
   });
-  const ui = (s: StoreState) => <TaskContext.Provider value={{ state: s, api: fake.client as never }}><CanvasPage projectId={PROJECT_ID} query={{ repo: null, scope: null }} /></TaskContext.Provider>;
+  const ui = (s: StoreState, id = PROJECT_ID) => <TaskContext.Provider value={{ state: s, api: fake.client as never }}><CanvasPage projectId={id} query={{ repo: null, scope: null }} /></TaskContext.Provider>;
+  show = async id => { await mount(dom!, ui(state, id)); await act(async () => { await tick(); }); };
   await mount(dom, ui(state));
   const root = dom.container as unknown;
   await until(() => all(root).some(n => attr(n, "data-stage") !== null), 3000);
@@ -156,7 +168,7 @@ test("nothing a board says by itself opens the composer, writes, moves focus or 
   const board = await load(root, "Sign in · A", [evil]);
   await commentMode(root);
   const before = calls.length, focus = dom!.doc.activeElement;
-  for (const m of [{ t: "hit", hit: evil, at: { x: 5, y: 5 } }, { t: "element", id: 1, hit: evil }, { t: "element", id: 999, hit: evil }, { t: "located", id: 7, items: [{ key: "x", bySelector: evil, byText: null }] }, { t: "send" }, "x", null]) await board.say(m);
+  for (const m of [{ t: "hit", hit: evil, point: { x: 5, y: 5 } }, { t: "element", id: 1, hit: evil }, { t: "element", id: 999, hit: evil }, { t: "located", id: 7, items: [{ key: "x", bySelector: evil, byText: null }] }, { t: "send" }, "x", null]) await board.say(m);
   expect(field(root)).toBeUndefined();
   expect(calls.length).toBe(before);
   expect(dom!.doc.activeElement).toBe(focus);
@@ -489,4 +501,331 @@ test("threads are grouped by whose turn it is; the composer stays inside the sta
     const p = composerPosition(point, { width: 1000, height: 700 });
     expect(p.x).toBeGreaterThanOrEqual(8); expect(p.x + 288).toBeLessThanOrEqual(1000); expect(p.y).toBeGreaterThanOrEqual(8); expect(p.y + 260).toBeLessThanOrEqual(700);
   }
+});
+
+// --- Review round 1 ------------------------------------------------------------
+
+const settle = (ms = 30) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
+const isDisabled = (n: Node) => !!(n.getAttribute("disabled") ?? n.disabled);
+const composerBox = (root: unknown) => must(all(root).find(n => attr(n, "data-composer") !== null), "composer box");
+function later<T>() { let done!: (v: T) => void; return { promise: new Promise<T>(r => { done = r; }), done: (v: T) => done(v) }; }
+const event = (seq: number, type: string, data: unknown) => ({ seq, at: 1, type, data } as unknown as ApiEvent);
+const agentReply = (t: Thread, rev = 2): Thread => ({ ...t, rev, comments: [...t.comments, { id: `ccm_r${rev}`, threadId: t.id, author: "external:codex:s1", text: "Which one?", at: 2000 }] });
+async function openRow(root: unknown, n: number) { await comments(root); await fire(button(must(all(root).find(x => attr(x, "data-threads") !== null), "list"), new RegExp(`^Comment ${n},`)), "click"); }
+
+test("I6: the helper's messages are ones a board could really send", () => {
+  for (const m of [{ t: "ready", v: 1, size: { w: 1, h: 1 } }, { t: "hit", hit: EMAIL, point: { x: 5, y: 5 } }]) expect(fromFrameSchema.safeParse(m).success).toBe(true);
+});
+
+test("I1: a sent reply is cleared at once, though its thread changes group, and cannot be sent twice", async () => {
+  const t = agentReply(thread("cth_a", "One", { delivery: "read" }));
+  const gate = later<unknown>();
+  const { root, calls } = await open({ threads: [t], handlers: { "canvas.comment.reply": () => gate.promise } });
+  await openRow(root, 1);
+  await write(field(root, "Reply")!, "The second one");
+  await fire(button(root, /^Reply$/), "click");
+  await fire(button(root, /^Reply$/), "click").catch(() => {});
+  await fire(field(root, "Reply")!, "keydown", { key: "Enter", metaKey: true });
+  // Outside act, so the store's update and the component's own are not drawn together.
+  gate.done({ thread: { ...t, rev: 3, delivery: "queued", comments: [...t.comments, { id: "ccm_x", threadId: t.id, author: "human", text: "The second one", at: 3000 }] } });
+  await new Promise(r => setTimeout(r, 60));
+  expect(called(calls, "canvas.comment.reply")).toHaveLength(1);
+  expect(field(root, "Reply")!.value).toBe("");
+  expect(isDisabled(button(root, /^Reply$/))).toBe(true);
+  expect(dom!.doc.activeElement as unknown).toBe(field(root, "Reply"));
+});
+
+test("I1: an agent's reply while the person writes keeps the same text box, focused, with its text", async () => {
+  const t = thread("cth_a", "One", { delivery: "read" });
+  const { root, render, server } = await open({ threads: [t, thread("cth_b", "Two", { delivery: "read" })] });
+  await openRow(root, 1);
+  const box = field(root, "Reply")!;
+  await write(box, "Typing");
+  (dom!.doc as unknown as { activeElement: unknown }).activeElement = box;
+  server[0] = agentReply(t);
+  await render(stateWith({ canvas: [event(3, "canvas_comment", server[0])] }));
+  expect(text(root)).toContain("Which one?");
+  expect(field(root, "Reply")).toBe(box);
+  expect(box.value).toBe("Typing");
+  expect(dom!.doc.activeElement as unknown).toBe(box);
+});
+
+test("I1: a conflict caused by an agent's reply says so, and the text is kept", async () => {
+  const t = thread("cth_a", "One", { delivery: "read" });
+  const o = await open({ threads: [t], handlers: { "canvas.comment.reply": () => { o.server[0] = agentReply(t); throw Object.assign(new Error("stale"), { code: "conflict" }); } } });
+  await openRow(o.root, 1);
+  await write(field(o.root, "Reply")!, "But why?");
+  await fire(button(o.root, /^Reply$/), "click");
+  await settle();
+  expect(alerts(o.root)).toContain("your text is kept");
+  expect(field(o.root, "Reply")!.value).toBe("But why?");
+});
+
+test("I1: resolving keeps the thread open where it is, with focus, and says so", async () => {
+  const t = thread("cth_a", "One", { delivery: "read" });
+  const { root } = await open({ threads: [t], handlers: { "canvas.comment.setState": () => ({ thread: { ...t, rev: 1, state: "resolved" } }) } });
+  await openRow(root, 1);
+  await fire(button(root, /^Resolve$/), "click");
+  await settle();
+  expect(dom!.doc.activeElement as unknown).toBe(button(root, /^Reopen$/));
+  expect(text(root)).toContain("Comment 1 resolved");
+});
+
+test("I2: a frame that went to another page shows no pins and takes no comment until it is brought back", async () => {
+  const { root, calls } = await open({ threads: [thread("cth_a", "One")] });
+  await load(root, "Sign in · A", [EMAIL]);
+  const frame = () => all(root).find(n => n.tagName === "iframe" && attr(n, "title") === "Sign in · A")!;
+  await commentMode(root);
+  expect(pins(root)).toHaveLength(1);
+  const before = frame(), second = await load(root, "Sign in · A", [SUBMIT]);
+  expect(second.port).toBeNull();
+  expect(pins(root)).toHaveLength(0);
+  expect(text(boardEl(root, "base/sign-in-a"))).toContain("Comments are paused");
+  await clickBoard(root, "base/sign-in-a", 700, 420);
+  await fire(button(boardEl(root, "base/sign-in-a"), /^Sign in · A/), "click", { detail: 1 });
+  await fire(button(boardEl(root, "base/sign-in-a"), /^Sign in · A/), "click", { detail: 0 });
+  expect(field(root)).toBeUndefined();
+  expect(text(root)).toContain("another page");
+  // Another board is not affected, and the way back loads this one again.
+  await clickBoard(root, "base/pricing", 10, 10);
+  expect(field(root)).toBeDefined();
+  await fire(button(root, /^Back to Sign in · A$/), "click");
+  expect(frame()).not.toBe(before);
+  await load(root, "Sign in · A", [EMAIL]);
+  expect(pins(root)).toHaveLength(1);
+  await clickBoard(root, "base/sign-in-a", 700, 320);
+  await write(field(root)!, "Here");
+  await fire(button(root, /^Save draft$/), "click");
+  expect(called(calls, "canvas.comment.add")[0]!.anchor).toMatchObject({ file: "sign-in-a.html", selector: EMAIL.selector });
+});
+
+test("I2: a navigation while a comment is being written keeps its text and waits for the way back", async () => {
+  const { root, calls } = await open();
+  await load(root, "Sign in · A", [EMAIL]);
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 700, 320);
+  await write(field(root)!, "Half a thought");
+  await load(root, "Sign in · A", []);
+  expect(field(root)!.value).toBe("Half a thought");
+  expect(isDisabled(button(root, /^Save draft$/))).toBe(true);
+  await fire(composerBox(root), "keydown", { key: "Enter", ctrlKey: true });
+  expect(called(calls, "canvas.comment.add")).toEqual([]);
+  await fire(button(composerBox(root), /^Back to Sign in · A$/), "click");
+  await load(root, "Sign in · A", [EMAIL]);
+  await fire(button(root, /^Save draft$/), "click");
+  expect(called(calls, "canvas.comment.add")[0]).toMatchObject({ text: "Half a thought" });
+});
+
+test("I2: a reload the page caused (a frame put back in the page gets a new window) is not a navigation", async () => {
+  const { root } = await open({ threads: [thread("cth_a", "One")] });
+  await load(root, "Sign in · A", [EMAIL]);
+  must(all(root).find(n => n.tagName === "iframe" && attr(n, "title") === "Sign in · A"), "frame").contentWindow = undefined;
+  expect((await load(root, "Sign in · A", [EMAIL])).port).not.toBeNull();
+  expect(pins(root)).toHaveLength(1);
+});
+
+// The test DOM has no focus events: these stand in for the browser's.
+test("I3, I6: a board that takes focus from a text box loses it again, under the pointer or after Tab", async () => {
+  const listeners: Record<string, ((e: unknown) => void)[]> = {};
+  const listen = (t: string, f: (e: unknown) => void) => { (listeners[t] ??= []).push(f); };
+  listening = listen;
+  const { root } = await open({ threads: [thread("cth_a", "One", { delivery: "read" })] });
+  const emit = async (t: string, e: unknown = {}) => { await act(async () => { for (const f of listeners[t] ?? []) f(e); await tick(); }); };
+  await openRow(root, 1);
+  const doc = dom!.doc as unknown as { activeElement: unknown };
+  const frame = () => must(all(root).find(n => n.tagName === "iframe" && attr(n, "title") === "Sign in · A"), "frame");
+  (stage(root) as unknown as Ev).contains = () => true;
+  const tab = () => Number((frame() as unknown as { tabIndex?: number }).tabIndex ?? attr(frame(), "tabIndex") ?? attr(frame(), "tabindex"));
+  expect(tab()).toBe(0);
+  const box = field(root, "Reply")!, reply = button(root, /^Reply$/);
+  (box as unknown as Ev).matches = (q: string) => /textarea/.test(q);
+  const focus = async (n: Node) => { doc.activeElement = n; await emit("focusin", { target: n }); };
+  const steal = async (hover: boolean) => { const f = frame(); (f as unknown as Ev).tagName = "IFRAME"; (f as unknown as Ev).matches = (q: string) => q === ":hover" && hover; doc.activeElement = f; await emit("blur"); (f as unknown as Ev).tagName = "iframe"; };
+  await focus(box);
+  // While a text box has the focus no board takes the pointer, a tab stop or the keyboard.
+  expect(tab()).toBe(-1);
+  expect(String((stage(root) as unknown as Ev).className ?? attr(stage(root), "class"))).toContain("is-writing");
+  await steal(true);
+  expect(doc.activeElement).toBe(box);
+  await emit("keydown", { key: "Tab" });
+  await steal(false);
+  expect(doc.activeElement).toBe(box);
+  // Tab that landed on a control of the page did not go to the board.
+  await emit("keydown", { key: "Tab" });
+  await focus(reply);
+  await steal(false);
+  expect(doc.activeElement).toBe(reply);
+  expect(tab()).toBe(0);
+  // Tab, or the pointer, into a selected board is the person's choice.
+  await emit("keydown", { key: "Tab" });
+  await steal(false);
+  expect(doc.activeElement).toBe(frame());
+  await focus(reply);
+  await steal(true);
+  expect(doc.activeElement).toBe(frame());
+});
+
+test("I5: leaving comment mode during a slow save neither saves twice nor drops what is written next", async () => {
+  const gate = later<unknown>();
+  const { root, calls } = await open({ handlers: { "canvas.comment.add": () => gate.promise } });
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 300, 200);
+  await write(field(root)!, "First");
+  await fire(button(root, /^Save draft$/), "click");
+  await commentMode(root); await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 600, 500);
+  await fire(composerBox(root), "keydown", { key: "Enter", ctrlKey: true });
+  await fire(button(root, /^Save draft$/), "click");
+  expect(called(calls, "canvas.comment.add")).toHaveLength(1);
+  // A box that takes typing anyway must not lose it.
+  await write(field(root)!, "Second, different");
+  await act(async () => { gate.done({ thread: thread("cth_1", "First") }); await tick(); });
+  expect(field(root)!.value).toBe("Second, different");
+  expect(isDisabled(button(root, /^Save draft$/))).toBe(false);
+});
+
+test("I5: a save that fails after comment mode was left keeps the text and says why when writing again", async () => {
+  const gate = later<void>();
+  const { root } = await open({ handlers: { "canvas.comment.add": async () => { await gate.promise; throw new Error("The disk is full."); } } });
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 300, 200);
+  await write(field(root)!, "First");
+  await fire(button(root, /^Save draft$/), "click");
+  await commentMode(root);
+  await act(async () => { gate.done(); await tick(); });
+  expect(text(root)).toContain("The disk is full.");
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 300, 200);
+  expect(field(root)!.value).toBe("First");
+});
+
+test("I6: Enter alone is a new line, in the composer and in a reply", async () => {
+  const { root, calls } = await open({ threads: [thread("cth_a", "One", { delivery: "read" })] });
+  await openRow(root, 1);
+  await write(field(root, "Reply")!, "A reply");
+  await fire(field(root, "Reply")!, "keydown", { key: "Enter" });
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 300, 200);
+  await write(field(root)!, "A comment");
+  await fire(composerBox(root), "keydown", { key: "Enter" });
+  await fire(composerBox(root), "keydown", { key: "Enter", ctrlKey: true, isComposing: true });
+  expect(calls.filter(c => /comment\.(add|reply)/.test(c.op))).toEqual([]);
+});
+
+test("I6: a second click while a comment is saved or sent does nothing", async () => {
+  const add = later<unknown>(), send = later<unknown>(), t = thread("cth_a", "One");
+  const { root, calls } = await open({ project: { ...projectState(), attachments: [attachment()] }, threads: [t], handlers: { "canvas.comment.add": () => add.promise, "canvas.comment.send": () => send.promise } });
+  await comments(root);
+  const sender = button(root, /^Send 1 comment$/);
+  // Two clicks before the page is drawn again.
+  await act(async () => { const key = Object.keys(sender.l!).find(k => k.toLowerCase().startsWith("click"))!; const ev = { target: sender, currentTarget: sender, preventDefault() {}, stopPropagation() {} }; sender.l![key]!.call(sender, ev); sender.l![key]!.call(sender, { ...ev }); await tick(); });
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 300, 200);
+  await write(field(root)!, "New");
+  const box = composerBox(root);
+  await act(async () => { const key = Object.keys(box.l!).find(k => k.toLowerCase().startsWith("keydown"))!; for (let i = 0; i < 2; i++) box.l![key]!.call(box, { key: "Enter", ctrlKey: true, target: box, currentTarget: box, preventDefault() {}, stopPropagation() {} }); await tick(); });
+  expect(called(calls, "canvas.comment.send")).toHaveLength(1);
+  expect(called(calls, "canvas.comment.add")).toHaveLength(1);
+});
+
+test("I6: closing the composer gives focus back to where it came from", async () => {
+  const { root } = await open();
+  await fire(stage(root), "keydown", { key: "c" });
+  const title = button(boardEl(root, "base/sign-in-a"), /^Sign in · A/);
+  (dom!.doc as unknown as { activeElement: unknown }).activeElement = title;
+  await fire(title, "click", { detail: 0 });
+  await fire(title, "click", { detail: 0 });
+  expect(dom!.doc.activeElement as unknown).toBe(field(root));
+  await fire(composerBox(root), "keydown", { key: "Escape" });
+  expect(dom!.doc.activeElement as unknown).toBe(title);
+});
+
+test("I6: the last of two clicks wins, whichever board answers first", async () => {
+  const { root } = await open();
+  const board = await load(root, "Sign in · A", []);
+  const asked: Ev[] = [];
+  board.port.onmessage = e => { if ((e.data as Ev).t === "probe") asked.push(e.data as Ev); };
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 700, 320);
+  await clickBoard(root, "base/sign-in-a", 700, 420);
+  await board.say({ t: "element", id: asked[1]!.id, hit: SUBMIT });
+  await board.say({ t: "element", id: asked[0]!.id, hit: EMAIL });
+  expect(text(composerBox(root))).toContain("Sign in");
+  expect(text(composerBox(root))).not.toContain("Your work email");
+});
+
+test("I6: a comment on a scrolled board is anchored in its page, not its window", async () => {
+  const { root, calls } = await open();
+  const board = await load(root, "Sign in · A", []);
+  await board.say({ t: "scrolled", x: 0, y: 500 });
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 300, 200);
+  await write(field(root)!, "Below");
+  await fire(button(root, /^Save draft$/), "click");
+  expect(called(calls, "canvas.comment.add")[0]!.anchor).toMatchObject({ boardX: 300, boardY: 700 });
+});
+
+test("I6: when a board is ready it is asked where its comments are", async () => {
+  const { root } = await open({ threads: [thread("cth_a", "One", { anchor: { selector: SUBMIT.selector, text: SUBMIT.text } })] });
+  await settle(20);
+  const board = await load(root, "Sign in · A", [SUBMIT]);
+  await settle(300);
+  expect(board.heard.filter(m => m.t === "locate")).toHaveLength(1);
+});
+
+test("I6: in comment mode a selected board has no tab stop", async () => {
+  const { root } = await open();
+  const tab = () => all(root).filter(n => n.tagName === "iframe").map(n => Number((n as unknown as { tabIndex?: number }).tabIndex ?? attr(n, "tabIndex") ?? attr(n, "tabindex")));
+  await clickBoard(root, "base/sign-in-a", 10, 10);
+  expect(tab()).toEqual([0, -1]);
+  await commentMode(root);
+  expect(tab()).toEqual([-1, -1]);
+});
+
+test("I6: an outline is cut to its board, whatever the board says", () => {
+  for (const rect of [{ x: -500, y: -500, w: 9e9, h: 9e9 }, { x: 5000, y: 5000, w: 10, h: 10 }, { x: 100, y: 100, w: -50, h: Number.NaN }]) {
+    const r = outlineRect(rect, { w: 1200, h: 800 }, 0.5, { x: 0, y: 0 });
+    expect(r.x).toBeGreaterThanOrEqual(0); expect(r.y).toBeGreaterThanOrEqual(0); expect(r.w).toBeGreaterThanOrEqual(0); expect(r.h).toBeGreaterThanOrEqual(0);
+    expect(r.x + r.w).toBeLessThanOrEqual(600); expect(r.y + r.h).toBeLessThanOrEqual(400);
+  }
+});
+
+test("I6: with Send as I write on, the composer says that saving sends", async () => {
+  const project = projectState();
+  (project.project as { sendMode: string }).sendMode = "immediate";
+  const { root } = await open({ project });
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 300, 200);
+  expect(text(root)).toContain("It is sent when you save it.");
+});
+
+test("I6: another project opens with nothing of the last one: no composer, no open thread", async () => {
+  const { root } = await open({ threads: [thread("cth_a", "One")], handlers: { "canvas.project.get": p => projectState({ id: String(p.id) }) } });
+  await openRow(root, 1);
+  await commentMode(root);
+  await clickBoard(root, "base/sign-in-a", 300, 200);
+  await show(OTHER_ID);
+  expect(field(root)).toBeUndefined();
+  expect(all(root).some(n => attr(n, "aria-expanded") === "true" && /^Comment/.test(attr(n, "aria-label") ?? ""))).toBe(false);
+});
+
+test("M1: switching project while comments are sent view by view sends only the first project's", async () => {
+  const gate = later<unknown>();
+  const { root, calls } = await open({ threads: [thread("cth_a", "One"), thread("cth_b", "Two", { anchor: { view: "checkout:x" } })], handlers: {
+    "canvas.project.get": p => projectState({ id: String(p.id) }), "canvas.comment.list": p => ({ threads: p.id === PROJECT_ID ? [thread("cth_a", "One"), thread("cth_b", "Two", { anchor: { view: "checkout:x" } })] : [], more: false }),
+    "canvas.comment.send": async () => { await gate.promise; return { batches: [{ id: "cb", projectId: PROJECT_ID, view: "base", threadIds: ["cth_a"], at: 1, error: "Old project." }], threads: [thread("cth_a", "One", { rev: 1, delivery: "queued" })] }; } } });
+  await comments(root);
+  await fire(button(root, /^Send to an agent$/), "click");
+  await show(OTHER_ID);
+  await act(async () => { gate.done({}); await tick(); });
+  await settle();
+  expect(called(calls, "canvas.comment.send").map(p => [p.id, p.view])).toEqual([[PROJECT_ID, "base"], [PROJECT_ID, "checkout:x"]]);
+  // What came back belongs to the other project, so it is not shown here.
+  expect(text(root)).not.toContain("Old project.");
+  expect(pins(root)).toHaveLength(0);
+});
+
+test("G1: a pin looks the same in either theme: it sits on a board, which has its own colours", async () => {
+  const { root } = await open({ threads: [thread("cth_a", "One")] });
+  expect(attr(pins(root)[0]!, "data-theme")).toBe("light");
 });

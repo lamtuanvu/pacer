@@ -16,8 +16,11 @@ export function CommentLayer({ board, zoom, comments: c }: { board: LaidOutBoard
   const parts = pick?.hit ? elementParts(pick.hit) : null;
   const box = pick && (pick.hit ? outlineRect(pick.hit.rect, board, zoom, g.scroll) : { x: 0, y: 0, w: board.w * zoom, h: board.h * zoom });
   const placing = c.composing?.key === board.key ? placePins([{ id: "new", anchor: { boardX: c.composing.point.x, boardY: c.composing.point.y } } as never], board, zoom, { at: { new: { ...c.composing.point, found: "element" } }, scroll: g.scroll }, null).pins[0] : null;
+  const title = board.title || board.id;
+  if (c.away.has(board.key)) return <div className="cv-pins"><div className="cv-away"><span>Another page. Comments are paused.</span><Button size="xs" onClick={e => { e.stopPropagation(); c.bringBack(board.key); }}>Back to {title}</Button></div></div>;
+  // A board has its own colours, whatever the canvas's theme: what is drawn over it always looks the same.
   return <div className="cv-pins">
-    {box && <div className="cv-outlines" aria-hidden="true">
+    {box && <div className="cv-outlines" data-theme="light" aria-hidden="true">
       <svg className="cv-outline" width={Math.max(1, box.w)} height={Math.max(1, box.h)} style={{ transform: `translate(${box.x}px, ${box.y}px)` }} />
       <span className="cv-outline__name" style={{ transform: `translate(${parts ? box.x : 0}px, ${Math.max(0, box.y - NAME_ROOM)}px)` }}>{parts ? `${parts.tag}${parts.text ? ` · ${parts.text}` : ""}` : "Whole board"}</span>
     </div>}
@@ -30,7 +33,7 @@ export function CommentLayer({ board, zoom, comments: c }: { board: LaidOutBoard
         onClick={e => { e.stopPropagation(); c.openThread(nextInPin(p.threads, openN).id); }} />;
     })}
     {placing && <span style={{ transform: `translate(${placing.left}px, ${placing.top}px)` }}><CommentPin label="+" tone="new" /></span>}
-    {unplaced.length > 0 && <span className="cv-unplaced"><Button size="xs" aria-label={`${unplaced.length} not placed. Comment ${numberWords(unplaced.map(t => t.n))}`} title="The element these pointed at is gone and their place is off the board"
+    {unplaced.length > 0 && <span className="cv-unplaced" data-theme="light"><Button size="xs" aria-label={`${unplaced.length} not placed. Comment ${numberWords(unplaced.map(t => t.n))}`} title="The element these pointed at is gone and their place is off the board"
       onClick={e => { e.stopPropagation(); c.openThread(nextInPin(unplaced, openN).id); }}>{unplaced.length} not placed</Button></span>}
   </div>;
 }

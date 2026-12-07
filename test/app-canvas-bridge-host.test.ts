@@ -26,20 +26,34 @@ function frame() {
   let bridge!: FrameBridge;
   const clock = { now: 0 };
   const connect = () => (bridge = connectFrame(iframe as never, {
-    ready: s => events.push(["ready", s]), located: items => events.push(["located", items]), size: s => events.push(["size", s]), scroll: p => events.push(["scroll", p]),
+    ready: s => events.push(["ready", s]), located: items => events.push(["located", items]), size: s => events.push(["size", s]), scroll: p => events.push(["scroll", p]), left: () => events.push(["left"]),
   }, () => clock.now));
   return { iframe, docs, events, connect, clock, listeners, load: () => { for (const f of [...listeners]) f(); }, get bridge() { return bridge; } };
 }
 
-test("a port is handed over after each load, and the old one is closed", async () => {
+test("a page loaded by the frame itself gets no port, and the old one is closed", async () => {
   const f = frame();
   f.connect();
   expect(f.docs).toHaveLength(0);
   f.load();
   expect(f.docs).toHaveLength(1);
   expect(f.docs[0]!.data).toEqual({ t: BRIDGE_INIT_TYPE, v: 1 });
+  const answer = f.bridge.probe({ x: 1, y: 1 });
+  f.load(); // the board followed a link
+  expect(f.docs).toHaveLength(1);
+  expect(await answer).toBeUndefined();
+  f.docs[0]!.port.postMessage({ t: "resized", size: { w: 1, h: 1 } });
+  await wait();
+  expect(f.events).toEqual([["left"]]);
+});
+
+test("a frame put back in the page loads its own board in a new window, with a new port", async () => {
+  const f = frame();
+  f.connect();
+  f.load();
   f.bridge.pick(true);
-  f.load(); // the board reloaded or followed a link
+  f.iframe.contentWindow = { ...f.iframe.contentWindow };
+  f.load();
   expect(f.docs).toHaveLength(2);
   f.docs[0]!.port.postMessage({ t: "resized", size: { w: 1, h: 1 } });
   f.docs[1]!.port.postMessage({ t: "resized", size: { w: 2, h: 2 } });
@@ -83,6 +97,7 @@ test("a flooding board is cut off at 60 messages a second, junk included", async
   await wait(40);
   expect(f.events).toHaveLength(FRAME_MESSAGE_RATE - 30);
   // A reload does not buy a fresh allowance.
+  f.iframe.contentWindow = { ...f.iframe.contentWindow };
   f.load();
   f.docs[1]!.port.postMessage({ t: "resized", size: { w: 1, h: 1 } });
   await wait();

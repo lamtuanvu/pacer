@@ -72,7 +72,7 @@ export function CanvasStage({ boards, previewBase, origin, view, viewport, stage
 }) {
   const live = new Set(visibleBoards(boards, { x: view.x, y: view.y, zoom: view.k }, { w: viewport.width, h: viewport.height }).map(b => b.key));
   const titles = new Map(boards.filter(b => !b.incoming).map(b => [b.id, b.title || b.id]));
-  return <section ref={stageRef} className={`cv-stage${dragging ? " is-dragging" : ""}${comments?.on ? " is-commenting" : ""}`} data-theme={theme} data-stage="" tabIndex={0}
+  return <section ref={stageRef} className={`cv-stage${dragging ? " is-dragging" : ""}${comments?.on ? " is-commenting" : ""}${comments?.writing ? " is-writing" : ""}`} data-theme={theme} data-stage="" tabIndex={0}
     aria-label={label} aria-roledescription="canvas" {...handlers} onFocusIn={e => comments?.reveal(e.target as HTMLElement)}>
     <div className="cv-world" data-world="" style={{ transform: `translate(${view.x}px, ${view.y}px)` }}>
       {sectionAnchors(boards, sections).map(s => <div key={s.id} className="cv-section" style={{ transform: `translate(${s.x * view.k}px, ${s.y * view.k}px)` }}>

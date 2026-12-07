@@ -8,28 +8,28 @@ import type { CommentResult } from "../../data/canvas";
 import type { Comments } from "./use-comments";
 
 export function SendBar({ comments: c }: { comments: Comments }) {
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState("");
+  const project = c.projectId, busy = c.busy.has(`send/${project}`);
   const { drafts, startViews, queued } = c.plan;
   const immediate = c.sendMode === "immediate";
   const run = async (work: () => Promise<CommentResult>, done: string) => {
-    setBusy(true);
     setError(null);
-    const result = await work();
-    setBusy(false);
+    const result = await c.once(`send/${project}`, work);
+    if (!result) return;
     if (result.ok) setSaid(done); else { setSaid(""); setError(result.message ?? "That did not work."); }
   };
+  // The project is the one shown when the button was pressed, for every view.
   const send = () => run(async () => {
-    if (!startViews) return c.store.sendComments();
+    if (!startViews) return c.store.sendComments({ project });
     let result: CommentResult = { ok: true };
-    for (const view of startViews) { result = await c.store.sendComments({ view, newAgent: true }); if (!result.ok) break; }
+    for (const view of startViews) { result = await c.store.sendComments({ project, view, newAgent: true }); if (!result.ok) break; }
     return result;
   }, `${commentCount(drafts)} sent`);
   return <section className="cv-send" aria-label="Send comments">
     {queued.map(q => <div key={q.view} className="cv-queued" role="status">
       <span><strong>Queued, not picked up.</strong> {commentCount(q.threads.length)} sent {ago(q.since, c.now / 1000)}. {c.reasonFor(q.view)}</span>
-      <div><Button disabled={busy} onClick={() => void run(() => c.store.sendComments({ view: q.view, threads: q.threads.map(t => t.id), newAgent: true }), `${commentCount(q.threads.length)} sent to a new task`)}>Send to a new task instead</Button></div>
+      <div><Button disabled={busy} onClick={() => void run(() => c.store.sendComments({ project, view: q.view, threads: q.threads.map(t => t.id), newAgent: true }), `${commentCount(q.threads.length)} sent to a new task`)}>Send to a new task instead</Button></div>
     </div>)}
     <span className="cv-cap">{drafts ? `${drafts} ${drafts === 1 ? "draft" : "drafts"}, not sent yet` : "Nothing to send. Pins you add start as drafts."}</span>
     {error && <p className="cv-error" role="alert">{error}</p>}

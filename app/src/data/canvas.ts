@@ -130,8 +130,8 @@ export function canvasStore(client: CanvasClient) {
 
   /** Adopts threads the service returned: never an older revision than the one held. */
   function adoptThreads(next: Thread[]): void {
-    const held = new Map(threads.value.map(t => [t.id, t]));
-    for (const t of next) if (t.rev >= (held.get(t.id)?.rev ?? 0)) held.set(t.id, t);
+    const held = new Map(threads.value.map(t => [t.id, t])), own = state.value?.project.id;
+    for (const t of next) if (t.projectId === own && t.rev >= (held.get(t.id)?.rev ?? 0)) held.set(t.id, t);
     threads.value = [...held.values()];
   }
   async function readThreads(id: string): Promise<void> {
@@ -166,8 +166,8 @@ export function canvasStore(client: CanvasClient) {
   async function commentWrite(op: string, params: Keyed): Promise<CommentResult> {
     try {
       const r = await client.call<{ thread?: Thread; threads?: Thread[]; batch?: Batch; batches?: Batch[] }>(op, params);
-      const batches = r.batches ?? (r.batch ? [r.batch] : []);
-      if (batches.length) {
+      const batches = r.batches ?? (r.batch ? [r.batch] : []), shown = params.id === undefined || params.id === state.value?.project.id;
+      if (batches.length && shown) {
         const reasons = { ...queuedReason.value };
         for (const b of batches) if (b.error) reasons[b.view] = b.error; else delete reasons[b.view];
         queuedReason.value = reasons;
@@ -185,9 +185,9 @@ export function canvasStore(client: CanvasClient) {
   const addComment = (anchor: Anchor, text: string) => commentWrite("canvas.comment.add", { ...projectParam(), anchor, text });
   const replyTo = (t: Thread, text: string) => commentWrite("canvas.comment.reply", { thread: t.id, text, expect_rev: t.rev });
   const setThreadState = (t: Thread, to: "open" | "resolved") => commentWrite("canvas.comment.setState", { thread: t.id, state: to, expect_rev: t.rev });
-  /** Sends the person's drafts; `newAgent` starts a task for them instead of using the attached agent. */
-  const sendComments = (o: { view?: string; threads?: string[]; newAgent?: boolean } = {}) =>
-    commentWrite("canvas.comment.send", { ...projectParam(), ...(o.view ? { view: o.view } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.newAgent ? { new_agent: true } : {}) });
+  /** Sends the person's drafts, of the open project unless `project` says; `newAgent` starts a task for them instead of using the attached agent. */
+  const sendComments = (o: { project?: string; view?: string; threads?: string[]; newAgent?: boolean } = {}) =>
+    commentWrite("canvas.comment.send", { ...(o.project ? { id: o.project } : projectParam()), ...(o.view ? { view: o.view } : {}), ...(o.threads ? { threads: o.threads } : {}), ...(o.newAgent ? { new_agent: true } : {}) });
   async function setSendMode(mode: SendMode): Promise<CommentResult> {
     try {
       adopt(await client.call<ProjectState>("canvas.project.set", { ...projectParam(), send_mode: mode }));

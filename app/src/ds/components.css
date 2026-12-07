@@ -233,7 +233,7 @@ button.pc-comment-pin{cursor:pointer}
 .pc-comment-pin--resolved,.pc-comment-pin--new{border-color:var(--ink-muted);border-style:dashed;outline-color:var(--surface-page);background:var(--surface-page);color:var(--ink-muted)}
 .pc-comment-pin--new{border-color:var(--ink);color:var(--ink)}
 .pc-comment-pin--changed{outline:var(--stroke-focus) solid var(--warn-fg)}
-.pc-comment-pin.is-selected,button.pc-comment-pin:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus)}
+.pc-comment-pin.is-selected,button.pc-comment-pin:focus-visible{outline:var(--stroke-focus) solid var(--focus);outline-offset:var(--stroke-focus);box-shadow:0 0 0 var(--stroke-focus) var(--surface-page)}
 .pc-comment-pin__mark{position:absolute;top:calc(var(--space-1\.5) * -1);right:calc(var(--space-1\.5) * -1);display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:var(--size-12);height:var(--size-12);border-radius:var(--radius-full);background:var(--ink);color:var(--ink-on-ink);font-size:var(--type-label-size);line-height:var(--type-label-line)}
 .pc-comment-pin--resolved .pc-comment-pin__mark{background:var(--ink-muted)}
 .pc-comment-pin--changed .pc-comment-pin__mark{border:1px solid var(--warn-fg);background:var(--warn-bg);color:var(--warn-fg)}

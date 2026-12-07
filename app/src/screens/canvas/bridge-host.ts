@@ -1,7 +1,7 @@
 /**
  * The canvas page's end of the bridge into one board frame. The board is untrusted: it may flood, forge or keep the
- * port for itself. So every load gets a fresh port, all messages count against one rate limit and are validated, and
- * a board is only ever heard in answer to a question asked here. What it says is geometry and short text, nothing more.
+ * port for itself. So every mount gets a fresh port and a page the frame goes to by itself gets none, all messages count
+ * against one rate limit and are validated, and a board is only ever heard in answer to a question asked here. What it says is geometry and short text, nothing more.
  */
 import { z } from "zod";
 import { locate as resolve, type Anchor, type ElementHit, type Located } from "../../../../src/canvas/anchor";
@@ -23,6 +23,8 @@ export interface FrameEvents {
   located(items: { key: string; at: Located }[]): void;
   size(size: Size): void;
   scroll(at: Point): void;
+  /** The frame went to another page (a link between boards, say): it is not this board any more, and gets no port. */
+  left(): void;
 }
 export interface FrameBridge {
   /** In pick mode the board does not react to clicks. */
@@ -36,7 +38,7 @@ export interface FrameBridge {
 }
 
 export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: () => number = () => performance.now()): FrameBridge {
-  let port: MessagePort | null = null, picking = false, ids = 0, from = -Infinity, heard = 0;
+  let port: MessagePort | null = null, own: Window | null = null, picking = false, ids = 0, from = -Infinity, heard = 0;
   const asked = new Map<number, (hit: ElementHit | null | undefined) => void>();
   const lookups = new Map<number, Map<string, Anchor>>();
 
@@ -79,9 +81,12 @@ export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: ()
     asked.set(id, answer);
     post(message(id));
   });
-  // Every load is a new document: a reload, a link to another board, or the first one.
+  // The first load is the board's own page. A later one in the same window is where the board went by itself; only
+  // putting the frame back in the page, which loads its own address again, gives it a new window.
   const onLoad = () => {
     hangUp();
+    if (own && own === iframe.contentWindow) { on.left(); return; }
+    own = iframe.contentWindow;
     const channel = new MessageChannel(), mine = channel.port1;
     port = mine;
     mine.onmessage = e => { if (port === mine) hear(e.data); };

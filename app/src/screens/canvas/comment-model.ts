@@ -96,8 +96,9 @@ export function groupOf(t: Thread): GroupId {
   if (t.delivery === "draft") return "drafts";
   return t.state === "addressed" || t.comments.at(-1)?.author !== "human" ? "you" : "agent";
 }
-export function groupThreads(threads: Numbered[]): { id: GroupId; threads: Numbered[] }[] {
-  return (["drafts", "you", "agent", "resolved"] as const).map(id => ({ id, threads: threads.filter(t => groupOf(t) === id) })).filter(g => g.threads.length);
+/** `held`: a thread that stays in a group it may have left since. */
+export function groupThreads(threads: Numbered[], held?: { id: string; group: GroupId }): { id: GroupId; threads: Numbered[] }[] {
+  return (["drafts", "you", "agent", "resolved"] as const).map(id => ({ id, threads: threads.filter(t => (held?.id === t.id ? held.group : groupOf(t)) === id) })).filter(g => g.threads.length);
 }
 /** The board a thread is drawn on: its own, else the one with its id (its task was merged, say). */
 export function boardFor<B extends Pick<BoardState, "id" | "view">>(t: Thread, boards: B[]): B | undefined {

@@ -66,7 +66,7 @@
 .cv-frame { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: var(--surface-page); pointer-events: none; }
 .cv-board.is-selected .cv-frame { pointer-events: auto; }
 /* Comment mode: the canvas gets the pointer, so a click picks and a drag still pans. */
-.cv-stage.is-commenting .cv-board .cv-frame { pointer-events: none; }
+.cv-stage.is-commenting .cv-board .cv-frame, .cv-stage.is-writing .cv-board .cv-frame { pointer-events: none; }
 .cv-stage.is-commenting .cv-board { cursor: crosshair; }
 .cv-pins { position: absolute; inset: 0; pointer-events: none; }
 .cv-pins > button { position: absolute; left: 0; top: 0; pointer-events: auto; }
@@ -74,6 +74,8 @@
 .cv-pins > span { position: absolute; left: 0; top: 0; }
 .cv-pins > .cv-unplaced { left: auto; right: var(--space-1\.5); top: var(--space-1\.5); pointer-events: auto; }
 .cv-unplaced button { border-style: dashed; border-color: var(--ink); background: var(--surface-page); white-space: nowrap; }
+.cv-pins > .cv-away { position: absolute; left: 0; bottom: 0; z-index: var(--layer-sticky); width: max-content; max-width: max(100%, var(--size-200)); box-sizing: border-box; pointer-events: auto; cursor: auto; }
+.cv-away { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1\.5); padding: var(--space-1\.5) var(--space-2); border: 1px solid var(--warn-line); border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn-fg); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .cv-outlines { position: absolute; inset: 0; overflow: hidden; }
 /* Two tones: the board under it may be any colour. */
 .cv-outline { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 1px solid var(--surface-page); outline: var(--stroke-focus) solid var(--focus); outline-offset: calc(-1px - var(--stroke-focus)); }
@@ -163,10 +165,11 @@
 
 @media (max-width: 767px) {
   .cv-hint { display: none; }
-  /* The page scrolls, so the send bar sticks above the bottom navigation, clear of the Ask pacer button. */
+  /* The page scrolls as one: nothing sticks over the list, and the Ask pacer button (also in Search) gives way. */
   .cv-inline-panel, .cv-panel__body { overflow: visible; }
   .cv-send__mode .cv-cap { display: none; }
-  .cv-send { padding-bottom: var(--size-56); }
+  .cv-send { position: static; }
+  .pc-work-wrap:has(.cv-comments) .pc-aurora-launcher[aria-expanded="false"] { display: none; }
   .cv-mode { left: var(--space-3); right: var(--space-3); transform: none; justify-content: center; }
   .cv-compose__actions { flex-direction: column; align-items: stretch; }
   .cv-body { flex-direction: column; }
