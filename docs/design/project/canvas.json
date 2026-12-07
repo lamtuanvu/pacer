@@ -433,6 +433,45 @@
       "w": 1440,
       "x": 1520,
       "y": 18420
+    },
+    "AssistantSheet2.dc.html": {
+      "x": 0,
+      "y": 20520,
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "title": "Assistant v2 · 1 · Quick sheet: always on, opened from the float button"
+    },
+    "AssistantFull.dc.html": {
+      "x": 1520,
+      "y": 20520,
+      "w": 1440,
+      "h": 900,
+      "expand": "fill",
+      "is_interactive": true,
+      "title": "Assistant v2 · 2 · Full view: the same chat, expanded"
+    },
+    "AssistantPrompt.dc.html": {
+      "x": 3040,
+      "y": 20520,
+      "w": 820,
+      "h": 680,
+      "title": "Assistant v2 · 3 · A proposal takes over the composer"
+    },
+    "AssistantRunsOn.dc.html": {
+      "x": 3940,
+      "y": 20520,
+      "w": 820,
+      "h": 680,
+      "title": "Assistant v2 · 4 · Where this chat runs"
+    },
+    "AssistantComposer.dc.html": {
+      "x": 4840,
+      "y": 20520,
+      "w": 1100,
+      "h": 680,
+      "title": "Assistant v2 · 5 · Composer: / commands and @ mentions"
     }
   },
   "createdOnFiles": {
@@ -608,7 +647,12 @@
     "Loading.dc.html",
     "SettingsApps.dc.html",
     "Canvas.dc.html",
-    "CanvasEmpty.dc.html"
+    "CanvasEmpty.dc.html",
+    "AssistantSheet2.dc.html",
+    "AssistantFull.dc.html",
+    "AssistantPrompt.dc.html",
+    "AssistantRunsOn.dc.html",
+    "AssistantComposer.dc.html"
   ],
   "pages": [],
   "title": "Pacer App Redesign"
