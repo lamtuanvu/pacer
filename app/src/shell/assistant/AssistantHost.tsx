@@ -322,10 +322,12 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     const frame = requestAnimationFrame(() => {
       // A later change of status takes focus from nobody who is on the page or in the middle of a draft.
       const active = document.activeElement, first = !placed.current;
-      placed.current = true;
       if (!first && active && active !== document.body && (!layer.current?.contains(active) || (active instanceof HTMLInputElement && active.id === "assistant-draft" && !!active.value))) return;
       const selector = setup ? "[data-assistant-setup]" : available ? '[data-autofocus]' : '[data-assistant-refusal]';
-      layer.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      const target = layer.current?.querySelector<HTMLElement>(selector);
+      target?.focus({ preventScroll: true });
+      // A status that arrived since this effect ran may have taken the target away or left it disabled: the next one still counts as the first.
+      if (target && document.activeElement === target) placed.current = true;
     });
     return () => cancelAnimationFrame(frame);
   }, [open, setup, available]);
