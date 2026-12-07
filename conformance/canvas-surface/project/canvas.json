@@ -1,0 +1,87 @@
+{
+  "v": 1,
+  "name": "Hostile surface probes",
+  "assets": "system",
+  "boards": [
+    {
+      "id": "cookie",
+      "file": "cookie.html",
+      "title": "Read document.cookie",
+      "x": 0,
+      "y": 0,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "fetch-v3",
+      "file": "fetch-v3.html",
+      "title": "fetch a v3 route",
+      "x": 420,
+      "y": 0,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "fetch-external",
+      "file": "fetch-external.html",
+      "title": "fetch an external host",
+      "x": 840,
+      "y": 0,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "form-submit",
+      "file": "form-submit.html",
+      "title": "Submit a form",
+      "x": 1260,
+      "y": 0,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "top-navigation",
+      "file": "top-navigation.html",
+      "title": "Navigate the top window",
+      "x": 0,
+      "y": 340,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "popup",
+      "file": "popup.html",
+      "title": "Open a popup",
+      "x": 420,
+      "y": 340,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "parent-document",
+      "file": "parent-document.html",
+      "title": "Reach parent.document",
+      "x": 840,
+      "y": 340,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "remote-image",
+      "file": "remote-image.html",
+      "title": "Load a remote image",
+      "x": 1260,
+      "y": 340,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    }
+  ]
+}

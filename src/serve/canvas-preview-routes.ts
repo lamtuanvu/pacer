@@ -1,0 +1,148 @@
+// GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>] — serves agent-written board HTML
+// and project assets to the canvas iframes. Board content is untrusted: the per-project
+// token is the only key (no cookie or bearer is read or needed), every response carries a
+// `sandbox` CSP so the origin is opaque even when opened top-level, and every refusal is
+// the same empty 404 so a probe never learns which check failed. The service checks the
+// Host header before this route runs (SEC-3).
+import { timingSafeEqual } from "node:crypto";
+import { posix } from "node:path";
+import { readBoardFile, readIndexFile } from "../canvas/files";
+import type { CanvasIndex } from "../canvas/schema";
+import { listProjects, listRevisions, listViews, readBlob, type ProjectRow } from "../canvas/store";
+import type { Ctx } from "../types";
+
+export const PREVIEW_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'";
+
+const PREFIX = "/canvas-preview";
+const TOKEN = /^[0-9a-f]{64}$/;
+const HASH = /^[0-9a-f]{64}$/;
+const VIEW = /^(?:base|task:[A-Za-z0-9_-]{1,128})$/;
+const DEFAULT_ASSETS = "system";
+
+const TYPES: Record<string, string> = {
+  html: "text/html; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  ico: "image/x-icon",
+  woff: "font/woff",
+  woff2: "font/woff2",
+  ttf: "font/ttf",
+  otf: "font/otf",
+};
+
+function securityHeaders(): Record<string, string> {
+  return {
+    "Content-Security-Policy": PREVIEW_CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+  };
+}
+
+const empty = (status: number): Response => new Response(null, { status, headers: securityHeaders() });
+const notFound = (): Response => empty(404);
+
+function ok(bytes: Uint8Array, type: string, head: boolean): Response {
+  return new Response(head ? null : new Uint8Array(bytes), { status: 200, headers: { ...securityHeaders(), "Content-Type": type } });
+}
+
+/** Looks the token up among open projects only, comparing every candidate in constant time. */
+function projectByToken(ctx: Ctx, token: string): ProjectRow | null {
+  if (!TOKEN.test(token)) return null;
+  const wanted = Buffer.from(token);
+  let found: ProjectRow | null = null;
+  for (const project of listProjects(ctx)) {
+    if (!TOKEN.test(project.token)) continue;
+    const candidate = Buffer.from(project.token);
+    if (candidate.length === wanted.length && timingSafeEqual(candidate, wanted) && !found) found = project;
+  }
+  return found;
+}
+
+/** Decodes each segment once and refuses anything that could change the path's shape. */
+function decodeSegments(parts: string[]): string[] | null {
+  const out: string[] = [];
+  for (const part of parts) {
+    let seg: string;
+    try { seg = decodeURIComponent(part); } catch { return null; }
+    if (!seg || seg === "." || seg === ".." || /[/\\\0]/.test(seg) || /[\x00-\x1f\x7f]/.test(seg)) return null;
+    out.push(seg);
+  }
+  return out;
+}
+
+function normalizeRel(value: string): string | null {
+  const rel = posix.normalize(value.replace(/\\/g, "/")).replace(/\/+$/, "");
+  if (!rel || rel === "." || rel.startsWith("/") || rel.split("/").includes("..")) return null;
+  return rel;
+}
+
+function servable(index: CanvasIndex, rel: string): { board: string | null } | null {
+  const board = index.boards.find(b => normalizeRel(b.file) === rel);
+  if (board) return { board: board.file };
+  const assets = normalizeRel(index.assets ?? DEFAULT_ASSETS);
+  if (assets && rel.startsWith(`${assets}/`)) return { board: null };
+  return null;
+}
+
+function serve(req: Request, ctx: Ctx, url: URL): Response {
+  // The prefix and the empty first segment have already been matched.
+  const raw = url.pathname.slice(PREFIX.length + 1).split("/");
+  if (raw.length < 3) return notFound();
+  const [tokenPart, viewPart, ...pathParts] = raw;
+  // Refuse empty and malformed tokens before any lookup (closed projects carry token "").
+  if (!TOKEN.test(tokenPart!)) return notFound();
+  const project = projectByToken(ctx, tokenPart!);
+  if (!project) return notFound();
+  const viewName = decodeSegments([viewPart!])?.[0];
+  if (!viewName || !VIEW.test(viewName)) return notFound();
+  const view = listViews(ctx, project.id).find(v => v.view === viewName && v.state === "ok");
+  if (!view) return notFound();
+  const segments = decodeSegments(pathParts);
+  if (!segments) return notFound();
+  const rel = segments.join("/");
+  const ext = rel.slice(rel.lastIndexOf(".") + 1).toLowerCase();
+  const type = rel.includes(".") ? TYPES[ext] : undefined;
+  if (!type) return notFound();
+  const parsed = readIndexFile(view.root);
+  if (!parsed.ok) return notFound();
+  const target = servable(parsed.index, rel);
+  if (!target) return notFound();
+  const head = req.method === "HEAD";
+  const rev = url.searchParams.get("rev");
+  if (rev !== null) {
+    if (target.board === null || !HASH.test(rev)) return notFound();
+    const files = new Set([target.board, rel]);
+    const recorded = [...files].some(file => listRevisions(ctx, project.id, file).some(r => r.hash === rev));
+    if (!recorded) return notFound();
+    const blob = readBlob(ctx, rev);
+    return blob ? ok(blob, type, head) : notFound();
+  }
+  const file = readBoardFile(view.root, rel);
+  if ("tooLarge" in file) return notFound();
+  return ok(file.bytes, type, head);
+}
+
+/** GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>]. No cookie or bearer auth: the token is the key.
+ *  The Host header check still applies (the service runs it first). Returns null when the path is not a preview path. */
+export function canvasPreviewRoute(req: Request, ctx: Ctx): Response | null {
+  const url = new URL(req.url);
+  if (url.pathname !== PREFIX && !url.pathname.startsWith(`${PREFIX}/`)) return null;
+  if (req.method !== "GET" && req.method !== "HEAD") return empty(405);
+  if (url.pathname === PREFIX) return notFound();
+  try {
+    return serve(req, ctx, url);
+  } catch {
+    // Jail refusals, missing files, hard links and unreadable roots all look the same.
+    return notFound();
+  }
+}
