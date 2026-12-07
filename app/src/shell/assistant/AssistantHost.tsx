@@ -17,6 +17,7 @@ import { AgentMark } from "../../ds/AgentMark";
 import { askModeCheckCopy, assistantCliName, executorSetupToolsCopy, isAskModeCheckReason, type AssistantCli } from "../../../../src/view-model/copy";
 import { usageView } from "../../../../src/view-model/usage";
 import { assistantPreferences, watchAssistantPreferences, assistantEntry } from "../assistant-entry";
+import { pageFocus } from "../../workspace/activation";
 import { ComposerMenu } from "./ComposerMenu";
 import { ProposalPrompt } from "./ProposalPrompt";
 import { QueueCards, type QueueHold } from "./QueueCard";
@@ -319,6 +320,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   useEffect(() => {
     if (!open) { placed.current = false; return; }
     // Status may arrive after opening. Focus a usable target for each state, after the sheet's own open effect.
+    let release = () => {};
     const frame = requestAnimationFrame(() => {
       // A later change of status takes focus from nobody who is on the page or in the middle of a draft.
       const active = document.activeElement, first = !placed.current;
@@ -329,11 +331,14 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       // A status that arrived since this effect ran may have taken the target away or left it disabled: the next one still counts as the first.
       if (!target || document.activeElement !== target) return;
       if (setup || available) { placed.current = true; return; }
-      // The notice only holds focus until the status is in. From the reader's next key or press, where focus goes is theirs.
-      const theirs = () => { placed.current = true; };
-      for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, theirs, { capture: true, once: true });
+      // The notice only holds focus until the status is in, unless the reader presses something or moves to the page first.
+      // The page restoring its own focus as it loads is not the reader.
+      const types = ["keydown", "pointerdown", "focusin"] as const;
+      const theirs = (event: Event) => { if (event.type === "focusin" && (pageFocus.restoring || layer.current?.contains(event.target as Node))) return; placed.current = true; release(); };
+      release = () => { for (const type of types) window.removeEventListener(type, theirs, true); };
+      for (const type of types) window.addEventListener(type, theirs, true);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => { cancelAnimationFrame(frame); release(); };
   }, [open, setup, available]);
   const onNewTaskRef = useRef(onNewTask); onNewTaskRef.current = onNewTask;
   // The service pushes live updates that re-render the whole app; rebuild (and re-parse) the conversation only when it changes.
