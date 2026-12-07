@@ -134,6 +134,22 @@ Follow-up: on the first installed build that contains #1427, the maintainer conf
 
 Expiry: that first installed build, or 2026-12-31, whichever comes first. It cannot authorize other changes.
 
+### UI24-1497 — design canvas phase 1, merge before the desktop app check
+
+Granted by @lamtuanvu on 2026-12-07, for PR #1497 only. The planner asked whether phase 1 can merge with the desktop app untested and the small board-title touch targets, and said Firefox and WebKitGTK were untested too. The maintainer answered "Yes, both are fine".
+
+Scope:
+- **CT-11 and UI-24, desktop app:** the canvas in the real desktop app may be outstanding at merge. That means native mouse and keyboard input, and whether a board frame can reach Tauri IPC. The live harness has no safe route: a plain fixture-identifier build would act on the real `com.pacer.serve` service, and the OTA fixture scenarios do not open the canvas.
+- **UI-26:** the `text` button variant is exempt from the 44 px touch minimum, so board titles fit narrow frames. The frame and the Boards list stay the touch targets. This part is adopted with the design system note in `docs/design-system.md` and does not expire.
+
+What was verified instead: 14 hostile-board probes blocked in Chromium; in a separate WKWebView host, 13 of 14 blocked (prefetch could not be observed, and the host has no Tauri), with rendering, live updates, zoom and compare working under simulated input.
+
+Manual VoiceOver has its own entry in the table below. This entry does not turn an outstanding check into a tested PASS, and waives nothing else: later edits, failed checks, DCO and other evidence stay required.
+
+Follow-up: on the first installed build that contains #1497, check the canvas in the desktop app, including that a board cannot reach Tauri IPC.
+
+Expiry of the desktop part: that first installed build, or 2026-12-31, whichever comes first.
+
 ### CT11-1092 — nightly channel, live checks deferred to the first nightly
 
 Granted by @lamtuanvu on 2026-11-18. The maintainer told the planner to complete and merge the nightly update channel PRs (#1089, #1092, #1093).
