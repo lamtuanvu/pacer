@@ -4,7 +4,7 @@
 import { watch, type FSWatcher } from "node:fs";
 import { publish as publishOutbox } from "../link/publish";
 import type { Ctx } from "../types";
-import { boardKey, scanProject, type ScanResult } from "./scan";
+import { deliverScanEvents, scanEvents, scanProject, type CanvasEvent } from "./scan";
 import { listProjects, listViews } from "./store";
 
 export const SCAN_DEBOUNCE_MS = 150;
@@ -12,35 +12,10 @@ export const SCAN_POLL_MS = 5000;
 /** A project that keeps changing is still scanned at least this often. */
 const SCAN_MAX_WAIT_MS = 1000;
 
-export type CanvasEvent = {
-  type: "entity";
-  data: { kind: "canvas_project" | "canvas_board"; id: string; value?: unknown; removed?: true };
-};
+export type { CanvasEvent };
+export { scanEvents };
 
 export interface CanvasWatcher { stop(): void; poke(projectId: string): void }
-
-/** Entity events for one scan: the project when project-level state changed, and
- *  each added, changed or removed board (id `<project>/<view>/<board>`). */
-export function scanEvents(result: ScanResult): CanvasEvent[] {
-  const { state, changed } = result;
-  const { project } = state;
-  const events: CanvasEvent[] = [];
-  if (changed.index) {
-    events.push({ type: "entity", data: { kind: "canvas_project", id: project.id, value: {
-      id: project.id, name: project.name, root: project.root, rev: project.rev, index_error: project.indexError,
-      boards: state.boards.filter(b => !b.incoming).length, views: state.views,
-    } } });
-  }
-  const byKey = new Map(state.boards.map(b => [boardKey(b), b]));
-  for (const key of changed.boards) {
-    const id = `${project.id}/${key}`;
-    const board = byKey.get(key);
-    events.push(board
-      ? { type: "entity", data: { kind: "canvas_board", id, value: { projectId: project.id, ...board } } }
-      : { type: "entity", data: { kind: "canvas_board", id, removed: true } });
-  }
-  return events;
-}
 
 const live = new Set<{ timers(): number; handles(): number }>();
 /** Diagnostics: timers and fs.watch handles held by running watchers. */
@@ -68,10 +43,16 @@ export async function pokeCanvas(ctx: Ctx, projectId: string): Promise<void> {
   } catch {
     return; // An unknown or unreadable project has nothing to publish; the caller's write already succeeded.
   }
-  if (events.length) await publishOutbox(ctx, events);
+  // A failed publish marks the project, so the next scan re-emits the change.
+  await deliverScanEvents(ctx, projectId, events, e => publishOutbox(ctx, e));
 }
 
-export function startCanvasWatcher(ctx: () => Ctx, publish: (events: CanvasEvent[]) => void): CanvasWatcher {
+/**
+ * `publish` may return a promise. Throwing, rejecting, returning false, or returning a
+ * publish report with errors counts as a failed delivery: the change is re-emitted by
+ * the next scan of that project (at the latest the next poll).
+ */
+export function startCanvasWatcher(ctx: () => Ctx, publish: (events: CanvasEvent[]) => unknown): CanvasWatcher {
   let stopped = false;
   const pending = new Map<string, { timer: ReturnType<typeof setTimeout>; since: number }>();
   const watches = new Map<string, { handle: FSWatcher; projects: Set<string> }>();
@@ -113,15 +94,13 @@ export function startCanvasWatcher(ctx: () => Ctx, publish: (events: CanvasEvent
     }
   };
 
-  const scan = (projectId: string) => {
+  const scan = (projectId: string, c: Ctx = ctx()) => {
     if (stopped) return;
     let events: CanvasEvent[] = [];
-    const c = ctx();
     try {
       events = scanEvents(scanProject(c, projectId));
     } catch { /* closed or removed project: nothing to publish */ }
-    if (events.length && !stopped) publish(events);
-    try { syncWatches(c); } catch { /* retried by the poll */ }
+    if (events.length && !stopped) void deliverScanEvents(c, projectId, events, publish);
   };
 
   const poke = (projectId: string) => {
@@ -137,13 +116,15 @@ export function startCanvasWatcher(ctx: () => Ctx, publish: (events: CanvasEvent
 
   const tick = () => {
     if (stopped) return;
-    let ids: string[] = [];
+    let c: Ctx;
+    let ids: string[];
     try {
-      const c = ctx();
-      syncWatches(c);
+      c = ctx();
       ids = listProjects(c).map(p => p.id);
     } catch { return; }
-    for (const id of ids) if (!pending.has(id)) scan(id);
+    for (const id of ids) if (!pending.has(id)) scan(id, c);
+    // Once per tick, after the scans have refreshed the views.
+    try { syncWatches(c); } catch { /* retried next tick */ }
   };
 
   const resources = {

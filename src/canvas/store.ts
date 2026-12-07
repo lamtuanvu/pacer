@@ -12,6 +12,8 @@ import type { Ctx } from "../types";
 export interface ProjectRow {
   id: string; root: string; repo: string | null; relPath: string | null; name: string;
   token: string; rev: number; openedAt: number; indexError: string | null;
+  /** sha256 of the canvas.json last written by pacer or seen by a scan; null before either. */
+  indexHash: string | null;
 }
 export interface ViewRow { projectId: string; view: string; root: string; taskId: string | null; state: "ok" | "missing" }
 export interface RevisionRow { projectId: string; view: string; file: string; hash: string; author: string; at: number }
@@ -41,6 +43,8 @@ export function canvasDatabase(ctx: Ctx): Database {
         hash TEXT NOT NULL, author TEXT NOT NULL, at REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS canvas_revisions_file ON canvas_revisions(project_id, file, view, seq);
     `);
+    const columns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_projects)").all().map(c => c.name);
+    if (!columns.includes("index_hash")) db.exec("ALTER TABLE canvas_projects ADD COLUMN index_hash TEXT NULL");
   }).immediate();
   ready.add(db);
   return db;
@@ -56,11 +60,12 @@ const newToken = (): string => randomBytes(32).toString("hex");
 
 type RawProject = {
   id: string; root: string; repo: string | null; rel_path: string | null; name: string;
-  token: string | null; rev: number; opened_at: number; index_error: string | null;
+  token: string | null; rev: number; opened_at: number; index_error: string | null; index_hash: string | null;
 };
 const toProject = (r: RawProject): ProjectRow => ({
   id: r.id, root: r.root, repo: r.repo, relPath: r.rel_path, name: r.name,
   token: r.token ?? "", rev: r.rev, openedAt: r.opened_at, indexError: r.index_error,
+  indexHash: r.index_hash ?? null,
 });
 
 export function getProject(ctx: Ctx, id: string): ProjectRow | null {
@@ -99,7 +104,7 @@ export function closeProject(ctx: Ctx, id: string): void {
   }).immediate();
 }
 
-export function bumpProject(ctx: Ctx, id: string, expectRev: number | undefined, patch?: { indexError?: string | null }): ProjectRow {
+export function bumpProject(ctx: Ctx, id: string, expectRev: number | undefined, patch?: { indexError?: string | null; indexHash?: string | null }): ProjectRow {
   const db = canvasDatabase(ctx);
   return db.transaction((): ProjectRow => {
     const cur = db.query<RawProject, [string]>("SELECT * FROM canvas_projects WHERE id = ?").get(id);
@@ -108,9 +113,15 @@ export function bumpProject(ctx: Ctx, id: string, expectRev: number | undefined,
       throw new CoreError("conflict", `canvas project ${id} is at revision ${cur.rev}, not ${expectRev}`);
     }
     const indexError = patch && "indexError" in patch ? patch.indexError ?? null : cur.index_error;
-    db.query("UPDATE canvas_projects SET rev = rev + 1, index_error = ? WHERE id = ?").run(indexError, id);
+    const indexHash = patch && "indexHash" in patch ? patch.indexHash ?? null : cur.index_hash;
+    db.query("UPDATE canvas_projects SET rev = rev + 1, index_error = ?, index_hash = ? WHERE id = ?").run(indexError, indexHash, id);
     return toProject(db.query<RawProject, [string]>("SELECT * FROM canvas_projects WHERE id = ?").get(id)!);
   }).immediate();
+}
+
+/** Records the index hash without moving the revision. */
+export function setIndexHash(ctx: Ctx, id: string, hash: string | null): void {
+  canvasDatabase(ctx).query("UPDATE canvas_projects SET index_hash = ? WHERE id = ?").run(hash, id);
 }
 
 export function upsertView(ctx: Ctx, row: ViewRow): void {

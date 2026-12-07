@@ -1,13 +1,16 @@
 // Scanning a canvas project: reads the base index and every view's board files,
 // records a revision for each new content, and reports what changed since this
-// process last scanned the project. Events are built from the scan result only, so
-// file edits, tool calls and operations all publish through one place.
+// process last scanned the project. Events are built from the scan result only
+// (scanEvents), so file edits, tool calls and operations all publish through one place.
+import { lstatSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { CoreError } from "../core/errors";
+import { publish as publishOutbox } from "../link/publish";
 import type { Ctx } from "../types";
-import { readBoardFile, readIndexFile } from "./files";
-import type { BoardEntry } from "./schema";
+import { readBoardFile, readIndexFile, resolveInProject, writeIndexFile } from "./files";
+import { parseIndex, type BoardEntry, type CanvasIndex } from "./schema";
 import {
-  bumpProject, canvasDatabase, getProject, listViews, recordRevision, upsertView,
+  bumpProject, canvasDatabase, getProject, listViews, recordRevision, setIndexHash, upsertView,
   type ProjectRow, type ViewRow,
 } from "./store";
 import { BASE_VIEW, discoverViews, viewAuthors } from "./views";
@@ -29,21 +32,94 @@ export interface ScanResult {
   changed: { boards: string[]; index: boolean };
 }
 
-interface Remembered { state: ProjectState; indexBoards: BoardEntry[]; projectKey: string; boardKeys: Map<string, string> }
+export type CanvasEvent = {
+  type: "entity";
+  data: { kind: "canvas_project" | "canvas_board"; id: string; value?: unknown; removed?: true };
+};
+
+/** `dirty`: the last diff was not published, so the next scan reports everything again. */
+interface Remembered {
+  state: ProjectState; indexBoards: BoardEntry[]; projectKey: string; boardKeys: Map<string, string>;
+  /** Board keys this scan reported removed, carried while undelivered. */
+  removed: string[]; dirty: boolean;
+}
 const remembered = new Map<string, Remembered>();
 const cacheKey = (ctx: Ctx, id: string) => `${ctx.pacerHome}\0${id}`;
 export const boardKey = (b: Pick<BoardState, "view" | "id">): string => `${b.view}/${b.id}`;
 
-type Read = { hash: string; bytes: Uint8Array } | { problem: "missing_file" | "too_large" };
-function readBoard(root: string, file: string): Read {
+const INDEX_FILE = "canvas.json";
+const sha256 = (data: Uint8Array | string): string => createHash("sha256").update(data).digest("hex");
+
+// Unchanged files are not re-read: a file's identity, size and change times stand in
+// for its content until any of them moves. Bounded; cleared when it grows too large.
+const SIG_CACHE_MAX = 20_000;
+const sigCache = new Map<string, { sig: string; read: Read; index?: IndexRead }>();
+function signature(path: string): string | null {
+  try {
+    const st = lstatSync(path, { bigint: true });
+    return st.isFile() ? `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `load` returns the bytes for `hash`, or null when the file has changed since. */
+type Read = { hash: string; load: () => Uint8Array | null } | { problem: "missing_file" | "too_large" };
+function readFresh(root: string, file: string): Read {
   try {
     const r = readBoardFile(root, file);
-    return "tooLarge" in r ? { problem: "too_large" } : { hash: r.hash, bytes: r.bytes };
+    if ("tooLarge" in r) return { problem: "too_large" };
+    return { hash: r.hash, load: () => r.bytes };
   } catch {
     // Absent, a symlink, not a regular file, or unreadable: nothing to show, and a
     // scan never fails because of one view's files.
     return { problem: "missing_file" };
   }
+}
+function cachedRead(root: string, file: string): { read: Read; path: string | null; sig: string | null; hit: boolean } {
+  let path: string | null = null;
+  try { path = resolveInProject(root, file); } catch { /* outside the jail or unreadable */ }
+  const sig = path ? signature(path) : null;
+  const hit = path && sig ? sigCache.get(path) : undefined;
+  if (hit && hit.sig === sig) return { read: hit.read, path, sig, hit: true };
+  const read = readFresh(root, file);
+  if (path && sig && !("problem" in read && read.problem === "missing_file")) {
+    if (sigCache.size >= SIG_CACHE_MAX) sigCache.clear();
+    const hash = "hash" in read ? read.hash : null;
+    // Keep no bytes in the cache: a later load re-reads and checks the hash.
+    const stored: Read = hash ? { hash, load: () => reload(root, file, hash) } : read;
+    sigCache.set(path, { sig, read: stored });
+  }
+  return { read, path, sig, hit: false };
+}
+function reload(root: string, file: string, hash: string): Uint8Array | null {
+  const r = readFresh(root, file);
+  return "hash" in r && r.hash === hash ? r.load() : null;
+}
+const readBoard = (root: string, file: string): Read => cachedRead(root, file).read;
+
+type IndexRead = { hash: string | null; result: { ok: true; index: CanvasIndex } | { ok: false; error: string } };
+function readIndex(root: string): IndexRead {
+  const { read, path, sig, hit } = cachedRead(root, INDEX_FILE);
+  if (hit && path) {
+    const cached = sigCache.get(path)?.index;
+    if (cached) return cached;
+  }
+  let out: IndexRead;
+  if ("problem" in read) {
+    const exact = read.problem === "missing_file" ? readIndexFile(root) : null;
+    const error = read.problem === "too_large" ? "canvas.json is too large"
+      : exact && !exact.ok && exact.error !== "missing" ? exact.error : "canvas.json is missing";
+    out = { hash: null, result: { ok: false, error } };
+  } else {
+    const bytes = read.load();
+    out = bytes
+      ? { hash: read.hash, result: parseIndex(new TextDecoder().decode(bytes)) }
+      : { hash: null, result: { ok: false, error: "canvas.json changed while it was read" } };
+  }
+  const entry = path ? sigCache.get(path) : undefined;
+  if (entry && entry.sig === sig && out.hash) entry.index = out;
+  return out;
 }
 
 function syncViews(ctx: Ctx, projectId: string, views: ViewRow[]): void {
@@ -64,6 +140,7 @@ export function scanProject(ctx: Ctx, projectId: string): ScanResult {
   let project = getProject(ctx, projectId);
   if (!project) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
   const prev = remembered.get(cacheKey(ctx, projectId));
+  const diffBase = prev && !prev.dirty ? prev : undefined;
   const views = discoverViews(ctx, project);
   syncViews(ctx, projectId, views);
   const base = views.find(v => v.view === BASE_VIEW)!;
@@ -72,50 +149,57 @@ export function scanProject(ctx: Ctx, projectId: string): ScanResult {
   // recordRevision re-checks inside its own transaction.
   const latest = canvasDatabase(ctx).query<{ hash: string }, [string, string, string]>(
     "SELECT hash FROM canvas_revisions WHERE project_id = ? AND view = ? AND file = ? ORDER BY seq DESC LIMIT 1");
-  const record = (view: string, file: string, hash: string, author: string, bytes: Uint8Array) => {
-    if (latest.get(projectId, view, file)?.hash === hash) return;
-    recordRevision(ctx, { projectId, view, file, hash, author, at: now }, bytes);
+  const record = (view: string, file: string, read: { hash: string; load: () => Uint8Array | null }, author: string) => {
+    if (latest.get(projectId, view, file)?.hash === read.hash) return;
+    const bytes = read.load();
+    // Changed again since it was hashed: the next scan records the newer content.
+    if (bytes) recordRevision(ctx, { projectId, view, file, hash: read.hash, author, at: now }, bytes);
   };
 
-  // Index: a missing or malformed canvas.json keeps the last good entries.
+  // Index: a missing or malformed canvas.json keeps the last good entries. Any change
+  // of its bytes that pacer did not write itself (writeProjectIndex) moves `rev`.
   let indexBoards = prev?.indexBoards ?? [];
-  let indexError = project.indexError;
   if (base.state === "ok") {
-    const index = readIndexFile(base.root);
-    if (index.ok) {
-      indexBoards = index.index.boards;
+    const index = readIndex(base.root);
+    let indexError: string | null;
+    if (index.result.ok) {
+      indexBoards = index.result.index.boards;
       indexError = null;
     } else {
-      indexError = index.error === "missing" ? "canvas.json is missing" : index.error;
+      indexError = index.result.error;
+    }
+    if (index.hash !== project.indexHash || indexError !== project.indexError) {
+      project = bumpProject(ctx, projectId, undefined, { indexError, indexHash: index.hash });
     }
   }
-  if (indexError !== project.indexError) project = bumpProject(ctx, projectId, undefined, { indexError });
 
-  const boards: BoardState[] = [];
+  const baseBoards: BoardState[] = [];
   for (const entry of indexBoards) {
     const r: Read = base.state === "ok" ? readBoard(base.root, entry.file) : { problem: "missing_file" };
     if ("hash" in r) {
-      record(BASE_VIEW, entry.file, r.hash, "file", r.bytes);
-      boards.push({ ...entry, view: BASE_VIEW, hash: r.hash, incoming: false });
+      record(BASE_VIEW, entry.file, r, "file");
+      baseBoards.push({ ...entry, view: BASE_VIEW, hash: r.hash, incoming: false });
     } else {
-      boards.push({ ...entry, view: BASE_VIEW, hash: null, problem: r.problem, incoming: false });
+      baseBoards.push({ ...entry, view: BASE_VIEW, hash: null, problem: r.problem, incoming: false });
     }
   }
 
-  // Task views: boards that exist only there, or differ from base, are incoming.
+  // Task views: boards that exist only there, or differ from base, are incoming. Each
+  // view is compared with base only, so two tasks with the same new board both show.
+  const boards = [...baseBoards];
   const authors = viewAuthors(ctx, views);
   for (const view of views) {
     if (view.view === BASE_VIEW || view.state !== "ok") continue;
     const author = authors.get(view.view) ?? "task";
-    const index = readIndexFile(view.root);
-    const entries = index.ok ? index.index.boards : indexBoards;
+    const index = readIndex(view.root);
+    const entries = index.result.ok ? index.result.index.boards : indexBoards;
     for (const entry of entries) {
       const r = readBoard(view.root, entry.file);
       if ("problem" in r && r.problem === "missing_file") continue;
-      const same = boards.find(b => b.id === entry.id && b.file === entry.file);
+      const same = baseBoards.find(b => b.id === entry.id && b.file === entry.file);
       if ("hash" in r ? same?.hash === r.hash : same?.problem === "too_large") continue;
       if ("hash" in r) {
-        record(view.view, entry.file, r.hash, author, r.bytes);
+        record(view.view, entry.file, r, author);
         boards.push({ ...entry, view: view.view, hash: r.hash, incoming: true, author });
       } else {
         boards.push({ ...entry, view: view.view, hash: null, problem: r.problem, incoming: true, author });
@@ -126,17 +210,95 @@ export function scanProject(ctx: Ctx, projectId: string): ScanResult {
   const state: ProjectState = { project, views, boards };
   const boardKeys = new Map(boards.map(b => [boardKey(b), JSON.stringify(b)]));
   const projectKey = JSON.stringify([project.name, project.root, project.rev, project.indexError, indexBoards, views]);
-  const changedBoards = [...boardKeys].filter(([k, v]) => prev?.boardKeys.get(k) !== v).map(([k]) => k);
-  for (const k of prev?.boardKeys.keys() ?? []) if (!boardKeys.has(k)) changedBoards.push(k);
-  remembered.set(cacheKey(ctx, projectId), { state, indexBoards, projectKey, boardKeys });
-  return { state, changed: { boards: changedBoards, index: prev?.projectKey !== projectKey } };
+  const changedBoards = [...boardKeys].filter(([k, v]) => diffBase?.boardKeys.get(k) !== v).map(([k]) => k);
+  // Removed boards: against the last scan, plus removals an undelivered scan reported.
+  const removed = new Set([...(prev?.boardKeys.keys() ?? []), ...(prev?.dirty ? prev.removed : [])]);
+  for (const k of boardKeys.keys()) removed.delete(k);
+  changedBoards.push(...removed);
+  remembered.set(cacheKey(ctx, projectId), { state, indexBoards, projectKey, boardKeys, removed: [...removed], dirty: false });
+  return { state, changed: { boards: changedBoards, index: diffBase?.projectKey !== projectKey } };
 }
 
-/** The last scan result in this process. Scans once when there is none yet. */
-export function projectState(ctx: Ctx, projectId: string): ProjectState {
+/** Entity events for one scan: the project when project-level state changed, and
+ *  each added, changed or removed board (id `<project>/<view>/<board>`). */
+export function scanEvents(result: ScanResult): CanvasEvent[] {
+  const { state, changed } = result;
+  const { project } = state;
+  const events: CanvasEvent[] = [];
+  if (changed.index) {
+    events.push({ type: "entity", data: { kind: "canvas_project", id: project.id, value: {
+      id: project.id, name: project.name, root: project.root, rev: project.rev, index_error: project.indexError,
+      boards: state.boards.filter(b => !b.incoming).length, views: state.views,
+    } } });
+  }
+  const byKey = new Map(state.boards.map(b => [boardKey(b), b]));
+  for (const key of changed.boards) {
+    const id = `${project.id}/${key}`;
+    const board = byKey.get(key);
+    events.push(board
+      ? { type: "entity", data: { kind: "canvas_board", id, value: { projectId: project.id, ...board } } }
+      : { type: "entity", data: { kind: "canvas_board", id, removed: true } });
+  }
+  return events;
+}
+
+/** The last diff of this project was not delivered: the next scan reports its whole state. */
+export function markScanUnpublished(ctx: Ctx, projectId: string): void {
   const last = remembered.get(cacheKey(ctx, projectId));
-  if (!last) return scanProject(ctx, projectId).state;
-  return { ...last.state, project: getProject(ctx, projectId) ?? last.state.project };
+  if (last) last.dirty = true;
+}
+
+/**
+ * Sends a scan's events. A sender that throws, rejects, returns false or returns a
+ * publish report with errors counts as failed; the project is then marked so the next
+ * scan re-emits its state, and nothing is lost. Resolves true on success.
+ */
+export async function deliverScanEvents(
+  ctx: Ctx, projectId: string, events: CanvasEvent[], send: (events: CanvasEvent[]) => unknown,
+): Promise<boolean> {
+  if (!events.length) return true;
+  let ok: boolean;
+  try {
+    const r = await send(events);
+    const errors = r && typeof r === "object" ? (r as { errors?: unknown }).errors : undefined;
+    ok = r !== false && !(Array.isArray(errors) && errors.length > 0);
+  } catch {
+    ok = false;
+  }
+  if (!ok) markScanUnpublished(ctx, projectId);
+  return ok;
+}
+
+/**
+ * Current project state. It rescans on every read (ruling R12; cheap at phase-1 sizes,
+ * and unchanged files are not re-read): a remembered scan is per thread, so serving it
+ * would let one thread miss edits another thread's watcher saw. This reads disk, unlike
+ * the plan's original "no disk read" note. Any diff found is published like a watcher scan.
+ */
+export function projectState(ctx: Ctx, projectId: string): ProjectState {
+  const result = scanProject(ctx, projectId);
+  void deliverScanEvents(ctx, projectId, scanEvents(result), events => publishOutbox(ctx, events));
+  return result.state;
+}
+
+/**
+ * Writes `canvas.json` for an operation: checks `expectRev` and moves `rev` once,
+ * records the new index hash with it, then writes the file, so the next scan sees
+ * pacer's own write and does not move `rev` again. Throws `conflict` on a stale rev.
+ */
+export function writeProjectIndex(ctx: Ctx, projectId: string, expectRev: number | undefined, index: CanvasIndex): ProjectRow {
+  const project = getProject(ctx, projectId);
+  if (!project) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
+  // The same serialization writeIndexFile uses; checked against the file below.
+  const expected = sha256(`${JSON.stringify(index, null, 2)}\n`);
+  const bumped = bumpProject(ctx, projectId, expectRev, { indexError: null, indexHash: expected });
+  writeIndexFile(project.root, index);
+  const actual = readIndex(project.root).hash;
+  if (actual !== expected) {
+    setIndexHash(ctx, projectId, actual);
+    return { ...bumped, indexHash: actual };
+  }
+  return bumped;
 }
 
 /** Forget remembered scans (a closed project, or tests). */

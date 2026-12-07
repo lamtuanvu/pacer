@@ -121,3 +121,46 @@ test("pokeCanvas forwards to a registered watcher for the same data home", async
   // The watcher's publish received the events; pokeCanvas did not scan and publish itself.
   expect(eventsSince(ctx, 0, 3).events.some(e => String(e.type).startsWith("canvas_"))).toBe(false);
 });
+
+test("a failed publish loses nothing: the next scan re-emits the change", async () => {
+  const { ctx, root, project } = setup();
+  const batches: CanvasEvent[][] = [];
+  let fail = false;
+  const w = startCanvasWatcher(() => ctx, events => {
+    if (fail) { fail = false; throw new Error("outbox locked"); }
+    batches.push(events);
+  });
+  stops.push(() => w.stop());
+  expect(await until(() => batches.length > 0, 2000)).toBe(true);
+  await sleep(SCAN_DEBOUNCE_MS * 2);
+  const before = batches.length;
+  fail = true;
+  writeFileSync(join(root, "a.html"), "<p>lost?</p>");
+  w.poke(project.id);
+  expect(await until(() => !fail, 2000)).toBe(true);
+  await sleep(SCAN_DEBOUNCE_MS * 2);
+  const delivered = batches.length;
+  // No file change since: only the undelivered diff makes this poke publish.
+  w.poke(project.id);
+  expect(await until(() => batches.length > delivered, 2000)).toBe(true);
+  const again = batches.slice(before).flat();
+  expect(again.some(e => e.data.kind === "canvas_board" && (e.data.value as { hash?: string })?.hash === listRevisions(ctx, project.id, "a.html").at(-1)!.hash)).toBe(true);
+});
+
+test("a publish report with errors counts as a failure too", async () => {
+  const { ctx, project } = setup();
+  const batches: CanvasEvent[][] = [];
+  let calls = 0;
+  const w = startCanvasWatcher(() => ctx, async events => {
+    calls++;
+    if (calls === 1) return { seq: 0, transports: [], errors: ["outbox: timeout"] };
+    batches.push(events);
+    return { seq: 1, transports: ["outbox"], errors: [] };
+  });
+  stops.push(() => w.stop());
+  expect(await until(() => calls === 1, 2000)).toBe(true);
+  await sleep(SCAN_DEBOUNCE_MS);
+  w.poke(project.id);
+  expect(await until(() => batches.length === 1, 2000)).toBe(true);
+  expect(batches[0]!.some(e => e.data.kind === "canvas_board")).toBe(true);
+});

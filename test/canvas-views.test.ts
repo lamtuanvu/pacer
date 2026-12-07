@@ -98,3 +98,36 @@ test("a task in another repository is not a view", () => {
   updateTask(ctx, created.id, t => { t.state = "running"; t.worktree = other; });
   expect(discoverViews(ctx, project).map(v => v.taskId).filter(Boolean)).toHaveLength(1);
 });
+
+test("a worktree without the project folder is skipped; a gone worktree never seen is skipped", () => {
+  const ctx = fakeCtx();
+  const { repo, project } = repoWithTask(ctx);
+  const bare = join(tmpDir(), "bare-wt");
+  git(repo, "worktree", "add", "-q", "--detach", bare);
+  rmSync(join(bare, "design"), { recursive: true, force: true });
+  const a = createTask(ctx, { brief: { goal: "other work", repo }, kind: null, requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, a.id, t => { t.state = "running"; t.worktree = bare; });
+  const goneWt = join(tmpDir(), "never-existed");
+  const b = createTask(ctx, { brief: { goal: "gone", repo }, kind: null, requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, b.id, t => { t.state = "running"; t.worktree = goneWt; });
+  const views = discoverViews(ctx, project).map(v => v.view);
+  expect(views).not.toContain(`task:${a.id}`);
+  expect(views).not.toContain(`task:${b.id}`);
+  expect(views).toHaveLength(2);
+});
+
+test("two tasks with the same new board both show it as incoming", () => {
+  const ctx = fakeCtx();
+  const { repo, wt, task, project } = repoWithTask(ctx);
+  const wt2 = join(tmpDir(), "wt2");
+  git(repo, "worktree", "add", "-q", "-b", "task2", wt2);
+  writeFileSync(join(wt2, REL, "c.html"), "<p>c new</p>");
+  writeFileSync(join(wt2, REL, "canvas.json"), index([entry("a"), entry("b"), entry("c")]));
+  const t2 = createTask(ctx, { brief: { goal: "design 2", repo }, kind: null, requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, t2.id, t => { t.state = "needs_input"; t.executor = "claude-code"; t.worktree = wt2; });
+  expect(wt).not.toBe(wt2);
+  const { state } = scanProject(ctx, project.id);
+  const c = state.boards.filter(b => b.id === "c");
+  expect(c.map(b => [b.view, b.author]).sort()).toEqual([[`task:${task.id}`, "codex"], [`task:${t2.id}`, "claude-code"]].sort());
+  expect(c.every(b => b.incoming)).toBe(true);
+});

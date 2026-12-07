@@ -142,7 +142,8 @@ function runLoops(): void {
   // Workflow runs advance from task changes on their own short cadence.
   loop("workflow", 1000, 500, c => advanceRuns(c, spawn));
   // Design canvas: board file changes become revisions and entity events.
-  canvasWatcher = startCanvasWatcher(fresh, events => { void publish(fresh(), events); });
+  // A publish report with errors makes the watcher re-emit the change on its next scan.
+  canvasWatcher = startCanvasWatcher(fresh, events => publish(fresh(), events));
 }
 
 type WorkerMessage = WorkerInit | { type: "stop" };
