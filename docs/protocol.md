@@ -1674,6 +1674,407 @@ Params JSON Schema:
 }
 ```
 
+### `canvas.board.get`
+
+One board in a view (default base) plus preview_url.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128})$"
+    }
+  },
+  "required": [
+    "id",
+    "board"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.list`
+
+A canvas project's boards: base boards and incoming boards from task views.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.remove`
+
+Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "expect_rev": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "id",
+    "board",
+    "expect_rev"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.restore`
+
+Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "expect_rev": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "id",
+    "board",
+    "hash",
+    "expect_rev"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.revisions`
+
+Recorded revisions of a board's file (content hash, author, time), oldest first; optionally one view only.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128})$"
+    }
+  },
+  "required": [
+    "id",
+    "board"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.set`
+
+Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "expect_rev": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "x": {
+      "type": "number"
+    },
+    "y": {
+      "type": "number"
+    },
+    "w": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "h": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "section": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 128
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "viewport": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "phone",
+            "tablet",
+            "desktop"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "ready",
+        "approved"
+      ]
+    },
+    "variant_of": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "board",
+    "expect_rev"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.close`
+
+Close a canvas project: it leaves the list and its preview token stops working. Files, revisions and the id are kept; opening the folder again reuses the id.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.create`
+
+Create a design canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "required": [
+    "path",
+    "name"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.export`
+
+Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent. Nothing else is copied; links are not followed.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "out": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
+  "required": [
+    "id",
+    "out"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.get`
+
+A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.list`
+
+List the open design canvas projects: id, name, folder, revision, number of base boards and the index error. Executors see only projects inside their own worktree.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
+```
+
+### `canvas.project.open`
+
+Open a design canvas project folder (one containing canvas.json) by absolute path; idempotent. The repository and relative path come from the git toplevel. Executors may open only paths inside their own worktree.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "additionalProperties": false
+}
+```
+
 ### `client.control.claim`
 
 Page worker polls for an action; renews its 60-second lease. Worker credential must remain private.

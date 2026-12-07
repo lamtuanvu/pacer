@@ -2264,7 +2264,9 @@ Reset means discard incremental assumptions and re-read the snapshot. Host deliv
         "assistant",
         "discovery.found",
         "control",
-        "terminal"
+        "terminal",
+        "canvas_project",
+        "canvas_board"
       ]
     },
     "data": {
@@ -11386,7 +11388,9 @@ Params:
           "assistant",
           "discovery.found",
           "control",
-          "terminal"
+          "terminal",
+          "canvas_project",
+          "canvas_board"
         ]
       }
     }

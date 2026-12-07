@@ -2,7 +2,9 @@ import { isExecutorSession, isOrchestratorSession } from '../install/role';
 import { requireWorkScope } from '../dispatch/work';
 import { TASK_REVIEW_REFUSAL, TASK_REVIEW_VARIANTS_REFUSAL } from '../core/work';
 import { RUN_GRANT_OPS } from '../workflow/run-grant';
-import { ApiError } from './client-types';
+import { ApiError, type ApiErrorCode } from './client-types';
+import { assertCanvasCall } from './ops-canvas';
+import { CoreError } from '../core/errors';
 import type { Ctx } from '../types';
 
 export { TASK_REVIEW_REFUSAL, TASK_REVIEW_VARIANTS_REFUSAL };
@@ -68,6 +70,12 @@ export function assertCallerCanInvoke(ctx: Ctx, name: string, params: Record<str
   if (name === 'task.review') {
     if (params?.verdict === 'send_back' || params?.verdict === 'retry') throw new ApiError('not_allowed', TASK_REVIEW_VARIANTS_REFUSAL);
     if (!executorMayReview(ctx, params)) throw new ApiError('not_allowed', TASK_REVIEW_REFUSAL);
+  }
+  // Canvas: approving is person-only and projects are limited to the executor's own worktree.
+  // The service checks again, but a call forwarded on the operator token reaches it as a non-executor.
+  if (name.startsWith('canvas.')) {
+    try { assertCanvasCall(ctx, name, params); }
+    catch (e) { if (e instanceof CoreError) throw new ApiError(e.code as ApiErrorCode, e.message); throw e; }
   }
   const launches = ['account.usage.check', 'task.delegate', 'task.retry', 'task.retry_all', 'task.answer', 'task.send', 'session.create', 'session.resume', 'task.takeover', 'strategy.build', 'onboarding.try', 'doctor.fix.delegate'];
   if (launches.includes(name)) {

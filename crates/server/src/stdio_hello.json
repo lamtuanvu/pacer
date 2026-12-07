@@ -157,6 +157,18 @@
       "assistant.turn",
       "attention.dismiss",
       "attention.snooze",
+      "canvas.board.get",
+      "canvas.board.list",
+      "canvas.board.remove",
+      "canvas.board.restore",
+      "canvas.board.revisions",
+      "canvas.board.set",
+      "canvas.project.close",
+      "canvas.project.create",
+      "canvas.project.export",
+      "canvas.project.get",
+      "canvas.project.list",
+      "canvas.project.open",
       "client.control.claim",
       "client.control.complete",
       "client.control.enroll",
@@ -425,7 +437,9 @@
       "assistant",
       "discovery.found",
       "control",
-      "terminal"
+      "terminal",
+      "canvas_project",
+      "canvas_board"
     ]
   }
 }
