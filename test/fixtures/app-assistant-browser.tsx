@@ -82,7 +82,7 @@ if (mode("unrecorded")) for (const chat of w.chats) chat.backend = null;
 // `?menus`: what "@" finds. `taskDelay` slows one search; `failTasks` fails them all. `contexts` is each chat's context figure, `sendFrame` a live one.
 w.contexts = {} as Record<string, any>; w.taskCalls = [] as any[]; w.taskDelay = {} as Record<string, number>; w.repoCalls = 0;
 w.sendFrame = (id: string, frame: unknown) => controllers.get(id)!.send(frame);
-const menuTasks = [
+const menuTasks = w.menuTasks = [
   { id: "t-1", title: "Fix updater banner", state: "failed", updatedAt: at - 60 }, { id: "t-2", title: "Update the CLI check", state: "done", updatedAt: at - 120 },
   ...Array.from({ length: 12 }, (_, n) => ({ id: `t-1${n}`, title: `Chore ${n}`, state: "done", updatedAt: at - 1000 - n })),
 ];

@@ -3492,9 +3492,10 @@ browserTest("menus_choosing_a_task_adds_a_pill_and_the_ask_carries_it", async ()
     expect(await highlighted(page)).toContain("Fix updater banner");
     await page.keyboard.press("Enter");
     expect(await pillNames(page)).toEqual(["Fix updater banner"]);
-    expect(await draft(page).inputValue()).toBe("Why did ");
+    // What was typed stays, with a space to type on after it.
+    expect(await draft(page).inputValue()).toBe("Why did @upd ");
     await focused(page, "#assistant-draft");
-    await page.keyboard.type("it fail on @curs");
+    await page.keyboard.type("fail on @curs");
     await mentionList(page).getByRole("option", { name: "Cursor" }).waitFor();
     await page.keyboard.press("Tab");
     await page.keyboard.type("in @acme/w");
@@ -3502,7 +3503,7 @@ browserTest("menus_choosing_a_task_adds_a_pill_and_the_ask_carries_it", async ()
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => (window as any).asked.length === 1);
     expect(await sentMentions(page)).toEqual([[{ kind: "task", id: "t-1" }, { kind: "executor", id: "cursor" }, { kind: "repo", repo: "github.com/acme/web" }]]);
-    expect(await askedTexts(page)).toEqual(["Why did it fail on in"]);
+    expect(await askedTexts(page)).toEqual(["Why did @upd fail on @curs in @acme/w"]);
     expect(await pills(page).count()).toBe(0);
     // The next question carries none.
     await finish(page, "turn-1");
@@ -3527,8 +3528,10 @@ browserTest("menus_backspace_or_the_button_removes_a_mention", async () => {
     await mention(page, "banner", "Fix updater banner");
     await mention(page, "cli", "Update the CLI check");
     await mention(page, "curs", "Cursor");
-    await page.keyboard.press("Backspace");
+    // Removing a pill leaves the text alone.
+    await page.keyboard.press("Home"); await page.keyboard.press("Backspace");
     expect(await pillNames(page)).toEqual(["Fix updater banner", "Update the CLI check"]);
+    expect(await draft(page).inputValue()).toBe("@banner @cli @curs ");
     // With text before the caret Backspace is the text's.
     await page.keyboard.type("x"); await page.keyboard.press("Backspace");
     expect(await pillNames(page)).toHaveLength(2);
@@ -3539,7 +3542,9 @@ browserTest("menus_backspace_or_the_button_removes_a_mention", async () => {
     await focused(page, "#assistant-draft");
     await pills(page).getByRole("button", { name: "Remove Fix updater banner" }).click();
     expect(await pills(page).count()).toBe(0);
+    expect(await draft(page).inputValue()).toBe("@banner @cli @curs ");
     await focused(page, "#assistant-draft");
+    await draft(page).fill("");
     await ask(page, "plain");
     await page.waitForFunction(() => (window as any).asked.length === 1);
     expect(await page.evaluate(() => "mentions" in (window as any).asked[0])).toBe(false);
@@ -3555,7 +3560,7 @@ browserTest("menus_a_sixth_mention_is_refused_in_words_and_results_are_at_most_e
     for (let n = 0; n < 5; n++) await mention(page, `chore`, `Chore ${n}`);
     expect(await pillNames(page)).toHaveLength(5);
     await page.keyboard.type("@chore");
-    await page.getByText("A question can mention five things at most. Remove one to add another.").waitFor();
+    await page.locator(".pc-suggest").getByText("A question can mention five things at most. Remove one to add another.").waitFor();
     expect(await mentionList(page).count()).toBe(0);
   });
 }, 30_000);
@@ -3575,39 +3580,29 @@ browserTest("menus_mentions_ignore_late_answers_and_show_loading_empty_and_faile
     expect(await page.evaluate(() => (window as any).taskCalls.filter((c: any) => c.q?.startsWith("b")).length)).toBeLessThanOrEqual(2);
     await draft(page).fill("");
     await page.keyboard.type("@zzz");
-    await page.getByText("Nothing matches.").waitFor();
+    await page.locator(".pc-suggest").getByText("Nothing matches.").waitFor();
     expect(await mentionList(page).count()).toBe(0);
     await draft(page).fill("");
     await page.evaluate(() => { (window as any).failTasks = true; });
     await page.keyboard.type("@cursor");
-    await page.getByText("Some results could not be loaded.").waitFor();
+    await page.locator(".pc-suggest").getByText("Some results could not be loaded.").waitFor();
     expect(await mentionList(page).getByRole("option").count()).toBe(1);
     // Nothing found: Enter sends the text as it is.
     await draft(page).fill("");
     await page.keyboard.type("meet @home");
-    await page.getByText("Some results could not be loaded.").waitFor();
+    await page.locator(".pc-suggest").getByText("Some results could not be loaded.").waitFor();
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => (window as any).asked.length === 1);
     expect(await askedTexts(page)).toEqual(["meet @home"]);
   });
 }, 30_000);
 
-browserTest("menus_an_email_or_ime_composition_opens_nothing_and_a_held_enter_never_sends", async () => {
+browserTest("menus_an_email_opens_nothing_and_a_held_enter_never_sends", async () => {
   await inMenus(async page => {
     await page.keyboard.type("mail me@example.com ");
     await page.waitForTimeout(250);
     expect(await mentionList(page).count()).toBe(0);
     expect(await page.evaluate(() => (window as any).taskCalls.length)).toBe(0);
-    await draft(page).fill("");
-    // A composition in progress: neither the text nor Enter belongs to a menu.
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Input.imeSetComposition", { text: "/su", selectionStart: 3, selectionEnd: 3 });
-    await page.waitForTimeout(100);
-    expect(await commandList(page).count()).toBe(0);
-    await cdp.send("Input.insertText", { text: "/su" });
-    await commandList(page).waitFor();
-    await page.evaluate(() => document.querySelector("#assistant-draft")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, isComposing: true, bubbles: true, cancelable: true } as any)));
-    expect(await summaries(page)).toEqual([]);
     await draft(page).fill("");
     await page.keyboard.type("look at @banner");
     await mentionList(page).getByRole("option", { name: "Fix updater banner" }).waitFor();
@@ -3676,7 +3671,7 @@ browserTest("menus_mentions_belong_to_the_chats_draft_on_both_faces", async () =
     await column(page).getByRole("button", { name: "What needs me today" }).click();
     await transcript(page).getByText(A).waitFor();
     expect(await pillNames(page)).toEqual(["Fix updater banner"]);
-    expect(await draft(page).inputValue()).toBe("half");
+    expect(await draft(page).inputValue()).toBe("@banner half");
     await backToSheet(page);
     expect(await pillNames(page)).toEqual(["Fix updater banner"]);
     // A refused question comes back with them.
@@ -3685,7 +3680,7 @@ browserTest("menus_mentions_belong_to_the_chats_draft_on_both_faces", async () =
     await page.keyboard.press("Enter");
     await page.getByText("The daily limit is reached.").first().waitFor();
     expect(await pillNames(page)).toEqual(["Fix updater banner"]);
-    expect(await draft(page).inputValue()).toBe("half");
+    expect(await draft(page).inputValue()).toBe("@banner half");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => (window as any).asked.length === 1);
     expect(await sentMentions(page)).toEqual([[{ kind: "task", id: "t-1" }]]);
@@ -3712,7 +3707,7 @@ browserTest("menus_mentions_typed_before_a_new_chat_is_named_and_its_follow_ups_
     await finish(page, "turn-1");
     await page.waitForFunction(() => (window as any).asked.length === 2);
     expect(await sentMentions(page)).toEqual([undefined, [{ kind: "task", id: "t-1" }]]);
-    expect(await askedTexts(page)).toEqual(["first", "second"]);
+    expect(await askedTexts(page)).toEqual(["first", "@banner second"]);
   });
 }, 40_000);
 
@@ -3808,6 +3803,276 @@ browserTest("meter_in_the_full_view_sits_in_the_right_panel_and_a_summary_clears
     expect(await aside.getByRole("meter").count()).toBe(0);
   });
 }, 30_000);
+
+// Editing the question, on both faces.
+for (const face of ["sheet", "full view"] as const) browserTest(`menus_text_is_edited_where_the_caret_is_in_the_${face.replace(" ", "_")}`, async () => {
+  await (face === "sheet" ? inMenus : (body: (page: Page) => Promise<void>) => inFullView(MENUS, async page => { await transcript(page).getByText(A).waitFor(); await body(page); }))(async page => {
+    const select = (from: number, to = from) => draft(page).evaluate((el: HTMLInputElement, [a, b]) => { el.focus(); el.setSelectionRange(a!, b!); }, [from, to]);
+    const now = () => draft(page).evaluate((el: HTMLInputElement) => `${el.value.slice(0, el.selectionStart!)}|${el.value.slice(el.selectionEnd!)}`);
+    await focused(page, "#assistant-draft");
+    await page.keyboard.type("Why did  fail");
+    await select(8);
+    await page.keyboard.type("ban");
+    expect(await now()).toBe("Why did ban| fail");
+    await page.keyboard.press("Backspace"); await page.keyboard.press("Backspace");
+    expect(await now()).toBe("Why did b| fail");
+    await page.keyboard.press("Home"); await page.keyboard.press("Delete"); await page.keyboard.type("w");
+    expect(await now()).toBe("w|hy did b fail");
+    await select(4, 7);
+    await page.keyboard.type("does");
+    expect(await now()).toBe("why does| b fail");
+    // Copied and pasted in the middle, then taken back.
+    await select(0, 3);
+    await page.keyboard.press("ControlOrMeta+c");
+    await select(9);
+    await page.keyboard.press("ControlOrMeta+v");
+    expect(await now()).toBe("why does why|b fail");
+    await page.keyboard.press("ControlOrMeta+z");
+    expect(await draft(page).inputValue()).toBe("why does b fail");
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    expect(await draft(page).inputValue()).toBe("why does whyb fail");
+    // A mention in the middle of a sentence, and everything after it untouched.
+    await draft(page).fill("Why did  fail");
+    await select(8);
+    await page.keyboard.type("@banner");
+    expect(await now()).toBe("Why did @banner| fail");
+    await mentionList(page).getByRole("option", { name: "Fix updater banner" }).waitFor();
+    await page.keyboard.press("Enter");
+    expect(await now()).toBe("Why did @banner |fail");
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    await page.keyboard.type("to ");
+    expect(await now()).toBe("Why did @banner to |fail");
+    // Choosing did not cut the typing off from undo.
+    await page.keyboard.press("ControlOrMeta+z");
+    expect(await draft(page).inputValue()).not.toContain("to fail");
+    expect(await page.evaluate(() => (window as any).asked.length)).toBe(0);
+  });
+}, 40_000);
+
+browserTest("menus_enter_never_sends_while_the_menu_is_still_searching", async () => {
+  await inMenus(async page => {
+    await page.evaluate(() => { (window as any).taskDelay = { upd: 900, zzz: 900 }; });
+    await page.keyboard.type("Why did @upd");
+    await page.keyboard.press("Enter"); // before the search has even been asked for
+    await page.getByText("Searching…").waitFor();
+    await page.keyboard.press("Enter"); await page.keyboard.press("Shift+Enter");
+    expect(await askedTexts(page)).toEqual([]);
+    expect(await draft(page).inputValue()).toBe("Why did @upd");
+    // Held from before the results: it chooses nothing either.
+    await page.keyboard.down("Enter");
+    await mentionList(page).getByRole("option", { name: "Fix updater banner" }).waitFor();
+    await page.keyboard.down("Enter");
+    expect(await pills(page).count()).toBe(0);
+    await page.keyboard.up("Enter");
+    // With results listed every Enter chooses, Shift or not.
+    await page.keyboard.press("Shift+Enter");
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    expect(await askedTexts(page)).toEqual([]);
+    // Nothing found, for certain: Enter sends.
+    await page.keyboard.type("@zzz"); await page.keyboard.press("Enter");
+    expect(await askedTexts(page)).toEqual([]);
+    await page.locator(".pc-suggest").getByText("Nothing matches.").waitFor();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await askedTexts(page)).toEqual(["Why did @upd @zzz"]);
+    await finish(page, "turn-1");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor({ state: "detached" });
+    // Escape is the way out of a search that takes long; without a menu Shift+Enter sends, as Enter does.
+    await page.evaluate(() => { (window as any).taskDelay = { slow: 60_000 }; });
+    await page.keyboard.type("@slow");
+    await page.getByText("Searching…").waitFor();
+    await page.keyboard.press("Escape"); await page.keyboard.press("Shift+Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 2);
+  });
+}, 30_000);
+
+browserTest("menus_a_chosen_mention_keeps_the_text_around_it_and_does_not_reopen", async () => {
+  await inMenus(async page => {
+    const caret = (at: number) => draft(page).evaluate((el: HTMLInputElement, n) => { el.focus(); el.setSelectionRange(n, n); }, at);
+    const closed = async () => { await page.waitForTimeout(250); expect(await page.locator(".pc-suggest").count()).toBe(0); };
+    // The word and comma after the caret are not part of it.
+    await page.keyboard.type("Compare banner, then report");
+    await caret(8);
+    await page.keyboard.type("@ban");
+    await mentionList(page).getByRole("option", { name: "Fix updater banner" }).click();
+    expect(await draft(page).inputValue()).toBe("Compare @ban banner, then report");
+    await draft(page).fill("()"); await caret(1);
+    await page.keyboard.type("@cli");
+    await mentionList(page).getByRole("option", { name: "Update the CLI check" }).click();
+    expect(await draft(page).inputValue()).toBe("(@cli)");
+    // Nothing typed after "@": the kind of thing it is, never its title.
+    await draft(page).fill("");
+    for (const [group, text] of [["Tasks", "@task "], ["Agents", "@task @agent "], ["Repositories", "@task @agent @repository "]] as const) {
+      await page.keyboard.type("@");
+      const row = mentionList(page).getByRole("group", { name: group }).getByRole("option").first();
+      await row.waitFor(); await row.click();
+      expect(await draft(page).inputValue()).toBe(text);
+    }
+    // Neither the arrow keys, a click, nor taking the space away reopens a chosen one.
+    await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft"); await closed();
+    await draft(page).click({ position: { x: 14, y: 10 } }); await closed();
+    await page.keyboard.press("End"); await page.keyboard.press("Backspace"); await closed();
+    await page.keyboard.type(" why?"); await closed();
+    for (let n = 0; n < 5; n++) await page.keyboard.press("Backspace");
+    await closed();
+    // Text typed before it does not either.
+    await page.keyboard.press("Home"); await page.keyboard.type("Is "); await page.keyboard.press("End");
+    await page.keyboard.type(" x"); await page.keyboard.press("Backspace"); await page.keyboard.press("Backspace"); await closed();
+    // Editing it does.
+    await page.keyboard.press("Backspace");
+    await page.locator(".pc-suggest").waitFor();
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await askedTexts(page)).toEqual(["Is @task @agent @repositor"]);
+  });
+}, 40_000);
+
+browserTest("menus_follow_an_input_methods_composition_and_its_keys_are_its_own", async () => {
+  await inMenus(async page => {
+    const cdp = await page.context().newCDPSession(page);
+    const compose = async (...steps: string[]) => { for (const text of steps) await cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length }); };
+    await page.evaluate(() => { const w = window as any; w.menuTasks.unshift({ id: "t-vn", title: "Việc cần làm", state: "done", updatedAt: w.menuTasks[0].updatedAt }); });
+    // A whole word stays composed until it ends, as with Telex ("vieecj") on macOS and most Android keyboards.
+    await page.keyboard.type("Xem @");
+    await compose("v", "vi", "vie", "viê", "việ", "việc");
+    await mentionList(page).getByRole("option", { name: "Việc cần làm" }).waitFor();
+    expect(await highlighted(page)).toContain("Việc cần làm");
+    expect(await draft(page).inputValue()).toBe("Xem @việc");
+    // Its keys neither choose, send, move nor close.
+    for (const key of ["ArrowDown", "Enter", "Escape", "Tab"]) await page.evaluate(k => {
+      for (const init of [{ key: k, isComposing: true }, { key: "Process", keyCode: 229 }, { key: k, keyCode: 229 }]) document.querySelector("#assistant-draft")!.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true } as any));
+    }, key);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(100);
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("open");
+    expect(await askedTexts(page)).toEqual([]);
+    expect(await pills(page).count()).toBe(0);
+    await cdp.send("Input.insertText", { text: "việc" });
+    expect(await draft(page).inputValue()).toBe("Xem @việc");
+    await mentionList(page).getByRole("option", { name: "Việc cần làm" }).waitFor();
+    // Enter that ended a composition in WebKit comes after it, still as 229.
+    await page.evaluate(() => document.querySelector("#assistant-draft")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true } as any)));
+    expect(await pills(page).count()).toBe(0);
+    await page.keyboard.press("Enter");
+    expect(await pillNames(page)).toEqual(["Việc cần làm"]);
+    expect(await draft(page).inputValue()).toBe("Xem @việc ");
+    // A tone mark the keyboard adds on its own ("codex" in Telex) does not hide an agent, nor a command.
+    await page.keyboard.type("@");
+    await compose("c", "co", "cod", "code", "codẽ");
+    await mentionList(page).getByRole("option", { name: "Codex" }).first().waitFor();
+    await cdp.send("Input.insertText", { text: "codẽ" });
+    await draft(page).fill("");
+    await page.keyboard.type("/");
+    await compose("r", "re", "ré");
+    expect(await commandList(page).getByRole("option").allTextContents()).toEqual([expect.stringContaining("/resume")]);
+    await cdp.send("Input.insertText", { text: "ré" });
+    // Tapped while the word is still composed.
+    await draft(page).fill("");
+    await page.keyboard.type("@");
+    await compose("b", "ba", "ban");
+    await mentionList(page).getByRole("option", { name: "Fix updater banner" }).click();
+    expect((await pillNames(page)).at(-1)).toBe("Fix updater banner");
+    expect((await draft(page).inputValue()).trim()).toBe("@ban");
+    expect(await askedTexts(page)).toEqual([]);
+  });
+}, 30_000);
+
+browserTest("menus_composition_events_alone_neither_close_the_menu_nor_lose_the_text", async () => {
+  await inFullView(MENUS, async page => {
+    await transcript(page).getByText(A).waitFor();
+    await page.keyboard.type("x @ fail");
+    await draft(page).evaluate((el: HTMLInputElement) => {
+      el.setSelectionRange(3, 3);
+      el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    });
+    for (const word of ["b", "ba", "ban"]) await draft(page).evaluate((el: HTMLInputElement, w) => {
+      el.setRangeText(w, 3, 3 + w.length - 1, "end");
+      el.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: w }));
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, data: w, inputType: "insertCompositionText" }));
+    }, word);
+    await mentionList(page).getByRole("option", { name: "Fix updater banner" }).waitFor();
+    expect(await draft(page).evaluate((el: HTMLInputElement) => [el.value, el.selectionStart])).toEqual(["x @ban fail", 6]);
+    await draft(page).evaluate((el: HTMLInputElement) => el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "ban" })));
+    await page.waitForTimeout(100);
+    expect(await mentionList(page).count()).toBe(1);
+    await page.keyboard.press("Enter");
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    expect(await draft(page).inputValue()).toBe("x @ban fail");
+  });
+}, 30_000);
+
+browserTest("menus_the_highlight_stays_when_results_arrive_and_a_held_enter_goes_no_further", async () => {
+  await inMenus(async page => {
+    await page.evaluate(() => { (window as any).taskDelay = { "": 600 }; });
+    await page.keyboard.type("@");
+    await mentionList(page).getByRole("option").first().waitFor();
+    for (let n = 0; n < 3; n++) await page.keyboard.press("ArrowDown");
+    const before = await highlighted(page);
+    await mentionList(page).getByRole("group", { name: "Tasks" }).waitFor();
+    expect(await highlighted(page)).toBe(before);
+    expect(await page.evaluate(() => (window as any).repoCalls)).toBe(1);
+    await draft(page).fill("");
+    // A repository registered meanwhile is there the next time.
+    await page.keyboard.type("@api");
+    await page.waitForFunction(() => (window as any).repoCalls === 2);
+    await draft(page).fill("");
+    // Holding Enter on /resume opens the list and chooses no chat in it.
+    await page.keyboard.type("/resume");
+    await page.keyboard.down("Enter");
+    await focused(page, ".pc-assistant-chats__panel, .pc-assistant-chats__panel *");
+    await page.keyboard.down("Enter"); await page.keyboard.down("Enter");
+    await page.waitForTimeout(100);
+    expect(await menu(page).count()).toBe(1);
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Enter");
+    await menu(page).waitFor({ state: "detached" });
+  });
+}, 30_000);
+
+browserTest("menus_pills_in_a_chat_about_one_task_say_they_may_not_be_read", async () => {
+  await inMenus(async page => {
+    await mention(page, "banner", "Fix updater banner");
+    const note = page.getByText("This chat looks at one task, so pacer may not be able to read these.");
+    expect(await note.count()).toBe(0);
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { location.hash = "#/tasks/t-20261028-101010-ab12"; });
+    await page.getByRole("button", { name: "Open assistant" }).click();
+    await note.waitFor();
+    await pills(page).getByRole("button", { name: "Remove Fix updater banner" }).click();
+    await note.waitFor({ state: "detached" });
+  });
+}, 30_000);
+
+browserTest("meter_is_in_the_full_views_pill_while_its_right_panel_is_closed", async () => {
+  const setup = async (page: Page) => {
+    await page.evaluate(() => { const w = window as any; w.contexts["conv-b"] = { used: 76000, max: 200000, estimated: false }; });
+    await column(page).getByRole("button", { name: "Why reviews" }).click();
+    await transcript(page).getByText(B).waitFor();
+  };
+  const meters = (page: Page) => page.getByRole("meter", { name: "Context window used" }).count();
+  // Closed by default here.
+  await inFullView(MENUS, async page => {
+    await setup(page);
+    await page.waitForFunction(() => document.querySelector(".pc-assistant-pill--agent")?.textContent?.includes("context 38%"));
+    expect(await meters(page)).toBe(0);
+    expect(await agentPill(page).getAttribute("aria-label")).toContain("context 38%");
+    expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= document.scrollingElement!.clientWidth)).toBe(true);
+  }, { width: 1000, height: 800 });
+  await inFullView(MENUS, async page => {
+    await setup(page);
+    await page.getByRole("meter", { name: "Context window used" }).waitFor();
+    expect(await agentPill(page).textContent()).not.toContain("context");
+    const toggle = page.getByRole("button", { name: "Toggle right panel" });
+    await toggle.click();
+    await page.waitForFunction(() => document.querySelector(".pc-assistant-pill--agent")?.textContent?.includes("context 38%"));
+    expect(await meters(page)).toBe(0);
+    await page.getByRole("button", { name: "Toggle right panel" }).click();
+    await page.getByRole("meter", { name: "Context window used" }).waitFor();
+    expect(await agentPill(page).textContent()).not.toContain("context");
+  });
+}, 40_000);
 
 browserTest("menus_screenshots", async () => {
   const dir = process.env.PACER_SHOTS_DIR;

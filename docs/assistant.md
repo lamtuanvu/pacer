@@ -239,9 +239,12 @@ choice), `/fork` and `/resume` (opens your chats). The arrow keys move, Enter or
 closes the list and keeps your text. A command that cannot run now says why. Anything else that starts with `/`, such as a
 path, is an ordinary message. Commands an agent has of its own are not listed.
 
-Typing `@` at the start of a word finds agents, tasks and repositories, at most eight. Choosing one takes the `@` text out of
-the message and adds a pill above it; the question you send keeps your own words, and the pills go with it as
-[mentions](#mentions). Five is the most. Remove one with its button, or with Backspace at the start of the field. Pills
+Typing `@` at the start of a word finds agents, tasks and repositories, at most eight. Choosing one adds a pill above the
+message and leaves what you typed as it is: "Why did @upd fail" is sent in those words, and the pills go with it as
+[mentions](#mentions). After a bare `@` the word is completed to `@task`, `@agent` or `@repository`; a title never enters
+your question. A chosen `@` word opens the list again only if you edit it. Enter waits while the list is still searching
+with nothing to choose, and sends once nothing matches; Escape closes the list. Five mentions are the most. Remove one with
+its button, or with Backspace at the start of the field; the text stays. Pills
 belong to the chat's draft: they stay with it when you change chats or views, come back if the question could not be asked,
 and wait with a queued follow-up. A repository context finds only that repository and its tasks; a chat about one task
 offers no mentions.
@@ -251,7 +254,7 @@ another chat meanwhile. A question typed in a chat you have already started wait
 in a new chat it is refused until then.
 
 The agent pill says how full the chat's context is, for example "Claude Code · context 38%" ("about 38%" for an
-[estimate](#context-figure-and-model-list)). The full view shows it in the right panel, with a tick at 90% where pacer summarises by itself.
+[estimate](#context-figure-and-model-list)). The full view shows it in the right panel while that is open, with a tick at 90% where pacer summarises by itself.
 There is no meter until there is a figure, and a summary clears it until the next answer.
 
 ## Follow-ups while it answers

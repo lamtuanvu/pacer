@@ -9,7 +9,8 @@ export const suggestionId = (list: string, id: string): string => `${list}-${id}
 /**
  * The popup of suggestions over a text field that stays focused (role `combobox`): the field owns the keys and points at
  * the active option with `aria-activedescendant`; here the pointer moves and picks. Without options only the status line
- * shows, and there is no listbox for the field to expand.
+ * shows, and there is no listbox for the field to expand. The field's owner announces the status: a region that appears
+ * together with its text is not always read.
  */
 export function SuggestionList({ id, label, groups, activeId, onActive, onPick, status, note }: {
   id: string; label: string; groups: SuggestionGroup[]; activeId: string | null; onActive: (id: string) => void; onPick: (id: string) => void; status?: string | null; note?: string;
@@ -23,7 +24,7 @@ export function SuggestionList({ id, label, groups, activeId, onActive, onPick, 
       {group.options.map(option => <div key={option.id} id={suggestionId(id, option.id)} role="option" aria-selected={option.id === activeId} aria-disabled={option.disabled ? true : undefined} className="pc-suggest__option"
         onMouseMove={() => { if (option.id !== activeId) onActive(option.id); }} onClick={() => onPick(option.id)}>{option.content}</div>)}
     </div>)}</div>}
-    <p role="status" className="pc-suggest__note" hidden={!status}>{status}</p>
+    <p className="pc-suggest__note" hidden={!status}>{status}</p>
     {note && any && <p className="pc-suggest__note">{note}</p>}
   </div>;
 }

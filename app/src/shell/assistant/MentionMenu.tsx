@@ -9,7 +9,7 @@ const DEBOUNCE_MS = 150;
 /** The longest text the service searches tasks for. */
 const QUERY_MAX = 200;
 
-export interface Mentions { groups: MentionGroup[]; status: string | null }
+export interface Mentions { groups: MentionGroup[]; status: string | null; /** More may still come. */ searching?: boolean }
 
 /**
  * What "@query" finds, while `query` is not null: the agents pacer runs, tasks searched on the service (debounced; an
@@ -31,25 +31,25 @@ export function useMentions(assistant: Assistant, query: string | null): Mention
     }, DEBOUNCE_MS);
     return () => { live = false; clearTimeout(timer); };
   }, [key, api]);
-  // Read once when the menu first opens, and again when it opens after a failure.
+  // Read each time the menu opens; what was read before is listed meanwhile.
   useEffect(() => {
-    if (!wanted || !api || Array.isArray(repos)) return;
+    if (!wanted || !api) return;
     let live = true;
-    void api.call<{ key: string; label: string }[]>("repo.list", {}).then(r => { if (live) setRepos(Array.isArray(r) ? r : []); }, () => { if (live) setRepos("failed"); });
+    void api.call<{ key: string; label: string }[]>("repo.list", {}).then(r => { if (live) setRepos(Array.isArray(r) ? r : []); }, () => { if (live) setRepos(now => Array.isArray(now) ? now : "failed"); });
     return () => { live = false; };
   }, [wanted, api]);
   if (query === null) return { groups: [], status: null };
   if (mentions.length >= MAX_PILLS) return { groups: [], status: PILLS_FULL };
   if (scoped) return { groups: [], status: "This chat looks at one task. Change its context to mention something else." };
-  const done = found?.key === key, failed = repos === "failed" || (done && found!.failed);
+  const done = found?.key === key, searching = !done || repos === null, failed = repos === "failed" || (done && found!.failed);
   // The snapshot's label tells two repositories of one name apart.
   const repoRows = (Array.isArray(repos) ? repos : []).filter(r => !repo || r.key === repo).map((r): MentionRow => ({ kind: "repo", id: r.key, label: snapshot?.repos?.find(s => s.key === r.key)?.label ?? r.label, meta: "" }));
-  const groups = mentionGroups(query, agentRows(assistant.executors ?? []), done ? found!.tasks : [], repoRows);
-  return { groups, status: !done || repos === null ? "Searching…" : failed ? "Some results could not be loaded." : groups.length ? null : "Nothing matches." };
+  const groups = mentionGroups(query, agentRows(assistant.executors ?? []), done ? found!.tasks : [], repoRows, !searching);
+  return { groups, searching, status: searching ? "Searching…" : failed ? "Some results could not be loaded." : groups.length ? null : "Nothing matches." };
 }
 
 export function MentionMenu({ id, found, activeId, onActive, onPick }: { id: string; found: Mentions; activeId: string | null; onActive: (id: string) => void; onPick: (id: string) => void }) {
-  return <SuggestionList id={id} label="Mentions" activeId={activeId} onActive={onActive} onPick={onPick} status={found.status} note="A mention sends what pacer shows of it, such as a name and a state. It never sends goals, diffs or files."
+  return <SuggestionList id={id} label="Mentions" activeId={activeId} onActive={onActive} onPick={onPick} status={found.status} note="A mention sends what pacer shows of it, such as a name and a state. It never sends diffs or files."
     groups={found.groups.map(group => ({ title: group.title, options: group.rows.map(row => ({ id: pillKey(row), content: <>
       {row.agent && <AgentMark agent={markAgent(row.agent, row.id)} size={16} labelled={false} />}
       <span className="pc-suggest__name" title={row.label}>{row.label}</span>{row.meta && <span className="pc-suggest__meta">{row.meta}</span>}

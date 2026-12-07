@@ -588,7 +588,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     /** The list of chats: the menu's, or in the full view that of the frame's left panel while it is open. */
     openChats: () => { const at = onPage && document.querySelector<HTMLElement>(".pc-assistant-page__chats input") || surface.current?.querySelector<HTMLElement>('.pc-assistant-chats > button[aria-expanded="false"]'); if (at instanceof HTMLInputElement) at.focus(); else at?.click(); },
     mentions, setMentions: (next: Pill[]) => { const pills = addPills([], next); setPills(conversationId, pills); typed(text || (pills.length ? "@" : "")); }, scope, snapshot: context?.state.snapshot,
-    text, write: (value: string) => { setDraft(conversationId, value); typed(value || (pillsOf(conversationId).length ? "@" : "")); }, drafting, send, stop, queueUp,
+    text, /** The same, read at once: in the full view the field can be drawn before this engine has caught up with a key. */ textNow: () => workspaceManager.get(draftKey, draftField(conversationId), ""), write: (value: string) => { setDraft(conversationId, value); typed(value || (pillsOf(conversationId).length ? "@" : "")); }, drafting, send, stop, queueUp,
     choices, scopeValue, setScopeValue, scopeButton,
     proposal: current ? { ...current, position: queue.indexOf(current) + 1, total: queue.length } : null, hasCard, waiting,
     /** Brings back the proposals of this chat that were set aside or held for a draft. */

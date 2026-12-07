@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Button, IconButton } from "../../ds/Button";
 
-/** The composer's "+" menu: only what works here, which is a fresh conversation the context choice and something to mention. */
+/** The composer's "+" menu: only what works here, which is a fresh conversation, the context choice and something to mention. */
 export function ComposerMenu({ canStartNew, busy, sheetOpen, onNew, onContext, onMention }: { canStartNew: boolean; busy: boolean; sheetOpen: boolean; onNew: () => void; onContext: () => void; onMention?: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);

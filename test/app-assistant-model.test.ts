@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { assistantEntry } from "../app/src/shell/assistant-entry";
 import { cardFailure, cardLabel, cardParams, contextView, defaultScope, parseFrames, reduceItems, rowsFor, scopeChoices, workSummary } from "../app/src/shell/assistant/model";
-import { addPills, agentRows, matchCommands, mentionGroups, parsePills, toMention, tokenAt, withoutToken, type Pill } from "../app/src/shell/assistant/menus";
+import { addPills, agentRows, matchCommands, mentionGroups, parsePills, toMention, fold, keepSettled, settleToken, tokenAt, wordAt, type Pill } from "../app/src/shell/assistant/menus";
 import type { JournalItem, ToolItem } from "../src/assistant/journal";
 import type { ActionCard, TurnView } from "../src/assistant/types";
 
@@ -306,16 +306,44 @@ describe("composer menus", () => {
     expect(at("@|")).toEqual({ kind: "mention", from: 0, to: 1, query: "" });
     expect(at("why did @upd| fail")).toEqual({ kind: "mention", from: 8, to: 12, query: "upd" });
     expect(at("(@cur|")).toMatchObject({ from: 1, query: "cur" });
-    // The caret inside the word: the whole word is the token.
-    expect(at("@up|date now")).toEqual({ kind: "mention", from: 0, to: 7, query: "up" });
+    // Only what is typed up to the caret: the rest of the word is not the mention's.
+    expect(at("@up|date now")).toEqual({ kind: "mention", from: 0, to: 3, query: "up" });
+    // The sentence's marks end it, and an unfinished accented word is one.
+    for (const text of ["@codex?|", "(@codex)|", "@codex,|"]) expect(at(text)).toBeNull();
+    expect(at("xem @việ|")).toMatchObject({ query: "việ" });
+    expect(at("xem @vie\u0323\u0302|")).toMatchObject({ query: "việ" });
     for (const text of ["me@example|", "me@|", "a@@b|", "@ |", "@one two|", "|@x"]) expect(at(text)).toBeNull();
   });
-  test("a chosen mention leaves the text without its token and without a double space", () => {
-    const cut = (marked: string) => { const text = marked.replace("|", ""); return withoutToken(text, at(marked)!); };
-    expect(cut("why did @upd| fail")).toEqual({ text: "why did fail", caret: 8 });
-    expect(cut("@upd| fail")).toEqual({ text: "fail", caret: 0 });
-    expect(cut("look at (@upd|")).toEqual({ text: "look at (", caret: 9 });
-    expect(cut("why @upd|")).toEqual({ text: "why ", caret: 4 });
+  test("a chosen mention keeps what was typed, and a bare at sign says the kind of thing it is", () => {
+    const chosen = (marked: string, kind: Pill["kind"] = "task") => {
+      const text = marked.replace("|", ""), token = at(marked)!, { insert, caret } = settleToken(text, token, kind), next = text.slice(0, token.to) + insert + text.slice(token.to);
+      return `${next.slice(0, caret)}|${next.slice(caret)}`;
+    };
+    expect(chosen("why did @upd| fail")).toBe("why did @upd |fail");
+    expect(chosen("why @upd|")).toBe("why @upd |");
+    expect(chosen("compare @ban|banner, then")).toBe("compare @ban |banner, then");
+    expect(chosen("look at (@upd|)")).toBe("look at (@upd|)");
+    expect(chosen("why did @| fail")).toBe("why did @task |fail");
+    expect(chosen("@|", "executor")).toBe("@agent |");
+    expect(chosen("(@|)", "repo")).toBe("(@repository|)");
+  });
+  test("a settled mention survives edits around it, and only an edit to it unsettles it", () => {
+    const text = "why did @upd fail", settled = [{ from: 8, word: "@upd" }];
+    expect(wordAt(text, 8)).toBe("@upd");
+    expect(keepSettled(settled, text, "and why did @upd fail")).toEqual([{ from: 12, word: "@upd" }]);
+    expect(keepSettled(settled, text, "why did @updfail")).toEqual([]);
+    expect(keepSettled(settled, text, "why did @upd ")).toEqual(settled);
+    expect(keepSettled(settled, "why did @upd ", "why did @upd")).toEqual(settled);
+    expect(keepSettled(settled, "why did @upd", "why did @upd?")).toEqual(settled);
+    for (const edited of ["why did @up fail", "why did @updx fail", "why did @uxpd fail", "why did upd fail", ""]) expect(keepSettled(settled, text, edited)).toEqual([]);
+    // Text that came from elsewhere meanwhile.
+    expect(keepSettled(settled, "", "w")).toEqual([]);
+  });
+  test("searching and commands look past case and accents", () => {
+    expect(fold("Việc CẦN Đọc")).toBe("viec can doc");
+    expect(at("/ré|")).toMatchObject({ kind: "command", query: "re" });
+    const codex = [{ kind: "executor" as const, id: "codex", label: "Codex", meta: "" }];
+    for (const query of ["codẽ", "CODE"]) expect(mentionGroups(query, codex, [], [])).toHaveLength(1);
   });
   test("pills: no item twice, at most five, and stored ones that do not validate are dropped", () => {
     const pill = (n: number): Pill => ({ kind: "task", id: `t-${n}`, label: `Task ${n}` });
@@ -336,6 +364,8 @@ describe("composer menus", () => {
     const sizes = (g: ReturnType<typeof mentionGroups>) => g.map(x => [x.title, x.rows.length]);
     expect(sizes(mentionGroups("", rows("executor", 9), rows("task", 9), rows("repo", 9)))).toEqual([["Agents", 2], ["Tasks", 4], ["Repositories", 2]]);
     expect(sizes(mentionGroups("", rows("executor", 9), [], []))).toEqual([["Agents", 8]]);
+    // While more may come, none takes another's room, so nothing listed goes away again.
+    expect(sizes(mentionGroups("", rows("executor", 9), [], [], false))).toEqual([["Agents", 2]]);
     expect(sizes(mentionGroups("", rows("executor", 1), rows("task", 9), []))).toEqual([["Agents", 1], ["Tasks", 7]]);
     expect(sizes(mentionGroups("executor 3", rows("executor", 9), rows("task", 1), rows("repo", 2)))).toEqual([["Agents", 1], ["Tasks", 1]]);
   });
