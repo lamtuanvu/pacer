@@ -113,16 +113,39 @@ describe("a summary", () => {
     expect(JSON.stringify(summaries[0])).not.toContain("I have read the conversation");
   });
 
-  test("with a small input limit drops the oldest turns, keeps the newest, and never moves past a turn it left out", async () => {
-    const { ctx, deps, summaries } = setup();
+  test("with a small input limit covers the oldest turns that fit, stops there, and leaves the newer ones raw for the next one", async () => {
+    const { ctx, deps, summaries } = setup({ onSummary: () => ({ message: `S${summaries.length}`, usage }) });
     writeSettings(ctx, { runner: null, account: "ep", limits: { turnsPerDay: 500, maxInputTokens: 1000 }, expect_rev: readSettings(ctx).rev });
     const id = fill(ctx, undefined, Array.from({ length: 60 }, (_, i) => `turn-${i}: ${"word ".repeat(200)}`));
     expect((await summarise(ctx, id, deps)).summarised).toBe(true);
     const data = summaries[0]!.history[0].content as string;
-    expect(data).toContain("turn-59:");
-    expect(data).not.toContain("turn-0:");
+    expect(data).toContain("turn-0:");
+    expect(data).not.toContain("turn-59:");
     expect(Buffer.byteLength(data)).toBeLessThan(4000);
-    expect(readSummary(ctx, id)!.upto).toBe(60);
+    const upto = readSummary(ctx, id)!.upto;
+    expect(upto).toBeGreaterThan(1);
+    expect(upto).toBeLessThan(60);
+    // Exactly the turns in the prompt are covered; every later one is still in the window.
+    expect(data).toContain(`turn-${upto - 1}:`);
+    expect(data).not.toContain(`turn-${upto}:`);
+    expect(conversationWindow(ctx, id, "none")[0]!.answer).toStartWith(`turn-${upto}:`);
+    // The next summary carries the first forward and goes on from there.
+    expect((await summarise(ctx, id, deps)).summarised).toBe(true);
+    expect(summaries[1]!.history[0].content).toContain("S1");
+    expect(summaries[1]!.history[0].content).toContain(`turn-${upto}:`);
+    expect(readSummary(ctx, id)!.upto).toBeGreaterThan(upto);
+  });
+
+  test("a partial summary that leaves the chat over the trigger moves on by at most one more summary per question", async () => {
+    const { ctx, deps, summaries } = setup();
+    writeSettings(ctx, { runner: null, account: "ep", limits: { turnsPerDay: 500, maxInputTokens: 1000 }, expect_rev: readSettings(ctx).rev });
+    const id = fill(ctx, undefined, Array.from({ length: 60 }, (_, i) => `turn-${i}: ${"word ".repeat(200)}`));
+    await summarise(ctx, id, deps);
+    const first = readSummary(ctx, id)!.upto, before = summaries.length;
+    expect(first).toBeLessThan(60);
+    await finished(ctx, (await ask(ctx, { text: "q", conversationId: id, scope, requestId: req() }, deps)).turnId);
+    expect(summaries.length - before).toBeLessThanOrEqual(1);
+    expect(readSummary(ctx, id)!.upto).toBeGreaterThanOrEqual(first);
   });
 
   test("counts as a turn with its usage, and adds no turn, item or conversation", async () => {
