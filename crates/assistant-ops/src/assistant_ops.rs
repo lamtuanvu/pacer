@@ -17,7 +17,7 @@ use pacer_messaging_ops::msg_ops::{current_dir, orca_worktree, own_worktree};
 use pacer_read_model::js::{stringify, truth};
 use pacer_store::{
     StoreError, TaskStore,
-    assistant::{self, CardUpdate, Connection, Settings, SettingsWrite},
+    assistant::{self, CardUpdate, Connection, Settings, SettingsChange, SettingsWrite},
 };
 use serde_json::{Map, Value, json};
 
@@ -97,18 +97,17 @@ pub fn assistant_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
         "assistant.settings.get" | "assistant.conversations" => !usable(),
         "assistant.settings.set" => {
-            let account = params
-                .get("account")
-                .and_then(Value::as_str)
-                .is_some_and(|a| !a.is_empty());
-            // Which accounts an agent CLI can drive (opencode, Claude Code, Codex) is the core's to say.
-            let executor = || match params.get("backend").and_then(Value::as_str) {
-                Some(backend) => backend == "executor",
-                None => executor_backend(ctx),
+            let Ok(Params::Settings(change)) = parse(op, params.clone()) else {
+                return false;
             };
-            // Which models an account offers is the core's to say too.
-            let model = params.get("model").is_some_and(Value::is_string);
-            !usable() || model || (account && (strategy(ctx).is_none() || executor()))
+            let Ok(Ok(stored)) = with_db(ctx, |db| Ok(settings(db))) else {
+                return true;
+            };
+            // Which models an account offers is the core's to say, and which accounts an agent CLI
+            // can drive (opencode, Claude Code, Codex).
+            change.model.as_ref().is_some_and(Option::is_some)
+                || account_to_check(&change, &stored)
+                    .is_some_and(|(_, backend, _)| backend == "executor" || strategy(ctx).is_none())
         }
         // An executor backend's admission needs its ask-mode check, which the core keeps.
         "assistant.status" => executor_backend(ctx) || !matches!(status(ctx), Ok(Some(_))),
@@ -134,6 +133,18 @@ fn settings(db: &Connection) -> Result<Settings, CoreError> {
     assistant::read_settings(db)
         .map_err(store_error)?
         .ok_or_else(|| unavailable("stored assistant settings require the TypeScript schema"))
+}
+
+/// The account, backend and runner a save must be able to answer on (`saveSettings`); `None` when it says nothing of
+/// where the assistant runs, or turns it off.
+fn account_to_check(
+    change: &SettingsChange,
+    stored: &Settings,
+) -> Option<(String, String, Option<String>)> {
+    let named = change.account.is_some() || change.runner.is_some() || change.backend.is_some();
+    let (account, backend, runner) = change.place(stored);
+    let account = account.filter(|a| named && !a.is_empty())?;
+    Some((account, backend, runner))
 }
 
 fn array_index(key: &str) -> bool {
@@ -408,17 +419,17 @@ pub fn assistant_settings_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         if p.model.as_ref().is_some_and(Option::is_some) {
             return Err(unavailable("a model choice requires the TypeScript core"));
         }
-        if let Some(account) = p.account.as_deref() {
+        let stored = with_db(ctx, |db| Ok(settings(db)))??;
+        if let Some((account, backend, runner)) = account_to_check(&p, &stored) {
             let strategy = strategy(ctx)
                 .ok_or_else(|| unavailable("the strategy requires the TypeScript loader"))?;
-            let stored = with_db(ctx, |db| Ok(settings(db)))??;
             // The backend being saved decides the check; absent keeps the stored one.
-            if p.backend.as_deref().unwrap_or(stored.backend.as_str()) == "executor" {
+            if backend == "executor" {
                 return Err(unavailable(
                     "agent CLI accounts require the TypeScript core",
                 ));
             }
-            if !endpoint_ok(&strategy, account, p.runner.as_deref()) {
+            if !endpoint_ok(&strategy, &account, runner.as_deref()) {
                 return Err(CoreError::new(
                     Code::InvalidInput,
                     "Choose an endpoint account with a model.",
@@ -491,14 +502,17 @@ pub fn assistant_conversation(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             unreachable!("id params")
         };
         let id = id.unwrap_or_default();
-        let (turns, context) = with_db(ctx, |db| {
+        with_db(ctx, |db| {
             Ok(match assistant::conversation_turns(db, &id)? {
-                Some(turns) => Some((turns, assistant::conversation_context(db, &id)?)),
+                Some(turns) => {
+                    let context = assistant::conversation_context(db, &id)?;
+                    let summarised = assistant::conversation_summarised(db, &id)?;
+                    Some(json!({"id":id,"turns":turns,"context":context,"summarised":summarised}))
+                }
                 None => None,
             })
         })?
-        .ok_or_else(|| not_found("Unknown conversation."))?;
-        Ok(json!({"id":id,"turns":turns,"context":context}))
+        .ok_or_else(|| not_found("Unknown conversation."))
     })
 }
 

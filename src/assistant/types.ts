@@ -84,5 +84,5 @@ export interface TurnView {
   /** The turn's journal, in `seq` order: always at least its question. */
   items: JournalItem[];
 }
-/** `account` is the one that answered last (null before any turn is stored); `running` is whether that turn is still being answered. */
-export interface ConversationView { id: string; title: string; updatedAt: number; turns: number; account: string | null; /** Null for a chat from before it was recorded. */ backend: AssistantBackend | null; running: boolean }
+/** `account` and `backend` are where the chat runs; `running` is whether its newest turn is still being answered. */
+export interface ConversationView { id: string; title: string; updatedAt: number; turns: number; /** A chat from before this was recorded goes by its newest turn's account; null when that names none. */ account: string | null; /** Null, meaning unknown, for a chat from before it was recorded. */ backend: AssistantBackend | null; running: boolean }

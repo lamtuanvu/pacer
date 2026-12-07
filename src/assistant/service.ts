@@ -17,7 +17,7 @@ import { agentInfo } from "../view-model/agents";
 import { assistantBackendChoiceLabel } from "../view-model/copy";
 import { buildCard, CHANGES, describe, type CardDeps, proposalSchema } from "./actions";
 import { setAssistantDeltaSink, setAssistantFactSink, type AssistantTurnFact } from "./delta";
-import { contextFigure, isModelId, type AssistantModel, type ContextFigure } from "./reported";
+import { contextFigure, isArgumentSafe, type AssistantModel, type ContextFigure } from "./reported";
 import { clipForApp, type JournalItem, type ToolItem } from "./journal";
 import { toolLine } from "./tool-lines";
 import { ASK_CONFIG_REF, ASK_GRANT_REF, askAdapterFor, askAdapterLiveTools, askSystem, askTurnFor, claudeAskConfigDir, codexAskConfigDir, claudeNeedsGrant, type AskAdapter, type AskTurn } from "./ask-mode";
@@ -28,7 +28,7 @@ import { listRepos } from "../core/repos";
 import { SUMMARY_STATUS, summariseIfFull, summaryHistory } from "./summarise";
 import { createRedactor, type Redactor } from "./redact";
 import { harnessFor, type HarnessCapabilities } from "./harness";
-import { assistantDatabase, checkpoint, conversationHome, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, freshAccountModels, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, readSummary, settleInterruptedTurns, startTurn, turnsToday, unsummarised, updateCard, usageToday, writeAccountModels, writeBackendSession, writeConversationContext, writeSettings } from "./store";
+import { assistantDatabase, checkpoint, conversationHome, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, freshAccountModels, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, savedPlace, readSummary, settleInterruptedTurns, startTurn, turnsToday, unsummarised, updateCard, usageToday, writeAccountModels, writeBackendSession, writeConversationContext, writeSettings } from "./store";
 import { type ReadOp, READ_TOOLS, runReadTool, toolDefinitions } from "./tools";
 import { openAssistantTurnFor, type AssistantToolState, type AssistantToolTurn } from "./turn-tools";
 import { issueAssistantGrant, revokeAssistantGrants } from "../dispatch/work";
@@ -296,33 +296,33 @@ export async function assistantSecret(ctx: Ctx, pluginId: string, ref: string): 
 /** The models of an account an agent CLI drives: the list its CLI last reported, then the configured and runner models it did not name. */
 function executorModels(ctx: Ctx, strategy: Strategy, name: string, adapter: AskAdapter): AssistantModel[] {
   const account = strategy.accounts[name]!;
-  const own = [...account.connection?.models ?? [], ...[account.model, ...Object.values(strategy.runners).filter(r => r.account === name).map(r => r.model)].flatMap(m => m ? [{ id: m, name: m }] : [])];
+  const own = [...account.connection?.models ?? [], ...[account.model, ...Object.values(strategy.runners).filter(r => r.account === name).map(r => r.model)].flatMap(m => m ? [{ id: m, name: m }] : [])].filter(m => isArgumentSafe(m.id));
   return [...readAccountModels(ctx, name, adapter), ...own.map(m => ({ id: m.id, name: m.name ?? m.id }))].filter((m, i, all) => all.findIndex(o => o.id === m.id) === i);
 }
 
-/** Refuses a model the account does not offer. On an agent CLI it must also be a plain identifier, because it becomes an argument's value. */
+/** Refuses a model the account does not offer. On an agent CLI it becomes an argument's value, so it must also be safe as one. */
 function checkModel(ctx: Ctx, strategy: Strategy, name: string, backend: AssistantBackend, model: string): void {
   const account = strategy.accounts[name]!, adapter = backend === "executor" ? askAdapterFor(ctx, account)! : null;
   if (harnessFor(adapter ?? "pacer").capabilities({ liveToolsProved: false }).models === "none")
     throw new CoreError("invalid_input", `The model of ${name} is not chosen here.`, "It comes from the agent in Settings › Dispatcher › Agents.");
   const own = Object.values(strategy.runners).filter(r => r.account === name).map(r => r.model);
-  const offered = adapter ? executorModels(ctx, strategy, name, adapter).map(m => m.id).filter(isModelId)
+  const offered = adapter ? executorModels(ctx, strategy, name, adapter).map(m => m.id)
     : [...account.connection?.models ?? []].map(m => m.id);
   if (offered.includes(model) || (!adapter && (model === account.model || own.includes(model)))) return;
   throw new CoreError("invalid_input", `${name} does not offer that model.`, offered.length ? `Choose one of: ${offered.join(", ")}.` : "Its models are listed after its first answer.");
 }
 
 export function saveSettings(ctx: Ctx, input: Parameters<typeof writeSettings>[1], deps: AssistantDeps = {}): AssistantSettings {
-  if (input.account) {
+  // Check what is being saved, not only what is stored. A save that says nothing of where it runs has nothing to check.
+  const stored = readSettings(ctx), place = savedPlace(stored, input);
+  if (place.account && (input.account || input.runner !== undefined || input.backend || input.model)) {
     const strategy = (deps.strategy ?? loadStrategy)(ctx);
-    // Check against the backend being saved (absent keeps the stored one), not only the stored one.
-    const stored = readSettings(ctx);
-    const probe: AssistantSettings = { ...stored, account: input.account, runner: input.runner, backend: input.backend ?? stored.backend, model: null };
+    const probe: AssistantSettings = { ...stored, ...place, model: null };
     if (!endpointFor(ctx, strategy, probe)) {
       const want = probe.backend === "executor" ? "an opencode, Claude Code or Codex account" : "an endpoint account with a model";
       throw new CoreError("invalid_input", `Choose ${want}.`, "Add one in Settings › Accounts.");
     }
-    if (input.model) checkModel(ctx, strategy, input.account, probe.backend, input.model);
+    if (input.model) checkModel(ctx, strategy, place.account, probe.backend, input.model);
   } else if (input.model) throw new CoreError("invalid_input", "Choose an account before its model.");
   return writeSettings(ctx, input);
 }
@@ -339,11 +339,21 @@ const slotTaken = (ctx: Ctx) => inflight.get(ctx.pacerHome) === "summary"
   ? "The assistant is summarising a chat. Try again in a moment."
   : "The assistant is still answering. Wait for it, or cancel the answer.";
 
-/** Take the one-question slot for work that is not a question. */
-export function claimSlot(ctx: Ctx, name: "summary"): { ok: true; release: () => void } | { ok: false; reason: string } {
+/** The requested summary that holds the slot: what it is of, and how it is stopped. */
+const summaries = new Map<string, { conversationId: string; stop: () => void }>();
+
+/** Take the one-question slot for a requested summary. `cancel` with the conversation's id stops it and frees the slot at once. */
+export function claimSlot(ctx: Ctx, conversationId: string): { ok: true; signal: AbortSignal; stopped: Promise<never>; release: () => void } | { ok: false; reason: string } {
   if (inflight.has(ctx.pacerHome)) return { ok: false, reason: slotTaken(ctx) };
-  inflight.set(ctx.pacerHome, name);
-  return { ok: true, release: () => { inflight.delete(ctx.pacerHome); } };
+  const abort = new AbortController();
+  let reject: (error: CoreError) => void = () => {};
+  const stopped = new Promise<never>((_, fail) => { reject = fail; });
+  stopped.catch(() => undefined);
+  const mine = { conversationId, stop: () => { abort.abort(); reject(new CoreError("conflict", "Cancelled.")); release(); } };
+  // Once cancelled, the slot may be someone else's by the time this summary has wound down.
+  const release = () => { if (summaries.get(ctx.pacerHome) === mine) { summaries.delete(ctx.pacerHome); inflight.delete(ctx.pacerHome); } };
+  inflight.set(ctx.pacerHome, "summary"); summaries.set(ctx.pacerHome, mine);
+  return { ok: true, signal: abort.signal, stopped, release };
 }
 
 /** The `pag_` token this process issued for a live turn, kept so the executor backend can hand it to the CLI. */
@@ -443,17 +453,18 @@ export function ask(ctx: Ctx, input: AskInput, deps: AssistantDeps = {}): Promis
 }
 
 /** A chat stays on the account and backend it started on. When the settings name others: both in words. An unknown backend matches any. */
-export function runsElsewhere(ctx: Ctx, conversationId: string, settings: AssistantSettings, deps: AssistantDeps): { chat: string; now: string } | null {
+export function runsElsewhere(ctx: Ctx, conversationId: string, settings: AssistantSettings, deps: AssistantDeps): { chat: string; now: string; /** The chat's account is no longer set up. */ gone: boolean } | null {
   const home = conversationHome(ctx, conversationId);
   if (!home?.account || !settings.account || (home.account === settings.account && (!home.backend || home.backend === settings.backend))) return null;
+  const accounts = (deps.strategy ?? loadStrategy)(ctx).accounts;
   const words = (account: string, backend: AssistantBackend | null) => {
     if (!backend) return account;
-    const known = (deps.strategy ?? loadStrategy)(ctx).accounts[account];
+    const known = accounts[account];
     const cli = known && backend === "executor" ? askAdapterFor(ctx, known) : null;
     // An account removed since has no CLI to name.
     return backend === "executor" && !cli ? account : assistantBackendChoiceLabel(account, backend, cli);
   };
-  return { chat: words(home.account, home.backend), now: words(settings.account, settings.backend) };
+  return { chat: words(home.account, home.backend), now: words(settings.account, settings.backend), gone: !accounts[home.account] };
 }
 
 async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise<{ conversationId: string; turnId: string }> {
@@ -478,7 +489,7 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
     stored = (await redactorFor(ctx, deps)).text(text);
     if (input.conversationId) {
       const moved = runsElsewhere(ctx, input.conversationId, settings, deps);
-      if (moved) throw new CoreError("not_allowed", `This chat runs on ${moved.chat}, and the assistant now answers on ${moved.now}. Start a new chat to ask there.`, `Or choose ${moved.chat} again in Settings › Assistant.`);
+      if (moved) throw new CoreError("not_allowed", `This chat runs on ${moved.chat}, and the assistant now answers on ${moved.now}. Start a new chat to ask there.`, moved.gone ? "That account is no longer set up." : `Or choose ${moved.chat} again in Settings › Assistant.`);
     }
     started = startTurn(ctx, { conversationId: input.conversationId, seedFrom: input.seedFrom, question: stored, scope, account: settings.account, backend: settings.backend });
   } catch (error) { inflight.delete(ctx.pacerHome); throw error; }
@@ -497,7 +508,10 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
 /** Frees the one-turn slot if this turn still holds it: the next turn may have taken it since. */
 function release(ctx: Ctx, turnId: string): void { if (inflight.get(ctx.pacerHome) === turnId) inflight.delete(ctx.pacerHome); }
 
+/** Stop a turn, or, given a conversation's id, the summary that was asked for of it. */
 export function cancel(ctx: Ctx, turnId: string): { cancelled: boolean } {
+  const summary = summaries.get(ctx.pacerHome);
+  if (summary?.conversationId === turnId) { summary.stop(); return { cancelled: true }; }
   const entry = live.get(turnId);
   if (!entry || entry.closed || inflight.get(ctx.pacerHome) !== turnId) return { cancelled: false };
   entry.cancelled = true;

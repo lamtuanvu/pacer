@@ -32,18 +32,22 @@ only, whether it resumes after a restart) and whether it is ready, needs the ask
 
 A chat stays on the account and backend it started on. **New chat here** on another row starts a new chat there and leaves the
 old one as it was; pacer first offers to summarise the old one (up to two minutes, one question to the agent it runs on), and
-nothing is saved until you choose. If the summary fails you can start without it, and the new chat says which it did. A chat
-whose place is no longer the one in use cannot be asked; it offers **New chat here**, which brings the summary it already has,
-or choose its own row again to continue it. From Settings, a new chat starts empty.
+nothing is saved until you choose. If the summary fails you can start without it, and the new chat says which it did. Skipping
+a summary that is being written stops it, so your next question is not held up. A chat whose place is no longer the one in use
+cannot be asked; it offers **New chat here**, which brings the summary it already has, if any, or choose its own row again to
+continue it. A chat from before pacer recorded this runs on the account that answered it last. From Settings, a new chat starts empty.
 
 **Model** appears for an agent that reports its models or has them configured, and applies from the next message. A change of
 model needs no new ask-mode check and no new session. "Default" leaves it to the account's runner, then its configuration, then the CLI.
 
 For API clients: `assistant.settings.set` takes `model` (a string, or null for the default; absent keeps it unless the
 account, backend or runner changes). A model the account does not offer is `invalid_input` with the list in the hint; before
-a CLI has reported its list, the configured and runner models are accepted. On an agent CLI the id must also be a plain
-identifier, as it becomes an argument's value. An absent limit or retention field keeps its value. A question in a chat that
-runs elsewhere is `not_allowed`. A chat from before this was recorded goes by its newest turn's account and is recorded at its next question.
+a CLI has reported its list, the configured and runner models are accepted. On an agent CLI the id becomes an argument's
+value: a configured or runner model may be any text of up to 100 characters without a leading dash, spaces or control
+characters, and a reported one is a plain identifier. Every absent field keeps its value, so a save of a limit never moves the
+assistant; a runner is dropped when the account changes. An `expect_rev` that is not the current one is `conflict`. A question in a chat that
+runs elsewhere is `not_allowed`. A row's `backend` is null, meaning unknown, for a chat from before it was recorded: it can be asked on
+its account through either backend. A chat from before this was recorded goes by its newest turn's account and is recorded at its next question.
 
 ## What it can read, and what it cannot
 
@@ -119,12 +123,14 @@ On pacer's agent a summary that reaches the 1,000-token output limit is dropped;
 refused, the question runs with the history as before.
 
 Only one thing runs at a time: a question during a summary is refused with `conflict`, and a summary during a question is
-not made. Cancelling the question cancels its summary. A conversation deleted, or given a new turn by another process, while
+not made. Cancelling the question cancels its summary, and `assistant.cancel` with a conversation's id as `turnId` cancels
+the summary that was asked for of it: the slot is free at once, nothing is stored, and the turn it had started still counts. A conversation deleted, or given a new turn by another process, while
 it is summarised keeps that change and the summary is discarded. A restart discards it too.
 
 **Starting a chat from another.** `assistant.ask` with `seedFrom: <conversation id>` and no `conversationId` starts a new
 conversation whose first history entry is a copy of that conversation's summary. It never runs a summary itself: a
-conversation without one seeds nothing and the new turn's `notice` says so. To move a chat to another account, call
+conversation without one seeds nothing and the new turn's `notice` says so (`summarised` in `assistant.conversation` tells
+beforehand). To move a chat to another account, call
 `assistant.summarise` first, then change the settings, then ask with `seedFrom`.
 
 ### Mentions

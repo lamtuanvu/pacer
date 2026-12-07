@@ -26,7 +26,7 @@ fn param_issues_match_zod_text_and_order() {
     let set = "assistant.settings.set";
     assert_eq!(
         message(set, json!({})),
-        "runner: Invalid input: expected string, received undefined; account: Invalid input: expected string, received undefined; expect_rev: Invalid input: expected number, received undefined"
+        "expect_rev: Invalid input: expected number, received undefined"
     );
     assert_eq!(
         message(
@@ -295,6 +295,12 @@ async fn saving_an_account_on_the_executor_backend_stays_with_the_core() {
     assert!(!stays(
         json!({"runner":null,"account":"ep","backend":"pacer","expect_rev":2})
     ));
+    // A save that says nothing of where the assistant runs keeps the stored account and needs no check of it.
+    let sql = "UPDATE assistant_settings SET account='claude'";
+    with_db(&plain, |db| Ok(db.execute(sql, [])?)).unwrap();
+    assert!(!stays(json!({"limits":{"turnsPerDay":9},"expect_rev":2})));
+    assert!(stays(json!({"runner":null,"expect_rev":2})));
+    assert!(!stays(json!({"account":null,"expect_rev":2})));
     // Which models an account offers is the core's to say; clearing the choice is not.
     let choice = |model: Value| json!({"runner":null,"account":"ep","backend":"pacer","model":model,"expect_rev":2});
     assert!(stays(choice(json!("m1"))));

@@ -305,6 +305,39 @@ describe("concurrency", () => {
     expect((await running).summarised).toBe(true);
     expect((await say(ctx, deps, "q2", conversationId)).turn.state).toBe("done");
   });
+  test("cancelling a manual summary frees the slot at once, writes nothing and counts the turn it spent", async () => {
+    const { ctx, deps, summaries, options, open } = gated();
+    const { conversationId } = await say(ctx, deps, "q");
+    writeBackendSession(ctx, conversationId, SESSION);
+    const before = usageToday(ctx).turns, running = summarise(ctx, conversationId, deps);
+    await until(() => summaries.length === 1);
+    expect(cancel(ctx, "conv-other")).toEqual({ cancelled: false });
+    expect(await callOp(ctx, "assistant.cancel", { turnId: conversationId })).toEqual({ cancelled: true });
+    expect(options[0].signal.aborted).toBe(true);
+    // The very next question goes through, while the backend is still winding down.
+    const next = await say(ctx, deps, "q2", conversationId);
+    expect(next.turn.state).toBe("done");
+    expect(await running).toEqual({ summarised: false, reason: "Cancelled." });
+    open(); await Bun.sleep(5);
+    expect(row(ctx, conversationId)).toMatchObject({ summary: null, summary_upto: null });
+    expect(usageToday(ctx).turns).toBe(before + 2);
+    expect(cancel(ctx, conversationId)).toEqual({ cancelled: false });
+  });
+  test("a cancelled summary that ends late never frees another's slot", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>(r => { open = r; }), { ctx, deps } = setup();
+    const { conversationId } = await say(ctx, deps, "q");
+    const held = { ...deps, status: async (...a: Parameters<NonNullable<AssistantDeps["status"]>>) => { await gate; return deps.status!(...a); } };
+    const first = summarise(ctx, conversationId, held);
+    expect(cancel(ctx, conversationId)).toEqual({ cancelled: true });
+    const second = summarise(ctx, conversationId, { ...held, status: () => new Promise(() => {}) });
+    open();
+    expect(await first).toEqual({ summarised: false, reason: "Cancelled." });
+    expect(usageToday(ctx).turns).toBe(1);
+    await expect(ask(ctx, { text: "q2", scope, requestId: req() }, deps)).rejects.toMatchObject({ code: "conflict" });
+    expect(cancel(ctx, conversationId)).toEqual({ cancelled: true });
+    void second;
+  });
   test("a manual summary during a turn, here or in another process, is turned away", async () => {
     let open!: () => void;
     const gate = new Promise<void>(r => { open = r; });

@@ -278,8 +278,12 @@ pub(crate) fn parse(op: &str, params: Value) -> Result<Params, CoreError> {
     let mut issues = Issues(Vec::new());
     let parsed = match op {
         "assistant.settings.set" => {
-            let runner = issues.nullable_string("runner", p.get("runner"), 128);
-            let account = issues.nullable_string("account", p.get("account"), 64);
+            // `z.string()….nullable().optional()`: absent keeps the stored value.
+            let mut text = |name: &str, max| {
+                p.get(name)
+                    .map(|value| issues.nullable_string(name, Some(value), max))
+            };
+            let (runner, account) = (text("runner", 128), text("account", 64));
             let limits = issues.fields("limits", p.get("limits"), &LIMITS);
             let retention = issues.fields("retention", p.get("retention"), &RETENTION);
             let expect_rev = issues.int("expect_rev", p.get("expect_rev"), 0, true, None);

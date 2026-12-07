@@ -1837,9 +1837,7 @@ impl ::std::default::Default for AssistantSettingsGetParams {
 ///{
 ///  "type": "object",
 ///  "required": [
-///    "account",
-///    "expect_rev",
-///    "runner"
+///    "expect_rev"
 ///  ],
 ///  "properties": {
 ///    "account": {
@@ -1945,6 +1943,7 @@ impl ::std::default::Default for AssistantSettingsGetParams {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct AssistantSettingsSetParams {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub account: ::std::option::Option<AssistantSettingsSetParamsAccount>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub backend: ::std::option::Option<AssistantSettingsSetParamsBackend>,
@@ -1955,6 +1954,7 @@ pub struct AssistantSettingsSetParams {
     pub model: ::std::option::Option<AssistantSettingsSetParamsModel>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub retention: ::std::option::Option<AssistantSettingsSetParamsRetention>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub runner: ::std::option::Option<AssistantSettingsSetParamsRunner>,
 }
 ///`AssistantSettingsSetParamsAccount`

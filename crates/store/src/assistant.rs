@@ -296,8 +296,10 @@ pub enum SettingsWrite {
 /// What `writeSettings` is given.
 #[derive(Default)]
 pub struct SettingsChange {
-    pub runner: Option<String>,
-    pub account: Option<String>,
+    /// Absent keeps the runner while the account stays; `Some(None)` clears it.
+    pub runner: Option<Option<String>>,
+    /// Absent keeps the account; `Some(None)` turns the assistant off.
+    pub account: Option<Option<String>>,
     /// Absent keeps the stored choice, so an older client's save never moves a turn to another backend.
     pub backend: Option<String>,
     /// Absent keeps the model while the account, backend and runner stay; `Some(None)` clears it.
@@ -307,6 +309,25 @@ pub struct SettingsChange {
     /// In `RETENTION` order; an absent field keeps its value.
     pub retention: Option<Vec<Option<i64>>>,
     pub expect_rev: i64,
+}
+
+impl SettingsChange {
+    /// `savedPlace`: the account, backend and runner after this change.
+    pub fn place(&self, current: &Settings) -> (Option<String>, String, Option<String>) {
+        let account = self
+            .account
+            .clone()
+            .unwrap_or_else(|| current.account.clone());
+        let kept = || {
+            current
+                .runner
+                .clone()
+                .filter(|_| account == current.account)
+        };
+        let runner = self.runner.clone().unwrap_or_else(kept);
+        let backend = self.backend.as_ref().unwrap_or(&current.backend).clone();
+        (account, backend, runner)
+    }
 }
 
 /// `{ ...stored, ...patch }` over one list of fields.
@@ -328,13 +349,12 @@ pub fn write_settings(db: &Connection, change: SettingsChange) -> Result<Setting
     if current.rev != change.expect_rev {
         return Ok(SettingsWrite::Conflict(current.rev));
     }
-    let backend = change.backend.unwrap_or_else(|| current.backend.clone());
-    let moved = change.account != current.account
-        || backend != current.backend
-        || change.runner != current.runner;
+    let (account, backend, runner) = change.place(&current);
+    let moved =
+        account != current.account || backend != current.backend || runner != current.runner;
     let next = Settings {
-        runner: change.runner,
-        account: change.account,
+        runner,
+        account,
         backend,
         // A model belongs to where it was chosen.
         model: change
@@ -540,6 +560,18 @@ pub fn conversation_turns(db: &Connection, id: &str) -> Result<Option<Vec<Value>
         .map(|row| turn_view(db, row))
         .collect::<Result<Vec<_>>>()
         .map(Some)
+}
+
+/// `!!readSummary`.
+pub fn conversation_summarised(db: &Connection, id: &str) -> Result<bool> {
+    let found = db
+        .query_row(
+            "SELECT COALESCE(summary,'')<>'' FROM assistant_conversations WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(found.unwrap_or(false))
 }
 
 /// The largest window a stored figure may name (`MAX_TOKENS` in `src/assistant/reported.ts`).

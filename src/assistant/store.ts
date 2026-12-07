@@ -57,16 +57,23 @@ export function readSettings(ctx: Ctx): AssistantSettings {
   return { runner: row.runner, account: row.account, backend: row.backend === "executor" ? "executor" : "pacer", model: row.model, limits: assistantLimitsSchema.parse(JSON.parse(row.limits)), retention: retentionSchema.parse(JSON.parse(row.retention)), rev: row.rev };
 }
 
-export function writeSettings(ctx: Ctx, input: { runner: string | null; account: string | null; backend?: AssistantBackend; model?: string | null; limits?: Partial<AssistantLimits>; retention?: Partial<AssistantRetention>; expect_rev: number }): AssistantSettings {
+export interface SettingsInput { runner?: string | null; account?: string | null; backend?: AssistantBackend; model?: string | null; limits?: Partial<AssistantLimits>; retention?: Partial<AssistantRetention>; expect_rev: number }
+
+/** Where a save leaves the assistant: an absent field keeps its value, so a save of something else never moves it. A runner stays only with its account. */
+export function savedPlace(current: AssistantSettings, input: SettingsInput): Pick<AssistantSettings, "account" | "backend" | "runner"> {
+  const account = input.account === undefined ? current.account : input.account;
+  return { runner: input.runner !== undefined ? input.runner : account === current.account ? current.runner : null, account, backend: input.backend ?? current.backend };
+}
+
+export function writeSettings(ctx: Ctx, input: SettingsInput): AssistantSettings {
   const db = assistantDatabase(ctx);
   return db.transaction(() => {
     const current = readSettings(ctx);
     if (current.rev !== input.expect_rev) throw new CoreError("conflict", "Assistant settings changed since you loaded them.", "Reload the settings and try again.", { rev: current.rev });
-    // Absent keeps the stored choice, so an older client's save never moves a turn to another backend.
-    const backend = input.backend ?? current.backend;
+    const place = savedPlace(current, input);
     // A model belongs to where it was chosen: absent keeps it there, and a change of account, backend or runner drops it.
-    const moved = input.account !== current.account || backend !== current.backend || input.runner !== current.runner;
-    const next: AssistantSettings = { runner: input.runner, account: input.account, backend, model: input.model !== undefined ? input.model : moved ? null : current.model, limits: assistantLimitsSchema.parse({ ...current.limits, ...input.limits }), retention: retentionSchema.parse({ ...current.retention, ...input.retention }), rev: current.rev + 1 };
+    const moved = place.account !== current.account || place.backend !== current.backend || place.runner !== current.runner;
+    const next: AssistantSettings = { ...place, model: input.model !== undefined ? input.model : moved ? null : current.model, limits: assistantLimitsSchema.parse({ ...current.limits, ...input.limits }), retention: retentionSchema.parse({ ...current.retention, ...input.retention }), rev: current.rev + 1 };
     db.query("INSERT INTO assistant_settings(id,runner,account,backend,limits,retention,rev,model) VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET runner=excluded.runner,account=excluded.account,backend=excluded.backend,limits=excluded.limits,retention=excluded.retention,rev=excluded.rev,model=excluded.model")
       .run(next.runner, next.account, next.backend, JSON.stringify(next.limits), JSON.stringify(next.retention), next.rev, next.model);
     return next;

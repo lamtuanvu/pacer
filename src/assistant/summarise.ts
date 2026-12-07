@@ -77,11 +77,11 @@ export interface SummaryResult { summarised: boolean; reason?: string }
 export async function summarise(ctx: Ctx, conversationId: string, deps: AssistantDeps = {}): Promise<SummaryResult> {
   if (!unsummarised(ctx, conversationId, null)) throw new CoreError("not_found", "Unknown conversation.");
   // The summary holds the one-question slot, so a question cannot start under it.
-  const slot = claimSlot(ctx, "summary");
+  const slot = claimSlot(ctx, conversationId);
   if (!slot.ok) return { summarised: false, reason: slot.reason };
   try {
     settleInterruptedTurns(ctx, null);
-    return await run(ctx, conversationId, deps, {});
+    return await run(ctx, conversationId, deps, { signal: slot.signal, stopped: slot.stopped });
   } finally { slot.release(); }
 }
 
@@ -97,7 +97,7 @@ async function run(ctx: Ctx, conversationId: string, deps: AssistantDeps, o: Run
   if (!last) return no("There is nothing new to summarise.");
   const settings = readSettings(ctx);
   const moved = runsElsewhere(ctx, conversationId, settings, deps);
-  if (moved) return no(`This chat runs on ${moved.chat}. Choose it in Settings › Assistant to summarise the chat there.`);
+  if (moved) return no(`This chat runs on ${moved.chat}${moved.gone ? ", which is no longer set up." : ". Choose it in Settings › Assistant to summarise the chat there."}`);
   let redactor: Redactor | null = null;
   try {
     const admission = await admit(ctx, deps);

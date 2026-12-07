@@ -24,6 +24,7 @@ function setup() {
       ep: endpoint, other: endpoint,
       work: { kind: "claude", source: "pacer", home: join(ctx.home, "claude-work"), model: "claude-opus-5-5", name: "work" },
       flagged: { kind: "claude", source: "pacer", home: join(ctx.home, "claude-work"), model: "--dangerous", name: "flagged" },
+      odd: { kind: "claude", source: "pacer", home: join(ctx.home, "claude-work"), model: "vertex/claude@20260101:[x]", name: "odd" },
       bare: { kind: "claude", source: "pacer", home: join(ctx.home, "claude-work"), model: null, name: "bare" },
     },
     runners: { r: { id: "claude-code#work", account: "work", model: "claude-haiku-5" }, e: { id: "opencode#ep", account: "ep", model: "m9" } }, dispatch: { reservePct: 0 },
@@ -87,6 +88,13 @@ describe("the model", () => {
     const { set } = setup();
     for (const model of ["--dangerous", "-m", "opus --x", "opus\n--x", " opus"]) expect((await refusal(() => set({ account: "flagged", backend: "executor", model }))).code).toBe("invalid_input");
   });
+  test("a configured or runner model is accepted with any argument-safe id", async () => {
+    const { ctx, set } = setup(), on = { account: "odd", backend: "executor" as const };
+    expect(set({ ...on, model: "vertex/claude@20260101:[x]" }).model).toBe("vertex/claude@20260101:[x]");
+    // A model the CLI reports keeps the stricter pattern.
+    writeAccountModels(ctx, "odd", "claude-code", [{ id: "reported@1", name: "x" }]);
+    expect((await refusal(() => set({ ...on, model: "reported@1" }))).code).toBe("invalid_input");
+  });
   test("an unknown model of an endpoint is refused, and a model needs an account", async () => {
     const { set } = setup();
     expect(await refusal(() => set({ model: "nope" }))).toMatchObject({ code: "invalid_input", hint: "Choose one of: m1, m2." });
@@ -100,6 +108,33 @@ test("a partial save through the op keeps every other limit and retention", asyn
   await save({ limits: { maxToolRounds: 2, turnsPerDay: 7, deadlineMs: 5000 }, retention: { days: 9, conversations: 5 } });
   await save({ limits: { turnsPerDay: 8 }, retention: { days: 10 } });
   expect(readSettings(ctx)).toMatchObject({ limits: { maxInputTokens: 32_000, maxToolRounds: 2, turnsPerDay: 8, deadlineMs: 5000 }, retention: { days: 10, conversations: 5 } });
+});
+
+describe("a save of some fields", () => {
+  test("leaves where the assistant runs, its runner and its model alone", () => {
+    const { ctx, deps, set } = setup();
+    set({ runner: "e" }); set({ runner: "e", model: "m2" });
+    const save = (patch: object) => saveSettings(ctx, { ...patch, expect_rev: readSettings(ctx).rev }, deps);
+    expect(save({ limits: { turnsPerDay: 9 } })).toMatchObject({ account: "ep", backend: "pacer", runner: "e", model: "m2", limits: { turnsPerDay: 9 } });
+    expect(save({ model: "m1" })).toMatchObject({ account: "ep", runner: "e", model: "m1" });
+    expect(save({ runner: null })).toMatchObject({ account: "ep", runner: null, model: null });
+    // A runner belongs to its account: another account does not inherit it.
+    save({ runner: "e" });
+    expect(save({ account: "other" })).toMatchObject({ account: "other", runner: null });
+    expect(save({ account: null })).toMatchObject({ account: null });
+  });
+  test("is refused when the settings moved on, and checks the account it changes something about", async () => {
+    const { ctx, deps, set } = setup();
+    const { rev } = set({});
+    set({ account: "other" });
+    expect(await refusal(() => saveSettings(ctx, { limits: { turnsPerDay: 9 }, expect_rev: rev }, deps))).toMatchObject({ code: "conflict" });
+    const now = () => readSettings(ctx).rev;
+    expect((await refusal(() => saveSettings(ctx, { backend: "executor", expect_rev: now() }, { ...deps, strategy: () => ({ ...deps.strategy!(ctx), accounts: {} }) }))).code).toBe("invalid_input");
+    // A limit can be changed even when the account is gone.
+    expect(saveSettings(ctx, { limits: { turnsPerDay: 9 }, expect_rev: now() }, { ...deps, strategy: () => ({ ...deps.strategy!(ctx), accounts: {} }) })).toMatchObject({ account: "other", limits: { turnsPerDay: 9 } });
+    set({ account: null });
+    expect((await refusal(() => saveSettings(ctx, { model: "m1", expect_rev: now() }, deps))).code).toBe("invalid_input");
+  });
 });
 
 describe("a chat stays where it started", () => {
@@ -142,6 +177,23 @@ describe("a chat stays where it started", () => {
     assistantDatabase(ctx).query("UPDATE assistant_turns SET state='done' WHERE id=?").run(blank.turnId);
     await say(blank.conversationId);
     expect(conversationHome(ctx, blank.conversationId)).toEqual({ account: "ep", backend: "pacer" });
+  });
+  test("a chat whose account was removed is not told to choose it again", async () => {
+    const { ctx, deps, set, say } = setup();
+    set({});
+    const { conversationId } = await say();
+    set({ account: "other" });
+    const { ep: _gone, ...accounts } = deps.strategy!(ctx).accounts;
+    const error = await refusal(() => ask(ctx, { text: "q", scope, conversationId, requestId: crypto.randomUUID() }, { ...deps, strategy: () => ({ ...deps.strategy!(ctx), accounts }) }));
+    expect(error).toMatchObject({ code: "not_allowed", hint: "That account is no longer set up." });
+  });
+  test("the conversation says whether it has a summary to take along", async () => {
+    const { ctx, deps, set, say } = setup();
+    set({});
+    const { conversationId: id } = await say();
+    expect(await callOp(ctx, "assistant.conversation", { id })).toMatchObject({ summarised: false });
+    await summarise(ctx, id, deps);
+    expect(await callOp(ctx, "assistant.conversation", { id })).toMatchObject({ summarised: true });
   });
   test("a fork runs where its original does", async () => {
     const { ctx, set, say } = setup();

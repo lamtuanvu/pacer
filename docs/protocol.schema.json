@@ -1105,8 +1105,6 @@
         }
       },
       "required": [
-        "runner",
-        "account",
         "expect_rev"
       ],
       "additionalProperties": false

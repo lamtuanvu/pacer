@@ -41,8 +41,8 @@ fn settings_default_parse_and_guard_revisions() {
     let SettingsWrite::Saved(saved) = write_settings(
         db,
         SettingsChange {
-            runner: Some("r".into()),
-            account: Some("ep".into()),
+            runner: Some(Some("r".into())),
+            account: Some(Some("ep".into())),
             retention: Some(vec![Some(7), Some(9)]),
             expect_rev: 1,
             ..Default::default()
@@ -97,7 +97,7 @@ fn a_partial_save_keeps_the_rest_and_a_model_stays_where_it_was_chosen() {
         _ => panic!("not saved"),
     };
     let on = |account: &str, expect_rev| SettingsChange {
-        account: Some(account.into()),
+        account: Some(Some(account.into())),
         expect_rev,
         ..Default::default()
     };
@@ -127,7 +127,25 @@ fn a_partial_save_keeps_the_rest_and_a_model_stays_where_it_was_chosen() {
         ..on("ep", 4)
     });
     assert_eq!(again.model.as_deref(), Some("m1"));
-    assert_eq!(save(on("other", 5)).model, None);
+    // What a save does not name stays; a runner stays only with its account.
+    let runner = save(SettingsChange {
+        runner: Some(Some("r".into())),
+        model: Some(Some("m1".into())),
+        expect_rev: 5,
+        ..Default::default()
+    });
+    let limit = save(SettingsChange {
+        limits: Some(vec![None, None, None, Some(9), None]),
+        expect_rev: 6,
+        ..Default::default()
+    });
+    for saved in [runner, limit] {
+        assert_eq!(saved.account.as_deref(), Some("ep"));
+        assert_eq!(saved.runner.as_deref(), Some("r"));
+        assert_eq!(saved.model.as_deref(), Some("m1"));
+    }
+    let other = save(on("other", 7));
+    assert_eq!((other.model, other.runner), (None, None));
 }
 
 #[test]
