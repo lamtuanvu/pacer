@@ -96,7 +96,8 @@
 .pc-assistant-receipt__time{margin-left:auto;font-variant-numeric:tabular-nums}
 
 /* Follow-ups waiting for the answer to finish (AssistantSheet2 board). They scroll when five are queued. */
-.pc-assistant-queue{flex:0 0 auto;min-height:0;max-height:30dvh;overflow-y:auto}
+/* The queue gives way after the conversation and before the prompt: a proposal's buttons must stay in view. */
+.pc-assistant-queue{flex:0 20 auto;min-height:var(--size-56);max-height:30dvh;overflow-y:auto}
 .pc-assistant-queue ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-2)}
 .pc-assistant-queue__card{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2\.5);padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--surface-card)}
 .pc-assistant-queue__text{flex:1 1 15rem;min-width:0;display:flex;flex-direction:column;gap:var(--size-2)}
