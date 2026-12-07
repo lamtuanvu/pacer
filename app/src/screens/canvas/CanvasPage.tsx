@@ -19,6 +19,7 @@ import type { ApiEvent } from "../../../../src/api/protocol";
 import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, ZOOM_MAX } from "./canvas-layout";
 import { boardKeyOf, CanvasStage, layoutBoards } from "./CanvasStage";
 import { previewOrigin } from "./BoardFrame";
+import { VIEWPORT_WIDTHS } from "../../../../src/canvas/report-schema";
 import { isDesktop } from "../../data/desktop";
 import { CREATE_COMMAND, OpenFolderForm, ProjectPicker } from "./ProjectPicker";
 import { CanvasSidePanel, type CanvasPanelTab, type NumberedRevision } from "./SidePanel";
@@ -37,8 +38,7 @@ function useCanvasStyles() {
   }, []);
 }
 
-/** Frame widths for the viewport toggle (phone, tablet, desktop). */
-export const VIEWPORT_WIDTHS = { phone: 375, tablet: 768, desktop: 1440 } as const;
+export { VIEWPORT_WIDTHS };
 type Viewport = keyof typeof VIEWPORT_WIDTHS;
 const VIEWPORT_ICONS: Record<Viewport, string> = {
   desktop: "M3 4h18v12H3zM8 20h8M12 16v4",

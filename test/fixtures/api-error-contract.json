@@ -42,6 +42,7 @@
     "canvas.board.get",
     "canvas.board.list",
     "canvas.board.remove",
+    "canvas.board.report",
     "canvas.board.restore",
     "canvas.board.revisions",
     "canvas.board.set",

@@ -1,4 +1,4 @@
-// GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>] — serves agent-written board HTML
+// GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>][&theme=light|dark] — serves agent-written board HTML
 // and project assets to the canvas iframes. Board content is untrusted: the per-project
 // token is the only key (no cookie or bearer is read or needed), every response carries a
 // `sandbox` CSP so the origin is opaque even when opened top-level, and every refusal is
@@ -65,6 +65,12 @@ const notFound = (): Response => empty(404);
 
 const HEAD_TAGS = Buffer.from(`<script>${GUARD_SOURCE}</script><script>${BRIDGE_SOURCE}</script>`);
 
+/** Puts the board in one theme: `theme-light` or `theme-dark` on its root, and its colour scheme. It waits for the body,
+ *  as a class set before the board's own `<html>` tag is read would take the place of the tag's. */
+const themeTag = (theme: string): string => `<script>new MutationObserver(function(_,o){if(!document.body)return;o.disconnect();var r=document.documentElement;r.classList.remove("theme-light","theme-dark");r.classList.add("theme-${theme}");r.style.colorScheme="${theme}"}).observe(document,{childList:true,subtree:true})</script>`;
+const THEME_TAGS: Record<"light" | "dark", Buffer> = { light: Buffer.from(themeTag("light")), dark: Buffer.from(themeTag("dark")) };
+const NO_TAGS = Buffer.alloc(0);
+
 /** Index after the whitespace and comments at `i`, or -1 when a comment has no end in `p`. Comments end
  *  as the HTML tokenizer reads them: `<!-->` and `<!--->` at once, otherwise at the first `-->` or `--!>`.
  *  Every search stops at the terminator it then skips, so the pass is linear in `p`. */
@@ -95,16 +101,16 @@ function headOffset(p: string): number {
 
 /** Every HTML response carries the guard. A UTF-16 page (its byte order mark outranks the Content-Type) is made UTF-8
  *  first, as nothing could be added to it or removed from it otherwise. */
-function withScripts(html: Uint8Array): Uint8Array {
+function withScripts(html: Uint8Array, theme: Uint8Array): Uint8Array {
   const utf16 = html[0] === 0xff && html[1] === 0xfe ? "utf-16le" : html[0] === 0xfe && html[1] === 0xff ? "utf-16be" : null;
   const bytes = utf16 ? Buffer.from(new TextDecoder(utf16).decode(html)) : html;
   const p = Buffer.from(bytes).toString("latin1");
   const at = headOffset(p);
-  return Buffer.concat([Buffer.from(p.slice(0, at), "latin1"), HEAD_TAGS, Buffer.from(defuse(p.slice(at)), "latin1")]);
+  return Buffer.concat([Buffer.from(p.slice(0, at), "latin1"), HEAD_TAGS, theme, Buffer.from(defuse(p.slice(at)), "latin1")]);
 }
 
-function ok(bytes: Uint8Array, type: string, board: boolean, head: boolean): Response {
-  const body = type.startsWith("text/html") ? withScripts(bytes) : bytes;
+function ok(bytes: Uint8Array, type: string, board: boolean, head: boolean, theme: string | null): Response {
+  const body = type.startsWith("text/html") ? withScripts(bytes, board && (theme === "light" || theme === "dark") ? THEME_TAGS[theme] : NO_TAGS) : bytes;
   const headers: Record<string, string> = { ...securityHeaders(board ? PREVIEW_CSP : ASSET_CSP), "Content-Type": type };
   if (head) headers["Content-Length"] = String(body.length);
   return new Response(head ? null : new Uint8Array(body), { status: 200, headers });
@@ -175,19 +181,19 @@ function serve(req: Request, ctx: Ctx, url: URL): Response {
   const target = servable(index, rel);
   if (!target) return notFound();
   const head = req.method === "HEAD";
-  const rev = url.searchParams.get("rev");
+  const rev = url.searchParams.get("rev"), theme = url.searchParams.get("theme");
   if (rev !== null) {
     if (target.board === null || !HASH.test(rev)) return notFound();
     const files = new Set([target.board, rel]);
     const recorded = [...files].some(file => listRevisions(ctx, project.id, file).some(r => r.hash === rev));
     if (!recorded) return notFound();
     const blob = readBlob(ctx, rev);
-    return blob ? ok(blob, type, true, head) : notFound();
+    return blob ? ok(blob, type, true, head, theme) : notFound();
   }
   // Boards keep the 5 MiB board cap; shared assets use the 64 MiB asset cap, as export does.
   const file = target.board === null ? readBoardFile(view.root, rel, ASSET_FILE_LIMIT) : readBoardFile(view.root, rel);
   if ("tooLarge" in file) return notFound();
-  return ok(file.bytes, type, target.board !== null, head);
+  return ok(file.bytes, type, target.board !== null, head, theme);
 }
 
 /** GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>]. No cookie or bearer auth: the token is the key.

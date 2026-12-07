@@ -164,3 +164,47 @@ test("an attention item about comments opens its canvas project", () => {
   expect(uiHref({ view: "canvas", id: "cnv_abcdefghij" })).toBe("#/canvas/cnv_abcdefghij");
   expect(uiHref({ view: "canvas" })).toBe("#/canvas");
 });
+
+const item = (over: Record<string, unknown> = {}) => ({ selector: "#a", tag: "p", rect: { x: 0, y: 0, w: 1, h: 1 }, text: "", color: "", background: "", fontFamily: "", fontSize: 16, fontWeight: 400, lineHeight: 19,
+  radius: [0, 0, 0, 0], padding: [0, 0, 0, 0], gap: null, overflowX: false, overflowY: false, clipped: false, role: null, name: null, focusable: false, href: null, ...over });
+const chunk = (over: Record<string, unknown> = {}) => ({ t: "report", id: 1, seq: 0, last: true, truncated: false, elements: [item()], ...over });
+
+test("a report is put together from its chunks, in order", async () => {
+  const f = frame();
+  f.connect();
+  f.load();
+  const answer = f.bridge.report();
+  const { port, got } = f.docs[0]!;
+  await wait();
+  expect(got).toEqual([{ t: "report", id: 1 }]);
+  port.postMessage(chunk({ id: 7, elements: [item({ tag: "forged" })] })); // an answer to no question
+  port.postMessage(chunk({ last: false }));
+  port.postMessage(chunk({ seq: 1, truncated: true, elements: [item({ tag: "b" })] }));
+  expect(await answer).toEqual({ truncated: true, elements: [item(), item({ tag: "b" })] });
+});
+
+for (const [why, messages] of Object.entries({
+  "a chunk fails the schema": [chunk({ last: false }), chunk({ seq: 1, elements: [item({ extra: 1 })] })],
+  "a chunk has over 200 elements": [chunk({ elements: Array.from({ length: 201 }, () => item()) })],
+  "text is over its bound": [chunk({ elements: [item({ text: "x".repeat(201) })] })],
+  "a chunk is missing": [chunk({ last: false }), chunk({ seq: 2 })],
+  "there are over 5000 elements": Array.from({ length: 26 }, (_, seq) => chunk({ seq, last: seq === 25, elements: Array.from({ length: 200 }, () => item()) })),
+})) test(`a report fails when ${why}`, async () => {
+  const f = frame();
+  f.connect();
+  f.load();
+  const answer = f.bridge.report();
+  for (const m of messages) f.docs[0]!.port.postMessage(m);
+  expect(await answer).toBeUndefined();
+});
+
+test("a report fails when the board leaves, the bridge closes or there is no board", async () => {
+  const f = frame();
+  f.connect();
+  expect(await f.bridge.report()).toBeUndefined();
+  f.load();
+  const left = f.bridge.report();
+  expect(await f.bridge.report()).toBeUndefined(); // one at a time
+  f.load();
+  expect(await left).toBeUndefined();
+});

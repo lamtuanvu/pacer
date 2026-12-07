@@ -75,7 +75,7 @@ export class InProcessClient implements ApiClient {
 
   async call<T = unknown>(op: string, params?: unknown): Promise<T> {
     try {
-      if (this.o.protocol === 3 && (op === "task.takeover" || /^(client\.control\.|desktop\.|session\.)/.test(op))) {
+      if (this.o.protocol === 3 && (op === "task.takeover" || /^(client\.control\.|desktop\.|session\.|canvas\.board\.(report|screenshot)$)/.test(op))) {
         throw new ApiError("not_allowed", "This operation requires a running service", "Start pacer serve; use an explicit PACER_PORT to select its authenticated connection.");
       }
       return await (this.o.protocol === 3 ? callOp : callV2Op)(this.liveCtx(), op, params, this.o.opDeps) as T;

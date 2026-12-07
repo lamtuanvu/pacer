@@ -14,6 +14,7 @@ import { desktopCaptureRoute } from "./desktop-capture";
 import { attachmentRoute } from "./attachment-routes";
 import { artifactRoute } from "./artifact-routes";
 import { canvasPreviewRoute } from "./canvas-preview-routes";
+import { canvasReportRoute } from "./canvas-report";
 import { resetCaptureBroker } from "../desktop/capture-broker";
 import { configuredNativeServices } from "../update/desktop/native-provider";
 import type { PairedNativeBootstrap } from "../update/desktop/native-paired-bootstrap";
@@ -794,6 +795,8 @@ export function startServer(
       if (artifactResponse) return artifactResponse;
       const captureResponse = await desktopCaptureRoute(req, getCtx());
       if (captureResponse) return captureResponse;
+      const reportResponse = await canvasReportRoute(req, getCtx());
+      if (reportResponse) return reportResponse;
       if (/^\/v[23]\//.test(pathname)) {
         // The local TUI holds the bearer token and proves the human with an app session it exchanged for
         // (X-Pacer-Session). A bearer alone stays the non-privileged `external:local`, and only identity changes:

@@ -401,6 +401,7 @@ test("no author rule sets the width or height of the board sizer, so WebKit rela
 test("previewSrc stays relative in the browser and uses the shell's loopback origin in the desktop app", async () => {
   const { previewSrc, previewOrigin } = await import("../app/src/screens/canvas/BoardFrame");
   const board = { view: "task:t-1", file: "flows/sign in.html" };
+  expect(previewSrc("/canvas-preview/tok/", board, "b".repeat(64), "", "dark")).toBe(`/canvas-preview/tok/task%3At-1/flows/sign%20in.html?rev=${"b".repeat(64)}&theme=dark`);
   expect(previewSrc("/canvas-preview/tok/", board)).toBe("/canvas-preview/tok/task%3At-1/flows/sign%20in.html");
   expect(previewOrigin(false, "http://127.0.0.1:52835")).toBe("");
   expect(previewOrigin(true, null)).toBe("");

@@ -35,6 +35,8 @@ import {
 } from "../canvas/store";
 import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
+import { requestReport } from "../canvas/report";
+import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 
@@ -264,6 +266,17 @@ function openRoot(ctx: Ctx, folder: string, chosen?: string): ProjectRow {
 async function settled(ctx: Ctx, access: Pick<Access, "taskId">, id: string): Promise<ProjectState> {
   await pokeCanvas(ctx, id);
   return scoped(access, projectState(ctx, id));
+}
+
+/** The board a caller means: in the view it names, else base, or for an executor its own changed copy when it has one. */
+function boardFor(ctx: Ctx, p: { id: string; board: string; view?: string }): { project: ProjectRow; board: BoardState } {
+  const access = requireProject(ctx, p.id);
+  const state = scoped(access, projectState(ctx, p.id));
+  const find = (v: string) => state.boards.find(b => b.id === p.board && b.view === v);
+  const wanted = p.view ?? BASE_VIEW;
+  const board = p.view === undefined && find(access.view) || find(wanted);
+  if (!board) throw new CoreError("not_found", `unknown board ${p.board} in view ${wanted}`);
+  return { project: state.project, board };
 }
 
 const previewBase = (project: ProjectRow): string => `/canvas-preview/${project.token}/`;
@@ -628,13 +641,19 @@ export const canvasOps: Record<string, OpDef> = {
     description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.",
     params: z.object({ id: projectId, board: boardId, view: view.optional() }),
     handler: (ctx, p) => {
-      const access = requireProject(ctx, p.id);
-      const state = scoped(access, projectState(ctx, p.id));
-      const find = (v: string) => state.boards.find(b => b.id === p.board && b.view === v);
-      const wanted = p.view ?? BASE_VIEW;
-      const board = p.view === undefined && find(access.view) || find(wanted);
-      if (!board) throw new CoreError("not_found", `unknown board ${p.board} in view ${wanted}`);
-      return { ...board, preview_url: previewUrl(state.project, board) };
+      const { project, board } = boardFor(ctx, p);
+      return { ...board, preview_url: previewUrl(project, board) };
+    },
+  }),
+  "canvas.board.report": op({
+    description: "Have a connected pacer page render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page is open, timeout, report_failed.",
+    params: z.object({ id: projectId, board: boardId, view: view.optional(), viewport: z.object({ w: z.number().int().min(1).max(4096), h: z.number().int().min(1).max(8192) }).optional(), theme: z.enum(["light", "dark"]).optional() }),
+    handler: async (ctx, p) => {
+      const { board } = boardFor(ctx, p);
+      const size = (n: number, max: number) => Math.min(max, Math.max(1, Math.round(n)));
+      const viewport = p.viewport ?? { w: size(board.viewport ? VIEWPORT_WIDTHS[board.viewport] : board.w, 4096), h: size(board.h, 8192) };
+      const { path, report } = await requestReport(ctx, p.id, board.id, { view: board.view, viewport, theme: p.theme ?? "light" });
+      return { path, truncated: report.truncated, elements: report.elements.length };
     },
   }),
   "canvas.board.set": op({

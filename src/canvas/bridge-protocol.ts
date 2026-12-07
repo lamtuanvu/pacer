@@ -6,6 +6,7 @@
 // no helper calls; they may read the `LIMITS` object, which the script declares before them.
 import { z } from "zod";
 import { SELECTOR_MAX, TEXT_MAX, type ElementHit } from "./anchor";
+import { REPORT, reportElementSchema, type ReportElement } from "./report-schema";
 
 export const BRIDGE_VERSION = 1;
 /** The first window message a document accepts; its transferred port carries all later traffic. */
@@ -29,7 +30,9 @@ export type ToFrame =
   /** Which element is at this point of the frame's viewport? Answered with `element`. */
   | { t: "probe"; id: number; x: number; y: number }
   /** The next (or previous) element in reading order after `from`; null starts at the first (or last). Answered with `element`. */
-  | { t: "step"; id: number; from: string | null; by: 1 | -1 };
+  | { t: "step"; id: number; from: string | null; by: 1 | -1 }
+  /** The computed layout of the whole document. Answered with `report`, in chunks. */
+  | { t: "report"; id: number };
 
 export type LocatedItem = { key: string; bySelector: ElementHit | null; byText: ElementHit | null };
 
@@ -41,7 +44,9 @@ export type FromFrame =
   | { t: "resized"; size: { w: number; h: number } }
   /** Answers `probe` and `step`; a null hit is the board itself (or the end of its elements). */
   | { t: "element"; id: number; hit: ElementHit | null }
-  | { t: "scrolled"; x: number; y: number };
+  | { t: "scrolled"; x: number; y: number }
+  /** Part `seq` (from 0) of the answer to `report`; `truncated` holds for the whole report in the last one. */
+  | { t: "report"; id: number; seq: number; last: boolean; truncated: boolean; elements: ReportElement[] };
 
 const num = z.number().finite();
 const size = z.object({ w: num, h: num }).strict();
@@ -62,6 +67,7 @@ export const fromFrameSchema: z.ZodType<FromFrame> = z.discriminatedUnion("t", [
   z.object({ t: z.literal("resized"), size }).strict(),
   z.object({ t: z.literal("element"), id: z.number().int(), hit: hitSchema.nullable() }).strict(),
   z.object({ t: z.literal("scrolled"), x: num, y: num }).strict(),
+  z.object({ t: z.literal("report"), id: z.number().int(), seq: z.number().int(), last: z.boolean(), truncated: z.boolean(), elements: z.array(reportElementSchema).max(REPORT.chunk) }).strict(),
 ]);
 
 /** What the selector builder needs from an element. */
@@ -140,6 +146,7 @@ export function parseToFrame(data: unknown): ToFrame | null {
     }
     return { t: "locate", id: d.id, anchors };
   }
+  if (d.t === "report") return int(d.id) ? { t: "report", id: d.id } : null;
   if (d.t === "probe") return int(d.id) && Number.isFinite(d.x) && Number.isFinite(d.y) ? { t: "probe", id: d.id, x: d.x as number, y: d.y as number } : null;
   if (d.t === "step") {
     if (!int(d.id) || d.by !== 1 && d.by !== -1 || d.from !== null && !str(d.from, LIMITS.selector)) return null;
