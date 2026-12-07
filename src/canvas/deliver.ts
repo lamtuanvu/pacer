@@ -4,9 +4,10 @@
 import { existsSync } from "node:fs";
 import { CoreError } from "../core/errors";
 import { withoutPlannerSession } from "../exec/process";
+import { pidAlive } from "../link/pid";
 import { isClosed } from "../messaging/closed";
 import { sendMessage, type SendInput, type SendResult } from "../messaging/send";
-import { byRequest, markRead, messagesDatabase, releaseRequest } from "../messaging/store";
+import { byRequest, claimedMessages, markRead, messagesDatabase, releaseRequest } from "../messaging/store";
 import { turnWorktree, type Delivery } from "../messaging/turns";
 import type { Message } from "../messaging/types";
 import { directInputAvailable, send } from "../session/send";
@@ -186,12 +187,14 @@ const sendable = (t: Thread, takeOver = false): boolean => t.state !== "resolved
 /**
  * Brings a queued batch that nobody is sending in line with its threads: those the person replied to
  * (drafts again), sent in a newer batch or resolved leave it, and a batch with none left is superseded.
- * A message that quotes threads that left is withdrawn. Returns the threads still to deliver, and those
+ * A message that quotes threads that left is withdrawn; while it is on its way, the batch stays as it is. Returns the threads still to deliver, and those
  * it changed: the caller notifies about them once no transaction is open.
  */
 function trim(ctx: Ctx, row: RawBatch): { live: string[]; changed: string[] } {
   const db = canvasDatabase(ctx);
   return db.transaction(() => {
+    // Settled once the agent has the message, or trimmed if it never does.
+    if (onItsWay(ctx, byRequest(ctx, SENDER, requestId(row.id)))) return { live: queuedIn(ctx, row.id), changed: [] };
     const mine = db.query<{ id: string; state: string }, [string]>("SELECT id, state FROM canvas_threads WHERE batch_id = ? AND delivery = 'queued' ORDER BY rowid").all(row.id);
     const keep = mine.filter(t => t.state !== "resolved").map(t => t.id);
     // A resolved comment is a draft again, so it can be sent if the person reopens it.
@@ -223,6 +226,9 @@ function notify(ctx: Ctx, deps: DeliverDeps, projectId: string, threadIds: strin
 function openBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[], takeOver: boolean, deps: DeliverDeps): Batch {
   const db = canvasDatabase(ctx);
   const reset: string[] = [];
+  const queued = () => db.query<RawBatch, [string]>("SELECT * FROM canvas_batches WHERE project_id = ? AND state = 'queued'").all(projectId);
+  // What an agent has already is not sent again.
+  for (const r of queued()) if (!inFlight(r, ctx.now)) settleTaken(ctx, r, deps);
   const batch = db.transaction((): Batch => {
     const ids = [...new Set(threadIds)];
     const found = threadsById(ctx, projectId, ids);
@@ -232,15 +238,19 @@ function openBatch(ctx: Ctx, projectId: string, view: string, threadIds: string[
     if (elsewhere) throw new CoreError("invalid_input", `comment thread ${elsewhere.id} is on view ${elsewhere.anchor.view}, not ${view}`);
     const sending = found.filter(t => sendable(t, takeOver)).map(t => t.id);
     if (!sending.length) throw new CoreError("conflict", "these comments were already sent or resolved");
-    const open = db.query<RawBatch, [string]>("SELECT * FROM canvas_batches WHERE project_id = ? AND state = 'queued'").all(projectId);
+    const open = queued();
     const busy = open.filter(r => inFlight(r, ctx.now));
     for (const r of busy) {
       const owned = db.query<{ id: string }, [string]>("SELECT id FROM canvas_threads WHERE batch_id = ? AND delivery = 'queued'").all(r.id);
       if (owned.some(t => sending.includes(t.id))) throw new CoreError("conflict", "these comments are being sent now");
     }
+    if (takeOver) for (const r of open) {
+      const ids = JSON.parse(r.thread_ids) as string[];
+      if (sending.some(id => ids.includes(id))) assertFree(ctx, r);
+    }
     // Comments handed to an agent that can no longer confirm them go along: its next turn may start with this message.
     if (!takeOver) {
-      const lapsed = open.filter(r => r.view === view && r.handed_to && !busy.includes(r) && !handedTo(ctx, r.id) && !taken(ctx, byRequest(ctx, SENDER, requestId(r.id))));
+      const lapsed = open.filter(r => r.view === view && r.handed_to && !busy.includes(r) && !handedTo(ctx, r.id) && !arrived(ctx, r.id));
       for (const r of lapsed) sending.push(...queuedIn(ctx, r.id).filter(id => !sending.includes(id)));
     }
     const id = newBatchId();
@@ -292,6 +302,8 @@ function taskGone(t: TaskRecord | null): boolean {
 
 /** Hooks deliver to one session only through its own participant: every session, in any repository, reads the generic `external:claude-code`. */
 const PER_SESSION = /^external:(claude-code|codex):./;
+/** The app shows this one in its own words (STARTING in app/src/screens/canvas/comment-model.ts). */
+export const STARTING = "The agent is starting.";
 const PICKUP = "The agent has not picked up the comments yet.";
 
 /** The task that continues this one's work: a retry, or the answer to its question, is a new task. */
@@ -338,13 +350,63 @@ const GONE_REASONS = ["msg_worktree_unavailable", "msg_node_closed"];
 const isGone = (e: unknown): boolean => e instanceof CoreError && e.code === "conflict" && GONE_REASONS.includes(String(e.data?.reason));
 const reasonOf = (e: unknown): string => line(e instanceof Error ? e.message : String(e), 300);
 
-/** Withdraws the batch's message unless its recipient took it, so the comments can go elsewhere without reaching two agents. */
-function retract(ctx: Ctx, batchId: string): void {
-  canvasDatabase(ctx).transaction(() => {
+/** A task's runner that has neither started nor queued the task for this long is not coming. */
+const RUNNER_START_S = 120;
+
+/** The task has a message turn whose run has not claimed its messages yet. Without them it would run with nothing to read. */
+function turnPending(ctx: Ctx, t: TaskRecord | null): boolean {
+  if (!t?.pendingTurn || isClosed(t) || t.state !== "queued" && t.state !== "running") return false;
+  // Nothing else restarts a queued task whose runner died. Supervision ends or restarts a running one.
+  if (t.state === "queued" && !t.queue && !(t.runnerPid && pidAlive(t.runnerPid)) && ctx.now - t.pendingTurn.at >= RUNNER_START_S) return false;
+  return !claimedMessages(ctx, t.pendingTurn.id).length;
+}
+
+/** The message cannot be withdrawn any more and is not taken yet: its task's turn is starting, or it is being typed into the task's terminal. */
+function onItsWay(ctx: Ctx, m: Message | null): "starting" | "typing" | null {
+  if (!m?.to.startsWith("task:")) return null;
+  const task = () => readTask(ctx, m.to.slice("task:".length));
+  if (m.status === "pending") return turnPending(ctx, task()) ? "starting" : null;
+  if (m.status !== "delivered" || taken(ctx, m) || ctx.now - (m.deliveredAt ?? 0) >= RUNNER_START_S) return null;
+  const t = task();
+  return t && !isClosed(t) && !messagesDatabase(ctx).query("SELECT 1 FROM msg_turns WHERE id = ?").get(m.turnId) ? "typing" : null;
+}
+
+/** The batch's message was taken, or cannot be withdrawn. */
+function arrived(ctx: Ctx, batchId: string): boolean {
+  const m = byRequest(ctx, SENDER, requestId(batchId));
+  return !!m && (taken(ctx, m) || onItsWay(ctx, m) !== null);
+}
+
+/** Settles a batch whose message was taken, whatever its threads did since. */
+function settleTaken(ctx: Ctx, row: RawBatch, deps: DeliverDeps): boolean {
+  const m = byRequest(ctx, SENDER, requestId(row.id));
+  if (!m || !taken(ctx, m)) return false;
+  settle(ctx, toBatch(row), { path: pathTo(m.to), target: m.to }, deps);
+  return true;
+}
+
+/** Nobody has, or is about to get, the batch's comments, so they may go to a new agent without two working on them. */
+function assertFree(ctx: Ctx, row: RawBatch): void {
+  const m = byRequest(ctx, SENDER, requestId(row.id));
+  if (m && taken(ctx, m)) throw new CoreError("conflict", "The agent has these comments.");
+  const way = onItsWay(ctx, m);
+  if (way === "starting") throw new CoreError("conflict", "The agent is starting with these comments. Stop its task first to send them to a new one.");
+  if (way === "typing") throw new CoreError("conflict", "The agent is getting these comments now.");
+  // A wait call returned them. A session that went quiet may never have had the answer, so there the person decides.
+  const holder = handedTo(ctx, row.id) && attachmentOf(ctx, row.project_id, row.view);
+  if (holder && !holder.taskId && !holder.stale) throw new CoreError("conflict", "The agent just took these comments. Give it a minute before sending them to a new one.");
+  if (holder && holder.taskId) throw new CoreError("conflict", "The agent has these comments. Stop its task first to send them to a new one.");
+}
+
+/** Withdraws the batch's message, so the comments can go elsewhere without reaching two agents. False if its recipient took it, or will. */
+function retract(ctx: Ctx, batchId: string): boolean {
+  return canvasDatabase(ctx).transaction(() => {
+    if (arrived(ctx, batchId)) return false;
     const m = byRequest(ctx, SENDER, requestId(batchId));
-    if (m?.status !== "pending") return;
+    if (m?.status !== "pending") return true;
     markRead(ctx, m.to, [m.id]);
     releaseRequest(ctx, m.id);
+    return true;
   }).immediate();
 }
 
@@ -370,7 +432,7 @@ async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: 
   if (route.path === "gone") canvasDatabase(ctx).query("UPDATE canvas_batches SET handed_to = NULL, handed_at = NULL WHERE id = ?").run(batch.id);
   const handed = handedTo(ctx, batch.id);
   if (handed) return { path: "queued", target: handed, error: PICKUP };
-  if (prior && (route.path === "gone" || route.path === "queued" || prior.to !== route.to)) retract(ctx, batch.id);
+  if (prior && (route.path === "gone" || route.path === "queued" || prior.to !== route.to) && !retract(ctx, batch.id)) return { path: "queued", target: prior.to, error: STARTING };
   if (route.path === "gone") return startTask(ctx, project, batch, threads, deps);
   if (route.path === "queued") return { path: "queued", target: route.to, error: route.error };
   const kept = prior?.to === route.to ? prior : null;
@@ -400,7 +462,7 @@ async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: 
   // In an inbox the comments are delivered only once the message is taken: the recipient may end first, also before
   // the run of a turn just started claimed it.
   if (taken(ctx, byRequest(ctx, SENDER, requestId(batch.id)) ?? sent.message)) return { path: pathTo(route.to), target: route.to };
-  const error = sent.hold?.reason ?? (INBOXED.has(sent.delivery) ? PICKUP : WAIT_REASONS[sent.delivery] ?? `Not delivered (${sent.delivery}).`);
+  const error = sent.hold?.reason ?? (INBOXED.has(sent.delivery) ? route.path !== "session" && turnPending(ctx, readTask(ctx, route.task.id)) ? STARTING : PICKUP : WAIT_REASONS[sent.delivery] ?? `Not delivered (${sent.delivery}).`);
   return { path: "queued", target: route.to, error };
 }
 
@@ -479,12 +541,17 @@ function claim(ctx: Ctx, id: string): RawBatch | null {
   ).get(ctx.now, id, ctx.now - DELIVERY_CLAIM_S);
 }
 
+const release = (ctx: Ctx, id: string): void => { canvasDatabase(ctx).query("UPDATE canvas_batches SET claimed_at = NULL WHERE id = ? AND state = 'queued'").run(id); };
+
 /** Retries queued batches. Attention for long-queued ones is derived from the table (attention.ts). */
 export async function deliveryTick(ctx: Ctx, deps: DeliverDeps): Promise<void> {
   const rows = canvasDatabase(ctx).query<RawBatch, []>("SELECT * FROM canvas_batches WHERE state = 'queued' ORDER BY at, id").all();
   for (const row of rows) {
     const current = claim(ctx, row.id);
     if (!current) continue;
+    if (settleTaken(ctx, current, deps)) continue;
+    const sent = byRequest(ctx, SENDER, requestId(current.id)), way = onItsWay(ctx, sent);
+    if (way) { settle(ctx, toBatch(current), { path: "queued", target: sent!.to, error: way === "starting" ? STARTING : PICKUP }, deps); continue; }
     const { live, changed } = trim(ctx, current);
     notify(ctx, deps, current.project_id, changed);
     const project = getProject(ctx, current.project_id);
@@ -515,15 +582,10 @@ export function takeComments(ctx: Ctx, projectId: string, view: string, lease: s
   for (const { id } of open) {
     const row = claim(ctx, id);
     if (!row) continue;
+    if (settleTaken(ctx, row, d)) continue; // the message carried them already
     const { live, changed } = trim(ctx, row);
     notify(ctx, d, projectId, changed);
-    if (!live.length) continue;
-    const prior = byRequest(ctx, SENDER, requestId(id));
-    if (prior && taken(ctx, prior)) { // The message carried them already.
-      settle(ctx, { ...toBatch(row), threadIds: live }, { path: pathTo(prior.to), target: prior.to }, d);
-      continue;
-    }
-    retract(ctx, id);
+    if (!live.length || !retract(ctx, id)) { release(ctx, id); continue; } // or it will
     db.query("UPDATE canvas_batches SET target = ?1, error = ?2, handed_at = COALESCE(?4, handed_at), handed_to = ?3, claimed_at = NULL WHERE id = ?5").run(a.participant, PICKUP, lease, handedTo(ctx, id) ? null : ctx.now, id);
     ids.push(...live);
   }
