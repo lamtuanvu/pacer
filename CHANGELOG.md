@@ -7,6 +7,11 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 ### Fixed
 
 - The assistant can be set to a Claude Code or Codex account again. Choosing a checked account no longer fails with "Choose an endpoint account with a model."
+
+## [0.21.4] - 2026-12-07
+
+### Fixed
+
 - A terminal session or task that kept running through an earlier desktop update no longer makes every later in-app update fail with "Desktop update adapter could not complete the operation". macOS cannot verify a process whose app files were since replaced, so such work now goes through the normal pause-or-wait path instead of being offered to the installer as a survivor.
 
 ## [0.21.3] - 2026-12-06
