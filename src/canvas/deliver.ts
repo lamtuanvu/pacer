@@ -6,8 +6,9 @@ import { CoreError } from "../core/errors";
 import { withoutPlannerSession } from "../exec/process";
 import { isClosed } from "../messaging/closed";
 import { sendMessage, type SendInput, type SendResult } from "../messaging/send";
-import { byRequest, markRead, releaseRequest } from "../messaging/store";
+import { byRequest, markRead, messagesDatabase, releaseRequest } from "../messaging/store";
 import { turnWorktree, type Delivery } from "../messaging/turns";
+import type { Message } from "../messaging/types";
 import { directInputAvailable, send } from "../session/send";
 import type { SpawnRunner } from "../tasks/api";
 import { readTask, updateTask } from "../tasks/store";
@@ -327,8 +328,8 @@ function chooseRoute(ctx: Ctx, projectId: string, view: string, deps: DeliverDep
   return { path: "queued", to: a.participant, error: isWaiting(a, ctx.now) ? PICKUP : "The attached agent is not waiting for comments." };
 }
 
-/** Deliveries that only put the message in an inbox; `live` is typed when the agent is between turns and nobody has its terminal. */
-const INBOXED = new Set<Delivery>(["queued", "pull", "live"]);
+/** Deliveries that only put the message in an inbox; a started turn's run claims it once an executor is free, and `live` is typed when the agent is between turns and nobody has its terminal. */
+const INBOXED = new Set<Delivery>(["turn_started", "queued", "pull", "live"]);
 const WAIT_REASONS: Partial<Record<Delivery, string>> = {
   held: "The message is held.", cap: "The task reached its limit of message turns.",
   live_unavailable: "The task's live session is not available.", no_session: "The task's agent session cannot be resumed.",
@@ -354,6 +355,12 @@ function handedTo(ctx: Ctx, batchId: string): string | null {
   return canvasDatabase(ctx).query<{ participant: string }, [string]>(`SELECT a.participant FROM canvas_batches b JOIN canvas_attachments a ON ${HANDED} WHERE b.id = ?`).get(batchId)?.participant ?? null;
 }
 
+/** The task is between turns, and one that could have claimed the message has started since it was sent. */
+function turnSpent(ctx: Ctx, task: TaskRecord, m: Message): boolean {
+  return m.status === "pending" && task.state !== "queued" && task.state !== "running"
+    && !!messagesDatabase(ctx).query("SELECT 1 FROM msg_turns WHERE task_id = ? AND started_at >= ? AND id NOT LIKE '%#live.%'").get(task.id, m.createdAt);
+}
+
 async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: Thread[], deps: DeliverDeps): Promise<Outcome> {
   const prior = byRequest(ctx, SENDER, requestId(batch.id));
   // An earlier attempt's message was taken after all.
@@ -367,6 +374,8 @@ async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: 
   if (route.path === "gone") return startTask(ctx, project, batch, threads, deps);
   if (route.path === "queued") return { path: "queued", target: route.to, error: route.error };
   const kept = prior?.to === route.to ? prior : null;
+  // Sending it again would start another turn: the runs of those it already started ended without claiming it.
+  if (kept && route.path === "resume" && turnSpent(ctx, route.task, kept)) return { path: "queued", target: route.to, error: PICKUP };
   const text = kept?.body ?? (route.path === "session" ? sessionMessage : batchMessage)(project, threads);
   if (route.path === "lane" && !kept) {
     try {
@@ -388,8 +397,9 @@ async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: 
     retract(ctx, batch.id);
     return startTask(ctx, project, batch, threads, deps);
   }
-  // In an inbox the comments are delivered only once the message is taken: the recipient may end first.
-  if (sent.delivery === "turn_started" || taken(ctx, byRequest(ctx, SENDER, requestId(batch.id)) ?? sent.message)) return { path: pathTo(route.to), target: route.to };
+  // In an inbox the comments are delivered only once the message is taken: the recipient may end first, also before
+  // the run of a turn just started claimed it.
+  if (taken(ctx, byRequest(ctx, SENDER, requestId(batch.id)) ?? sent.message)) return { path: pathTo(route.to), target: route.to };
   const error = sent.hold?.reason ?? (INBOXED.has(sent.delivery) ? PICKUP : WAIT_REASONS[sent.delivery] ?? `Not delivered (${sent.delivery}).`);
   return { path: "queued", target: route.to, error };
 }

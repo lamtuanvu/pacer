@@ -12,7 +12,7 @@ import { canvasDatabase, getProject, openProject } from "../src/canvas/store";
 import type { SendInput } from "../src/messaging/send";
 import { promptHook } from "../src/messaging/hooks";
 import { byRequest, claimPending, endTurn as endMessageTurn, inbox, insertMessage, markRead, recordTurn, releaseTurn } from "../src/messaging/store";
-import type { Delivery } from "../src/messaging/turns";
+import { onRunEnded, type Delivery } from "../src/messaging/turns";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { TaskState } from "../src/tasks/types";
 import type { Ctx } from "../src/types";
@@ -40,11 +40,12 @@ interface Calls { lane: [string, string][]; message: SendInput[]; delegate: Reco
 function fakes(o: Partial<DeliverDeps> & { delivery?: Delivery; lanes?: string[] } = {}): DeliverDeps & { calls: Calls } {
   const { delivery = "turn_started", lanes = [], ...deps } = o;
   const calls: Calls = { lane: [], message: [], delegate: [] };
+  // By default the message arrives: the turn it started claimed it at once.
   return {
     calls, caller: "human",
     laneAvailable: t => lanes.includes(t.id),
     lane: async (_ctx, t, text) => { calls.lane.push([t.id, text]); },
-    message: async (_ctx, input) => { calls.message.push(input); return { delivery, message: { status: "pending" } as never }; },
+    message: async (_ctx, input) => { calls.message.push(input); return { delivery, message: { status: delivery === "turn_started" ? "read" : "pending" } as never }; },
     delegate: async (ctx, params) => {
       calls.delegate.push(params);
       return { task_id: task(ctx, "queued") };
@@ -241,7 +242,7 @@ test("the tick leaves a batch alone while a request is sending it", async () => 
   attachTask(ctx, id, t);
   await sendBatch(ctx, id, "base", [c], fakes({ message: async ctx => {
     await deliveryTick(ctx, tick);
-    return { delivery: "turn_started", message: {} as never };
+    return { delivery: "turn_started", message: { status: "read" } as never };
   } }));
   expect(tick.calls.message).toEqual([]);
 });
@@ -267,7 +268,7 @@ test("delivery does not overwrite a reply or an answer that arrived meanwhile", 
   await sendBatch(ctx, id, "base", [c, d], fakes({ message: async () => {
     replyThread(ctx, c, "Wait, also this", "human");
     setThreadState(ctx, d, "addressed", `task:${t}`, { revision: "r1" });
-    return { delivery: "turn_started", message: {} as never };
+    return { delivery: "turn_started", message: { status: "read" } as never };
   } }));
   expect([thread(ctx, id, c).delivery, thread(ctx, id, d).delivery]).toEqual(["draft", "addressed"]);
   expect([c, d].flatMap(x => thread(ctx, id, x).comments.map(m => !!(m.undelivered ?? m.unsent)))).toEqual([false, true, false]);
@@ -371,7 +372,7 @@ test("I1: a reply sent again while the first batch is in flight stays with its o
   const first = await sendBatch(ctx, id, "base", [c], fakes({ message: async () => {
     replyThread(ctx, c, "And this", "human");
     second = await sendBatch(ctx, id, "base", [c], fakes({ delivery: "cap" }));
-    return { delivery: "turn_started", message: {} as never };
+    return { delivery: "turn_started", message: { status: "read" } as never };
   } }));
   expect([row(ctx, first).state, row(ctx, second).state, thread(ctx, id, c).delivery]).toEqual(["delivered", "queued", "queued"]);
   const deps = fakes();
@@ -682,7 +683,7 @@ test("N7: a comment resolved while it is being sent does not stay queued under a
   attachTask(ctx, id, t);
   await deliveryTick(ctx, fakes({ message: async () => {
     setThreadState(ctx, c, "resolved", "human");
-    return { delivery: "turn_started", message: {} as never };
+    return { delivery: "turn_started", message: { status: "read" } as never };
   } }));
   expect(row(ctx, b).state).toBe("delivered");
   expect([c, d].map(x => thread(ctx, id, x).delivery)).toEqual(["delivered", "delivered"]); // both were in the message
@@ -790,6 +791,9 @@ test("N11: comments wait for a task's unanswered question, with the real senders
     await deliveryTick(ctx, deps);
     expect(unread(ctx, `task:${t}`).map(m => m.body.includes(c))).toEqual([true]);
     updateTask(ctx, t, x => { const q = x.question!; ask(x); x.question = q; x.state = "done"; });
+    await deliveryTick(ctx, deps);
+    expect([spawned, thread(ctx, id, c).delivery]).toEqual([[t], "queued"]);
+    claimPending(ctx, `task:${t}`, readTask(ctx, t)!.pendingTurn!.id);
     await deliveryTick(ctx, deps);
     expect([spawned, thread(ctx, id, c).delivery]).toEqual([[t], "delivered"]);
   }
@@ -1063,4 +1067,116 @@ test("a project's name is one short line in the attention item", async () => {
   await sendBatch(ctx, id, "base", [comment(ctx, id)], fakes());
   ctx.now += 300;
   expect(deriveCanvasAttention(ctx)[0]!.detail).toBe(`1 comment on “A [31m B ${"x".repeat(71)}” did not reach an agent. pacer keeps trying.`);
+});
+
+// --- A turn that started is not a message that arrived ---
+
+/** A headless task that ended its turn and can be resumed; the runner is spawned and claims nothing by itself. */
+const resumable = async () => {
+  const { ctx, id } = setup(), spawned: string[] = [];
+  const deps = deliverDeps({ caller: "human", spawnRunner: (_c, t) => { spawned.push(t); return 1; } });
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "execution: {launch_mode: headless}\nplanner: claude-code\nproviders: {claude-code: {}, codex: {}}\n");
+  const make = () => {
+    const t = task(ctx, "done");
+    updateTask(ctx, t, x => {
+      x.run = { dir: ctx.home, attempt: 1, executor: "codex", startedAt: 1, mode: "new", workdir: x.worktree!, logFile: "/dev/null", agentSession: { id: "sid-1", source: "header" } };
+      x.attempts = [{ executor: "codex", model: null, startedAt: 1, endedAt: 2, exitCode: 0, timedOut: false, limitHit: false, log: "" }];
+      x.result = { status: "done", executor: "codex", model: null, files: "", report: "", backend: "direct" };
+    });
+    return t;
+  };
+  const t = make(), c = comment(ctx, id);
+  attachTask(ctx, id, t);
+  const tick = async (s = 15, caller = "broker") => { ctx.now += s; await deliveryTick(ctx, { ...deps, caller }); };
+  /** The run ends before it claimed its messages. A runner that crashed leaves its turn without an outcome. */
+  const die = async (crashed = false) => {
+    ctx.now += 1;
+    updateTask(ctx, t, x => { x.state = "failed"; x.attempts.push({ ...x.attempts[0]!, startedAt: ctx.now, endedAt: ctx.now, exitCode: 1 }); if (crashed) delete x.pendingTurn; });
+    if (!crashed) await onRunEnded(ctx, t, (_c, x) => { spawned.push(x); return 1; });
+  };
+  return { ctx, id, t, c, make, tick, die, spawned, deps, send: () => sendBatch(ctx, id, "base", [c], deps), delivery: () => thread(ctx, id, c).delivery };
+};
+
+test("a started turn leaves the comments queued until its run claims the message", async () => {
+  const { ctx, t, send, tick, delivery, spawned } = await resumable();
+  const b = await send();
+  expect([b.path, b.target, b.error, delivery(), spawned]).toEqual(["queued", `task:${t}`, expect.stringContaining("not picked up"), "queued", [t]]);
+  claimPending(ctx, `task:${t}`, readTask(ctx, t)!.pendingTurn!.id);
+  await tick();
+  expect([delivery(), row(ctx, b).path, spawned]).toEqual(["delivered", "resume", [t]]);
+});
+
+test("a task stopped before it claimed the message keeps the comments queued and raises attention", async () => {
+  const { ctx, t, send, tick, delivery } = await resumable();
+  const b = await send();
+  updateTask(ctx, t, x => { x.state = "stopped"; delete x.pendingTurn; });
+  await tick(300);
+  expect([delivery(), row(ctx, b).error, unread(ctx, `task:${t}`)]).toEqual(["queued", expect.stringContaining("closed"), []]);
+  expect(deriveCanvasAttention(ctx)).toHaveLength(1);
+});
+
+test("a task retried before it claimed the message passes the comments to the retry", async () => {
+  for (const stopped of [true, false]) {
+    const { ctx, id, t, c, make, send, tick, die, delivery } = await resumable();
+    await send();
+    if (stopped) updateTask(ctx, t, x => { x.state = "stopped"; delete x.pendingTurn; });
+    else await die();
+    const next = make();
+    updateTask(ctx, t, x => { x.retriedBy = next; });
+    await tick();
+    expect([delivery(), unread(ctx, `task:${t}`), unread(ctx, `task:${next}`)]).toEqual(["queued", [], [expect.anything()]]);
+    claimPending(ctx, `task:${next}`, `${next}#1`);
+    await tick();
+    expect([delivery(), thread(ctx, id, c).sentTo]).toEqual(["delivered", `task:${next}`]);
+  }
+});
+
+test("a message no run claims starts one turn, however many ticks pass", async () => {
+  for (const crashed of [false, true]) {
+    const { ctx, id, t, c, send, tick, die, delivery, spawned } = await resumable();
+    await send();
+    await die(crashed);
+    for (let i = 0; i < 25; i++) await tick();
+    expect([crashed, spawned, delivery()]).toEqual([crashed, [t], "queued"]);
+    expect(deriveCanvasAttention(ctx)).toMatchObject([{ detail: expect.stringContaining("not picked up") }]);
+    // A reply goes out in a new message, which may start a turn of its own; both comments are in it.
+    replyThread(ctx, c, "Darker", "human");
+    await sendBatch(ctx, id, "base", [c], deliverDeps({ caller: "human", spawnRunner: (_c, x) => { spawned.push(x); return 1; } }));
+    expect(spawned).toEqual([t, t]);
+    expect(unread(ctx, `task:${t}`).map(m => ["Make it blue", "Darker"].map(x => m.body.includes(x)))).toEqual([[true, true]]);
+  }
+});
+
+test("a turn that waits long for an executor is not started again, and the person is told", async () => {
+  const { ctx, t, send, tick, delivery, spawned } = await resumable();
+  await send();
+  for (let i = 0; i < 25; i++) await tick();
+  expect([spawned, readTask(ctx, t)!.state, delivery(), unread(ctx, `task:${t}`).length]).toEqual([[t], "queued", "queued", 1]);
+  expect(deriveCanvasAttention(ctx)).toMatchObject([{ detail: expect.stringContaining("not picked up") }]);
+  claimPending(ctx, `task:${t}`, readTask(ctx, t)!.pendingTurn!.id);
+  await tick();
+  expect([delivery(), deriveCanvasAttention(ctx)]).toEqual(["delivered", []]);
+});
+
+test("a run that claims the message while the tick sends it settles the comments, once", async () => {
+  const { ctx, t, send, deps, delivery, spawned } = await resumable();
+  await send();
+  const claiming: DeliverDeps = { ...deps, message: async (c, input) => { claimPending(c, `task:${t}`, readTask(c, t)!.pendingTurn!.id); return deps.message(c, input); } };
+  await deliveryTick(ctx, claiming);
+  expect([delivery(), spawned, inbox(ctx, `task:${t}`).length]).toEqual(["delivered", [t], 1]);
+});
+
+test("an earlier turn that claimed nothing does not hold back a later message", async () => {
+  const { ctx, t, send, tick, die, spawned } = await resumable();
+  recordTurn(ctx, { id: `${t}#old`, taskId: t, rootId: `task:${t}`, at: ctx.now - 5 });
+  endMessageTurn(ctx, `${t}#old`, "undelivered", ctx.now - 4);
+  updateTask(ctx, t, x => { x.state = "running"; }); // busy: the message waits in the inbox
+  await send();
+  expect(spawned).toEqual([]);
+  updateTask(ctx, t, x => { x.state = "done"; });
+  for (let i = 0; i < 3; i++) await tick();
+  expect(spawned).toEqual([t]);
+  await die();
+  for (let i = 0; i < 3; i++) await tick();
+  expect(spawned).toEqual([t]);
 });
