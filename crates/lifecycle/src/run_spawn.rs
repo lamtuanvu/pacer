@@ -26,7 +26,7 @@ impl RunSpawnOwner {
 }
 
 /// Current effectful owner for production `_run` children.
-pub const RUN_SPAWN_OWNER: RunSpawnOwner = RunSpawnOwner::TypeScriptCore;
+pub const RUN_SPAWN_OWNER: RunSpawnOwner = RunSpawnOwner::NativeSupervisor;
 
 /// Stdio contract for detached `_run` children: stdin ignored, stdout/stderr append
 /// to [`RunSpawnPlan::log_path`] (see `spawnRunnerProcess` in `src/tasks/api.ts`).

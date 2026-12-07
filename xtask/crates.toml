@@ -158,6 +158,9 @@ layer = 8
 [crates.pacer-assistant-ops]
 layer = 8
 
+[crates.pacer-service]
+layer = 8
+
 [crates.pacer-tui]
 layer = 8
 heavy = ["ratatui"]

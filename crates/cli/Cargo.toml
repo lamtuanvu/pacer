@@ -20,6 +20,8 @@ url = "2"
 tokio.workspace = true
 jiff = "0.2.38"
 pacer-server = { path = "../server" }
+pacer-service = { path = "../service" }
+pacer-core-bridge = { path = "../core-bridge" }
 
 [build-dependencies]
 serde_json.workspace = true

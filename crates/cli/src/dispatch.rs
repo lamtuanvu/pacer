@@ -3,6 +3,16 @@ use std::collections::HashMap;
 
 mod guard;
 
+struct HttpCoreEffects { target: Option<(u16, String)> }
+impl pacer_service::CoreEffects for HttpCoreEffects {
+    fn call<'a>(&'a self, request: serde_json::Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, pacer_foundation::api::CoreError>> + Send + 'a>> {
+        let target = self.target.clone();
+        Box::pin(async move {
+            pacer_core_bridge::loop_effects_sync::http(target, &request).await
+        })
+    }
+}
+
 /// The installed session hook, which the core answers silently under a work grant.
 fn is_status_hook(args: &[String]) -> bool {
     matches!(args, [_, flag, planner] if flag == "--hook"
@@ -106,6 +116,37 @@ pub fn main(argv: Vec<String>) -> i32 {
             }
             let _ = crate::self_repair::is_current(&core, version, &env);
         }
+    }
+    if args.first().is_some_and(|a| a == "_service-tick") {
+        if std::env::var("PACER_DEBUG_NATIVE").as_deref() != Ok("1") {
+            eprintln!("pacer: _service-tick is a test command");
+            return 2;
+        }
+        let name = args.get(1).map(String::as_str).unwrap_or("");
+        let Some(loop_name) = pacer_service::LoopName::parse(name) else {
+            eprintln!("usage: pacer _service-tick <supervise|pump|sweep|history|broker|certification|usage|observations>");
+            return 2;
+        };
+        if loop_name != pacer_service::LoopName::Supervise {
+            eprintln!("pacer: unsupported loop {name}");
+            return 2;
+        }
+        let ctx = pacer_foundation::Ctx::from_env();
+        let effects: std::sync::Arc<dyn pacer_service::CoreEffects> = match std::env::var("PACER_TEST_CORE_URL") {
+            Ok(url) => {
+                let port = url.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).unwrap_or(0);
+                let token = std::env::var("PACER_TEST_CORE_TOKEN").unwrap_or_default();
+                std::sync::Arc::new(HttpCoreEffects { target: Some((port, token)) })
+            }
+            Err(_) => std::sync::Arc::new(pacer_service::NoCoreEffects),
+        };
+        let svc = pacer_service::Supervise { effects, self_command: std::env::args().collect() };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build();
+        let rt = match rt { Ok(rt) => rt, Err(e) => { eprintln!("pacer: {e}"); return 1; } };
+        return match rt.block_on(pacer_service::tick_once(&svc, &ctx)) {
+            Ok(()) => 0,
+            Err(e) => { eprintln!("pacer: _service-tick failed: {e}"); 1 }
+        };
     }
     match resolve_core(&env, &exe) {
         Ok(core) => {

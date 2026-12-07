@@ -83,7 +83,7 @@ test("R3-I2: runCmd sync with PACER_RUN_GRANT reaches run.get then sync_base ove
   const ctx = fakeCtx({ now: NOW, run: realRun });
   const { run, bearer } = await seededGrantRun(ctx);
   const server = startServer(() => ({ ...ctx, now: NOW }), {
-    port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false,
+    port: 0, listener: false, pumpMs: 0, backgroundWorker: false, 
   });
   try {
     await Bun.sleep(20);
@@ -105,7 +105,7 @@ test("R3-I2/F5: MCP run_get tool returns the grant's own run", async () => {
   const { run, bearer } = await seededGrantRun(ctx);
   // Grant MCP tools forward over HTTP (allowFallback:false) — need a live serve.
   const http = startServer(() => ({ ...ctx, now: NOW }), {
-    port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false,
+    port: 0, listener: false, pumpMs: 0, backgroundWorker: false, 
   });
   try {
     await Bun.sleep(20);
@@ -141,7 +141,7 @@ test("R3-I2/F5: runCmd publish with PACER_RUN_GRANT reaches run.get then publish
   const bodyFile = join(tmpDir(), "body.md");
   writeFileSync(bodyFile, "publish body\n");
   const server = startServer(() => ({ ...ctx, now: NOW }), {
-    port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false,
+    port: 0, listener: false, pumpMs: 0, backgroundWorker: false, 
   });
   try {
     await Bun.sleep(20);

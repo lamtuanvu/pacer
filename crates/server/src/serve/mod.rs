@@ -76,6 +76,19 @@ fn header_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
     String::from_utf8(combined).ok()
 }
 
+struct HttpLoopEffects {
+    core: Arc<core_child::CoreChild>,
+}
+impl pacer_service::CoreEffects for HttpLoopEffects {
+    fn call<'a>(&'a self, request: serde_json::Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, pacer_foundation::api::CoreError>> + Send + 'a>> {
+        let core = self.core.clone();
+        Box::pin(async move {
+            let target = core.target().await;
+            pacer_core_bridge::loop_effects_sync::http(target, &request).await
+        })
+    }
+}
+
 struct Listener {
     core: Arc<core_child::CoreChild>,
     heartbeat: Arc<heartbeat::Heartbeat>,
@@ -978,6 +991,14 @@ pub async fn run_serve(
             disabled: std::env::var("PACER_DISCOVERY").as_deref() == Ok("off"),
         },
     );
+    let effects = Arc::new(HttpLoopEffects { core: core.clone() });
+    let self_cmd = std::env::args().collect::<Vec<_>>();
+    let loops = pacer_service::ServiceLoops::start(
+        ctx.home.clone(),
+        ctx.pacer_home.clone(),
+        ctx.env.clone(),
+        vec![Arc::new(pacer_service::Supervise { effects, self_command: self_cmd })],
+    );
     let state = Arc::new(Listener {
         core,
         heartbeat: beats,
@@ -1018,6 +1039,7 @@ pub async fn run_serve(
     probe.abort();
     // Withdraw the advert with goodbye packets before the core stops.
     radio.stop().await;
+    loops.stop(std::time::Duration::from_secs(5)).await;
     state.core.shutdown().await;
     if let Some(native_host) = native_host {
         native_host.shutdown().await;

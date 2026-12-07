@@ -163,7 +163,7 @@ test("orchestrator/run-grant CLI allows answer and question escalate (turn promp
 
   const { startServer } = await import("../src/serve/http");
   const server = startServer(() => ({ ...ctx, now: NOW }), {
-    port: 0, listener: false, pumpMs: 0, backgroundWorker: false, supervisionWorker: false,
+    port: 0, listener: false, pumpMs: 0, backgroundWorker: false, 
   });
   const { cliDeps } = await import("../src/cli");
   const prev = cliDeps.spawnRunner;

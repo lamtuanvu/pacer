@@ -212,6 +212,14 @@ export async function runDoctor(ctx: Ctx, deps: { status?: (ctx: Ctx) => Promise
       checks.push({ name: "Background worker", level: healthy ? "ok" : "warn", detail });
     }
   } catch { /* no background worker reported yet */ }
+  try {
+    const sl = readJson<{ state?: string; restarts?: number; lastError?: string | null; lastHeartbeatAt?: number }>(join(ctx.pacerHome, "state", "service-loops.json"));
+    if (sl && typeof sl.state === "string") {
+      const healthy = sl.state === "running";
+      const detail = `state: ${sl.state}; restarts: ${sl.restarts ?? 0}; last error: ${sl.lastError ?? "none"}`;
+      checks.push({ name: "Service loops", level: healthy ? "ok" : "warn", detail });
+    }
+  } catch { /* no service loops reported yet */ }
 
   const profile = readJson<ActivityProfile>(join(ctx.pacerHome, "activity.json"));
   const usableProfile = profile && Array.isArray(profile.active) && Array.isArray(profile.bins)

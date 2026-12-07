@@ -32,7 +32,7 @@ fn run_spawn_plan_matches_typescript_goldens() {
         vec!["/bun", "/repo/src/cli.ts", "_run", "t-20261106-000000-abcd"]
     );
     assert_eq!(bun_script.task_id(), Some("t-20261106-000000-abcd"));
-    assert_eq!(bun_script.owner, RunSpawnOwner::TypeScriptCore);
+    assert_eq!(bun_script.owner, RunSpawnOwner::NativeSupervisor);
     let binary = build_run_spawn_plan(
         "/usr/local/bin/pacer",
         Some("status"),
@@ -85,7 +85,11 @@ fn run_spawn_launch_parity_matches_typescript() {
     })
     .unwrap();
     assert_eq!(plan.env.get("PACER_ADMISSION_LEASE").unwrap(), "inherited");
-    assert!(supervisor_run_spawn_spec(&plan).is_err());
+    let spec = supervisor_run_spawn_spec(&plan).unwrap();
+    assert_eq!(spec.argv, vec!["/bin/pacer", "_run", "t-a"]);
+    assert!(spec.detached);
+    assert_eq!(spec.log_path, pacer_lifecycle::runner_log_path(Path::new("/home/.pacer")));
+    assert!(!spec.env.contains_key("PACER_HOST_SOCKET"));
     env.insert("PACER_ADMISSION_TASK".into(), "other".into());
     assert!(
         build_run_spawn_plan_for_launch(RunSpawnLaunchInput {
