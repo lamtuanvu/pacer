@@ -8,6 +8,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - Design canvas, phase 1. A folder with a `canvas.json` is a canvas project; each board is a standalone HTML file that agents write with their usual file tools. The new **Canvas** screen shows a project's boards live, side by side with the boards that running tasks are writing in their worktrees, and keeps every board revision so you can compare and restore one. Boards run in an isolated, sandboxed preview that cannot reach pacer, your session or the network. Only you can approve a board: an `approved` written by an agent shows as ready. Use `pacer canvas` (`list`, `open`, `create`, `show`, `boards`, `board get|set|remove`, `revisions`, `restore`, `export`, `close`), the `canvas.*` operations and the `canvas_project` and `canvas_board` events. See [the design canvas design](docs/specs/2026-12-06-design-canvas-design.md) and [ADR 0033](docs/decisions/0033-canvas-frame.md).
 
+## [0.21.5] - 2026-12-07
+
 ### Fixed
 
 - **Before installing this version, finish or close all open work, especially workflows.** The version you are updating from performs this update, so the fix below protects the next one.
