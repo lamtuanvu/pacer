@@ -67,7 +67,7 @@ function OpenThread(props: ThreadProps & { thread: Numbered }) {
     {shown && <p className="cv-error" role="alert">{shown}</p>}
     {!resolved && <TextArea ref={input} aria-label="Reply" placeholder="Reply" rows={2} value={text} readOnly={busy} aria-invalid={!!shown} onInput={e => setText(e.currentTarget.value)} onKeyDown={e => { if (isSubmit(e)) reply(); }} />}
     <div className="cv-thread__actions">
-      {c.person && <Button ref={state} disabled={busy} onClick={settle}>{resolved ? "Reopen" : "Resolve"}</Button>}
+      {!c.refused.has(t.id) && <Button ref={state} disabled={busy} onClick={settle}>{resolved ? "Reopen" : "Resolve"}</Button>}
       <span className="cv-grow" />
       {!resolved && <Button disabled={!ready} onClick={reply}>Reply</Button>}
     </div>

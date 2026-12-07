@@ -66,8 +66,8 @@ export function canvasStore(client: CanvasClient) {
   const attachments = signal<SeenAttachment[]>([]);
   /** Why a view's comments are still queued, as the service last said. */
   const queuedReason = signal<Record<string, string>>({});
-  /** False once the service said this client does not act for the person. */
-  const person = signal(true);
+  /** Threads whose state the service refused to change for this client: it does not act for the person there. */
+  const refused = signal<ReadonlySet<string>>(new Set());
   let opening = 0;
 
   /** Reads the project list. A failure lands in `listError` (the list keeps what it had) instead of throwing. */
@@ -175,7 +175,7 @@ export function canvasStore(client: CanvasClient) {
       adoptThreads([...(r.threads ?? []), ...(r.thread ? [r.thread] : [])]);
       return { ok: true, thread: r.thread, batches };
     } catch (e) {
-      if (errorCode(e) === "not_allowed") person.value = false;
+      if (errorCode(e) === "not_allowed" && typeof params.thread === "string" && op === "canvas.comment.setState") refused.value = new Set([...refused.value, params.thread]);
       if (errorCode(e) !== "conflict" || params.expect_rev === undefined) return { ok: false, message: errorText(e) };
       await refreshThreads();
       return { ok: false, message: THREAD_CONFLICT_MESSAGE };
@@ -272,7 +272,7 @@ export function canvasStore(client: CanvasClient) {
   }
 
   return {
-    threads, threadsError, attachments, queuedReason, person, refreshThreads, addComment, replyTo, setThreadState, sendComments, setSendMode,
+    threads, threadsError, attachments, queuedReason, refused, refreshThreads, addComment, replyTo, setThreadState, sendComments, setSendMode,
     projects, state, message, listError, list, open, setBoard, restore, revisions, openFolder, applyEvent,
   };
 }

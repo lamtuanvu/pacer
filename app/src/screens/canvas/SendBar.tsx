@@ -11,7 +11,7 @@ export function SendBar({ comments: c }: { comments: Comments }) {
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const project = c.projectId, busy = c.busy.has(`send/${project}`);
-  const { drafts, startViews, queued } = c.plan;
+  const { drafts, draftThreads, startViews, queued } = c.plan;
   const immediate = c.sendMode === "immediate";
   const run = async (work: () => Promise<CommentResult>, done: string) => {
     setError(null);
@@ -21,9 +21,11 @@ export function SendBar({ comments: c }: { comments: Comments }) {
   };
   // The project is the one shown when the button was pressed, for every view.
   const send = () => run(async () => {
-    if (!startViews) return c.store.sendComments({ project });
+    // Exactly the drafts the label counts, not ones made meanwhile in another tab.
+    const ids = (view?: string) => draftThreads.filter(t => view === undefined || t.anchor.view === view).map(t => t.id);
+    if (!startViews) return c.store.sendComments({ project, threads: ids() });
     let result: CommentResult = { ok: true };
-    for (const view of startViews) { result = await c.store.sendComments({ project, view, newAgent: true }); if (!result.ok) break; }
+    for (const view of startViews) { result = await c.store.sendComments({ project, view, threads: ids(view), newAgent: true }); if (!result.ok) break; }
     return result;
   }, `${commentCount(drafts)} sent`);
   return <section className="cv-send" aria-label="Send comments">

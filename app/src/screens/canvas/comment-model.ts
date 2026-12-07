@@ -96,9 +96,9 @@ export function groupOf(t: Thread): GroupId {
   if (t.delivery === "draft") return "drafts";
   return t.state === "addressed" || t.comments.at(-1)?.author !== "human" ? "you" : "agent";
 }
-/** `held`: a thread that stays in a group it may have left since. */
+/** `held`: a thread that stays in a group it may have left since, unless it is a draft: unsent words always show as Drafts. */
 export function groupThreads(threads: Numbered[], held?: { id: string; group: GroupId }): { id: GroupId; threads: Numbered[] }[] {
-  return (["drafts", "you", "agent", "resolved"] as const).map(id => ({ id, threads: threads.filter(t => (held?.id === t.id ? held.group : groupOf(t)) === id) })).filter(g => g.threads.length);
+  return (["drafts", "you", "agent", "resolved"] as const).map(id => ({ id, threads: threads.filter(t => (held?.id === t.id && groupOf(t) !== "drafts" ? held.group : groupOf(t)) === id) })).filter(g => g.threads.length);
 }
 /** The board a thread is drawn on: its own, else the one with its id (its task was merged, say). */
 export function boardFor<B extends Pick<BoardState, "id" | "view">>(t: Thread, boards: B[]): B | undefined {
@@ -108,6 +108,8 @@ export function boardFor<B extends Pick<BoardState, "id" | "view">>(t: Thread, b
 
 export interface SendPlan {
   drafts: number;
+  /** The drafts the label counts: Send sends exactly these. */
+  draftThreads: Numbered[];
   /** The views whose drafts no agent would get. With any other draft too, the drafts are sent normally and these queue. */
   startViews: string[] | null;
   /** Comments sent but not picked up, per view. */
@@ -119,6 +121,7 @@ export function sendPlan(threads: Numbered[], attachments: SeenAttachment[]): Se
   const queued = threads.filter(t => t.state !== "resolved" && t.delivery === "queued");
   return {
     drafts: drafts.length,
+    draftThreads: drafts,
     startViews: views.length && !views.some(v => reachesAgent(attachments, v)) ? views : null,
     queued: [...new Set(queued.map(t => t.anchor.view))].map(view => {
       const list = queued.filter(t => t.anchor.view === view);

@@ -386,7 +386,7 @@ test("the send bar sends the drafts, and has nothing to send without one", async
   await comments(root);
   expect(text(root)).toContain("2 drafts, not sent yet");
   await fire(button(root, /^Send 2 comments$/), "click");
-  expect(called(calls, "canvas.comment.send")).toEqual([{ id: PROJECT_ID }]);
+  expect(called(calls, "canvas.comment.send")).toEqual([{ id: PROJECT_ID, threads: ["cth_a", "cth_b"] }]);
   const send = button(root, /^Send comments$/);
   expect(send.getAttribute("disabled") ?? send.disabled).toBeTruthy();
 });
@@ -403,7 +403,7 @@ test("with no agent attached the send bar offers to start one, once per view", a
   const { root, calls } = await open({ threads: [thread("cth_a", "One"), thread("cth_b", "Two", { anchor: { view: "checkout:x" } })], handlers: { "canvas.comment.send": () => ({ batches: [], threads: [] }) } });
   await comments(root);
   await fire(button(root, /^Send to an agent$/), "click");
-  expect(called(calls, "canvas.comment.send")).toEqual([{ id: PROJECT_ID, view: "base", new_agent: true }, { id: PROJECT_ID, view: "checkout:x", new_agent: true }]);
+  expect(called(calls, "canvas.comment.send")).toEqual([{ id: PROJECT_ID, view: "base", threads: ["cth_a"], new_agent: true }, { id: PROJECT_ID, view: "checkout:x", threads: ["cth_b"], new_agent: true }]);
   // Boards of a running task reach that task.
   expect(sendPlan(numberThreads([thread("a", "x", { anchor: { view: "task:t-1" } })]), []).startViews).toBeNull();
 });
@@ -479,6 +479,9 @@ test("Resolve is offered on an open or addressed thread, Reopen on a resolved on
   expect(called(calls, "canvas.comment.setState")).toEqual([{ thread: "cth_b", state: "resolved", expect_rev: 0 }]);
   expect(hasButton(root, /^Resolve$/)).toBe(false);
   expect(text(root)).toContain("Only the person can resolve.");
+  // M10: the refusal belongs to that thread: another one still offers Resolve.
+  await fire(button(list(), /^Comment 1,/), "click");
+  expect(hasButton(root, /^Resolve$/)).toBe(true);
 });
 
 test("an addressed thread names the revision and compares it with the one before", async () => {
@@ -833,4 +836,50 @@ test("M1: switching project while comments are sent view by view sends only the 
 test("G1: a pin looks the same in either theme: it sits on a board, which has its own colours", async () => {
   const { root } = await open({ threads: [thread("cth_a", "One")] });
   expect(attr(pins(root)[0]!, "data-theme")).toBe("light");
+});
+
+test("M2: Send sends exactly the drafts its label counts, not ones that appeared meanwhile", async () => {
+  const sent = [thread("cth_a", "One"), thread("cth_b", "Two")];
+  const { root, calls, server } = await open({ project: { ...projectState(), attachments: [attachment()] }, threads: sent, handlers: { "canvas.comment.send": () => ({ batches: [], threads: [] }) } });
+  await comments(root);
+  expect(text(root)).toContain("2 drafts");
+  // A draft made in another tab arrives after the label was drawn.
+  server.push(thread("cth_other_tab", "Elsewhere"));
+  await fire(button(root, /^Send 2 comments$/), "click");
+  expect(called(calls, "canvas.comment.send")).toEqual([{ id: PROJECT_ID, threads: ["cth_a", "cth_b"] }]);
+});
+
+test("M5: a comment whose saved place is off the board does not claim that its element is gone", async () => {
+  const { root } = await open({ threads: [thread("cth_a", "Footer overlaps", { anchor: { boardX: 5000, boardY: 100 } })] });
+  const unplaced = button(root, /1 not placed/);
+  expect(unplaced.getAttribute("title")).not.toContain("gone");
+  expect(unplaced.getAttribute("title")).toContain("saved place");
+});
+
+test("M7: a board that answers late does not open the composer after the person moved to another field", async () => {
+  const { root } = await open({ threads: [thread("cth_a", "One", { delivery: "read" })] });
+  const board = await load(root, "Sign in · A", []);
+  const asked: Ev[] = [];
+  board.port.onmessage = e => { if ((e.data as Ev).t === "probe") asked.push(e.data as Ev); };
+  await commentMode(root);
+  await openRow(root, 1);
+  const doc = dom!.doc as unknown as { activeElement: unknown };
+  const box = field(root, "Reply")!;
+  (box as unknown as Ev).matches = (q: string) => /textarea/.test(q);
+  await clickBoard(root, "base/sign-in-a", 700, 320);
+  expect(asked).toHaveLength(1);
+  // The person goes on to the reply box before the board has answered.
+  doc.activeElement = box;
+  await board.say({ t: "element", id: asked[0]!.id, hit: EMAIL });
+  expect(all(root).some(n => attr(n, "data-composer") !== null)).toBe(false);
+  expect(doc.activeElement).toBe(box);
+});
+
+test("a draft thread kept open is listed under Drafts, not under the group it was opened in", () => {
+  const reply = thread("a", "One", { delivery: "draft" });
+  const [n] = numberThreads([reply]);
+  expect(groupThreads([n!], { id: "a", group: "agent" }).map(g => g.id)).toEqual(["drafts"]);
+  // Anything else stays where it was opened.
+  const read = numberThreads([thread("b", "Two", { delivery: "read" })]);
+  expect(groupThreads(read, { id: "b", group: "you" }).map(g => g.id)).toEqual(["you"]);
 });

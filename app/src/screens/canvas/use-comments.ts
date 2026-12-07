@@ -54,7 +54,7 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
   enabled: boolean;
 }) {
   const raw = useSignal(store.threads), threadsError = useSignal(store.threadsError), attachments = useSignal(store.attachments);
-  const reasons = useSignal(store.queuedReason), person = useSignal(store.person), state = useSignal(store.state);
+  const reasons = useSignal(store.queuedReason), refused = useSignal(store.refused), state = useSignal(store.state);
   const threads = useMemo(() => numberThreads(raw), [raw]);
   const [on, setOn] = useState(false);
   const [filter, setFilter] = useState<ThreadFilter>("open");
@@ -218,9 +218,13 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
     if (!b || at.x < 0 || at.y < 0 || at.x > b.w || at.y > b.h) return;
     select(key);
     if (!commentableBoard(key)) return;
+    const started = document.activeElement as HTMLElement | null;
     // A frame closed off for the composer already open says nothing of what is in it.
     if (writing) { setWriting(false); await new Promise(done => setTimeout(done, 50)); }
     const hit = await bridges.current.get(key)?.probe(at) ?? null;
+    // A slow board must not take the composer, or its focus, from a field the person moved to meanwhile.
+    const now = document.activeElement as HTMLElement | null;
+    if (now !== started && isWriting(now) && !now?.closest?.("[data-composer]")) return;
     if (mine !== ticket.current || !commentableBoard(key)) return;
     const scroll = scrollOf(key);
     compose({ key, hit }, { x: at.x + scroll.x, y: at.y + scroll.y });
@@ -331,7 +335,7 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
 
   const composedBoard = composing && boards.find(b => b.key === composing.key);
   return {
-    enabled, store, threads, threadsError, attachments, person, projectId, sendMode: state?.project.sendMode ?? "batch", now, announce, say: setAnnounce, once, busy, saveError, away, bringBack, returns, writing, heldGroup,
+    enabled, store, threads, threadsError, attachments, refused, projectId, sendMode: state?.project.sendMode ?? "batch", now, announce, say: setAnnounce, once, busy, saveError, away, bringBack, returns, writing, heldGroup,
     on, setMode, filter, setFilter, openId, openThread, byBoard, geometry, changed, reasonFor, authorOf, plan: sendPlan(threads, attachments),
     composing, composedBoard, closeComposer, save, place, placeBoard, point, unpoint: () => setHover(null), enter, endPick, onKey, reveal, attach,
     /** What is outlined on its board: the element, or the whole board; a bare point has only its pin. */

@@ -34,7 +34,7 @@ export function CommentLayer({ board, zoom, comments: c }: { board: LaidOutBoard
         onClick={e => { e.stopPropagation(); c.openThread(nextInPin(p.threads, openN).id); }} />;
     })}
     {placing && <span style={{ transform: `translate(${placing.left}px, ${placing.top}px)` }}><CommentPin label="+" tone="new" /></span>}
-    {unplaced.length > 0 && <span className="cv-unplaced" data-theme="light"><Button size="xs" aria-label={`${unplaced.length} not placed. Comment ${numberWords(unplaced.map(t => t.n))}`} title="The element these pointed at is gone and their place is off the board"
+    {unplaced.length > 0 && <span className="cv-unplaced" data-theme="light"><Button size="xs" aria-label={`${unplaced.length} not placed. Comment ${numberWords(unplaced.map(t => t.n))}`} title={unplaced.every(t => c.changed(t)) ? "The element these pointed at is gone and their place is off the board" : "Their saved place is outside the part of the board that shows"}
       onClick={e => { e.stopPropagation(); c.openThread(nextInPin(unplaced, openN).id); }}>{unplaced.length} not placed</Button></span>}
   </div>;
 }
