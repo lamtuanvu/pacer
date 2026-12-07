@@ -490,10 +490,12 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const frame = requestAnimationFrame(() => {
       // A later change of status takes focus from nobody who is on the page or in the middle of a draft.
       const active = document.activeElement, first = !placed.current;
-      placed.current = true;
       if (!first && active && active !== document.body && (!surface.current?.contains(active) || (active instanceof HTMLInputElement && active.id === "assistant-draft" && !!active.value))) return;
       const selector = setup ? "[data-assistant-setup]" : available ? '[data-autofocus]' : '[data-assistant-refusal]';
-      surface.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      const target = surface.current?.querySelector<HTMLElement>(selector);
+      target?.focus({ preventScroll: true });
+      // A status that arrived since this effect ran may have taken the target away or left it disabled: the next one still counts as the first.
+      if (target && document.activeElement === target) placed.current = true;
     });
     return () => cancelAnimationFrame(frame);
   }, [open, onPage, slot, setup, available]);
