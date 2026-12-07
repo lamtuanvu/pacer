@@ -238,14 +238,18 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     const id = conversationRef.current, started = epoch.current;
     const idle = () => conversationRef.current === id && epoch.current === started && !follower.current && !asking.current && !loadRef.current && !stalled.current;
     if (!api || !id || !idle()) return;
-    const read = await api.call<Conversation>("assistant.conversation", { id }).catch(() => null);
-    if (!read || !idle()) return;
-    const fresh = read.turns.filter(t => !turnsRef.current.some(x => x.id === t.id)), last = fresh[fresh.length - 1];
-    if (!last) return;
+    const read = await api.call<Conversation>("assistant.conversation", { id }).catch(() => null), all = read?.turns;
+    if (!all || !idle()) return;
+    const here = new Set(turnsRef.current.map(t => t.id)), newest = all[all.length - 1];
+    if (!newest || all.every(t => here.has(t.id))) return;
+    // In the service's order: a turn asked before one of this window's can be read after it.
+    const ids = new Set(all.map(t => t.id));
+    setTurns(now => [...all.filter(t => t.state !== "running" || now.some(x => x.id === t.id)).map(t => now.find(x => x.id === t.id) ?? t), ...now.filter(t => !ids.has(t.id))]);
+    if (here.has(newest.id)) return;
+    // This window's own newest answer has brought its figure with it.
     setContextFigure(read.context ?? null);
-    setTurns(now => [...now, ...fresh.filter(t => t.state !== "running" && !now.some(x => x.id === t.id))]);
-    if (last.state === "running") void trackRef.current(last.id, last.question, last.items, id);
-    else setAnnouncement((last.state === "done" ? last.answer : stateLine(last.state, last.error)) ?? "");
+    if (newest.state === "running") void trackRef.current(newest.id, newest.question, newest.items, id);
+    else setAnnouncement((newest.state === "done" ? newest.answer : stateLine(newest.state, newest.error)) ?? "");
   };
   const openChat = async (id: string) => {
     if (!api || (id === conversationRef.current && !loadRef.current && !stalled.current)) return;
