@@ -12,7 +12,7 @@ import { canvasDatabase, getProject, openProject } from "../src/canvas/store";
 import type { SendInput } from "../src/messaging/send";
 import { promptHook } from "../src/messaging/hooks";
 import { byRequest, claimPending, endTurn as endMessageTurn, inbox, insertMessage, markRead, recordTurn, releaseTurn } from "../src/messaging/store";
-import { claimTurnMessages, onRunEnded, type Delivery } from "../src/messaging/turns";
+import { claimTurnMessages, deliver, moveMessagesToRetry, onRunEnded, type Delivery } from "../src/messaging/turns";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { TaskState } from "../src/tasks/types";
 import type { Ctx } from "../src/types";
@@ -1310,4 +1310,49 @@ test("an accepted task that had not claimed its message frees the comments", asy
   await tick();
   expect([unread(ctx, `task:${t}`), thread(ctx, id, c).delivery]).toEqual([[], "queued"]);
   expect((await sendToNewAgent(ctx, id, "base", [c], fakes())).path).toBe("new_task");
+});
+
+// --- With messaging's own hold for an unanswered question ---
+
+test("comments sent before a task asked wait for the answer, and reach the task that continues it once", async () => {
+  for (const how of ["tick before the answer", "moved by messaging", "moved, then messaging starts the turn", "unclaimed turn, then moved"] as const) {
+    const { ctx, id, t, c, make, send, tick, die, spawned } = await resumable(), to = `task:${t}`;
+    const spawn = (_c: Ctx, x: string) => { spawned.push(x); return 1; };
+    if (how === "unclaimed turn, then moved") { await send(); await die(); spawned.length = 0; }
+    else {
+      updateTask(ctx, t, x => { x.state = "running"; x.attemptStartedAt = ctx.now; });
+      await send(); // in the busy task's inbox
+      ctx.now += 10;
+      updateTask(ctx, t, x => { x.state = "needs_input"; x.question = { text: "Which blue?", at: ctx.now }; delete x.attemptStartedAt; x.attempts.push({ ...x.attempts[0]!, startedAt: ctx.now - 9, endedAt: ctx.now }); });
+      // Neither the run's end nor the broker starts a turn that would drop the question.
+      await onRunEnded(ctx, t, spawn);
+      expect([how, (await deliver(ctx, to, spawn, { automatic: true })).delivery]).toEqual([how, "queued"]);
+      if (how === "tick before the answer") {
+        for (let i = 0; i < 21; i++) await tick();
+        expect(unread(ctx, to)).toEqual([]);
+        expect(deriveCanvasAttention(ctx)).toHaveLength(1); // waiting, but not silently
+      }
+      expect([how, spawned, readTask(ctx, t)!.question?.text]).toEqual([how, [], "Which blue?"]);
+    }
+    const next = make();
+    updateTask(ctx, t, x => { x.retriedBy = next; if (x.question) x.question.answer = "Navy"; });
+    moveMessagesToRetry(ctx, t);
+    if (how.includes("starts the turn")) await deliver(ctx, `task:${next}`, spawn, { automatic: true });
+    for (let i = 0; i < 3; i++) await tick();
+    expect([how, spawned, unread(ctx, to), unread(ctx, `task:${next}`).map(m => m.body.includes(c))]).toEqual([how, [next], [], [true]]);
+    claimTurnMessages(ctx, readTask(ctx, next)!);
+    await tick();
+    expect([how, thread(ctx, id, c).delivery, thread(ctx, id, c).sentTo, spawned]).toEqual([how, "delivered", `task:${next}`, [next]]);
+  }
+});
+
+test("a batch does not go on saying that the agent is starting once its task was stopped", async () => {
+  for (const pending of [true, false]) {
+    const { ctx, t, send, tick } = await resumable(), b = await send();
+    expect([b.error, row(ctx, b).error]).toEqual([STARTING, "The agent has not picked up the comments yet."]);
+    await tick();
+    expect(row(ctx, b).error).not.toBe(STARTING);
+    updateTask(ctx, t, x => { if (pending) { x.state = "running"; x.stopPending = { attempt: 2, reason: "user" } as never; } else x.state = "stopped"; });
+    expect([pending, (await sendToNewAgent(ctx, b.projectId, b.view, b.threadIds, fakes())).path]).toEqual([pending, "new_task"]);
+  }
 });

@@ -7,7 +7,7 @@ import { withoutPlannerSession } from "../exec/process";
 import { pidAlive } from "../link/pid";
 import { isClosed } from "../messaging/closed";
 import { sendMessage, type SendInput, type SendResult } from "../messaging/send";
-import { byRequest, claimedMessages, markRead, messagesDatabase, releaseRequest } from "../messaging/store";
+import { byRequest, claimedMessages, fingerprint, markRead, messagesDatabase, releaseRequest } from "../messaging/store";
 import { turnWorktree, type Delivery } from "../messaging/turns";
 import type { Message } from "../messaging/types";
 import { directInputAvailable, send } from "../session/send";
@@ -272,8 +272,9 @@ function settle(ctx: Ctx, batch: Batch, out: Outcome, deps: DeliverDeps): Batch 
   const db = canvasDatabase(ctx);
   const delivered = out.path !== "queued";
   const changed = db.transaction((): string[] => {
+    // That an agent is starting holds only as an answer to this call: a stored reason would outlive it.
     const moved = db.query("UPDATE canvas_batches SET path = ?, target = ?, error = ?, state = ?, delivered_at = ?, claimed_at = NULL WHERE id = ? AND state = 'queued'")
-      .run(out.path, out.target, out.error ?? null, delivered ? "delivered" : "queued", delivered ? ctx.now : null, batch.id).changes > 0;
+      .run(out.path, out.target, (out.error === STARTING ? PICKUP : out.error) ?? null, delivered ? "delivered" : "queued", delivered ? ctx.now : null, batch.id).changes > 0;
     // Whatever its thread's state is by now, a comment in this batch arrived.
     if (moved && delivered) db.query("UPDATE canvas_comments SET delivered = 1 WHERE batch_id = ? AND thread_id IN (SELECT value FROM json_each(?))").run(batch.id, JSON.stringify(batch.threadIds));
     // Only this batch's threads still queued: one the person replied to or sent again belongs to that newer
@@ -355,7 +356,7 @@ const RUNNER_START_S = 120;
 
 /** The task has a message turn whose run has not claimed its messages yet. Without them it would run with nothing to read. */
 function turnPending(ctx: Ctx, t: TaskRecord | null): boolean {
-  if (!t?.pendingTurn || isClosed(t) || t.state !== "queued" && t.state !== "running") return false;
+  if (!t?.pendingTurn || isClosed(t) || t.stopPending || t.state !== "queued" && t.state !== "running") return false;
   // Nothing else restarts a queued task whose runner died. Supervision ends or restarts a running one.
   if (t.state === "queued" && !t.queue && !(t.runnerPid && pidAlive(t.runnerPid)) && ctx.now - t.pendingTurn.at >= RUNNER_START_S) return false;
   return !claimedMessages(ctx, t.pendingTurn.id).length;
@@ -432,10 +433,12 @@ async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: 
   if (route.path === "gone") canvasDatabase(ctx).query("UPDATE canvas_batches SET handed_to = NULL, handed_at = NULL WHERE id = ?").run(batch.id);
   const handed = handedTo(ctx, batch.id);
   if (handed) return { path: "queued", target: handed, error: PICKUP };
-  if (prior && (route.path === "gone" || route.path === "queued" || prior.to !== route.to) && !retract(ctx, batch.id)) return { path: "queued", target: prior.to, error: STARTING };
+  // Messaging moves a task's waiting messages to its retry; under its request id, one can then not be sent again.
+  const moved = !!prior && prior.fingerprint !== null && prior.fingerprint !== fingerprint(prior.to, prior.kind, prior.body);
+  if (prior && (route.path === "gone" || route.path === "queued" || prior.to !== route.to || moved) && !retract(ctx, batch.id)) return { path: "queued", target: prior.to, error: STARTING };
   if (route.path === "gone") return startTask(ctx, project, batch, threads, deps);
   if (route.path === "queued") return { path: "queued", target: route.to, error: route.error };
-  const kept = prior?.to === route.to ? prior : null;
+  const kept = prior?.to === route.to && !moved ? prior : null;
   // Sending it again would start another turn: the runs of those it already started ended without claiming it.
   if (kept && route.path === "resume" && turnSpent(ctx, route.task, kept)) return { path: "queued", target: route.to, error: PICKUP };
   const text = kept?.body ?? (route.path === "session" ? sessionMessage : batchMessage)(project, threads);
