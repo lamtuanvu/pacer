@@ -2451,6 +2451,27 @@ browserTest("assistant_an_answer_asked_in_another_window_joins_the_chat_on_scree
   });
 }, 40_000);
 
+browserTest("assistant_another_windows_answer_read_late_keeps_its_place_in_the_chat", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    const reads = () => page.evaluate(() => (window as any).calls.filter((c: any) => c.op === "assistant.conversation").length), before = await reads();
+    // The other window's answer ends; reading it here is slow, and a question is asked here meanwhile.
+    await page.evaluate(() => { const w = window as any; w.convDelay = { "conv-a": 1200 }; w.texts["turn-other"] = "asked in window two"; w.convOf["turn-other"] = "conv-a"; w.finishTurn("turn-other", "cancelled"); w.bump(); });
+    await page.waitForFunction(n => (window as any).calls.filter((c: any) => c.op === "assistant.conversation").length > n, before);
+    await ask(page, "mine");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.waitForTimeout(1400);
+    await finish(page, "turn-1");
+    await page.waitForFunction(() => document.querySelector("[data-assistant-announcer]")?.textContent?.includes("Three tasks need you."));
+    await page.evaluate(() => { const w = window as any; w.convDelay = {}; w.bump(); });
+    await transcript(page).getByText("asked in window two", { exact: true }).waitFor();
+    // It was asked first, so it is above, and what is announced is still the newest answer.
+    expect(await announced(page)).toContain("Three tasks need you.");
+    const text = (await transcript(page).textContent())!, at = ["What needs me today?", "asked in window two", "mine"].map(t => text.indexOf(t));
+    expect(at.every(n => n >= 0) && at[0]! < at[1]! && at[1]! < at[2]!, text).toBe(true);
+  });
+}, 40_000);
+
 browserTest("assistant_switching_chats_mid_turn_detaches_and_following_resumes_on_return", async () => {
   await inSheet("?hold&chats", async page => {
     await transcript(page).getByText(A).waitFor();
