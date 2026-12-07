@@ -401,7 +401,9 @@ test("the splice keeps the bridge after the doctype for long, odd or hostile lea
   // A crafted prefix cannot push the bridge into the middle of the board's markup.
   const crafted = "<!--><title>t</title><!-- --><!doctype html><p>x</p>";
   text = await get(crafted);
-  expect(text.startsWith("<!--><title>t</title><!-- --><!doctype html><script>")).toBe(true);
+  // (The first real token is not a doctype, so the page is quirks anyway and the bridge goes first.)
+  expect(text.startsWith("<script>")).toBe(true);
+  expect(unbridged(text)).toBe(crafted);
   // A comment so long that the doctype cannot be found gets no bridge, rather than one before it.
   const huge = `<!-- ${"x".repeat(70_000)} --><!doctype html><p>x</p>`;
   expect(await get(huge)).toBe(huge);
@@ -415,4 +417,29 @@ test("a UTF-16 board is served untouched", async () => {
     writeFileSync(join(root, "a.html"), bytes);
     expect(Buffer.from(await (await fetch(url("a.html"))).arrayBuffer()).equals(bytes)).toBe(true);
   }
+});
+
+test("placement is linear time on many comments and ignores a doctype inside a script", async () => {
+  const { root, url } = await serve();
+  const get = async (board: string) => {
+    writeFileSync(join(root, "a.html"), board);
+    const t0 = performance.now();
+    const text = await (await fetch(url("a.html"))).text();
+    return { text, ms: performance.now() - t0 };
+  };
+  const many = `${"<!--a-->".repeat(40)}<p>x</p>`;
+  const slow = await get(many);
+  expect(slow.ms).toBeLessThan(500);
+  expect(unbridged(slow.text)).toBe(many);
+  expect(slow.text.startsWith("<script>")).toBe(true);
+  const run = `${"<!--a-->".repeat(8000)}<p>x</p>`;
+  expect((await get(run)).ms).toBeLessThan(500);
+  const dense = "<!--".repeat(15_000) + "<!doctype html>";
+  expect((await get(dense)).ms).toBeLessThan(500);
+  // `-->` and a doctype inside a script string belong to the script: the bridge stays before it.
+  const trap = `<!-- a --><script>var s = "<!-- x --> <!doctype html><head>";</script><p>y</p>`;
+  const r = await get(trap);
+  expect(r.text.startsWith("<script>")).toBe(true);
+  expect(r.text.indexOf(BRIDGE_TAG)).toBeLessThan(r.text.indexOf('var s = '));
+  expect(unbridged(r.text)).toBe(trap);
 });

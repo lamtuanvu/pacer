@@ -55,30 +55,56 @@ const empty = (status: number): Response => new Response(null, { status, headers
 const notFound = (): Response => empty(404);
 
 const BRIDGE_TAG = Buffer.from(`<script>${BRIDGE_SOURCE}</script>`);
-// An HTML comment as the tokenizer reads it: `<!-->` and `<!--->` end at once; otherwise `-->` or `--!>`.
-const COMMENT = String.raw`<!--(?:-?>|[\s\S]*?--!?>)`;
-const SKIP = String.raw`(?:\s|${COMMENT})*`;
-const DOCTYPE = new RegExp(String.raw`^(?:\xEF\xBB\xBF)?${SKIP}<!doctype(?=[\s>])[^>]*>`, "i");
-const LEADING = new RegExp(String.raw`^(?:\xEF\xBB\xBF)?${SKIP}`);
-const HEAD_OPEN = new RegExp(String.raw`^${SKIP}(?:<html(?=[\s>/])[^>]*>${SKIP})?<head(?=[\s>/])[^>]*>`, "i");
 const SCAN_LIMIT = 64 * 1024;
+
+/** Index after the whitespace and comments at `i`, or -1 when a comment has no end in `p`. Comments end
+ *  as the HTML tokenizer reads them: `<!-->` and `<!--->` at once, otherwise at the first `-->` or `--!>`.
+ *  Each character is visited a bounded number of times. */
+function skipLead(p: string, i: number): number {
+  let bang = -2; // position of the next `--!>`; -1 means none left (kept so a long run of comments stays linear)
+  for (;;) {
+    while (i < p.length && " \t\n\f\r".includes(p[i]!)) i++;
+    if (!p.startsWith("<!--", i)) return i;
+    if (p[i + 4] === ">") { i += 5; continue; }
+    if (p.startsWith("->", i + 4)) { i += 6; continue; }
+    if (bang !== -1 && bang < i + 4) bang = p.indexOf("--!>", i + 4);
+    const a = p.indexOf("-->", i + 4), b = bang;
+    if (a < 0 && b < 0) return -1;
+    i = a >= 0 && (b < 0 || a < b) ? a + 3 : b + 4;
+  }
+}
+
+/** Index after the open tag `<name ...>` at `i` (the name ends at whitespace, `/` or `>`), or -1. */
+function openTagEnd(p: string, i: number, name: string): number {
+  if (p.slice(i, i + name.length + 1).toLowerCase() !== `<${name}`) return -1;
+  const next = p[i + name.length + 1];
+  if (next === undefined || !" \t\n\f\r/>".includes(next)) return -1;
+  const gt = p.indexOf(">", i);
+  return gt < 0 ? -1 : gt + 1;
+}
 
 /** Where the bridge goes: right after the head open tag, else right after the doctype, never before
  *  a doctype (that would put the board in quirks mode). With no doctype it goes first, after any BOM.
  *  Returns -1 when the bridge must not be added: a UTF-16 or UTF-32 BOM (the splice would garble the
- *  board) or leading comments so long that the doctype cannot be located. */
+ *  board), or a leading comment or doctype that does not end within the scanned prefix. The scan is a
+ *  linear pass over leading tokens only; it never looks inside script or style text. */
 function bridgeOffset(html: Uint8Array): number {
   if (html.length >= 2 && ((html[0] === 0xff && html[1] === 0xfe) || (html[0] === 0xfe && html[1] === 0xff))) return -1;
-  const prefix = Buffer.from(html.subarray(0, SCAN_LIMIT)).toString("latin1");
-  const doctype = DOCTYPE.exec(prefix);
-  if (!doctype) {
-    const end = LEADING.exec(prefix)![0].length;
-    if (html.length > prefix.length && (end === prefix.length || prefix.startsWith("<!--", end))) return -1;
-    return prefix.startsWith("\xEF\xBB\xBF") ? 3 : 0;
-  }
-  const after = doctype[0].length;
-  const head = HEAD_OPEN.exec(prefix.slice(after));
-  return head ? after + head[0].length : after;
+  const p = Buffer.from(html.subarray(0, SCAN_LIMIT)).toString("latin1");
+  const bom = p.startsWith("\xEF\xBB\xBF") ? 3 : 0;
+  const truncated = html.length > p.length;
+  const start = skipLead(p, bom);
+  if (start < 0 || (truncated && start >= p.length)) return -1;
+  if (p.slice(start, start + 9).toLowerCase() !== "<!doctype" || !" \t\n\f\r>".includes(p[start + 9] ?? "x")) return bom;
+  const gt = p.indexOf(">", start);
+  if (gt < 0) return -1;
+  const after = gt + 1;
+  let i = skipLead(p, after);
+  if (i < 0) return after;
+  const html0 = openTagEnd(p, i, "html");
+  if (html0 >= 0) { i = skipLead(p, html0); if (i < 0) return after; }
+  const head = openTagEnd(p, i, "head");
+  return head >= 0 ? head : after;
 }
 
 function withBridge(html: Uint8Array): Uint8Array {
