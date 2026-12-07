@@ -200,6 +200,8 @@ export function startServer(
           return new Response("unauthorized\n", { status: 401 });
         }
         const authKind = req.headers.get("x-pacer-auth") ?? "bearer";
+        // The front door forwards board previews credential-free; only the preview route may answer them.
+        if (authKind === "preview") return canvasPreviewRoute(req, getCtx()) ?? new Response(null, { status: 404 });
         if (authKind !== "bearer" && authKind !== "cookie" && authKind !== "task") return new Response("forbidden\n", { status: 403 });
         bearer = authKind === "bearer";
         if (authKind === "task") {

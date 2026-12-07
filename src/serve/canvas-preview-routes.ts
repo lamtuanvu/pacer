@@ -42,7 +42,9 @@ function securityHeaders(): Record<string, string> {
   return {
     "Content-Security-Policy": PREVIEW_CSP,
     "X-Content-Type-Options": "nosniff",
-    "Cross-Origin-Resource-Policy": "same-origin",
+    // Opaque-origin (sandboxed) boards load their own scripts, styles and images as cross-origin
+    // no-cors requests; same-origin CORP would block them. The path token stays the only key.
+    "Cross-Origin-Resource-Policy": "cross-origin",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
   };
@@ -55,7 +57,8 @@ function ok(bytes: Uint8Array, type: string, head: boolean): Response {
   return new Response(head ? null : new Uint8Array(bytes), { status: 200, headers: { ...securityHeaders(), "Content-Type": type } });
 }
 
-/** Looks the token up among open projects only, comparing every candidate in constant time. */
+/** Refuses empty and malformed tokens (closed projects carry "") before any lookup, then looks the
+ *  token up among open projects only, comparing every candidate in constant time. */
 function projectByToken(ctx: Ctx, token: string): ProjectRow | null {
   if (!TOKEN.test(token)) return null;
   const wanted = Buffer.from(token);
@@ -99,8 +102,6 @@ function serve(req: Request, ctx: Ctx, url: URL): Response {
   const raw = url.pathname.slice(PREFIX.length + 1).split("/");
   if (raw.length < 3) return notFound();
   const [tokenPart, viewPart, ...pathParts] = raw;
-  // Refuse empty and malformed tokens before any lookup (closed projects carry token "").
-  if (!TOKEN.test(tokenPart!)) return notFound();
   const project = projectByToken(ctx, tokenPart!);
   if (!project) return notFound();
   const viewName = decodeSegments([viewPart!])?.[0];

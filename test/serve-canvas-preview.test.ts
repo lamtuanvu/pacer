@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { startServer } from "../src/serve/http";
 import { APP_HEADERS } from "../src/serve/app-routes";
@@ -56,10 +57,25 @@ async function serve() {
 function expectPreviewHeaders(res: Response): void {
   expect(res.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
   expect(res.headers.get("x-content-type-options")).toBe("nosniff");
-  expect(res.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+  expect(res.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
   expect(res.headers.get("referrer-policy")).toBe("no-referrer");
   expect(res.headers.get("cache-control")).toBe("no-store");
   expect(res.headers.get("set-cookie")).toBeNull();
+}
+
+/** Sends the request line byte for byte, so no client URL parser can normalise the encoding. */
+function rawGet(port: number, path: string): Promise<{ status: number; head: string; body: string }> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1");
+    let data = "";
+    socket.on("data", chunk => { data += chunk.toString("latin1"); });
+    socket.on("error", reject);
+    socket.on("end", () => {
+      const [head = "", body = ""] = data.split("\r\n\r\n");
+      resolve({ status: Number(head.split(" ")[1]), head: head.toLowerCase(), body });
+    });
+    socket.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`);
+  });
 }
 
 async function expect404(res: Response): Promise<void> {
@@ -127,7 +143,6 @@ test("traversal, symlink escapes, unlisted files, unknown types and oversize boa
   await expect404(await fetch(url("..%2f..%2fetc%2fpasswd")));
   await expect404(await fetch(url("system%2f..%2fsecret.html")));
   await expect404(await fetch(url("system/..%2f..%2foutside%2floot.html")));
-  await expect404(await fetch(url("%2e%2e/secret.html")));
   await expect404(await fetch(url("escape.html")));
   await expect404(await fetch(url("system/out/loot.html")));
   await expect404(await fetch(url("secret.html")));
@@ -138,6 +153,42 @@ test("traversal, symlink escapes, unlisted files, unknown types and oversize boa
   await expect404(await fetch(url("big.html")));
   await expect404(await fetch(url("a.html%00.png")));
   await expect404(await fetch(url("%E0%A4%A")));
+});
+
+test("raw encoded paths: dot segments are normalised inside the view, encoded slashes are refused", async () => {
+  const { s, project } = await serve();
+  const prefix = `/canvas-preview/${project.token}/base`;
+  const expectRaw404 = async (path: string) => {
+    const res = await rawGet(s.port, path);
+    expect(res.status).toBe(404);
+    expect(res.head).toContain(`content-security-policy: ${PREVIEW_CSP.toLowerCase()}`);
+    expect(res.head).toContain("cross-origin-resource-policy: cross-origin");
+    expect(res.body).toBe("");
+  };
+  // Bun's server resolves %2e%2e and %2e as dot segments before routing, so system/%2e%2e/a.html
+  // arrives as the listed board a.html: the jail and index checks then apply to that resolved path.
+  expect((await rawGet(s.port, `${prefix}/system/%2e%2e/a.html`)).status).toBe(200);
+  expect((await rawGet(s.port, `${prefix}/system/%2E/tokens.css`)).status).toBe(200);
+  // Resolved dot segments that leave the view's path land on a non-view or non-preview path.
+  await expectRaw404(`${prefix}/%2e%2e/secret.html`);
+  await expectRaw404(`${prefix}/system/%2e%2e/secret.html`);
+  // Encoded slashes and backslashes survive to the route, which decodes per segment and refuses them.
+  await expectRaw404(`${prefix}/..%2fsecret.html`);
+  await expectRaw404(`${prefix}/system%2f..%2fsecret.html`);
+  await expectRaw404(`${prefix}/system%2ftokens.css`);
+  await expectRaw404(`${prefix}/system%5ctokens.css`);
+  await expectRaw404(`${prefix}/a.html%00`);
+  // Escaping the preview prefix entirely reaches the ordinary authenticated routes.
+  expect((await rawGet(s.port, `${prefix}/%2e%2e/%2e%2e/%2e%2e/v3/hello`)).status).toBe(401);
+});
+
+test("HEAD returns 200 with the security headers and no body", async () => {
+  const { url } = await serve();
+  const res = await fetch(url("a.html"), { method: "HEAD" });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe("text/html; charset=utf-8");
+  expectPreviewHeaders(res);
+  expect(await res.text()).toBe("");
 });
 
 test("non-GET methods return 405", async () => {
@@ -219,4 +270,25 @@ test("the hostile-surface probe project parses and every probe board and helper 
     expect(res.status).toBe(200);
     expectPreviewHeaders(res);
   }
+});
+
+test("the internal listener serves a front-door preview only under x-pacer-auth preview", async () => {
+  const ctx = fakeCtx(); mkdirSync(ctx.pacerHome, { recursive: true });
+  const root = join(tmpDir(), "design", "a");
+  writeProject(root);
+  const project = openProject(ctx, { root, repo: null, relPath: null, name: "A" });
+  upsertView(ctx, { projectId: project.id, view: "base", root, taskId: null, state: "ok" });
+  const internal = "i".repeat(64);
+  const s = startServer(() => ctx, { port: 0, pumpMs: 0, internal: { token: internal } });
+  stops.push(s.stop);
+  const path = `http://127.0.0.1:${s.port}/canvas-preview/${project.token}/base/a.html`;
+  const host = { host: `127.0.0.1:${s.port}` };
+  const res = await fetch(path, { headers: { ...host, authorization: `Bearer ${internal}`, "x-pacer-auth": "preview" } });
+  expect(res.status).toBe(200);
+  expectPreviewHeaders(res);
+  expect(await res.text()).toBe(BOARD);
+  // A preview kind never reaches other routes, and the internal credential is still required.
+  const other = await fetch(`http://127.0.0.1:${s.port}/v3/hello`, { headers: { ...host, authorization: `Bearer ${internal}`, "x-pacer-auth": "preview" } });
+  expect(other.status).toBe(404);
+  expect((await fetch(path, { headers: { ...host, "x-pacer-auth": "preview" } })).status).toBe(401);
 });
