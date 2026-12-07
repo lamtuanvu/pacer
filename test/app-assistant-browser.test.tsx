@@ -3349,6 +3349,24 @@ browserTest("runs_on_the_full_view_shows_it_in_the_right_panel_and_changes_it_fr
   } finally { await browser.close(); }
 }, 30_000);
 
+// D3: the status can arrive between the sheet's render and its focus, which takes the notice away just before it would be focused.
+browserTest("assistant_focuses_the_composer_whenever_its_status_arrives", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (let delay = 1; delay <= 61; delay += 4) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await page.addInitScript(ms => { (window as any).statusDelay = ms; }, delay);
+      await open(page, built, "?latescreen");
+      await page.getByRole("button", { name: "Open assistant" }).waitFor();
+      await page.evaluate(() => { const h = document.querySelector<HTMLElement>("h1,h2")!; h.tabIndex = -1; h.focus(); });
+      await page.keyboard.press("Meta+j");
+      await focused(page, 'input[aria-label="Ask pacer"]').catch(async () => { throw new Error(`status after ${delay} ms: focus on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))}`); });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 60_000);
+
 // D3 on a cold start: the sheet opens, then a lazy screen arrives and claims its heading, and the service's status is late.
 browserTest("assistant_keeps_focus_when_a_lazy_screen_mounts_or_status_arrives_after_it_opened", async () => {
   const built = await build();
