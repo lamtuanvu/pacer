@@ -11,6 +11,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 ### Fixed
 
 - pacer no longer restarts a finished task while its planner has not read the report. Each restart spent executor quota, and they could repeat every few minutes. Agents that really are waiting on each other still get reminders, now at most `max_nudges` per exchange.
+- A task's question is no longer lost when a message was already waiting for the task, or when pacer or another task messages it on its own. The messages now go out with your answer. If you retry the task instead, they go to the retry, and pacer no longer starts the old task beside it in the same worktree. The planner is still woken to answer.
 
 ## [0.21.5] - 2026-12-07
 

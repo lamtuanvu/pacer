@@ -9,6 +9,7 @@ import { heldOpenForHuman, parentOf, participantKind, taskOf } from "./participa
 import { awaitingRunAnswer, isPlannerTask, pendingLiveAnswers } from "../workflow/live-answer";
 import { effectivePolicy } from "./policy";
 import { getMessage, messagesDatabase } from "./store";
+import { waitsForAnswer } from "./closed";
 import { isClosed } from "./turns";
 import type { Message } from "./types";
 
@@ -121,7 +122,9 @@ export function analyzeLiveness(snapshot: LivenessSnapshot, now: number): Stall[
   const active = (p: string) => { const t = open.get(p)?.task; return !!t && (t.state === "queued" || t.state === "running" || !!t.pendingTurn); };
   // A message a task received is handled once the turn that received it ends: the sender waits only on a question, below.
   const handled = (m: Message) => !!taskOf(m.to) && m.status === "delivered" && !active(m.to);
-  const unread = snapshot.unread.filter(m => known(m.from) && known(m.to) && !handled(m));
+  // A task that asked holds no move until it is answered: what was sent before waits for that on purpose.
+  const waits = (m: Message) => { const n = open.get(m.to); return !!n && !n.planner && waitsForAnswer(n.task, m); };
+  const unread = snapshot.unread.filter(m => known(m.from) && known(m.to) && !handled(m) && !waits(m));
 
   // Edge A→B: A is blocked on B.
   const out = new Map<string, Set<string>>(), into = new Map<string, Set<string>>();
@@ -132,7 +135,7 @@ export function analyzeLiveness(snapshot: LivenessSnapshot, now: number): Stall[
   };
   for (const m of unread) if (!active(m.from)) edge(m.from, m.to);
   for (const q of snapshot.questions) {
-    if (active(q.from)) continue;
+    if (active(q.from) || waits(q)) continue;
     // A task that asked back has replied too: its planner or person holds the move, and a nudge would discard its question.
     const asked = open.get(q.to)?.task;
     if (!taskOf(q.from) && q.status === "delivered" && asked?.state === "needs_input" && asked.question && asked.question.answer === undefined) continue;
