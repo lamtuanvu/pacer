@@ -10,10 +10,11 @@
 // reads the operator token.
 import { z } from "zod";
 import {
-  closeSync, constants, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync,
+  closeSync, constants, fchmodSync, fstatSync, fsyncSync, readSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync,
   statSync, unlinkSync, writeSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { Database } from "bun:sqlite";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { OpDef, OpDeps } from "./ops";
 import type { Ctx } from "../types";
@@ -45,6 +46,9 @@ const INDEX_FILE = "canvas.json";
 const DEFAULT_ASSETS = "system";
 /** Export refuses projects larger than this many files (assets included). */
 const EXPORT_FILE_LIMIT = 10_000;
+/** Shared assets (fonts, images) may be larger than boards (ruling R16). */
+export const ASSET_FILE_LIMIT = 64 * 1024 * 1024;
+const COPY_CHUNK = 64 * 1024;
 
 const within = (path: string, root: string): boolean => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 
@@ -105,7 +109,7 @@ export const CANVAS_APPROVE_REFUSAL = "Setting a board's status to approved is f
 
 /** Caller checks shared by the operations and, before a call is forwarded on the
  *  operator token, by assertCallerCanInvoke: approval and the executor's worktree scope. */
-export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, unknown>, deps: OpDeps = {}): void {
+export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, unknown>, deps: OpDeps = {}, clientSide = false): void {
   if (name === "canvas.board.set" && params?.status === "approved") {
     let me: string;
     try { me = callerParticipant(ctx, deps).id; } catch { me = ""; }
@@ -114,22 +118,55 @@ export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, 
   if ((name === "canvas.project.open" || name === "canvas.project.create") && typeof params?.path === "string") assertCanvasPathAllowed(ctx, params.path);
   if (name === "canvas.project.export" && typeof params?.out === "string") assertCanvasPathAllowed(ctx, params.out);
   if (typeof params?.id === "string" && name.startsWith("canvas.") && name !== "canvas.project.list") {
-    const project = getProject(ctx, params.id);
-    if (project) assertProjectAllowed(ctx, project);
+    // A client never creates the canvas tables: it peeks read-only, and the service decides.
+    const root = clientSide ? peekProjectRoot(ctx, params.id) : getProject(ctx, params.id)?.root ?? null;
+    if (root !== null) assertRootAllowed(ctx, root);
   }
 }
 
-function assertProjectAllowed(ctx: Ctx, project: ProjectRow): void {
-  const worktree = executorWorktree(ctx);
-  if (worktree !== null && !within(project.root, worktree)) throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
+/** The stored root of a project, read without creating or migrating the store; null when unknown. */
+function peekProjectRoot(ctx: Ctx, id: string): string | null {
+  const path = join(ctx.pacerHome, "state", "tasks.db");
+  let db: Database | null = null;
+  try {
+    db = new Database(path, { readonly: true });
+    return db.query<{ root: string }, [string]>("SELECT root FROM canvas_projects WHERE id = ?").get(id)?.root ?? null;
+  } catch {
+    return null; // No store or no canvas table yet: nothing to check before forwarding.
+  } finally {
+    db?.close();
+  }
 }
 
-/** An open project the caller may act on. */
-function requireProject(ctx: Ctx, id: string): ProjectRow {
+/** The project folder's real path, or null when it cannot be resolved. */
+function realRootOf(root: string): string | null {
+  try { return realpathSync(root); } catch { return null; }
+}
+
+/**
+ * Refuses an executor whose project folder does not resolve inside its worktree. The
+ * stored root is a string; the folder or a parent may have been swapped for a link since,
+ * so the check is on the real path, and callers do their file work on that same path.
+ */
+function assertRootAllowed(ctx: Ctx, root: string): string | null {
+  const real = realRootOf(root);
+  const worktree = executorWorktree(ctx);
+  if (worktree !== null && (real === null || !within(real, worktree))) throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
+  return real;
+}
+
+/** An open project the caller may act on, with its folder's real path (null when the folder is gone). */
+function requireProject(ctx: Ctx, id: string): { project: ProjectRow; realRoot: string | null } {
   const project = getProject(ctx, id);
   if (!project || !project.token) throw new CoreError("not_found", `unknown canvas project ${id}`);
-  assertProjectAllowed(ctx, project);
-  return project;
+  return { project, realRoot: assertRootAllowed(ctx, project.root) };
+}
+
+/** As requireProject, for operations that touch the project's files. */
+function requireProjectFiles(ctx: Ctx, id: string): { project: ProjectRow; root: string } {
+  const { project, realRoot } = requireProject(ctx, id);
+  if (realRoot === null) throw new CoreError("not_found", "project folder not found");
+  return { project, root: realRoot };
 }
 
 /** The repository toplevel containing `dir` (the nearest folder with a `.git` entry), or null. */
@@ -160,12 +197,12 @@ const previewUrl = (project: ProjectRow, board: BoardState): string =>
   `${previewBase(project)}${encodeURIComponent(board.view)}/${board.file.split(/[/\\]/).map(encodeURIComponent).join("/")}`;
 
 /** Current state with a fresh rev, checked against the caller's expect_rev. */
-function currentIndex(ctx: Ctx, project: ProjectRow, rev: number): CanvasIndex {
+function currentIndex(ctx: Ctx, project: ProjectRow, root: string, rev: number): CanvasIndex {
   const state = projectState(ctx, project.id);
   if (state.project.rev !== rev) {
     throw new CoreError("conflict", `canvas project ${project.id} is at revision ${state.project.rev}, not ${rev}`);
   }
-  const index = readIndexFile(project.root);
+  const index = readIndexFile(root);
   if (!index.ok) throw new CoreError("invalid_input", `canvas.json cannot be changed until it is fixed: ${index.error}`);
   return index.index;
 }
@@ -196,7 +233,14 @@ function writeAtomic(dest: string, bytes: Uint8Array): void {
     if (e instanceof CoreError) throw e;
   }
   const tmp = join(dirname(dest), `.${basename(dest)}.${randomBytes(6).toString("hex")}.tmp`);
-  const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  let fd: number;
+  try {
+    fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") throw new CoreError("not_found", "the board's folder no longer exists");
+    throw e;
+  }
   try {
     let off = 0;
     while (off < bytes.length) off += writeSync(fd, bytes, off, bytes.length - off);
@@ -233,10 +277,31 @@ function assetFiles(root: string, assets: string): string[] {
   return out;
 }
 
-/** Copies one project file through the jail into `out`, never following links on either side. */
-function copyOut(root: string, rel: string, out: string): void {
-  const read = readBoardFile(root, rel);
-  if ("tooLarge" in read) throw new CoreError("too_large", `${rel} is larger than ${BOARD_FILE_LIMIT} bytes`);
+/** Opens an asset inside the project for reading: no links, a regular file with one link, at most ASSET_FILE_LIMIT bytes. */
+function openAsset(root: string, rel: string): { fd: number; size: number } {
+  let fd: number;
+  try {
+    fd = openSync(resolveInProject(root, rel), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (e) {
+    if (e instanceof CoreError) throw e;
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") throw new CoreError("not_found", `${rel} not found`);
+    throw new CoreError("invalid_input", `${rel} must be a regular file inside the project`);
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) throw new CoreError("invalid_input", `${rel} must be a regular file inside the project`);
+    if (st.nlink > 1) throw new CoreError("invalid_input", `${rel} has multiple hard links and may point outside the project`);
+    if (st.size > ASSET_FILE_LIMIT) throw new CoreError("too_large", `${rel} is larger than ${ASSET_FILE_LIMIT} bytes`);
+    return { fd, size: st.size };
+  } catch (e) {
+    closeSync(fd);
+    throw e;
+  }
+}
+
+/** Creates `out/<rel>` and its folders exclusively, never following links. */
+function createOut(out: string, rel: string): number {
   const parts = rel.split("/");
   let dir = out;
   for (const part of parts.slice(0, -1)) {
@@ -247,20 +312,49 @@ function copyOut(root: string, rel: string, out: string): void {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST" || !lstatSync(dir).isDirectory()) throw new CoreError("conflict", `export target changed while writing: ${dir}`);
     }
   }
-  const fd = openSync(join(dir, parts.at(-1)!), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+  return openSync(join(dir, parts.at(-1)!), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+}
+
+const writeAll = (fd: number, bytes: Uint8Array): void => {
+  let off = 0;
+  while (off < bytes.length) off += writeSync(fd, bytes, off, bytes.length - off);
+};
+
+/** Copies one index or board file through the jail (board cap) into `out`. */
+function copyBoard(root: string, rel: string, out: string): void {
+  const read = readBoardFile(root, rel);
+  if ("tooLarge" in read) throw new CoreError("too_large", `${rel} is larger than ${BOARD_FILE_LIMIT} bytes`);
+  const fd = createOut(out, rel);
+  try { writeAll(fd, read.bytes); } finally { closeSync(fd); }
+}
+
+/** Streams one asset through the jail (asset cap) into `out`; never more bytes than the cap. */
+function copyAsset(root: string, rel: string, out: string): void {
+  const src = openAsset(root, rel);
   try {
-    let off = 0;
-    while (off < read.bytes.length) off += writeSync(fd, read.bytes, off, read.bytes.length - off);
+    const fd = createOut(out, rel);
+    try {
+      const buf = Buffer.allocUnsafe(COPY_CHUNK);
+      let total = 0;
+      for (;;) {
+        const n = readSync(src.fd, buf, 0, COPY_CHUNK, null);
+        if (n === 0) break;
+        total += n;
+        if (total > ASSET_FILE_LIMIT) throw new CoreError("too_large", `${rel} is larger than ${ASSET_FILE_LIMIT} bytes`);
+        writeAll(fd, buf.subarray(0, n));
+      }
+    } finally {
+      closeSync(fd);
+    }
   } finally {
-    closeSync(fd);
+    closeSync(src.fd);
   }
 }
 
-function exportProject(project: ProjectRow, outPath: string): { out: string; files: number } {
-  const index = readIndexFile(project.root);
+function exportProject(root: string, outPath: string): { out: string; files: number } {
+  const index = readIndexFile(root);
   if (!index.ok) throw new CoreError("invalid_input", `canvas.json cannot be exported until it is fixed: ${index.error}`);
   const out = realOrAncestor(outPath);
-  const root = realpathSync(project.root);
   if (within(out, root)) throw new CoreError("invalid_input", "the export folder must be outside the project folder");
   try {
     const st = lstatSync(out);
@@ -270,14 +364,14 @@ function exportProject(project: ProjectRow, outPath: string): { out: string; fil
     if (e instanceof CoreError) throw e;
     mkdirSync(out, { recursive: true, mode: 0o755 });
   }
-  const files = new Set<string>([INDEX_FILE]);
-  for (const b of index.index.boards) files.add(b.file.replace(/\\/g, "/"));
-  for (const f of assetFiles(root, index.index.assets ?? DEFAULT_ASSETS)) files.add(f);
-  if (files.size > EXPORT_FILE_LIMIT) throw new CoreError("too_large", `export is limited to ${EXPORT_FILE_LIMIT} files`);
+  const boards = new Set<string>([INDEX_FILE]);
+  for (const b of index.index.boards) boards.add(b.file.replace(/\\/g, "/"));
+  const assets = assetFiles(root, index.index.assets ?? DEFAULT_ASSETS).filter(f => !boards.has(f));
+  if (boards.size + assets.length > EXPORT_FILE_LIMIT) throw new CoreError("too_large", `export is limited to ${EXPORT_FILE_LIMIT} files`);
   let written = 0;
-  for (const rel of files) {
+  for (const [rel, asset] of [...[...boards].map(f => [f, false] as const), ...assets.map(f => [f, true] as const)]) {
     try {
-      copyOut(root, rel, out);
+      if (asset) copyAsset(root, rel, out); else copyBoard(root, rel, out);
       written++;
     } catch (e) {
       // A board listed in the index whose file is missing is skipped; anything else fails the export.
@@ -317,7 +411,11 @@ export const canvasOps: Record<string, OpDef> = {
     params: z.object({}),
     handler: (ctx) => {
       const worktree = executorWorktree(ctx);
-      const projects = listProjects(ctx).filter(p => worktree === null || within(p.root, worktree));
+      const projects = listProjects(ctx).filter(p => {
+        if (worktree === null) return true;
+        const real = realRootOf(p.root);
+        return real !== null && within(real, worktree);
+      });
       return { projects: projects.map(p => summary(ctx, p)) };
     },
   }),
@@ -347,7 +445,8 @@ export const canvasOps: Record<string, OpDef> = {
       try { lstatSync(join(root, INDEX_FILE)); } catch { exists = false; }
       if (exists) throw new CoreError("conflict", "this folder already has a canvas.json; open it instead");
       const project = openRoot(ctx, root, p.name);
-      writeProjectIndex(ctx, project.id, undefined, { v: 1, name: p.name, boards: [] });
+      // The opened row's rev: a concurrent create of the same folder gets conflict.
+      writeProjectIndex(ctx, project.id, project.rev, { v: 1, name: p.name, boards: [] }, root);
       return settled(ctx, project.id);
     },
   }),
@@ -375,9 +474,9 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent. Nothing else is copied; links are not followed.",
     params: z.object({ id: projectId, out: absPath }),
     handler: (ctx, p) => {
-      const project = requireProject(ctx, p.id);
+      const { root } = requireProjectFiles(ctx, p.id);
       assertCanvasPathAllowed(ctx, p.out);
-      return exportProject(project, p.out);
+      return exportProject(root, p.out);
     },
   }),
   "canvas.board.list": op({
@@ -404,9 +503,9 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant.",
     params: boardSet,
     handler: async (ctx, p, deps) => {
-      const project = requireProject(ctx, p.id);
+      const { project, root } = requireProjectFiles(ctx, p.id);
       assertCanvasCall(ctx, "canvas.board.set", p, deps);
-      const index = currentIndex(ctx, project, p.expect_rev);
+      const index = currentIndex(ctx, project, root, p.expect_rev);
       const entry = { ...findEntry(index, p.board) };
       if (p.title !== undefined) entry.title = p.title;
       if (p.x !== undefined) entry.x = p.x;
@@ -418,7 +517,7 @@ export const canvasOps: Record<string, OpDef> = {
       if (p.viewport !== undefined) { if (p.viewport === null) delete entry.viewport; else entry.viewport = p.viewport; }
       if (p.variant_of !== undefined) { if (p.variant_of === null) delete entry.variantOf; else entry.variantOf = p.variant_of; }
       const next = validIndex({ ...index, boards: index.boards.map(b => (b.id === p.board ? entry : b)) });
-      writeProjectIndex(ctx, p.id, p.expect_rev, next);
+      writeProjectIndex(ctx, p.id, p.expect_rev, next, root);
       return settled(ctx, p.id);
     },
   }),
@@ -426,15 +525,15 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.",
     params: z.object({ id: projectId, board: boardId, expect_rev: expectRev }),
     handler: async (ctx, p) => {
-      const project = requireProject(ctx, p.id);
-      const index = currentIndex(ctx, project, p.expect_rev);
+      const { project, root } = requireProjectFiles(ctx, p.id);
+      const index = currentIndex(ctx, project, root, p.expect_rev);
       findEntry(index, p.board);
       const boards = index.boards.filter(b => b.id !== p.board).map(b => {
         if (b.variantOf !== p.board) return b;
         const { variantOf: _gone, ...rest } = b;
         return rest;
       });
-      writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards }));
+      writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards }), root);
       return settled(ctx, p.id);
     },
   }),
@@ -454,15 +553,16 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev.",
     params: z.object({ id: projectId, board: boardId, hash, expect_rev: expectRev }),
     handler: async (ctx, p) => {
-      const project = requireProject(ctx, p.id);
-      const index = currentIndex(ctx, project, p.expect_rev);
+      const { project, root } = requireProjectFiles(ctx, p.id);
+      const index = currentIndex(ctx, project, root, p.expect_rev);
       const entry = findEntry(index, p.board);
-      if (!listRevisions(ctx, p.id, entry.file).some(r => r.hash === p.hash)) {
-        throw new CoreError("not_found", `no revision ${p.hash} of ${entry.file}`);
+      // Base-view revisions only: a task's content reaches base by review and merge (ruling R15).
+      if (!listRevisions(ctx, p.id, entry.file, BASE_VIEW).some(r => r.hash === p.hash)) {
+        throw new CoreError("not_found", `no base revision ${p.hash} of ${entry.file}`);
       }
       const bytes = readBlob(ctx, p.hash);
       if (!bytes) throw new CoreError("not_found", `revision ${p.hash} content is missing`);
-      const dest = resolveInProject(project.root, entry.file);
+      const dest = resolveInProject(root, entry.file);
       bumpProject(ctx, p.id, p.expect_rev);
       writeAtomic(dest, bytes);
       recordRevision(ctx, { projectId: p.id, view: BASE_VIEW, file: entry.file, hash: p.hash, author: "restore", at: Date.now() }, bytes);

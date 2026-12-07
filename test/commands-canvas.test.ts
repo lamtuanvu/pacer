@@ -7,6 +7,7 @@ import { findCommand } from "../src/commands";
 import { canvasCmd } from "../src/commands/canvas";
 import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
+import { createTask, updateTask } from "../src/tasks/store";
 
 const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id>";
 const HUMAN = { participant: "human" };
@@ -164,4 +165,24 @@ test("board set --variant-of sets and none clears", async () => {
   expect(JSON.parse(set.out).boards.find((b: { id: string }) => b.id === "b").variantOf).toBe("a");
   const clear = await canvasCmd(["board", "set", id, "b", "--variant-of", "none", "--json"], ctx);
   expect(JSON.parse(clear.out).boards.find((b: { id: string }) => b.id === "b").variantOf).toBeUndefined();
+});
+
+test("a person at a plain terminal approves; an executor shell is refused", async () => {
+  const { ctx, root, id } = await fixture();
+  const refused = await canvasCmd(["board", "set", id, "a", "--status", "approved"], ctx, { isTTY: false });
+  expect(refused.code).toBe(2);
+  const approved = await canvasCmd(["board", "set", id, "a", "--status", "approved", "--json"], ctx, { isTTY: true });
+  expect(approved.code).toBe(0);
+  expect(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")).boards[0].status).toBe("approved");
+
+  // An executor whose worktree holds the project: only the approval is refused.
+  const task = createTask(ctx, { brief: { goal: "design", repo: root }, kind: null, requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, task.id, t => { t.state = "running"; t.worktree = join(root, "..", ".."); });
+  const executor: Ctx = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: task.id } };
+  const exec = await canvasCmd(["board", "set", id, "b", "--status", "approved"], executor, { isTTY: true });
+  expect(exec.code).toBe(2);
+  expect(exec.err).toContain("approved");
+  const planner: Ctx = { ...ctx, env: { ...ctx.env, CLAUDECODE: "1" } };
+  expect((await canvasCmd(["board", "set", id, "b", "--status", "approved"], planner, { isTTY: true })).code).toBe(2);
+  expect(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")).boards[1].status).toBe("draft");
 });

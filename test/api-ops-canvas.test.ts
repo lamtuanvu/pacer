@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { Database } from "bun:sqlite";
 import { join, relative } from "node:path";
 import { callOp } from "../src/api/ops";
 import { eventsSince } from "../src/api/events";
 import { helloBody } from "../src/api/protocol";
 import { V3_ONLY_OPS, v2Hello } from "../src/api/v2-compat";
 import { assertCallerCanInvoke } from "../src/api/caller-policy";
-import { listRevisions } from "../src/canvas/store";
+import { listRevisions, recordRevision } from "../src/canvas/store";
 import type { ProjectState, BoardState } from "../src/canvas/scan";
 import { createTask, updateTask } from "../src/tasks/store";
 import type { Ctx } from "../src/types";
@@ -243,4 +245,121 @@ test("hello lists every canvas operation and event kind, v3 only", () => {
   expect(hello.events).toContain("canvas_project");
   expect(hello.events).toContain("canvas_board");
   expect(v2Hello().events).not.toContain("canvas_board");
+});
+
+// ---- Fix round 1 ----
+
+/** An executor whose worktree holds an opened project; plus a project outside it. */
+async function executorSetup() {
+  const ctx = fakeCtx();
+  const worktree = realpathSync(tmpDir());
+  const mineRoot = join(worktree, "design", "app");
+  const outsideBase = realpathSync(tmpDir());
+  const outsideRoot = join(outsideBase, "design", "app");
+  for (const root of [mineRoot, outsideRoot]) {
+    mkdirSync(join(root, "system"), { recursive: true });
+    writeFileSync(join(root, "canvas.json"), JSON.stringify({ v: 1, name: root === mineRoot ? "Mine" : "Outside", boards: [entry("a")] }));
+    writeFileSync(join(root, "a.html"), root === mineRoot ? "<p>mine</p>" : "<p>outside</p>");
+  }
+  const task = createTask(ctx, { brief: { goal: "design", repo: worktree }, kind: null, requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, task.id, t => { t.state = "running"; t.worktree = worktree; });
+  const executor: Ctx = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: task.id } };
+  const mine = await callOp(executor, "canvas.project.open", { path: mineRoot }) as ProjectState;
+  const outside = await callOp(ctx, "canvas.project.open", { path: outsideRoot }, HUMAN) as ProjectState;
+  return { ctx, executor, worktree, mineRoot, outsideBase, outsideRoot, mine, outside };
+}
+
+test("executor scope covers every mutating op and the export target", async () => {
+  const { ctx, executor, worktree, outside, mine } = await executorSetup();
+  const id = outside.project.id, rev = outside.project.rev;
+  const hash = listRevisions(ctx, id, "a.html", "base")[0]!.hash;
+  await rejects(callOp(executor, "canvas.board.set", { id, board: "a", expect_rev: rev, title: "x" }), "not_allowed");
+  await rejects(callOp(executor, "canvas.board.remove", { id, board: "a", expect_rev: rev }), "not_allowed");
+  await rejects(callOp(executor, "canvas.board.restore", { id, board: "a", hash, expect_rev: rev }), "not_allowed");
+  await rejects(callOp(executor, "canvas.project.export", { id, out: join(worktree, "out-1") }), "not_allowed");
+  // Its own project, exported outside the worktree.
+  await rejects(callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(realpathSync(tmpDir()), "out") }), "not_allowed");
+  expect(await callOp(executor, "canvas.project.export", { id: mine.project.id, out: join(worktree, "out-2") })).toEqual({ out: join(worktree, "out-2"), files: 2 });
+  expect(readFileSync(join(outside.project.root, "canvas.json"), "utf8")).toContain("Outside");
+});
+
+test("a worktree folder swapped for a link to an outside project is refused on the real path", async () => {
+  const { ctx, executor, worktree, outsideBase, outsideRoot, mine } = await executorSetup();
+  const id = mine.project.id;
+  const hash = listRevisions(ctx, id, "a.html", "base")[0]!.hash;
+  const before = readFileSync(join(outsideRoot, "canvas.json"), "utf8");
+  // The stored root still reads <worktree>/design/app; on disk it now leads outside.
+  renameSync(join(worktree, "design"), join(worktree, "design-moved"));
+  symlinkSync(join(outsideBase, "design"), join(worktree, "design"));
+  const rev = getRev(ctx, id);
+  await rejects(callOp(executor, "canvas.board.set", { id, board: "a", expect_rev: rev, title: "pwned" }), "not_allowed");
+  await rejects(callOp(executor, "canvas.board.restore", { id, board: "a", hash, expect_rev: rev }), "not_allowed");
+  await rejects(callOp(executor, "canvas.project.export", { id, out: join(worktree, "leak") }), "not_allowed");
+  expect(readFileSync(join(outsideRoot, "canvas.json"), "utf8")).toBe(before);
+  expect(readFileSync(join(outsideRoot, "a.html"), "utf8")).toBe("<p>outside</p>");
+  expect(existsSync(join(worktree, "leak"))).toBe(false);
+});
+
+const getRev = (ctx: Ctx, id: string): number =>
+  (new Database(join(ctx.pacerHome, "state", "tasks.db"), { readonly: true })
+    .query<{ rev: number }, [string]>("SELECT rev FROM canvas_projects WHERE id = ?").get(id)!).rev;
+
+test("two creates of one folder: one wins, the other gets conflict", async () => {
+  const ctx = fakeCtx();
+  const path = join(realpathSync(tmpDir()), "design", "race");
+  const results = await Promise.allSettled([
+    callOp(ctx, "canvas.project.create", { path, name: "One" }, HUMAN),
+    callOp(ctx, "canvas.project.create", { path, name: "Two" }, HUMAN),
+  ]);
+  expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+  const failed = results.find(r => r.status === "rejected") as PromiseRejectedResult;
+  expect((failed.reason as { code: string }).code).toBe("conflict");
+});
+
+test("restore accepts only revisions recorded in the base view", async () => {
+  const { ctx, id, root } = await fixture();
+  const bytes = new TextEncoder().encode("<p>from a task</p>");
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  recordRevision(ctx, { projectId: id, view: "task:t-20261207-000000-abcd", file: "a.html", hash, author: "codex", at: Date.now() }, bytes);
+  const rev = (await callOp(ctx, "canvas.project.get", { id }) as Got).project.rev;
+  await rejects(callOp(ctx, "canvas.board.restore", { id, board: "a", hash, expect_rev: rev }), "not_found");
+  expect(readFileSync(join(root, "a.html"), "utf8")).toBe("<p>a one</p>");
+});
+
+test("restore into a board folder that is gone is a typed not_found", async () => {
+  const ctx = fakeCtx();
+  const root = join(realpathSync(tmpDir()), "design", "app");
+  mkdirSync(join(root, "sub"), { recursive: true });
+  writeFileSync(join(root, "canvas.json"), JSON.stringify({ v: 1, name: "App", boards: [{ ...entry("c"), file: "sub/c.html" }] }));
+  writeFileSync(join(root, "sub", "c.html"), "<p>c</p>");
+  const state = await callOp(ctx, "canvas.project.open", { path: root }, HUMAN) as ProjectState;
+  const id = state.project.id;
+  const hash = listRevisions(ctx, id, "sub/c.html", "base")[0]!.hash;
+  rmSync(join(root, "sub"), { recursive: true });
+  const rev = (await callOp(ctx, "canvas.project.get", { id }) as Got).project.rev;
+  await rejects(callOp(ctx, "canvas.board.restore", { id, board: "c", hash, expect_rev: rev }), "not_found");
+});
+
+test("export copies a 6 MiB asset (assets have their own 64 MiB cap)", async () => {
+  const { ctx, root, id } = await fixture();
+  const big = Buffer.alloc(6 * 1024 * 1024, 7);
+  writeFileSync(join(root, "system", "photo.png"), big);
+  const out = join(realpathSync(tmpDir()), "export");
+  const result = await callOp(ctx, "canvas.project.export", { id, out }) as { files: number };
+  expect(result.files).toBe(5);
+  expect(statSync(join(out, "system", "photo.png")).size).toBe(big.length);
+});
+
+test("the client-side check never creates the canvas tables", () => {
+  const ctx = fakeCtx();
+  const worktree = realpathSync(tmpDir());
+  const task = createTask(ctx, { brief: { goal: "design", repo: worktree }, kind: null, requestedExecutor: null, timeoutS: 600 });
+  updateTask(ctx, task.id, t => { t.state = "running"; t.worktree = worktree; });
+  const executor: Ctx = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor", PACER_TASK_ID: task.id } };
+  const db = join(ctx.pacerHome, "state", "tasks.db");
+  const tables = () => new Database(db, { readonly: true }).query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE name LIKE 'canvas_%'").all();
+  expect(tables()).toEqual([]);
+  assertCallerCanInvoke(executor, "canvas.board.list", { id: "cnv_aaaaaaaaaa" });
+  assertCallerCanInvoke(executor, "canvas.project.get", { id: "cnv_aaaaaaaaaa" });
+  expect(tables()).toEqual([]);
 });

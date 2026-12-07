@@ -7,6 +7,7 @@ import { assertCallerCanInvoke } from "../api/caller-policy";
 import { callOp, type OpDeps } from "../api/ops";
 import type { BoardState, ProjectState } from "../canvas/scan";
 import type { ProjectRow, RevisionRow } from "../canvas/store";
+import { localHuman } from "../messaging/participants";
 import type { Ctx } from "../types";
 import { commandArgs } from "./accounts";
 import type { Command, Result } from "./types";
@@ -15,11 +16,22 @@ import { terminalJson, terminalLine, terminalText } from "./terminal-text";
 const USAGE = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id>";
 
 /** Test hook: sees every operation call in order. */
-export interface CanvasDeps extends OpDeps { onCall?: (op: string, params: Record<string, unknown>) => void }
+export interface CanvasDeps extends OpDeps {
+  onCall?: (op: string, params: Record<string, unknown>) => void;
+  /** Test hook: whether stdin is a terminal, for the local-human check. */
+  isTTY?: boolean;
+}
 
 async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps: CanvasDeps): Promise<unknown> {
   deps.onCall?.(op, params);
   assertCallerCanInvoke(ctx, op, params);
+  // Approving is the person's. A person at a plain terminal (no executor, task or planner
+  // session) is the local human, as for `pacer review` and `pacer msg confirm`: the call
+  // runs in this process as `human`, because a forwarded call cannot carry that identity.
+  if (op === "canvas.board.set" && params.status === "approved") {
+    const human = localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY);
+    if (human) return callOp(ctx, op, params, { ...deps, participant: human });
+  }
   if (ctx.env.PACER_API === "inprocess") return callOp(ctx, op, params, deps);
   const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
   try {

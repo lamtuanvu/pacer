@@ -74,7 +74,7 @@ export function assertCallerCanInvoke(ctx: Ctx, name: string, params: Record<str
   // Canvas: approving is person-only and projects are limited to the executor's own worktree.
   // The service checks again, but a call forwarded on the operator token reaches it as a non-executor.
   if (name.startsWith('canvas.')) {
-    try { assertCanvasCall(ctx, name, params); }
+    try { assertCanvasCall(ctx, name, params, {}, true); }
     catch (e) { if (e instanceof CoreError) throw new ApiError(e.code as ApiErrorCode, e.message); throw e; }
   }
   const launches = ['account.usage.check', 'task.delegate', 'task.retry', 'task.retry_all', 'task.answer', 'task.send', 'session.create', 'session.resume', 'task.takeover', 'strategy.build', 'onboarding.try', 'doctor.fix.delegate'];

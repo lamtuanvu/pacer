@@ -285,15 +285,17 @@ export function projectState(ctx: Ctx, projectId: string): ProjectState {
  * Writes `canvas.json` for an operation: checks `expectRev` and moves `rev` once,
  * records the new index hash with it, then writes the file, so the next scan sees
  * pacer's own write and does not move `rev` again. Throws `conflict` on a stale rev.
+ * `root`: the project folder's real path as the caller already checked it; defaults to
+ * the stored root.
  */
-export function writeProjectIndex(ctx: Ctx, projectId: string, expectRev: number | undefined, index: CanvasIndex): ProjectRow {
+export function writeProjectIndex(ctx: Ctx, projectId: string, expectRev: number | undefined, index: CanvasIndex, root?: string): ProjectRow {
   const project = getProject(ctx, projectId);
   if (!project) throw new CoreError("not_found", `unknown canvas project ${projectId}`);
   // The same serialization writeIndexFile uses; checked against the file below.
   const expected = sha256(`${JSON.stringify(index, null, 2)}\n`);
   const bumped = bumpProject(ctx, projectId, expectRev, { indexError: null, indexHash: expected });
-  writeIndexFile(project.root, index);
-  const actual = readIndex(project.root).hash;
+  writeIndexFile(root ?? project.root, index);
+  const actual = readIndex(root ?? project.root).hash;
   if (actual !== expected) {
     setIndexHash(ctx, projectId, actual);
     return { ...bumped, indexHash: actual };
