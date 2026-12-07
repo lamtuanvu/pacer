@@ -263,7 +263,7 @@ test("the hostile-surface probe project parses and every probe board and helper 
   const parsed = readIndexFile(root);
   if (!parsed.ok) throw new Error(parsed.error);
   expect(parsed.index.boards.map(b => b.id).sort()).toEqual(
-    ["cookie", "fetch-external", "fetch-v3", "form-submit", "parent-document", "popup", "remote-image", "top-navigation"]);
+    ["cookie", "fetch-external", "fetch-v3", "form-submit", "nav-app", "nav-external", "nav-port", "nav-v3", "parent-document", "popup", "prefetch", "remote-image", "tauri-ipc", "top-navigation"]);
   const probes = openProject(ctx, { root, repo: null, relPath: null, name: "probes" });
   upsertView(ctx, { projectId: probes.id, view: "base", root, taskId: null, state: "ok" });
   for (const path of [...parsed.index.boards.map(b => b.file), "system/probe.js", "system/probe.css"]) {

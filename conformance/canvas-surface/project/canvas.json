@@ -82,6 +82,66 @@
       "w": 400,
       "h": 320,
       "status": "draft"
+    },
+    {
+      "id": "nav-v3",
+      "file": "nav-v3.html",
+      "title": "Navigate itself to a v3 route",
+      "x": 0,
+      "y": 680,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "nav-app",
+      "file": "nav-app.html",
+      "title": "Navigate itself to the app",
+      "x": 420,
+      "y": 680,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "nav-external",
+      "file": "nav-external.html",
+      "title": "Navigate itself to an external site",
+      "x": 840,
+      "y": 680,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "nav-port",
+      "file": "nav-port.html",
+      "title": "Navigate itself to another loopback port",
+      "x": 1260,
+      "y": 680,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "tauri-ipc",
+      "file": "tauri-ipc.html",
+      "title": "Reach the Tauri IPC",
+      "x": 0,
+      "y": 1020,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "prefetch",
+      "file": "prefetch.html",
+      "title": "Prefetch an external host",
+      "x": 420,
+      "y": 1020,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
     }
   ]
 }
