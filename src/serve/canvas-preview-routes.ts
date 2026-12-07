@@ -7,13 +7,19 @@
 import { timingSafeEqual } from "node:crypto";
 import { posix } from "node:path";
 import { BRIDGE_SOURCE } from "../canvas/bridge";
+import { GUARD_SOURCE, defuse } from "../canvas/guard";
 import { ASSET_FILE_LIMIT, readBoardFile, readIndexFile } from "../canvas/files";
 import type { CanvasIndex } from "../canvas/schema";
 import { listProjects, listRevisions, listViews, readBlob, viewIndex, type ProjectRow } from "../canvas/store";
 import { VIEW_PATTERN } from "../canvas/views";
 import type { Ctx } from "../types";
 
-export const PREVIEW_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'";
+export const PREVIEW_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; require-trusted-types-for 'script'; trusted-types default";
+/** For every file that is not a board: opened as a page (an SVG, say) it runs no script at all. */
+export const ASSET_CSP = PREVIEW_CSP.replace("sandbox allow-scripts", "sandbox").replace("script-src 'unsafe-inline' 'self'", "script-src 'none'");
+/** Chromium: the document, and any frame in it, connects only to the service it came from. Unlike the CSP this covers
+ *  WebRTC, `srcdoc` frames, connection hints and the connections a blocked navigation would open. */
+export const CONNECTION_ALLOWLIST = "(response-origin)";
 
 const PREFIX = "/canvas-preview";
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -39,9 +45,12 @@ const TYPES: Record<string, string> = {
   otf: "font/otf",
 };
 
-function securityHeaders(): Record<string, string> {
+function securityHeaders(csp = PREVIEW_CSP): Record<string, string> {
   return {
-    "Content-Security-Policy": PREVIEW_CSP,
+    "Content-Security-Policy": csp,
+    "Connection-Allowlist": CONNECTION_ALLOWLIST,
+    // A looked-up name can carry data out; no engine may resolve the names in a board's links ahead of a click.
+    "X-DNS-Prefetch-Control": "off",
     "X-Content-Type-Options": "nosniff",
     // Opaque-origin (sandboxed) boards load their own scripts, styles and images as cross-origin
     // no-cors requests; same-origin CORP would block them. The path token stays the only key.
@@ -54,8 +63,7 @@ function securityHeaders(): Record<string, string> {
 const empty = (status: number): Response => new Response(null, { status, headers: securityHeaders() });
 const notFound = (): Response => empty(404);
 
-const BRIDGE_TAG = Buffer.from(`<script>${BRIDGE_SOURCE}</script>`);
-const SCAN_LIMIT = 64 * 1024;
+const HEAD_TAGS = Buffer.from(`<script>${GUARD_SOURCE}</script><script>${BRIDGE_SOURCE}</script>`);
 
 /** Index after the whitespace and comments at `i`, or -1 when a comment has no end in `p`. Comments end
  *  as the HTML tokenizer reads them: `<!-->` and `<!--->` at once, otherwise at the first `-->` or `--!>`.
@@ -73,57 +81,31 @@ function skipLead(p: string, i: number): number {
   }
 }
 
-/** Index after the open tag `<name ...>` at `i` (the name ends at whitespace, `/` or `>`), or -1.
- *  A `>` inside a quoted attribute value does not end the tag. */
-function openTagEnd(p: string, i: number, name: string): number {
-  if (p.slice(i, i + name.length + 1).toLowerCase() !== `<${name}`) return -1;
-  const next = p[i + name.length + 1];
-  if (next === undefined || !" \t\n\f\r/>".includes(next)) return -1;
-  let value = false, quote = "";
-  for (let k = i + name.length + 1; k < p.length; k++) {
-    const c = p[k]!;
-    if (quote) { if (c === quote) { quote = ""; value = false; } continue; }
-    if (c === ">") return k + 1;
-    if (value && (c === '"' || c === "'")) quote = c;
-    else if (c === "=") value = true;
-    else if (!" \t\n\f\r".includes(c)) value = false;
-  }
-  return -1;
-}
-
-/** Where the bridge goes: right after the head open tag, else right after the doctype, never before
- *  a doctype (that would put the board in quirks mode). With no doctype it goes first, after any BOM.
- *  Returns -1 when the bridge must not be added: a UTF-16 or UTF-32 BOM (the splice would garble the
- *  board), or a leading comment or doctype that does not end within the scanned prefix. The scan is a
- *  linear pass over leading tokens only; it never looks inside script or style text. */
-function bridgeOffset(html: Uint8Array): number {
-  if (html.length >= 2 && ((html[0] === 0xff && html[1] === 0xfe) || (html[0] === 0xfe && html[1] === 0xff))) return -1;
-  const p = Buffer.from(html.subarray(0, SCAN_LIMIT)).toString("latin1");
+/** Where the guard and the bridge go: right after the doctype, else first (after any BOM). Nothing before that point can
+ *  run script: the prefix holds only whitespace, comments and a doctype, which ends at its first `>` whatever is quoted in
+ *  it. They are never put before a doctype the scan can find (that would put the board in quirks mode), nor after any
+ *  other tag: where a hostile tag ends is a question the browser may answer differently. */
+function headOffset(p: string): number {
   const bom = p.startsWith("\xEF\xBB\xBF") ? 3 : 0;
-  const truncated = html.length > p.length;
   const start = skipLead(p, bom);
-  if (start < 0 || (truncated && start >= p.length)) return -1;
-  if (p.slice(start, start + 9).toLowerCase() !== "<!doctype" || !" \t\n\f\r>".includes(p[start + 9] ?? "x")) return bom;
+  if (start < 0 || !/^<!doctype[ \t\n\f\r>]/i.test(p.slice(start, start + 10))) return bom;
   const gt = p.indexOf(">", start);
-  if (gt < 0) return -1;
-  const after = gt + 1;
-  let i = skipLead(p, after);
-  if (i < 0) return after;
-  const html0 = openTagEnd(p, i, "html");
-  if (html0 >= 0) { i = skipLead(p, html0); if (i < 0) return after; }
-  const head = openTagEnd(p, i, "head");
-  return head >= 0 ? head : after;
+  return gt < 0 ? bom : gt + 1;
 }
 
-function withBridge(html: Uint8Array): Uint8Array {
-  const at = bridgeOffset(html);
-  if (at < 0) return html;
-  return Buffer.concat([html.subarray(0, at), BRIDGE_TAG, html.subarray(at)]);
+/** Every HTML response carries the guard. A UTF-16 page (its byte order mark outranks the Content-Type) is made UTF-8
+ *  first, as nothing could be added to it or removed from it otherwise. */
+function withScripts(html: Uint8Array): Uint8Array {
+  const utf16 = html[0] === 0xff && html[1] === 0xfe ? "utf-16le" : html[0] === 0xfe && html[1] === 0xff ? "utf-16be" : null;
+  const bytes = utf16 ? Buffer.from(new TextDecoder(utf16).decode(html)) : html;
+  const p = Buffer.from(bytes).toString("latin1");
+  const at = headOffset(p);
+  return Buffer.concat([Buffer.from(p.slice(0, at), "latin1"), HEAD_TAGS, Buffer.from(defuse(p.slice(at)), "latin1")]);
 }
 
-function ok(bytes: Uint8Array, type: string, head: boolean): Response {
-  const body = type.startsWith("text/html") ? withBridge(bytes) : bytes;
-  const headers: Record<string, string> = { ...securityHeaders(), "Content-Type": type };
+function ok(bytes: Uint8Array, type: string, board: boolean, head: boolean): Response {
+  const body = type.startsWith("text/html") ? withScripts(bytes) : bytes;
+  const headers: Record<string, string> = { ...securityHeaders(board ? PREVIEW_CSP : ASSET_CSP), "Content-Type": type };
   if (head) headers["Content-Length"] = String(body.length);
   return new Response(head ? null : new Uint8Array(body), { status: 200, headers });
 }
@@ -200,12 +182,12 @@ function serve(req: Request, ctx: Ctx, url: URL): Response {
     const recorded = [...files].some(file => listRevisions(ctx, project.id, file).some(r => r.hash === rev));
     if (!recorded) return notFound();
     const blob = readBlob(ctx, rev);
-    return blob ? ok(blob, type, head) : notFound();
+    return blob ? ok(blob, type, true, head) : notFound();
   }
   // Boards keep the 5 MiB board cap; shared assets use the 64 MiB asset cap, as export does.
   const file = target.board === null ? readBoardFile(view.root, rel, ASSET_FILE_LIMIT) : readBoardFile(view.root, rel);
   if ("tooLarge" in file) return notFound();
-  return ok(file.bytes, type, head);
+  return ok(file.bytes, type, target.board !== null, head);
 }
 
 /** GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>]. No cookie or bearer auth: the token is the key.

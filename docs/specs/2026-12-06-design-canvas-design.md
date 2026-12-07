@@ -90,7 +90,7 @@ Board HTML is written by agents and counts as untrusted. The layers from ADR 001
 
 - Boards are served by the service under an unguessable per-project path, with a `sandbox` Content-Security-Policy on every response so the origin is opaque even if the page is opened top-level.
 - No credentials reach board responses, and service routes send `Cross-Origin-Resource-Policy`. The preview route sends `Cross-Origin-Resource-Policy: cross-origin` (ruling R11): a sandboxed board has an opaque origin, so its own scripts, styles and images load as cross-origin requests that `same-origin` would block. The path token stays the only key.
-- Network egress from boards is blocked by policy. Assets must be local to the project. An allow-list for remote fonts and images is a follow-up.
+- A board cannot load from or send a request to another host from the canvas. The CSP alone does not ensure it: WebRTC ignores the CSP, a `srcdoc` frame escapes `frame-src`, and some engines follow connection hints. So the service also puts a guard script ahead of everything in a board, which removes WebRTC, child frames and `<link>` elements (a stylesheet link is served as a `<style>` that imports it), and sends `Connection-Allowlist`, which Chromium enforces for the whole page. Only a board runs script; an SVG or any other file opened as a page does not. What remains open, mainly that a board can make Firefox connect to a host it names without sending a request, is listed in the known gaps in [conformance/canvas-surface](../../conformance/canvas-surface/README.md#known-gaps). Assets must be local to the project. An allow-list for remote fonts and images is a follow-up.
 - Each board renders in a sandboxed iframe on the canvas.
 - The service adds a small bridge script to board responses. It reports hit-tested elements (selector, rectangle, text snippet) and applies highlight and scroll requests through a message port the canvas transfers after load. Messages from a board are validated, carry only geometry and short strings, and never count as the person's consent.
 
@@ -244,7 +244,7 @@ Done for version 1 (phases 1 to 4) means: from each of Claude Code, Codex, Curso
 4. Comments are collected and sent as a batch by default.
 5. Comment threads and revisions live in the pacer data home, not in the project folder; export includes the threads.
 6. Only the person approves a board and resolves a thread; `block` findings stop `ready`.
-7. Board previews have no network access in version 1.
+7. Board previews get no network access in version 1 (see Preview isolation for the limits).
 8. A new `agentSkill` contribution, reversing one row of the ADR 0016 spec.
 9. The plugin tool and command part of ADR 0016 is built here; its sandboxed web surface is not.
 10. The design system format (tokens, component bundle, written rules) and the list of deterministic checks.

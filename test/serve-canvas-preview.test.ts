@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { startServer } from "../src/serve/http";
 import { APP_HEADERS } from "../src/serve/app-routes";
 import { BRIDGE_SOURCE } from "../src/canvas/bridge";
-import { PREVIEW_CSP, canvasPreviewRoute } from "../src/serve/canvas-preview-routes";
+import { GUARD_SOURCE } from "../src/canvas/guard";
+import { ASSET_CSP, PREVIEW_CSP, canvasPreviewRoute } from "../src/serve/canvas-preview-routes";
 import { readIndexFile, writeIndexFile, BOARD_FILE_LIMIT } from "../src/canvas/files";
 import { closeProject, openProject, recordRevision, upsertView } from "../src/canvas/store";
 import { scanProject } from "../src/canvas/scan";
@@ -56,15 +57,17 @@ async function serve() {
   return { ctx, s, root, project, base, url };
 }
 
-const BRIDGE_TAG = `<script>${BRIDGE_SOURCE}</script>`;
-/** Removes the one injected bridge (asserting there is exactly one) so the board's own bytes can be compared. */
+const BRIDGE_TAG = `<script>${GUARD_SOURCE}</script><script>${BRIDGE_SOURCE}</script>`;
+/** Removes the one injected guard and bridge (asserting there is exactly one) so the board's own bytes can be compared. */
 function unbridged(html: string): string {
   expect(html.split(BRIDGE_TAG).length - 1).toBe(1);
   return html.replace(BRIDGE_TAG, "");
 }
 
-function expectPreviewHeaders(res: Response): void {
-  expect(res.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
+function expectPreviewHeaders(res: Response, csp = PREVIEW_CSP): void {
+  expect(res.headers.get("content-security-policy")).toBe(csp);
+  expect(res.headers.get("connection-allowlist")).toBe("(response-origin)");
+  expect(res.headers.get("x-dns-prefetch-control")).toBe("off");
   expect(res.headers.get("x-content-type-options")).toBe("nosniff");
   expect(res.headers.get("cross-origin-resource-policy")).toBe("cross-origin");
   expect(res.headers.get("referrer-policy")).toBe("no-referrer");
@@ -94,8 +97,14 @@ async function expect404(res: Response): Promise<void> {
   expect(await res.text()).toBe("");
 }
 
-test("PREVIEW_CSP is the Global Constraints value verbatim", () => {
-  expect(PREVIEW_CSP).toBe("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'");
+test("PREVIEW_CSP is the Global Constraints value, then only tighter directives", () => {
+  expect(PREVIEW_CSP).toBe("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; require-trusted-types-for 'script'; trusted-types default");
+});
+
+test("ASSET_CSP lets no file but a board run script", () => {
+  expect(ASSET_CSP).toStartWith("sandbox; default-src 'none'; script-src 'none'; ");
+  expect(ASSET_CSP).not.toContain("allow-");
+  expect(ASSET_CSP.split("; ").slice(3)).toEqual(PREVIEW_CSP.split("; ").slice(3));
 });
 
 test("app CSP gains frame-src 'self' and nothing else changes", () => {
@@ -122,7 +131,7 @@ test("assets under the index's assets folder are served with their type; svg kee
   const css = await fetch(url("system/tokens.css"));
   expect(css.status).toBe(200);
   expect(css.headers.get("content-type")).toBe("text/css; charset=utf-8");
-  expectPreviewHeaders(css);
+  expectPreviewHeaders(css, ASSET_CSP);
   const png = await fetch(url("system/logo.png"));
   expect(png.status).toBe(200);
   expect(png.headers.get("content-type")).toBe("image/png");
@@ -130,7 +139,7 @@ test("assets under the index's assets folder are served with their type; svg kee
   const svg = await fetch(url("system/icon.svg"));
   expect(svg.status).toBe(200);
   expect(svg.headers.get("content-type")).toBe("image/svg+xml");
-  expectPreviewHeaders(svg);
+  expectPreviewHeaders(svg, ASSET_CSP);
 });
 
 test("unknown, empty, short and closed tokens all return an empty 404", async () => {
@@ -271,13 +280,13 @@ test("the hostile-surface probe project parses and every probe board and helper 
   const parsed = readIndexFile(root);
   if (!parsed.ok) throw new Error(parsed.error);
   expect(parsed.index.boards.map(b => b.id).sort()).toEqual(
-    ["bridge-flood", "cookie", "fetch-external", "fetch-v3", "form-submit", "nav-app", "nav-external", "nav-port", "nav-v3", "parent-document", "popup", "prefetch", "remote-image", "tauri-ipc", "top-navigation"]);
+    ["bridge-flood", "connection-hints", "cookie", "fetch-external", "fetch-v3", "form-submit", "link-focus", "nav-app", "nav-external", "nav-port", "nav-svg", "nav-v3", "parent-document", "popup", "prefetch", "remote-image", "tauri-ipc", "top-navigation", "webrtc", "webrtc-frames"]);
   const probes = openProject(ctx, { root, repo: null, relPath: null, name: "probes" });
   upsertView(ctx, { projectId: probes.id, view: "base", root, taskId: null, state: "ok" });
-  for (const path of [...parsed.index.boards.map(b => b.file), "system/probe.js", "system/probe.css"]) {
+  for (const path of [...parsed.index.boards.map(b => b.file), "system/probe.js", "system/probe.css", "system/script.svg"]) {
     const res = await fetch(`${base}/canvas-preview/${probes.token}/base/${path}`);
     expect(res.status).toBe(200);
-    expectPreviewHeaders(res);
+    expectPreviewHeaders(res, path.startsWith("system/") ? ASSET_CSP : PREVIEW_CSP);
   }
 });
 
@@ -340,12 +349,12 @@ test("a board that is not UTF-8 is served byte for byte (QA-1)", async () => {
   expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([...tag, ...bytes]));
 });
 
-test("the bridge goes after the doctype and the head open tag, once, for live and ?rev responses", async () => {
+test("the guard, then the bridge, go right after the doctype, once, for live and ?rev responses", async () => {
   const { ctx, root, project, url } = await serve();
   const cases: [string, string][] = [
-    ["<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>T</title></head><body><script>1</script></body></html>", "<!DOCTYPE html>\n<html lang=\"en\"><head>"],
+    ["<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>T</title></head><body><script>1</script></body></html>", "<!DOCTYPE html>"],
     ["<!doctype html><html><body><p>x</p></body></html>", "<!doctype html>"],
-    ["\ufeff<!-- hi -->\n<!doctype html>\n<!-- c --><html>\n<HEAD data-x=\"1\"><title>T</title>", "\ufeff<!-- hi -->\n<!doctype html>\n<!-- c --><html>\n<HEAD data-x=\"1\">"],
+    ["\ufeff<!-- hi -->\n<!doctype html>\n<!-- c --><html>\n<HEAD data-x=\"1\"><title>T</title>", "\ufeff<!-- hi -->\n<!doctype html>"],
     ["<p>no doctype</p>", ""],
   ];
   for (const [board, before] of cases) {
@@ -353,7 +362,7 @@ test("the bridge goes after the doctype and the head open tag, once, for live an
     const res = await fetch(url("a.html"));
     const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await res.arrayBuffer());
     expect(text.startsWith(before + "<script>")).toBe(true);
-    expect(text.split("<script>(function(){").length - 1).toBe(1);
+    expect(text.split("<script>(function(){").length - 1).toBe(2);
     expect(unbridged(text)).toBe(board);
     expectPreviewHeaders(res);
     // The doctype stays first: nothing but whitespace and comments precedes it.
@@ -395,7 +404,7 @@ test("the splice keeps the bridge after the doctype for long, odd or hostile lea
   for (const lead of ["<!-->", "<!--->", "<!-- a --!>", "<!-- a <!-- b -->"]) {
     const board = `${lead}<!doctype html><html><head></head><body></body></html>`;
     text = await get(board);
-    expect(text.startsWith(`${lead}<!doctype html><html><head>${"<script>"}`)).toBe(true);
+    expect(text.startsWith(`${lead}<!doctype html><script>`)).toBe(true);
     expect(unbridged(text)).toBe(board);
   }
   // A crafted prefix cannot push the bridge into the middle of the board's markup.
@@ -404,19 +413,53 @@ test("the splice keeps the bridge after the doctype for long, odd or hostile lea
   // (The first real token is not a doctype, so the page is quirks anyway and the bridge goes first.)
   expect(text.startsWith("<script>")).toBe(true);
   expect(unbridged(text)).toBe(crafted);
-  // A comment so long that the doctype cannot be found gets no bridge, rather than one before it.
+  // However long the comment, the guard is there, and after the doctype.
   const huge = `<!-- ${"x".repeat(70_000)} --><!doctype html><p>x</p>`;
-  expect(await get(huge)).toBe(huge);
+  text = await get(huge);
+  expect(text.indexOf(BRIDGE_TAG)).toBe(huge.indexOf("<p>"));
+  expect(unbridged(text)).toBe(huge);
+  // A comment or doctype with no end: the rest of the page is inside it, and the guard is in front.
+  for (const board of ["<!-- x", "<!doctype html <p"]) expect(await get(board)).toBe(BRIDGE_TAG + board);
 });
 
-test("a UTF-16 board is served untouched", async () => {
+test("no board code can come before the guard, however the first tags are written", async () => {
   const { root, url } = await serve();
-  const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("<!doctype html><p>hi</p>", "utf16le")]);
+  const evil = "<script>evil()</script>";
+  for (const board of [
+    // The browser ends these tags at the first `>`; a scan that pairs the quotes would not.
+    `<!doctype html><head ="${">"}${evil}">`, `<!doctype html><html ="${">"}${evil}"><head>`, `<!doctype html><html a=/"${">"}${evil}"><head>`,
+    `<!doctype html PUBLIC "${">"}${evil}"><head>`, `<!doctypehtml>${evil}`, `<!--->-${evil}--><!doctype html><head>`,
+    `<!--x--!>${evil}--><!doctype html>`, `<!--<!-->${evil}--><!doctype html>`, `<?xml version="1.0"?>${evil}<!doctype html>`,
+    `\0<!doctype html>${evil}`, `\ufeff\ufeff<!doctype html>${evil}`, `</p>${evil}<!doctype html>`,
+  ]) {
+    writeFileSync(join(root, "a.html"), board);
+    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await (await fetch(url("a.html"))).arrayBuffer());
+    expect(text.indexOf(BRIDGE_TAG)).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf(BRIDGE_TAG)).toBeLessThan(text.indexOf(evil));
+    expect(unbridged(text)).toBe(board);
+  }
+});
+
+test("a UTF-16 board is served as UTF-8 with the guard", async () => {
+  const { root, url } = await serve();
+  const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("<!doctype html><p>h\u00ef</p>", "utf16le")]);
   const be = Buffer.from(le); be.swap16(); // FE FF + big-endian text
   for (const bytes of [le, be]) {
     writeFileSync(join(root, "a.html"), bytes);
-    expect(Buffer.from(await (await fetch(url("a.html"))).arrayBuffer()).equals(bytes)).toBe(true);
+    expect(await (await fetch(url("a.html"))).text()).toBe(`<!doctype html>${BRIDGE_TAG}<p>h\u00ef</p>`);
   }
+});
+
+test("only a board runs script: an SVG, or an HTML file in the assets folder, opened as a page does not", async () => {
+  const { root, url } = await serve();
+  writeFileSync(join(root, "system", "page.html"), "<!doctype html><script>1</script>");
+  writeFileSync(join(root, "system", "UPPER.SVG"), "<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>");
+  for (const path of ["system/icon.svg", "system/UPPER.SVG", "system/page.html", "system/tokens.css"]) {
+    const res = await fetch(url(path));
+    expect(res.status).toBe(200);
+    expectPreviewHeaders(res, ASSET_CSP);
+  }
+  expect((await fetch(url("a.html"))).headers.get("content-security-policy")).toBe(PREVIEW_CSP);
 });
 
 test("placement is linear time on many comments and ignores a doctype inside a script", async () => {
@@ -443,10 +486,9 @@ test("placement is linear time on many comments and ignores a doctype inside a s
     expect(r.ms).toBeLessThan(500);
     expect(unbridged(r.text)).toBe(body);
   }
-  // A `>` inside a quoted attribute does not end the head tag.
   const quoted = `<!doctype html><html data-a='x>y'><head data-b = "a > b"><title>t</title>`;
   const q = await get(quoted);
-  expect(q.text.startsWith(`<!doctype html><html data-a='x>y'><head data-b = "a > b"><script>`)).toBe(true);
+  expect(q.text.startsWith(`<!doctype html><script>`)).toBe(true);
   expect(unbridged(q.text)).toBe(quoted);
   // `-->` and a doctype inside a script string belong to the script: the bridge stays before it.
   const trap = `<!-- a --><script>var s = "<!-- x --> <!doctype html><head>";</script><p>y</p>`;
