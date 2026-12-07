@@ -133,6 +133,14 @@ export function sendPlan(threads: Numbered[], attachments: SeenAttachment[]): Se
     }),
   };
 }
+/** The service's reason while the agent's turn starts (src/canvas/deliver.ts). */
+export const STARTING = "The agent is starting.";
+/**
+ * The view's queued comments are with a task whose turn is starting. The service gives its reason only when it sends, so the task's
+ * state, which may come a little later, and the attention item raised after some minutes say when that is over.
+ */
+export const isStarting = (taskState: string | undefined, reason: string | undefined, sentS: number, raised: boolean): boolean =>
+  !raised && (taskState === "queued" || reason === STARTING && (taskState === "running" || taskState !== "stopped" && sentS < 30));
 export const commentCount = (n: number): string => `${n} ${n === 1 ? "comment" : "comments"}`;
 
 // --- Geometry ---------------------------------------------------------------

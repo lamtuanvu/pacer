@@ -29,7 +29,7 @@ export function SendBar({ comments: c }: { comments: Comments }) {
     return result;
   }, `${commentCount(drafts)} sent`);
   return <section className="cv-send" aria-label="Send comments">
-    {queued.map(q => <div key={q.view} className="cv-queued" role="status">
+    {queued.map(q => c.starting(q.view, q.since) ? <p key={q.view} className="cv-cap" role="status">Sent. The agent is starting.</p> : <div key={q.view} className="cv-queued" role="status">
       <span><strong>Queued, not picked up.</strong> {commentCount(q.threads.length)} sent {ago(q.since, c.now / 1000)}. {c.reasonFor(q.view)}</span>
       <div><Button disabled={busy} onClick={() => void run(() => c.store.sendComments({ project, view: q.view, threads: q.threads.map(t => t.id), newAgent: true }), `${commentCount(q.threads.length)} sent to a new task`)}>Send to a new task instead</Button></div>
     </div>)}

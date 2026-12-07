@@ -1,10 +1,11 @@
 /** DOM tests for comments on the canvas: picking by mouse and keyboard, pins, the composer, threads and the send bar. */
+import { STARTING as serverStarting } from "../src/canvas/deliver";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "preact/test-utils";
 import { initialState, type StoreState } from "../app/src/data/store";
 import { TaskContext } from "../app/src/screens/task-shared";
 import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
-import { agentStatus, composerPosition, groupThreads, numberThreads, numberWords, placePins, sendPlan } from "../app/src/screens/canvas/comment-model";
+import { STARTING, agentStatus, composerPosition, groupThreads, numberThreads, numberWords, placePins, sendPlan } from "../app/src/screens/canvas/comment-model";
 import { fromFrameSchema } from "../src/canvas/bridge-protocol";
 import { outlineRect } from "../app/src/screens/canvas/comment-model";
 import { forgetText } from "../app/src/screens/canvas/use-comments";
@@ -424,6 +425,31 @@ test("comments not picked up say so with the service's reason, and can go to a n
   expect(text(root)).not.toContain("Delivered, not confirmed");
   await fire(button(root, /^Send to a new task instead$/), "click");
   expect(called(calls, "canvas.comment.send").at(-1)).toEqual({ id: PROJECT_ID, view: "base", threads: ["cth_a"], new_agent: true });
+});
+
+test("while the agent's turn starts the send bar says so, with no way to a second agent, until it does not", async () => {
+  const now = Date.now() / 1000, item = { id: `canvas_delivery:${PROJECT_ID}/base`, kind: "canvas_delivery", detail: "" };
+  const cases: [string, string | null, unknown[], number, boolean][] = [
+    [STARTING, "queued", [], 100, true], [STARTING, "running", [], 100, true],
+    [STARTING, "done", [], 5, true], // the task's state is not here yet
+    [STARTING, "failed", [], 100, false], [STARTING, "stopped", [], 5, false], [STARTING, null, [], 100, false], // never claimed
+    [STARTING, "queued", [item], 400, false], // nor after minutes, whatever the task says
+    ["The task is waiting for an answer to its question.", "running", [], 5, false],
+  ];
+  for (const [error, state, attention, age, starting] of cases) {
+    const t = thread("cth_a", "One", { updatedAt: now - age });
+    const { root } = await open({
+      state: stateWith({ snapshot: { seq: 1, at: 1, tasks: state ? [{ id: "t-1", state }] : [], attention } as never }),
+      project: { ...projectState(), attachments: [attachment({ kind: "task", participant: "task:t-1" })] }, threads: [t],
+      handlers: { "canvas.comment.send": () => ({ batches: [{ id: "cb_1", projectId: PROJECT_ID, view: "base", threadIds: ["cth_a"], path: "queued", target: "task:t-1", at: 1, error }], threads: [{ ...t, rev: 1, delivery: "queued" }] }) } });
+    await comments(root);
+    await fire(button(root, /^Send 1 comment$/), "click");
+    const seen = text(root);
+    expect([error, state, age, seen.includes("Sent. The agent is starting."), seen.includes("Queued, not picked up"), hasButton(root, /^Send to a new task instead$/)]).toEqual([error, state, age, starting, !starting, !starting]);
+    if (!starting) expect(seen).not.toContain(STARTING);
+    await unmount(dom!); dom!.restore(); dom = null;
+  }
+  expect(STARTING).toBe(serverStarting);
 });
 
 test("times: the service gives a comment's in seconds", async () => {

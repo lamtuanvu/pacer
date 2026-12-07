@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { anchorFromHit, type Anchor, type ElementHit } from "../../../../src/canvas/anchor";
 import type { BoardView } from "../runs/live-board-view";
 import { connectFrame, type FrameBridge } from "./bridge-host";
-import { agentName, boardFor, elementChanged, elementWords, groupOf, isDraft, NO_GEOMETRY, numberThreads, sendPlan, type FrameGeometry, type GroupId, type Numbered, type ThreadFilter } from "./comment-model";
+import { agentName, boardFor, elementChanged, elementWords, groupOf, isDraft, isStarting, listener, NO_GEOMETRY, numberThreads, sendPlan, STARTING, type FrameGeometry, type GroupId, type Numbered, type ThreadFilter } from "./comment-model";
 import type { DeliveryState } from "../../../../src/canvas/comments";
 import type { LaidOutBoard } from "./CanvasStage";
 import type { CanvasStore, Signal } from "../../data/canvas";
@@ -333,7 +333,12 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
     showPanel();
   };
   const changed = (t: Numbered) => elementChanged(t, geometry[boardFor(t, boards)?.key ?? ""] ?? NO_GEOMETRY);
-  const reasonFor = (v: string): string => reasons[v] ?? (app.snapshot?.attention?.some(i => i.id === `canvas_delivery:${projectId}/${v}`) ? "pacer keeps trying." : "They wait until an agent picks them up.");
+  const raised = (v: string): boolean => !!app.snapshot?.attention?.some(i => i.id === `canvas_delivery:${projectId}/${v}`);
+  const reasonFor = (v: string): string => reasons[v] && reasons[v] !== STARTING ? reasons[v] : raised(v) ? "pacer keeps trying." : "They wait until an agent picks them up.";
+  const starting = (v: string, since: number): boolean => {
+    const who = listener(attachments, v)?.participant ?? v;
+    return isStarting(app.snapshot?.tasks.find(t => `task:${t.id}` === who)?.state, reasons[v], now / 1000 - since, raised(v));
+  };
   const authorOf = (task: string): string | undefined => boards.find(b => b.view === `task:${task}`)?.author ?? app.snapshot?.tasks.find(t => t.id === task)?.executor ?? undefined;
 
   // What happens to sent comments by itself, read aloud. The person's own writes say so where they are made.
@@ -356,7 +361,7 @@ export function useComments({ store, app, boards, view, stageRef, select, showPa
   const composedBoard = composing && boards.find(b => b.key === composing.key);
   return {
     enabled, store, threads, threadsError, attachments, refused, projectId, sendMode: state?.project.sendMode ?? "batch", now, announce, say: setAnnounce, once, busy, saveError, away, bringBack, returns, writing, heldGroup,
-    on, setMode, filter, setFilter, openId, openThread, byBoard, geometry, changed, reasonFor, authorOf, plan: sendPlan(threads, attachments),
+    on, setMode, filter, setFilter, openId, openThread, byBoard, geometry, changed, reasonFor, starting, authorOf, plan: sendPlan(threads, attachments),
     composing, composedBoard, closeComposer, save, place, placeBoard, point, unpoint: () => setHover(null), enter, endPick, onKey, reveal, attach,
     /** What is outlined on its board: the element, or the whole board; a bare point has only its pin. */
     outline: composing ? (composing.hit || composing.whole ? composing : null) : picking ?? hover,
