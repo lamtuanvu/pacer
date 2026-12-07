@@ -20,7 +20,9 @@ export const FORCE_AFTER_MS = 120_000;
 /** How long a paused task may still be settling its stop before resume gives up on it. */
 export const STOP_SETTLE_S = 300;
 /** How long a failing resume is retried before the work is given up, with a log line. */
-export const RESUME_GIVE_UP_S = 86_400;
+export const RESUME_GIVE_UP_S = 3600;
+/** A refusal that waiting cannot change, such as a reached attempt limit. */
+const permanent = (error: unknown) => ["not_allowed", "invalid_input", "unknown_task"].includes(String((error as { code?: unknown } | null)?.code));
 export type WaitLevel = 0 | 1 | 2;
 export function waitLevel(elapsedMs: number): WaitLevel {
   return elapsedMs >= FORCE_AFTER_MS ? 2 : elapsedMs >= PAUSE_AFTER_MS ? 1 : 0;
@@ -105,7 +107,7 @@ export const defaultTerminalDeps: TerminalPauseDeps = {
     return (await listTerminals(ctx)).filter(t => t.live).map(({ id, kind, title, cwd, rev }) => ({ id, kind, title, cwd, rev }));
   },
   async close(ctx, t) { await (await import("../../terminal/workspace")).closeTerminal(ctx, t.id, t.rev); },
-  async reopen(ctx, t) { await (await import("../../terminal/workspace")).createTerminal(ctx, { requestId: `reopen-after-update-${t.id}`, kind: "shell", title: t.title, cwd: t.cwd }); },
+  async reopen(ctx, t) { await (await import("../../terminal/workspace")).createTerminal(ctx, { requestId: `reopen-after-update-${t.id}-${Math.floor(Date.now() / 60_000)}`, kind: "shell", title: t.title, cwd: t.cwd }); },
   log(line) { console.error(line); },
 };
 
@@ -132,7 +134,9 @@ export function bundleStrays(processes: readonly NativeProcess[], appPath: strin
     for (let at: NativeProcess | undefined = p, n = 0; at && n < 64; at = byPid.get(at.parentPid), n++) if (kept(at)) return true;
     return false;
   };
-  return processes.filter(p => p.executable?.startsWith(`${appPath}/`) && !kept(p)
+  // A pacer program whose file is already gone was left behind by an earlier update.
+  const ofBundle = (p: NativeProcess) => p.executable === null ? /^pacer(-core)?$/.test(p.name) : p.executable.startsWith(`${appPath}/`);
+  return processes.filter(p => ofBundle(p) && !kept(p)
     && (enrolled.some(e => same(e, p.process)) || !underKept(p))).map(p => p.process);
 }
 
@@ -143,6 +147,8 @@ export interface PauseDeps {
   currentAttempt(ctx: Ctx, id: string): number | null;
   /** Every task that stopping `id` also stops (managed children); defaults to none. */
   related?(ctx: Ctx, id: string): string[] | Promise<string[]>;
+  /** True when the task must not be resumed: already retried, dismissed or archived. */
+  superseded?(ctx: Ctx, id: string): boolean | Promise<boolean>;
   /** True while a stopped task's processes are still exiting. */
   exiting?(ctx: Ctx, id: string): boolean | Promise<boolean>;
   stop(ctx: Ctx, id: string): void | Promise<void>;
@@ -213,11 +219,16 @@ export async function resumePaused(ctx: Ctx, deps: PauseDeps): Promise<string[]>
   for (const task of readPausedTasks(ctx)) {
     const state = deps.state(ctx, task.id);
     if (state && ACTIVE.has(state) && deps.now() - task.at < STOP_SETTLE_S) continue; // stop still settling
-    if (state === "stopped") {
-      if (await deps.exiting?.(ctx, task.id)) continue; // a second agent must never join the worktree
+    if (state === "stopped" && !await deps.superseded?.(ctx, task.id)) {
+      if (await deps.exiting?.(ctx, task.id)) { // a second agent must never join the worktree
+        if (deps.now() - task.at < RESUME_GIVE_UP_S) continue;
+        deps.log(`pacer: did not resume ${task.id} after the desktop update: its previous process never exited`);
+        writePaused(ctx, readPausedTasks(ctx).filter(item => item.id !== task.id));
+        continue;
+      }
       try { await deps.resume(ctx, task.id); resumed.push(task.id); }
       catch (error) {
-        if (deps.now() - task.at < RESUME_GIVE_UP_S) continue; // retried on a later pass
+        if (!permanent(error) && deps.now() - task.at < RESUME_GIVE_UP_S) continue; // retried on a later pass
         deps.log(`pacer: could not resume ${task.id} after the desktop update: ${message(error)}`);
       }
     }
@@ -240,6 +251,10 @@ export const defaultPauseDeps: PauseDeps = {
     const [{ getWork }, { scopedWorkTree }] = await Promise.all([import("../../dispatch/work"), import("../../core/work")]);
     return getWork(ctx, id) ? scopedWorkTree(ctx, id).nodes.map(node => node.taskId).filter(child => child !== id) : [];
   },
+  async superseded(ctx, id) {
+    const task = (await import("../../tasks/store")).readTask(ctx, id);
+    return !task || !!task.retriedBy || !!task.dismissed || !!task.archived;
+  },
   async exiting(ctx, id) {
     const [{ readTask }, { pidAlive }] = await Promise.all([import("../../tasks/store"), import("../../link/pid")]);
     const task = readTask(ctx, id);
@@ -253,8 +268,8 @@ export const defaultPauseDeps: PauseDeps = {
     const [{ getWork }, { retryWork }, core, { readTask }] = await Promise.all([import("../../dispatch/work"), import("../../core/work"), import("../../core"), import("../../tasks/store")]);
     const task = readTask(ctx, id);
     if (!task) return;
-    if (task.kind === "orchestrate") (await import("../../workflow/hold")).requeueOrchestratorTask(ctx, id);
-    else if (getWork(ctx, id)) await retryWork(ctx, id, { expectRev: task.rev, requestId: `resume-after-update-${id}-${task.rev}`, feedback: RESUME_NOTE });
+    if (task.kind === "orchestrate") return; // the workflow engine starts its next turn itself
+    if (getWork(ctx, id)) await retryWork(ctx, id, { expectRev: task.rev, requestId: `resume-after-update-${id}-${task.rev}`, feedback: RESUME_NOTE });
     else await core.tasks.retry(ctx, id, { expectRev: task.rev, feedback: RESUME_NOTE }, { delegate: (c, input) => core.tasks.delegate(c, input) });
   },
   log(message) { console.error(message); },

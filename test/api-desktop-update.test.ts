@@ -982,16 +982,26 @@ test("the bundle install time is the latest executable change and unknown when n
   expect(Math.abs(since - Date.now() / 1000)).toBeLessThan(5);
 });
 
-test("the app is not swapped under a stray program: it is asked to exit, then forced to", async () => {
-  const signals: string[] = []; let alive = true;
-  const f = fixture({ reserve: () => alive ? { reserved: false, blockers: [{ kind: "session", id: "s", label: "Agent session" }] } : { reserved: true, blockers: [] },
-    stopStrays: signal => { signals.push(signal); if (!alive) return 0; if (signal === "SIGKILL") alive = false; return 1; } });
+test("stray programs are ended only under the reservation, once, and never hold the update", async () => {
+  const signals: string[] = [], order: string[] = [];
+  const f = fixture({ reserve: () => { order.push("reserve"); return { reserved: true, blockers: [] }; },
+    stopStrays: signal => { order.push("strays"); signals.push(signal); return 3; } }); // respawning: never reaches zero
   await f.ready();
   await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
-  await f.runtime.tick(); expect(signals).toEqual([]); // work first gets time to stop on its own
-  f.setNow(120); await f.runtime.tick(); expect(signals).toEqual(["SIGTERM"]);
-  expect(readUpdate(f.ctx, "desktop").phase).toBe("waiting");
-  f.setNow(100 + FORCE_AFTER_MS / 1000); await f.runtime.tick(); await f.runtime.tick(); await f.runtime.settled();
-  expect(signals).toEqual(["SIGTERM", "SIGKILL", "SIGKILL"]);
+  await f.runtime.tick(); await f.runtime.settled();
+  expect(order[0]).toBe("reserve");
+  expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
   expect(f.runtime.status("desktop")).toMatchObject({ phase: "complete", current: "1.1.0" });
-});
+}, 10000);
+
+test("cancelling while strays are ended releases the reservation and installs nothing", async () => {
+  let cancel: () => Promise<unknown> = async () => {};
+  const f = fixture({ stopStrays: signal => { if (signal === "SIGTERM") void cancel(); return 1; } });
+  await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  cancel = () => f.runtime.cancel(f.request("cancel"));
+  await f.runtime.tick(); await f.runtime.settled();
+  expect(readUpdate(f.ctx, "desktop").phase).toBe("ready");
+  expect(f.calls).toEqual(["reserve", "release"]);
+}, 10000);
+

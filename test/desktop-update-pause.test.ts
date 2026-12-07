@@ -80,7 +80,7 @@ test("a paused task still settling its stop stays recorded until it is stopped",
   expect(readPaused(ctx)).toEqual([]);
 });
 
-test("a failing resume is kept and retried, and only given up after a day", async () => {
+test("a failing resume is kept and retried, and given up after an hour", async () => {
   const ctx = context(), states = new Map([["t-2-noresume", "running"]]), deps = fakeDeps(ctx, states);
   await pauseForUpdate(ctx, [{ kind: "task", id: "t-2-noresume", label: "b" }], deps);
   deps.clock.now += STOP_SETTLE_S;
@@ -238,7 +238,7 @@ test("strays are the bundle's programs outside the desktop and service, plus enr
   const R = "/A/pacer.app/Contents/Resources/pacer";
   const all = [p(10, 1, "/A/pacer.app/Contents/MacOS/pacer"), p(20, 1, R), p(21, 20, R + "-core"), p(22, 21, R) /* plugin */, p(23, 21, R) /* session */,
     p(30, 1, R) /* pacer mcp */, p(40, 1, "/opt/homebrew/bin/pacer"), p(50, 1, "/A/pacer.app.old/x"), p(60, 1, null)];
-  expect(bundleStrays(all, "/A/pacer.app", [id(10), id(20)], [id(23)], 21).map(x => x.pid)).toEqual([23, 30]);
+  expect(bundleStrays(all, "/A/pacer.app", [id(10), id(20)], [id(23)], 21).map(x => x.pid)).toEqual([23, 30, 60]);
   // A reused pid is not the desktop or service it replaced.
   expect(bundleStrays([p(10, 1, R)], "/A/pacer.app", [{ ...id(10), birth: "1:0" }], [], 99).map(x => x.pid)).toEqual([10]);
 });
@@ -261,4 +261,15 @@ test.skipIf(process.platform !== "darwin")("a real program running from the bund
     expect(signalSameProcess(found[0]!, "SIGKILL")).toBe(true);
     await child.exited;
   } finally { child.kill(9); }
+});
+
+test("work the user already retried is never run again, and a permanent refusal is reported at once", async () => {
+  const ctx = context(), states = new Map([["t-1-a", "running"], ["t-2-b", "running"]]), deps = fakeDeps(ctx, states);
+  await pauseForUpdate(ctx, [{ kind: "task", id: "t-1-a", label: "a" }, { kind: "task", id: "t-2-b", label: "b" }], deps);
+  deps.superseded = (_c, id) => id === "t-1-a";
+  deps.resume = async () => { throw Object.assign(new Error("attempt limit reached"), { code: "not_allowed" }); };
+  expect(await resumePaused(ctx, deps)).toEqual([]);
+  expect(readPaused(ctx)).toEqual([]);
+  expect(deps.resumed).toEqual([]);
+  expect(deps.lines.some(line => line.includes("could not resume t-2-b"))).toBe(true);
 });

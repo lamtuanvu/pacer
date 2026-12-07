@@ -8,6 +8,7 @@ import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
 import { compareVersions } from "../version";
+import { storedBlockers } from "./blockers";
 import { bundleStrays, clearStopping, markStopping, defaultPauseDeps, defaultTerminalDeps, pauseTerminals, resumeTerminals, type TerminalPauseDeps, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
 import { updateChannel } from "../channel";
 import * as admission from "./admission";
@@ -119,8 +120,6 @@ export const desktopUpdateCancel = (ctx: Ctx, request: UpdateRequest): Promise<U
 export const desktopUpdateConfigure = (ctx: Ctx, request: UpdateRequest & { autoDownload: boolean }): UpdateStatus => desktopUpdateRuntime(ctx).configure(request);
 
 type Active = { controller: AbortController; previous: UpdateRecord; phase: "checking" | "downloading" | "reserved" | "recovering"; transactionId: string | null };
-/** How long tasks and terminals get to stop before other programs of the bundle are ended. */
-export const STRAY_AFTER_MS = 10_000;
 /** When the bundle's executables last changed (latest ctime, epoch seconds); undefined when unreadable. */
 export function bundleInstalledSince(appPath: string): number | undefined {
   let latest: number | undefined;
@@ -546,12 +545,9 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     // Work that cannot survive the swap is paused after the grace period and resumed afterwards.
     if (level >= 1 && installation(id).ownership !== "attached") {
       markStopping(ctx());
-      await pauseForUpdate(ctx(), value.blockers, pauseDeps);
+      await pauseForUpdate(ctx(), [...value.blockers, ...storedBlockers(ctx())], pauseDeps);
       await pauseTerminals(ctx(), terminalDeps);
     }
-    // Work has had time to stop on its own; end what is left, and do not swap the app under it until the last level.
-    if (installation(id).ownership !== "attached" && clock.monotonicMs() - waitStarted.get(tx)! >= STRAY_AFTER_MS
-      && await stopStrays(ctx(), installation(id).appPath, [session.desktop, session.service], level >= 2 ? "SIGKILL" : "SIGTERM") > 0) return; // checked again next tick
     const force = level >= 1 ? { level: level as 1 | 2, ignorable: (blocker: Blocker) => ignorableBlocker(ctx(), blocker, level, pauseDeps) } : undefined;
     const installedSince = bundleInstalledSince(installation(id).appPath);
     const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors, target: value.candidate?.version, ...(force ? { force } : {}), ...(installedSince !== undefined ? { installedSince } : {}) });
@@ -564,6 +560,19 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     if (!reservation.reserved) {
       if (JSON.stringify(value.blockers) !== JSON.stringify(reservation.blockers)) persist({ ...value, blockers: reservation.blockers });
       return;
+    }
+    if (installation(id).ownership !== "attached") {
+      // Nothing can start under the reservation. Record what the last level no longer waited for, then
+      // end what still runs from the bundle: briefly and at most once, so this can never hold the update.
+      await pauseForUpdate(ctx(), storedBlockers(ctx()), pauseDeps);
+      const keep = [session.desktop, session.service], { appPath } = installation(id);
+      if (await stopStrays(ctx(), appPath, keep, "SIGTERM") > 0) { await Bun.sleep(2000); await stopStrays(ctx(), appPath, keep, "SIGKILL"); }
+      value = record(id);
+      if (value.phase !== "waiting" || value.transactionId !== tx || !isCurrent(session) || stopped) {
+        await release(id, tx);
+        if (value.phase === "waiting") revokeWaiting(id);
+        return;
+      }
     }
     try { persist({ ...value, phase: "reserved", blockers: [] }); }
     catch (error) { await release(id, tx); throw error; }
