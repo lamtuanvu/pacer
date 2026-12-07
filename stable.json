@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "version": "0.21.4",
-  "notes": "### Fixed\n\n- A terminal session or task that kept running through an earlier desktop update no longer makes every later in-app update fail with \"Desktop update adapter could not complete the operation\". macOS cannot verify a process whose app files were since replaced, so such work now goes through the normal pause-or-wait path instead of being offered to the installer as a survivor.",
-  "pub_date": "2026-12-07T03:49:57.000Z",
+  "version": "0.21.5",
+  "notes": "### Fixed\n\n- **Before installing this version, finish or close all open work, especially workflows.** The version you are updating from performs this update, so the fix below protects the next one.\n- Desktop updates no longer stop your work. Since 0.21.1, an update that waited two minutes stopped running tasks and whole workflows, which could lose them. Updates wait for open work again, and no longer try to keep sessions running while the app is replaced, which could make the update fail. The app still says that tasks pause after about 2 minutes; they no longer do.\n- The assistant can be set to a Claude Code or Codex account again. Choosing a checked account no longer fails with \"Choose an endpoint account with a model.\"",
+  "pub_date": "2026-12-07T06:32:36.000Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.4/desktop-pacer-0.21.4-darwin-aarch64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z2Ruc3JoWkxXQ0VCL0d2UFd4NXFWQTFuZEdESUMraDMvMThEeEl6VE9RcUdoVE1UNkZOb3pPbGNqSHgxSGdYb1lTRThMS0VhU0dUakJZMnUvK1BiNGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjE2MTc1CWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjQtZGFyd2luLWFhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMjEuNApEMVNrdGFMekhmcjIwN25BWEtwU2szWFlXaGJLeUxkeDZ1VG91VzJEa0FmY083cGY4bWxMZGNOdXZYY3ZuZTl3ck52cVRQdmlIRjZMaWFOVHoyOEtCUT09Cg==",
-      "sha256": "5f53a612deb9f67c9df93790440c4e68459abb088cd66a31480759310b21abf0",
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.5/desktop-pacer-0.21.5-darwin-aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z1E3OFZHRmJXOW14K1JIYW9kZTBub2dFTnNzOGJybkxRbWJpM0g5d1FaeWN6eG9hM1RNMWFtRWFlbzRyVHFTVUZKVG1YK0dreG5jS0VqVlhSR3k2TUFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjI1OTUyCWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjUtZGFyd2luLWFhcmNoNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuMjEuNQpFUzd3d21TMDVjNm1RbHAxM1FQNFZPZHpab0VveWp1UXFvckdzditSZzZ6c1B3dG5EaG9rS2daQ2xOaTJ2ZWNSTy9LMFRaVWlaL1paVFM4U2NrMmlBQT09Cg==",
+      "sha256": "93bbd1439ea30ff1e5e3b252fe1ef3d7ac2ec2fe772319ac9a9dc92bd661ec0f",
       "bundleId": "dev.pacer.desktop",
       "protocolMajors": [
         3
@@ -16,9 +16,9 @@
       "rollbackCompatible": true
     },
     "darwin-x86_64": {
-      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.4/desktop-pacer-0.21.4-darwin-x86_64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z2ZxN1F3enBEKzFLbzUrdTVGTlBBQTJGWDdZOUZmbEp3OFhycmxMS0VHV0dycmkvelpUUHh3Q3hkdXlsaGlQVEtMWlVNMnhzcVluZzRWWEFyR3pQREF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjE2MDkzCWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjQtZGFyd2luLXg4Nl82NC5hcHAudGFyLmd6CXZlcnNpb246MC4yMS40CkhaNGI1cHZZcGxReG0weVRFUGtCS2lrMkxHNGswRmI1ZGxreTVQRGhwbUQrY1VjQTZmbzdzdmd4YnZqRHVvZ0pCdzZpWlNxRURCSitJN2dWcEpRVEN3PT0K",
-      "sha256": "bce2c4c7b34677f0a89c576684e1a9f8f9edecc3491eda951291c68d5ee1123a",
+      "url": "https://github.com/lamtuanvu/pacer/releases/download/v0.21.5/desktop-pacer-0.21.5-darwin-x86_64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRWkZsUWI2SWt6Z2ZaZlo3OWNGZ2tSYmczaHBWRXpIZjV1SHFESkpwYlpBblJEV0RjVDMrbExCVnFCbXlyUlQ1Nm5WSFRjMG8vWjNjVlRpNm9NWGNMdUVUQ3NSdlM4a0FRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjI1OTc3CWZpbGU6ZGVza3RvcC1wYWNlci0wLjIxLjUtZGFyd2luLXg4Nl82NC5hcHAudGFyLmd6CXZlcnNpb246MC4yMS41CmZQbWpkQkFVZGJucWdiM3h3NlQ1ZmJUMHhQajhnMUpraTMwTjZ6c1NYMFk0UUQwdzlmbjV2MlczSndaUDN3OEJFcjdYVmMzd1lZd0ZONlZoNkVxUkRnPT0K",
+      "sha256": "03e2120776c8811749ef9dae337d4df19a7df8565535deb1c8ebd99f31414116",
       "bundleId": "dev.pacer.desktop",
       "protocolMajors": [
         3
