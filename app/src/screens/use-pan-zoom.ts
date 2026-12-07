@@ -3,6 +3,9 @@ import { useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 import { keyAction, panBy, zoomAt, ZOOM_STEP, type BoardKeyAction, type BoardView } from "./runs/live-board-view";
 
+/** Movement, in screen pixels, before a deferred drag starts panning. */
+export const DRAG_SLOP = 4;
+
 export interface PanZoomSize { width: number; height: number }
 export interface PanZoomOptions {
   viewport: RefObject<HTMLElement>;
@@ -16,12 +19,17 @@ export interface PanZoomOptions {
   zoom?: (view: BoardView, factor: number, cx: number, cy: number) => BoardView;
   /** Pointer drags that start on these targets do not pan (they belong to an item on the board). */
   skipDrag?: (target: Element | null) => boolean;
+  /** Drags that start on these targets pan only after DRAG_SLOP pixels of movement, so a click there still reaches the item. */
+  deferDrag?: (target: Element | null) => boolean;
   /** A plain wheel scrolls the page ("page", default) or pans the board ("pan"); Ctrl/Cmd wheel always zooms. */
   plainWheel?: "page" | "pan";
 }
 
-export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt, skipDrag, plainWheel = "page" }: PanZoomOptions) {
-  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
+export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt, skipDrag, deferDrag, plainWheel = "page" }: PanZoomOptions) {
+  /** `held`: a deferred drag that has not moved DRAG_SLOP yet; `startX/startY` measure that movement. */
+  const drag = useRef<{ id: number; x: number; y: number; held: boolean; startX: number; startY: number } | null>(null);
+  /** Set when a drag panned, so the click that ends it does not also select what it started on. */
+  const panned = useRef(false);
   const [view, setView] = useState<BoardView>({ x: 0, y: 0, k: 1 });
   const [dragging, setDragging] = useState(false);
   const [announce, setAnnounce] = useState("");
@@ -48,17 +56,33 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
     act(a);
   };
   const onPointerDown = (e: PointerEvent) => {
+    panned.current = false;
     if ((e.button ?? 0) !== 0 || skipDrag?.(e.target as Element | null)) return;
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    const held = !!deferDrag?.(e.target as Element | null);
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, held, startX: e.clientX, startY: e.clientY };
+    if (held) return;
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     setDragging(true);
   };
   const onPointerMove = (e: PointerEvent) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
+    if (d.held) {
+      if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < DRAG_SLOP) return;
+      (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+      setDragging(true);
+    }
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
-    drag.current = { ...d, x: e.clientX, y: e.clientY };
+    drag.current = { ...d, held: false, x: e.clientX, y: e.clientY };
+    if (dx || dy) panned.current = true;
     setView(v => panBy(v, dx, dy));
+  };
+  /** Swallows the click that ends a pan, so a drag across an item does not select it. */
+  const onClickCapture = (e: MouseEvent) => {
+    if (!panned.current) return;
+    panned.current = false;
+    e.stopPropagation();
+    e.preventDefault();
   };
   const endDrag = (e: PointerEvent) => {
     if (drag.current?.id !== e.pointerId) return;
@@ -78,6 +102,6 @@ export function usePanZoom({ viewport, fallback, fit, fitMessage, zoom = zoomAt,
   };
   return {
     view, setView, dragging, announce, setAnnounce, size, act,
-    handlers: { onKeyDown, onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, onWheel },
+    handlers: { onKeyDown, onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, onWheel, onClickCapture },
   };
 }

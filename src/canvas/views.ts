@@ -61,6 +61,35 @@ function gitCommonDir(path: string): string | null {
   }
 }
 
+/** The branch checked out at `path` (its own HEAD, linked worktrees included), or null when
+ *  detached or not in git. Reads only `.git` and `HEAD`, like gitCommonDir. */
+export function checkoutBranch(path: string): string | null {
+  try {
+    let dir = realpathSync(path);
+    for (;;) {
+      const dotGit = join(dir, ".git");
+      let st;
+      try { st = statSync(dotGit); } catch { st = null; }
+      let gitdir: string | null = null;
+      if (st?.isDirectory()) gitdir = dotGit;
+      else if (st?.isFile()) {
+        const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"));
+        if (!m) return null;
+        gitdir = resolve(dir, m[1]!.trim());
+      }
+      if (gitdir) {
+        const head = /^ref:\s*refs\/heads\/(.+)$/m.exec(readFileSync(join(gitdir, "HEAD"), "utf8"));
+        return head ? head[1]!.trim() : null;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) return null;
+      dir = parent;
+    }
+  } catch {
+    return null;
+  }
+}
+
 // Candidate tasks are re-read only when the task store changes.
 const candidates = new Map<string, { version: string; tasks: TaskRecord[] }>();
 function candidateTasks(ctx: Ctx): TaskRecord[] {

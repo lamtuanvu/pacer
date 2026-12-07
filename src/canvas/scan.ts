@@ -13,7 +13,7 @@ import {
   bumpProject, canvasDatabase, getProject, listViews, recordRevision, setIndexHash, upsertView,
   type ProjectRow, type ViewRow,
 } from "./store";
-import { BASE_VIEW, discoverViews, viewAuthors } from "./views";
+import { BASE_VIEW, checkoutBranch, discoverViews, viewAuthors } from "./views";
 
 export interface BoardState extends BoardEntry {
   view: string;
@@ -22,7 +22,10 @@ export interface BoardState extends BoardEntry {
   incoming: boolean;
   author?: string;
 }
-export interface ProjectState { project: ProjectRow; views: ViewRow[]; boards: BoardState[] }
+/** A section of the index, in index order: boards name it in `section`. */
+export interface SectionState { id: string; title: string }
+/** `sections` come from the last good index; `branch` is the base checkout's branch, null when detached or not in git. */
+export interface ProjectState { project: ProjectRow; views: ViewRow[]; boards: BoardState[]; sections: SectionState[]; branch: string | null }
 
 export interface ScanResult {
   state: ProjectState;
@@ -39,7 +42,7 @@ export type CanvasEvent = {
 
 /** `dirty`: the last diff was not published, so the next scan reports everything again. */
 interface Remembered {
-  state: ProjectState; indexBoards: BoardEntry[]; projectKey: string; boardKeys: Map<string, string>;
+  state: ProjectState; indexBoards: BoardEntry[]; indexSections: SectionState[]; projectKey: string; boardKeys: Map<string, string>;
   /** Board keys this scan reported removed, carried while undelivered. */
   removed: string[]; dirty: boolean;
 }
@@ -159,11 +162,13 @@ export function scanProject(ctx: Ctx, projectId: string): ScanResult {
   // Index: a missing or malformed canvas.json keeps the last good entries. Any change
   // of its bytes that pacer did not write itself (writeProjectIndex) moves `rev`.
   let indexBoards = prev?.indexBoards ?? [];
+  let indexSections = prev?.indexSections ?? [];
   if (base.state === "ok") {
     const index = readIndex(base.root);
     let indexError: string | null;
     if (index.result.ok) {
       indexBoards = index.result.index.boards;
+      indexSections = (index.result.index.sections ?? []).map(({ id, title }) => ({ id, title }));
       indexError = null;
     } else {
       indexError = index.result.error;
@@ -207,15 +212,16 @@ export function scanProject(ctx: Ctx, projectId: string): ScanResult {
     }
   }
 
-  const state: ProjectState = { project, views, boards };
+  const branch = base.state === "ok" ? checkoutBranch(base.root) : null;
+  const state: ProjectState = { project, views, boards, sections: indexSections, branch };
   const boardKeys = new Map(boards.map(b => [boardKey(b), JSON.stringify(b)]));
-  const projectKey = JSON.stringify([project.name, project.root, project.rev, project.indexError, indexBoards, views]);
+  const projectKey = JSON.stringify([project.name, project.root, project.rev, project.indexError, indexBoards, indexSections, branch, views]);
   const changedBoards = [...boardKeys].filter(([k, v]) => diffBase?.boardKeys.get(k) !== v).map(([k]) => k);
   // Removed boards: against the last scan, plus removals an undelivered scan reported.
   const removed = new Set([...(prev?.boardKeys.keys() ?? []), ...(prev?.dirty ? prev.removed : [])]);
   for (const k of boardKeys.keys()) removed.delete(k);
   changedBoards.push(...removed);
-  remembered.set(cacheKey(ctx, projectId), { state, indexBoards, projectKey, boardKeys, removed: [...removed], dirty: false });
+  remembered.set(cacheKey(ctx, projectId), { state, indexBoards, indexSections, projectKey, boardKeys, removed: [...removed], dirty: false });
   return { state, changed: { boards: changedBoards, index: diffBase?.projectKey !== projectKey } };
 }
 
@@ -228,7 +234,7 @@ export function scanEvents(result: ScanResult): CanvasEvent[] {
   if (changed.index) {
     events.push({ type: "entity", data: { kind: "canvas_project", id: project.id, value: {
       id: project.id, name: project.name, root: project.root, rev: project.rev, index_error: project.indexError,
-      boards: state.boards.filter(b => !b.incoming).length, views: state.views,
+      boards: state.boards.filter(b => !b.incoming).length, views: state.views, sections: state.sections, branch: state.branch,
     } } });
   }
   const byKey = new Map(state.boards.map(b => [boardKey(b), b]));

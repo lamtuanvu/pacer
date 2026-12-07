@@ -1,7 +1,5 @@
 /* Design canvas (boards 29, 29b): design tokens only (UI-21). The screen fills the main area; the stage owns its own canvas spacing. */
 .cv { display: flex; flex-direction: column; flex-grow: 1; min-height: 0; height: 100%; width: 100%; color: var(--ink); font-family: var(--font-sans); font-size: var(--type-body-size); line-height: var(--type-body-line); font-variant-numeric: tabular-nums; }
-/* The canvas fills the main area to the bottom; the Ask pacer launcher floats over the stage instead of reserving space. */
-.pc-work-wrap:has(.pc-aurora-launcher) .pc-main-scroll:has(.cv) { padding-bottom: 0; }
 .cv-body { display: flex; flex-grow: 1; min-height: 0; min-width: 0; }
 .cv-grow { flex-grow: 1; }
 .cv-label { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-label-weight); letter-spacing: var(--type-label-tracking); text-transform: uppercase; color: var(--ink-muted); }
@@ -24,13 +22,13 @@
 .cv-picker { position: relative; }
 .cv-pick { font-weight: var(--type-body-weight); }
 .cv-pick[aria-expanded="true"] { border-color: var(--ink); }
-.cv-board:focus-visible, .cv-stage:focus-visible { outline: var(--stroke-focus) solid var(--focus); outline-offset: var(--stroke-focus); }
+.cv-stage:focus-visible { outline: var(--stroke-focus) solid var(--focus); outline-offset: var(--stroke-focus); }
 .cv-pick__name { font-weight: var(--type-headline-weight); }
 .cv-pick__none { color: var(--ink-secondary); }
 .cv-pick__chevron { color: var(--ink-muted); }
 .cv-menu { position: absolute; z-index: var(--layer-overlay); top: 100%; left: 0; margin-top: var(--space-1); width: var(--size-340); padding: var(--space-1); display: flex; flex-direction: column; gap: var(--space-1); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-card); box-shadow: var(--shadow-popover); }
 .cv-menu__item { justify-content: flex-start; width: 100%; height: auto; min-height: var(--size-40); white-space: normal; text-align: left; color: var(--ink); font-weight: var(--type-body-weight); }
-.cv-menu__item:hover, .cv-menu__item[aria-selected="true"] { background: var(--surface-lane); }
+.cv-menu__item:hover, .cv-menu__item[aria-current="true"] { background: var(--surface-lane); }
 .cv-menu__item--action { min-height: var(--control-normal); }
 .cv-menu__text { display: flex; flex-direction: column; flex-grow: 1; min-width: 0; }
 .cv-menu__text code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -44,14 +42,10 @@
 .cv-banner .cv-cap { color: var(--warn-fg); }
 .cv-banner__text { display: flex; flex-direction: column; gap: var(--space-half); min-width: 0; }
 
-/* Stage */
-.cv-stage { position: relative; flex-grow: 1; min-width: 0; min-height: var(--size-360); overflow: hidden; background-color: var(--surface-lane); background-image: radial-gradient(var(--line) var(--size-1), transparent var(--size-1)); background-size: var(--space-5) var(--space-5); touch-action: none; cursor: grab; user-select: none; }
+/* Stage. Its data-theme scopes the colour tokens, so the Light/Dark choice holds whatever the app's theme is. */
+.cv-stage { position: relative; color: var(--ink); flex-grow: 1; min-width: 0; min-height: var(--size-360); overflow: hidden; background-color: var(--surface-lane); background-image: radial-gradient(var(--line) var(--size-1), transparent var(--size-1)); background-size: var(--space-5) var(--space-5); touch-action: none; cursor: grab; user-select: none; }
 .cv-stage.is-dragging { cursor: grabbing; }
 .cv-stage--center { display: flex; align-items: center; justify-content: center; padding: var(--space-8); cursor: auto; user-select: text; }
-.cv-stage--dark { background-color: var(--ink); background-image: radial-gradient(var(--ink-secondary) var(--size-1), transparent var(--size-1)); }
-.cv-stage--dark .cv-board__title, .cv-stage--dark .cv-incoming, .cv-stage--dark .cv-section .cv-label { color: var(--ink-on-ink); }
-.cv-stage--dark .cv-board .cv-cap, .cv-stage--dark .cv-section .cv-cap { color: var(--ink-on-ink); }
-.cv-stage--dark .cv-incoming { border-color: var(--ink-on-ink); }
 .cv-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .cv-section { position: absolute; left: 0; top: 0; }
 .cv-section__label { position: absolute; left: 0; bottom: calc(var(--size-20) + var(--space-2) * 2); white-space: nowrap; }
@@ -60,6 +54,8 @@
 /* Boards: the element is the box; title above, origin below. */
 .cv-board { position: absolute; left: 0; top: 0; cursor: pointer; }
 .cv-board__head { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: var(--space-1\.5); display: flex; align-items: center; gap: var(--space-1\.5); height: var(--size-20); font-size: var(--type-caption-size); line-height: var(--type-caption-line); min-width: var(--size-120); }
+.cv .cv-board__pick { height: auto; min-height: 0; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: inherit; line-height: inherit; }
+.cv .cv-board__pick:hover { background: transparent; text-decoration: underline; }
 .cv-board__title { font-weight: var(--type-label-weight); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .cv-board__box { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-xs); background: var(--surface-page); }
 .cv-board.is-incoming .cv-board__box { border-style: dashed; border-color: var(--ink-muted); }
@@ -95,7 +91,7 @@
 .cv-list__group { display: flex; flex-direction: column; gap: var(--space-half); }
 .cv-list__heading { padding: var(--space-2) var(--space-2) var(--space-1); }
 .cv-row { justify-content: flex-start; width: 100%; height: auto; min-height: var(--size-40); white-space: normal; text-align: left; color: var(--ink); font-weight: var(--type-body-weight); }
-.cv-row:hover, .cv-row[aria-selected="true"] { background: var(--surface-lane); }
+.cv-row:hover, .cv-row[aria-pressed="true"] { background: var(--surface-lane); }
 .cv-row--incoming { padding-left: var(--space-5); }
 .cv-row__text { display: flex; flex-direction: column; min-width: 0; flex-grow: 1; }
 .cv-row__text > strong, .cv-row__text > code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -363,3 +363,26 @@ test("the client-side check never creates the canvas tables", () => {
   assertCallerCanInvoke(executor, "canvas.project.get", { id: "cnv_aaaaaaaaaa" });
   expect(tables()).toEqual([]);
 });
+
+test("project state and the canvas_project event carry the index's sections and the base checkout's branch", async () => {
+  const ctx = fakeCtx();
+  const top = realpathSync(tmpDir());
+  expect(Bun.spawnSync(["git", "init", "-q", "-b", "design/signup", top]).exitCode).toBe(0);
+  const root = join(top, "design");
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "canvas.json"), JSON.stringify({ v: 1, name: "App", sections: [{ id: "sign-in", title: "Sign in" }], boards: [entry("a", { section: "sign-in" })] }));
+  writeFileSync(join(root, "a.html"), "<p>a</p>");
+  const opened = await callOp(ctx, "canvas.project.open", { path: root }, HUMAN) as ProjectState;
+  const got = await callOp(ctx, "canvas.project.get", { id: opened.project.id }) as Got;
+  expect(got.sections).toEqual([{ id: "sign-in", title: "Sign in" }]);
+  expect(got.branch).toBe("design/signup");
+  const project = eventsSince(ctx, 0, 3).events.filter(e => e.type === "canvas_project").at(-1)!.data as Record<string, unknown>;
+  expect(project).toMatchObject({ id: opened.project.id, sections: [{ id: "sign-in", title: "Sign in" }], branch: "design/signup" });
+});
+
+test("a project outside git has no branch and an index without sections has none", async () => {
+  const { ctx, id } = await fixture();
+  const got = await callOp(ctx, "canvas.project.get", { id }) as Got;
+  expect(got.sections).toEqual([]);
+  expect(got.branch).toBeNull();
+});

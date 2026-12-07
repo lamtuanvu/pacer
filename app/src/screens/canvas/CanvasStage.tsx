@@ -23,30 +23,41 @@ export function layoutBoards(boards: BoardState[], frameWidth: (b: BoardState) =
   return out;
 }
 
-/** One label per section, above its first board. */
-function sectionAnchors(boards: LaidOutBoard[], titles: Map<string, string>): { id: string; title: string; count: number; x: number; y: number }[] {
+/**
+ * One label per section, above its first base board. The count includes the incoming boards that sit with it:
+ * those changing or varying one of its boards, or naming the section themselves.
+ */
+export function sectionAnchors(boards: LaidOutBoard[], titles: Map<string, string>): { id: string; title: string; count: number; x: number; y: number }[] {
   const groups = new Map<string, LaidOutBoard[]>();
   for (const b of boards) if (!b.incoming && b.section) groups.set(b.section, [...(groups.get(b.section) ?? []), b]);
-  return [...groups].map(([id, list]) => ({ id, title: sectionTitle(titles, id), count: list.length, x: Math.min(...list.map(b => b.x)), y: Math.min(...list.map(b => b.y)) }));
+  const sectionOf = (b: LaidOutBoard): string | undefined => {
+    const base = boards.find(o => !o.incoming && (o.id === b.id || o.id === b.variantOf));
+    return base?.section ?? b.section;
+  };
+  return [...groups].map(([id, list]) => ({
+    id, title: sectionTitle(titles, id), count: list.length + boards.filter(b => b.incoming && sectionOf(b) === id).length,
+    x: Math.min(...list.map(b => b.x)), y: Math.min(...list.map(b => b.y)),
+  }));
 }
 
-export function CanvasStage({ boards, previewBase, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, dark }: {
+export function CanvasStage({ boards, previewBase, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, theme }: {
   boards: LaidOutBoard[];
   previewBase: string;
   view: BoardView;
   viewport: { width: number; height: number };
   stageRef: RefObject<HTMLElement>;
-  handlers: Pick<JSX.HTMLAttributes<HTMLElement>, "onKeyDown" | "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onWheel">;
+  handlers: Pick<JSX.HTMLAttributes<HTMLElement>, "onKeyDown" | "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onWheel" | "onClickCapture">;
   dragging: boolean;
   selected: string | null;
   onSelect: (key: string) => void;
   sections: Map<string, string>;
   label: string;
-  dark: boolean;
+  /** The stage's own colour theme: `data-theme` scopes the token set, so it holds whatever the app's theme is. */
+  theme: "light" | "dark";
 }) {
   const live = new Set(visibleBoards(boards, { x: view.x, y: view.y, zoom: view.k }, { w: viewport.width, h: viewport.height }).map(b => b.key));
   const titles = new Map(boards.filter(b => !b.incoming).map(b => [b.id, b.title || b.id]));
-  return <section ref={stageRef} className={`cv-stage${dragging ? " is-dragging" : ""}${dark ? " cv-stage--dark" : ""}`} data-stage="" tabIndex={0}
+  return <section ref={stageRef} className={`cv-stage${dragging ? " is-dragging" : ""}`} data-theme={theme} data-stage="" tabIndex={0}
     aria-label={label} aria-roledescription="canvas" {...handlers}>
     <div className="cv-world" data-world="" style={{ transform: `translate(${view.x}px, ${view.y}px)` }}>
       {sectionAnchors(boards, sections).map(s => <div key={s.id} className="cv-section" style={{ transform: `translate(${s.x * view.k}px, ${s.y * view.k}px)` }}>

@@ -1,4 +1,5 @@
 /** The canvas panel: the board list with the selected board's status, and the selected board's revisions. */
+import type { Ref } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
@@ -30,7 +31,7 @@ const nowSeconds = () => Date.now() / 1000;
 function BoardRow({ board, selected, onSelect }: { board: BoardState; selected: boolean; onSelect: () => void }) {
   const status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft, task = taskOf(board.view);
   const problem = board.problem ? PROBLEM_WORDS[board.problem] : null;
-  return <Button variant="quiet" role="option" aria-selected={selected} className={`cv-row${board.incoming ? " cv-row--incoming" : ""}`} onClick={onSelect}>
+  return <Button variant="quiet" aria-pressed={selected} className={`cv-row${board.incoming ? " cv-row--incoming" : ""}`} onClick={onSelect}>
     {board.incoming && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
     <span className="cv-row__text"><strong>{board.title || board.id}</strong>
       {board.incoming
@@ -52,7 +53,8 @@ function BoardList({ boards, sections, selected, onSelect }: { boards: BoardStat
     group.boards.push(b, ...incomingFor(b));
   }
   if (orphans.length) groups.push({ id: "", boards: orphans });
-  return <div role="listbox" aria-label="Boards" className="cv-list">
+  // A plain list of toggle buttons (one per board), grouped by section: Tab moves between them.
+  return <div role="group" aria-label="Boards" className="cv-list">
     {groups.map(g => <div key={g.id ?? "-"} role="group" aria-label={g.id ? sectionTitle(sections, g.id) : g.id === "" ? "Incoming boards" : "Other boards"} className="cv-list__group">
       {(g.id || groups.length > 1) && <div className="cv-label cv-list__heading" aria-hidden="true">{g.id ? sectionTitle(sections, g.id) : g.id === "" ? "Incoming" : "Other"}</div>}
       {g.boards.map(b => <BoardRow key={boardKeyOf(b)} board={b} selected={selected === boardKeyOf(b)} onSelect={() => onSelect(boardKeyOf(b))} />)}
@@ -60,13 +62,23 @@ function BoardList({ boards, sections, selected, onSelect }: { boards: BoardStat
   </div>;
 }
 
-function SelectedBoard({ board, revisionCount, onStatus, onShowRevisions, busy }: {
-  board: BoardState; revisionCount: number | null; onStatus: (status: BoardStatus) => void; onShowRevisions: () => void; busy: boolean;
+/** "Last change 4 min ago by Codex": a file edit or restore says so instead of an author. */
+export function lastChangeWords(r: Pick<RevisionRow, "author" | "at">, now = nowSeconds()): string {
+  const when = ago(r.at / 1000, now);
+  if (r.author === "file") return `Last change ${when}, edited in the file`;
+  if (r.author === "restore") return `Last change ${when}, restored from an earlier revision`;
+  return `Last change ${when} by ${authorLabel(r.author)}`;
+}
+
+function SelectedBoard({ board, revisions, onStatus, onShowRevisions, busy }: {
+  board: BoardState; revisions: NumberedRevision[] | null; onStatus: (status: BoardStatus) => void; onShowRevisions: () => void; busy: boolean;
 }) {
+  const revisionCount = revisions?.length ?? null, latest = revisions?.at(-1);
   return <section className="cv-selected" aria-labelledby="cv-selected-title">
     <div className="cv-selected__facts">
       <h2 id="cv-selected-title" className="cv-selected__title">{board.title || board.id}</h2>
       <code className="cv-mono cv-muted">{board.file}{board.viewport ? ` · ${board.viewport}` : ""}{revisionCount !== null ? ` · ${revisionCount} ${revisionCount === 1 ? "revision" : "revisions"}` : ""}</code>
+      {latest && <span className="cv-cap">{lastChangeWords(latest)}</span>}
       {board.incoming && <span className="cv-cap">Incoming from {authorLabel(board.author)}. It reaches the base view when its task's changes are merged.</span>}
     </div>
     {!board.incoming && <div className="cv-selected__status">
@@ -79,8 +91,14 @@ function SelectedBoard({ board, revisionCount, onStatus, onShowRevisions, busy }
   </section>;
 }
 
-function Revisions({ board, revisions, error, onCompare, onRestore, busy }: {
-  board: BoardState; revisions: NumberedRevision[] | null; error: string | null;
+/** A restore records the restored content again: it names the earlier revision with the same content. */
+export function restoredFrom(r: NumberedRevision, all: NumberedRevision[]): number | null {
+  if (r.author !== "restore") return null;
+  return all.filter(o => o.n < r.n && o.hash === r.hash).at(-1)?.n ?? null;
+}
+
+function Revisions({ board, revisions, error, onCompare, onRestore, busy, compareRef }: {
+  board: BoardState; revisions: NumberedRevision[] | null; error: string | null; compareRef?: Ref<HTMLButtonElement>;
   onCompare: (older: NumberedRevision, newer: NumberedRevision) => void; onRestore: (revision: NumberedRevision) => void; busy: boolean;
 }) {
   const [chosen, setChosen] = useState<string[]>([]);
@@ -102,21 +120,21 @@ function Revisions({ board, revisions, error, onCompare, onRestore, busy }: {
           <Checkbox checked={chosen.includes(keyOf(r))} onChange={() => toggle(keyOf(r))} aria-label={`Revision ${r.n}${r === current ? ", current" : ""}, compare`} />
           <span className="cv-row__text">
             <span><strong>Revision {r.n}</strong>{r === current ? " · current" : ""} · <code className="cv-mono cv-muted">{short(r.hash)}</code></span>
-            <span className="cv-cap">{revisionAuthor(r.author)} · {ago(r.at / 1000, nowSeconds())}</span>
+            <span className="cv-cap">{restoredFrom(r, list) !== null ? `Restored from revision ${restoredFrom(r, list)}` : revisionAuthor(r.author)} · {ago(r.at / 1000, nowSeconds())}</span>
           </span>
         </label>
         {r !== current && !board.incoming && <Button size="sm" variant="quiet" disabled={busy} aria-label={`Restore revision ${r.n}`} onClick={() => onRestore(r)}>Restore</Button>}
       </div>)}
     </fieldset>}
     <div className="cv-revisions__actions">
-      <Button size="sm" disabled={pair.length !== 2} onClick={() => pair.length === 2 && onCompare(pair[0]!, pair[1]!)}>Compare selected</Button>
+      <Button ref={compareRef} size="sm" disabled={pair.length !== 2} onClick={() => pair.length === 2 && onCompare(pair[0]!, pair[1]!)}>Compare selected</Button>
       <span className="cv-cap">{pair.length === 2 ? `Revision ${pair[0]!.n} and ${pair[1]!.n}` : "Choose two revisions."}</span>
     </div>
     <span className="cv-cap">Restoring writes the old content as a new revision; nothing is lost.</span>
   </div>;
 }
 
-export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy }: {
+export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onTab, revisions, revisionsError, onStatus, onCompare, onRestore, busy, compareRef }: {
   boards: BoardState[]; sections: Map<string, string>; selected: BoardState | null; onSelect: (key: string) => void;
   tab: CanvasPanelTab; onTab: (tab: CanvasPanelTab) => void;
   revisions: NumberedRevision[] | null; revisionsError: string | null;
@@ -124,6 +142,8 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
   onCompare: (older: NumberedRevision, newer: NumberedRevision) => void;
   onRestore: (revision: NumberedRevision) => void;
   busy: boolean;
+  /** The "Compare selected" button, so closing a compare can return focus to it. */
+  compareRef?: Ref<HTMLButtonElement>;
 }) {
   const key = selected ? boardKeyOf(selected) : null;
   return <div className="cv-panel">
@@ -132,10 +152,10 @@ export function CanvasSidePanel({ boards, sections, selected, onSelect, tab, onT
     {tab === "boards"
       ? <div id="cv-panel-boards-panel" role="tabpanel" aria-labelledby="cv-panel-boards-tab" className="cv-panel__body">
         <BoardList boards={boards} sections={sections} selected={key} onSelect={onSelect} />
-        {selected && <SelectedBoard board={selected} revisionCount={revisions?.length ?? null} onStatus={onStatus} onShowRevisions={() => onTab("revisions")} busy={busy} />}
+        {selected && <SelectedBoard board={selected} revisions={revisions} onStatus={onStatus} onShowRevisions={() => onTab("revisions")} busy={busy} />}
       </div>
       : <div id="cv-panel-revisions-panel" role="tabpanel" aria-labelledby="cv-panel-revisions-tab" className="cv-panel__body">
-        {selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} />
+        {selected ? <Revisions board={selected} revisions={revisions} error={revisionsError} onCompare={onCompare} onRestore={onRestore} busy={busy} compareRef={compareRef} />
           : <p className="cv-cap">Select a board to see its revisions.</p>}
       </div>}
   </div>;

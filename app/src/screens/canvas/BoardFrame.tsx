@@ -1,6 +1,6 @@
 /** One board on the canvas: title, status and origin in words, and its live preview in a sandboxed frame. */
-import type { JSX } from "preact";
 import { AgentMark } from "../../ds/AgentMark";
+import { Button } from "../../ds/Button";
 import { Pill } from "../../ds/Pill";
 import { executorLabel } from "../../../../src/view-model/words";
 import type { BoardState } from "../../../../src/canvas/scan";
@@ -28,14 +28,13 @@ export const PROBLEM_WORDS = {
 export const authorLabel = (author: string | undefined): string => !author || author === "task" ? "a task" : executorLabel(author);
 export const taskOf = (view: string): string | null => view.startsWith("task:") ? view.slice(5) : null;
 
-/** The board's accessible name: title, origin, status, problem and selection, in words. */
-export function boardLabel(board: BoardState, selected: boolean, baseTitle?: string): string {
+/** The board's accessible name: title, origin, status and problem in words (selection is the control's pressed state). */
+export function boardLabel(board: BoardState, baseTitle?: string): string {
   const parts = [board.title || board.id];
   if (board.incoming) parts.push(`incoming from ${authorLabel(board.author)}`);
   parts.push(STATUS_WORDS[board.status]?.label ?? board.status);
   if (board.variantOf && baseTitle) parts.push(`variant of ${baseTitle}`);
   if (board.problem) parts.push(PROBLEM_WORDS[board.problem].label.toLowerCase());
-  if (selected) parts.push("selected");
   return parts.join(", ");
 }
 
@@ -70,15 +69,14 @@ export function BoardFrame({ board, previewBase, zoom, frameWidth, live, selecte
 }) {
   const key = `${board.view}/${board.id}`, status = STATUS_WORDS[board.status] ?? STATUS_WORDS.draft;
   const task = taskOf(board.view);
-  const onKeyDown = (e: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); }
-  };
-  return <div className={`cv-board${selected ? " is-selected" : ""}${board.incoming ? " is-incoming" : ""}`} data-board={key} tabIndex={0} role="group"
-    aria-label={boardLabel(board, selected, baseTitle)} aria-current={selected ? "true" : undefined}
-    style={{ transform: `translate(${position.x}px, ${position.y}px)` }} onClick={onSelect} onKeyDown={onKeyDown}>
+  // The title is the board's control (a toggle button); the box selects on click too, for the mouse. The live
+  // preview is not inside the button, so a selected board's frame stays its own focus stop.
+  return <div className={`cv-board${selected ? " is-selected" : ""}${board.incoming ? " is-incoming" : ""}`} data-board={key}
+    style={{ transform: `translate(${position.x}px, ${position.y}px)` }} onClick={onSelect}>
     <div className="cv-board__head">
       {board.incoming && <AgentMark agent={board.author ?? "task"} size={16} labelled={false} />}
-      <span className="cv-board__title">{board.title || board.id}</span>
+      <Button variant="quiet" className="cv-board__pick" aria-pressed={selected} aria-label={boardLabel(board, baseTitle)}
+        onClick={e => { e.stopPropagation(); onSelect(); }}><span className="cv-board__title">{board.title || board.id}</span></Button>
       {board.incoming && <span className="cv-incoming">Incoming</span>}
       <span className="cv-grow" />
       <Pill tone={status.tone}>{status.label}</Pill>

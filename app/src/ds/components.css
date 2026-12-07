@@ -1101,6 +1101,8 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 .pc-work-panel-bar>.pc-icon-button.pc-btn,.pc-task-nav__head .pc-icon-button.pc-btn{width:var(--size-26);height:var(--size-26);min-width:var(--size-26);min-height:var(--size-26)}
 
 .pc-work-wrap:has(.pc-aurora-launcher) .pc-main-scroll{padding-bottom:var(--size-80)}
+/* A screen that fills the main area (pc-main--fill, set by Layout) keeps its bottom edge; the launcher floats over it. */
+.pc-work-wrap:has(.pc-aurora-launcher) .pc-main--fill>.pc-main-scroll{padding-bottom:0}
 .pc-side-dialog h2{font-weight:var(--type-display-weight)}
 .pc-side-dialog strong{font-weight:var(--type-body-strong-weight)}
 .pc-side-dialog .pc-checkbox{color:var(--ink)}

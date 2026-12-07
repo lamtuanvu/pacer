@@ -64,7 +64,7 @@ function recordBoard(href: string) {
   try { if (typeof history !== "undefined" && history.replaceState) history.replaceState(history.state, "", href); } catch { /* address bar is informational */ }
 }
 
-function EmptyCanvas({ projects, onChoose, onOpenFolder }: { projects: { id: string; name: string; boards: number }[]; onChoose: (id: string) => void; onOpenFolder: (path: string) => Promise<void> }) {
+function EmptyCanvas({ projects, listError, onChoose, onOpenFolder }: { projects: { id: string; name: string; boards: number }[]; listError: string | null; onChoose: (id: string) => void; onOpenFolder: (path: string) => Promise<void> }) {
   const [copied, setCopied] = useState("");
   const copy = async () => {
     try { await navigator.clipboard.writeText(CREATE_COMMAND); setCopied("Command copied"); } catch { setCopied("Copy failed; select the command and copy it"); }
@@ -77,6 +77,7 @@ function EmptyCanvas({ projects, onChoose, onOpenFolder }: { projects: { id: str
       <div className="cv-command"><code className="cv-mono">{CREATE_COMMAND}</code><IconButton size="sm" variant="quiet" aria-label="Copy command" title="Copy command" onClick={() => void copy()}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9zM5 15V5a2 2 0 0 1 2-2h10" /></svg></IconButton></div>
       <p className="sr-only" role="status" aria-live="polite">{copied}</p>
+      {listError && <Alert tone="error" title="Open projects could not be listed" compact>{listError}</Alert>}
       {projects.length > 0 && <div className="cv-card__projects" role="group" aria-label="Open projects">
         {projects.map(p => <Button key={p.id} size="sm" onClick={() => onChoose(p.id)}>{p.name} · {p.boards} {p.boards === 1 ? "board" : "boards"}</Button>)}
       </div>}
@@ -90,7 +91,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   useCanvasStyles();
   const { state: app, api } = useContext(TaskContext);
   const store = useMemo(() => canvasStore(api), [api]);
-  const projects = useSignal(store.projects), state = useSignal(store.state), message = useSignal(store.message);
+  const projects = useSignal(store.projects), state = useSignal(store.state), message = useSignal(store.message), listError = useSignal(store.listError);
   const frame = useFrame(), side = !!frame && !frame.inline;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -113,7 +114,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     let active = true;
     setLoadError(null);
     applied.current = Math.max(0, ...(app.canvas ?? []).map(e => e.seq));
-    void store.list().catch(() => { /* the picker shows what it has; the project load reports errors */ });
+    void store.list();
     if (!projectId) { setLoaded(true); return; }
     store.open(projectId).then(() => { if (active) setLoaded(true); }, (e: unknown) => {
       if (active) { setLoadError(e instanceof Error ? e.message : String(e)); setLoaded(true); }
@@ -122,18 +123,27 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     // eslint-disable-next-line react-hooks/exhaustive-deps -- app.canvas is read for its cursor only
   }, [store, projectId, app.connectionRevision, supported]);
 
-  // Live updates: apply canvas events newer than the last one applied, once the project state is here.
+  // Live updates: apply canvas events newer than the last one applied. Project events always apply, so the picker
+  // and the empty screen follow projects opened or closed elsewhere. Board events wait until the open project's
+  // state is here: the cursor does not move past them before then, so none is lost.
   useEffect(() => {
-    if (!state) return;
     const fresh = (app.canvas ?? []).filter((e: ApiEvent) => e.seq > applied.current);
-    for (const e of fresh) store.applyEvent(e);
-    if (fresh.length) applied.current = fresh.at(-1)!.seq;
-  }, [app.canvas, state, store]);
+    if (!fresh.length) return;
+    if (state) {
+      for (const e of fresh) store.applyEvent(e);
+      applied.current = fresh.at(-1)!.seq;
+      return;
+    }
+    for (const e of fresh) if (e.type === "canvas_project") store.applyEvent(e);
+    if (!projectId) applied.current = fresh.at(-1)!.seq;
+  }, [app.canvas, state, store, projectId]);
 
   const boards = state?.boards ?? [];
-  const frameWidth = (b: BoardState) => viewports[boardKeyOf(b)] ? VIEWPORT_WIDTHS[viewports[boardKeyOf(b)]!] : b.w;
+  // A board's frame width: the viewport chosen here, else the viewport its index entry names, else its own width.
+  const widthFor = (v: Viewport | null | undefined) => v ? VIEWPORT_WIDTHS[v] : undefined;
+  const frameWidth = (b: BoardState) => widthFor(viewports[boardKeyOf(b)]) ?? widthFor(b.viewport) ?? b.w;
   const laidOut = useMemo(() => layoutBoards(boards, frameWidth), [boards, viewports]);
-  const sections = useMemo(() => new Map<string, string>(), []);
+  const sections = useMemo(() => new Map((state?.sections ?? []).map(x => [x.id, x.title])), [state?.sections]);
 
   // Selection: the route's board (base first) on arrival; a board that disappears drops the selection.
   useEffect(() => {
@@ -169,7 +179,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     const ratio = k / v.k, round = (n: number) => Math.round(n * 100) / 100;
     return { x: round(cx - (cx - v.x) * ratio), y: round(cy - (cy - v.y) * ratio), k: Math.round(k * 10000) / 10000 };
   };
-  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: "All boards fitted to the window", zoom, skipDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan" });
+  // A drag that starts on a board pans once it moves; a click without movement still selects the board.
+  const pan = usePanZoom({ viewport: stageRef, fallback: FALLBACK_STAGE, fit, fitMessage: "All boards fitted to the window", zoom, deferDrag: t => !!t?.closest?.("[data-board]"), plainWheel: "pan" });
   const fittedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!state || !laidOut.length || fittedFor.current === state.project.id) return;
@@ -177,6 +188,30 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     pan.setView(fit(pan.size()));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fit once per project
   }, [state?.project.id, laidOut.length]);
+
+  // The stage's size, kept current by a ResizeObserver so a resized window re-culls the frames.
+  const baseView = state?.views.find(v => v.view === "base");
+  const stageShown = !!state && boards.length > 0 && !compare && baseView?.state !== "missing";
+  const [stageSize, setStageSize] = useState(FALLBACK_STAGE);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => { const next = pan.size(); setStageSize(prev => prev.width === next.width && prev.height === next.height ? prev : next); };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-observe when the stage mounts or unmounts
+  }, [stageShown]);
+
+  // Closing a compare returns focus to the control that opened it.
+  const compareButton = useRef<HTMLButtonElement>(null);
+  const comparing = useRef(false);
+  useEffect(() => {
+    if (comparing.current && !compare) compareButton.current?.focus();
+    comparing.current = !!compare;
+  }, [compare]);
 
   const setStatus = async (status: BoardStatus) => {
     if (!current) return;
@@ -193,20 +228,19 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
   const chooseTheme = (t: "light" | "dark") => { setTheme(t); if (projectId) saveTheme(projectId, t); };
 
   const pct = Math.round(pan.view.k * 100);
-  const baseView = state?.views.find(v => v.view === "base");
   const incoming = boards.filter(b => b.incoming).length;
   const stageLabel = `Boards, ${pct}% zoom. Arrow keys pan, plus and minus zoom, 0 fits.`;
   const viewportChoice: Viewport | "" = current ? viewports[boardKeyOf(current)] ?? current.viewport ?? "" : "";
 
   const panel = state && <CanvasSidePanel boards={boards} sections={sections} selected={current} onSelect={select} tab={tab} onTab={setTab}
     revisions={revisions} revisionsError={revisionsError} onStatus={s => void setStatus(s)} busy={busy}
-    onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} />;
+    onCompare={(older, newer) => setCompare({ older, newer })} onRestore={r => void restore(r)} compareRef={compareButton} />;
 
   const toolbar = <div className="cv-toolbar" role="group" aria-label="Canvas tools">
-    <ProjectPicker projects={projects} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
+    <ProjectPicker projects={projects} error={listError} current={state ? { id: state.project.id, name: state.project.name } : null} onChoose={choose} onOpenFolder={openFolder} />
     {state && <code className="cv-mono cv-muted cv-toolbar__where">{state.project.relPath ?? state.project.root}</code>}
     {state && <><span className="cv-sep" aria-hidden="true" />
-      <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">base</code>
+      <span className="cv-toolbar__view"><span className="cv-label">View</span><code className="cv-mono cv-strong">{state.branch ?? "base"}</code>
         {baseView?.state === "missing" ? <Pill tone="bad">Missing</Pill> : <span className="cv-cap">· base checkout{incoming ? `, ${incoming} incoming from ${incoming === 1 ? "a task" : "tasks"}` : ""}</span>}</span></>}
     <span className="cv-grow" />
     {state && boards.length > 0 && !compare && <>
@@ -229,7 +263,7 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
 
   let body;
   if (!supported) body = <div className="cv-stage cv-stage--center"><Alert tone="warning" title="Canvas needs a newer pacer service">Update pacer, then reopen this screen.</Alert></div>;
-  else if (!projectId) body = <EmptyCanvas projects={projects} onChoose={choose} onOpenFolder={openFolder} />;
+  else if (!projectId) body = <EmptyCanvas projects={projects} listError={listError} onChoose={choose} onOpenFolder={openFolder} />;
   else if (loadError && !state) body = <div className="cv-stage cv-stage--center"><Alert tone="error" title="The canvas project could not be opened">{loadError}</Alert></div>;
   else if (!state) body = <div className="cv-stage cv-stage--center"><p className="cv-cap">{loaded ? "" : "Loading the canvas…"}</p></div>;
   else if (baseView?.state === "missing") body = <div className="cv-stage cv-stage--center">
@@ -247,8 +281,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     <h2 id="cv-noboards-title" className="cv-card__title">No boards yet</h2>
     <p className="cv-card__text">Boards appear here as soon as an agent adds them to <code className="cv-mono">canvas.json</code>.</p>
   </section></div>;
-  else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} view={pan.view} viewport={pan.size()} stageRef={stageRef} handlers={pan.handlers}
-    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} dark={theme === "dark"} />;
+  else body = <CanvasStage boards={laidOut} previewBase={state.preview_base} view={pan.view} viewport={stageSize} stageRef={stageRef} handlers={pan.handlers}
+    dragging={pan.dragging} selected={selected} onSelect={select} sections={sections} label={stageLabel} theme={theme} />;
 
   return <div className="cv">
     <h1 className="sr-only">{name ? `Canvas · ${name}` : "Canvas"}</h1>

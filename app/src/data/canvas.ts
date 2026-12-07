@@ -49,11 +49,19 @@ export function canvasStore(client: CanvasClient) {
   const projects = signal<ProjectSummary[]>([]);
   const state = signal<CanvasProjectState | null>(null);
   const message = signal<string | null>(null);
+  /** Why the project list could not be read; null once it has been. */
+  const listError = signal<string | null>(null);
   let opening = 0;
 
+  /** Reads the project list. A failure lands in `listError` (the list keeps what it had) instead of throwing. */
   async function list(): Promise<void> {
-    const result = await client.call<{ projects: ProjectSummary[] }>("canvas.project.list", {});
-    projects.value = Array.isArray(result?.projects) ? result.projects : [];
+    try {
+      const result = await client.call<{ projects: ProjectSummary[] }>("canvas.project.list", {});
+      projects.value = Array.isArray(result?.projects) ? result.projects : [];
+      listError.value = null;
+    } catch (e) {
+      listError.value = errorText(e);
+    }
   }
   async function open(id: string): Promise<void> {
     const ticket = ++opening;
@@ -135,18 +143,21 @@ export function canvasStore(client: CanvasClient) {
         id, name: String(data.name ?? ""), root: String(data.root ?? ""), rev: Number(data.rev ?? 0),
         boards: Number(data.boards ?? 0), index_error: typeof data.index_error === "string" ? data.index_error : null,
       };
+      // A project opened elsewhere (another window, an agent) joins the list live.
       const at = projects.value.findIndex(p => p.id === id);
-      if (at >= 0) projects.value = projects.value.map((p, i) => i === at ? summary : p);
+      projects.value = at >= 0 ? projects.value.map((p, i) => i === at ? summary : p) : [...projects.value, summary];
       if (current?.project.id === id) {
         state.value = {
           ...current,
           project: { ...current.project, name: summary.name, root: summary.root || current.project.root, rev: summary.rev, indexError: summary.index_error },
           ...(Array.isArray(data.views) ? { views: data.views as ProjectState["views"] } : {}),
+          ...(Array.isArray(data.sections) ? { sections: data.sections as ProjectState["sections"] } : {}),
+          ...("branch" in data ? { branch: typeof data.branch === "string" ? data.branch : null } : {}),
         };
       }
     }
   }
 
-  return { projects, state, message, list, open, setBoard, restore, revisions, openFolder, applyEvent };
+  return { projects, state, message, listError, list, open, setBoard, restore, revisions, openFolder, applyEvent };
 }
 export type CanvasStore = ReturnType<typeof canvasStore>;

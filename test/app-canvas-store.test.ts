@@ -110,3 +110,30 @@ test("subscribers hear every change of a signal", async () => {
   store.applyEvent(event("canvas_board", { id: `${PROJECT_ID}/base/sign-in-a`, removed: true }));
   expect(seen).toEqual([1]);
 });
+
+test("canvas_project events keep the project list live with no project open", async () => {
+  const { client } = fakeClient({ "canvas.project.list": () => ({ projects: [{ id: PROJECT_ID, name: "Sign-up flow", root: "/tmp/a", rev: 3, boards: 2, index_error: null }] }) });
+  const store = canvasStore(client);
+  await store.list();
+  store.applyEvent(event("canvas_project", { id: OTHER_ID, name: "Pricing", root: "/tmp/p", rev: 1, index_error: null, boards: 1, views: [] }));
+  expect(store.projects.value.map(p => [p.id, p.name])).toEqual([[PROJECT_ID, "Sign-up flow"], [OTHER_ID, "Pricing"]]);
+  store.applyEvent(event("canvas_project", { kind: "canvas_project", id: PROJECT_ID, removed: true }, 11));
+  expect(store.projects.value.map(p => p.id)).toEqual([OTHER_ID]);
+  expect(store.state.value).toBeNull();
+});
+
+test("a failed project list is reported in listError, not thrown", async () => {
+  const { client } = fakeClient({ "canvas.project.list": () => { throw new ApiError("unavailable", "service is restarting"); } });
+  const store = canvasStore(client);
+  await store.list();
+  expect(store.listError.value).toContain("service is restarting");
+  expect(store.projects.value).toEqual([]);
+});
+
+test("a canvas_project event carries the index's sections and the base branch into the open project", async () => {
+  const { store } = await opened();
+  store.applyEvent(event("canvas_project", { id: PROJECT_ID, name: "Sign-up flow", root: "/tmp/a", rev: 4, index_error: null, boards: 2, views: projectState().views,
+    sections: [{ id: "sign-in", title: "Sign in" }], branch: "design/signup" }));
+  expect(store.state.value!.sections).toEqual([{ id: "sign-in", title: "Sign in" }]);
+  expect(store.state.value!.branch).toBe("design/signup");
+});

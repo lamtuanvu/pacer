@@ -26,8 +26,10 @@ export function OpenFolderForm({ onOpen, autoFocus = false }: { onOpen: (path: s
   </form>;
 }
 
-export function ProjectPicker({ projects, current, onChoose, onOpenFolder }: {
+export function ProjectPicker({ projects, error, current, onChoose, onOpenFolder }: {
   projects: ProjectSummary[];
+  /** Why the project list could not be read, if it could not. */
+  error: string | null;
   current: { id: string; name: string } | null;
   onChoose: (id: string) => void;
   onOpenFolder: (path: string) => Promise<void>;
@@ -39,21 +41,23 @@ export function ProjectPicker({ projects, current, onChoose, onOpenFolder }: {
   const label = current ? `Project: ${current.name}. Change project` : "Project: none open. Choose a project";
   return <div ref={wrap} className="cv-picker" onKeyDown={e => { if (e.key === "Escape" && open) { e.stopPropagation(); close(); } }}
     onFocusOut={e => { if (open && !wrap.current?.contains(e.relatedTarget as Node | null)) close(false); }}>
-    <Button ref={trigger} size="sm" className="cv-pick" aria-haspopup="listbox" aria-expanded={open} aria-label={label} onClick={() => open ? close() : setOpen(true)}>
+    <Button ref={trigger} size="sm" className="cv-pick" aria-expanded={open} aria-controls={open ? "cv-project-menu" : undefined} aria-label={label} onClick={() => open ? close() : setOpen(true)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18M17 3v18M3 7h18M3 17h18" /></svg>
       <span className={current ? "cv-pick__name" : "cv-pick__none"}>{current?.name ?? "No project"}</span>
       <svg className="cv-pick__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d={open ? "M18 15l-6-6-6 6" : "M6 9l6 6 6-6"} /></svg>
     </Button>
-    {open && <div className="cv-menu">
+    {open && <div id="cv-project-menu" className="cv-menu">
       <SearchInput label="Find a project" placeholder="Find a project" value={find} autoFocus onInput={e => setFind((e.currentTarget as HTMLInputElement).value)} />
-      <div role="listbox" aria-label="Canvas projects">
-        {shown.map(p => <Button key={p.id} variant="quiet" role="option" className="cv-menu__item" aria-selected={p.id === current?.id}
+      {/* A plain list of buttons: Tab moves between projects, Enter opens one. */}
+      <div role="group" aria-label="Canvas projects">
+        {shown.map(p => <Button key={p.id} variant="quiet" className="cv-menu__item" aria-current={p.id === current?.id ? "true" : undefined}
           aria-label={`${p.name}, ${p.index_error ? "index unreadable" : `${p.boards} ${p.boards === 1 ? "board" : "boards"}`}${p.id === current?.id ? ", current" : ""}`}
           onClick={() => { onChoose(p.id); close(); }}>
           <span className="cv-menu__text"><strong>{p.name}</strong><code className="cv-mono cv-muted">{p.root}</code></span>
           {p.index_error ? <Pill tone="warn">Index unreadable</Pill> : <span className="cv-cap">{p.boards} {p.boards === 1 ? "board" : "boards"}</span>}
         </Button>)}
-        {!shown.length && <p className="cv-cap cv-menu__empty">{projects.length ? "No project matches." : "No projects are open yet."}</p>}
+        {error && <p className="cv-error cv-menu__empty" role="alert">Projects could not be listed: {error}</p>}
+        {!shown.length && !error && <p className="cv-cap cv-menu__empty">{projects.length ? "No project matches." : "No projects are open yet."}</p>}
       </div>
       <span className="cv-menu__rule" aria-hidden="true" />
       {folder ? <OpenFolderForm autoFocus onOpen={async path => { await onOpenFolder(path); close(); }} />

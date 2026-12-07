@@ -6,7 +6,8 @@ import { initialState, type StoreState } from "../app/src/data/store";
 import { TaskContext } from "../app/src/screens/task-shared";
 import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { Rail } from "../app/src/shell/Rail";
-import { resolveRoute, type Route } from "../app/src/router";
+import { pageOwnsTitle, resolveRoute, type Route } from "../app/src/router";
+import { generateTokensCss, readTokens } from "../app/tokens-gen";
 import { PAN_STEP } from "../app/src/screens/runs/live-board-view";
 import type { ApiEvent } from "../src/api/protocol";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
@@ -111,7 +112,8 @@ test("an incoming board shows its agent and Incoming in text, not by colour alon
   const incoming = boardEl(container, "task:t-1205/sign-in-b");
   expect(text(incoming)).toContain("Incoming");
   expect(text(incoming)).toContain("Codex");
-  expect(attr(incoming, "aria-label")).toContain("incoming from Codex");
+  const pick = must(all(incoming).find(n => n.tagName === "button" && attr(n, "aria-pressed") !== null), "board button");
+  expect(attr(pick, "aria-label")).toContain("incoming from Codex");
   // The side panel lists it with the same words.
   expect(domText(container as never)).toMatch(/Incoming · Codex/);
 });
@@ -203,4 +205,160 @@ test("a live canvas_board event updates the board on screen", async () => {
   const event: ApiEvent = { seq: 5, at: 1, type: "canvas_board", data: { projectId: PROJECT_ID, ...boardState("pricing", { title: "Pricing v2", x: 1280, hash: "c".repeat(64) }) } };
   await act(async () => { await rerender(stateWith({ canvas: [event] })); await tick(); });
   expect(iframes(container).map(f => attr(f, "title"))).toEqual(["Sign in · A", "Pricing v2"]);
+});
+
+const button = (root: unknown, name: string | RegExp) => must(all(root).find(n => n.tagName === "button" && (typeof name === "string"
+  ? (attr(n, "aria-label") ?? text(n).trim()) === name : name.test(attr(n, "aria-label") ?? text(n).trim()))), `button ${String(name)}`);
+
+test("the board is a toggle button that reports its selection", async () => {
+  const { container } = await open({ "canvas.project.get": () => spread() });
+  const pick = button(boardEl(container, "base/pricing"), /^Pricing/);
+  expect(attr(pick, "aria-pressed")).toBe("false");
+  await act(async () => { fire(pick, "click"); await tick(); });
+  expect(attr(button(boardEl(container, "base/pricing"), /^Pricing/), "aria-pressed")).toBe("true");
+  // The side panel rows are toggle buttons too, not listbox options.
+  expect(all(container).some(n => attr(n, "role") === "listbox" || attr(n, "role") === "option")).toBe(false);
+  expect(attr(must(all(container).find(n => n.tagName === "button" && attr(n, "aria-pressed") === "true" && /pricing\.html/.test(text(n))), "Pricing row"), "aria-pressed")).toBe("true");
+});
+
+test("the canvas theme stays as chosen whatever the app's theme is", async () => {
+  const { container } = await open({ "canvas.project.get": () => spread() });
+  const root = (globalThis as unknown as { document: { documentElement: { setAttribute(n: string, v: string): void } } }).document.documentElement;
+  root.setAttribute("data-theme", "dark");
+  expect(attr(stage(container), "data-theme")).toBe("light");
+  await act(async () => { fire(button(container, "Dark"), "click"); await tick(); });
+  expect(attr(stage(container), "data-theme")).toBe("dark");
+  await act(async () => { fire(button(container, "Light"), "click"); await tick(); });
+  expect(attr(stage(container), "data-theme")).toBe("light");
+  // The token sets apply to any element that carries data-theme, so the stage's attribute wins over the root's.
+  const css = generateTokensCss(readTokens("app/src/ds"));
+  expect(css).toContain('\n[data-theme="dark"] {');
+  expect(css).toContain(':root [data-theme="light"] {');
+});
+
+test("canvas_project events update the empty screen's project list live", async () => {
+  const { container, rerender } = await open({}, {});
+  expect(domText(container as never)).not.toContain("Pricing pages");
+  const opened: ApiEvent = { seq: 4, at: 1, type: "canvas_project", data: { kind: "canvas_project", id: "cnv_pricingpage", value: { id: "cnv_pricingpage", name: "Pricing pages", root: "/tmp/p", rev: 1, index_error: null, boards: 2, views: [] } } };
+  await act(async () => { await rerender(stateWith({ canvas: [opened] })); await tick(); });
+  expect(domText(container as never)).toContain("Pricing pages · 2 boards");
+  const closed: ApiEvent = { seq: 5, at: 1, type: "canvas_project", data: { kind: "canvas_project", id: "cnv_pricingpage", removed: true } };
+  await act(async () => { await rerender(stateWith({ canvas: [opened, closed] })); await tick(); });
+  expect(domText(container as never)).not.toContain("Pricing pages");
+});
+
+test("a failed project list says so instead of claiming no projects are open", async () => {
+  const { container } = await open({ "canvas.project.list": () => { throw new Error("service is restarting"); } }, {});
+  expect(domText(container as never)).toContain("Open projects could not be listed");
+  await act(async () => { fire(button(container, /^Project: none open/), "click"); await tick(); });
+  const t = domText(container as never);
+  expect(t).toContain("Projects could not be listed: service is restarting");
+  expect(t).not.toContain("No projects are open yet.");
+});
+
+test("a resized stage re-culls the frames", async () => {
+  const observed: (() => void)[] = [];
+  g.ResizeObserver = class { constructor(cb: () => void) { observed.push(cb); } observe() {} unobserve() {} disconnect() {} };
+  const { container } = await open({ "canvas.project.get": () => spread() });
+  expect(iframes(container).length).toBe(2);
+  // The window grows wide enough to show the far board at the current zoom.
+  (stage(container) as unknown as { getBoundingClientRect: () => unknown }).getBoundingClientRect = () => ({ left: 0, top: 0, width: 100_000, height: 800 });
+  await act(async () => { for (const cb of observed) cb(); await tick(); });
+  expect(iframes(container).length).toBe(3);
+});
+
+test("the viewport toggle and the frame width agree with the board's own viewport", async () => {
+  const { container } = await open({ "canvas.project.get": () => projectState({ boards: [boardState("sign-in-a", { title: "Sign in · A", viewport: "phone", w: 390 })] }) },
+    { projectId: PROJECT_ID, board: "sign-in-a" });
+  expect(attr(must(iframes(container)[0], "frame"), "width")).toBe("375");
+  expect(attr(button(container, "Phone"), "aria-pressed")).toBe("true");
+  await act(async () => { fire(button(container, "Tablet"), "click"); await tick(); });
+  expect(attr(must(iframes(container)[0], "frame"), "width")).toBe("768");
+});
+
+test("only the page has an h1 on the canvas route", () => {
+  expect(pageOwnsTitle(resolveRoute("#/canvas") as Route)).toBe(true);
+  expect(pageOwnsTitle(resolveRoute("#/canvas/cnv_abcdefghij/sign-in-a") as Route)).toBe(true);
+});
+
+const REVS = [
+  { projectId: PROJECT_ID, view: "base", file: "sign-in-a.html", hash: "1".repeat(64), author: "file", at: Date.now() - 3_600_000 },
+  { projectId: PROJECT_ID, view: "base", file: "sign-in-a.html", hash: "2".repeat(64), author: "codex", at: Date.now() - 600_000 },
+  { projectId: PROJECT_ID, view: "base", file: "sign-in-a.html", hash: "1".repeat(64), author: "restore", at: Date.now() - 240_000 },
+];
+
+test("the selected board says when it last changed and who changed it; a restore names its revision", async () => {
+  const revs = [REVS[0]!, { ...REVS[1]!, at: Date.now() - 240_000 }];
+  const first = await open({ "canvas.project.get": () => spread(), "canvas.board.revisions": () => ({ revisions: revs }) }, { projectId: PROJECT_ID, board: "sign-in-a" });
+  await until(() => domText(first.container as never).includes("Last change"), 3000);
+  expect(domText(first.container as never)).toMatch(/Last change 4m ago by Codex/);
+  await unmount(dom!); dom!.restore(); dom = null;
+  const { container } = await open({ "canvas.project.get": () => spread(), "canvas.board.revisions": () => ({ revisions: REVS }) }, { projectId: PROJECT_ID, board: "sign-in-a" });
+  await until(() => domText(container as never).includes("3 revisions"), 3000);
+  await act(async () => { fire(button(container, /^Revisions/), "click"); await tick(); });
+  expect(domText(container as never)).toContain("Restored from revision 1");
+});
+
+test("closing a compare returns focus to Compare selected", async () => {
+  const { container } = await open({ "canvas.project.get": () => spread(), "canvas.board.revisions": () => ({ revisions: REVS }) }, { projectId: PROJECT_ID, board: "sign-in-a" });
+  await until(() => domText(container as never).includes("3 revisions"), 3000);
+  await act(async () => { fire(button(container, /^Revisions/), "click"); await tick(); });
+  const boxes = all(container).filter(n => n.tagName === "input" && attr(n, "type") === "checkbox");
+  await act(async () => { fire(boxes[0]!, "change"); fire(boxes[1]!, "change"); await tick(); });
+  await act(async () => { fire(button(container, "Compare selected"), "click"); await tick(); });
+  expect(domText(container as never)).toContain("comparing revision");
+  await act(async () => { fire(button(container, "Close compare"), "click"); await tick(); });
+  const doc = (globalThis as unknown as { document: { activeElement: unknown } }).document;
+  expect(doc.activeElement).toBe(button(container, "Compare selected"));
+});
+
+test("section labels use the index's titles and count the incoming boards with them; the toolbar names the branch", async () => {
+  const { container } = await open({ "canvas.project.get": () => projectState({ branch: "design/signup", sections: [{ id: "sign-in", title: "Sign in" }], boards: [
+    boardState("sign-in-a", { title: "Sign in · A", section: "sign-in" }),
+    boardState("sign-in-a", { title: "Sign in · A", section: "sign-in", view: "task:t-1", incoming: true, author: "codex" }),
+  ] }) });
+  const label = must(all(container).find(n => /cv-section__label/.test(attr(n, "class") ?? "")), "section label");
+  expect(text(label)).toBe("Sign in · 2 boards");
+  expect(domText(container as never)).toContain("design/signup");
+});
+
+test("a drag that starts on a board pans after 4 px; a click without movement selects it", async () => {
+  const { container } = await open({ "canvas.project.get": () => spread() });
+  const board = boardEl(container, "base/pricing");
+  const onBoard = { closest: (sel: string) => sel === "[data-board]" ? board : null };
+  const fitted = camera(container);
+  await act(async () => {
+    fire(stage(container), "pointerdown", { target: onBoard, button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+    fire(stage(container), "pointermove", { pointerId: 1, clientX: 102, clientY: 101 });
+  });
+  expect(camera(container)).toEqual(fitted);
+  await act(async () => { fire(stage(container), "pointermove", { pointerId: 1, clientX: 120, clientY: 100 }); });
+  expect(camera(container).x).toBe(fitted.x + 20);
+  await act(async () => { fire(stage(container), "pointerup", { pointerId: 1 }); });
+  // The click that ends the pan does not select the board.
+  let stopped = false;
+  fire(stage(container), "click", { stopPropagation() { stopped = true; } });
+  expect(stopped).toBe(true);
+  // A press and release without movement leaves the click to the board.
+  await act(async () => {
+    fire(stage(container), "pointerdown", { target: onBoard, button: 0, pointerId: 2, clientX: 100, clientY: 100 });
+    fire(stage(container), "pointerup", { pointerId: 2 });
+  });
+  let swallowed = false;
+  fire(stage(container), "click", { stopPropagation() { swallowed = true; } });
+  expect(swallowed).toBe(false);
+  await act(async () => { fire(board, "click"); await tick(); });
+  expect(attr(button(boardEl(container, "base/pricing"), /^Pricing/), "aria-pressed")).toBe("true");
+});
+
+test("a preview frame remounts on a new hash and not when the board moves", async () => {
+  const { container, rerender } = await open({ "canvas.project.get": () => spread() });
+  const before = iframes(container)[1];
+  const moved: ApiEvent = { seq: 6, at: 1, type: "canvas_board", data: { projectId: PROJECT_ID, ...boardState("pricing", { title: "Pricing", x: 1300, y: 10, status: "approved" }) } };
+  await act(async () => { await rerender(stateWith({ canvas: [moved] })); await tick(); });
+  expect(iframes(container)[1]).toBe(before);
+  const edited: ApiEvent = { seq: 7, at: 1, type: "canvas_board", data: { projectId: PROJECT_ID, ...boardState("pricing", { title: "Pricing", x: 1300, y: 10, status: "approved", hash: "d".repeat(64) }) } };
+  await act(async () => { await rerender(stateWith({ canvas: [moved, edited] })); await tick(); });
+  expect(iframes(container)[1]).not.toBe(before);
+  expect(attr(must(iframes(container)[1], "frame"), "title")).toBe("Pricing");
 });
