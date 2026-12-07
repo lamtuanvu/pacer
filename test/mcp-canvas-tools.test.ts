@@ -149,8 +149,13 @@ test("the wait tool tells the agent to confirm before editing and states the tim
   expect(wait.description).toMatch(/confirm/);
   expect(wait.description).toMatch(/omit/i);
   expect(wait.description).toMatch(/addressed does not confirm/);
+  // The non-blocking routes come before the confirming wait, which needs a small timeout_s.
+  const text = wait.description!;
+  expect(text.indexOf("canvas_comments_list or canvas_comment_reply with the lease")).toBeGreaterThan(-1);
+  expect(text.indexOf("canvas_comments_list or canvas_comment_reply with the lease")).toBeLessThan(text.indexOf("as confirm to canvas_comments_wait"));
+  expect(text).toMatch(/small timeout_s \(1 is the minimum\)/);
   const addressed = tools.find(t => t.name === "canvas_comment_addressed")!;
-  expect(addressed.description).toMatch(/does not confirm receipt[^.]*hand_over[^.]*confirm[^.]*reply[^.]*lease/);
+  expect(addressed.description).toMatch(/does not confirm receipt[^.]*canvas_comments_list or canvas_comment_reply with your lease[^.]*small timeout_s/);
   expect(addressed.description).toMatch(/wait again/);
   expect(wait.description).toMatch(/End every round[^.]*canvas_comments_wait/);
   expect(wait.description).toMatch(/timedOut is true[^.]*call it again/);

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { callOp } from "../src/api/ops";
 import type { ProjectState } from "../src/canvas/scan";
 import { findCommand } from "../src/commands";
@@ -315,8 +315,11 @@ test("comments and export run in this process as the person from a terminal, so 
 test("drafts stay the person's: comments and export show an agent only sent comments, a terminal without agent markers sees all", async () => {
   const { ctx, root, id } = await fixture();
   const worktree = realpathSync(tmpDir());
-  const task = createTask(ctx, { brief: { goal: "g", repo: worktree }, kind: null, requestedExecutor: null, timeoutS: 60 });
-  updateTask(ctx, task.id, t => { t.state = "running"; t.worktree = worktree; });
+  // The executor's worktree holds the project, so its commands run and the check is real.
+  const projectWorktree = dirname(dirname(root));
+  const task = createTask(ctx, { brief: { goal: "g", repo: projectWorktree }, kind: null, requestedExecutor: null, timeoutS: 60 });
+  updateTask(ctx, task.id, t => { t.state = "running"; t.worktree = projectWorktree; });
+  void worktree;
   const mine = async (text: string) => parse(await canvasCmd(["comment", id, "a", text, "--json"], ctx, person)).thread.id as string;
   await mine("NEVER-SENT-DRAFT");
   const sent = await mine("SENT-COMMENT");
@@ -334,15 +337,17 @@ test("drafts stay the person's: comments and export show an agent only sent comm
   const secrets = ["SECOND-NEVER-SENT", "UNSENT-FOLLOW-UP"];
   for (const [name, { caller, tty }] of Object.entries(environments)) {
     const listed = await canvasCmd(["comments", id, "--json"], caller, { isTTY: tty });
-    // An executor outside this project's worktree is refused, which also shows nothing.
-    if (listed.code === 0) for (const s of secrets) expect({ name, leaked: listed.out.includes(s) }).toEqual({ name, leaked: false });
-    else expect(listed.out).toBe("");
-    const out = join(realpathSync(tmpDir()), "exported");
+    // Every environment runs the command and sees the sent thread: none of these passes on empty output.
+    expect({ name, code: listed.code }).toEqual({ name, code: 0 });
+    expect({ name, shown: listed.out.includes("SENT-COMMENT") }).toEqual({ name, shown: true });
+    for (const s of secrets) expect({ name, leaked: listed.out.includes(s) }).toEqual({ name, leaked: false });
+    // An executor may write only inside its worktree.
+    const out = join(projectWorktree, `exported-${name}`);
     const exp = await canvasCmd(["export", id, "--out", out], caller, { isTTY: tty });
-    if (exp.code === 0) {
-      const file = readFileSync(join(out, "comments.json"), "utf8");
-      for (const s of secrets) expect({ name, leaked: file.includes(s) }).toEqual({ name, leaked: false });
-    } else expect(existsSync(join(out, "comments.json"))).toBe(false);
+    expect({ name, code: exp.code }).toEqual({ name, code: 0 });
+    const file = readFileSync(join(out, "comments.json"), "utf8");
+    expect({ name, shown: file.includes("SENT-COMMENT") }).toEqual({ name, shown: true });
+    for (const s of secrets) expect({ name, leaked: file.includes(s) }).toEqual({ name, leaked: false });
   }
   // Positive: the same calls show the sent thread to an agent, and everything to the person.
   const seen = await canvasCmd(["comments", id, "--json"], agent(ctx), { isTTY: true });
