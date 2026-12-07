@@ -24,7 +24,7 @@ const candidate: Candidate = { version: "1.1.0", arch: "aarch64", sha256: "a".re
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanups.splice(0)) fn(); });
 function deferred<T>() { let resolve!: (v:T) => void; const promise = new Promise<T>(r=>{resolve=r;}); return {promise,resolve}; }
-function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attached"; hold?: Promise<void>; holdDownload?: Promise<void>; afterAuthorized?: Promise<void>; authorize?: Promise<boolean>; late?: boolean; lostAck?: boolean; reservation?: Promise<void>; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void>; rejectChannel?: boolean; reserve?: (options: any) => { reserved: boolean; blockers: any[] }; pause?: PauseDeps } = {}) {
+function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attached"; hold?: Promise<void>; holdDownload?: Promise<void>; afterAuthorized?: Promise<void>; authorize?: Promise<boolean>; late?: boolean; lostAck?: boolean; reservation?: Promise<void>; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void>; rejectChannel?: boolean; reserve?: (options: any) => { reserved: boolean; blockers: any[] }; pause?: PauseDeps; stopStrays?: (signal: string) => number } = {}) {
   const ctx = fakeCtx(); mkdirSync(ctx.pacerHome);
   const installation: Installation = { id: "desktop", appPath: "/tmp/private-desktop.app", bundleId:"dev.pacer.desktop", ownerUid:process.getuid?.()??0, arch:"aarch64", pacerHome:ctx.pacerHome, port:7433, serviceLabel:"com.pacer.serve", ownership:options.ownership??"managed", version:"1.0.0" };
   const closed=deferred<void>(); let visible=!options.late; let alive=true, boot="boot-1", now=100, reconnects=0;
@@ -63,6 +63,7 @@ function fixture(options: { autoDownload?:boolean; ownership?: "managed"|"attach
     schedule:(callback,delay)=>{scheduled.push({callback,delay});return()=>{};},publish:async status=>{await options.publish?.(status);publications.push(status);},
     admission:{reserveIdle:async(_ctx,_tx,reserveOptions)=>{calls.push("reserve");reserveOptionsSeen.push(reserveOptions);reserveEntered.resolve();await options.reservation;return options.reserve?options.reserve(reserveOptions):{reserved:true,blockers:[]};},releaseReservation:async()=>{calls.push("release");await options.release?.();},reconcileAdmission:async()=>{}},
     ...(options.pause?{pause:options.pause}:{}),
+    stopStrays:async(_c,_app,_keep,signal)=>options.stopStrays?.(signal)??0,
     handover:async()=>{handovers.push(readUpdate(ctx,"desktop").phase);handoverAfter.push([...calls]);return{summary:"handed over"};},
   });
   if(options.autoDownload===false){const record=readUpdate(ctx,installation.id);writeUpdate(ctx,{...record,autoDownload:false},record.revision);}
@@ -979,4 +980,18 @@ test("the bundle install time is the latest executable change and unknown when n
   writeFileSync(join(app, "Contents/Resources/pacer"), "");
   const since = bundleInstalledSince(app)!;
   expect(Math.abs(since - Date.now() / 1000)).toBeLessThan(5);
+});
+
+test("the app is not swapped under a stray program: it is asked to exit, then forced to", async () => {
+  const signals: string[] = []; let alive = true;
+  const f = fixture({ reserve: () => alive ? { reserved: false, blockers: [{ kind: "session", id: "s", label: "Agent session" }] } : { reserved: true, blockers: [] },
+    stopStrays: signal => { signals.push(signal); if (!alive) return 0; if (signal === "SIGKILL") alive = false; return 1; } });
+  await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  await f.runtime.tick(); expect(signals).toEqual([]); // work first gets time to stop on its own
+  f.setNow(120); await f.runtime.tick(); expect(signals).toEqual(["SIGTERM"]);
+  expect(readUpdate(f.ctx, "desktop").phase).toBe("waiting");
+  f.setNow(100 + FORCE_AFTER_MS / 1000); await f.runtime.tick(); await f.runtime.tick(); await f.runtime.settled();
+  expect(signals).toEqual(["SIGTERM", "SIGKILL", "SIGKILL"]);
+  expect(f.runtime.status("desktop")).toMatchObject({ phase: "complete", current: "1.1.0" });
 });

@@ -8,10 +8,10 @@ import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
 import { compareVersions } from "../version";
-import { defaultPauseDeps, defaultTerminalDeps, pauseTerminals, resumeTerminals, type TerminalPauseDeps, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
+import { bundleStrays, clearStopping, markStopping, defaultPauseDeps, defaultTerminalDeps, pauseTerminals, resumeTerminals, type TerminalPauseDeps, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
 import { updateChannel } from "../channel";
 import * as admission from "./admission";
-import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
+import { ownProcessIdentity, sameProcess, type ProcessIdentity, signalSameProcess } from "./process-identity";
 import { AdapterError, runAdapterCommand, type AdapterFailure, type AdapterRequest, type PreparedFrame, type VerifiedPipeFactory } from "./adapter";
 import { cancelRestart, checkDue, checksEnabled, reconcileStaleCandidate, rememberRequest, replayRequest, requestRestart, updateStatus } from "./policy";
 import { readUpdate, writeUpdate } from "./store";
@@ -53,6 +53,8 @@ export interface DesktopUpdateDeps {
   /** Pause/resume of work that cannot survive an update (never wait forever). */
   pause?: PauseDeps;
   terminals?: TerminalPauseDeps;
+  /** Ask every stray program of the bundle to exit; returns how many were still running. */
+  stopStrays?: (ctx: Ctx, appPath: string, keep: ProcessIdentity[], signal: "SIGTERM" | "SIGKILL") => Promise<number>;
 }
 export interface DesktopUpdateRuntime {
   status(installationId: string): UpdateStatus;
@@ -117,6 +119,8 @@ export const desktopUpdateCancel = (ctx: Ctx, request: UpdateRequest): Promise<U
 export const desktopUpdateConfigure = (ctx: Ctx, request: UpdateRequest & { autoDownload: boolean }): UpdateStatus => desktopUpdateRuntime(ctx).configure(request);
 
 type Active = { controller: AbortController; previous: UpdateRecord; phase: "checking" | "downloading" | "reserved" | "recovering"; transactionId: string | null };
+/** How long tasks and terminals get to stop before other programs of the bundle are ended. */
+export const STRAY_AFTER_MS = 10_000;
 /** When the bundle's executables last changed (latest ctime, epoch seconds); undefined when unreadable. */
 export function bundleInstalledSince(appPath: string): number | undefined {
   let latest: number | undefined;
@@ -145,6 +149,13 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const waitStarted = new Map<string, number>();
   const pauseDeps = deps.pause ?? defaultPauseDeps, terminalDeps = deps.terminals ?? defaultTerminalDeps;
   let resuming = false, nextResume = 0;
+  const stopStrays = deps.stopStrays ?? (async (c: Ctx, appPath: string, keep: ProcessIdentity[], signal: "SIGTERM" | "SIGKILL") => {
+    if (process.platform !== "darwin" || !deps.native) return 0;
+    const { enumerateNativeProcesses } = await import("./native-os");
+    const strays = bundleStrays(enumerateNativeProcesses(), appPath, keep, admission.enrolledWorkProcesses(c), process.pid);
+    for (const stray of strays) signalSameProcess(stray, signal);
+    return strays.length;
+  });
   const handover = deps.handover ?? (async (c: Ctx) => {
     const { sharedHandover, triggerHandover } = await import("../../tasks/handover-service");
     return sharedHandover(() => triggerHandover(c), "commit");
@@ -506,6 +517,7 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       const adopted = readAdoption(ctx(), id);
       if (adopted && adoptionPending(adopted)) return;
     }
+    clearStopping(ctx());
     resuming = true; nextResume = clock.monotonicMs() + 5000;
     try { await resumeTerminals(ctx(), terminalDeps); await resumePaused(ctx(), pauseDeps); } finally { resuming = false; }
   };
@@ -533,9 +545,13 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     const level = waitLevel(clock.monotonicMs() - waitStarted.get(tx)!);
     // Work that cannot survive the swap is paused after the grace period and resumed afterwards.
     if (level >= 1 && installation(id).ownership !== "attached") {
+      markStopping(ctx());
       await pauseForUpdate(ctx(), value.blockers, pauseDeps);
       await pauseTerminals(ctx(), terminalDeps);
     }
+    // Work has had time to stop on its own; end what is left, and do not swap the app under it until the last level.
+    if (installation(id).ownership !== "attached" && clock.monotonicMs() - waitStarted.get(tx)! >= STRAY_AFTER_MS
+      && await stopStrays(ctx(), installation(id).appPath, [session.desktop, session.service], level >= 2 ? "SIGKILL" : "SIGTERM") > 0) return; // checked again next tick
     const force = level >= 1 ? { level: level as 1 | 2, ignorable: (blocker: Blocker) => ignorableBlocker(ctx(), blocker, level, pauseDeps) } : undefined;
     const installedSince = bundleInstalledSince(installation(id).appPath);
     const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors, target: value.candidate?.version, ...(force ? { force } : {}), ...(installedSince !== undefined ? { installedSince } : {}) });

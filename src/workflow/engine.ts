@@ -104,6 +104,7 @@ function startHumanWaiting(
 
 /** Task states whose settlement a step instance follows. `partial` and `needs_input`
  *  stay out: Phase 1 has no orchestrator to hand them to (plan, settlement rules). */
+import { readPaused } from "../update/desktop/pause";
 const SETTLE_STATES: readonly TaskState[] = ["done", "failed", "stopped", "limit"];
 const RUN_TERMINAL: readonly RunRow["status"][] = ["done", "failed", "stopped"];
 
@@ -1751,6 +1752,8 @@ export async function onTaskSettled(ctx: Ctx, taskId: string, spawn?: SpawnRunne
   }
   if (!SETTLE_STATES.includes(task.state)) return;
   if (step.status !== "running") return;
+  // Stopped only so the desktop app can update: its resume takes the step over.
+  if (task.state === "stopped" && readPaused(ctx).includes(taskId)) return;
   // A refused resume can land after the tick's recovery scan and before this
   // settlement. Failing the step here drops the claimed work; replace the attempt
   // and leave the step running so the handover can still report it.

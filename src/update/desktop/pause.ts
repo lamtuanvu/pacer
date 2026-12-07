@@ -1,4 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
+import type { ProcessIdentity } from "./process-identity";
+import type { NativeProcess } from "./native-os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Ctx } from "../../types";
@@ -106,6 +108,33 @@ export const defaultTerminalDeps: TerminalPauseDeps = {
   async reopen(ctx, t) { await (await import("../../terminal/workspace")).createTerminal(ctx, { requestId: `reopen-after-update-${t.id}`, kind: "shell", title: t.title, cwd: t.cwd }); },
   log(line) { console.error(line); },
 };
+
+/** While an update stops work, nothing queued may start. Refreshed every tick and ignored once stale, so a crash frees the queue. */
+const STOPPING_FRESH_MS = 15_000;
+const stoppingFile = (ctx: Ctx) => join(ctx.pacerHome, "state", "desktop-update-stopping");
+export function markStopping(ctx: Ctx): void { mkdirSync(join(ctx.pacerHome, "state"), { recursive: true, mode: 0o700 }); writeFileSync(stoppingFile(ctx), "", { mode: 0o600 }); }
+export function clearStopping(ctx: Ctx): void { rmSync(stoppingFile(ctx), { force: true }); }
+export function stoppingForUpdate(ctx: Ctx): boolean {
+  try { return Math.abs(Date.now() - statSync(stoppingFile(ctx)).mtimeMs) < STOPPING_FRESH_MS; } catch { return false; }
+}
+
+/**
+ * Programs running from the app bundle that the update itself does not stop: agent sessions, and CLI
+ * clients such as `pacer mcp`. Left running, their files are deleted under them, and a process without
+ * a file makes the native process inventory, and so every later update, fail. `keep` are the
+ * desktop and the service; what the service started ends with it unless it was enrolled as work.
+ */
+export function bundleStrays(processes: readonly NativeProcess[], appPath: string, keep: readonly ProcessIdentity[], enrolled: readonly ProcessIdentity[], own: number): ProcessIdentity[] {
+  const same = (a: ProcessIdentity, b: ProcessIdentity) => a.pid === b.pid && a.birth === b.birth && a.bootId === b.bootId;
+  const byPid = new Map(processes.map(p => [p.process.pid, p]));
+  const kept = (p: NativeProcess) => p.process.pid === own || keep.some(k => same(k, p.process));
+  const underKept = (p: NativeProcess) => {
+    for (let at: NativeProcess | undefined = p, n = 0; at && n < 64; at = byPid.get(at.parentPid), n++) if (kept(at)) return true;
+    return false;
+  };
+  return processes.filter(p => p.executable?.startsWith(`${appPath}/`) && !kept(p)
+    && (enrolled.some(e => same(e, p.process)) || !underKept(p))).map(p => p.process);
+}
 
 export interface PauseDeps {
   /** Current state of a stored task, or null when there is no such task. */
@@ -224,7 +253,8 @@ export const defaultPauseDeps: PauseDeps = {
     const [{ getWork }, { retryWork }, core, { readTask }] = await Promise.all([import("../../dispatch/work"), import("../../core/work"), import("../../core"), import("../../tasks/store")]);
     const task = readTask(ctx, id);
     if (!task) return;
-    if (getWork(ctx, id)) await retryWork(ctx, id, { expectRev: task.rev, requestId: `resume-after-update-${id}-${task.rev}`, feedback: RESUME_NOTE });
+    if (task.kind === "orchestrate") (await import("../../workflow/hold")).requeueOrchestratorTask(ctx, id);
+    else if (getWork(ctx, id)) await retryWork(ctx, id, { expectRev: task.rev, requestId: `resume-after-update-${id}-${task.rev}`, feedback: RESUME_NOTE });
     else await core.tasks.retry(ctx, id, { expectRev: task.rev, feedback: RESUME_NOTE }, { delegate: (c, input) => core.tasks.delegate(c, input) });
   },
   log(message) { console.error(message); },

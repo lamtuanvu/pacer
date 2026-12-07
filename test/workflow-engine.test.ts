@@ -185,6 +185,24 @@ test("settled without a result fails the step and wakes the orchestrator", async
   expect(() => recordStepResult(ctx, s1.taskId!, { ok: true })).toThrow(/conflict/);
 });
 
+test("a step stopped only for a desktop update stays running until its task resumes", async () => {
+  const { pauseForUpdate, resumePaused } = await import("../src/update/desktop/pause");
+  const ctx = fakeCtx(), { deps } = fakeDeps();
+  addDefinition(ctx, demo, "source");
+  const run = await start(ctx, "t/demo", deps);
+  const step = stepsOfRun(ctx, run.id)[0]!, id = step.taskId!;
+  updateTask(ctx, id, t => { t.state = "running"; });
+  const pause = { state: (c: Ctx, x: string) => readTask(c, x)?.state ?? null, currentAttempt: () => null, now: () => ctx.now, log: () => {},
+    stop: (c: Ctx, x: string) => { settle(c, x, "stopped"); }, resume: async (c: Ctx, x: string) => { settle(c, x, "queued"); } };
+  await pauseForUpdate(ctx, [{ kind: "task", id, label: "step" }], pause);
+  await onTaskSettled(ctx, id, undefined, deps);
+  expect(stepsOfRun(ctx, run.id)[0]!.status).toBe("running");
+  await resumePaused(ctx, pause);
+  settle(ctx, id, "stopped"); // a later stop by the user still fails the step
+  await onTaskSettled(ctx, id, undefined, deps);
+  expect(stepsOfRun(ctx, run.id)[0]!.status).toBe("failed");
+});
+
 test("a second result is a conflict", () => {
   const ctx = fakeCtx();
   addDefinition(ctx, demo, "source");

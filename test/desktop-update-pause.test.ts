@@ -216,3 +216,49 @@ test("an action terminal is closed but never rerun, and a shell that cannot clos
   await resumeTerminals(ctx, deps);
   expect(reopened).toEqual(["a"]);
 });
+
+test("nothing queued starts while an update stops work, and a crashed update frees the queue", async () => {
+  const { markStopping, clearStopping, stoppingForUpdate } = await import("../src/update/desktop/pause");
+  const { drainQueue } = await import("../src/tasks/drain");
+  const { utimesSync } = await import("node:fs");
+  const ctx = context(); mkdirSync(ctx.pacerHome, { recursive: true });
+  markStopping(ctx);
+  expect(stoppingForUpdate(ctx)).toBe(true);
+  expect(await drainQueue(ctx, () => { throw new Error("launched"); })).toEqual([]);
+  const old = Date.now() / 1000 - 60; utimesSync(join(ctx.pacerHome, "state", "desktop-update-stopping"), old, old);
+  expect(stoppingForUpdate(ctx)).toBe(false);
+  markStopping(ctx); clearStopping(ctx);
+  expect(stoppingForUpdate(ctx)).toBe(false);
+});
+
+test("strays are the bundle's programs outside the desktop and service, plus enrolled work the service started", async () => {
+  const { bundleStrays } = await import("../src/update/desktop/pause");
+  const id = (pid: number) => ({ pid, bootId: "b", birth: `${pid}:0` });
+  const p = (pid: number, parentPid: number, executable: string | null) => ({ process: id(pid), uid: 1, parentPid, name: "pacer", executable });
+  const R = "/A/pacer.app/Contents/Resources/pacer";
+  const all = [p(10, 1, "/A/pacer.app/Contents/MacOS/pacer"), p(20, 1, R), p(21, 20, R + "-core"), p(22, 21, R) /* plugin */, p(23, 21, R) /* session */,
+    p(30, 1, R) /* pacer mcp */, p(40, 1, "/opt/homebrew/bin/pacer"), p(50, 1, "/A/pacer.app.old/x"), p(60, 1, null)];
+  expect(bundleStrays(all, "/A/pacer.app", [id(10), id(20)], [id(23)], 21).map(x => x.pid)).toEqual([23, 30]);
+  // A reused pid is not the desktop or service it replaced.
+  expect(bundleStrays([p(10, 1, R)], "/A/pacer.app", [{ ...id(10), birth: "1:0" }], [], 99).map(x => x.pid)).toEqual([10]);
+});
+
+test.skipIf(process.platform !== "darwin")("a real program running from the bundle is found and ended", async () => {
+  const { bundleStrays } = await import("../src/update/desktop/pause");
+  const { enumerateNativeProcesses } = await import("../src/update/desktop/native-os");
+  const { signalSameProcess } = await import("../src/update/desktop/process-identity");
+  const { copyFileSync, realpathSync } = await import("node:fs");
+  context(); const app = join(realpathSync(roots.at(-1)!), "pacer.app"); mkdirSync(app);
+  copyFileSync(process.execPath, join(app, "pacer"));
+  const child = Bun.spawn([join(app, "pacer"), "-e", "setTimeout(()=>{},60000)"], { stdout: "ignore", stderr: "ignore" });
+  try {
+    await Bun.sleep(300);
+    // The test runner started it, as the service does its sessions, so it counts only as enrolled work.
+    const processes = enumerateNativeProcesses(), own = processes.find(x => x.process.pid === child.pid)!;
+    expect(bundleStrays(processes, app, [], [], process.pid)).toEqual([]);
+    const found = bundleStrays(processes, app, [], [own.process], process.pid);
+    expect(found.map(x => x.pid)).toEqual([child.pid]);
+    expect(signalSameProcess(found[0]!, "SIGKILL")).toBe(true);
+    await child.exited;
+  } finally { child.kill(9); }
+});
