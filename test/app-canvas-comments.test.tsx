@@ -405,19 +405,39 @@ test("a failed send keeps the drafts and says why", async () => {
   expect(hasButton(root, /^Send 1 comment$/)).toBe(true);
 });
 
-test("a send error is brought into view, each time, and leaves focus alone", async () => {
+test("a send error comes up directly above the button that was pressed, once, each time, and leaves focus alone", async () => {
   const { root } = await open({ project: { ...projectState(), attachments: [attachment()] }, threads: [thread("cth_a", "One", { delivery: "queued" })], handlers: { "canvas.comment.send": () => { throw new Error("Stop its task first."); } } });
   await comments(root);
-  // The test DOM has no layout: elements made from here on note that they were scrolled to, or focused.
+  const newTask = () => button(root, /^Send to a new task instead$/);
+  // The test DOM has no layout: elements made from here on note when they are scrolled to or focused.
   const doc = dom!.doc as unknown as Record<"createElement" | "createElementNS", (...a: unknown[]) => object>, seen: unknown[] = [];
   for (const how of ["createElement", "createElementNS"] as const) {
     const make = doc[how].bind(doc);
-    doc[how] = (...a) => Object.assign(make(...a), { scrollIntoView(this: Node, o: unknown) { seen.push([text(this), o]); }, focus() { seen.push("focus"); } });
+    doc[how] = (...a) => Object.assign(make(...a), { scrollIntoView() { seen.push("scroll"); }, focus() { seen.push("focus"); } });
   }
-  for (let i = 1; i <= 2; i++) {
-    await fire(button(root, /^Send to a new task instead$/), "click");
-    expect(seen).toEqual(Array.from({ length: i }, () => ["Stop its task first.", { block: "nearest" }]));
+  const found = () => all(root).filter(n => attr(n, "role") === "alert");
+  const parent = (n: Node) => must(all(root).find(p => p.childNodes.includes(n)), "parent");
+  /** The node right after this one among its siblings. */
+  const after = (n: Node) => { const sib = parent(n).childNodes.filter(c => c.nodeType === 1); return sib[sib.indexOf(n) + 1]; };
+  for (let i = 0; i < 2; i++) {
+    await fire(newTask(), "click");
+    expect(found().length).toBe(1);
+    expect(text(found()[0])).toBe("Stop its task first.");
+    // In the new-task notice, directly above the button's row, not up by the Send button.
+    expect(after(found()[0]!)).toBe(parent(newTask()));
+    expect(newTask().disabled).toBeFalsy();
   }
+  expect(seen).toEqual([]);
+});
+
+test("the Send button's own error sits directly above it", async () => {
+  const { root } = await open({ project: { ...projectState(), attachments: [attachment()] }, threads: [thread("cth_a", "One")], handlers: { "canvas.comment.send": () => { throw new Error("The task is gone."); } } });
+  await comments(root);
+  await fire(button(root, /^Send 1 comment$/), "click");
+  const found = all(root).filter(n => attr(n, "role") === "alert");
+  expect(found.length).toBe(1);
+  const host = must(all(root).find(p => p.childNodes.includes(found[0]!)), "parent"), sib = host.childNodes.filter(c => c.nodeType === 1);
+  expect(sib[sib.indexOf(found[0]!) + 1]).toBe(button(root, /^Send 1 comment$/));
 });
 
 test("with no agent attached the send bar offers to start one, once per view", async () => {
