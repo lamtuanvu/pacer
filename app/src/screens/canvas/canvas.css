@@ -167,6 +167,8 @@
 
 @media (max-width: 767px) {
   .cv-hint { display: none; }
+  /* Scrolled into view, it clears the bottom bar. */
+  .cv-send .cv-error { scroll-margin-bottom: calc(var(--size-56) + var(--space-4) + env(safe-area-inset-bottom)); }
   /* The page scrolls as one: nothing sticks over the list, and the Ask pacer button (also in Search) gives way. */
   .cv-inline-panel, .cv-panel__body { overflow: visible; }
   .cv-send__mode .cv-cap { display: none; }
