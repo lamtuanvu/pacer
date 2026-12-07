@@ -1,9 +1,10 @@
 /** The pannable canvas: boards at their index positions, incoming boards beside their base, frames only for boards in view. */
-import type { JSX, RefObject } from "preact";
+import type { ComponentChildren, JSX, RefObject } from "preact";
 import type { BoardState } from "../../../../src/canvas/scan";
 import { Kbd } from "../../ds/Kbd";
 import type { BoardView } from "../runs/live-board-view";
 import { BoardFrame } from "./BoardFrame";
+import type { Comments } from "./use-comments";
 import { placeIncoming, sectionTitle, visibleBoards } from "./canvas-layout";
 
 export type LaidOutBoard = BoardState & { key: string; frameWidth: number };
@@ -48,7 +49,7 @@ export function sectionAnchors(boards: LaidOutBoard[], titles: Map<string, strin
   }));
 }
 
-export function CanvasStage({ boards, previewBase, origin, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, theme, reload = 0 }: {
+export function CanvasStage({ boards, previewBase, origin, view, viewport, stageRef, handlers, dragging, selected, onSelect, sections, label, theme, reload = 0, comments, children }: {
   boards: LaidOutBoard[];
   previewBase: string;
   origin: string;
@@ -65,19 +66,23 @@ export function CanvasStage({ boards, previewBase, origin, view, viewport, stage
   theme: "light" | "dark";
   /** Changes when every frame must load again (canvas.json became readable again). */
   reload?: number;
+  comments?: Comments;
+  /** Drawn over the canvas, in screen pixels (the comment composer). */
+  children?: ComponentChildren;
 }) {
   const live = new Set(visibleBoards(boards, { x: view.x, y: view.y, zoom: view.k }, { w: viewport.width, h: viewport.height }).map(b => b.key));
   const titles = new Map(boards.filter(b => !b.incoming).map(b => [b.id, b.title || b.id]));
-  return <section ref={stageRef} className={`cv-stage${dragging ? " is-dragging" : ""}`} data-theme={theme} data-stage="" tabIndex={0}
-    aria-label={label} aria-roledescription="canvas" {...handlers}>
+  return <section ref={stageRef} className={`cv-stage${dragging ? " is-dragging" : ""}${comments?.on ? " is-commenting" : ""}${comments?.writing ? " is-writing" : ""}`} data-theme={theme} data-stage="" tabIndex={0}
+    aria-label={label} aria-roledescription="canvas" {...handlers} onFocusIn={e => comments?.reveal(e.target as HTMLElement)}>
     <div className="cv-world" data-world="" style={{ transform: `translate(${view.x}px, ${view.y}px)` }}>
       {sectionAnchors(boards, sections).map(s => <div key={s.id} className="cv-section" style={{ transform: `translate(${s.x * view.k}px, ${s.y * view.k}px)` }}>
         <span className="cv-section__label"><span className="cv-label">{s.title}</span><span className="cv-cap"> · {s.count} {s.count === 1 ? "board" : "boards"}</span></span>
       </div>)}
-      {boards.map(b => <BoardFrame key={b.key} board={b} previewBase={previewBase} origin={origin} zoom={view.k} frameWidth={b.frameWidth} live={live.has(b.key)} reload={reload}
+      {boards.map(b => <BoardFrame key={b.key} board={b} previewBase={previewBase} origin={origin} zoom={view.k} frameWidth={b.frameWidth} live={live.has(b.key)} reload={reload} comments={comments}
         selected={selected === b.key} baseTitle={b.variantOf ? titles.get(b.variantOf) : b.incoming ? titles.get(b.id) : undefined}
         onSelect={() => onSelect(b.key)} position={{ x: b.x * view.k, y: b.y * view.k }} />)}
     </div>
-    <p className="cv-hint cv-cap" aria-hidden="true">Drag or arrow keys to pan · <Kbd size="sm">+</Kbd> <Kbd size="sm">−</Kbd> zoom · <Kbd size="sm">0</Kbd> fits</p>
+    <p className="cv-hint cv-cap" aria-hidden="true">Drag or arrow keys to pan · <Kbd size="sm">+</Kbd> <Kbd size="sm">−</Kbd> zoom · <Kbd size="sm">0</Kbd> fits{comments?.enabled && <> · <Kbd size="sm">C</Kbd> comment</>}</p>
+    {children}
   </section>;
 }

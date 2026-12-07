@@ -49,6 +49,8 @@ export const POLICY_EVENT_TYPES = [
   "terminal",
   "canvas_project",
   "canvas_board",
+  "canvas_comment",
+  "canvas_attachment",
 ] as const;
 export const POLICY_TASK_STATES = [
   "queued",
@@ -179,3 +181,15 @@ export const POLICY_METHOD_CAPABILITY = {
   "capability.tasks.list": "tasks.read",
   "capability.events.subscribe": "events.subscribe",
 } as const;
+
+/** An event as plugins get it: no comment text, also not in the message that brings comments to an agent, and nothing about where a comment points. */
+export function pluginEvent<E extends { type: string; data: unknown }>(event: E): E {
+  if (event.type === "message") {
+    // Comments are always sent as the person. Any sender may choose its request id, so that alone hides nothing.
+    const { body: _, ...rest } = (event.data ?? {}) as Record<string, unknown>;
+    return rest.from === "human" && String(rest.requestId ?? "").startsWith("canvas:") ? { ...event, data: rest } : event;
+  }
+  if (event.type !== "canvas_comment") return event;
+  const d = (event.data ?? {}) as Record<string, unknown>;
+  return { ...event, data: Object.fromEntries(["id", "projectId", "state", "delivery", "rev"].filter(k => d[k] !== undefined).map(k => [k, d[k]])) };
+}

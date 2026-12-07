@@ -35,6 +35,7 @@ test("lists planner and strategy tools", async () => {
     "budget_status", "dispatch_preview", "delegate", "guard_feedback", "pacer_question", "report_limit", "route", "task_answer", "task_review", "task_request_review", "task_send", "task_status", "task_stop", "task_wait", "work_answer", "work_retry",
     "msg_close", "msg_inbox", "msg_log", "msg_policy", "msg_read", "msg_send", "msg_wait", "tree_status",
     "strategy_list", "strategy_preview", "strategy_save", "strategy_show", "strategy_use",
+    "canvas_project_open", "canvas_project_create", "canvas_get", "canvas_board_set", "canvas_attach", "canvas_comments_list", "canvas_comments_wait", "canvas_comment_reply", "canvas_comment_addressed",
   ].sort());
 });
 

@@ -138,6 +138,10 @@ Answers contain 1–2000 characters. `--json` prints the returned
 separator: `pacer answer <task-id> -- "--flag off"` treats `--flag off` as the answer,
 not as options. Answering twice or answering a task that is
 not waiting for input returns a conflict. `pacer stop <id>` closes a waiting question.
+Messages already waiting for the task, pacer's nudges and other tasks' run-end reports
+do not close the question: they are delivered with the answer, or after the retry's run
+if the task, or its answer, becomes a retry. A message sent to the waiting task with `pacer msg send` resumes it
+at once without an answer and closes the question.
 API clients use `task.answer { id, text, expect_rev? }`; MCP planners use
 `task_answer { task_id, text, expect_rev? }`. Both return `{ task, retry }`. Task summaries (including MCP `task_status`)
 include the question, its timestamp and any recorded answer.
@@ -259,11 +263,36 @@ pacer canvas revisions <id> <board>
 pacer canvas restore <id> <board> <hash>
 pacer canvas export <id> --out <dir>
 pacer canvas close <id>
+pacer canvas set <id> --send-mode batch|immediate
+pacer canvas attach <id> [--view <view>] [--lease <lease>]
+pacer canvas detach <id> --lease <lease> [--view <view>]
+pacer canvas comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>]
+pacer canvas reply <thread> <text> [--lease <lease>]
+pacer canvas addressed <thread> --revision <hash>
+pacer canvas resolve <thread>
+pacer canvas reopen <thread>
+pacer canvas comment <id> <board> <text> [--at <x>,<y>] [--view <view>]
+pacer canvas send <id> [--new-agent] [--view <view>]
+pacer canvas wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>]
 ```
 
 `show` prints one line per board: id, status, view, problem (`-` when none) and title.
 Writes read the project's current revision first and send it as `expect_rev`, so a
 concurrent change returns `conflict`. Setting `approved` is for the person.
+
+The comment subcommands and `export` run in the calling process, so the caller's
+identity is its own environment. `set`, `comment`, `send`, `resolve` and `reopen`
+are the person's and work only from a terminal outside executor and planner
+sessions; an agent pacer recognizes by its environment does not count as the person
+even in a terminal, and neither does a call with a lease. An agent attaches, which prints a lease; `wait`, `comments` and `reply`
+take it with `--lease`. `wait` returns the comments with a `hand_over`; pass it back
+as `--confirm` on the next wait, before editing, or list or reply with the lease.
+`comments <id> --lease <lease>` (the MCP `canvas_comments_list` with the lease)
+confirms the comments it lists without blocking; `wait --confirm` also waits for new
+comments. Unconfirmed comments come back. Text that looks like a flag, such as a reply
+of `--json`, goes after a bare `--`: `pacer canvas reply <thread> --lease <lease> -- <text>`. Keep the lease private. The MCP tools
+`canvas_attach`, `canvas_comments_wait`, `canvas_comments_list`,
+`canvas_comment_reply` and `canvas_comment_addressed` do the same for agent sessions.
 
 ## Setup
 

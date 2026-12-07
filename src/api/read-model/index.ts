@@ -13,6 +13,7 @@ import { redactEndpointError } from "../../endpoints/state";
 import { readPause } from "../../core/pause";
 import { deliveryPresenters } from "../../clients/registry";
 import { applyStore } from "../../attention/store";
+import { deriveCanvasAttention } from "../../canvas/attention";
 import { deriveTaskItems } from "../../core/task-attention";
 import {
   deriveWorkflowAttention,
@@ -81,6 +82,7 @@ export function buildReadModel(ctx:Ctx,input:{status:Status;strategy:Strategy;ta
  const attention=applyStore(ctx,[
   ...ordinary,
   ...deriveWorkflowAttention(ctx),
+  ...deriveCanvasAttention(ctx),
  ], input.prune);
  const paused=readPause(ctx),secrets=Object.entries(ctx.env).filter(([key])=>/key|token|secret|password/i.test(key)).map(([,value])=>value??"").filter(Boolean);
  const safe=(text:string|null)=>text===null?null:redactEndpointError(text,secrets).replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[redacted]");
