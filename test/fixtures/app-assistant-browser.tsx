@@ -77,8 +77,9 @@ const api = { async call(op: string, params: any) {
     return w.assistantStatus;
   }
   // `?history` loads a conversation long enough to scroll.
-  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") || mode("race") || mode("slowopen") || mode("conflict") ? [{ id: "conv-1" }] : [] };
+  if (op === "assistant.conversations") return { conversations: location.search.includes("history") || mode("running") || mode("race") || mode("slowopen") || mode("conflict") || mode("legacy") ? [{ id: "conv-1" }] : [] };
   if (op === "assistant.conversation" && (mode("race") || mode("slowopen"))) { await new Promise(r => setTimeout(r, mode("slowopen") ? 1500 : 500)); return { turns: [running("turn-1", "What needs me today?")] }; }
+  if (op === "assistant.conversation" && mode("legacy")) return { turns: [{ ...turn("please retry the failed task", "turn-old"), cards: [{ ...card, state: "done", result: "Done." }], items: journal("turn-old", "please retry the failed task", "I suggest a retry.") }] };
   if (op === "assistant.conversation" && mode("conflict")) return { turns: w.refreshed ? [turn("please retry the failed task", "turn-1")] : [] };
   if (op === "assistant.conversation" && mode("running")) return { turns: [turn("Earlier question", "turn-old"), running("turn-run", "What is still running?")] };
   if (op === "assistant.conversation") return { turns: Array.from({ length: 12 }, (_, i) => { const answer = `Answer ${i}\n${"- a line of detail\n".repeat(6)}`; return { ...turn(`Question ${i}`, `turn-h${i}`), answer, items: journal(`turn-h${i}`, `Question ${i}`, answer) }; }) };
@@ -92,7 +93,9 @@ const api = { async call(op: string, params: any) {
   }
   if (op === "assistant.cancel") { w.cancelled.push(params.turnId); return {}; }
   if (op === "assistant.card.refresh") { w.refreshes.push(params); w.refreshed = true; return {}; }
-  if (op === "assistant.card.record") { w.recorded.push(params); return {}; }
+  if (op === "assistant.card.record") { w.recorded.push(params); if (mode("recordfail") && params.state === "done") throw new Error("offline"); return {}; }
+  // `?failretry`: the first retry is refused; `?recordfail`: the service cannot record a finished card.
+  if (op === "dispatch.retry" && mode("failretry") && !w.retryFailed) { w.retryFailed = true; throw Object.assign(new Error("The task is already running."), { code: "not_allowed" }); }
   if (op === "dispatch.retry" && mode("conflict") && !w.refreshed) throw Object.assign(new Error("changed"), { code: "conflict" });
   if (op === "dispatch.retry" || op === "dispatch.stop") { w.recorded.push({ op, params }); return {}; }
   if (op === "account.list") return [

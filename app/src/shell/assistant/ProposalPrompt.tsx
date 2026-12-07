@@ -5,6 +5,8 @@ import { Field, TextArea, TextInput } from "../../ds/Controls";
 import { Pill } from "../../ds/Pill";
 import { cardFailure, cardParams, requestId } from "./model";
 
+/** Said when the action ran but the service could not store that, so the card would look unanswered after a reload. */
+const UNSAVED = "Done, but pacer could not save this to the chat. Do not run it again.";
 const VERBS: Record<string, string> = { retry: "Retry", stop: "Stop task", answer: "Send answer", submit: "Open New task", "delegation.pause": "Pause delegation", "delegation.resume": "Resume delegation" };
 
 /**
@@ -26,7 +28,8 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const stale = card.state === "stale";
-  const note = message ?? (stale ? card.result ?? null : null);
+  // A stale or failed card shows why it is back; a failed one is here because the user chose to try again.
+  const note = message ?? (stale || card.state === "failed" ? card.result ?? null : null);
   const run = async () => {
     if (busy) return;
     setBusy(true);
@@ -34,13 +37,14 @@ export function ProposalPrompt({ card, position, total, edits, onEdit, call, rec
       const params = cardParams(card, edits);
       if (card.op === "dispatch.submit") {
         onNewTask(String(params.goal ?? ""), String(params.repo ?? ""));
-        await record("done", "Opened the New task composer.");
-        settle("done", "Opened the New task composer.");
+        const saved = await record("done", "Opened the New task composer.").then(() => true, () => false);
+        settle("done", saved ? "Opened the New task composer." : UNSAVED);
         return;
       }
       await call(card.op, card.op === "delegation.resume" ? {} : card.op === "delegation.pause" ? params : { ...params, requestId: requestId() });
-      await record("done", "Done.");
-      settle("done", "Done.");
+      // The action ran. If recording it fails that is said, not treated as the action failing.
+      const saved = await record("done", "Done.").then(() => true, () => false);
+      settle("done", saved ? "Done." : UNSAVED);
     } catch (error) {
       const failure = cardFailure(error as { code?: string; message?: string });
       settle(failure.state, failure.message);

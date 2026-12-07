@@ -9,10 +9,10 @@ import { memo } from "preact/compat";
 import { stateLine, type Row } from "./model";
 
 /** The sheet's conversation as chat rows: each question, then one reply holding the turn's tool work, answer and proposals. */
-export function Transcript({ rows, turns, liveTurnId, status }: { rows: Row[]; turns: TurnView[]; liveTurnId: string | null; status: string }) {
+export function Transcript({ rows, turns, liveTurnId, status, onTryAgain }: { rows: Row[]; turns: TurnView[]; liveTurnId: string | null; status: string; onTryAgain: (card: ActionCard) => void }) {
   return <>{groups(rows).map(({ turnId, rows: mine }) => {
     const live = turnId === liveTurnId;
-    return <TurnGroup key={turnId} rows={mine} turn={turns.find(t => t.id === turnId)} live={live} status={live ? status : ""} />;
+    return <TurnGroup key={turnId} rows={mine} turn={turns.find(t => t.id === turnId)} live={live} status={live ? status : ""} onTryAgain={onTryAgain} />;
   })}</>;
 }
 
@@ -22,12 +22,12 @@ const same = (a: Row, b: Row): boolean =>
   : a.kind === "receipt" ? b.kind === "receipt" && a.card === b.card
   : a.kind === b.kind && "item" in b && a.item === b.item;
 
-interface GroupProps { rows: Row[]; turn: TurnView | undefined; live: boolean; status: string }
+interface GroupProps { rows: Row[]; turn: TurnView | undefined; live: boolean; status: string; onTryAgain: (card: ActionCard) => void }
 
 const SETTLED = ["done", "failed", "dismissed"];
 
 /** One turn. It re-renders only when its own rows, turn or live status change, not on every delta of another turn. */
-const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status }: GroupProps) {
+const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, onTryAgain }: GroupProps) {
   const question = mine.find(row => row.kind === "question");
   const reply = mine.filter(row => row.kind !== "question");
   const answered = reply.some(row => row.kind === "answer" && !!row.item.text);
@@ -54,18 +54,18 @@ const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status }: Gr
             {line && line !== row.item.text && <p className="pc-assistant-state">{line}</p>}
           </div>;
         }
-        if (row.kind === "receipt") return <Receipt key={row.card.id} card={row.card} />;
+        if (row.kind === "receipt") return <Receipt key={row.card.id} card={row.card} onTryAgain={onTryAgain} />;
         if (row.kind === "notice") return <p key={row.item.id} className="pc-assistant-state">{row.item.text}</p>;
         return null;
       })}
       {live && !answered && !working && <Thinking label={status} />}
       {missing && <p className="pc-assistant-state">{missing}</p>}
       {turn && turn.citations.length > 0 && <div className="pc-aurora-reply__actions">{turn.citations.map(c => <ButtonLink key={c.href} size="sm" href={c.href}>{c.label}</ButtonLink>)}</div>}
-      {older.map(card => <Receipt key={card.id} card={card} />)}
+      {older.map(card => <Receipt key={card.id} card={card} onTryAgain={onTryAgain} />)}
       {links.map(card => <ActionCardView key={card.id} card={card} />)}
     </div></div>}
   </div>;
-}, (a, b) => a.turn === b.turn && a.live === b.live && a.status === b.status && a.rows.length === b.rows.length && a.rows.every((row, i) => same(row, b.rows[i]!)));
+}, (a, b) => a.turn === b.turn && a.live === b.live && a.status === b.status && a.onTryAgain === b.onTryAgain && a.rows.length === b.rows.length && a.rows.every((row, i) => same(row, b.rows[i]!)));
 
 /** Rows come in turn order. A question or a row of another turn starts a group; a receipt joins the turn before it. */
 function groups(rows: Row[]): { turnId: string; rows: Row[] }[] {

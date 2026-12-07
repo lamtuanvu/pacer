@@ -122,7 +122,7 @@ browserTest("assistant_card_is_the_only_primary_control_and_runs_only_after_a_cl
     await page.getByText("The assistant's note").waitFor();
     expect(await page.locator(".pc-aurora .pc-btn--primary").count()).toBe(1);
     await retry.click();
-    await page.getByText("Done.").waitFor();
+    await transcript(page).getByText("Done.").waitFor();
     const recorded = await page.evaluate(() => (window as any).recorded);
     expect(recorded[0].op).toBe("dispatch.retry");
     expect(recorded[0].params).toMatchObject({ id: "t-20261028-101010-ab12", expect_rev: 3 });
@@ -239,6 +239,92 @@ browserTest("assistant_conflict_shows_the_stale_copy_with_refresh_card_and_edits
     await transcript(page).getByText("Done.").waitFor();
     await page.locator('input[aria-label="Ask pacer"]').waitFor();
     expect(await page.evaluate(() => (window as any).recorded.filter((r: any) => r.op === "dispatch.retry").map((r: any) => r.params.feedback))).toEqual(["use the other worktree"]);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+const announced = (page: Page) => page.locator("[data-assistant-announcer]").textContent();
+
+browserTest("assistant_failed_proposal_leaves_a_receipt_that_can_be_tried_again_with_the_edits_kept", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?failretry");
+    await openSheet(page);
+    await ask(page);
+    const prompt = page.getByRole("region", { name: "Retry task" });
+    await prompt.getByLabel("Feedback for the new attempt").fill("second try");
+    await prompt.getByRole("button", { name: "Retry", exact: true }).click();
+    // The failure is a receipt with the reason and a way back; the composer returns and the failure is announced once.
+    await transcript(page).getByText("The task is already running.").waitFor();
+    await transcript(page).getByText("Failed", { exact: true }).waitFor();
+    await page.locator('input[aria-label="Ask pacer"]').waitFor();
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    expect(await announced(page)).toContain("Retry task failed");
+    await transcript(page).getByRole("button", { name: "Try again" }).click();
+    const again = page.getByRole("region", { name: "Retry task" });
+    await again.waitFor();
+    await focused(page, "[data-assistant-prompt]");
+    await again.getByText("The task is already running.").waitFor();
+    expect(await again.getByLabel("Feedback for the new attempt").inputValue()).toBe("second try");
+    expect(await page.locator('input[aria-label="Ask pacer"]').count()).toBe(0);
+    // Nothing runs until the user chooses again.
+    expect(await page.evaluate(() => (window as any).recorded.filter((r: any) => r.op === "dispatch.retry").length)).toBe(0);
+    await again.getByRole("button", { name: "Retry", exact: true }).click();
+    await transcript(page).getByText("Done.").waitFor();
+    expect(await transcript(page).getByRole("button", { name: "Try again" }).count()).toBe(0);
+    const log = await page.evaluate(() => (window as any).recorded);
+    expect(log.filter((r: any) => r.state).map((r: any) => r.state)).toEqual(["failed", "done"]);
+    expect(log.filter((r: any) => r.op === "dispatch.retry").map((r: any) => r.params.feedback)).toEqual(["second try"]);
+    expect(await announced(page)).toContain("Retry task done");
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_says_so_when_a_finished_action_could_not_be_recorded", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?recordfail");
+    await openSheet(page);
+    await ask(page);
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await transcript(page).getByText(/could not save this/).waitFor();
+    // The action ran once and is shown as done, with the warning; it is not offered again.
+    expect(await page.evaluate(() => (window as any).recorded.filter((r: any) => r.op === "dispatch.retry").length)).toBe(1);
+    expect(await transcript(page).getByRole("button", { name: "Try again" }).count()).toBe(0);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_draws_a_receipt_for_a_settled_card_on_a_turn_saved_without_journal_items", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?legacy");
+    await openSheet(page);
+    const receipt = transcript(page).locator(".pc-assistant-receipt");
+    await receipt.getByText("Retry task").waitFor();
+    await receipt.getByText("Done", { exact: true }).waitFor();
+    expect(await page.getByRole("region", { name: "Retry task" }).count()).toBe(0);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_announces_a_dismissed_proposal_once", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built);
+    await openSheet(page);
+    await ask(page);
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await transcript(page).getByText("You dismissed").waitFor();
+    expect(await announced(page)).toBe("You dismissed Retry task.");
     await page.close();
   } finally { await browser.close(); }
 }, 30_000);
@@ -587,7 +673,7 @@ browserTest("assistant_card_actions_use_the_api_the_app_has_now", async () => {
     // A reconnect gives the app a new api object; a card already on screen must not keep calling the old one.
     await page.evaluate(() => (window as any).swapApi());
     await retry.click();
-    await page.getByText("Done.").waitFor();
+    await transcript(page).getByText("Done.").waitFor();
     expect(await page.evaluate(() => (window as any).swapped)).toContain("dispatch.retry");
     await page.close();
   } finally { await browser.close(); }

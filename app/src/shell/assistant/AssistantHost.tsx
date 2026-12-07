@@ -190,11 +190,14 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     if (pending && !live.some(i => i.kind === "question") && !turns.some(t => t.id === liveTurnId)) next.push({ kind: "question", item: { id: "pending:q", turnId: liveTurnId!, kind: "question", seq: 0, rev: 0, text: pending.question } });
     return next;
   }, [turns, live, pending?.question, liveTurnId]);
-  const conversation = useMemo(() => api ? <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} /> : null, [rows, turns, liveTurnId, pending?.status, api]);
+  // A failed card the user chose to try again is a proposal once more, until it is settled again.
+  const [reopened, setReopened] = useState<string[]>([]);
+  const tryAgain = useCallback((card: ActionCard) => setReopened(ids => ids.includes(card.id) ? ids : [...ids, card.id]), []);
+  const conversation = useMemo(() => api ? <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} onTryAgain={tryAgain} /> : null, [rows, turns, liveTurnId, pending?.status, api, tryAgain]);
 
   // Proposals still waiting for an answer, oldest first. Link cards are not proposals. A card is readable here only once
   // its turn is in `turns`, which a running turn is not until it ends.
-  const proposals = useMemo(() => turns.flatMap(turn => turn.cards.filter(card => card.op !== "navigate" && (card.state === "pending" || card.state === "stale")).map(card => ({ turn, card }))), [turns]);
+  const proposals = useMemo(() => turns.flatMap(turn => turn.cards.filter(card => card.op !== "navigate" && (card.state === "pending" || card.state === "stale" || (card.state === "failed" && reopened.includes(card.id)))).map(card => ({ turn, card }))), [turns, reopened]);
   // "Reply instead" sets a card aside for this session only; it stays pending on the service.
   const [aside, setAside] = useState<string[]>([]);
   const [edits, setEdits] = useState<Record<string, Record<string, string>>>({});
@@ -202,11 +205,20 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   // While a turn runs the composer stays, so Stop is always reachable; the prompt takes over when it ends.
   const current = pending ? undefined : queue[0];
   const waiting = proposals.length - queue.length;
-  const settle = (turnId: string, cardId: string, state: ActionCard["state"], result?: string) => setTurns(all => all.map(t => t.id !== turnId ? t : { ...t, cards: t.cards.map(c => {
-    if (c.id !== cardId) return c;
-    const { result: _old, ...rest } = c;
-    return { ...rest, state, ...(result === undefined ? {} : { result }) };
-  }) }));
+  const settle = (turnId: string, card: ActionCard, state: ActionCard["state"], result?: string) => {
+    setTurns(all => all.map(t => t.id !== turnId ? t : { ...t, cards: t.cards.map(c => {
+      if (c.id !== card.id) return c;
+      const { result: _old, ...rest } = c;
+      return { ...rest, state, ...(result === undefined ? {} : { result }) };
+    }) }));
+    // A card the user has answered no longer needs its edits or its place in the queue, and a failed one keeps its edits for a second try. A stale one is still open.
+    if (state === "done" || state === "dismissed") setEdits(all => { const { [card.id]: _gone, ...rest } = all; return rest; });
+    if (state !== "stale") { setAside(ids => ids.filter(id => id !== card.id)); setReopened(ids => ids.filter(id => id !== card.id)); }
+    // Said once through the announcer; a stale card announces itself through its own status line.
+    if (state === "done") setAnnouncement(`${card.title} done.`);
+    else if (state === "failed") setAnnouncement(`${card.title} failed. ${result ?? ""}`.trim());
+    else if (state === "dismissed") setAnnouncement(`You dismissed ${card.title}.`);
+  };
   const shown = useRef<string | undefined>(undefined);
   const currentId = current?.card.id;
   useEffect(() => {
@@ -252,7 +264,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
           if (conversationRef.current === current.turn.conversationId) setTurns(c.turns.filter(t => t.state !== "running"));
         }}
         onNewTask={goal => { saveDraft(goal, current.turn); onNewTaskRef.current(); }}
-        settle={(state, result) => settle(current.turn.id, current.card.id, state, result)}
+        settle={(state, result) => settle(current.turn.id, current.card, state, result)}
         onReply={() => setAside(ids => [...ids, current.card.id])} />
       : <>{waiting > 0 && <Button size="sm" variant="quiet" className="pc-assistant-waiting" onClick={() => setAside([])}>{waiting} {waiting === 1 ? "proposal" : "proposals"} waiting</Button>}<form className="pc-aurora-composer" onSubmit={event => { event.preventDefault(); void send(text); }}>
         <ComposerMenu sheetOpen={open} canStartNew={turns.length > 0 || !!conversationId} busy={!!pending} onNew={startConversation} onContext={() => scopeButton.current?.click()} />
