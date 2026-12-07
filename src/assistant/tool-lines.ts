@@ -1,0 +1,38 @@
+import { READ_TOOLS } from "./tools";
+import type { ToolCategory } from "./journal";
+
+/**
+ * Host-drawn description of a tool call. `verb` and `category` come from a fixed table keyed by tool name,
+ * and `target` is built only from the allow-listed argument keys below. No other argument and no model text reaches it.
+ */
+const TABLE: Record<string, { category: ToolCategory; verb: string; fallback: string }> = {
+  snapshot: { category: "read", verb: "Read", fallback: "status" },
+  tasks_list: { category: "read", verb: "Listed", fallback: "tasks" },
+  task_get: { category: "read", verb: "Read", fallback: "task" },
+  task_events: { category: "read", verb: "Read", fallback: "task timeline" },
+  budget: { category: "usage", verb: "Checked", fallback: "usage" },
+  analytics: { category: "usage", verb: "Read", fallback: "outcomes" },
+  activity: { category: "activity", verb: "Read", fallback: "activity" },
+  route_explain: { category: "route", verb: "Explained", fallback: "routing" },
+  strategies: { category: "read", verb: "Listed", fallback: "strategies" },
+  propose_action: { category: "proposal", verb: "Proposed", fallback: "an action" },
+};
+// Every read tool must be in the table; a new one without a line fails the module load, not a user's turn.
+for (const t of READ_TOOLS) if (!TABLE[t.name]) throw new Error(`tool-lines: no line for ${t.name}`);
+
+const TARGET_MAX = 80;
+const scalar = (v: unknown): string | null => typeof v === "string" && v.length > 0 ? v : typeof v === "number" && Number.isFinite(v) ? String(v) : null;
+
+export function toolLine(name: string, args: Record<string, unknown>): { category: ToolCategory; verb: string; target: string } {
+  const row = Object.hasOwn(TABLE, name) ? TABLE[name]! : null;
+  if (!row) return { category: "other", verb: "Ran", target: name.slice(0, TARGET_MAX) };
+  const a = args && typeof args === "object" ? args : {};
+  const parts: string[] = [];
+  for (const id of new Set([scalar(a.id), scalar(a.task_id)])) if (id) parts.push(`task ${id}`);
+  const repo = scalar(a.repo); if (repo) parts.push(`repo ${repo}`);
+  const days = scalar(a.days); if (days) parts.push(`${days} days`);
+  const executor = scalar(a.executor); if (executor) parts.push(`executor ${executor}`);
+  const account = scalar(a.account); if (account) parts.push(`account ${account}`);
+  const target = parts.length ? parts.join(", ") : row.fallback;
+  return { category: row.category, verb: row.verb, target: target.slice(0, TARGET_MAX) };
+}

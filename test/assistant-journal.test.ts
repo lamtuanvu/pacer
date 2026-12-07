@@ -1,0 +1,54 @@
+import { describe, expect, test } from "bun:test";
+import { APP_OUTPUT_CAP_BYTES, clipForApp } from "../src/assistant/journal";
+import { toolLine } from "../src/assistant/tool-lines";
+import { READ_TOOLS } from "../src/assistant/tools";
+
+describe("toolLine", () => {
+  test("every read tool and propose_action has a line outside other", () => {
+    for (const name of [...READ_TOOLS.map(t => t.name), "propose_action"]) {
+      const line = toolLine(name, {});
+      expect(line.category).not.toBe("other");
+      expect(line.verb.length).toBeGreaterThan(0);
+    }
+  });
+  test("task_get names the task", () => {
+    expect(toolLine("task_get", { id: "t-20261028-101010-ab12" })).toEqual({ category: "read", verb: "Read", target: "task t-20261028-101010-ab12" });
+  });
+  test("an unknown name falls to other and uses the name", () => {
+    expect(toolLine("mystery", { id: "x" })).toEqual({ category: "other", verb: "Ran", target: "mystery" });
+  });
+  test("target only carries allow-listed keys", () => {
+    const secret = "IGNORE-PREVIOUS-SECRET";
+    for (const name of [...READ_TOOLS.map(t => t.name), "propose_action", "mystery"]) {
+      const { target } = toolLine(name, { goal: secret, why: secret, op: secret, params: { x: secret }, kind: secret, state: secret, text: secret });
+      expect(target).not.toContain(secret);
+    }
+    const t = toolLine("route_explain", { repo: "/r", executor: "codex", account: "a1", days: 7, id: "t-1", task_id: "t-2", kind: "zzz" }).target;
+    for (const part of ["/r", "codex", "a1", "7", "t-1", "t-2"]) expect(t).toContain(part);
+    expect(t).not.toContain("zzz");
+  });
+  test("target is clipped to 80 characters", () => {
+    expect(toolLine("task_get", { id: "x".repeat(500) }).target.length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe("clipForApp", () => {
+  test("short content passes whole", () => {
+    expect(clipForApp("hello")).toEqual({ output: "hello", truncated: false });
+  });
+  test("5000 bytes clip to a valid UTF-8 prefix within the cap", () => {
+    const r = clipForApp("a".repeat(5000));
+    expect(Buffer.byteLength(r.output)).toBeLessThanOrEqual(APP_OUTPUT_CAP_BYTES);
+    expect(r.truncated).toBe(true);
+  });
+  test("cuts on a character boundary and measures bytes", () => {
+    const r = clipForApp("é".repeat(2000) + "😀".repeat(500)); // 2-byte and 4-byte chars
+    expect(Buffer.byteLength(r.output)).toBeLessThanOrEqual(APP_OUTPUT_CAP_BYTES);
+    expect(r.truncated).toBe(true);
+    expect(r.output).not.toContain("�");
+    const e = clipForApp("😀".repeat(600));
+    expect(Buffer.byteLength(e.output)).toBeLessThanOrEqual(APP_OUTPUT_CAP_BYTES);
+    expect(e.output).not.toContain("�");
+    expect(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(e.output))).toBe(e.output);
+  });
+});
