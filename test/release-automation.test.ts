@@ -81,6 +81,15 @@ test("Each CI test shard prebuilds and supplies the task store probe binary", ()
   expect(steps[gate]!.env?.PACER_STORE_PROBE_BIN).toBe("${{ github.workspace }}/target/debug/task_store_probe");
 });
 
+test("Each CI test shard prebuilds and supplies the native terminal screen driver", () => {
+  const steps = load("ci.yml").jobs.test!.steps;
+  const build = steps.findIndex(s => s.run === "cargo build --locked -p pacer-screen --example replay_candidate");
+  const gate = steps.findIndex(s => s.name === "Test (full suite, sharded)");
+  expect(build).toBeGreaterThan(-1);
+  expect(gate).toBeGreaterThan(build);
+  expect(steps[gate]!.env?.PACER_SCREEN_DRIVER).toBe("${{ github.workspace }}/target/debug/examples/replay_candidate");
+});
+
 test("Releases build from tags only; release branches get no pull-request dry run", () => {
   const release = load("release.yml");
   expect(Object.keys(release.on).sort()).toEqual(["push", "workflow_dispatch"]);

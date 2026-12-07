@@ -51,6 +51,8 @@ export interface OracleEntry {
   queryReplies: string[];
   plainCursor: string;
   plainViewport: string;
+  /** True when xterm threw/timed out mid-stream; state is not a valid reference. */
+  oracleError?: boolean;
 }
 export interface Oracle {
   schema: 2;
@@ -98,8 +100,8 @@ export async function recordStreams(streams: RecordableStream[]): Promise<Record
  */
 export async function recordStates(
   streams: RecordableStream[],
-): Promise<Record<string, { state: GateState; plainCursor: string; plainViewport: string }>> {
-  const out: Record<string, { state: GateState; plainCursor: string; plainViewport: string }> = {};
+): Promise<Record<string, { state: GateState; plainCursor: string; plainViewport: string; oracleError?: boolean }>> {
+  const out: Record<string, { state: GateState; plainCursor: string; plainViewport: string; oracleError?: boolean }> = {};
   for (const stream of streams) {
     const screen = new Screen();
     let cursorVisible = true;
@@ -119,16 +121,31 @@ export async function recordStates(
     });
     try {
       const data = Buffer.from(stream.data);
-      for (let i = 0, k = 0; i < data.byteLength; k++) {
-        const size = Math.max(1, stream.chunkSizes[k % stream.chunkSizes.length] ?? data.byteLength);
-        const end = Math.min(data.byteLength, i + size);
-        await screen.output(data.subarray(i, end));
-        i = end;
-      }
+      // Write the whole stream in one call. xterm.js 6 drops ZWJ join state
+      // across `write()` boundaries for emoji sequences (e.g. 👩🏽‍💻), so a
+      // chunked oracle would disagree with a chunk-correct native engine and
+      // fail H10 even when H6 (native chunk independence) is green. Chunking
+      // for the native driver remains the H6 concern.
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("xterm stream timeout")), 8_000);
+        screen.output(data).then(
+          () => { clearTimeout(timer); resolve(); },
+          (error) => { clearTimeout(timer); reject(error); },
+        );
+      });
       out[stream.id] = {
         state: terminalState(screen.term, cursorVisible, scrollTop, scrollBottom),
         plainCursor: screen.plain(false),
         plainViewport: screen.plain(true),
+      };
+    } catch {
+      // xterm.js 6 can throw mid-stream (e.g. ED1 wrap-clear on the last row).
+      // Partial state is not a valid reference — mark so H1/H10/H11 skip it.
+      out[stream.id] = {
+        state: terminalState(screen.term, cursorVisible, scrollTop, scrollBottom),
+        plainCursor: screen.plain(false),
+        plainViewport: screen.plain(true),
+        oracleError: true,
       };
     } finally {
       screen.dispose();

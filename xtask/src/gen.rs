@@ -2,6 +2,8 @@
 use quote::ToTokens;
 #[path = "gen_freshness.rs"]
 mod freshness;
+#[path = "gen_screen_widths.rs"]
+mod screen_widths;
 #[path = "gen_policy_bounds.rs"]
 mod policy_bounds;
 #[path = "gen_policy_collections.rs"]
@@ -362,6 +364,15 @@ pub fn run(check: bool) -> Result<(), String> {
         &out,
         freshness::generate(&constants)
             .map_err(|e| format!("xtask gen: {}: {e}", constants.display())),
+        check,
+        &mut stale,
+    )?;
+    // B5-2 (RUST-5): the committed xterm.js 6 Unicode width table, as `width.rs`.
+    let (widths, widths_out) = screen_widths::target();
+    emit(
+        &widths_out,
+        screen_widths::generate(&widths)
+            .map_err(|e| format!("xtask gen: {}: {e}", widths.display())),
         check,
         &mut stale,
     )?;

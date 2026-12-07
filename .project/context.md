@@ -45,6 +45,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `crates/assistant-protocol` | `pacer-assistant-protocol`: generated assistant operation types, split from the client schema under CRATE-3 |
 | `crates/mdns` | `pacer-mdns`: the LAN discovery radio's mDNS responder and browser for `_pacer._udp.local.`, IPv4 on one interface, on-link traffic only (SEC-11) |
 | `crates/read-model` | `pacer-read-model`: snapshot composition, task/message/discovery reads, v2 compatibility, status/context caches and SSE replay semantics; library only until native cutover |
+| `crates/screen` | `pacer-screen`: native terminal screen behind a stable facade, provably gate-identical to the TS `Screen` on the schema-2 replay gate (H1-H11); checkpoint ANSI export, DA/DSR/CPR/OSC replies, xterm.js 6 UnicodeV6 widths; layer 2, library only ([ADR 0031](../docs/decisions/0031-native-terminal-screen.md)) |
 | `crates/cli` | `pacer-cli`: argv dispatch, core exec, status line, self-repair |
 | `crates/pacer` | `pacer`: the binary, start-up and dispatch only |
 | `crates/plugin-ops` | `pacer-plugin-ops`: native plugin list/diagnostic/UI-list/settings reads over the `pacer-js-json` codec; layer 5, target ≤ 5,000 LOC ([ADR 0020](../docs/decisions/0020-native-plugin-read-operations-crate.md)) |

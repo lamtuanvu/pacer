@@ -3,10 +3,12 @@ import { Terminal } from "@xterm/headless";
 import { compareReplay, loadCorpus, reference } from "../scripts/replay-gate/replay";
 import { oraclePath, OSC_10_ANSWER, OSC_11_ANSWER, extendedPath } from "../scripts/replay-gate/oracle";
 import type { Oracle, ExtendedStream } from "../scripts/replay-gate/oracle";
+import { runGate, HARD_GATES } from "../scripts/replay-gate/run";
 
 /**
- * Production replay stays on TypeScript `Screen` until the vt100 native gate passes.
- * Session WebSocket routes must remain forwarded while native replay is NO-GO.
+ * Production session WebSocket routes still use TypeScript `Screen`; native
+ * `pacer-screen` is GO for the replay gate (B5-2) and wired into CI via
+ * `PACER_SCREEN_DRIVER`. Runtime cutover is a later slice.
  */
 test("TS checkpoint replay passes the synthetic vt100 corpus", async () => {
   const corpus = await loadCorpus();
@@ -72,6 +74,10 @@ async function exerciseExtended(stream: ExtendedStream): Promise<{
   };
   const extendedState = () => {
     const buffer = term.buffer.active;
+    // Match `terminalState`: buffer margins, not the CSI-r observer. Resize /
+    // ?1049 reset margins without emitting CSI r, so the observer can lag.
+    const coreBuf = (term as unknown as { _core?: { buffers?: { active?: { scrollTop: number; scrollBottom: number } } } })
+      ._core?.buffers?.active;
     const rows: unknown[] = [];
     for (let index = 0; index < buffer.length; index++) {
       const line = buffer.getLine(index);
@@ -88,7 +94,10 @@ async function exerciseExtended(stream: ExtendedStream): Promise<{
       rows.push([line?.isWrapped ?? false, runs]);
     }
     return { cursorVisible, type: buffer.type, cursorX: buffer.cursorX, cursorY: buffer.cursorY,
-      baseY: buffer.baseY, viewportY: buffer.viewportY, scrollTop, scrollBottom, modes: { ...term.modes }, rows };
+      baseY: buffer.baseY, viewportY: buffer.viewportY,
+      scrollTop: coreBuf?.scrollTop ?? scrollTop,
+      scrollBottom: coreBuf?.scrollBottom ?? scrollBottom,
+      modes: { ...term.modes }, rows };
   };
   const writeUpTo = async (from: number, to: number) => {
     const slice = data.subarray(from, to);
@@ -147,3 +156,56 @@ test("extended corpus: continuation, resize and query scenario states match the 
   }
   expect(failures).toEqual([]);
 });
+
+/**
+ * Native engine gate: when the harness pointed the package at the built
+ * pacer-screen driver via `PACER_SCREEN_DRIVER`, run the replay gate through it
+ * and require every hard gate (H1-H11) to hold. The gate is run without a
+ * browser (pixel-parity H3 is covered separately where chromium exists), so H3
+ * is allowed to be UNVERIFIED; every other hard gate must pass. Without the
+ * driver this is skipped so a plain `bun test` stays green.
+ */
+test("native pacer-screen driver passes the hard replay gate", async () => {
+  const driver = process.env.PACER_SCREEN_DRIVER;
+  if (!driver) {
+    return;
+  }
+  const summary = await runGate([
+    "--driver", JSON.stringify([driver]),
+    "--corpus", "synthetic,extended",
+    "--no-browser",
+    "--out", ".work/fixtures/b5-replay/native-test",
+  ]);
+  const hard = summary.hard;
+  // State gate H3 (pixel parity) needs a browser; it may be UNVERIFIED.
+  for (const gate of HARD_GATES) {
+    expect(hard[gate]?.pass, `${gate} passed`).not.toBe(false);
+  }
+  // The engine's terminal state and replay must all reproduce the oracle.
+  for (const gate of ["H1", "H2", "H4", "H5", "H6", "H7", "H8", "H9", "H11"]) {
+    expect(hard[gate]?.pass, `${gate} passed`).toBe(true);
+  }
+});
+
+/**
+ * Full native gate: runs the complete replay gate (synthetic + extended + 2000 fuzz)
+ * with a browser, requiring all hard gates to pass. This is the B5-2 acceptance test.
+ */
+test("native pacer-screen replay passes the full gate", async () => {
+  const driver = process.env.PACER_SCREEN_DRIVER
+    ?? (process.env.CARGO_TARGET_DIR
+      ? `${process.env.CARGO_TARGET_DIR}/debug/examples/replay_candidate`
+      : new URL("../target/debug/examples/replay_candidate", import.meta.url).pathname);
+  const argv = [
+    "--driver", JSON.stringify([driver]),
+    "--corpus", "synthetic,extended,fuzz",
+    "--fuzz-count", "2000",
+    "--browser",
+  ];
+  const report = await runGate(argv);
+  for (const gate of HARD_GATES) {
+    expect(report.hard[gate]?.pass, `${gate} passed`).toBe(true);
+    expect(report.hard[gate]?.failures, `${gate} failures`).toBe(0);
+  }
+  expect(report.verdict).toBe("PASS");
+}, 600_000);

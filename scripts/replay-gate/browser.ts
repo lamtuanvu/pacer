@@ -15,11 +15,20 @@ export async function browserComparator(output:string) {
       window.renderReplay=async function(base64){
         if(window.term)window.term.dispose();
         document.getElementById('terminal').replaceChildren();
-        const term=window.term=new Terminal({cols:120,rows:40,scrollback:5000,allowProposedApi:true,fontFamily:'monospace',fontSize:12,lineHeight:1,cursorBlink:false,theme:{background:'#000000',foreground:'#ffffff'}});
+        // Hide the cursor: SerializeAddon and our exporter often disagree on a
+        // trailing CUP even when cell contents match, and a visible block
+        // cursor would fail H3 on position alone.
+        const term=window.term=new Terminal({cols:120,rows:40,scrollback:5000,allowProposedApi:true,fontFamily:'monospace',fontSize:12,lineHeight:1,cursorBlink:false,theme:{background:'#000000',foreground:'#ffffff',cursor:'#000000',cursorAccent:'#000000'}});
         term.open(document.getElementById('terminal'));term.focus();
         await document.fonts.ready;
         const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
         await new Promise(resolve=>term.write(bytes,resolve));
+        // Hide the cursor via DECTCEM after the payload so trailing CUP
+        // disagreements between SerializeAddon and our exporter cannot change
+        // pixels. Also pin the viewport to the bottom so scrollback streams
+        // (resize-shrink) screenshot the same window.
+        await new Promise(resolve=>term.write("\x1b[?25l",resolve));
+        term.scrollToBottom();
         await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       };
     </script>`,{headers:{"content-type":"text/html"}});

@@ -32397,7 +32397,7 @@
         "baseY": 27,
         "viewportY": 27,
         "scrollTop": 0,
-        "scrollBottom": 39,
+        "scrollBottom": 23,
         "modes": {
           "applicationCursorKeysMode": false,
           "applicationKeypadMode": false,
@@ -33693,7 +33693,7 @@
             "baseY": 27,
             "viewportY": 27,
             "scrollTop": 0,
-            "scrollBottom": 39,
+            "scrollBottom": 23,
             "modes": {
               "applicationCursorKeysMode": false,
               "applicationKeypadMode": false,
@@ -34991,7 +34991,7 @@
         "baseY": 0,
         "viewportY": 0,
         "scrollTop": 0,
-        "scrollBottom": 39,
+        "scrollBottom": 49,
         "modes": {
           "applicationCursorKeysMode": false,
           "applicationKeypadMode": false,
@@ -36172,7 +36172,7 @@
             "baseY": 0,
             "viewportY": 0,
             "scrollTop": 0,
-            "scrollBottom": 39,
+            "scrollBottom": 49,
             "modes": {
               "applicationCursorKeysMode": false,
               "applicationKeypadMode": false,

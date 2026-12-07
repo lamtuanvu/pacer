@@ -76,7 +76,7 @@ function fail(message: string): never {
 
 function validateState(value: unknown, path: string): GateState {
   if (!isPlainObject(value)) fail(`${path}: state must be an object`);
-  const state = value as GateState;
+  const state = value as unknown as GateState;
   for (const key of ["cursorVisible", "cursorX", "cursorY", "baseY", "viewportY", "scrollTop", "scrollBottom"]) {
     if (typeof state[key as keyof GateState] !== "number" && key !== "cursorVisible") fail(`${path}.${key}: expected number`);
     // cursorVisible is checked below as boolean.
@@ -103,7 +103,7 @@ function validateState(value: unknown, path: string): GateState {
 
 export function parseDriverOutput(value: unknown, input: DriverInput): DriverOutput {
   if (!isPlainObject(value)) fail("driver output must be an object");
-  const out = value as DriverOutput;
+  const out = value as unknown as DriverOutput;
   if (out.schema !== 2) fail(`schema must be 2, got ${out.schema}`);
   if (!ENGINES.includes(out.engine)) fail(`unknown engine ${JSON.stringify(out.engine)}`);
   if (typeof out.version !== "string" || !out.version) fail("version must be a non-empty string");

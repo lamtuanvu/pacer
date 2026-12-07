@@ -61,7 +61,8 @@ Layers from bottom (0) to top. Budgets are the planned size at the end of M3; CR
 | 3 | `pacer-config` (`crates/config`) | Strategy, YAML editor, config areas (publishes config changes through `pacer-store`) | 3,000–3,800 | none |
 | 2 | `pacer-discovery-ops` (`crates/discovery-ops`) | Native LAN discovery write operation handlers (`discovery.set`, `discovery.respond`) | ≤ 800 | none |
 | 3 | `pacer-machine-ops` (`crates/machine-ops`) | Machine identity store, key rotation and the native `machine.*` operation handlers | ≤ 1,500 | none |
-| 3 | `pacer-sessions` (`crates/sessions`) | PTY sessions, screen, recording, terminal opening | 2,000–2,500 | `portable-pty`, `vt100` |
+| 3 | `pacer-sessions` (`crates/sessions`) | PTY sessions, recording, terminal opening; the screen moved to `pacer-screen` (B5-2) | 2,000–2,500 | none |
+| 2 | `pacer-screen` (`crates/screen`) | Native terminal emulator behind a stable facade, matching @xterm/headless 6 on the replay gate (ADR 0031); checkpoint export, query replies, UnicodeV6 widths | ≤ 5,000 | none (in-tree engine on `vte`, which stays a regular dependency) |
 | 4 | `pacer-plugin-host` (`crates/plugin-host`) | Plugin registry, frame codec, call authority, credentials, host leases, manifests, policy, observations, pairing and native writes ([ADR 0026](../../docs/decisions/0026-native-plugin-capability-crate.md)) | ≤ 6,000 | none |
 | 4 | `pacer-repos` (`crates/repos`) | Repository registry: `repos.json` and linked-checkout aliases, the per-process path probe, branch reads, git identity and registration of absolute checkout paths | ≤ 1,500 | none |
 | 4 | `pacer-models` (`crates/models`) | Runner model listings (`src/models/available.ts`): the OpenCode listing cache, endpoint connection models, closest-model suggestions and the `runner.set` model check; OpenCode model discovery from M2 wave 4 | ≤ 1,500 | none |

@@ -51,16 +51,22 @@ function cellFlags(cell: ReturnType<NonNullable<ReturnType<Terminal["buffer"]["a
 
 /**
  * Read a terminal's full (scrollback + active) screen as a `GateState`.
- * `cursorVisible`, `scrollTop` and `scrollBottom` are observed externally
- * because DECTCEM and DECSTBM are not part of `term.modes`.
+ * `cursorVisible` is observed externally (DECTCEM is not in `term.modes`).
+ * Scroll margins come from the active buffer: CSI-r observation lags across
+ * `?1049` / resize (no CSI r emitted) and makes cursor/margin pairs that no
+ * SerializeAddon-style checkpoint can restore.
  */
 export function terminalState(
   term: Terminal,
   cursorVisible: boolean,
-  scrollTop: number,
-  scrollBottom: number,
+  _scrollTop: number = 0,
+  _scrollBottom: number = 0,
 ): GateState {
   const buffer = term.buffer.active;
+  const coreBuf = (term as unknown as { _core?: { buffers?: { active?: { scrollTop: number; scrollBottom: number } } } })
+    ._core?.buffers?.active;
+  const scrollTop = coreBuf?.scrollTop ?? 0;
+  const scrollBottom = coreBuf?.scrollBottom ?? Math.max(term.rows - 1, 0);
   const rows: Row[] = [];
   for (let index = 0; index < buffer.length; index++) {
     const line = buffer.getLine(index);

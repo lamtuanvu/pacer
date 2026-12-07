@@ -1,0 +1,24 @@
+[package]
+name = "pacer-screen"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/lamtuanvu/pacer"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+vte = "0.11"
+base64 = "0.21"
+
+[dev-dependencies]
+tempfile = "3"
+base64 = "0.21"
+
+[lints]
+workspace = true
+
+[[example]]
+name = "replay_candidate"
+path = "examples/replay_candidate.rs"

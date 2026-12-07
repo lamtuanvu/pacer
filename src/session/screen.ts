@@ -61,8 +61,21 @@ export class Screen {
     let screenAnsi = this.addon.serialize();
     if (this.term.modes.originMode) {
       const buffer = this.term.buffer.active;
-      screenAnsi += `\x1b[?6l\x1b[${this.scrollTop+1};${this.scrollBottom+1}r\x1b[?6h`;
-      screenAnsi += `\x1b[${buffer.cursorY-this.scrollTop+1};${buffer.cursorX+1}H`;
+      // Use the active buffer's margins, not the CSI-r observer. `?1049` /
+      // resize reset buffer margins without emitting CSI r, so the observer
+      // can lag and a relative CUP would clamp away from the live cursor.
+      const coreBuf = (this.term as unknown as { _core?: { buffers?: { active?: { scrollTop: number; scrollBottom: number } } } })
+        ._core?.buffers?.active;
+      const top = coreBuf?.scrollTop ?? this.scrollTop;
+      const bottom = coreBuf?.scrollBottom ?? this.scrollBottom;
+      const marginsEmit = top > 0 || bottom + 1 < this.term.rows;
+      if (marginsEmit) {
+        screenAnsi += `\x1b[?6l\x1b[${top+1};${bottom+1}r\x1b[?6h`;
+        screenAnsi += `\x1b[${buffer.cursorY-top+1};${buffer.cursorX+1}H`;
+      } else {
+        screenAnsi += "\x1b[?6h";
+        screenAnsi += `\x1b[${buffer.cursorY+1};${buffer.cursorX+1}H`;
+      }
     }
     if (!this.cursorVisible) screenAnsi += "\x1b[?25l";
     return {generation:this.generation,outputOffset:this.outputOffset,cols:this.term.cols,rows:this.term.rows,scrollbackAnsi:"",screenAnsi,modes:{}};

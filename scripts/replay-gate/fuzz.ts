@@ -100,7 +100,7 @@ function token(rng: Xorshift32): string {
         case "cup": return csi("H", rng.range(1, 40), rng.range(1, 120));
         case "ed": return csi("J", rng.range(0, 2));
         case "el": return csi("K", rng.range(0, 2));
-        default: return csi({ cuu: "A", cud: "B", cuf: "C", cub: "D" }[op] ?? (op === "ich" ? "@" : op === "dch" ? "P" : op === "il" ? "L" : op === "dl" ? "M" : op === "su" ? "S" : "T")!, rng.range(1, 12));
+        default: return csi({ cuu: "A", cud: "B", cuf: "C", cub: "D", ich: "@", dch: "P", il: "L", dl: "M", su: "S", sd: "T" }[op]!, rng.range(1, 12));
       }
     }
     case "sgr": {
