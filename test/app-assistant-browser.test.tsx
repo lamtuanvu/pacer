@@ -2745,6 +2745,72 @@ browserTest("assistant_chat_column_is_the_frames_left_panel", async () => {
   });
 }, 40_000);
 
+browserTest("assistant_chat_column_keeps_focus_on_a_row_the_list_moves", async () => {
+  await inFullView("?hold&chats", async page => {
+    const touch = (id: string) => page.evaluate(at => { const w = window as any; w.chats.find((c: any) => c.id === at).updatedAt = Math.floor(Date.now() / 1000) + (w.later = (w.later ?? 0) + 10); }, id);
+    const first = (id: string) => page.waitForFunction(at => document.querySelector("[data-chat]")?.getAttribute("data-chat") === at, id);
+    await transcript(page).getByText(A).waitFor();
+    // The list is read again when the answer ends: in a new order, and (the first time) with the row in another group.
+    for (const [n, id] of ["conv-c", "conv-b", "conv-a"].entries()) {
+      await draft(page).focus();
+      await ask(page, `question ${n}`);
+      await page.getByRole("button", { name: "Stop answer" }).waitFor();
+      await column(page).locator(`[data-chat="${id}"]`).focus();
+      await touch(id);
+      await finish(page, `turn-${n + 1}`);
+      await first(id);
+      await page.waitForTimeout(200);
+      await focused(page, `[data-chat="${id}"]`);
+    }
+    // Focus that was put down on the page is not taken back to the row.
+    await page.evaluate(() => { const box = document.createElement("div"); box.id = "blank"; box.style.cssText = "position:fixed;left:50%;top:50%;width:20px;height:20px;z-index:9999"; document.body.append(box); });
+    await page.locator("#blank").click();
+    await touch("conv-c");
+    await page.evaluate(() => (window as any).bump());
+    await first("conv-c");
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  });
+}, 40_000);
+
+browserTest("assistant_chat_column_hands_focus_to_the_chats_menu_when_closed_and_takes_it_back", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await column(page).locator('[data-chat="conv-b"]').focus();
+    await page.keyboard.press("ControlOrMeta+b");
+    await column(page).waitFor({ state: "detached" });
+    await focused(page, 'button[aria-label^="Chats:"]');
+    await page.keyboard.press("ControlOrMeta+b");
+    await column(page).waitFor();
+    await focused(page, 'nav[aria-label="Chats"] input');
+    await page.keyboard.press("ControlOrMeta+b");
+    await focused(page, 'button[aria-label^="Chats:"]');
+    // From the composer the panel comes and goes without touching focus.
+    await draft(page).focus();
+    for (const state of ["attached", "detached"] as const) {
+      await page.keyboard.press("ControlOrMeta+b");
+      await column(page).waitFor({ state });
+      await page.waitForTimeout(100);
+      await focused(page, 'input[aria-label="Ask pacer"]');
+    }
+  });
+}, 40_000);
+
+browserTest("assistant_chat_column_goes_when_the_service_loses_the_assistant", async () => {
+  await inFullView("?hold&chats", async page => {
+    await column(page).waitFor();
+    const before = await page.evaluate(() => [...(window as any).ops]);
+    for (const [ops, says] of [[["task.get"], "Update pacer to use the assistant."], [[], "Loading the assistant…"]] as const) {
+      await page.evaluate(names => (window as any).setOps(names), ops as unknown as string[]);
+      await page.getByText(says).waitFor();
+      expect(await page.locator(".pc-side-panel").count()).toBe(0);
+      expect(await page.getByRole("button", { name: "Toggle left panel" }).isDisabled()).toBe(true);
+    }
+    await page.evaluate(names => (window as any).setOps(names), before);
+    await column(page).getByRole("button", { name: "Why reviews" }).waitFor();
+  });
+}, 40_000);
+
 browserTest("assistant_queue_sends_on_return_after_a_turn_that_stalled_here_but_finished", async () => {
   await inSheet("?hold&chats&stall", async page => {
     await transcript(page).getByText(A).waitFor();

@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { AuroraAvatar, ConversationLog } from "../../ds/AuroraSheet";
 import { Button, ButtonLink } from "../../ds/Button";
 import { SearchInput } from "../../ds/Controls";
@@ -14,11 +14,12 @@ import type { Assistant } from "../../shell/assistant/engine";
 export function AssistantScreen({ assistant, narrow, back }: { assistant: Assistant; narrow: boolean; back: string }) {
   const { title, pending, fork, forking } = assistant;
   const panel = useFrame()?.sessions;
+  const head = useChatFocus(!!panel?.open);
   return <>
   <FrameSlot name="left"><ChatColumn assistant={assistant} /></FrameSlot>
   <div className={narrow || !panel ? "pc-assistant-page pc-assistant-page--narrow" : "pc-assistant-page"}>
     <div className="pc-assistant-page__chat">
-      <header className="pc-assistant-page__head">
+      <header ref={head} className="pc-assistant-page__head">
         {!panel?.open && <ChatsMenu assistant={assistant} placement="below" label="Chats" />}
         <div className="pc-assistant-page__title"><h1 title={title}>{title}</h1>{pending && <Pill tone="info">Working</Pill>}</div>
         <div className="pc-assistant-page__actions">
@@ -34,6 +35,32 @@ export function AssistantScreen({ assistant, narrow, back }: { assistant: Assist
     </div>
   </div>
   </>;
+}
+
+/**
+ * Keeps focus with the chats when the control that had it is drawn anew: a row stays focused when the list is put in a new
+ * order, and closing or opening the panel from inside its chats moves focus to the menu that replaces it, or back.
+ */
+function useChatFocus(panelOpen: boolean) {
+  const head = useRef<HTMLElement>(null), last = useRef<{ place: "column" | "menu"; chat?: string } | null>(null);
+  useEffect(() => {
+    // Where the user last put focus. A press on something that takes no focus puts it down; one on what has focus already does not.
+    const note = (event: Event) => {
+      const el = event.target instanceof Element ? event.target : null;
+      const place = el?.closest(".pc-assistant-page__chats") ? "column" : el?.closest(".pc-assistant-page__head .pc-assistant-chats") ? "menu" : null;
+      last.current = place && (event.type === "focusin" || el!.closest(":focus")) ? { place, chat: el!.closest<HTMLElement>("[data-chat]")?.dataset.chat } : null;
+    };
+    document.addEventListener("focusin", note); document.addEventListener("pointerdown", note, true);
+    return () => { document.removeEventListener("focusin", note); document.removeEventListener("pointerdown", note, true); };
+  }, []);
+  useLayoutEffect(() => {
+    const was = last.current;
+    if (!was || (document.activeElement && document.activeElement !== document.body)) return;
+    const column = document.querySelector<HTMLElement>(".pc-assistant-page__chats");
+    if (panelOpen) ((was.place === "column" && was.chat && column?.querySelector<HTMLElement>(`[data-chat="${CSS.escape(was.chat)}"]`)) || column?.querySelector<HTMLElement>("input"))?.focus();
+    else if (was.place === "column") head.current?.querySelector<HTMLElement>("button[aria-haspopup]")?.focus();
+  });
+  return head;
 }
 
 function ChatColumn({ assistant }: { assistant: Assistant }) {

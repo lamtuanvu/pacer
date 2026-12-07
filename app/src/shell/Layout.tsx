@@ -136,8 +136,9 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
   // A task's screen fills the Sessions list on the left and its session details on the right.
   const workPanels = !narrow && wide && !!context && !state.sessionEnded && route.name === "dispatch";
   const [scopeOpen, setScopeOpen] = usePanelState(`${route.name}.scope`, route.name !== "dispatch", route.name === "dispatch");
-  // The assistant's full view fills the left panel with its chats, once its host is there to do so.
-  const host = useAssistantHost(), chatPanels = !narrow && wide && route.name === "assistant" && !!host && !state.sessionEnded, scopePanel = workPanels || chatPanels;
+  const assistantAvailable = !!context && route.name !== "setup" && route.name !== "loading" && !state.sessionEnded && state.features.ops.has("assistant.status");
+  // The assistant's full view fills the left panel with its chats, while its host is there to do so.
+  const host = useAssistantHost(), chatPanels = !narrow && wide && route.name === "assistant" && !!host && assistantAvailable, scopePanel = workPanels || chatPanels;
   // Dispatcher › Agents opens the inspector for its agent list itself; other settings pages keep it closed.
   const [inspectorOpen, setInspectorOpen] = usePanelState(`${route.name}.inspector`, route.name !== "dispatch" && route.name !== "settings", route.name === "dispatch");
   const newTaskPanels = !narrow && wide && route.name === "new-task";
@@ -218,7 +219,6 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
     else { (opener.current?.isConnected ? opener.current : document.getElementById("main-content"))?.focus(); opener.current = null; }
   }, [dockOpen]);
   const repo = activeRepo(route.query), repoLabel = state.snapshot?.repos?.find(r => r.key === repo)?.label ?? null;
-  const assistantAvailable = !!context && route.name !== "setup" && route.name !== "loading" && !state.sessionEnded && state.features.ops.has("assistant.status");
   if (state.sessionEnded) return <main className="session-ended"><Mark /><h1>Session ended.</h1><p>Run <code>pacer open</code>.</p></main>;
   const counts = state.snapshot ? snapshotCounts(state.snapshot) : null;
   const loading = !state.snapshot;

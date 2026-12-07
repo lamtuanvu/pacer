@@ -256,8 +256,11 @@ function App() {
   w.setConnected = setConnected;
   w.hash = hash;
   const [ended, setEnded] = useState(false), [ops, setOps] = useState(state.features.ops);
-  w.endSession = () => setEnded(true); w.setOps = (names: string[]) => setOps(new Set(names));
-  const shown = { ...state, connected, sessionEnded: ended, features: { ...state.features, ops } };
+  w.endSession = () => setEnded(true); w.ops = ops; w.setOps = (names: string[]) => setOps(new Set(names));
+  // `bump` is another window's change to the chats, as the service's event reports it.
+  const [changes, setChanges] = useState(0);
+  w.bump = () => setChanges(n => n + 1);
+  const shown = { ...state, invalidations: { assistant: changes }, connected, sessionEnded: ended, features: { ...state.features, ops } };
   return <TaskContext.Provider value={{ api: current as any, state: shown }}><NavigationProvider route={route}>
     <Layout route={route} state={shown} title="Dispatch">
       {route.name === "assistant" ? <AssistantSlot /> : <Page width="full"><PageBody><Section title="Work" description="Sample page."><Button>Sample action</Button></Section></PageBody></Page>}
