@@ -588,7 +588,7 @@ function claudeSetup() {
   const mode = (m: "absent" | "deny" | "leak" | "partial" | "slow" | "leak-on-resume" | "init-tools" | "init-mcp" | "mcp-failed" | "mcp-failed-hook" | "missing-init" | "hook" | "extra-plugin" | "slash-commands" | "agents-leak" | "window") =>
     writeFileSync(join(dir, "mode"), m);
   const calls = () => existsSync(join(dir, "calls.jsonl"))
-    ? readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l) as { argv: string[]; cwd: string; stdin: string; env: Record<string, string> })
+    ? readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l) as { argv: string[]; cwd: string; stdin: string; env: Record<string, string>; system?: string })
     : [];
   return { ctx: c, deps, calls, mode, dir };
 }
@@ -654,6 +654,22 @@ describe("claude-code ask mode", () => {
     expect(resumed.argv).toContain(`--resume=${session.handle}`);
     expect(resumed.stdin).toBe("And now?");
     expect(resumed.cwd).toBe(call!.cwd);
+  }, 60_000);
+
+  test("a resumed spawn carries this question's mentions in its system prompt", async () => {
+    const { ctx, deps, calls: all } = claudeSetup();
+    const withTask = { ...deps, read: async (c: Ctx, op: string) => op === "dispatch.tree" ? { id: "t-1", title: "ota: stale plan", state: "failed" } : read(c, op) };
+    expect(await selfTest(ctx, "work", withTask)).toMatchObject({ passed: true });
+    const skip = all().length, calls = () => all().slice(skip);
+    const first = await ask(ctx, { text: "Hello", scope, requestId: req() }, withTask);
+    expect((await finished(ctx, first.turnId)).state).toBe("done");
+    expect(calls()[0]!.system).not.toContain("Mentioned:");
+    const second = await ask(ctx, { text: "And that one?", conversationId: first.conversationId, scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, second.turnId)).state).toBe("done");
+    const resumed = calls()[1]! as { argv: string[]; system?: string };
+    expect(resumed.argv.some(a => a.startsWith("--resume="))).toBe(true);
+    expect(resumed.system).toContain('<data mention="task">');
+    expect(resumed.system).toContain("ota: stale plan");
   }, 60_000);
 
   test("starts a new session seeded with the transcript when the stored one cannot be resumed", async () => {
@@ -924,6 +940,20 @@ describe("codex ask mode", () => {
     const second = await ask(ctx, { text: "And now?", conversationId: first.conversationId, scope, requestId: req() }, deps);
     expect((await finished(ctx, second.turnId)).state).toBe("done");
     expect(calls().some(c => c.method === "thread/resume")).toBe(true);
+  }, 60_000);
+
+  test("the thread/resume request carries this question's mentions in its developer instructions", async () => {
+    const { ctx, deps, calls: all } = codexSetup();
+    const withTask = { ...deps, read: async (c: Ctx, op: string) => op === "dispatch.tree" ? { id: "t-1", title: "ota: stale plan", state: "failed" } : read(c, op) };
+    expect(await selfTest(ctx, "cx", withTask)).toMatchObject({ passed: true });
+    const skip = all().length, calls = () => all().slice(skip);
+    const first = await ask(ctx, { text: "Hello", scope, requestId: req() }, withTask);
+    expect((await finished(ctx, first.turnId)).state).toBe("done");
+    const second = await ask(ctx, { text: "And that one?", conversationId: first.conversationId, scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, second.turnId)).state).toBe("done");
+    const resume = calls().find(c => c.method === "thread/resume") as { params: { developerInstructions: string } };
+    expect(resume.params.developerInstructions).toContain('<data mention="task">');
+    expect(resume.params.developerInstructions).toContain("ota: stale plan");
   }, 60_000);
 
   test("when MCP tools are absent, digests only, drops MCP, and declines pacer elicitations", async () => {

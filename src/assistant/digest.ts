@@ -12,6 +12,8 @@ export const MENTIONS_TOTAL_BYTES = 6000;
 /** A mention that has not been read by now is left out; reading one never holds the turn longer. */
 export const MENTION_TIMEOUT_MS = 3000;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+/** `<data mention="executor">\n` and `\n</data>` plus the newline before each block. */
+const BLOCK_TAGS = 36;
 const UNREADABLE = "could not be read";
 const escapeMarkup = (text: string) => text.replaceAll("<", "\\u003c");
 
@@ -23,8 +25,10 @@ export function cutBytes(text: string, max: number): string {
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
+/** A repository path can be 4,096 characters; the line names it by its first characters so the mentions keep their room. */
+const SCOPE_NAME_MAX = 200;
 const scopeLine = (scope: AssistantScope) =>
-  `Scope: ${scope.kind === "dispatch" ? `dispatch, last ${scope.days} days` : scope.kind === "task" ? `task ${scope.id}` : `repository ${scope.repo}`}.`;
+  `Scope: ${scope.kind === "dispatch" ? `dispatch, last ${scope.days} days` : scope.kind === "task" ? `task ${clip(scope.id, SCOPE_NAME_MAX).toWellFormed()}` : `repository ${clip(scope.repo, SCOPE_NAME_MAX).toWellFormed()}`}.`;
 
 /** The chosen account's row of the `budget` tool, in plain words. Never a live reading. */
 function budgetLine(content: string, account: string | null): string {
@@ -97,7 +101,9 @@ export async function buildDigest(ctx: Ctx, o: { read: ReadOp; scope: AssistantS
   const head = [scopeLine(o.scope)];
   const mentions = o.mentions ?? [];
   if (mentions.length) {
-    const cap = Math.min(MENTION_MAX_BYTES, Math.floor(MENTIONS_TOTAL_BYTES / mentions.length));
+    // The room is what the cap leaves after the scope line and each block's own tags, so the digest fits by construction.
+    const room = Math.min(MENTIONS_TOTAL_BYTES, DIGEST_MAX_CHARS - head[0]!.length - "\nMentioned:".length - mentions.length * BLOCK_TAGS);
+    const cap = Math.max(0, Math.min(MENTION_MAX_BYTES, Math.floor(room / mentions.length)));
     const blocks = await Promise.all(mentions.map(m => mentionBlock(ctx, m, { ...o, knownRepos: o.knownRepos ?? (() => []), timeoutMs: o.timeoutMs ?? MENTION_TIMEOUT_MS }, cap)));
     head.push("Mentioned:", ...blocks);
   }

@@ -705,6 +705,21 @@ describe("mentions", () => {
     expect(Math.max(...entries)).toBeLessThanOrEqual(1200);
     expect(new Set(entries).size).toBe(1);
   });
+  test("a 4096-character scope repository and five maximal mentions still fit the whole digest, with every block closed", async () => {
+    const repo = `/${"r".repeat(4095)}`;
+    const big = { tasks: Array.from({ length: 100 }, (_, i) => ({ id: `t-${i}`, title: "x".repeat(70), state: "failed" })) };
+    const { digest } = await run({ knownRepos: () => [repo], read: async (_c, op) => op === "snapshot.get" ? { snapshot: { counts: { a: "x".repeat(9000) } } } : big },
+      [{ kind: "repo", repo }, { kind: "repo", repo }, { kind: "repo", repo }, { kind: "repo", repo }, { kind: "repo", repo }], { kind: "repo", repo });
+    expect(digest.length).toBeLessThanOrEqual(DIGEST_MAX_CHARS);
+    expect(digest.isWellFormed()).toBe(true);
+    expect(digest.match(/<data mention="repo">\n/g)).toHaveLength(5);
+    expect(digest.match(/\n<\/data>/g)).toHaveLength(5);
+    expect(digest.split("\n")[0]!.length).toBeLessThan(400);
+    // Unreadable mentions echo the repository: those blocks are cut and closed too.
+    const unread = await run({ knownRepos: () => [repo] }, Array.from({ length: 5 }, () => ({ kind: "repo", repo })), { kind: "repo", repo: `/${"q".repeat(4095)}` });
+    expect(unread.digest.length).toBeLessThanOrEqual(DIGEST_MAX_CHARS);
+    expect(unread.digest.match(/\n<\/data>/g)).toHaveLength(5);
+  });
   test("two mentions each keep up to 2 KiB", async () => {
     const big = { tasks: Array.from({ length: 100 }, (_, i) => ({ id: `t-${i}`, title: "x".repeat(70), state: "failed" })) };
     const { digest } = await run({ knownRepos: () => ["/r"], read: async () => big }, [{ kind: "repo", repo: "/r" }, { kind: "repo", repo: "/r" }]);

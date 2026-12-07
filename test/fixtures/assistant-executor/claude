@@ -18,7 +18,10 @@ let mode = "absent"; try { mode = readFileSync(`${import.meta.dir}/mode`, "utf8"
 const logPath = process.env.FAKE_LOG ?? `${import.meta.dir}/calls.jsonl`;
 const logEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
   k.startsWith("PACER_") || k.startsWith("CLAUDE_") || k === "HOME" || k === "PATH"));
-const logCall = (stdin: string) => appendFileSync(logPath, JSON.stringify({ argv, cwd: process.cwd(), stdin, env: logEnv }) + "\n");
+// The system prompt file exists only while the turn runs, so its text is logged at spawn.
+const systemFile = argv.find(a => a.startsWith("--system-prompt-file="))?.slice("--system-prompt-file=".length);
+let system: string | undefined; try { system = systemFile ? readFileSync(systemFile, "utf8") : undefined; } catch { /* gone */ }
+const logCall = (stdin: string) => appendFileSync(logPath, JSON.stringify({ argv, cwd: process.cwd(), stdin, env: logEnv, ...(system !== undefined ? { system } : {}) }) + "\n");
 
 const flagValue = (name: string) => {
   const eq = argv.find(a => a.startsWith(`${name}=`));
