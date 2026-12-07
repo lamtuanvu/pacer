@@ -16,6 +16,8 @@ if (process.platform === "darwin") process.env.PLAYWRIGHT_BROWSERS_PATH ??= join
 const { chromium } = await import("playwright-core");
 const browserPath = process.env.PACER_TEST_BROWSER ?? chromium.executablePath();
 const installed = existsSync(browserPath);
+// CI installs the browser for every job that runs this file (the full sharded suite); a missing one there is a broken install step.
+if (!installed && process.env.CI) throw new Error(`canvas-guard-browser: CI is set and no Chromium is installed at ${browserPath}`);
 if (!installed) console.warn("canvas-guard-browser: skipped, no Chromium is installed");
 const browserTest = test.skipIf(!installed);
 

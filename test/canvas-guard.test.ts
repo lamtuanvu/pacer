@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { GUARD_SOURCE, defuse } from "../src/canvas/guard";
 
 // canvas-guard-browser.test.ts checks what the guard does in a browser; these hold its shape.
@@ -61,4 +62,13 @@ test("defuse keeps every byte it does not replace", () => {
   const all = Array.from({ length: 256 }, (_, i) => String.fromCharCode(i)).filter(c => c !== "<").join("");
   expect(defuse(`${all}<link rel=icon href=x>${all}`)).toBe(`${all}<meta rel=icon href=x>${all}`);
   expect(defuse(`<p>\xc3\xa9\xff</p><link rel=stylesheet href="\xc3\xa9.css">`)).toBe(`<p>\xc3\xa9\xff</p><meta rel=stylesheet href="\xc3\xa9.css"><style data-pacer-sheet>@import "\xc3\xa9.css";</style>`);
+});
+
+test("the browser test fails, not skips, when CI is set and no Chromium is found", () => {
+  const file = join(import.meta.dir, "canvas-guard-browser.test.ts");
+  const run = (ci: string) => Bun.spawnSync([process.execPath, "test", file], { env: { ...process.env, PACER_TEST_BROWSER: join(import.meta.dir, "no-such-chromium"), CI: ci }, stdout: "pipe", stderr: "pipe" });
+  const failed = run("1");
+  expect(failed.exitCode).not.toBe(0);
+  expect(failed.stderr.toString() + failed.stdout.toString()).toContain("CI is set and no Chromium");
+  expect(run("").exitCode).toBe(0);
 });
