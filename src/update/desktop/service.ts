@@ -3,7 +3,7 @@ import {readAdoption,listAdoptions} from "./adoption-store";
 import {adoptionPending} from "./adoption-state";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
-import { readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
@@ -116,6 +116,15 @@ export const desktopUpdateCancel = (ctx: Ctx, request: UpdateRequest): Promise<U
 export const desktopUpdateConfigure = (ctx: Ctx, request: UpdateRequest & { autoDownload: boolean }): UpdateStatus => desktopUpdateRuntime(ctx).configure(request);
 
 type Active = { controller: AbortController; previous: UpdateRecord; phase: "checking" | "downloading" | "reserved" | "recovering"; transactionId: string | null };
+/** When the bundle's executables last changed (latest ctime, epoch seconds); undefined when unreadable. */
+export function bundleInstalledSince(appPath: string): number | undefined {
+  let latest: number | undefined;
+  for (const path of ["Contents/MacOS/pacer", "Contents/Resources/pacer", "Contents/Resources/pacer-core"]) {
+    try { const ctime = statSync(join(appPath, path)).ctimeMs / 1000; latest = latest === undefined ? ctime : Math.max(latest, ctime); }
+    catch { /* A missing executable does not date the install. */ }
+  }
+  return latest === undefined ? undefined : Math.floor(latest);
+}
 export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdateDeps = {}): DesktopUpdateRuntime {
   const native = deps.native ?? unavailableNative, gate = deps.admission ?? admission;
   const clock = deps.clock ?? { nowS: () => Date.now() / 1000, monotonicMs: () => performance.now(), bootId: () => ownProcessIdentity()?.bootId ?? "" };
@@ -521,7 +530,8 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     // Work that cannot survive the swap is paused after the grace period and resumed afterwards.
     if (level >= 1 && installation(id).ownership !== "attached") await pauseForUpdate(ctx(), value.blockers, pauseDeps);
     const force = level >= 1 ? { level: level as 1 | 2, ignorable: (blocker: Blocker) => ignorableBlocker(ctx(), blocker, level, pauseDeps) } : undefined;
-    const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors, target: value.candidate?.version, ...(force ? { force } : {}) });
+    const installedSince = bundleInstalledSince(installation(id).appPath);
+    const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors, target: value.candidate?.version, ...(force ? { force } : {}), ...(installedSince !== undefined ? { installedSince } : {}) });
     value = record(id);
     if (value.phase !== "waiting" || value.transactionId !== tx || !isCurrent(session) || stopped) {
       if (reservation.reserved) await release(id, tx);

@@ -162,3 +162,18 @@ test("a session host survives only within the target's support window", async ()
   await releaseReservation(ctx, "tx-g");
   expect((await reserveIdle(ctx, "tx-h", { survivors: true })).reserved).toBe(false);
 });
+
+test("a survivor started before the installed bundle changed is no survivor: the helper cannot verify it", async () => {
+  const ctx = context();
+  const runner = claimed(ctx, { kind: "task", id: "t-old", label: "Task started on the previous bundle" });
+  markSurvivorSync(ctx, runner);
+  const birth = Number(String(row(ctx).leases[0].process.birth).split(":")[0]);
+  // The bundle was replaced after this process started: its code on disk no longer matches.
+  const demoted = await reserveIdle(ctx, "tx-old", { survivors: true, target: "0.18.7", installedSince: birth + 60 });
+  expect(demoted.reserved).toBe(false);
+  expect(demoted.blockers.map(b => b.label)).toEqual(["Task started on the previous bundle"]);
+  // Started after the install: still a survivor.
+  expect(await reserveIdle(ctx, "tx-old", { survivors: true, target: "0.18.7", installedSince: birth - 60 })).toEqual({ reserved: true, blockers: [] });
+  await releaseReservation(ctx, "tx-old");
+  finishWorkSync(ctx, runner);
+});
