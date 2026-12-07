@@ -1709,7 +1709,7 @@ Params JSON Schema:
 
 ### `canvas.board.get`
 
-One board in a view (default base) plus preview_url.
+One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.
 
 Params JSON Schema:
 
@@ -1966,7 +1966,7 @@ Params JSON Schema:
 
 ### `canvas.comment.add`
 
-Add a comment thread at a place on a board; only for the person. It stays a draft until canvas.comment.send, or is sent at once when the project's send_mode is immediate (batch then says how it was delivered).
+Add a comment thread at a place on a board; only for the person. It stays a draft until canvas.comment.send, or is sent at once when the project's send_mode is immediate (batch then says how it was delivered). A call repeated with the same request_id, which the client makes, returns the thread it already added.
 
 Params JSON Schema:
 
@@ -2035,6 +2035,11 @@ Params JSON Schema:
       "type": "string",
       "minLength": 1,
       "maxLength": 4000
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
     }
   },
   "required": [
@@ -2048,7 +2053,7 @@ Params JSON Schema:
 
 ### `canvas.comment.list`
 
-A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own.
+A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own, and those sent to them from another.
 
 Params JSON Schema:
 
@@ -2106,7 +2111,7 @@ Params JSON Schema:
 
 ### `canvas.comment.reply`
 
-Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision.
+Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision. A call repeated with the same request_id, which the client makes, adds nothing.
 
 Params JSON Schema:
 
@@ -2132,6 +2137,11 @@ Params JSON Schema:
       "type": "integer",
       "minimum": 0,
       "maximum": 9007199254740991
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
     }
   },
   "required": [
@@ -2163,7 +2173,7 @@ Params JSON Schema:
     },
     "threads": {
       "minItems": 1,
-      "maxItems": 200,
+      "maxItems": 2000,
       "type": "array",
       "items": {
         "type": "string",
@@ -2224,7 +2234,7 @@ Params JSON Schema:
 
 ### `canvas.comment.wait`
 
-Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed.
+Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.
 
 Params JSON Schema:
 

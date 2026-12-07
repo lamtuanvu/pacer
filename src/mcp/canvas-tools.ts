@@ -53,7 +53,7 @@ export function registerCanvasTools(server: McpServer, run: CanvasRun): void {
     { path: z.string().min(1) }, p => ({ op: "canvas.project.open", params: { path: p.path } }));
   tool("canvas_project_create", "Create a canvas project in a folder (one with no canvas.json yet) and return its state.",
     { path: z.string().min(1), name: z.string().min(1).max(128) }, p => ({ op: "canvas.project.create", params: { path: p.path, name: p.name } }));
-  tool("canvas_get", "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default base), that one board instead.",
+  tool("canvas_get", "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default your own changed copy, else base), that one board instead.",
     { id, board: z.string().min(1).optional(), view: z.string().min(1).optional() },
     p => p.board === undefined
       ? { op: "canvas.project.get", params: { id: p.id } }

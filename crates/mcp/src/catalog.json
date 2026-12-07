@@ -295,7 +295,7 @@
     },
     {
       "name": "canvas_get",
-      "description": "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default base), that one board instead.",
+      "description": "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default your own changed copy, else base), that one board instead.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1851,7 +1851,7 @@
     },
     {
       "name": "canvas_get",
-      "description": "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default base), that one board instead.",
+      "description": "A canvas project's state: boards (incoming ones from task views too), views, revision and attachments. With board (and optionally view, default your own changed copy, else base), that one board instead.",
       "inputSchema": {
         "type": "object",
         "properties": {

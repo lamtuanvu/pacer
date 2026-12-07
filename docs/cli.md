@@ -279,7 +279,8 @@ concurrent change returns `conflict`. Setting `approved` is for the person.
 The comment subcommands and `export` run in the calling process, so the caller's
 identity is its own environment. `set`, `comment`, `send`, `resolve` and `reopen`
 are the person's and work only from a terminal outside executor and planner
-sessions. An agent attaches, which prints a lease; `wait`, `comments` and `reply`
+sessions; an agent pacer recognizes by its environment does not count as the person
+even in a terminal, and neither does a call with a lease. An agent attaches, which prints a lease; `wait`, `comments` and `reply`
 take it with `--lease`. `wait` returns the comments with a `hand_over`; pass it back
 as `--confirm` on the next wait, before editing, or list or reply with the lease.
 `comments <id> --lease <lease>` (the MCP `canvas_comments_list` with the lease)

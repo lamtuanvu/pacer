@@ -1679,6 +1679,11 @@ impl ::std::convert::TryFrom<&str> for CanvasBoardSetParamsViewport {
 ///      "type": "string",
 ///      "pattern": "^cnv_[a-z2-7]{10}$"
 ///    },
+///    "request_id": {
+///      "type": "string",
+///      "maxLength": 128,
+///      "minLength": 1
+///    },
 ///    "text": {
 ///      "type": "string",
 ///      "maxLength": 4000,
@@ -1694,6 +1699,8 @@ impl ::std::convert::TryFrom<&str> for CanvasBoardSetParamsViewport {
 pub struct CanvasCommentAddParams {
     pub anchor: CanvasCommentAddParamsAnchor,
     pub id: CanvasCommentAddParamsId,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub request_id: ::std::option::Option<CanvasCommentAddParamsRequestId>,
     pub text: CanvasCommentAddParamsText,
 }
 ///`CanvasCommentAddParamsAnchor`
@@ -2097,6 +2104,62 @@ impl ::std::convert::TryFrom<&str> for CanvasCommentAddParamsId {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CanvasCommentAddParamsId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`CanvasCommentAddParamsRequestId`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasCommentAddParamsRequestId(::std::string::String);
+impl ::std::ops::Deref for CanvasCommentAddParamsRequestId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasCommentAddParamsRequestId> for ::std::string::String {
+    fn from(value: CanvasCommentAddParamsRequestId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasCommentAddParamsRequestId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasCommentAddParamsRequestId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasCommentAddParamsRequestId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -2617,6 +2680,11 @@ impl ::std::convert::TryFrom<&str> for CanvasCommentListParamsState {
 ///      "type": "string",
 ///      "pattern": "^cat_[a-z2-7]{10}$"
 ///    },
+///    "request_id": {
+///      "type": "string",
+///      "maxLength": 128,
+///      "minLength": 1
+///    },
 ///    "text": {
 ///      "type": "string",
 ///      "maxLength": 4000,
@@ -2638,6 +2706,8 @@ pub struct CanvasCommentReplyParams {
     pub expect_rev: ::std::option::Option<i64>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub lease: ::std::option::Option<CanvasCommentReplyParamsLease>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub request_id: ::std::option::Option<CanvasCommentReplyParamsRequestId>,
     pub text: CanvasCommentReplyParamsText,
     pub thread: CanvasCommentReplyParamsThread,
 }
@@ -2684,6 +2754,62 @@ impl ::std::convert::TryFrom<&str> for CanvasCommentReplyParamsLease {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for CanvasCommentReplyParamsLease {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`CanvasCommentReplyParamsRequestId`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CanvasCommentReplyParamsRequestId(::std::string::String);
+impl ::std::ops::Deref for CanvasCommentReplyParamsRequestId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<CanvasCommentReplyParamsRequestId> for ::std::string::String {
+    fn from(value: CanvasCommentReplyParamsRequestId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for CanvasCommentReplyParamsRequestId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for CanvasCommentReplyParamsRequestId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CanvasCommentReplyParamsRequestId {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
@@ -2829,7 +2955,7 @@ impl<'de> ::serde::Deserialize<'de> for CanvasCommentReplyParamsThread {
 ///        "type": "string",
 ///        "pattern": "^cth_[a-z2-7]{10}$"
 ///      },
-///      "maxItems": 200,
+///      "maxItems": 2000,
 ///      "minItems": 1
 ///    },
 ///    "view": {
