@@ -149,19 +149,20 @@ After the complete package is verified, choose **Restart to update**.
 
 ### Updates never wait forever
 
-Work that can survive the swap keeps running: session hosts and runners that
-speak the handover protocol and that started after the installed app was last
-replaced. A process started from an earlier, since-replaced bundle cannot be
-verified by macOS any more, so it is treated like other work below (see [the running-work decision](decisions/2026-11-25-desktop-update-with-running-work.md)).
-Other work gets a grace period, measured on awake time from the first waiting
-check:
+Nothing keeps running through a desktop update. The installer deletes the replaced
+app, and macOS can then no longer identify a process started from it, which fails
+the installer's later checks. Instead, pacer stops work and resumes it. The grace
+period is measured on awake time from the first waiting check:
 
 - **First 2 minutes:** the update waits, and the screen lists what it waits for.
 - **After 2 minutes:** pacer pauses each running task it waits for. It records the
   task in `state/desktop-update-paused.json`, then stops it. The update then waits
   only until the task's processes exit. Records of paused or ended tasks and runs
   of older attempts stop blocking. Orca-bound work stops blocking too, because its
-  worker runs in Orca, not in the pacer app.
+  worker runs in Orca, not in the pacer app. Pacer also closes every open terminal.
+  After the update each shell reopens in the folder it was opened in, with its title;
+  programs running in it and its history are lost. Commands pacer itself started in a
+  terminal, such as a sign-in, are not run again.
 - **After 10 minutes:** nothing blocks the update.
 
 The native helper accepts a reservation only beside survivor leases, so work it

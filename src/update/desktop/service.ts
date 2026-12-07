@@ -8,7 +8,7 @@ import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
 import { compareVersions } from "../version";
-import { defaultPauseDeps, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
+import { defaultPauseDeps, defaultTerminalDeps, pauseTerminals, resumeTerminals, type TerminalPauseDeps, hasPaused, ignorableBlocker, pauseForUpdate, resumePaused, waitLevel, type PauseDeps } from "./pause";
 import { updateChannel } from "../channel";
 import * as admission from "./admission";
 import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
@@ -52,6 +52,7 @@ export interface DesktopUpdateDeps {
   handover?: (ctx: Ctx) => Promise<{ summary: string }>;
   /** Pause/resume of work that cannot survive an update (never wait forever). */
   pause?: PauseDeps;
+  terminals?: TerminalPauseDeps;
 }
 export interface DesktopUpdateRuntime {
   status(installationId: string): UpdateStatus;
@@ -142,7 +143,7 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   const handedOver = new Set<string>();
   /** When each waiting transaction was first seen, on monotonic time; drives the never-wait-forever levels. */
   const waitStarted = new Map<string, number>();
-  const pauseDeps = deps.pause ?? defaultPauseDeps;
+  const pauseDeps = deps.pause ?? defaultPauseDeps, terminalDeps = deps.terminals ?? defaultTerminalDeps;
   let resuming = false;
   const handover = deps.handover ?? (async (c: Ctx) => {
     const { sharedHandover, triggerHandover } = await import("../../tasks/handover-service");
@@ -505,7 +506,7 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       if (adopted && adoptionPending(adopted)) return;
     }
     resuming = true;
-    try { await resumePaused(ctx(), pauseDeps); } finally { resuming = false; }
+    try { await resumeTerminals(ctx(), terminalDeps); await resumePaused(ctx(), pauseDeps); } finally { resuming = false; }
   };
   const advanceWaiting = async (id: string) => {
     let value = record(id);
@@ -524,11 +525,16 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     if (!session || value.requesterBootId !== clock.bootId() || value.requestedBy !== session.desktopClientId || waitingSessions.get(tx) !== session.sessionId) { revokeWaiting(id); return; }
     await native.reverify(session);
     if (!isCurrent(session) || stopped) { revokeWaiting(id); return; }
-    const survivors = admission.survivorSupport(installation(id).version, value.candidate?.version);
+    // Nothing runs through the swap. The installer deletes the replaced bundle, after which macOS can no
+    // longer identify a process started from it, and the helper's later checks of that process fail.
+    const survivors = false;
     if (!waitStarted.has(tx)) waitStarted.set(tx, clock.monotonicMs());
     const level = waitLevel(clock.monotonicMs() - waitStarted.get(tx)!);
     // Work that cannot survive the swap is paused after the grace period and resumed afterwards.
-    if (level >= 1 && installation(id).ownership !== "attached") await pauseForUpdate(ctx(), value.blockers, pauseDeps);
+    if (level >= 1 && installation(id).ownership !== "attached") {
+      await pauseForUpdate(ctx(), value.blockers, pauseDeps);
+      await pauseTerminals(ctx(), terminalDeps);
+    }
     const force = level >= 1 ? { level: level as 1 | 2, ignorable: (blocker: Blocker) => ignorableBlocker(ctx(), blocker, level, pauseDeps) } : undefined;
     const installedSince = bundleInstalledSince(installation(id).appPath);
     const reservation = installation(id).ownership === "attached" ? { reserved: true, blockers: [] } : await gate.reserveIdle(ctx(), tx, { survivors, target: value.candidate?.version, ...(force ? { force } : {}), ...(installedSince !== undefined ? { installedSince } : {}) });

@@ -35,8 +35,8 @@ function readPausedTasks(ctx: Ctx): PausedTask[] {
   catch { return []; }
 }
 export function readPaused(ctx: Ctx): string[] { return readPausedTasks(ctx).map(task => task.id); }
-function writePaused(ctx: Ctx, tasks: PausedTask[]): void {
-  const file = pausedFile(ctx);
+function writePaused(ctx: Ctx, tasks: PausedTask[]): void { writeList(pausedFile(ctx), ctx, tasks); }
+function writeList<T extends { id: string }>(file: string, ctx: Ctx, tasks: T[]): void {
   if (!tasks.length) { rmSync(file, { force: true }); return; }
   const tmp = `${file}.${process.pid}.tmp`;
   mkdirSync(join(ctx.pacerHome, "state"), { recursive: true, mode: 0o700 });
@@ -44,7 +44,60 @@ function writePaused(ctx: Ctx, tasks: PausedTask[]): void {
   writeFileSync(tmp, JSON.stringify({ tasks: unique }), { mode: 0o600 });
   renameSync(tmp, file);
 }
-export function hasPaused(ctx: Ctx): boolean { return existsSync(pausedFile(ctx)); }
+export function hasPaused(ctx: Ctx): boolean { return existsSync(pausedFile(ctx)) || existsSync(terminalsFile(ctx)); }
+
+/** A live terminal closed for an update. Only a login shell is reopened; an action's command is never run twice. */
+export interface PausedTerminal { id: string; kind: "shell" | "action"; title: string; cwd: string; rev: number }
+export interface TerminalPauseDeps {
+  live(ctx: Ctx): Promise<PausedTerminal[]>;
+  close(ctx: Ctx, terminal: PausedTerminal): Promise<void>;
+  reopen(ctx: Ctx, terminal: PausedTerminal): Promise<void>;
+  log(message: string): void;
+}
+const terminalsSchema = z.object({ tasks: z.array(z.object({ id: z.string().min(1), kind: z.enum(["shell", "action"]), title: z.string(), cwd: z.string(), rev: z.number() })).max(1000) });
+const terminalsFile = (ctx: Ctx) => join(ctx.pacerHome, "state", "desktop-update-terminals.json");
+export function readPausedTerminals(ctx: Ctx): PausedTerminal[] {
+  try { return terminalsSchema.parse(JSON.parse(readFileSync(terminalsFile(ctx), "utf8"))).tasks; }
+  catch { return []; }
+}
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** Close every live terminal, each recorded first so its shell can be reopened after the update. */
+export async function pauseTerminals(ctx: Ctx, deps: TerminalPauseDeps): Promise<string[]> {
+  const closed: string[] = [];
+  for (const terminal of await deps.live(ctx)) {
+    const others = readPausedTerminals(ctx).filter(item => item.id !== terminal.id);
+    if (terminal.kind === "shell") writeList(terminalsFile(ctx), ctx, [...others, terminal]);
+    try { await deps.close(ctx, terminal); closed.push(terminal.id); }
+    catch (error) {
+      if (terminal.kind === "shell") writeList(terminalsFile(ctx), ctx, others);
+      deps.log(`pacer: could not close terminal ${terminal.id} for the desktop update: ${message(error)}`);
+    }
+  }
+  if (closed.length) deps.log(`pacer: closed ${closed.length} terminal(s) for the desktop update`);
+  return closed;
+}
+
+/** Reopen closed shells. Reopening is idempotent per terminal, so each is forgotten only after the attempt. */
+export async function resumeTerminals(ctx: Ctx, deps: TerminalPauseDeps): Promise<string[]> {
+  const reopened: string[] = [];
+  for (const terminal of readPausedTerminals(ctx)) {
+    try { await deps.reopen(ctx, terminal); reopened.push(terminal.id); }
+    catch (error) { deps.log(`pacer: could not reopen terminal "${terminal.title}" in ${terminal.cwd} after the desktop update: ${message(error)}`); }
+    writeList(terminalsFile(ctx), ctx, readPausedTerminals(ctx).filter(item => item.id !== terminal.id));
+  }
+  return reopened;
+}
+
+export const defaultTerminalDeps: TerminalPauseDeps = {
+  async live(ctx) {
+    const { listTerminals } = await import("../../terminal/workspace");
+    return (await listTerminals(ctx)).filter(t => t.live).map(({ id, kind, title, cwd, rev }) => ({ id, kind, title, cwd, rev }));
+  },
+  async close(ctx, t) { await (await import("../../terminal/workspace")).closeTerminal(ctx, t.id, t.rev); },
+  async reopen(ctx, t) { await (await import("../../terminal/workspace")).createTerminal(ctx, { requestId: `reopen-after-update-${t.id}`, kind: "shell", title: t.title, cwd: t.cwd }); },
+  log(line) { console.error(line); },
+};
 
 export interface PauseDeps {
   /** Current state of a stored task, or null when there is no such task. */

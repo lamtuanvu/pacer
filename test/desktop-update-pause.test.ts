@@ -141,3 +141,32 @@ test("a pause record never looks like an open desktop transaction", async () => 
   expect(readPaused(ctx)).toEqual(["t-1-a"]);
   expect(desktopTransactionOpen(ctx)).toBe(false);
 });
+
+test("real terminals: a live shell is closed, then reopened in its folder under its title", async () => {
+  const { pauseTerminals, resumeTerminals, readPausedTerminals, defaultTerminalDeps, hasPaused } = await import("../src/update/desktop/pause");
+  const { createTerminal, listTerminals, closeTerminal } = await import("../src/terminal/workspace");
+  const ctx = { ...context(), env: { PATH: process.env.PATH, HOME: roots.at(-1)!, SHELL: "/bin/sh" } as Record<string, string | undefined> };
+  mkdirSync(ctx.pacerHome, { recursive: true, mode: 0o700 });
+  const before = await createTerminal(ctx, { requestId: "open", kind: "shell", title: "My shell", cwd: roots.at(-1)! });
+  try {
+    for (let i = 0; i < 100 && !(await listTerminals(ctx)).some(t => t.live); i++) await Bun.sleep(50);
+    expect(await pauseTerminals(ctx, defaultTerminalDeps)).toEqual([before.id]);
+    expect((await listTerminals(ctx)).filter(t => t.live)).toEqual([]);
+    expect(readPausedTerminals(ctx).map(t => t.title)).toEqual(["My shell"]);
+    expect(await resumeTerminals(ctx, defaultTerminalDeps)).toEqual([before.id]);
+    const after = (await listTerminals(ctx)).filter(t => t.id !== before.id);
+    expect(after.map(t => [t.title, t.cwd])).toEqual([["My shell", before.cwd]]);
+    expect(hasPaused(ctx)).toBe(false);
+  } finally { for (const t of await listTerminals(ctx)) await closeTerminal(ctx, t.id, t.rev).catch(() => {}); }
+}, 30000);
+
+test("an action terminal is closed but never rerun, and a shell that cannot close is not reopened", async () => {
+  const { pauseTerminals, resumeTerminals, readPausedTerminals } = await import("../src/update/desktop/pause");
+  const ctx = context(), reopened: string[] = [], row = (id: string, kind: "shell" | "action") => ({ id, kind, title: id, cwd: "/", rev: 1 });
+  const deps = { live: async () => [row("a", "shell"), row("login", "action"), row("stuck", "shell")],
+    close: async (_c: unknown, t: { id: string }) => { if (t.id === "stuck") throw new Error("busy"); if (t.id === "a") expect(readPausedTerminals(ctx).map(x => x.id)).toContain("a"); },
+    reopen: async (_c: unknown, t: { id: string }) => { reopened.push(t.id); }, log: () => {} };
+  expect(await pauseTerminals(ctx, deps)).toEqual(["a", "login"]);
+  await resumeTerminals(ctx, deps);
+  expect(reopened).toEqual(["a"]);
+});

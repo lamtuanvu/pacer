@@ -814,12 +814,12 @@ test("a helper that predates channels rejecting a nightly check surfaces an upda
   expect(f.commands).toEqual([]);
 });
 
-test("a supported update reserves with survivors and hands over once, after the commit is recorded",async()=>{
+test("a supported update keeps nothing running through the swap and hands over once, after the commit is recorded",async()=>{
   const f=fixture();await f.ready();
   await callOp(f.ctx,"desktop.update.restart",{...f.request("restart"),version:"1.1.0"});
   await f.runtime.tick();await f.runtime.settled();await Bun.sleep(0);
   // 1.0.0 installed (helper and rollback target) and 1.1.0 target both postdate SURVIVOR_LEASES_SINCE.
-  expect(f.reserveOptionsSeen).toEqual([{survivors:true,target:"1.1.0"}]);
+  expect(f.reserveOptionsSeen).toEqual([{survivors: false,target:"1.1.0"}]);
   expect(f.handovers).toEqual(["complete"]);
   // The reservation is released before runners are asked to hand over, so replacements can start.
   expect(f.handoverAfter).toEqual([["reserve","release"]]);
