@@ -18,6 +18,7 @@ import { ATTACH_STALE_S, attach, attachmentOf, detach, heldByTask, isWaiting, ty
 import { HANDED } from "./attention";
 import { listThreads, markReceived, newBatchId, setDelivery, taken, type Thread } from "./comments";
 import { canvasDatabase, getProject, type ProjectRow } from "./store";
+import { line } from "./text";
 import { taskView } from "./views";
 
 export type DeliveryPath = "lane" | "resume" | "session" | "queued" | "new_task";
@@ -62,12 +63,9 @@ export function deliverDeps(o: { caller: string; startTasks?: boolean; spawnRunn
 const MESSAGE_LIMIT = 4000;
 const BRIEF_LIMIT = 20_000;
 const COMMENT_CLIP = 1200;
-// C0/C1 controls, zero-width and bidirectional formatting, line and paragraph separators.
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g;
+/** As CONTROL in text.ts, but for tabs and line ends. */
 const CONTROL_KEEP_LINES = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g;
 
-/** Untrusted text as one bounded line. */
-const line = (s: string, max: number): string => Array.from(s.replace(CONTROL, " ").trim()).slice(0, max).join("");
 /** One line of JSON that cannot close the code fence around it. */
 const data = (value: unknown): string => JSON.stringify(value).replaceAll("`", "\\u0060");
 

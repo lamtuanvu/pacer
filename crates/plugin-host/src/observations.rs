@@ -250,8 +250,17 @@ pub fn notification_frame(method: &str, params: &Value) -> Result<Vec<u8>, Proce
 fn event_size(event: &Value) -> usize {
     pacer_js_json::stringify(&json!({"jsonrpc":"2.0","method":"$/event","params":event})).len() + 1
 }
-/// An event as plugins get it: no comment text, and nothing about where a comment points.
+/// An event as plugins get it: no comment text, also not in the message that brings comments to an
+/// agent, and nothing about where a comment points.
 fn plugin_event(mut event: Value) -> Value {
+    if event["type"] == "message"
+        && event["data"]["requestId"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("canvas:"))
+        && let Some(message) = event.get_mut("data").and_then(Value::as_object_mut)
+    {
+        message.remove("body");
+    }
     if event["type"] == "canvas_comment"
         && let Some(slot) = event.get_mut("data")
     {

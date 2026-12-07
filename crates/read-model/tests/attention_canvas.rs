@@ -114,6 +114,17 @@ fn a_view_with_comments_queued_for_300_seconds_raises_one_item() {
     db.execute("DELETE FROM canvas_attachments", [])
         .expect("detach");
     assert_eq!(items(&ctx), held);
+    // The project's name is an agent's: one short line.
+    let name = format!("  A\u{1b}[31m\n\u{202e}B {}", "x".repeat(200_000));
+    db.execute("UPDATE canvas_projects SET name=?1", [&name])
+        .expect("name");
+    assert_eq!(
+        items(&ctx)[0]["detail"],
+        format!(
+            "The agent has not picked up 2 comments on “A [31m B {}” yet. pacer keeps trying.",
+            "x".repeat(71)
+        )
+    );
     db.execute("UPDATE canvas_batches SET state='delivered'", [])
         .expect("deliver");
     assert!(items(&ctx).is_empty());

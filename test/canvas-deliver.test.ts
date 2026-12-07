@@ -1056,3 +1056,11 @@ test("I3: a retry that links back to itself or to a task that is gone does not t
     expect((await sendBatch(ctx, id, "base", [comment(ctx, id)], fakes())).target).toBe(`task:${t}`);
   }
 });
+
+test("a project's name is one short line in the attention item", async () => {
+  const { ctx, id } = setup();
+  canvasDatabase(ctx).query("UPDATE canvas_projects SET name = ? WHERE id = ?").run(`  A\u001b[31m\n\u202eB ${"x".repeat(200_000)}`, id);
+  await sendBatch(ctx, id, "base", [comment(ctx, id)], fakes());
+  ctx.now += 300;
+  expect(deriveCanvasAttention(ctx)[0]!.detail).toBe(`1 comment on “A [31m B ${"x".repeat(71)}” did not reach an agent. pacer keeps trying.`);
+});

@@ -139,7 +139,7 @@ test("Rust raises the same undelivered canvas comment items as TS", async () => 
  const {liveSnapshot}=await import("../src/api/events");const {rustSnapshot}=await import("./read-model-rust-helpers");
  const {openProject,canvasDatabase}=await import("../src/canvas/store");const {addThread,setDelivery,setThreadState}=await import("../src/canvas/comments");
  const ctx=fakeCtx({readOnly:true,which:()=>null});const options={status:async()=>({generatedAt:ctx.now,strategy:"default",planner:"codex",mode:"normal",disabled:false,calendarPace:false,providers:[],executors:{ranked:[],excluded:[]}} as never)};
- const project=openProject(ctx,{root:"/proj/a",repo:null,relPath:null,name:"Café \"A\""});
+ const project=openProject(ctx,{root:"/proj/a",repo:null,relPath:null,name:`\u00a0Café\u001b\n \u202e\"A\"\ufeff 🎨${"🎨".repeat(90)}`});
  const queue=(id:string,view:string,n:number,at:number)=>{
   const ids=Array.from({length:n},()=>addThread(ctx,project.id,{board:"a",view,file:"a.html",boardX:0,boardY:0},"x","human").id);
   setDelivery(ctx,ids,"queued",{batch:id});

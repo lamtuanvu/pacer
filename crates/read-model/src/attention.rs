@@ -1406,6 +1406,22 @@ pub fn raised(
     items
 }
 
+/// Untrusted text as one bounded line. The TypeScript twin is `line` in src/canvas/text.ts.
+fn plain_line(text: &str, max: usize) -> String {
+    let control = |c: char| matches!(c, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let mut line = String::new();
+    let mut gap = false;
+    for c in text.chars() {
+        if !control(c) {
+            line.push(c);
+        } else if !gap {
+            line.push(' ');
+        }
+        gap = control(c);
+    }
+    line.trim().chars().take(max).collect()
+}
+
 /// Sent canvas comments no agent has received after 300 s, one item per project view.
 /// The TypeScript twin is `deriveCanvasAttention` in src/canvas/attention.ts.
 fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
@@ -1438,7 +1454,7 @@ fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
             format!(" ({view})")
         };
         let s = if n == 1 { "" } else { "s" };
-        let what = format!("{n} comment{s} on “{name}”{place}");
+        let what = format!("{n} comment{s} on “{}”{place}", plain_line(&name, 80));
         let (title, detail) = if r.get::<_, bool>(6)? {
             (
                 "Design comments are not confirmed yet",

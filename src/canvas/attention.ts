@@ -4,6 +4,7 @@
 import type { AttentionItem } from "../attention/types";
 import { taskDatabase } from "../tasks/store";
 import type { Ctx } from "../types";
+import { line } from "./text";
 
 export const DELIVERY_ATTENTION_S = 300;
 /** Comments the view's holder was handed (takeComments): it may work a while before it confirms them. From the first hand-over to it. */
@@ -33,7 +34,7 @@ export function deriveCanvasAttention(ctx: Ctx): AttentionItem[] {
   // A read never creates the canvas tables.
   if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas_batches'").get()) return [];
   return db.query<{ project: string; view: string; name: string; at: number; n: number; holder: string | null; handed: number }, [number]>(SQL).all(ctx.now).map(r => {
-    const what = `${r.n} comment${r.n === 1 ? "" : "s"} on “${r.name}”${r.view === "base" ? "" : ` (${r.view})`}`;
+    const what = `${r.n} comment${r.n === 1 ? "" : "s"} on “${line(r.name, 80)}”${r.view === "base" ? "" : ` (${r.view})`}`;
     const [title, detail]: [string, string] = r.handed ? ["Design comments are not confirmed yet", `The agent has not confirmed ${what} yet.`]
       : r.holder ? ["Design comments are not picked up yet", `The agent has not picked up ${what} yet. pacer keeps trying.`]
       : ["Design comments are not delivered", `${what} did not reach an agent. pacer keeps trying.`];

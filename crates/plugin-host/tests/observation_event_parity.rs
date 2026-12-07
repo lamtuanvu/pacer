@@ -42,8 +42,8 @@ fn host_observation_types_cover_the_generated_control_discovery_and_terminal_eve
     }
 }
 
-#[test]
-fn plugins_get_no_comment_text() {
+/// What a plugin subscribed to `kind` gets of an event with this data.
+fn observed(kind: &str, data: serde_json::Value) -> serde_json::Value {
     let manifest = parse_manifest(json!({"id":"fx-observe","version":"1.0.0","publisher":"test","host":">=1.10.0","contributes":{"policy":{}},"capabilities":[{"name":"events.subscribe"}]})).unwrap();
     let context = ReadContext {
         home: "/fixture".into(),
@@ -53,19 +53,35 @@ fn plugins_get_no_comment_text() {
     };
     let grants = ["events.subscribe".to_owned()];
     let owner = ReadOwner::new(context, &manifest, &grants, Arc::new(|| true)).unwrap();
-    let mut subscription =
-        EventSubscription::new(owner, &["canvas_comment".to_owned()], 0).unwrap();
-    let data = json!({"id":"cth_aaaaaaaaaa","projectId":"cnv_aaaaaaaaaa","state":"open","delivery":"queued","rev":3});
-    let mut thread = data.clone();
-    thread["comments"] = json!([{"text":"secret"}]);
-    thread["anchor"] = json!({"text":"secret"});
+    let mut subscription = EventSubscription::new(owner, &[kind.to_owned()], 0).unwrap();
     subscription
         .pump(EventBatch {
-            events: vec![json!({"seq":1,"at":1.0,"type":"canvas_comment","data":thread})],
+            events: vec![json!({"seq":1,"at":1.0,"type":kind,"data":data})],
             last: 1,
             reset: false,
         })
         .unwrap();
-    let event = subscription.next_delivery().unwrap().unwrap();
-    assert_eq!(event["data"], data);
+    subscription.next_delivery().unwrap().unwrap()["data"].clone()
+}
+
+#[test]
+fn plugins_get_no_comment_text() {
+    let data = json!({"id":"cth_aaaaaaaaaa","projectId":"cnv_aaaaaaaaaa","state":"open","delivery":"queued","rev":3});
+    let mut thread = data.clone();
+    thread["comments"] = json!([{"text":"secret"}]);
+    thread["anchor"] = json!({"text":"secret"});
+    assert_eq!(observed("canvas_comment", thread), data);
+    // Nor of a message that carries comments to an agent.
+    for (request, shown) in [
+        (json!("canvas:cbt_aaaaaaaaaa"), false),
+        (json!("other"), true),
+        (json!(null), true),
+    ] {
+        let data = observed(
+            "message",
+            json!({"id":"m-1","from":"human","body":"secret","requestId":request}),
+        );
+        assert_eq!(data.get("body").is_some(), shown, "{data}");
+        assert_eq!(data["id"], "m-1");
+    }
 }
