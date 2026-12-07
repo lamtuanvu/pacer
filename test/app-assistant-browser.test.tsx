@@ -2710,6 +2710,8 @@ browserTest("assistant_full_view_keeps_a_long_title_readable_at_every_width", as
     await draft(page).focus();
     await ask(page, "keep working");
     await page.getByText("Working", { exact: true }).waitFor();
+    // The right panel was opened by hand, so it is wanted at every width.
+    for (const pressed of ["false", "true"]) { const right = page.getByRole("button", { name: /^Toggle right panel/ }); await right.click(); await page.waitForFunction(now => document.querySelector('[aria-label^="Toggle right panel"]')?.getAttribute("aria-pressed") === now, pressed); }
     for (const width of [1440, 1100, 900, 800, 768, 767, 700, 600, 561, 560, 375, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await page.waitForTimeout(150);
@@ -2721,6 +2723,14 @@ browserTest("assistant_full_view_keeps_a_long_title_readable_at_every_width", as
       await expect(column(page).count(), `${width}px`).resolves.toBe(width >= 768 ? 1 : 0);
       await expect(pill(page).count(), `${width}px`).resolves.toBe(width >= 768 ? 0 : 1);
     }
+    // Where the two side panels would squeeze the chat, the right one waits until the chats are closed.
+    await page.setViewportSize({ width: 900, height: 800 });
+    await column(page).waitFor();
+    const right = page.locator(".pc-body > .pc-side-panel--right");
+    await expect(right.count()).resolves.toBe(0);
+    await page.getByRole("button", { name: "Toggle left panel" }).click();
+    await right.waitFor();
+    expect((await page.getByRole("heading", { level: 1 }).boundingBox())!.width).toBeGreaterThanOrEqual(150);
   });
 }, 60_000);
 

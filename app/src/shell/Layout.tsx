@@ -147,8 +147,10 @@ export function Layout({ route, loadingRoute = route, state, title, onDelegate =
   // The Tasks board fills the right panel with the selected task; its own task route (with an id) renders Trace instead.
   const tasksPanels = !narrow && wide && route.name === "sessions" && !route.id;
   const tracePanels = !narrow && wide && ((route.name === "sessions" && !!route.id) || route.name === "task-review" || route.name === "task-failure");
+  // Between both panels a chat needs 1100px; with less, where it runs shows here once its list is closed (the composer's agent pill opens it too).
+  const chatRoom = useMedia("(min-width: 1100px)", true) || !scopeOpen;
   // Dispatcher › Agents puts its agent list, Who can run what its profiles and task preview, and the assistant where its chat runs, in the right panel.
-  const agentsPanels = !narrow && wide && (chatPanels || route.name === "settings" && (route.section === "agents" || route.section === "rules"));
+  const agentsPanels = !narrow && wide && (chatPanels && chatRoom || route.name === "settings" && (route.section === "agents" || route.section === "rules"));
   const setupPanels = !narrow && wide && route.name === "setup";
   // The canvas lists its boards and revisions in the right panel.
   const canvasPanels = !narrow && wide && route.name === "canvas";
