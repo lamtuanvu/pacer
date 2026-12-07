@@ -781,7 +781,7 @@ browserTest("assistant_plus_menu_offers_only_what_works_and_the_sheet_never_depe
     // Before any conversation the menu offers only the context choice.
     const plus = page.getByRole("button", { name: "Conversation options" });
     await plus.click();
-    expect(await page.getByRole("menuitem").allTextContents()).toEqual(["Change context"]);
+    expect(await page.getByRole("menuitem").allTextContents()).toEqual(["Change context", "Mention a task, agent or repository"]);
     await focused(page, '[role="menuitem"]');
     await page.keyboard.press("Escape");
     await focused(page, '[aria-label="Conversation options"]');
@@ -790,7 +790,7 @@ browserTest("assistant_plus_menu_offers_only_what_works_and_the_sheet_never_depe
     await page.getByRole("log", { name: "Conversation" }).getByText("Three tasks need you.").waitFor();
     await plus.click();
     await focused(page, '[role="menuitem"]');
-    expect(await page.getByRole("menuitem").allTextContents()).toEqual(["New conversation", "Change context"]);
+    expect(await page.getByRole("menuitem").allTextContents()).toEqual(["New conversation", "Change context", "Mention a task, agent or repository"]);
     await page.getByRole("menuitem", { name: "New conversation" }).click();
     await focused(page, '[aria-label="Conversation options"]'); // focus is not dropped
     await expect(page.getByRole("log", { name: "Conversation" }).getByText("Three tasks need you.").count()).resolves.toBe(0);
@@ -3343,3 +3343,501 @@ browserTest("runs_on_the_full_view_shows_it_in_the_right_panel_and_changes_it_fr
     await page.getByRole("complementary", { name: "Inspector" }).getByText("Nothing is chosen yet.").waitFor();
   } finally { await browser.close(); }
 }, 30_000);
+
+// The composer's menus and the context meter (`?menus`: what "@" finds).
+const MENUS = "?hold&chats&menus";
+const commandList = (page: Page) => page.getByRole("listbox", { name: "Commands" });
+const mentionList = (page: Page) => page.getByRole("listbox", { name: "Mentions" });
+const highlighted = async (page: Page) => page.evaluate(() => { const id = document.activeElement?.getAttribute("aria-activedescendant"); return id ? document.getElementById(id)?.textContent ?? null : null; });
+const pills = (page: Page) => page.getByRole("list", { name: "Mentions in this question" });
+const pillNames = (page: Page) => pills(page).getByRole("listitem").allTextContents();
+const summaries = (page: Page) => page.evaluate(() => (window as any).summaries);
+const summaryNote = (page: Page) => page.locator(".pc-assistant-summary");
+const sentMentions = (page: Page) => page.evaluate(() => (window as any).asked.map((a: any) => a.mentions));
+async function inMenus(body: (page: Page) => Promise<void>, search = MENUS) {
+  await inSheet(search, async page => { await transcript(page).getByText(A).waitFor(); await body(page); });
+}
+/** Types "@query" and chooses the row of that name. */
+async function mention(page: Page, query: string, name: string) {
+  await page.keyboard.type(`@${query}`);
+  await mentionList(page).getByRole("option", { name }).click();
+  await mentionList(page).waitFor({ state: "detached" });
+}
+
+browserTest("menus_slash_highlights_the_matching_command_and_enter_runs_it", async () => {
+  await inMenus(async page => {
+    await page.keyboard.type("/");
+    await commandList(page).waitFor();
+    expect((await commandList(page).getByRole("option").allTextContents()).map(t => t.split(/(?=[A-Z])/)[0])).toEqual(["/new", "/summarise", "/scope", "/fork", "/resume"]);
+    await focused(page, '#assistant-draft[role="combobox"][aria-expanded="true"]');
+    // Arrow keys move and wrap; focus never leaves the field.
+    await page.keyboard.press("ArrowDown"); expect(await highlighted(page)).toContain("/summarise");
+    await page.keyboard.press("ArrowUp"); await page.keyboard.press("ArrowUp"); expect(await highlighted(page)).toContain("/resume");
+    await page.keyboard.type("su");
+    expect(await commandList(page).getByRole("option").count()).toBe(1);
+    expect(await highlighted(page)).toContain("/summarise");
+    await page.evaluate(() => { (window as any).summaryDelay = 400; });
+    await page.keyboard.press("Enter");
+    await summaryNote(page).getByText("Summarising this chat.").waitFor();
+    expect(await draft(page).inputValue()).toBe("");
+    await summaryNote(page).getByText("Older messages are summarised.").waitFor();
+    expect(await announced(page)).toContain("Older messages are summarised.");
+    expect(await summaries(page)).toEqual([{ id: "conv-a" }]);
+    expect(await askedTexts(page)).toEqual([]);
+  });
+}, 30_000);
+
+browserTest("menus_escape_closes_only_the_menu_and_keeps_the_text_and_enter_then_sends_it", async () => {
+  await inMenus(async page => {
+    await page.keyboard.type("/su");
+    await commandList(page).waitFor();
+    await page.keyboard.press("Escape");
+    await commandList(page).waitFor({ state: "detached" });
+    expect(await draft(page).inputValue()).toBe("/su");
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("open");
+    expect(await page.evaluate(() => document.querySelector("#assistant-draft")!.getAttribute("aria-expanded"))).toBe("false");
+    // It stays closed while the same word is typed on.
+    await page.keyboard.type("m");
+    await page.waitForTimeout(100);
+    expect(await commandList(page).count()).toBe(0);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await askedTexts(page)).toEqual(["/sum"]);
+    expect(await summaries(page)).toEqual([]);
+    await finish(page, "turn-1");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor({ state: "detached" });
+    await page.keyboard.type("@upd");
+    await mentionList(page).getByRole("option").first().waitFor();
+    await page.keyboard.press("Escape");
+    await mentionList(page).waitFor({ state: "detached" });
+    expect(await draft(page).inputValue()).toBe("@upd");
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("closed");
+  });
+}, 30_000);
+
+browserTest("menus_a_path_or_unknown_command_is_sent_as_ordinary_text", async () => {
+  await inMenus(async page => {
+    let n = 0;
+    for (const text of ["/usr/bin is full", "/usr", "/summarise the week"]) {
+      await page.keyboard.type(text);
+      expect(await commandList(page).count()).toBe(0);
+      await page.keyboard.press("Enter");
+      n++;
+      await page.waitForFunction(count => (window as any).asked.length === count, n);
+      await finish(page, `turn-${n}`);
+      await page.getByRole("button", { name: "Stop answer" }).waitFor({ state: "detached" });
+    }
+    expect(await askedTexts(page)).toEqual(["/usr/bin is full", "/usr", "/summarise the week"]);
+    expect(await summaries(page)).toEqual([]);
+  });
+}, 30_000);
+
+browserTest("menus_a_command_that_cannot_run_says_why_and_enter_does_nothing", async () => {
+  await inMenus(async page => {
+    await ask(page, "What needs me today?");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.keyboard.type("/su");
+    const row = commandList(page).getByRole("option", { name: "Wait for the answer to finish." });
+    await row.waitFor();
+    expect(await row.getAttribute("aria-disabled")).toBe("true");
+    await page.keyboard.press("Enter"); await row.click({ force: true });
+    expect(await summaries(page)).toEqual([]);
+    expect(await askedTexts(page)).toEqual(["What needs me today?"]);
+    expect(await queueCards(page).count()).toBe(0);
+    expect(await draft(page).inputValue()).toBe("/su");
+    await finish(page, "turn-1");
+    await page.keyboard.press("Enter");
+    await summaryNote(page).getByText("Older messages are summarised.").waitFor();
+    // In a new chat there is nothing to summarise or copy.
+    await page.keyboard.type("/new"); await page.keyboard.press("Enter");
+    await page.keyboard.type("/");
+    await commandList(page).getByText("There is nothing to summarise yet.").waitFor();
+    await commandList(page).getByText("There is nothing to copy yet.").waitFor();
+    await commandList(page).getByText("This is already a new chat.").waitFor();
+  });
+}, 30_000);
+
+browserTest("menus_new_fork_resume_and_scope_do_what_they_say", async () => {
+  await inMenus(async page => {
+    await page.keyboard.type("/fork"); await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).calls.some((c: any) => c.op === "assistant.conversation" && c.params.id === "conv-copy"));
+    await page.getByRole("button", { name: "Chats: What needs me today (copy)" }).waitFor();
+    await page.keyboard.type("/resume"); await page.keyboard.press("Enter");
+    await focused(page, ".pc-assistant-chats__panel, .pc-assistant-chats__panel *");
+    await page.keyboard.press("Escape");
+    await menu(page).waitFor({ state: "detached" });
+    expect(await draft(page).inputValue()).toBe("");
+    await draft(page).focus();
+    await page.keyboard.type("/scope"); await page.keyboard.press("Tab");
+    await focused(page, '[aria-label="Change context"], .pc-aurora-scope *');
+    await draft(page).focus();
+    await page.keyboard.type("/new"); await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Chats: New chat" }).waitFor();
+    await focused(page, "#assistant-draft");
+    // In the full view the chats are beside the conversation.
+    await fullView(page);
+    await draft(page).focus();
+    await page.keyboard.type("/resume"); await page.keyboard.press("Enter");
+    await focused(page, 'input[type="search"]');
+  });
+}, 30_000);
+
+browserTest("menus_choosing_a_task_adds_a_pill_and_the_ask_carries_it", async () => {
+  await inMenus(async page => {
+    await page.keyboard.type("Why did @upd");
+    const first = mentionList(page).getByRole("option", { name: "Fix updater banner" });
+    await first.waitFor();
+    expect(await page.evaluate(() => (window as any).taskCalls.map((c: any) => c.q))).toEqual(["upd"]);
+    expect(await highlighted(page)).toContain("Fix updater banner");
+    await page.keyboard.press("Enter");
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    expect(await draft(page).inputValue()).toBe("Why did ");
+    await focused(page, "#assistant-draft");
+    await page.keyboard.type("it fail on @curs");
+    await mentionList(page).getByRole("option", { name: "Cursor" }).waitFor();
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("in @acme/w");
+    await mentionList(page).getByRole("option", { name: "acme/web" }).click();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await sentMentions(page)).toEqual([[{ kind: "task", id: "t-1" }, { kind: "executor", id: "cursor" }, { kind: "repo", repo: "github.com/acme/web" }]]);
+    expect(await askedTexts(page)).toEqual(["Why did it fail on in"]);
+    expect(await pills(page).count()).toBe(0);
+    // The next question carries none.
+    await finish(page, "turn-1");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor({ state: "detached" });
+    await ask(page, "And now?");
+    await page.waitForFunction(() => (window as any).asked.length === 2);
+    expect(await page.evaluate(() => "mentions" in (window as any).asked[1])).toBe(false);
+  });
+}, 30_000);
+
+browserTest("menus_an_agents_mention_is_its_account_name", async () => {
+  await inMenus(async page => {
+    await mention(page, "team", "Codex · team");
+    await ask(page, "how is it doing?");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await sentMentions(page)).toEqual([[{ kind: "executor", id: "team" }]]);
+  });
+}, 30_000);
+
+browserTest("menus_backspace_or_the_button_removes_a_mention", async () => {
+  await inMenus(async page => {
+    await mention(page, "banner", "Fix updater banner");
+    await mention(page, "cli", "Update the CLI check");
+    await mention(page, "curs", "Cursor");
+    await page.keyboard.press("Backspace");
+    expect(await pillNames(page)).toEqual(["Fix updater banner", "Update the CLI check"]);
+    // With text before the caret Backspace is the text's.
+    await page.keyboard.type("x"); await page.keyboard.press("Backspace");
+    expect(await pillNames(page)).toHaveLength(2);
+    // On the pill's own button too.
+    await pills(page).getByRole("button", { name: "Remove Update the CLI check" }).focus();
+    await page.keyboard.press("Backspace");
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    await focused(page, "#assistant-draft");
+    await pills(page).getByRole("button", { name: "Remove Fix updater banner" }).click();
+    expect(await pills(page).count()).toBe(0);
+    await focused(page, "#assistant-draft");
+    await ask(page, "plain");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await page.evaluate(() => "mentions" in (window as any).asked[0])).toBe(false);
+  });
+}, 30_000);
+
+browserTest("menus_a_sixth_mention_is_refused_in_words_and_results_are_at_most_eight", async () => {
+  await inMenus(async page => {
+    await page.keyboard.type("@");
+    await mentionList(page).getByRole("group", { name: "Tasks" }).waitFor();
+    expect(await mentionList(page).getByRole("option").count()).toBe(8);
+    await page.keyboard.press("Backspace");
+    for (let n = 0; n < 5; n++) await mention(page, `chore`, `Chore ${n}`);
+    expect(await pillNames(page)).toHaveLength(5);
+    await page.keyboard.type("@chore");
+    await page.getByText("A question can mention five things at most. Remove one to add another.").waitFor();
+    expect(await mentionList(page).count()).toBe(0);
+  });
+}, 30_000);
+
+browserTest("menus_mentions_ignore_late_answers_and_show_loading_empty_and_failed_searches", async () => {
+  await inMenus(async page => {
+    await page.evaluate(() => { (window as any).taskDelay = { upd: 900, banner: 250 }; });
+    await page.keyboard.type("@upd");
+    await page.getByText("Searching…").waitFor();
+    await page.waitForFunction(() => (window as any).taskCalls.length === 1);
+    for (let n = 0; n < 3; n++) await page.keyboard.press("Backspace");
+    await page.keyboard.type("banner");
+    await mentionList(page).getByRole("option", { name: "Fix updater banner" }).waitFor();
+    await page.waitForTimeout(1000);
+    expect(await mentionList(page).getByRole("option").allTextContents()).toHaveLength(1);
+    // Typed quickly, it asks once.
+    expect(await page.evaluate(() => (window as any).taskCalls.filter((c: any) => c.q?.startsWith("b")).length)).toBeLessThanOrEqual(2);
+    await draft(page).fill("");
+    await page.keyboard.type("@zzz");
+    await page.getByText("Nothing matches.").waitFor();
+    expect(await mentionList(page).count()).toBe(0);
+    await draft(page).fill("");
+    await page.evaluate(() => { (window as any).failTasks = true; });
+    await page.keyboard.type("@cursor");
+    await page.getByText("Some results could not be loaded.").waitFor();
+    expect(await mentionList(page).getByRole("option").count()).toBe(1);
+    // Nothing found: Enter sends the text as it is.
+    await draft(page).fill("");
+    await page.keyboard.type("meet @home");
+    await page.getByText("Some results could not be loaded.").waitFor();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await askedTexts(page)).toEqual(["meet @home"]);
+  });
+}, 30_000);
+
+browserTest("menus_an_email_or_ime_composition_opens_nothing_and_a_held_enter_never_sends", async () => {
+  await inMenus(async page => {
+    await page.keyboard.type("mail me@example.com ");
+    await page.waitForTimeout(250);
+    expect(await mentionList(page).count()).toBe(0);
+    expect(await page.evaluate(() => (window as any).taskCalls.length)).toBe(0);
+    await draft(page).fill("");
+    // A composition in progress: neither the text nor Enter belongs to a menu.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "/su", selectionStart: 3, selectionEnd: 3 });
+    await page.waitForTimeout(100);
+    expect(await commandList(page).count()).toBe(0);
+    await cdp.send("Input.insertText", { text: "/su" });
+    await commandList(page).waitFor();
+    await page.evaluate(() => document.querySelector("#assistant-draft")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, isComposing: true, bubbles: true, cancelable: true } as any)));
+    expect(await summaries(page)).toEqual([]);
+    await draft(page).fill("");
+    await page.keyboard.type("look at @banner");
+    await mentionList(page).getByRole("option", { name: "Fix updater banner" }).waitFor();
+    await page.keyboard.down("Enter"); await page.keyboard.down("Enter"); await page.keyboard.down("Enter"); await page.keyboard.up("Enter");
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    expect(await askedTexts(page)).toEqual([]);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+  });
+}, 30_000);
+
+browserTest("menus_a_command_held_or_pressed_once_runs_once_and_a_restored_draft_opens_no_menu", async () => {
+  await inMenus(async page => {
+    await page.keyboard.type("/su"); await page.keyboard.press("Escape");
+    await page.evaluate(() => { (window as any).failNextAsk = "The daily limit is reached."; });
+    await page.keyboard.press("Enter");
+    await page.getByText("The daily limit is reached.").first().waitFor();
+    expect(await draft(page).inputValue()).toBe("/su");
+    expect(await commandList(page).count()).toBe(0);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await askedTexts(page)).toEqual(["/su"]);
+    expect(await summaries(page)).toEqual([]);
+  });
+}, 30_000);
+
+browserTest("menus_work_by_touch", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 375, height: 780 }, hasTouch: true });
+    await open(page, built, MENUS);
+    await openSheet(page);
+    await transcript(page).getByText(A).waitFor();
+    await page.keyboard.type("@banner");
+    const row = mentionList(page).getByRole("option", { name: "Fix updater banner" });
+    await row.waitFor();
+    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    const box = (await page.locator(".pc-suggest").boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(375); expect(box.y).toBeGreaterThanOrEqual(0);
+    await row.tap();
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    await focused(page, "#assistant-draft");
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("menus_the_plus_menu_starts_a_mention", async () => {
+  await inMenus(async page => {
+    await page.keyboard.type("Compare");
+    await page.getByRole("button", { name: "Conversation options" }).click();
+    await page.getByRole("menuitem", { name: "Mention a task, agent or repository" }).click();
+    await mentionList(page).getByRole("option").first().waitFor();
+    expect(await draft(page).inputValue()).toBe("Compare @");
+    await focused(page, "#assistant-draft");
+  });
+}, 30_000);
+
+browserTest("menus_mentions_belong_to_the_chats_draft_on_both_faces", async () => {
+  await inMenus(async page => {
+    await mention(page, "banner", "Fix updater banner");
+    await page.keyboard.type("half");
+    await choose(page, "Why reviews pile up");
+    await transcript(page).getByText(B).waitFor();
+    expect(await pills(page).count()).toBe(0);
+    await fullView(page);
+    await column(page).getByRole("button", { name: "What needs me today" }).click();
+    await transcript(page).getByText(A).waitFor();
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    expect(await draft(page).inputValue()).toBe("half");
+    await backToSheet(page);
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    // A refused question comes back with them.
+    await page.evaluate(() => { (window as any).failNextAsk = "The daily limit is reached."; });
+    await draft(page).focus();
+    await page.keyboard.press("Enter");
+    await page.getByText("The daily limit is reached.").first().waitFor();
+    expect(await pillNames(page)).toEqual(["Fix updater banner"]);
+    expect(await draft(page).inputValue()).toBe("half");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    expect(await sentMentions(page)).toEqual([[{ kind: "task", id: "t-1" }]]);
+    expect(await pills(page).count()).toBe(0);
+  });
+}, 40_000);
+
+browserTest("menus_mentions_typed_before_a_new_chat_is_named_and_its_follow_ups_keep_theirs", async () => {
+  await inMenus(async page => {
+    await page.keyboard.type("/new"); await page.keyboard.press("Enter");
+    await page.evaluate(() => { (window as any).askDelay = 700; });
+    await ask(page, "first");
+    await mention(page, "banner", "Fix updater banner");
+    await page.keyboard.type("second"); await page.keyboard.press("Enter");
+    await queueCards(page).getByText("With Fix updater banner").waitFor();
+    expect(await pills(page).count()).toBe(0);
+    await mention(page, "curs", "Cursor");
+    await page.waitForFunction(() => (window as any).asked.length === 1);
+    // The draft joined the named chat, pills and all.
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.waitForTimeout(200);
+    expect(await pillNames(page)).toEqual(["Cursor"]);
+    await page.evaluate(() => { (window as any).askDelay = 0; });
+    await finish(page, "turn-1");
+    await page.waitForFunction(() => (window as any).asked.length === 2);
+    expect(await sentMentions(page)).toEqual([undefined, [{ kind: "task", id: "t-1" }]]);
+    expect(await askedTexts(page)).toEqual(["first", "second"]);
+  });
+}, 40_000);
+
+browserTest("menus_a_summary_lets_the_user_carry_on_and_a_question_meanwhile_is_asked_once_after_it", async () => {
+  await inMenus(async page => {
+    await page.evaluate(() => { const w = window as any; w.summaryDelay = 900; w.summaryResults = [{ summarised: false, reason: "The assistant is still answering in this chat." }]; });
+    await page.keyboard.type("/su"); await page.keyboard.press("Enter");
+    await summaryNote(page).getByText("Summarising this chat.").waitFor();
+    await page.keyboard.type("/su");
+    await commandList(page).getByText("It is being summarised now.").waitFor();
+    await page.keyboard.press("Escape");
+    await draft(page).fill("what is next?");
+    await page.keyboard.press("Enter");
+    await queueCards(page).getByText("Queued · sends when the summary is done").waitFor();
+    expect(await queueCards(page).getByRole("button", { name: "Send now" }).isDisabled()).toBe(true);
+    expect(await askedTexts(page)).toEqual([]);
+    await page.waitForFunction(() => (window as any).asked.length === 1, undefined, { timeout: 8000 });
+    // "Still answering" was tried once more.
+    expect(await summaries(page)).toEqual([{ id: "conv-a" }, { id: "conv-a" }]);
+    await page.waitForTimeout(400);
+    expect(await askedTexts(page)).toEqual(["what is next?"]);
+  });
+}, 30_000);
+
+browserTest("menus_a_refused_summary_says_why_and_leaving_the_chat_does_not_stop_it", async () => {
+  await inMenus(async page => {
+    await page.evaluate(() => { const w = window as any; w.summaryResults = [{ summarised: false, reason: "oc has no capacity left." }]; });
+    await page.keyboard.type("/su"); await page.keyboard.press("Enter");
+    await summaryNote(page).getByText("Not summarised: oc has no capacity left.").waitFor();
+    await page.evaluate(() => { const w = window as any; w.summaryDelay = 900; w.contexts["conv-b"] = { used: 100, max: 200, estimated: false }; });
+    await page.keyboard.type("/su"); await page.keyboard.press("Enter");
+    await summaryNote(page).getByText("Summarising this chat.").waitFor();
+    await choose(page, "Why reviews pile up");
+    await transcript(page).getByText(B).waitFor();
+    expect(await summaryNote(page).getByText("Summarising this chat.").count()).toBe(0);
+    await page.waitForFunction(() => document.querySelector("[data-assistant-announcer]")!.textContent!.includes("Older messages are summarised."));
+    // The other chat's figure is untouched.
+    expect(await agentPill(page).textContent()).toContain("context 50%");
+    await choose(page, "What needs me today");
+    await summaryNote(page).getByText("Older messages are summarised.").waitFor();
+  });
+}, 30_000);
+
+browserTest("meter_shows_the_live_figure_in_the_sheets_pill_and_says_when_it_is_an_estimate", async () => {
+  await inMenus(async page => {
+    // No figure yet: no meter.
+    expect(await agentPill(page).textContent()).not.toContain("context");
+    await page.evaluate(() => { const w = window as any; w.assistantStatus = { ...w.assistantStatus, account: "claude-digest", cli: "claude-code" }; document.dispatchEvent(new Event("visibilitychange")); w.contexts["conv-b"] = { used: 76000, max: 200000, estimated: false }; });
+    await choose(page, "Why reviews pile up");
+    await transcript(page).getByText(B).waitFor();
+    await page.waitForFunction(() => document.querySelector(".pc-assistant-pill--agent")?.textContent?.includes("context 38%"));
+    expect(await agentPill(page).evaluate(el => (el as HTMLElement).innerText.replace(/\s+/g, " ").trim())).toBe("Claude Code · context 38%");
+    expect(await agentPill(page).getAttribute("aria-label")).toBe("Where this chat runs: Claude Code, context 38%");
+    await focused(page, "#assistant-draft");
+    await ask(page, "What needs me today?");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.evaluate(() => (window as any).sendFrame("turn-1", { context: { used: 13000, max: 32000, estimated: true } }));
+    await page.waitForFunction(() => document.querySelector(".pc-assistant-pill--agent")?.textContent?.includes("context about 41%"));
+    // Another chat does not inherit it.
+    await choose(page, "What needs me today");
+    await transcript(page).getByText(A).waitFor();
+    expect(await agentPill(page).textContent()).not.toContain("context");
+  });
+}, 30_000);
+
+browserTest("meter_in_the_full_view_sits_in_the_right_panel_and_a_summary_clears_it", async () => {
+  await inFullView(`${PLACES}&menus`, async page => {
+    await transcript(page).getByText(A).waitFor();
+    const aside = page.getByRole("complementary", { name: "Inspector" });
+    await aside.getByText("OpenCode").waitFor();
+    expect(await aside.getByRole("meter").count()).toBe(0);
+    await draft(page).focus();
+    await ask(page, "What needs me today?");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    const frame = (context: unknown) => page.evaluate(c => (window as any).sendFrame("turn-1", { context: c }), context);
+    await frame({ used: 12160, max: 32000, estimated: true });
+    await aside.getByText("about 38% used (estimated)").waitFor();
+    await frame({ used: 76000, max: 200000, estimated: false });
+    await aside.getByText("38% used · 76k of 200k tokens").waitFor();
+    const meter = aside.getByRole("meter", { name: "Context window used" });
+    expect(await meter.getAttribute("aria-valuenow")).toBe("38");
+    expect(await meter.getAttribute("aria-valuetext")).toBe("38% used · 76k of 200k tokens");
+    expect(await meter.locator(".pc-meter__pace").evaluate(el => (el as HTMLElement).style.getPropertyValue("--pace"))).toBe("90");
+    // The full view says it once, here.
+    expect(await agentPill(page).textContent()).not.toContain("context");
+    await frame({ used: 500, max: 200, estimated: false });
+    await page.waitForFunction(() => document.querySelector('[role="meter"][aria-label="Context window used"]')?.getAttribute("aria-valuenow") === "100");
+    // Not while it answers; once it has ended, the summary clears the figure.
+    expect(await aside.getByRole("button", { name: "Summarise now" }).count()).toBe(0);
+    await finish(page, "turn-1");
+    await aside.getByRole("button", { name: "Summarise now" }).click();
+    await summaryNote(page).getByText("Older messages are summarised.").waitFor();
+    expect(await aside.getByRole("meter").count()).toBe(0);
+  });
+}, 30_000);
+
+browserTest("menus_screenshots", async () => {
+  const dir = process.env.PACER_SHOTS_DIR;
+  if (!dir) return;
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const [name, viewport] of [["1440", { width: 1440, height: 900 }], ["375", { width: 375, height: 780 }]] as const) for (const colorScheme of ["light", "dark"] as const) {
+      const page = await browser.newPage({ viewport, colorScheme });
+      const shot = async (what: string) => { await page.waitForTimeout(350); await page.screenshot({ path: `${dir}/${what}-${name}-${colorScheme}.png` }); };
+      await open(page, built, `${PLACES}&menus`);
+      await page.evaluate(() => { const w = window as any; w.checked = true; w.contexts = { "conv-a": { used: 76000, max: 200000, estimated: false } }; w.chats[0].account = "claude-digest"; w.assistantStatus = { ...w.assistantStatus, account: "claude-digest", cli: "claude-code" }; });
+      await openSheet(page);
+      await transcript(page).getByText(A).waitFor();
+      await page.waitForFunction(() => document.querySelector(".pc-assistant-pill--agent")?.textContent?.includes("38%"));
+      await shot("meter-sheet");
+      await page.keyboard.type("/su"); await page.keyboard.press("Backspace"); await page.keyboard.press("Backspace");
+      await commandList(page).waitFor(); await page.keyboard.press("ArrowDown"); await shot("slash");
+      await draft(page).fill("");
+      await mention(page, "banner", "Fix updater banner"); await mention(page, "curs", "Cursor");
+      await page.keyboard.type("Why did it fail? "); await shot("pills");
+      await page.keyboard.type("@upd"); await mentionList(page).getByRole("option").first().waitFor(); await shot("mentions");
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => { location.hash = "#/assistant"; });
+      await page.getByRole("link", { name: "Back to sheet" }).waitFor();
+      await shot("full");
+      await page.evaluate(() => { (window as any).summaryDelay = 1500; });
+      await draft(page).fill(""); await page.keyboard.type("/"); await commandList(page).waitFor(); await shot("full-slash");
+      await page.keyboard.type("su"); await page.keyboard.press("Enter"); await summaryNote(page).getByText("Summarising this chat.").waitFor(); await shot("summarising");
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 120_000);

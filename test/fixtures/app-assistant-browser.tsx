@@ -79,6 +79,13 @@ w.book = {
 if (places) { w.chats = w.chats.slice(0, 2); w.chats[0].backend = "executor"; w.chats[1].backend = "executor"; }
 // `?unrecorded`: chats from before a chat's backend was recorded. `?both`: the account of the first answers both ways.
 if (mode("unrecorded")) for (const chat of w.chats) chat.backend = null;
+// `?menus`: what "@" finds. `taskDelay` slows one search; `failTasks` fails them all. `contexts` is each chat's context figure, `sendFrame` a live one.
+w.contexts = {} as Record<string, any>; w.taskCalls = [] as any[]; w.taskDelay = {} as Record<string, number>; w.repoCalls = 0;
+w.sendFrame = (id: string, frame: unknown) => controllers.get(id)!.send(frame);
+const menuTasks = [
+  { id: "t-1", title: "Fix updater banner", state: "failed", updatedAt: at - 60 }, { id: "t-2", title: "Update the CLI check", state: "done", updatedAt: at - 120 },
+  ...Array.from({ length: 12 }, (_, n) => ({ id: `t-1${n}`, title: `Chore ${n}`, state: "done", updatedAt: at - 1000 - n })),
+];
 w.calls = [] as { op: string; params: any }[];
 const asked = (conv: string) => Object.keys(w.texts).filter(id => w.convOf[id] === conv).map(id => finished.has(id) ? turn(w.texts[id], id) : running(id, w.texts[id]));
 async function chatCall(op: string, params: any): Promise<any> {
@@ -95,7 +102,7 @@ async function chatCall(op: string, params: any): Promise<any> {
     if (w.convDelay?.[params.id]) await new Promise(r => setTimeout(r, w.convDelay[params.id]));
     if (w.failConversation === params.id) throw new ApiError("unavailable", "That chat could not be read.");
     // `?oldservice`: a service that does not say whether the chat has a summary.
-    return { turns, ...(mode("oldservice") ? {} : { summarised: w.summarised[params.id] === true }) };
+    return { turns, context: w.contexts[params.id] ?? null, ...(mode("oldservice") ? {} : { summarised: w.summarised[params.id] === true }) };
   }
   if (op === "assistant.fork") {
     if (w.forkDelay) await new Promise(r => setTimeout(r, w.forkDelay));
@@ -108,6 +115,13 @@ async function chatCall(op: string, params: any): Promise<any> {
 }
 const api = { async call(op: string, params: any) {
   if (mode("chats") && ["assistant.conversations", "assistant.conversation", "assistant.fork"].includes(op)) return chatCall(op, params);
+  if (op === "task.list" && mode("menus")) {
+    w.taskCalls.push(params);
+    if (w.taskDelay[params.q ?? ""]) await new Promise(r => setTimeout(r, w.taskDelay[params.q ?? ""]));
+    if (w.failTasks) throw new ApiError("internal", "boom");
+    return { tasks: menuTasks.filter(t => t.title.toLowerCase().includes((params.q ?? "").toLowerCase())).slice(0, params.limit), next: null };
+  }
+  if (op === "repo.list" && mode("menus")) { w.repoCalls++; return [{ key: "github.com/acme/web", label: "web", path: "/tmp/fixture/web", branches: [] }, { key: "github.com/acme/api", label: "api", path: "/tmp/fixture/api", branches: [] }]; }
   if (op === "assistant.settings.get") return w.assistantSettings;
   if (op === "assistant.settings.set") {
     w.settingsCalls.push(params);
@@ -279,7 +293,7 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   } });
   return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
 }) as typeof fetch;
-const state = { ...initialState(), connected: true, snapshot: fixture as any, features: { readModel: true, ops: new Set(["assistant.status", "assistant.fork", ...(places ? ["assistant.summarise"] : [])]) } };
+const state = { ...initialState(), connected: true, snapshot: fixture as any, features: { readModel: true, ops: new Set(["assistant.status", "assistant.fork", ...(places || mode("menus") ? ["assistant.summarise"] : [])]) } };
 if (mode("stall")) followLimits.rounds = 2;
 if (mode("deadreads")) Object.assign(followLimits, { readFailures: 2, backoffMs: 50 });
 w.swapped = [] as string[];
