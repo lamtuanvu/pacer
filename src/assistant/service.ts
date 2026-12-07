@@ -14,7 +14,7 @@ import { assistantReplyResult, ASSISTANT_MAX_DEADLINE_MS, type AssistantBackend 
 import { readTask } from "../tasks/store";
 import type { Ctx } from "../types";
 import { agentInfo } from "../view-model/agents";
-import { buildCard, type CardDeps, proposalSchema } from "./actions";
+import { buildCard, CHANGES, describe, type CardDeps, proposalSchema } from "./actions";
 import { setAssistantDeltaSink } from "./delta";
 import { clipForApp, type JournalItem, type ToolItem } from "./journal";
 import { toolLine } from "./tool-lines";
@@ -78,7 +78,7 @@ function defaultRead(deps: AssistantDeps): ReadOp {
 }
 
 const defaultCards: CardDeps = {
-  task(ctx, id) { const t = readTask(ctx, id); return t ? { rev: t.rev, state: t.state, title: taskTitle(t) } : null; },
+  task(ctx, id) { const t = readTask(ctx, id); return t ? { rev: t.rev, state: t.state, title: taskTitle(t), ...((t.run?.executor ?? t.executor) ? { executor: (t.run?.executor ?? t.executor)! } : {}) } : null; },
 };
 
 function defaultKeys(ctx: Ctx, strategy: Strategy): Promise<string[]> {
@@ -401,9 +401,12 @@ async function startAsk(ctx: Ctx, input: AskInput, deps: AssistantDeps): Promise
   stopped.catch(() => undefined);
   live.set(started.turnId, { frames: [], items: new Map(), toolCount: 0, listeners: new Set(), closed: false, cancelled: false, streamed: false, stop, stopped, abort: new AbortController() });
   upsertItem(started.turnId, { id: `${started.turnId}:q`, turnId: started.turnId, kind: "question", text: stored });
-  void runTurn(ctx, started, text, scope, settings, deps).finally(() => { inflight.delete(ctx.pacerHome); });
+  void runTurn(ctx, started, text, scope, settings, deps).finally(() => release(ctx, started.turnId));
   return started;
 }
+
+/** Frees the one-turn slot if this turn still holds it: the next turn may have taken it since. */
+function release(ctx: Ctx, turnId: string): void { if (inflight.get(ctx.pacerHome) === turnId) inflight.delete(ctx.pacerHome); }
 
 export function cancel(ctx: Ctx, turnId: string): { cancelled: boolean } {
   const entry = live.get(turnId);
@@ -567,6 +570,9 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
   upsertItem(turn.turnId, { id: `${turn.turnId}:a`, turnId: turn.turnId, kind: "answer", text: answer, state });
   // The journal is stored with the final state in one write, after the last item has settled.
   finishTurn(ctx, turn.turnId, { state, answer: answer || null, error, cards, citations, toolCalls: toolLog, usage, items: turnItems(turn.turnId) ?? [] });
+  // The turn is over once it is stored. Free its slot before anyone hears so: publishing below can wait seconds on a lock,
+  // and a follow-up asked the moment the answer ends must not be refused as "still answering".
+  release(ctx, turn.turnId);
   // A backend that streamed text already showed it; replaying the whole answer would show it twice.
   if (answer && !entry.streamed) emit(turn.turnId, { delta: answer });
   emit(turn.turnId, { done: { state, ...(error ? { error } : {}) } });
@@ -599,15 +605,18 @@ export function listHistory(ctx: Ctx, o: { before?: number; limit?: number } = {
 }
 export const READ_TOOL_NAMES = READ_TOOLS.map(t => t.name);
 
-/** Rebuild a stale card with the task's current revision. */
-export function refreshCard(ctx: Ctx, turnId: string, cardId: string, deps: AssistantDeps = {}): ActionCard {
+/** Rebuild a stale card with the task's current revision, and redraw what the card shows from the task as it is now. */
+export async function refreshCard(ctx: Ctx, turnId: string, cardId: string, deps: AssistantDeps = {}): Promise<ActionCard> {
   const turn = getTurn(ctx, turnId);
   const card = turn?.cards.find(c => c.id === cardId);
   if (!turn || !card) throw new CoreError("not_found", "Unknown action card.");
   const id = typeof card.params.id === "string" ? card.params.id : null;
   const task = id ? (deps.cards ?? defaultCards).task(ctx, id) : null;
-  if (!task) throw new CoreError("not_found", "That task no longer exists.");
-  return updateCard(ctx, turnId, cardId, { state: "pending", result: undefined, params: { ...card.params, expect_rev: task.rev } });
+  if (!id || !task) throw new CoreError("not_found", "That task no longer exists.");
+  const kind = card.op.replace(/^(dispatch|task)\./, "");
+  // Only task cards are refreshed; their rows and question come from the task's own record, as when the card was made.
+  const drawn = kind in CHANGES ? describe(createRedactor(await (deps.keys ?? defaultKeys)(ctx, (deps.strategy ?? loadStrategy)(ctx)), ctx.home), kind as keyof typeof CHANGES, task, id) : { facts: undefined, question: undefined };
+  return updateCard(ctx, turnId, cardId, { state: "pending", result: undefined, decidedAt: undefined, ...drawn, params: { ...card.params, expect_rev: task.rev } });
 }
 
 /**

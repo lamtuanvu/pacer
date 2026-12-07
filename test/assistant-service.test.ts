@@ -7,6 +7,7 @@ import type { Strategy } from "../src/config/strategy";
 import type { Status } from "../src/engine/status";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { withLock } from "../src/core/lock";
 import { fakeCtx } from "./helpers";
 
 const strategy = (o: { planner?: string; reservePct?: number } = {}) => ({
@@ -128,6 +129,32 @@ describe("admission", () => {
 });
 
 describe("a turn", () => {
+  test("a follow-up asked as soon as a turn is done is taken, even while its event waits for a lock", async () => {
+    const { ctx, deps } = setup();
+    let letGo = () => {};
+    const held = new Promise<void>(resolve => { letGo = resolve; });
+    let locked = () => {};
+    const ready = new Promise<void>(resolve => { locked = resolve; });
+    const lock = withLock(ctx, "link", () => { locked(); return held; });
+    await ready;
+    try {
+      const first = await ask(ctx, { text: "one", scope, requestId: req() }, deps);
+      const second = await new Promise<{ turnId: string }>((resolve, reject) => {
+        subscribeTurn(first.turnId, frame => { if ("done" in frame) ask(ctx, { conversationId: first.conversationId, text: "two", scope, requestId: req() }, deps).then(resolve, reject); });
+      });
+      // Still one at a time: the first turn's late clean-up does not free the second one's slot.
+      expect(getTurn(ctx, first.turnId)!.state).toBe("done");
+      expect((await finished(ctx, second.turnId)).state).toBe("done");
+      let end = () => {};
+      const slow = { ...deps, reply: async () => { await new Promise<void>(resolve => { end = resolve; }); return { message: "slow", usage }; } };
+      const third = await ask(ctx, { text: "three", scope, requestId: req() }, slow);
+      letGo(); await lock;
+      await Bun.sleep(300); // both earlier turns publish now
+      await expect(ask(ctx, { text: "four", scope, requestId: req() }, deps)).rejects.toThrow("still answering");
+      end();
+      expect((await finished(ctx, third.turnId)).state).toBe("done");
+    } finally { letGo(); }
+  });
   test("answers, redacts secrets, records usage and the account, and sends the backend no token", async () => {
     const { ctx, deps, calls } = setup();
     const started = await ask(ctx, { text: "why did it fail?", scope, requestId: req() }, deps);

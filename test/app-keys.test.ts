@@ -164,3 +164,23 @@ test("right panel uses Alt plus the platform command modifier without stealing t
     expect(runs).toBe(1);
   }
 });
+
+test("a surface that claims the keyboard keeps plain keys and page shortcuts, and lets app-wide modifier shortcuts through", () => {
+  now = 0;
+  const { registry, ran, add } = setup();
+  registry.setScope("sessions");
+  add("s", "sessions"); add("g t"); add("Escape"); add("Ctrl-j"); add("Mod-k"); add("Ctrl-x", "sessions");
+  const sheet = { tagName: "SECTION" }, page = { tagName: "BODY" };
+  const release = registry.claim(target => target === sheet);
+  for (const k of ["s", "g", "t", "Escape"]) expect(registry.handle(key(k, {}, sheet))).toBe(false);
+  registry.handle(key("x", { ctrlKey: true }, sheet));
+  expect(ran).toEqual([]);
+  // A sequence begun on the page does not finish with a key typed in the sheet, nor the other way round.
+  registry.handle(key("g", {}, page)); registry.handle(key("t", {}, sheet)); registry.handle(key("t", {}, page));
+  expect(ran).toEqual([]);
+  registry.handle(key("j", { ctrlKey: true }, sheet)); registry.handle(key("k", { metaKey: true }, sheet)); registry.handle(key("s", {}, page));
+  expect(ran).toEqual(["Ctrl-j", "Mod-k", "s"]);
+  release();
+  registry.handle(key("s", {}, sheet));
+  expect(ran).toEqual(["Ctrl-j", "Mod-k", "s", "s"]);
+});
