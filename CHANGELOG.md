@@ -4,6 +4,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.21.5] - 2026-12-07
+
 ### Fixed
 
 - **Before installing this version, finish or close all open work, especially workflows.** The version you are updating from performs this update, so the fix below protects the next one.
