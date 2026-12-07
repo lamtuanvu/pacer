@@ -140,7 +140,12 @@ export async function finishWork(ctx: Ctx, leaseId: string): Promise<void> { fin
  * admission state, and only when that lets this reservation succeed.
  */
 export type ForcedReservation = { level: 1 | 2; ignorable: (blocker: Blocker) => boolean };
-export async function reserveIdle(ctx: Ctx, transactionId: string, options: { survivors?: boolean; target?: string; force?: ForcedReservation } = {}): Promise<{ reserved: boolean; blockers: Blocker[] }> {
+/**
+ * `installedSince` (epoch seconds) is when the installed bundle's executables last changed. A process
+ * started before then runs code whose files were since replaced: the native helper cannot verify it
+ * (SecCodeCheckValidity reports the code on disk does not match), so it is no survivor.
+ */
+export async function reserveIdle(ctx: Ctx, transactionId: string, options: { survivors?: boolean; target?: string; force?: ForcedReservation; installedSince?: number } = {}): Promise<{ reserved: boolean; blockers: Blocker[] }> {
   assertIdentifier(transactionId);
   await reconcileAdmission(ctx);
   const force = options.force;
@@ -149,7 +154,7 @@ export async function reserveIdle(ctx: Ctx, transactionId: string, options: { su
     pruneDeadLocalLeases(state);
     if (optionalFence(db)?.transaction) throw new CoreError("conflict", "Reconciliation maintenance is reserved");
     if (state.reservation && state.reservation !== transactionId) throw new CoreError("conflict", "Desktop reservation conflict");
-    const survivors = options.survivors && options.target ? state.leases.filter(lease => survivorLease(lease, options.target!)) : [];
+    const survivors = options.survivors && options.target ? state.leases.filter(lease => survivorLease(lease, options.target!, options.installedSince)) : [];
     // A live lease keeps blocking at level 1 (a paused task's process may still be stopping);
     // dead-process pruning removes it once the process exits. Orca work runs in Orca.
     const dropped = force ? state.leases.filter(lease => !survivors.includes(lease) && (force.level >= 2 || !!lease.orca)) : [];
@@ -172,8 +177,9 @@ type Lease = z.infer<typeof leaseSchema>;
  * host survives only when the update target still supports it (the three-minor window), and a
  * run whose host has not claimed its lease yet is a start, which blocks.
  */
-function survivorLease(lease: Lease, target: string): boolean {
+function survivorLease(lease: Lease, target: string, installedSince?: number): boolean {
   if (lease.class !== "survivor" || !lease.process || lease.orca || lease.remote) return false;
+  if (installedSince !== undefined && startedBefore(lease.process.birth, installedSince)) return false;
   if (!lease.runDir) return true;
   if (lease.state === "pending" && existsSync(join(lease.runDir, "session.json"))) return false;
   if (existsSync(join(lease.runDir, "session.json"))) {
@@ -181,6 +187,11 @@ function survivorLease(lease: Lease, target: string): boolean {
     return !!host && hostSupported(host, target);
   }
   return true;
+}
+/** True when a macOS process birth (`seconds:micros`) is before `since`; other formats are unknown (false). */
+export function startedBefore(birth: string, since: number): boolean {
+  const seconds = /^(\d+):\d+$/.exec(birth)?.[1];
+  return seconds !== undefined && Number(seconds) < since;
 }
 /** A stored running task or unfinished run is covered when a survivor lease owns it. */
 function coveredBySurvivor(ctx: Ctx, blocker: Blocker, survivors: readonly Lease[]): boolean {

@@ -127,8 +127,8 @@ export function v2Params(name:string,params:unknown):unknown {
  }
  // `q` is a protocol 3 addition; the frozen 2.x surface stays as documented
  // (additionalProperties: false) and rejects it like any unrecognized key.
- if(name==='task.list'&&params&&typeof params==='object'&&!Array.isArray(params)&&'q' in params)
-  throw new CoreError('invalid_input','params: Unrecognized key: "q"');
+ if(name==='task.list'&&params&&typeof params==='object'&&!Array.isArray(params)&&('q' in params||'include_run_steps' in params))
+  throw new CoreError('invalid_input',`params: Unrecognized key: "${'q' in params ? 'q' : 'include_run_steps'}"`);
  if(name==='runner.add' && params && typeof params==='object' && 'agent' in params && params.agent==='grok'){
   if('interactive' in params && params.interactive==='runner-add'){
    // This extra field was ignored by the interactive form. Removing it also
@@ -188,8 +188,9 @@ export function v2OpJsonSchemas():ReturnType<typeof opJsonSchemas> {
  delete (schemas['client.register'].params as {properties:Record<string,unknown>}).properties.capture;
  for(const op of V3_ONLY_OPS)delete schemas[op];
  schemas['task.list'].description="Recent tasks, newest first. Cursor/filter params return a page; limit alone keeps the legacy array until 3.0.";
- // `q` is a protocol 3 addition; 2.x stays on its frozen task.list surface.
+ // `q` and `include_run_steps` are protocol 3 additions; 2.x stays on its frozen task.list surface.
  delete (schemas['task.list'].params as {properties:Record<string,unknown>}).properties.q;
+ delete (schemas['task.list'].params as {properties:Record<string,unknown>}).properties.include_run_steps;
  const registration=schemas['client.register'].params as {properties:Record<string,unknown>};
  delete registration.properties.capture;
  delete registration.properties.notification_permission;

@@ -967,3 +967,16 @@ test("a ready record whose version was installed by hand clears on reconnect", a
   await f.runtime.start(); f.register(); await f.runtime.tick(); await f.runtime.settled();
   expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "idle", candidate: null, transactionId: null });
 });
+
+test("the bundle install time is the latest executable change and unknown when nothing is readable", async () => {
+  const { bundleInstalledSince } = await import("../src/update/desktop/service");
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const app = mkdtempSync(join(tmpdir(), "pacer-bundle-"));
+  expect(bundleInstalledSince(app)).toBeUndefined();
+  mkdirSync(join(app, "Contents/Resources"), { recursive: true });
+  writeFileSync(join(app, "Contents/Resources/pacer"), "");
+  const since = bundleInstalledSince(app)!;
+  expect(Math.abs(since - Date.now() / 1000)).toBeLessThan(5);
+});

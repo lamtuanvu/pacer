@@ -115,6 +115,21 @@ browserTest(
     await page.close();
   },
 );
+browserTest("unselected inspector and repository scope skip a newer run step", async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`${server.url}?ordinary-mix`);
+  await page.getByRole("button", { name: "Toggle left panel", exact: true }).click();
+  await page.getByRole("button", { name: "Toggle right panel", exact: true }).click();
+  const scope = page.getByRole("complementary", { name: "Scope" });
+  const inspector = page.getByRole("complementary", { name: "Inspector" });
+  await inspector.getByText("Select a task to see its details.").waitFor();
+  expect(await inspector.getByRole("link", { name: "ordinary live work" }).getAttribute("href")).toContain("#/tasks/ordinary-live");
+  expect(await inspector.innerText()).not.toContain("hidden workflow step");
+  const repo = await scope.getByRole("link", { name: /acme\/api/ }).innerText();
+  expect(repo).toMatch(/1\s*$/);
+  expect(repo).not.toMatch(/\b2\b/);
+  await page.close();
+});
 browserTest(
   "top bar toggles persist independently for Dispatch and Tasks across reload",
   async () => {

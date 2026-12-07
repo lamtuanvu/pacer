@@ -4,7 +4,7 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
 };
 use pacer_lifecycle::{RecordStopError, record_task_stop};
-use pacer_read_model::tasks::task_data;
+use pacer_read_model::tasks::{ordinary_visibility, task_data};
 use pacer_store::{TaskStore, publish};
 use serde_json::{Map, Value, json};
 
@@ -91,8 +91,11 @@ pub fn task_stop<'a>(
             Ok(task) => task,
             Err(error) => return Err(map_stop_error(ctx, &mut store, error)),
         };
-        let event = json!({"type":"task","data": task_data(&task, &|_| false)});
-        publish_report(publish(ctx, &[event]));
+        let kind = task.get("kind").and_then(Value::as_str).unwrap_or("");
+        if ordinary_visibility(kind, false) != "engine-owned" {
+            let event = json!({"type":"task","data": task_data(&task, &|_| false)});
+            publish_report(publish(ctx, &[event]));
+        }
         effects.await
     })
 }

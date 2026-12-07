@@ -150,7 +150,9 @@ After the complete package is verified, choose **Restart to update**.
 ### Updates never wait forever
 
 Work that can survive the swap keeps running: session hosts and runners that
-speak the handover protocol (see [the running-work decision](decisions/2026-11-25-desktop-update-with-running-work.md)).
+speak the handover protocol and that started after the installed app was last
+replaced. A process started from an earlier, since-replaced bundle cannot be
+verified by macOS any more, so it is treated like other work below (see [the running-work decision](decisions/2026-11-25-desktop-update-with-running-work.md)).
 Other work gets a grace period, measured on awake time from the first waiting
 check:
 

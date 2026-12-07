@@ -11,6 +11,7 @@ import type { Ctx } from "../src/types";
 import type { Strategy } from "../src/config/strategy";
 import type { DelegateInput } from "../src/tasks/api";
 import type { TaskRecord } from "../src/tasks/types";
+import { connectClient } from "../src/api/client";
 import { callOp, opNames } from "../src/api/ops";
 import { authorizeWorkOperation } from "../src/core/work";
 import { issueRunGrant } from "../src/workflow/run-grant";
@@ -185,7 +186,7 @@ describe("a step worker's credential", () => {
   });
 
   test("no other operation opens", async () => {
-    const { ctx, own, other } = await setup();
+    const { ctx, runId, own, other } = await setup();
     const open = (mode: Mode) => {
       const me = worker(ctx, own, credentials(ctx, own, mode));
       return opNames().filter(name => {
@@ -193,18 +194,30 @@ describe("a step worker's credential", () => {
       }).sort();
     };
     const self = [...STEP_OPS] as string[];
-    expect(open("pet")).toEqual([...self, "dispatch.enforcement.denied"].sort());
-    expect(open("both")).toEqual([...self, "dispatch.enforcement.denied"].sort());
-    // The work grant keeps exactly the registered operations it had before, plus the three on the own step.
-    expect(open("pwg")).toEqual([...self,
+    // The only operations added for a live step are these four reads. The lists stay exact.
+    const reads = ["run.get", "run.list", "workflow.list", "workflow.validate"];
+    expect(open("pet")).toEqual([...self, ...reads, "dispatch.enforcement.denied"].sort());
+    expect(open("both")).toEqual([...self, ...reads, "dispatch.enforcement.denied"].sort());
+    // The work grant keeps exactly the registered operations it had before, plus the own-step reports and the four reads.
+    expect(open("pwg")).toEqual([...self, ...reads,
       "dispatch.child", "dispatch.events", "dispatch.stop", "dispatch.tree", "dispatch.wait",
       "msg.close", "msg.inbox", "msg.log", "msg.policy", "msg.read", "msg.send", "msg.wait", "tree.status",
       "task.diff", "task.get", "task.log", "task.wait",
     ].sort());
     const me = worker(ctx, own, credentials(ctx, own, "pwg"));
-    for (const op of ["step.skip", "step.retry", "question.answer", "question.escalate", "question.get", "question.list", "run.get", "run.stop", "run.start", "task.ask"]) {
+    for (const op of ["step.skip", "step.retry", "question.answer", "question.escalate", "question.get", "question.list", "run.stop", "run.start", "task.ask"]) {
       expect(() => authorizeWorkOperation(me, op, { id: other })).toThrow();
     }
+    for (const mode of MODES) {
+      const participant = worker(ctx, own, credentials(ctx, own, mode));
+      const got = await callOp(participant, "run.get", { id: runId }) as { run: { id: string } };
+      expect(got.run.id).toBe(runId);
+      const listed = await callOp(participant, "run.list", {}) as { id: string }[];
+      expect(listed.map(row => row.id)).toContain(runId);
+      await expect(callOp(participant, "run.stop", { id: runId, expect_rev: 1 })).rejects.toThrow();
+      await expect(callOp(participant, "step.skip", { id: runId, step: "probe" })).rejects.toThrow();
+    }
+    untouched(ctx, runId, own);
   });
 
   test("a forged environment without the credential cannot report on a credentialed step", async () => {
@@ -265,6 +278,42 @@ describe("a step worker's credential", () => {
   });
 });
 
+describe("a strict step that holds only its enforcement credential", () => {
+  test("reads through the CLI and opens no write", async () => {
+    const { ctx, runId, own } = await setup();
+    const me = worker(ctx, own, credentials(ctx, own, "pet"));
+    delete me.env.PACER_API;
+    delete me.env.PACER_WORK_GRANT;
+    expect(me.env.PACER_ENFORCEMENT_TOKEN).toMatch(/^pet_[0-9a-f]{64}$/);
+    const read = await connectClient(me, { protocol: 3, op: "run.get" });
+    expect(read.kind).toBe("inprocess");
+    read.close();
+    await expect(connectClient(me, { protocol: 3, op: "run.stop" })).rejects.toThrow(/scoped work grant/);
+    await expect(connectClient(me, { protocol: 3 })).rejects.toThrow(/scoped work grant/);
+    const shown = await main(["run", "show", runId], me);
+    expect(shown.code).toBe(0);
+    expect(shown.out).toContain(runId);
+    const listed = await main(["run", "list"], me);
+    expect(listed.code).toBe(0);
+    expect(listed.out).toContain(runId);
+    const defs = await main(["workflow", "list"], me);
+    expect(defs.code).toBe(0);
+    expect(defs.out).toContain("t/identity@1");
+    const yaml = join(ctx.home, "strict.yaml");
+    writeFileSync(yaml, "id: t/ok\nversion: 1\nsteps:\n  work: { type: agent, kind: research, prompt: W }\n  done: { type: end }\nedges:\n  - [work, done]\n");
+    const validated = await main(["workflow", "validate", yaml], me);
+    expect(validated.code).toBe(0);
+    expect(validated.out).toContain("ok");
+    const skipped = await main(["step", "skip", runId, "probe"], me);
+    expect(skipped.code).toBe(2);
+    expect(skipped.err).toContain("PACER_ROLE=executor");
+    const stopped = await main(["run", "stop", runId], me);
+    expect(stopped.code).toBe(2);
+    expect(stopped.err).toContain("PACER_ROLE=executor");
+    untouched(ctx, runId, own);
+  });
+});
+
 describe("the CLI under a step worker's work grant", () => {
   test("allows step result, step artifact and structured ask, nothing else", async () => {
     const { ctx, runId, own, other, file } = await setup();
@@ -272,11 +321,33 @@ describe("the CLI under a step worker's work grant", () => {
     const cli = (argv: string[], from: Ctx = me) => main(argv, { ...from, env: { ...from.env } });
     for (const argv of [
       ["step", "skip", runId, "probe"], ["step", "retry", runId, "probe"], ["ask", "plain question"], ["answer", "q_aaaaaaaaaa", "a"],
-      ["question", "list"], ["run", "show", runId], ["stop", other], ["send", other, "hi"], ["status"], ["report", "--status", "done"],
+      ["question", "list"], ["stop", other], ["send", other, "hi"], ["status"], ["report", "--status", "done"],
     ]) expect(await cli(argv)).toEqual({ code: 2, out: "", err: CLI_WORK_REFUSAL });
     // A sibling's task id turns even the three allowed commands back into the old refusal.
     const forged = { ...me, env: { ...me.env, PACER_TASK_ID: other } };
     expect(await cli(["step", "result", "--json", "{}"], forged)).toEqual({ code: 2, out: "", err: CLI_WORK_REFUSAL });
+    untouched(ctx, runId, own);
+
+    const server = startServer(() => ctx, { port: 0, pumpMs: 0 });
+    try {
+      const live = { ...me, env: { ...me.env, PACER_PORT: String(server.port) } };
+      const shown = await main(["run", "show", runId], live);
+      expect(shown.code).toBe(0);
+      expect(shown.out).toContain(runId);
+      const listed = await main(["run", "list"], live);
+      expect(listed.code).toBe(0);
+      expect(listed.out).toContain(runId);
+      const defs = await main(["workflow", "list"], live);
+      expect(defs.code).toBe(0);
+      expect(defs.out).toContain("t/identity@1");
+      const yaml = join(ctx.home, "check.yaml");
+      writeFileSync(yaml, "id: t/ok\nversion: 1\nsteps:\n  work: { type: agent, kind: research, prompt: W }\n  done: { type: end }\nedges:\n  - [work, done]\n");
+      const validated = await main(["workflow", "validate", yaml], live);
+      expect(validated.code).toBe(0);
+      expect(validated.out).toContain("ok");
+      expect(await main(["step", "skip", runId, "probe"], live)).toEqual({ code: 2, out: "", err: CLI_WORK_REFUSAL });
+      expect(await main(["run", "stop", runId], live)).toEqual({ code: 2, out: "", err: CLI_WORK_REFUSAL });
+    } finally { await server.stop(); }
     untouched(ctx, runId, own);
 
     expect((await cli(["step", "artifact", file, "--label", "report"])).code).toBe(0);

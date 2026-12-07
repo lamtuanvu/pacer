@@ -10,7 +10,7 @@ const rulesClassifier = { ...pluginRules, ask: (state: string, question: Paramet
 import type { AdapterSet } from "../src/classify/registry";
 import { validateStrategy } from "../src/config/strategy";
 import type { TaskResult } from "../src/tasks/types";
-import { createTask } from "../src/tasks/store";
+import { createTask, updateTask } from "../src/tasks/store";
 import { runTask } from "../src/tasks/runner";
 import { fakeCtx } from "./helpers";
 
@@ -176,6 +176,21 @@ test("activeHooks without classifier preserve default kind and executor lists", 
     expect(await activeHooks.taskKind(ctx, t)).toBe(await defaultHooks.taskKind(ctx, t));
     expect(await activeHooks.filterExecutors(ctx, t, ["cheap", "codex"], s)).toEqual(await defaultHooks.filterExecutors(ctx, t, ["cheap", "codex"], s));
   }
+});
+
+test("classifier hooks read the stored brief revision, not a cached predecessor", async () => {
+  const ctx = fakeCtx();
+  const s = strategy({ default: "ollama" });
+  const seen: string[] = [];
+  const set = adapters("docs");
+  const ask = set.ollama.ask;
+  set.ollama.ask = async (state, question) => { seen.push(state); return ask(state, question); };
+  const hooks = makeClassifierHooks({ loadStrategy: () => s, adapters: () => set });
+  const stored = task(ctx);
+  await hooks.taskKind(ctx, stored);
+  updateTask(ctx, stored.id, row => { row.brief = { ...row.brief, goal: "revised work" }; });
+  await hooks.taskKind(ctx, stored);
+  expect(seen.at(-1)).toContain("revised work");
 });
 
 test("hook caches never mix tasks from different pacer homes that share an id", async () => {

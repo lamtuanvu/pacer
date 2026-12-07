@@ -3311,7 +3311,7 @@
     }
   },
   "dispatch.list": {
-    "description": "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`.",
+    "description": "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`. A run step row carries runStep: true. An orchestrate or workflow-root row carries engineOwned: true. exclude_run_steps omits run steps and those engine-owned rows before the page limit, for the ordinary Tasks screen and the Dispatch ledger. An unfiltered list and dispatch by id still return them.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3350,6 +3350,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 100
+        },
+        "exclude_run_steps": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -6134,7 +6137,7 @@
     }
   },
   "run.get": {
-    "description": "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).",
+    "description": "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The project key is the one stored on the run at creation (`projectKey`, or `unresolved`). The read uses only that stored key and does not probe the checkout. An unresolved reader or destination, including a run with no stored key, is denied fail-closed instead of the global rules; the error stays `unknown run <id>` with hint `Cross-run read denied: project identity is unresolved`. The decision log is included only for the person.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -6151,7 +6154,7 @@
     }
   },
   "run.list": {
-    "description": "Runs, oldest first, optionally filtered by status.",
+    "description": "Runs, oldest first, optionally filtered by status. A resolved run participant sees runs in their own tree, and a foreign run only when both their messaging policy and that run's tree or project policy allow run_peer. The decision uses the project key stored at creation. An unresolved reader or destination is omitted (fail closed) instead of using global rules. List and get use the same decision, and neither probes a repository.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -8438,7 +8441,7 @@
     }
   },
   "task.list": {
-    "description": "Recent tasks, newest first, always returned as a cursor page.",
+    "description": "Recent tasks, newest first, always returned as a cursor page. Run step tasks (a workflow step, its retry, or work it delegated) are omitted unless include_run_steps is true. Orchestrate and workflow-root tasks stay omitted.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -8489,6 +8492,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "include_run_steps": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -8986,7 +8992,7 @@
     }
   },
   "workflow.list": {
-    "description": "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled.",
+    "description": "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled. A resolved run participant may list them.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -8995,7 +9001,7 @@
     }
   },
   "workflow.validate": {
-    "description": "Validate a workflow file's text without storing it. Returns every error at once with its path.",
+    "description": "Validate a workflow file's text without storing it. Returns every error at once with its path. A resolved run participant may validate.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
