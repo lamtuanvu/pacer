@@ -55,6 +55,10 @@
 .cv-board__head { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: var(--space-1\.5); display: flex; align-items: center; gap: var(--space-1\.5); height: var(--size-20); font-size: var(--type-caption-size); line-height: var(--type-caption-line); min-width: 0; overflow: hidden; }
 .cv-board__head > * { flex-shrink: 0; }
 .cv-board__head > button { flex-shrink: 1; min-width: 0; }
+/* The title is a text button inside the board (the frame is the tap target, design-system `text` variant), so the
+   phone and density touch minimums must not widen it past a narrow frame. Matches their specificity plus one. */
+.cv-board .cv-board__head > .pc-btn.pc-btn--text:is(.pc-btn--normal, .pc-btn--compact, .pc-btn--settings, .pc-btn--touch),
+.cv-board .cv-board__head > .pc-btn.pc-btn--text { min-width: 0; min-height: 0; }
 /* The header never outgrows its frame: the title ellipsizes (full title in its title attribute) and header parts drop first (headerParts). */
 .cv-board__title { font-weight: var(--type-label-weight); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; display: block; }
 .cv-board__box { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-xs); background: var(--surface-page); }
