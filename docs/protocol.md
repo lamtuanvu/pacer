@@ -1115,7 +1115,7 @@ Params JSON Schema:
 
 ### `assistant.ask`
 
-Ask the assistant one question. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.
+Ask the assistant one question, optionally pointing at up to five tasks, agents or repositories with `mentions`. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.
 
 Params JSON Schema:
 
@@ -1195,6 +1195,71 @@ Params JSON Schema:
           "additionalProperties": false
         }
       ]
+    },
+    "mentions": {
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "task"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "executor"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "repo"
+              },
+              "repo": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "required": [
+              "kind",
+              "repo"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
     },
     "requestId": {
       "type": "string",
@@ -1326,7 +1391,7 @@ Params JSON Schema:
 
 ### `assistant.conversation`
 
-The turns of one conversation, with action cards and their outcomes.
+The turns of one conversation, with action cards and their outcomes, and its last context figure (`{used,max,estimated}`, or null).
 
 Params JSON Schema:
 

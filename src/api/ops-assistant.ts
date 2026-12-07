@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CoreError } from "../core/errors";
 import type { OpDef } from "./ops";
-import { assistantLimitsSchema, backendSchema, retentionSchema, scopeSchema } from "../assistant/types";
+import { assistantLimitsSchema, backendSchema, mentionsSchema, retentionSchema, scopeSchema } from "../assistant/types";
 
 const id = z.string().min(1).max(128);
 const op = <P extends z.ZodTypeAny>(definition: OpDef<P>) => definition as unknown as OpDef;
@@ -11,8 +11,8 @@ const store = () => import("../assistant/store");
 /** Client protocol v3 assistant ops (additive). Executor sessions get not_allowed for all of them (caller policy). */
 export const assistantOps: Record<string, OpDef> = {
   "assistant.status": op({ description: "Whether the assistant is available, which account answers, why not when it is not, its limits and today's use.", params: z.object({}), handler: async ctx => (await svc()).assistantStatus(ctx) }),
-  "assistant.ask": op({ description: "Ask the assistant one question. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.",
-    params: z.object({ conversationId: id.optional(), text: z.string().min(1).max(4000), scope: scopeSchema, requestId: id }),
+  "assistant.ask": op({ description: "Ask the assistant one question, optionally pointing at up to five tasks, agents or repositories with `mentions`. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.",
+    params: z.object({ conversationId: id.optional(), text: z.string().min(1).max(4000), scope: scopeSchema, mentions: mentionsSchema.optional(), requestId: id }),
     handler: async (ctx, p) => (await svc()).ask(ctx, p) }),
   "assistant.cancel": op({ description: "Cancel a turn that is still being answered.", params: z.object({ turnId: id }), handler: async (ctx, p) => (await svc()).cancel(ctx, p.turnId) }),
   "assistant.conversations": op({ description: "A page of assistant conversations, newest first, each with the account that answered last and whether a turn is still running.", params: z.object({ before: z.number().optional(), limit: z.number().int().min(1).max(100).optional() }),

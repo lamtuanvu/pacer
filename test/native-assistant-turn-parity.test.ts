@@ -53,6 +53,13 @@ const ASK_REFUSALS: unknown[] = [
   ...[0, 91, 1.5, "x", null, 1e300, -1e300, 9007199254740992].map(days => ask({ scope: { kind: "dispatch", days } })),
   ...[undefined, "", "i".repeat(129), 1].map(id => ask({ scope: { kind: "task", id } })),
   ...[undefined, "", "i".repeat(4097), null].map(repo => ask({ scope: { kind: "repo", repo } })),
+  ...[null, {}, "task", 1, true].map(mentions => ask({ mentions })),
+  ask({ mentions: [1, null, [], "x", { kind: "nope" }, { kind: 1 }, {}] }),
+  ...["task", "executor"].flatMap(kind => [undefined, "", "i".repeat(129), 1, null].map(id => ask({ mentions: [{ kind, id }] }))),
+  ...[undefined, "", "i".repeat(4097), null].map(repo => ask({ mentions: [{ kind: "repo", repo }] })),
+  ask({ mentions: Array.from({ length: 6 }, () => ({ kind: "task", id: "t" })) }),
+  ask({ mentions: [...Array.from({ length: 5 }, () => ({ kind: "task", id: "t" })), { kind: "nope" }] }),
+  ask({ mentions: Array.from({ length: 6 }, () => ({ kind: "repo", repo: "" })) }),
 ];
 const CANCEL_REFUSALS: unknown[] = [null, {}, [], { turnId: "" }, { turnId: 1 }, { turnId: emoji.repeat(129) }];
 const REFUSALS: [string, unknown][] = [...ASK_REFUSALS.map(p => ["assistant.ask", p] as [string, unknown]), ...CANCEL_REFUSALS.map(p => ["assistant.cancel", p] as [string, unknown])];
@@ -89,6 +96,8 @@ test("valid params need a door's Core channel", () => {
     ["assistant.ask", ask({ scope: { kind: "dispatch", days: 90.0, extra: 1 } })],
     ["assistant.ask", ask({ scope: { kind: "task", id: "t" } })],
     ["assistant.ask", ask({ scope: { kind: "repo", repo: "/r" } })],
+    ["assistant.ask", ask({ mentions: [{ kind: "task", id: "t", extra: 1 }, { kind: "executor", id: "e" }, { kind: "repo", repo: "/r" }] })],
+    ["assistant.ask", ask({ mentions: [] })],
     ["assistant.cancel", { turnId: emoji.repeat(128), extra: 1 }],
   ] as [string, unknown][]) {
     expect(native(op, params), JSON.stringify(params)).toMatchObject({ error: { code: "unavailable", message: "assistant turn bridge unavailable" } });

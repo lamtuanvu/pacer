@@ -68,6 +68,32 @@ CLI is ignored, so a reused account name never shows the old one's. Codex is ask
 to 100 plain characters and names to one line of 80. The list is offered as `models` on the account's executor row in
 `assistant.candidates`, followed by the configured and runner models it does not name.
 
+### Mentions
+
+`assistant.ask` takes an optional `mentions` list of at most five: `{ "kind": "task", "id" }`, `{ "kind": "executor", "id" }`
+(an account's name) or `{ "kind": "repo", "repo" }`. More than five, an unknown kind or an empty id is invalid input on both
+front doors. A client that omits the field behaves as before, and a retried `requestId` returns the first call's turn
+whatever the repeat names. The question item does not record its mentions.
+
+The host reads each mention itself, before the backend is called, through the same pipeline as the assistant's tools
+(permitted op, scope check, projection, redaction), so a mention can show nothing the tools could not show in that scope:
+
+| Mention | Shows | Could not be read when |
+| --- | --- | --- |
+| task | its id, title, state and executor, never its goal or context | the task is missing, outside a task or repository scope, or the id is not a plain task id |
+| executor | the account's cached verdict, usage, pace and reset | no such account, or the scope is a single task |
+| repo | the repository's recent work (the `tasks_list` view) | the repository is not registered, or differs from a repository scope, or the scope is a single task |
+
+The digest lists them under `Mentioned:` first, each in its own `<data mention="...">` block, ahead of the general summary.
+Data is redacted before it is cut, `<` is escaped so a title cannot close the block, and a repository or id is never put in
+a command, query or path before it is checked. One mention keeps at most 2 KiB of UTF-8, cut between characters; the
+mentions together get 6,000 bytes, so five mentions get 1,200 bytes each and the general summary shrinks to the rest of the
+8,000-character digest. A mention that fails or takes over 3 seconds is marked "could not be read" and never fails or
+delays the turn.
+
+The digest is rebuilt for every turn and goes to every backend in its system text, including a resumed CLI session, so the
+mentions of this question reach pacer's agent, Claude Code, Codex and OpenCode alike.
+
 ## Four backends
 
 ### 1. pacer's own agent (`assistant-pacer`)

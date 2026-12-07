@@ -47,6 +47,71 @@ pub mod error {
 ///      "maxLength": 128,
 ///      "minLength": 1
 ///    },
+///    "mentions": {
+///      "type": "array",
+///      "items": {
+///        "oneOf": [
+///          {
+///            "type": "object",
+///            "required": [
+///              "id",
+///              "kind"
+///            ],
+///            "properties": {
+///              "id": {
+///                "type": "string",
+///                "maxLength": 128,
+///                "minLength": 1
+///              },
+///              "kind": {
+///                "type": "string",
+///                "const": "task"
+///              }
+///            },
+///            "additionalProperties": false
+///          },
+///          {
+///            "type": "object",
+///            "required": [
+///              "id",
+///              "kind"
+///            ],
+///            "properties": {
+///              "id": {
+///                "type": "string",
+///                "maxLength": 128,
+///                "minLength": 1
+///              },
+///              "kind": {
+///                "type": "string",
+///                "const": "executor"
+///              }
+///            },
+///            "additionalProperties": false
+///          },
+///          {
+///            "type": "object",
+///            "required": [
+///              "kind",
+///              "repo"
+///            ],
+///            "properties": {
+///              "kind": {
+///                "type": "string",
+///                "const": "repo"
+///              },
+///              "repo": {
+///                "type": "string",
+///                "maxLength": 4096,
+///                "minLength": 1
+///              }
+///            },
+///            "additionalProperties": false
+///          }
+///        ]
+///      },
+///      "maxItems": 5
+///    },
 ///    "requestId": {
 ///      "type": "string",
 ///      "maxLength": 128,
@@ -133,6 +198,8 @@ pub struct AssistantAskParams {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub conversation_id: ::std::option::Option<AssistantAskParamsConversationId>,
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub mentions: ::std::vec::Vec<AssistantAskParamsMentionsItem>,
     #[serde(rename = "requestId")]
     pub request_id: AssistantAskParamsRequestId,
     pub scope: AssistantAskParamsScope,
@@ -183,6 +250,207 @@ impl ::std::convert::TryFrom<&str> for AssistantAskParamsConversationId {
     }
 }
 impl<'de> ::serde::Deserialize<'de> for AssistantAskParamsConversationId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`AssistantAskParamsMentionsItem`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "oneOf": [
+///    {
+///      "type": "object",
+///      "required": [
+///        "id",
+///        "kind"
+///      ],
+///      "properties": {
+///        "id": {
+///          "type": "string",
+///          "maxLength": 128,
+///          "minLength": 1
+///        },
+///        "kind": {
+///          "type": "string",
+///          "const": "task"
+///        }
+///      },
+///      "additionalProperties": false
+///    },
+///    {
+///      "type": "object",
+///      "required": [
+///        "id",
+///        "kind"
+///      ],
+///      "properties": {
+///        "id": {
+///          "type": "string",
+///          "maxLength": 128,
+///          "minLength": 1
+///        },
+///        "kind": {
+///          "type": "string",
+///          "const": "executor"
+///        }
+///      },
+///      "additionalProperties": false
+///    },
+///    {
+///      "type": "object",
+///      "required": [
+///        "kind",
+///        "repo"
+///      ],
+///      "properties": {
+///        "kind": {
+///          "type": "string",
+///          "const": "repo"
+///        },
+///        "repo": {
+///          "type": "string",
+///          "maxLength": 4096,
+///          "minLength": 1
+///        }
+///      },
+///      "additionalProperties": false
+///    }
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum AssistantAskParamsMentionsItem {
+    #[serde(rename = "task")]
+    Task {
+        id: AssistantAskParamsMentionsItemId,
+    },
+    #[serde(rename = "executor")]
+    Executor {
+        id: AssistantAskParamsMentionsItemId,
+    },
+    #[serde(rename = "repo")]
+    Repo {
+        repo: AssistantAskParamsMentionsItemRepo,
+    },
+}
+impl ::std::convert::From<&Self> for AssistantAskParamsMentionsItem {
+    fn from(value: &AssistantAskParamsMentionsItem) -> Self {
+        value.clone()
+    }
+}
+///`AssistantAskParamsMentionsItemId`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 128,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AssistantAskParamsMentionsItemId(::std::string::String);
+impl ::std::ops::Deref for AssistantAskParamsMentionsItemId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AssistantAskParamsMentionsItemId> for ::std::string::String {
+    fn from(value: AssistantAskParamsMentionsItemId) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AssistantAskParamsMentionsItemId {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 128usize {
+            return Err("longer than 128 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for AssistantAskParamsMentionsItemId {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AssistantAskParamsMentionsItemId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::string::String::deserialize(deserializer)?
+            .parse()
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`AssistantAskParamsMentionsItemRepo`
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "type": "string",
+///  "maxLength": 4096,
+///  "minLength": 1
+///}
+/// ```
+/// </details>
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct AssistantAskParamsMentionsItemRepo(::std::string::String);
+impl ::std::ops::Deref for AssistantAskParamsMentionsItemRepo {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &::std::string::String {
+        &self.0
+    }
+}
+impl ::std::convert::From<AssistantAskParamsMentionsItemRepo> for ::std::string::String {
+    fn from(value: AssistantAskParamsMentionsItemRepo) -> Self {
+        value.0
+    }
+}
+impl ::std::str::FromStr for AssistantAskParamsMentionsItemRepo {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 4096usize {
+            return Err("longer than 4096 characters".into());
+        }
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<&str> for AssistantAskParamsMentionsItemRepo {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for AssistantAskParamsMentionsItemRepo {
     fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
     where
         D: ::serde::Deserializer<'de>,
