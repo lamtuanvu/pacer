@@ -507,12 +507,10 @@ test("takeComments hands queued comments to the lease's holder until it confirms
   const first = take();
   expect(first.map(t => t.id)).toEqual([c]);
   expect(seen).toEqual([[gone]]);
-  // Not confirmed: no inbox copy beside the hand-over for a while, then the usual path again.
+  // Not confirmed: no inbox copy beside the hand-over.
+  ctx.now += 5000;
   await deliveryTick(ctx, deps);
   expect(unread(ctx, me)).toEqual([]);
-  ctx.now += 300;
-  await deliveryTick(ctx, deps);
-  expect(unread(ctx, me)).toHaveLength(1);
   expect(take().map(t => t.id)).toEqual([c]);
   expect(unread(ctx, me)).toEqual([]);
   // A comment sent since is handed over by the wait that confirms the first.
@@ -596,4 +594,90 @@ test("N4: with an agent on the view, attention says the comments are not picked 
     ctx.now += 300;
     expect(deriveCanvasAttention(ctx)).toMatchObject([{ title: "Design comments are not picked up yet", detail: `The agent has not picked up ${n === 1 ? "1 comment" : "2 comments"} on “Site” yet. pacer keeps trying.` }]);
   }
+});
+
+// --- Fix round 3 ---
+
+test("N6: comments the holder's wait returned are not sent again; attention waits 1800 s from the first hand-over", async () => {
+  for (const kind of ["task", "session"] as const) {
+    const { ctx, id } = setup(), t = task(ctx, "running"), c = comment(ctx, id);
+    const deps = { ...fakes({ lanes: [t] }), message: inboxed("pull") };
+    const participant = kind === "task" ? `task:${t}` : "external:codex:s1";
+    const a = attach(ctx, id, "base", { kind, ref: kind === "task" ? t : "s", participant });
+    const broken = { ...deps, lane: async () => { throw new Error("lost"); } };
+    await sendBatch(ctx, id, "base", [c], broken);
+    ctx.now += 200;
+    const first = ctx.now;
+    const take = () => takeComments(ctx, id, "base", a.lease).map(x => x.id);
+    expect(take()).toEqual([c]);
+    for (const s of [100, 299, 300, 1000, 1799]) {
+      ctx.now = first + s;
+      await deliveryTick(ctx, deps);
+      expect([deps.calls.lane.length, unread(ctx, participant).length, deriveCanvasAttention(ctx)]).toEqual([0, 0, []]);
+      if (s === 1000) expect(take()).toEqual([c]); // does not push the time back
+    }
+    ctx.now = first + 1800;
+    await deliveryTick(ctx, deps);
+    expect(deriveCanvasAttention(ctx)).toMatchObject([{ title: "Design comments are not confirmed yet", detail: "The agent has not confirmed 1 comment on “Site” yet." }]);
+    expect(deps.calls.lane).toEqual([]);
+  }
+});
+
+test("N6: when the holder leaves, is replaced or ends, the usual rules apply at once", async () => {
+  for (const how of ["detached", "replaced", "ended"] as const) {
+    const { ctx, id } = setup(), t = task(ctx, "running"), c = comment(ctx, id), deps = fakes({ caller: "broker", delegate: undefined });
+    const a = how === "ended" ? attachTask(ctx, id, t) : attach(ctx, id, "base", { kind: "session", ref: "s", participant: "external:local" });
+    await sendBatch(ctx, id, "base", [c], fakes({ delivery: "cap" }));
+    takeComments(ctx, id, "base", a.lease);
+    ctx.now += 400;
+    await deliveryTick(ctx, deps);
+    expect(deriveCanvasAttention(ctx)).toEqual([]);
+    if (how === "detached") detach(ctx, id, "base", a.lease);
+    if (how === "replaced") ctx.now += ATTACH_STALE_S, attach(ctx, id, "base", { kind: "session", ref: "s2", participant: "external:other" });
+    if (how === "ended") updateTask(ctx, t, x => { x.state = "stopped"; });
+    if (how !== "ended") expect(deriveCanvasAttention(ctx)).toHaveLength(1);
+    await deliveryTick(ctx, deps);
+    expect(deriveCanvasAttention(ctx)).toMatchObject([{ title: how === "replaced" ? "Design comments are not picked up yet" : "Design comments are not delivered" }]);
+  }
+});
+
+test("N6: a replacing task gets the handed-over comments on the next tick", async () => {
+  const { ctx, id } = setup(), t = task(ctx, "done"), c = comment(ctx, id), deps = fakes();
+  const a = attach(ctx, id, "base", { kind: "session", ref: "s", participant: "external:local" });
+  await sendBatch(ctx, id, "base", [c], deps);
+  takeComments(ctx, id, "base", a.lease);
+  detach(ctx, id, "base", a.lease);
+  attachTask(ctx, id, t);
+  await deliveryTick(ctx, deps);
+  expect(thread(ctx, id, c)).toMatchObject({ delivery: "delivered", sentTo: `task:${t}` });
+});
+
+test("N7: a handed-over comment resolved before the rest are confirmed can be reopened and sent", async () => {
+  for (const by of ["list", "wait"] as const) {
+    const { ctx, id } = setup(), [c, d] = [comment(ctx, id), comment(ctx, id)], deps = fakes(), seen: string[] = [];
+    const changed: DeliverDeps["changed"] = (ctx, _p, ids) => { expect(canvasDatabase(ctx).inTransaction).toBe(false); seen.push(...ids); };
+    const a = attach(ctx, id, "base", { kind: "session", ref: "s", participant: "external:local" });
+    const b = await sendBatch(ctx, id, "base", [c, d], deps);
+    const got = takeComments(ctx, id, "base", a.lease);
+    setThreadState(ctx, c, "resolved", "human");
+    if (by === "list") confirmComments(ctx, id, "base", a.lease, { threadIds: [c, d] }, { changed });
+    else takeComments(ctx, id, "base", a.lease, { changed, confirm: handOverId(ctx, got)! });
+    expect([c, d].map(x => thread(ctx, id, x).delivery)).toEqual(["draft", "delivered"]);
+    expect(seen.sort()).toEqual([c, d].sort());
+    expect(row(ctx, b).state).toBe("delivered");
+    setThreadState(ctx, c, "open", "human");
+    expect((await sendBatch(ctx, id, "base", [c], deps)).threadIds).toEqual([c]);
+  }
+});
+
+test("N7: a comment resolved while it is being sent does not stay queued under a delivered batch", async () => {
+  const { ctx, id } = setup(), t = task(ctx, "done"), [c, d] = [comment(ctx, id), comment(ctx, id)];
+  const b = await sendBatch(ctx, id, "base", [c, d], fakes());
+  attachTask(ctx, id, t);
+  await deliveryTick(ctx, fakes({ message: async () => {
+    setThreadState(ctx, c, "resolved", "human");
+    return { delivery: "turn_started", message: {} as never };
+  } }));
+  expect(row(ctx, b).state).toBe("delivered");
+  expect([c, d].map(x => thread(ctx, id, x).delivery)).toEqual(["delivered", "delivered"]); // both were in the message
 });

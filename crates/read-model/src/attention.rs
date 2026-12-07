@@ -1415,10 +1415,12 @@ fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
     };
     // The statement does not prepare until the canvas tables exist.
     let Ok(mut stmt) = db.prepare(
-        "SELECT b.project_id, b.view, p.name, MIN(b.at), COUNT(DISTINCT t.id), MAX(b.target)
+        "SELECT b.project_id, b.view, p.name, MIN(b.at), COUNT(DISTINCT t.id), MAX(b.target),
+           MIN(a.lease IS NOT NULL)
          FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id
          JOIN canvas_threads t ON t.batch_id = b.id AND t.delivery = 'queued' AND t.state <> 'resolved'
-         WHERE b.state = 'queued' AND ?1 - b.at >= 300
+         LEFT JOIN canvas_attachments a ON a.project_id = b.project_id AND a.view = b.view AND a.lease = b.handed_to
+         WHERE b.state = 'queued' AND CASE WHEN a.lease IS NULL THEN ?1 - b.at >= 300 ELSE ?1 - b.handed_at >= 1800 END
          GROUP BY b.project_id, b.view ORDER BY b.project_id, b.view",
     ) else {
         return Vec::new();
@@ -1433,7 +1435,12 @@ fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
         };
         let s = if n == 1 { "" } else { "s" };
         let what = format!("{n} comment{s} on “{name}”{place}");
-        let (title, detail) = if r.get::<_, Option<String>>(5)?.is_some() {
+        let (title, detail) = if r.get::<_, bool>(6)? {
+            (
+                "Design comments are not confirmed yet",
+                format!("The agent has not confirmed {what} yet."),
+            )
+        } else if r.get::<_, Option<String>>(5)?.is_some() {
             (
                 "Design comments are not picked up yet",
                 format!("The agent has not picked up {what} yet. pacer keeps trying."),

@@ -6,23 +6,29 @@ import { taskDatabase } from "../tasks/store";
 import type { Ctx } from "../types";
 
 export const DELIVERY_ATTENTION_S = 300;
+/** Comments the view's holder was handed (takeComments): it may work a while before it confirms them. From the first hand-over to it. */
+export const CONFIRM_ATTENTION_S = 1800;
 
-const SQL = `SELECT b.project_id AS project, b.view AS view, p.name AS name, MIN(b.at) AS at, COUNT(DISTINCT t.id) AS n, MAX(b.target) AS holder
+const SQL = `SELECT b.project_id AS project, b.view AS view, p.name AS name, MIN(b.at) AS at, COUNT(DISTINCT t.id) AS n, MAX(b.target) AS holder,
+    MIN(a.lease IS NOT NULL) AS handed
   FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id
   JOIN canvas_threads t ON t.batch_id = b.id AND t.delivery = 'queued' AND t.state <> 'resolved'
-  WHERE b.state = 'queued' AND ? - b.at >= ${DELIVERY_ATTENTION_S}
+  LEFT JOIN canvas_attachments a ON a.project_id = b.project_id AND a.view = b.view AND a.lease = b.handed_to
+  WHERE b.state = 'queued' AND CASE WHEN a.lease IS NULL THEN ?1 - b.at >= ${DELIVERY_ATTENTION_S} ELSE ?1 - b.handed_at >= ${CONFIRM_ATTENTION_S} END
   GROUP BY b.project_id, b.view ORDER BY b.project_id, b.view`;
 
 export function deriveCanvasAttention(ctx: Ctx): AttentionItem[] {
   const db = taskDatabase(ctx);
   // A read never creates the canvas tables.
   if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas_batches'").get()) return [];
-  return db.query<{ project: string; view: string; name: string; at: number; n: number; holder: string | null }, [number]>(SQL).all(ctx.now).map(r => {
+  return db.query<{ project: string; view: string; name: string; at: number; n: number; holder: string | null; handed: number }, [number]>(SQL).all(ctx.now).map(r => {
     const what = `${r.n} comment${r.n === 1 ? "" : "s"} on “${r.name}”${r.view === "base" ? "" : ` (${r.view})`}`;
+    const [title, detail]: [string, string] = r.handed ? ["Design comments are not confirmed yet", `The agent has not confirmed ${what} yet.`]
+      : r.holder ? ["Design comments are not picked up yet", `The agent has not picked up ${what} yet. pacer keeps trying.`]
+      : ["Design comments are not delivered", `${what} did not reach an agent. pacer keeps trying.`];
     return {
       id: `canvas_delivery:${r.project}/${r.view}`, kind: "canvas_delivery", severity: "problem", repo: null,
-      title: r.holder ? "Design comments are not picked up yet" : "Design comments are not delivered",
-      detail: r.holder ? `The agent has not picked up ${what} yet. pacer keeps trying.` : `${what} did not reach an agent. pacer keeps trying.`,
+      title, detail,
       raisedAt: r.at, since: r.at,
       actions: [{ label: "Open canvas", op: "ui.open", params: { view: "canvas", id: r.project } }],
       notify: "important",

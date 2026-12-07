@@ -319,13 +319,12 @@ function retract(ctx: Ctx, batchId: string): void {
 
 const pathTo = (participant: string): DeliveryPath => participant.startsWith("task:") ? "resume" : "session";
 
-/** How long a wait call's hand-over holds back the other paths. */
-const CONFIRM_S = 300;
-/** The agent on the view whose wait call lately returned the batch and has not confirmed it. */
-function handedTo(ctx: Ctx, batch: Batch): string | null {
-  const a = attachmentOf(ctx, batch.projectId, batch.view);
-  if (!a) return null;
-  return canvasDatabase(ctx).query("SELECT 1 FROM canvas_batches WHERE id = ? AND handed_to = ? AND handed_at > ?").get(batch.id, a.lease, ctx.now - CONFIRM_S) ? a.participant : null;
+/** The view's holder, if its wait call returned the batch and it has not confirmed it. A holder that is gone loses the hand-over. */
+function handedTo(ctx: Ctx, batch: Batch, gone: boolean): string | null {
+  const a = attachmentOf(ctx, batch.projectId, batch.view), db = canvasDatabase(ctx);
+  if (gone) db.query("UPDATE canvas_batches SET handed_to = NULL, handed_at = NULL WHERE id = ?").run(batch.id);
+  if (!a || gone) return null;
+  return db.query("SELECT 1 FROM canvas_batches WHERE id = ? AND handed_to = ?").get(batch.id, a.lease) ? a.participant : null;
 }
 
 async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: Thread[], deps: DeliverDeps): Promise<Outcome> {
@@ -333,8 +332,8 @@ async function tryDeliver(ctx: Ctx, project: ProjectRow, batch: Batch, threads: 
   // An earlier attempt's message was taken after all.
   if (prior && taken(prior)) return { path: pathTo(prior.to), target: prior.to };
   const route = chooseRoute(ctx, project.id, batch.view, deps);
-  // The agent's wait call returned the comments: give it time to confirm before sending them another way too.
-  const handed = route.path === "gone" ? null : handedTo(ctx, batch);
+  // The holder's wait call returned the comments: it is working on them, or its next wait returns them again.
+  const handed = handedTo(ctx, batch, route.path === "gone");
   if (handed) return { path: "queued", target: handed, error: PICKUP };
   if (prior && (route.path === "gone" || route.path === "queued" || prior.to !== route.to)) retract(ctx, batch.id);
   if (route.path === "gone") return startTask(ctx, project, batch, threads, deps);
@@ -484,7 +483,7 @@ export function takeComments(ctx: Ctx, projectId: string, view: string, lease: s
       continue;
     }
     retract(ctx, id);
-    db.query("UPDATE canvas_batches SET target = ?, error = ?, handed_to = ?, handed_at = ?, claimed_at = NULL WHERE id = ?").run(a.participant, PICKUP, lease, ctx.now, id);
+    db.query("UPDATE canvas_batches SET target = ?1, error = ?2, handed_at = CASE WHEN handed_to = ?3 THEN handed_at ELSE ?4 END, handed_to = ?3, claimed_at = NULL WHERE id = ?5").run(a.participant, PICKUP, lease, ctx.now, id);
     ids.push(...live);
   }
   return threadsById(ctx, projectId, ids);
@@ -507,14 +506,14 @@ export function confirmComments(ctx: Ctx, projectId: string, view: string, lease
   const changed = db.transaction(() => {
     const rows = db.query<RawBatch, [string, string, string]>("SELECT * FROM canvas_batches WHERE project_id = ? AND view = ? AND handed_to = ? AND state = 'queued'").all(projectId, view, lease);
     return rows.flatMap(row => {
-      const live = db.query<{ id: string }, [string]>("SELECT id FROM canvas_threads WHERE batch_id = ? AND delivery = 'queued' AND state <> 'resolved' ORDER BY rowid").all(row.id).map(t => t.id);
+      const { live, changed } = trim(ctx, row);
       const got = named.includes(row.id) ? live : live.filter(id => seen.threadIds?.includes(id));
-      if (!got.length) return [];
+      if (!got.length) return changed;
       retract(ctx, row.id); // it names threads the agent has
       const rest = live.filter(id => !got.includes(id));
       if (rest.length) db.query("UPDATE canvas_batches SET thread_ids = ? WHERE id = ?").run(JSON.stringify(rest), row.id);
       else db.query("UPDATE canvas_batches SET path = 'session', target = ?, error = NULL, state = 'delivered', delivered_at = ?, claimed_at = NULL WHERE id = ?").run(a.participant, ctx.now, row.id);
-      return setDelivery(ctx, got, "delivered", { from: "queued", ofBatch: row.id, sentTo: a.participant });
+      return [...changed, ...setDelivery(ctx, got, "delivered", { from: "queued", ofBatch: row.id, sentTo: a.participant })];
     });
   }).immediate();
   notify(ctx, deps as DeliverDeps, projectId, changed);
