@@ -13,6 +13,7 @@ import type { BoardState, ProjectState } from "../canvas/scan";
 import type { Screenshot } from "../canvas/screenshot";
 import type { ProjectRow, RevisionRow } from "../canvas/store";
 import { localHuman } from "../messaging/participants";
+import { isExecutorSession } from "../install/role";
 import { spawnRunner } from "../tasks/api";
 import type { Ctx } from "../types";
 import { commandArgs } from "./accounts";
@@ -28,6 +29,9 @@ export interface CanvasDeps extends OpDeps {
   isTTY?: boolean;
 }
 
+/** A planner-delegated executor has no work grant, and its client may not use the operator token: its canvas work runs in this process, under its scope (ruling P3-R9). */
+export const inProcessExecutor = (ctx: Ctx): boolean => isExecutorSession(ctx) && !ctx.env.PACER_WORK_GRANT;
+
 async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps: CanvasDeps): Promise<unknown> {
   deps.onCall?.(op, params);
   assertCallerCanInvoke(ctx, op, params);
@@ -38,7 +42,8 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
     const human = localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY);
     if (human) return callOp(ctx, op, params, { ...deps, participant: human });
   }
-  if (ctx.env.PACER_API === "inprocess") return callOp(ctx, op, params, deps);
+  // An executor is never `human`: its identity comes from its environment.
+  if (ctx.env.PACER_API === "inprocess" || inProcessExecutor(ctx)) return callOp(ctx, op, params, { ...deps, ...(inProcessExecutor(ctx) ? { participant: undefined } : {}) });
   const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
   try {
     return client.kind === "inprocess" ? await callOp(ctx, op, params, deps) : await client.call(op, params);
@@ -62,6 +67,8 @@ async function local(ctx: Ctx, op: string, params: Record<string, unknown>, deps
 async function screenshot(ctx: Ctx, params: Record<string, unknown>, deps: CanvasDeps): Promise<Screenshot> {
   deps.onCall?.("canvas.board.screenshot", params);
   assertCallerCanInvoke(ctx, "canvas.board.screenshot", params);
+  // Requests are answered in this process, so no service is needed: an executor takes it here, under its scope.
+  if (inProcessExecutor(ctx)) return await callOp(ctx, "canvas.board.screenshot", params, { ...deps, participant: undefined }) as Screenshot;
   const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
   try { return await client.call<Screenshot>("canvas.board.screenshot", params); }
   catch (e) { throw e instanceof ApiError && e.hint ? Error(`${e.message}: ${e.hint}`) : e; }

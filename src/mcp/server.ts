@@ -390,7 +390,7 @@ export function createMcpServer(getCtx: () => Ctx, opts: { spawnRunner?: SpawnRu
 
   // The request's own signal reaches the operation, so a wait stops when the client goes away.
   registerCanvasTools(server, async (op, params, signal) => {
-    if (op === "canvas.board.screenshot") {
+    if (op === "canvas.board.screenshot" && !(isExecutorSession(getCtx()) && !getCtx().env.PACER_WORK_GRANT)) {
       // The service runs the browser, on the operator's token: the caller's own scope is checked here first.
       assertCallerCanInvoke(getCtx(), op, params);
       const client = await connectClient(getCtx(), { protocol: 3 }), stop = () => client.close();
