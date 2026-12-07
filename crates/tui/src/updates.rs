@@ -67,7 +67,7 @@ pub fn view(u: &V) -> UpdateView {
             "Waiting for work to finish",
             "warn",
             "…",
-            "The update will start after open work finishes. You can cancel while it waits.",
+            "The update will start after active work finishes. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.",
         ),
         "reserved" => (
             "Preparing update",
@@ -137,7 +137,7 @@ pub fn view(u: &V) -> UpdateView {
         let n = arr(&u["blockers"]).len();
         if n > 0 {
             owned_detail = Some(format!(
-                "Update will install when {n} open item{} finish{}. You can cancel while it waits.",
+                "Update will install when {n} running task{} finish{}. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.",
                 if n == 1 { "" } else { "s" },
                 if n == 1 { "es" } else { "" },
             ));
@@ -458,24 +458,24 @@ mod tests {
 
     /// Same strings as test/view-model-updates.test.ts: the TS and Rust surfaces must agree.
     #[test]
-    fn waiting_detail_offers_cancel_for_none_one_and_many_blockers() {
+    fn waiting_detail_names_the_pause_for_none_one_and_many_blockers() {
         let waiting = |blockers: serde_json::Value| {
             view(&json!({ "phase": "waiting", "actions": ["cancel"], "blockers": blockers })).detail
         };
-        let cancel = "You can cancel while it waits.";
+        let pause = "After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.";
         assert_eq!(
             waiting(json!([])),
-            format!("The update will start after open work finishes. {cancel}")
+            format!("The update will start after active work finishes. {pause}")
         );
         assert_eq!(
             waiting(json!([{ "kind": "task", "id": "t1", "label": "One" }])),
-            format!("Update will install when 1 open item finishes. {cancel}")
+            format!("Update will install when 1 running task finishes. {pause}")
         );
         assert_eq!(
             waiting(
                 json!([{ "kind": "task", "id": "t1", "label": "One" }, { "kind": "session", "id": "s1", "label": "Two" }])
             ),
-            format!("Update will install when 2 open items finish. {cancel}")
+            format!("Update will install when 2 running tasks finish. {pause}")
         );
     }
 }

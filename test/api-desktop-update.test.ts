@@ -18,7 +18,7 @@ import { readUpdate, writeUpdate } from "../src/update/desktop/store";
 import type { Candidate, Installation, UpdateStatus } from "../src/update/desktop/types";
 import { fakeCtx } from "./helpers";
 
-import type { PauseDeps } from "../src/update/desktop/pause";
+import { resumable, type PauseDeps } from "../src/update/desktop/pause";
 const candidate: Candidate = { version: "1.1.0", arch: "aarch64", sha256: "a".repeat(64), signature: "private-signature", url: "https://example.invalid/private-archive", protocolMajors: [3], rollbackCompatible: true, notes: "New release" };
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const fn of cleanups.splice(0)) fn(); });
@@ -940,4 +940,52 @@ test("a workflow root paused by an earlier version is never run as a task", asyn
   await defaultPauseDeps.resume(ctx, root.id);
   expect(readTask(ctx, root.id)!.state).toBe("stopped");
   expect(listTasksWhere(ctx)).toHaveLength(1);
+});
+
+/** A task stopped for an update by 0.21.1 to 0.21.4, as those versions recorded it. */
+function pausedByEarlierVersion(ctx: { pacerHome: string }, resumed: string[]): PauseDeps {
+  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true });
+  writeFileSync(join(ctx.pacerHome, "state/desktop-update-paused.json"), JSON.stringify({ tasks: [{ id: "t-old", at: 1 }] }));
+  return pauseDeps(resumed);
+}
+const pauseDeps = (resumed: string[]): PauseDeps => ({ currentAttempt: () => 1, now: () => 1000, state: () => "stopped", stop: () => { throw new Error("never stops work"); }, resume: async (_c, id) => { resumed.push(id); }, log: () => {} });
+
+test("a task paused by an earlier version waits out the update, then resumes exactly once", async () => {
+  const resumed: string[] = []; let busy = true;
+  const f = fixture({ pause: pauseDeps(resumed), reserve: () => busy ? { reserved: false, blockers: [{ kind: "task", id: "t-x", label: "x" }] } : { reserved: true, blockers: [] } });
+  await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  pausedByEarlierVersion(f.ctx, resumed);
+  await f.runtime.tick(); await f.runtime.tick();
+  expect(resumed).toEqual([]);
+  busy = false; await f.runtime.tick(); await f.runtime.settled();
+  expect(f.runtime.status("desktop").phase).toBe("complete");
+  await f.runtime.tick(); await f.runtime.tick();
+  expect(resumed).toEqual(["t-old"]);
+});
+
+test("cancelling resumes a task paused by an earlier version", async () => {
+  const resumed: string[] = [];
+  const f = fixture({ pause: pauseDeps(resumed), reserve: () => ({ reserved: false, blockers: [{ kind: "task", id: "t-x", label: "x" }] }) });
+  await f.ready();
+  await f.runtime.restart({ ...f.request("restart"), version: "1.1.0", clientId: "native-desktop" });
+  pausedByEarlierVersion(f.ctx, resumed);
+  await f.runtime.tick(); expect(resumed).toEqual([]);
+  await f.runtime.cancel(f.request("cancel")); await f.runtime.tick();
+  expect(resumed).toEqual(["t-old"]);
+});
+
+test("nothing resumes while an update still holds its reservation", async () => {
+  const { reserveIdle, releaseReservation } = await import("../src/update/desktop/admission");
+  const resumed: string[] = [], f = fixture({ pause: pauseDeps(resumed) });
+  await f.ready(); pausedByEarlierVersion(f.ctx, resumed);
+  expect((await reserveIdle(f.ctx, "held")).reserved).toBe(true);
+  await f.runtime.tick(); expect(resumed).toEqual([]);
+  await releaseReservation(f.ctx, "held"); await f.runtime.tick();
+  expect(resumed).toEqual(["t-old"]);
+});
+
+test("work already retried, dismissed or archived, and workflow roots, are never run again", () => {
+  expect(resumable({ kind: "feature" })).toBe(true);
+  for (const task of [{ retriedBy: "t-2" }, { dismissed: true }, { archived: true }, { kind: "workflow-root" }]) expect(resumable(task)).toBe(false);
 });

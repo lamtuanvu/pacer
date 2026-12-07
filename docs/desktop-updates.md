@@ -21,9 +21,7 @@ Connecting the desktop for updates does not require every pacer process to be
 idle. The service's own process tree and enrolled lease trees (including
 delegated `_run` / `_session` work) are covered. Short-lived same-path CLI
 clients (status, hooks, `msg inbox`) do not refuse an install forever;
-`reserveIdle` drains enrolled leases before binaries are replaced. Running
-processes keep their old inode after a bundle replace and are not restarted by
-the replace itself. Only an unrecognized foreign-path pacer binary blocks an
+`reserveIdle` drains enrolled leases before binaries are replaced. Only an unrecognized foreign-path pacer binary blocks an
 install. While an approved update waits for running tasks, Settings → Updates
 shows **Waiting for work to finish** (for example, "Update will install when N
 running tasks finish"), not that automatic updates are unavailable.

@@ -130,6 +130,11 @@ function storedTask(ctx: Ctx, id: string): { state?: unknown; run?: { attempt?: 
   catch { return null; }
 }
 
+/** Never run again work that was already retried, dismissed or archived, nor a workflow's synthetic root (its goal is a placeholder). */
+export function resumable(task: { kind?: string | null; retriedBy?: string; dismissed?: boolean; archived?: boolean }): boolean {
+  return !task.retriedBy && !task.dismissed && !task.archived && task.kind !== "workflow-root";
+}
+
 /** Production wiring, loaded lazily so the desktop update module keeps no static task-engine dependency. */
 export const defaultPauseDeps: PauseDeps = {
   state(ctx, id) { const state = storedTask(ctx, id)?.state; return typeof state === "string" ? state : null; },
@@ -141,8 +146,7 @@ export const defaultPauseDeps: PauseDeps = {
   async resume(ctx, id) {
     const [{ getWork }, { retryWork }, core, { readTask }] = await Promise.all([import("../../dispatch/work"), import("../../core/work"), import("../../core"), import("../../tasks/store")]);
     const task = readTask(ctx, id);
-    // A workflow's synthetic root is not work: running it would start an agent on a placeholder goal.
-    if (!task || task.retriedBy || task.dismissed || task.archived || task.kind === "workflow-root") return;
+    if (!task || !resumable(task)) return;
     if (getWork(ctx, id)) await retryWork(ctx, id, { expectRev: task.rev, requestId: `resume-after-update-${id}-${task.rev}`, feedback: RESUME_NOTE });
     else await core.tasks.retry(ctx, id, { expectRev: task.rev, feedback: RESUME_NOTE }, { delegate: (c, input) => core.tasks.delegate(c, input) });
   },
