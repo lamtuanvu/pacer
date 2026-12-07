@@ -325,11 +325,18 @@ export function deliver(ctx: Ctx, to: string, spawn?: SpawnRunner, o: TurnSource
   const t = readTask(ctx, id);
   if (o.automatic && t?.retriedBy) {
     // Under the lock, so a turn that someone starts on this task meanwhile keeps its messages.
-    const moved = withTaskLock(ctx, id, () => {
-      const now = readTask(ctx, id);
-      if (!now || ["queued", "running"].includes(now.state) || !replacedByRetry(ctx, now)) return undefined;
-      return { to: moveMessagesToRetry(ctx, id) };
-    });
+    let moved: { to: string | null } | undefined;
+    try {
+      moved = withTaskLock(ctx, id, () => {
+        const now = readTask(ctx, id);
+        if (!now || ["queued", "running"].includes(now.state) || !replacedByRetry(ctx, now)) return undefined;
+        return { to: moveMessagesToRetry(ctx, id) };
+      });
+    } catch (e) {
+      // Another change holds the task: the broker tries again.
+      if (e instanceof CoreError && e.code === "conflict") return Promise.resolve({ delivery: "queued" });
+      throw e;
+    }
     if (moved) return moved.to ? deliver(ctx, `task:${moved.to}`, spawn, o) : Promise.resolve({ delivery: "closed" });
   }
   const blocked = turnBlocked(ctx, t, o);

@@ -3,6 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeCtx, tmpDir } from "./helpers";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
+import { validateStrategy } from "../src/config/strategy";
+import { defaultHooks } from "../src/classify/hooks";
+import { runTask } from "../src/tasks/runner";
 import * as policy from "../src/plugins/policy";
 import { issueWorkGrant, registerWork } from "../src/dispatch/work";
 import { answer, retry, review } from "../src/core/tasks";
@@ -315,4 +318,28 @@ test("a retry or a question that lands while an automatic turn is admitted stops
     try { await brokerTick(ctx, { mode, spawnRunner }); } finally { spy.mockRestore(); }
     expect([change, spawned]).toEqual([change, []]);
   }
+});
+
+test("a message sent after the agent exits but before its runner settles the question waits too", async () => {
+  // The runner's clock is fixed when it starts, long before the run ends.
+  const ctx = home(), { spawned, spawnRunner } = runner();
+  ctx.now = Date.now() / 1000 - 600;
+  const s = validateStrategy({ execution: { launch_mode: "headless" }, planner: "claude-code", providers: { "claude-code": {}, codex: {} } }, "test");
+  const t = createTask(ctx, { brief: { goal: "g", repo: tmpDir() }, kind: "feature", requestedExecutor: "codex", timeoutS: 900 });
+  const id = t.id;
+  updateTask(ctx, id, x => { x.origin = "human"; });
+  await runTask(ctx, id, {
+    loadStrategy: () => s, hooks: defaultHooks, spawnRunner,
+    verifyRepo: async () => { put({ ...ctx, now: Date.now() / 1000 }, id, "human", "also handle X"); await Bun.sleep(20); return { files: "" }; },
+    computeStatus: async (c: Ctx) => ({ generatedAt: c.now, strategy: "test", planner: "claude-code", mode: "normal", disabled: false, calendarPace: false, providers: [{ id: "codex", usage: "unmetered", windows: [], binding: null, verdict: "OK", installed: true, stale: false }], executors: { ranked: [], excluded: [] } }),
+    runAttempt: async (c: Ctx, cfg: { id: string }) => {
+      const at = Date.now() / 1000;
+      updateTask(c, id, x => {
+        x.question = { text: "Which blue?", at };
+        x.run = { dir: tmpDir(), attempt: 1, executor: cfg.id, startedAt: at, mode: "new", workdir: tmpDir(), logFile: "/dev/null", agentSession: { id: "sid-1", source: "header" } };
+      });
+      return { exec: { code: 0, stdout: "ok", stderr: "", timedOut: false }, report: "asked", attempt: { executor: cfg.id, model: null, startedAt: ctx.now, endedAt: at, exitCode: 0, timedOut: false, limitHit: false, log: "" } };
+    },
+  } as never);
+  expect([spawned, readTask(ctx, id)!.state, readTask(ctx, id)!.question?.text, bodies(ctx, id)]).toEqual([[], "needs_input", "Which blue?", ["also handle X"]]);
 });
