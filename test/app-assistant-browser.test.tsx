@@ -1440,8 +1440,13 @@ browserTest("settings_assistant_skips_confirm_when_executor_already_saved", asyn
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await openSettings(page, built, "?already-executor");
+    // What the page says about choosing is what it does: no summary is offered here, and the new chat is empty.
+    await page.getByText("Choosing another place here starts a new, empty chat there").waitFor();
+    await page.getByText("To take a summary of one along, choose the place from that chat instead.").waitFor({ timeout: 2000 });
     await page.locator('[data-place="executor:claude-digest"]').getByRole("button", { name: /^New chat here/ }).click();
     await page.locator('[data-place="executor:claude-digest"]').getByText("In use").waitFor();
+    expect(await page.getByRole("group", { name: /along/ }).count()).toBe(0);
+    expect(await page.evaluate(() => (window as any).entryRequests)).toEqual([{ newConversation: true }]);
     expect(await page.locator("dialog[open]").count()).toBe(0);
     expect(await page.evaluate(() => (window as any).settingsCalls.at(-1))).toMatchObject({ account: "claude-digest", backend: "executor" });
     // An agent without a model list of its own keeps the choice of the runner it is set up with.

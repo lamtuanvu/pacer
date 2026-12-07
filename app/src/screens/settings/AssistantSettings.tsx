@@ -55,7 +55,7 @@ export function AssistantSettingsSection() {
   const liveTools = backend === "pacer" || chosen?.liveTools === true;
   return <Section id="assistant" title="Assistant">
     <div className="pc-card pc-stack pc-stack--normal">
-      <p>The assistant answers on one account and never moves to another by itself; its use is counted apart from your tasks. {account ? "Choosing another place starts a new, empty chat there; the chats you have stay where they started." : "It is off until you choose a place."}</p>
+      <p>The assistant answers on one account and never moves to another by itself; its use is counted apart from your tasks. {account ? "Choosing another place here starts a new, empty chat there; the chats you have stay where they started. To take a summary of one along, choose the place from that chat instead." : "It is off until you choose a place."}</p>
       <RunsOn key={account ?? "off"} api={api} rev={rev} inUse="In use" onChanged={reload} onStart={() => { reload(); assistantEntry.ask({ newConversation: true }); }}>
         {runners.length > 0 && <Field label="Agent setup" help="Whose model and settings it uses."><ChoicePicker value={runner ?? ""} disabled={busy} onValueChange={value => void save({ runner: value || null })} options={[{ value: "", label: "The account’s default" }, ...runners.map(r => ({ value: r.id, agent: r.id, label: r.model ? `${r.id} · ${r.model}` : r.id }))]} /></Field>}
       </RunsOn>
