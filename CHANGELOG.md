@@ -4,6 +4,10 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop updates no longer stop your work. Since 0.21.1, an update that waited two minutes stopped running tasks and whole workflows, which could lose them. Updates wait for open work again, and no longer try to keep sessions running while the app is replaced, which could make the update fail.
+
 ## [0.21.4] - 2026-12-07
 
 ### Fixed

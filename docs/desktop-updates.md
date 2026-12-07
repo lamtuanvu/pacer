@@ -147,32 +147,16 @@ and downloads eligible updates automatically by default. Turn off automatic
 downloads to choose when to download; **Check for updates** remains available.
 After the complete package is verified, choose **Restart to update**.
 
-### Updates never wait forever
+### Open work
 
-Work that can survive the swap keeps running: session hosts and runners that
-speak the handover protocol and that started after the installed app was last
-replaced. A process started from an earlier, since-replaced bundle cannot be
-verified by macOS any more, so it is treated like other work below (see [the running-work decision](decisions/2026-11-25-desktop-update-with-running-work.md)).
-Other work gets a grace period, measured on awake time from the first waiting
-check:
+A desktop update waits until open work finishes: tasks, workflows, terminals and
+agent sessions. Nothing keeps running through the swap, because the installer
+deletes the replaced app and macOS can then no longer identify a process started
+from it. Pacer does not stop work to make an update proceed. Finish or close it,
+or choose **Cancel update**.
 
-- **First 2 minutes:** the update waits, and the screen lists what it waits for.
-- **After 2 minutes:** pacer pauses each running task it waits for. It records the
-  task in `state/desktop-update-paused.json`, then stops it. The update then waits
-  only until the task's processes exit. Records of paused or ended tasks and runs
-  of older attempts stop blocking. Orca-bound work stops blocking too, because its
-  worker runs in Orca, not in the pacer app.
-- **After 10 minutes:** nothing blocks the update.
-
-The native helper accepts a reservation only beside survivor leases, so work it
-no longer waits for is removed from the admission state. That happens only when
-the reservation then succeeds.
-
-Once no update is in flight, pacer retries each paused task that is stopped.
-That applies whether the update committed, rolled back or was cancelled, even
-when the desktop is not connected. The retry keeps the worktree and tells the
-agent it was paused for an update. A task still finishing its stop is retried on
-a later pass. A task you restarted yourself is left alone.
+Versions 0.21.1 to 0.21.4 stopped tasks after two minutes of waiting, which could
+lose or corrupt them. Tasks they left paused are retried.
 
 A waiting request whose version is already installed, for example after a
 manual install, clears itself.

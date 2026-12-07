@@ -141,7 +141,8 @@ export const defaultPauseDeps: PauseDeps = {
   async resume(ctx, id) {
     const [{ getWork }, { retryWork }, core, { readTask }] = await Promise.all([import("../../dispatch/work"), import("../../core/work"), import("../../core"), import("../../tasks/store")]);
     const task = readTask(ctx, id);
-    if (!task) return;
+    // A workflow's synthetic root is not work: running it would start an agent on a placeholder goal.
+    if (!task || task.retriedBy || task.dismissed || task.archived || task.kind === "workflow-root") return;
     if (getWork(ctx, id)) await retryWork(ctx, id, { expectRev: task.rev, requestId: `resume-after-update-${id}-${task.rev}`, feedback: RESUME_NOTE });
     else await core.tasks.retry(ctx, id, { expectRev: task.rev, feedback: RESUME_NOTE }, { delegate: (c, input) => core.tasks.delegate(c, input) });
   },
