@@ -8,6 +8,7 @@
 // message is untrusted, schema-validated, bounded, rate-capped and never consent; a board can only
 // speak for its own frame's channel. The selector builder and message validation are the pure
 // functions of bridge-protocol.ts, embedded as text (see the guards in test/canvas-bridge.test.ts).
+import { scriptLiteral } from "./script-literal";
 import { BRIDGE_INIT_TYPE, BRIDGE_VERSION, LIMITS, buildSelector, parseToFrame } from "./bridge-protocol";
 import { REPORT } from "./report-schema";
 
@@ -226,7 +227,7 @@ function onMessage(e) {
 }
 function onInit(e) {
   var d = e.data;
-  if (!e.isTrusted || host === win || e.source !== host || !d || d.t !== ${JSON.stringify(BRIDGE_INIT_TYPE)} || d.v !== ${BRIDGE_VERSION}) return;
+  if (!e.isTrusted || host === win || e.source !== host || !d || d.t !== ${scriptLiteral(BRIDGE_INIT_TYPE)} || d.v !== ${BRIDGE_VERSION}) return;
   e.stopImmediatePropagation();
   if (done) return;
   done = true;
@@ -243,4 +244,4 @@ win.addEventListener("message", onInit, true);
 `;
 
 /** Indentation is dropped: the script is inlined into every board, and no string in it spans lines. */
-export const BRIDGE_SOURCE = `(function(){"use strict";var LIMITS=${JSON.stringify(LIMITS)};var REPORT=${JSON.stringify(REPORT)};var buildSelector=${buildSelector.toString()};var parseToFrame=${parseToFrame.toString()};${BODY}})();`.replace(/\n +/g, "\n");
+export const BRIDGE_SOURCE = `(function(){"use strict";var LIMITS=${scriptLiteral(LIMITS)};var REPORT=${scriptLiteral(REPORT)};var buildSelector=${buildSelector.toString()};var parseToFrame=${parseToFrame.toString()};${BODY}})();`.replace(/\n +/g, "\n");
