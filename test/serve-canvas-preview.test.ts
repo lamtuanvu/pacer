@@ -436,6 +436,18 @@ test("placement is linear time on many comments and ignores a doctype inside a s
   expect((await get(run)).ms).toBeLessThan(500);
   const dense = "<!--".repeat(15_000) + "<!doctype html>";
   expect((await get(dense)).ms).toBeLessThan(500);
+  // `--!>` comments, with and without a far `-->`: each search stops at the comment it skips.
+  const bangs = "<!--a--!>".repeat(7000);
+  for (const body of [`${bangs}<p>x</p>`, `${bangs}<p>x</p><!-- z -->`]) {
+    const r = await get(body);
+    expect(r.ms).toBeLessThan(500);
+    expect(unbridged(r.text)).toBe(body);
+  }
+  // A `>` inside a quoted attribute does not end the head tag.
+  const quoted = `<!doctype html><html data-a='x>y'><head data-b = "a > b"><title>t</title>`;
+  const q = await get(quoted);
+  expect(q.text.startsWith(`<!doctype html><html data-a='x>y'><head data-b = "a > b"><script>`)).toBe(true);
+  expect(unbridged(q.text)).toBe(quoted);
   // `-->` and a doctype inside a script string belong to the script: the bridge stays before it.
   const trap = `<!-- a --><script>var s = "<!-- x --> <!doctype html><head>";</script><p>y</p>`;
   const r = await get(trap);

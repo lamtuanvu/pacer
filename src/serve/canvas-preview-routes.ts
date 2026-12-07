@@ -59,28 +59,36 @@ const SCAN_LIMIT = 64 * 1024;
 
 /** Index after the whitespace and comments at `i`, or -1 when a comment has no end in `p`. Comments end
  *  as the HTML tokenizer reads them: `<!-->` and `<!--->` at once, otherwise at the first `-->` or `--!>`.
- *  Each character is visited a bounded number of times. */
+ *  Every search stops at the terminator it then skips, so the pass is linear in `p`. */
 function skipLead(p: string, i: number): number {
-  let bang = -2; // position of the next `--!>`; -1 means none left (kept so a long run of comments stays linear)
+  const end = /--!?>/g;
   for (;;) {
     while (i < p.length && " \t\n\f\r".includes(p[i]!)) i++;
     if (!p.startsWith("<!--", i)) return i;
     if (p[i + 4] === ">") { i += 5; continue; }
     if (p.startsWith("->", i + 4)) { i += 6; continue; }
-    if (bang !== -1 && bang < i + 4) bang = p.indexOf("--!>", i + 4);
-    const a = p.indexOf("-->", i + 4), b = bang;
-    if (a < 0 && b < 0) return -1;
-    i = a >= 0 && (b < 0 || a < b) ? a + 3 : b + 4;
+    end.lastIndex = i + 4;
+    if (!end.exec(p)) return -1;
+    i = end.lastIndex;
   }
 }
 
-/** Index after the open tag `<name ...>` at `i` (the name ends at whitespace, `/` or `>`), or -1. */
+/** Index after the open tag `<name ...>` at `i` (the name ends at whitespace, `/` or `>`), or -1.
+ *  A `>` inside a quoted attribute value does not end the tag. */
 function openTagEnd(p: string, i: number, name: string): number {
   if (p.slice(i, i + name.length + 1).toLowerCase() !== `<${name}`) return -1;
   const next = p[i + name.length + 1];
   if (next === undefined || !" \t\n\f\r/>".includes(next)) return -1;
-  const gt = p.indexOf(">", i);
-  return gt < 0 ? -1 : gt + 1;
+  let value = false, quote = "";
+  for (let k = i + name.length + 1; k < p.length; k++) {
+    const c = p[k]!;
+    if (quote) { if (c === quote) { quote = ""; value = false; } continue; }
+    if (c === ">") return k + 1;
+    if (value && (c === '"' || c === "'")) quote = c;
+    else if (c === "=") value = true;
+    else if (!" \t\n\f\r".includes(c)) value = false;
+  }
+  return -1;
 }
 
 /** Where the bridge goes: right after the head open tag, else right after the doctype, never before
