@@ -819,7 +819,7 @@ test("a supported update keeps nothing running through the swap and hands over o
   await callOp(f.ctx,"desktop.update.restart",{...f.request("restart"),version:"1.1.0"});
   await f.runtime.tick();await f.runtime.settled();await Bun.sleep(0);
   // 1.0.0 installed (helper and rollback target) and 1.1.0 target both postdate SURVIVOR_LEASES_SINCE.
-  expect(f.reserveOptionsSeen).toEqual([{survivors: false,target:"1.1.0"}]);
+  expect(f.reserveOptionsSeen).toEqual([{survivors: false, force: { level: 1, ignorable: expect.any(Function) },target:"1.1.0"}]);
   expect(f.handovers).toEqual(["complete"]);
   // The reservation is released before runners are asked to hand over, so replacements can start.
   expect(f.handoverAfter).toEqual([["reserve","release"]]);
@@ -901,7 +901,7 @@ test("an update never waits forever: work is paused after the grace period, then
   f.setNow(100 + PAUSE_AFTER_MS / 1000);
   await f.runtime.tick(); await f.runtime.settled();
   expect(stopped).toEqual(["t-20261206-000000-aaaa"]);
-  expect(levels).toEqual([0, 1]);
+  expect(levels).toEqual([1, 1]);
   expect(f.runtime.status("desktop")).toMatchObject({ phase: "complete", current: "1.1.0" });
   // The settled update resumes what it paused, once.
   await f.runtime.tick(); await f.runtime.tick();

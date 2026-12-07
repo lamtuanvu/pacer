@@ -6,16 +6,15 @@ import type { Blocker } from "./types";
 
 /**
  * Desktop updates never wait forever (docs/desktop-updates.md, "Updates never wait forever";
- * docs/decisions/2026-12-06-desktop-updates-never-wait-forever.md). Survivors keep running
- * through the swap. Work that cannot survive gets a grace period, then:
- * - level 1 (after PAUSE_AFTER_MS): running tasks are paused (stopped and recorded here) and
- *   resumed by retry with a note once the update settles. Their leases keep blocking until their
- *   processes exit; stored runs of paused or settled tasks, older attempts and Orca-bound work
- *   stop blocking;
+ * docs/decisions/2026-12-06-desktop-updates-never-wait-forever.md). Confirming the restart stops work:
+ * - level 1 (at once): running tasks and open terminals are recorded and stopped, then retried or
+ *   reopened once the update settles. Leases keep blocking until their processes exit; stored runs of
+ *   paused or settled tasks, older attempts and Orca-bound work stop blocking;
  * - level 2 (after FORCE_AFTER_MS): nothing blocks any more.
  */
-export const PAUSE_AFTER_MS = 120_000;
-export const FORCE_AFTER_MS = 600_000;
+/** Confirming the restart is the consent to stop work, so there is no grace period. */
+export const PAUSE_AFTER_MS = 0;
+export const FORCE_AFTER_MS = 120_000;
 /** How long a paused task may still be settling its stop before resume gives up on it. */
 export const STOP_SETTLE_S = 300;
 export type WaitLevel = 0 | 1 | 2;

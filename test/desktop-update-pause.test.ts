@@ -33,8 +33,7 @@ function fakeDeps(ctx: ReturnType<typeof context>, states: Map<string, string>, 
     log: m => { lines.push(m); } };
 }
 
-test("wait levels escalate from waiting to pausing to never blocking", () => {
-  expect(waitLevel(0)).toBe(0);
+test("work pauses at once, then stops blocking", () => {
   expect(waitLevel(PAUSE_AFTER_MS - 1)).toBe(0);
   expect(waitLevel(PAUSE_AFTER_MS)).toBe(1);
   expect(waitLevel(FORCE_AFTER_MS)).toBe(2);
