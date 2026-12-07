@@ -440,7 +440,11 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       const target = surface.current?.querySelector<HTMLElement>(selector);
       target?.focus({ preventScroll: true });
       // A status that arrived since this effect ran may have taken the target away or left it disabled: the next one still counts as the first.
-      if (target && document.activeElement === target) placed.current = true;
+      if (!target || document.activeElement !== target) return;
+      if (setup || available) { placed.current = true; return; }
+      // The notice only holds focus until the status is in. From the reader's next key or press, where focus goes is theirs.
+      const theirs = () => { placed.current = true; };
+      for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, theirs, { capture: true, once: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [open, onPage, slot, setup, available]);
