@@ -20,7 +20,7 @@ import { assistantPreferences, watchAssistantPreferences, assistantEntry } from 
 import { ComposerMenu } from "./ComposerMenu";
 import { ProposalPrompt } from "./ProposalPrompt";
 import { QueueCards, type QueueHold } from "./QueueCard";
-import { QUEUE_FULL, enqueue, list as listQueue, remove as removeQueued, type QueuedFollowUp } from "./queue";
+import { QUEUE_FULL, enqueue, list as listQueue, mark as markQueued, remove as removeQueued, toHead, type QueuedFollowUp } from "./queue";
 import { Transcript } from "./Transcript";
 import { confirmExecutorTrust } from "./executor-trust";
 import { cardLabel, type ScopeChoice, type StreamFrame, defaultScope, reduceItems, requestId, rowsFor, scopeChoices, stateLine, type Row } from "./model";
@@ -28,10 +28,10 @@ import { followTurn } from "./follow";
 
 interface Status { available: boolean; configured: boolean; account?: string; cli?: AssistantCli; reason?: string; hint?: string }
 /** Why queued follow-ups are not sending: the user stopped the answer, it did not finish, or the last ask failed. A new question clears it. */
-type Hold = { kind: "stopped" } | { kind: "unfinished" } | { kind: "failed"; error: string };
+type Hold = { kind: "stopped" } | { kind: "unfinished" } | { kind: "failed"; itemId: string; error: string };
 /** What `send` reports: whether the service took the question, and why not when an ask failed. */
 interface Sent { sent: boolean; error?: string }
-interface SendOptions { newConversation?: boolean; conversationId?: string; requestId?: string; keepDraft?: boolean; onAccepted?: () => void }
+interface SendOptions { scope?: AssistantScope; newConversation?: boolean; conversationId?: string; requestId?: string; keepDraft?: boolean; onAccepted?: () => void }
 
 /** The turn being followed. `turnId` is null until the service has accepted the question. */
 interface Pending { turnId: string | null; question: string; status: string }
@@ -66,18 +66,29 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   // Bumped whenever the conversation changes or a question is sent, so a slower request started earlier lands nowhere.
   const epoch = useRef(0);
   // A turn the poll limit left running. Reopening the sheet follows it again.
-  const stalled = useRef<{ turnId: string; question: string } | null>(null);
+  const stalled = useRef<{ turnId: string; question: string; chat?: string } | null>(null);
   const conversationRef = useRef<string | undefined>(undefined); conversationRef.current = conversationId;
   // Follow-ups typed while a turn runs, of the chat on screen. Storage holds every chat's; a chat only ever sends its own.
   const [followUps, setFollowUps] = useState<QueuedFollowUp[]>([]);
-  const [hold, setHold] = useState<Hold | null>(null);
-  // True once a turn followed by this page has ended: only then may the queue send by itself. A reloaded page waits for that or for "Send now".
-  const [armed, setArmed] = useState(false);
+  // What holds the queue, and whether a turn of the chat has ended: kept for one chat, so another chat never inherits either.
+  // `armed` is true once a turn followed by this page has ended: only then may the queue send by itself. A reloaded page waits for that or for "Send now".
+  const [chatState, setChatState] = useState<{ chat?: string; hold: Hold | null; armed: boolean }>({ hold: null, armed: false });
+  // Mirrored in a ref so the code that sends reads what was just decided, not the last render's copy.
+  const chatRef = useRef(chatState);
+  const patchChat = useCallback((chat: string | undefined, patch: (now: { hold: Hold | null; armed: boolean }) => Partial<{ hold: Hold | null; armed: boolean }>) => {
+    if (!chat) return;
+    const state = chatRef.current, now = state.chat === chat ? state : { chat, hold: null, armed: false };
+    chatRef.current = { ...now, ...patch(now), chat };
+    setChatState(chatRef.current);
+  }, []);
+  // The follow-up being sent (for the cards), beside `claim`, which is read synchronously.
+  const [claiming, setClaiming] = useState<string | null>(null);
   const [queueNote, setQueueNote] = useState<string | null>(null);
   // The follow-up being sent, so a re-render, a reconnect or "Send now" racing the end of the turn cannot send it twice.
   const claim = useRef<string | null>(null);
   // A question is on its way to the service and its turn is not followed yet.
   const asking = useRef(false);
+  const hold = chatState.chat === conversationId ? chatState.hold : null, armed = chatState.chat === conversationId && chatState.armed;
   // What a screen reader is told, once, when a turn finishes (the log itself announces nothing from a turn).
   const [announcement, setAnnouncement] = useState("");
   const taskId = route.name === "sessions" && route.id ? route.id : null;
@@ -97,7 +108,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     void refresh();
     setScopeValue(previous => defaultScope(choices, previous));
     const left = stalled.current;
-    if (left && !follower.current) { stalled.current = null; setNotice(null); void trackRef.current(left.turnId, left.question); }
+    if (left && !follower.current) { stalled.current = null; setNotice(null); void trackRef.current(left.turnId, left.question, [], left.chat); }
     if (loaded.current || !api) return;
     loaded.current = true;
     // History is kept in the service, so every window shows the same conversation.
@@ -111,7 +122,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       setConversationId(id); setTurns(conversation.turns.filter(t => t.state !== "running"));
       // A turn still running in this conversation (another window, or before a reload) is followed, not hidden.
       const running = conversation.turns[conversation.turns.length - 1];
-      if (running?.state === "running") void trackRef.current(running.id, running.question, running.items);
+      if (running?.state === "running") void trackRef.current(running.id, running.question, running.items, id);
     }).catch(() => undefined);
   }, [open]);
 
@@ -122,13 +133,13 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     follower.current?.abort.abort(); follower.current = null;
     setPending(null); setLive([]);
   }, []);
-  const startConversation = useCallback(() => { detach(); setTurns([]); setConversationId(undefined); setNotice(null); setHold(null); setArmed(false); setQueueNote(null); }, [detach]);
+  const startConversation = useCallback(() => { detach(); setTurns([]); setConversationId(undefined); setNotice(null); setQueueNote(null); }, [detach]);
   useEffect(() => { setFollowUps(conversationId ? listQueue(conversationId) : []); }, [conversationId]);
   // Unmounting also bumps the epoch, so a fetch or question still in flight cannot start a follower afterwards.
   useEffect(() => () => { epoch.current++; stalled.current = null; follower.current?.abort.abort(); follower.current = null; }, []);
 
   /** Follows one turn to its end and then reads it from the service. One follower at a time, and only for the conversation on screen. */
-  const track = useCallback(async (turnId: string, question: string, seed: JournalItem[] = []) => {
+  const track = useCallback(async (turnId: string, question: string, seed: JournalItem[] = [], chat?: string) => {
     if (!api || follower.current?.turnId === turnId) return;
     follower.current?.abort.abort();
     const mine = { turnId, abort: new AbortController() };
@@ -147,13 +158,11 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       if (outcome.settled) {
         setAnnouncement((turn.state === "done" ? turn.answer : stateLine(turn.state, turn.error)) ?? "");
         // Only a finished answer sends the queue on; one the user stopped or that failed leaves it paused.
-        setArmed(true);
-        if (turn.state === "cancelled") setHold(held => held ?? { kind: "stopped" });
-        else if (turn.state === "error" || turn.state === "refused") setHold(held => held ?? { kind: "unfinished" });
-      } else { stalled.current = { turnId, question }; setNotice("The assistant is still working. Reopen the sheet to follow it."); }
+        patchChat(chat, now => ({ armed: true, hold: now.hold ?? (turn.state === "cancelled" ? { kind: "stopped" } : turn.state === "error" || turn.state === "refused" ? { kind: "unfinished" } : null) }));
+      } else { stalled.current = { turnId, question, chat }; setNotice("The assistant is still working. Reopen the sheet to follow it."); }
     } catch (error) { if (own()) setNotice(failure(error)); }
     finally { if (own()) { follower.current = null; setPending(null); setLive([]); void refresh(); } }
-  }, [api, refresh]);
+  }, [api, refresh, patchChat]);
   const trackRef = useRef(track); trackRef.current = track;
 
   const send = useCallback(async (question: string, o: SendOptions = {}): Promise<Sent> => {
@@ -162,17 +171,18 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
     if (o.newConversation) startConversation();
     const mine = ++epoch.current;
     asking.current = true;
-    setNotice(null); setHold(null);
+    setNotice(null);
+    patchChat(o.conversationId ?? conversationId, () => ({ hold: null }));
     setPending({ turnId: null, question: asked, status: "Thinking…" }); setLive([]); setSent(n => n + 1);
     try {
-      const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(o.newConversation ? {} : { conversationId: o.conversationId ?? conversationId }), text: asked, scope, requestId: o.requestId ?? requestId() });
+      const started = await api.call<{ conversationId: string; turnId: string }>("assistant.ask", { ...(o.newConversation ? {} : { conversationId: o.conversationId ?? conversationId }), text: asked, scope: o.scope ?? scope, requestId: o.requestId ?? requestId() });
       asking.current = false;
       o.onAccepted?.();
       // The conversation changed while the service took the question: that turn is not this screen's to follow.
       if (epoch.current !== mine) return { sent: true };
       if (!o.keepDraft) setText("");
       setConversationId(started.conversationId);
-      await track(started.turnId, asked);
+      await track(started.turnId, asked, [], started.conversationId);
       return { sent: true };
     } catch (error) {
       asking.current = false;
@@ -182,14 +192,18 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
       setPending(null); setLive([]); void refresh();
       return { sent: false, error: message };
     }
-  }, [api, conversationId, scope, refresh, status?.available, context?.state.connected, track, startConversation]);
+  }, [api, conversationId, scope, refresh, status?.available, context?.state.connected, track, startConversation, patchChat]);
 
   const stop = () => {
     const turnId = follower.current?.turnId;
     if (!turnId) return;
     // The user chose to stop: what is queued does not go out on its own after this.
-    setHold({ kind: "stopped" });
-    void api?.call("assistant.cancel", { turnId }).catch(() => undefined);
+    const chat = conversationRef.current;
+    patchChat(chat, () => ({ hold: { kind: "stopped" } }));
+    // A turn that had already ended was not stopped by this: nothing is held for it.
+    void api?.call<{ cancelled?: boolean }>("assistant.cancel", { turnId }).then(result => {
+      if (result?.cancelled === false) patchChat(chat, now => now.hold?.kind === "stopped" ? { hold: null } : {});
+    }).catch(() => undefined);
   };
   const sendRef = useRef(send); sendRef.current = send;
   const stopRef = useRef(stop); stopRef.current = stop;
@@ -199,7 +213,7 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   const queueUp = (value: string) => {
     const asked = value.trim(), chat = conversationRef.current;
     if (!asked || !chat) return;
-    if (!enqueue(chat, requestId(), asked)) { setQueueNote(QUEUE_FULL); return; }
+    if (!enqueue(chat, requestId(), asked, scope)) { setQueueNote(QUEUE_FULL); return; }
     setQueueNote(null); setText(""); setFollowUps(listQueue(chat));
     setAnnouncement(`Queued: ${asked}`);
   };
@@ -217,20 +231,31 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   const sendQueued = async (item: QueuedFollowUp, stopFirst = false) => {
     const chat = conversationRef.current;
     if (claim.current || !chat) return;
-    claim.current = item.id; setArmed(false);
-    const release = () => { if (claim.current === item.id) claim.current = null; };
+    claim.current = item.id; setClaiming(item.id); patchChat(chat, () => ({ armed: false }));
+    const release = () => { if (claim.current === item.id) { claim.current = null; setClaiming(null); } };
     try {
       const started = epoch.current;
       if (stopFirst) {
-        if (follower.current) stopRef.current();
-        while ((follower.current || asking.current) && epoch.current === started) await new Promise(resolve => setTimeout(resolve, 25));
+        // A question still on its way has no turn to stop yet: cancel it as soon as its id is known.
+        let cancelled = false;
+        while ((follower.current || asking.current) && epoch.current === started) {
+          if (!cancelled && follower.current) { cancelled = true; stopRef.current(); }
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
         if (epoch.current !== started || conversationRef.current !== chat) return;
       }
-      const result = await sendRef.current(item.text, { conversationId: chat, requestId: item.id, keepDraft: true, onAccepted: () => {
-        removeQueued(chat, item.id); release(); setArmed(false);
+      // Written before the ask leaves: if the page goes away now, the item says it may already have been sent.
+      markQueued(chat, item.id, true);
+      const result = await sendRef.current(item.text, { conversationId: chat, requestId: item.id, scope: item.scope, keepDraft: true, onAccepted: () => {
+        removeQueued(chat, item.id); release(); patchChat(chat, () => ({ armed: false }));
         if (conversationRef.current === chat) setFollowUps(listQueue(chat));
       } });
-      if (!result.sent && result.error) setHold({ kind: "failed", error: result.error });
+      if (!result.sent) {
+        markQueued(chat, item.id, false);
+        // The one that failed is first again, with its error on it, and the queue waits.
+        if (result.error) { toHead(chat, item.id); patchChat(chat, () => ({ hold: { kind: "failed", itemId: item.id, error: result.error! } })); }
+        if (conversationRef.current === chat) setFollowUps(listQueue(chat));
+      }
     } finally { release(); }
   };
   const sendQueuedRef = useRef(sendQueued); sendQueuedRef.current = sendQueued;
@@ -316,14 +341,19 @@ export default function AssistantHost({ route, narrow, repo, repoLabel, onNewTas
   // (a proposal the user set aside with "Reply instead" does not). `claim` keeps this from running twice for one item.
   const connected = !!context?.state.connected;
   useEffect(() => {
-    if (!armed || hold || pending || current || !followUps.length || !available || !connected || claim.current) return;
-    void sendQueuedRef.current(followUps[0]!);
+    // Read fresh: this runs after a render, and what the last render saw may be older than a failure or a stop.
+    const chat = conversationRef.current, now = chatRef.current;
+    if (!chat || now.chat !== chat || !now.armed || now.hold || pending || current || !available || !connected || claim.current) return;
+    const head = listQueue(chat)[0];
+    // An item marked as sending may already have been taken (the page reloaded mid-ask): only "Send now" asks it again.
+    if (head && !head.sending) void sendQueuedRef.current(head);
   }, [armed, hold, pending, current, followUps, available, connected]);
   if (!api) return null;
   const hasCard = proposals.length > 0;
   const queueHold: QueueHold = hold ?? (current ? { kind: "proposal" } : pending || armed ? { kind: "turn" } : !connected ? { kind: "offline" } : { kind: "idle" });
   const queueView = <>
-    <QueueCards items={followUps} hold={queueHold} onSendNow={item => { void sendQueued(item, true); focusComposer(); }} onRemove={unqueue} />
+    <QueueCards items={followUps} hold={queueHold} sending={claiming} sendBlocked={!connected ? "Reconnecting… Send when pacer reconnects." : !available ? "The assistant is unavailable." : claiming ? "Another follow-up is being sent." : undefined}
+      onSendNow={item => { void sendQueued(item, true); focusComposer(); }} onRemove={unqueue} />
     {queueNote && followUps.length > 0 && <p className="pc-assistant-queue__note" role="status">{queueNote}</p>}
   </>;
   const account = status?.account ?? "";

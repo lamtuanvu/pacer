@@ -1,9 +1,17 @@
-/** Follow-ups typed while the assistant answers. They wait in this tab's session storage, each under the chat it was typed in. */
-export interface QueuedFollowUp { id: string; text: string }
+import type { AssistantScope } from "../../../../src/assistant/types";
+
+/**
+ * Follow-ups typed while the assistant answers. They wait in this tab's session storage, each under the chat it was typed in.
+ * `scope` is the context chosen when it was typed (items kept before scopes were stored have none). `sending` is written
+ * before the ask leaves: an item still marked after a reload may already have been taken by the service.
+ */
+export interface QueuedFollowUp { id: string; text: string; scope?: AssistantScope; sending?: boolean }
 
 export const QUEUE_KEY = "pacer.assistant.queue.v1";
 /** The most follow-ups one chat holds. */
 export const QUEUE_LIMIT = 5;
+/** Chats whose queues are kept; the most recently written stay. */
+export const QUEUE_CHATS = 10;
 export const QUEUE_FULL = "Five follow-ups are already waiting.";
 
 type Stored = Record<string, QueuedFollowUp[]>;
@@ -12,6 +20,12 @@ type Stored = Record<string, QueuedFollowUp[]>;
 let memory: Stored = {};
 
 const valid = (item: unknown): item is QueuedFollowUp => !!item && typeof item === "object" && typeof (item as QueuedFollowUp).id === "string" && typeof (item as QueuedFollowUp).text === "string" && !!(item as QueuedFollowUp).id;
+
+const clean = ({ id, text, scope, sending }: QueuedFollowUp): QueuedFollowUp => ({
+  id, text,
+  ...(scope && typeof scope === "object" && typeof (scope as { kind?: unknown }).kind === "string" ? { scope } : {}),
+  ...(sending === true ? { sending: true } : {}),
+});
 
 /** Reads every chat's queue. Anything that is not a list of `{id, text}` is ignored, never thrown. */
 function read(): Stored {
@@ -23,7 +37,7 @@ function read(): Stored {
     const out: Stored = {};
     for (const [chat, items] of Object.entries(parsed)) {
       if (!Array.isArray(items)) continue;
-      const kept = items.filter(valid).slice(0, QUEUE_LIMIT).map(({ id, text }) => ({ id, text }));
+      const kept = items.filter(valid).slice(0, QUEUE_LIMIT).map(clean);
       if (kept.length) out[chat] = kept;
     }
     return out;
@@ -31,6 +45,8 @@ function read(): Stored {
 }
 
 function write(all: Stored): void {
+  const chats = Object.keys(all);
+  if (chats.length > QUEUE_CHATS) all = Object.fromEntries(chats.slice(-QUEUE_CHATS).map(chat => [chat, all[chat]!]));
   memory = all;
   try { sessionStorage.setItem(QUEUE_KEY, JSON.stringify(all)); } catch { /* the in-memory copy serves until storage works */ }
 }
@@ -44,10 +60,10 @@ const put = (all: Stored, chat: string, items: QueuedFollowUp[]): Stored => {
 export function list(chat: string): QueuedFollowUp[] { return read()[chat] ?? []; }
 
 /** Adds a follow-up at the end. Refused (null) when the chat already holds five. */
-export function enqueue(chat: string, id: string, text: string): QueuedFollowUp | null {
+export function enqueue(chat: string, id: string, text: string, scope?: AssistantScope): QueuedFollowUp | null {
   const all = read(), items = all[chat] ?? [];
   if (items.length >= QUEUE_LIMIT) return null;
-  const item = { id, text };
+  const item = clean({ id, text, scope });
   write(put(all, chat, [...items, item]));
   return item;
 }
@@ -56,4 +72,16 @@ export function enqueue(chat: string, id: string, text: string): QueuedFollowUp 
 export function remove(chat: string, id: string): void {
   const all = read();
   write(put(all, chat, (all[chat] ?? []).filter(i => i.id !== id)));
+}
+
+/** Marks a follow-up as about to be asked (or clears the mark once the service refused it). */
+export function mark(chat: string, id: string, sending: boolean): void {
+  const all = read();
+  write(put(all, chat, (all[chat] ?? []).map(i => i.id === id ? clean({ ...i, sending }) : i)));
+}
+
+/** Puts a follow-up first, so the one that failed is the next to be tried. */
+export function toHead(chat: string, id: string): void {
+  const all = read(), items = all[chat] ?? [], item = items.find(i => i.id === id);
+  if (item) write(put(all, chat, [item, ...items.filter(i => i !== item)]));
 }

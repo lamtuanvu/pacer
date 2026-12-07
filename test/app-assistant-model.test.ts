@@ -229,4 +229,38 @@ describe("follow-up queue", () => {
       expect(q.list("m")).toEqual([]);
     } finally { restore(); }
   });
+
+  test("an item keeps its scope and a sending mark, may move to the head, and old items without a scope still read", async () => {
+    reset();
+    try {
+      const q = await import("../app/src/shell/assistant/queue");
+      const scope = { kind: "repo" as const, repo: "/r" };
+      q.enqueue("c1", "a", "one", scope); q.enqueue("c1", "b", "two");
+      expect(q.list("c1")).toEqual([{ id: "a", text: "one", scope }, { id: "b", text: "two" }]);
+      q.mark("c1", "b", true);
+      expect(q.list("c1")[1]).toMatchObject({ id: "b", sending: true });
+      expect(JSON.parse(store.get(q.QUEUE_KEY)!).c1[1].sending).toBe(true);
+      q.mark("c1", "b", false);
+      expect(q.list("c1")[1]!.sending).toBeUndefined();
+      q.toHead("c1", "b");
+      expect(q.list("c1").map(i => i.id)).toEqual(["b", "a"]);
+      store.set(q.QUEUE_KEY, JSON.stringify({ c1: [{ id: "x", text: "old" }, { id: "y", text: "bad scope", scope: 5, sending: "yes" }] }));
+      expect(q.list("c1")).toEqual([{ id: "x", text: "old" }, { id: "y", text: "bad scope" }]);
+    } finally { restore(); }
+  });
+
+  test("storage keeps no empty chats and at most ten, the most recently written", async () => {
+    reset();
+    try {
+      const q = await import("../app/src/shell/assistant/queue");
+      for (let n = 1; n <= 12; n++) q.enqueue(`chat-${n}`, `i${n}`, "t");
+      const kept = Object.keys(JSON.parse(store.get(q.QUEUE_KEY)!));
+      expect(kept).toHaveLength(10);
+      expect(kept).not.toContain("chat-1");
+      expect(kept).toContain("chat-12");
+      store.set(q.QUEUE_KEY, JSON.stringify({ empty: [], other: [{ id: "k", text: "t" }] }));
+      q.remove("other", "nope");
+      expect(JSON.parse(store.get(q.QUEUE_KEY)!)).toEqual({ other: [{ id: "k", text: "t" }] });
+    } finally { restore(); }
+  });
 });

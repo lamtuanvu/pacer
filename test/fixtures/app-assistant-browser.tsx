@@ -99,6 +99,7 @@ const api = { async call(op: string, params: any) {
     if (w.failNextAsk) { const message = w.failNextAsk; w.failNextAsk = null; throw new ApiError("limit", message); }
     // A repeated request id is the same question: the service answers with the turn it already made.
     if (w.askIds[params.requestId]) return w.askIds[params.requestId];
+    if (w.askDelay) await new Promise(r => setTimeout(r, w.askDelay));
     if (runningIds().length) throw new ApiError("busy", "The assistant is still answering the last question.");
     const id = `turn-${++w.askCount}`, conversationId = params.conversationId ?? `conv-${w.askCount}`;
     w.texts[id] = params.text; w.convOf[id] = conversationId; last = params.text; w.asked.push(params);
@@ -116,7 +117,13 @@ const api = { async call(op: string, params: any) {
     if (mode("stall") && !w.stallDone) return running(params.turnId, last);
     return turn(last, params.turnId);
   }
-  if (op === "assistant.cancel") { w.cancelled.push(params.turnId); if (mode("hold")) setTimeout(() => w.finishTurn(params.turnId, "cancelled"), w.cancelDelay ?? 150); return {}; }
+  if (op === "assistant.cancel") {
+    w.cancelled.push(params.turnId);
+    // `cancelResult` set by the page: the service says the turn had already ended, and the page ends it itself.
+    if (w.cancelResult) return w.cancelResult;
+    if (mode("hold")) setTimeout(() => w.finishTurn(params.turnId, "cancelled"), w.cancelDelay ?? 150);
+    return { cancelled: true };
+  }
   if (op === "assistant.card.refresh") { w.refreshes.push(params); w.refreshed = true; return {}; }
   if (op === "assistant.card.record") { w.recorded.push(params); if (mode("recordfail") && params.state === "done") throw new Error("offline"); return {}; }
   // `?failretry`: the first retry is refused; `?recordfail`: the service cannot record a finished card.
