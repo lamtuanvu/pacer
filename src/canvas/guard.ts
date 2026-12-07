@@ -87,7 +87,7 @@ function sheets(root, all) {
     }
     if (s.rule !== rule) s.textContent = s.rule = rule;
     if (s.media !== m) s.media = m;
-    if (n !== s) e.after(s);
+    if (!s.isConnected) e.after(s);
   });
 }
 var SHEET = "meta[rel~=stylesheet i][href]:not([rel~=alternate i],[href=''])";

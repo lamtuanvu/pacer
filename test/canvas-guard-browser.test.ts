@@ -46,6 +46,9 @@ const BOARDS: Record<string, string> = {
   sheets: `<head><link id=t rel=stylesheet href="system/a.css"><link rel=stylesheet disabled id=off href="system/off.css">
     <link rel="stylesheet preload" href="system/token.css"><link rel=stylesheet media=print href="system/late.css" onload="this.media='all'"></head>
     <p id=p>x</p><script>window.first = getComputedStyle(p).color; window.css = function (k) { return getComputedStyle(p)[k]; }</script>`,
+  // A script that keeps its link last in head must not make the stand-in style chase it.
+  keeper: `<head><link id=t rel=stylesheet href="system/a.css"><script>window.rounds = 0; new MutationObserver(function () { rounds++; if (document.head.lastElementChild !== t) document.head.append(t); }).observe(document.head, { childList: true }); document.head.append(t);</script></head>
+    <p id=p>x</p>`,
   events: `<a id=x href="#no" onclick="return false">x</a><a id=y href="#yes">y</a><a id=z href="http://127.0.0.1:1/">z</a><script>
     var seen = []; ["my-click", "mouseenter"].forEach(function (k) { z.addEventListener(k, function () { seen.push(k); }); z.dispatchEvent(new Event(k)); });
     x.click(); var no = location.hash; y.addEventListener("click", function (e) { seen.push(e.button, e.defaultPrevented); }); y.click();
@@ -174,5 +177,17 @@ browserTest("a board's own stylesheets can be switched, disabled, waited for and
     expect(await made("system/made.css")).toBe("load"); await until("paddingTop", "7px");
     await frame.evaluate("made.remove()"); await until("paddingTop", "0px");
     expect(await made("system/missing.css")).toBe("error");
+  } finally { await close(); }
+}, 30000);
+
+browserTest("a board that keeps its stylesheet link last in head does not start an endless loop", async () => {
+  const { frame, close } = await open("keeper");
+  try {
+    await Bun.sleep(1000);
+    const first = await frame.evaluate("rounds") as number;
+    await Bun.sleep(500);
+    expect({ settled: await frame.evaluate("rounds"), first }).toEqual({ settled: first, first });
+    expect(first).toBeLessThan(20);
+    expect(await frame.evaluate("getComputedStyle(p).color")).toBe("rgb(1, 1, 1)");
   } finally { await close(); }
 }, 30000);
