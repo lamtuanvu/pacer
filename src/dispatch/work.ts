@@ -1,3 +1,5 @@
+import { workOptionsSchema } from "@pacer/protocol-schema/client/params/dispatch-work";
+export { workOptionsSchema } from "@pacer/protocol-schema/client/params/dispatch-work";
 import { visibleTaskState } from "../tasks/types";
 import { taskAccountModel } from "../tasks/account-model";
 import { createHash, randomBytes } from "node:crypto";
@@ -5,28 +7,17 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { CoreError } from "../core/errors";
-import { readTask, touchTask, updateTask } from "../tasks/store";
+import { readTask, touchTask } from "../tasks/store";
 import type { TaskRecord,AttemptUsage,AttemptTokens } from "../tasks/types";
 import { attemptsWithTokens,itemsFromIndex,itemsOf,rollupTokens,type TokenItem } from "../tokens/rollup";
 import { unknownTokens } from "../tokens/extract";
 import type { Ctx } from "../types";
-import { requirementsSchema, preferencesSchema } from "./types";
 import { appendWorkEvent, boundedJson, dispatchDatabase } from "./store";
 import { pidAlive } from "../link/pid";
 import { isEngineOwnedKind } from "../tasks/engine-owned";
 import { visibleOnOrdinarySurface } from "../workflow/ordinary-visibility";
 import { isRunStepRecord, loadRunStepIndex } from "../workflow/ordinary-list";
 
-export const workOptionsSchema = z.object({
-  requirements: requirementsSchema.default({}), preferences: preferencesSchema.default({models:[], strengths:[]}), model: z.string().min(1).max(256).optional(),
-  kind: z.string().min(1).max(128).optional(), difficulty: z.enum(["simple","standard","complex"]).default("standard"),
-  delegationEnforcement: z.enum(["strict","cooperative"]).default("strict"),
-  allowDelegation: z.boolean().default(false), maxDepth: z.number().int().min(1).max(10).default(3),
-  maxDescendants: z.number().int().min(1).max(1000).default(20), maxConcurrent: z.number().int().min(1).max(64).default(4),
-  maxAttempts: z.number().int().min(1).max(20).default(3),
-  priority: z.number().int().min(-100).max(100).default(0), expiresAt: z.number().positive().optional(),
-  estimatePct: z.number().min(0).max(100).default(0),
-}).strict();
 export type WorkOptions = z.infer<typeof workOptionsSchema>;
 export interface WorkNode {taskId:string; parentId:string|null; rootId:string; depth:number; options:WorkOptions; dependencies:string[]}
 interface NodeRow {task_id:string;parent_id:string|null;root_id:string;depth:number;options:string;dependencies:string}

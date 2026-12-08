@@ -1,10 +1,11 @@
+import { MSG_KINDS, RELATIONS, messagingOverrideSchema, ruleSchema } from "@pacer/protocol-schema/client/params/messaging-types";
+export { MSG_KINDS, RELATIONS, messagingOverrideSchema, participantSchema, ruleSchema } from "@pacer/protocol-schema/client/params/messaging-types";
 import { z } from "zod";
 import { CoreError } from "../core/errors";
 
-export const MSG_KINDS = ["message", "question", "answer", "report", "nudge", "close"] as const;
 export type MsgKind = typeof MSG_KINDS[number];
 export type ParticipantKind = "human" | "external" | "launched" | "broker";
-export const RELATIONS = ["self", "parent", "child", "sibling", "descendant", "ancestor", "top_peer", "same_tree", "run_peer", "none"] as const;
+
 export type Relation = typeof RELATIONS[number];
 export type MsgStatus = "held" | "pending" | "delivered" | "read";
 
@@ -14,24 +15,6 @@ export interface Message {
   createdAt: number; deliveredAt: number | null; readAt: number | null; turnId: string | null;
 }
 
-export const participantSchema = z.string().regex(/^(human|broker|external:[A-Za-z0-9._:-]{1,128}|task:t-\d{8}-\d{6}-[0-9a-f]{4})$/);
-const kindMatch = z.enum(["human", "external", "launched", "broker", "any"]);
-export const ruleSchema = z.object({
-  effect: z.enum(["allow", "deny"]),
-  from_kind: kindMatch.optional(),
-  to_kind: kindMatch.optional(),
-  from_position: z.enum(["top", "child", "any"]).optional(),
-  relation: z.union([z.literal("any"), z.array(z.enum(RELATIONS)).min(1)]).optional(),
-  kinds: z.array(z.enum(MSG_KINDS)).min(1).optional(),
-  repo: z.string().min(1).optional(),
-  executor: z.string().min(1).optional(),
-  grant: z.enum(["required", "not_required"]).optional(),
-  limits: z.object({
-    per_minute: z.number().int().positive().optional(),
-    max_bytes: z.number().int().positive().max(1 << 20).optional(),
-    confirm: z.boolean().optional(),
-  }).strict().optional(),
-}).strict();
 export type Rule = z.infer<typeof ruleSchema>;
 
 export const messagingConfigSchema = z.object({
@@ -64,15 +47,6 @@ export type MessagingConfig = z.infer<typeof messagingConfigSchema>;
 /** Whether tasks a human starts are registered as managed work by default (`grants.user_started_tasks`). */
 export const userStartedGrants = (config?: MessagingConfig): boolean => (config?.grants.user_started_tasks ?? "on") === "on";
 
-export const messagingOverrideSchema = z.object({
-  rules: z.array(ruleSchema).max(50).optional(),
-  max_turns: z.number().int().positive().max(10000).optional(),
-  liveness: z.object({
-    interval_s: z.number().int().min(10).optional(),
-    max_nudges: z.number().int().min(0).optional(),
-    escalate_after_s: z.number().int().min(10).optional(),
-  }).strict().optional(),
-}).strict();
 export type MessagingOverride = z.infer<typeof messagingOverrideSchema>;
 
 export function parseMessagingConfig(raw: unknown): MessagingConfig {

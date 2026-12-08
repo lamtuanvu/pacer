@@ -6,8 +6,9 @@ import { createHash } from "node:crypto";
 import type { Ctx } from "../types";
 import { canvasDatabase } from "./store";
 import { line } from "./text";
+import { FINDING_SEVERITIES } from "@pacer/protocol-schema/client/params/canvas";
 
-export const FINDING_SEVERITIES = ["block", "warn", "info"] as const;
+export { FINDING_SEVERITIES };
 export type FindingSeverity = (typeof FINDING_SEVERITIES)[number];
 export const FINDING_MESSAGE_MAX = 500;
 export const FINDING_RULE_MAX = 128;

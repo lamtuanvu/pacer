@@ -9,33 +9,24 @@
 // an attachment proves it with its lease (two sessions of one agent share a participant) and its
 // participant; only canvas.attach ever returns the lease. To anyone but the person, comments not sent yet
 // do not exist.
+import { OP_SCHEMAS } from "@pacer/protocol-schema/client/ops";
 import { z } from "zod";
 import type { OpDef, OpDeps } from "./ops";
-import { assertCanvasCall, boardId, op, projectId, requireProject, seesThread, seesView, sentToCaller, view, type Access } from "./ops-canvas";
+import { assertCanvasCall, op, projectId, requireProject, seesThread, seesView, sentToCaller, view, type Access } from "./ops-canvas";
 import type { Ctx } from "../types";
 import { CoreError } from "../core/errors";
 import { callerParticipant } from "../messaging/participants";
 import { byRequest } from "../messaging/store";
 import { readMessages } from "../messaging/turns";
-import { anchorSchema } from "../canvas/anchor";
 import { attach, attachmentByLease, attachmentOf, detach, heldByTask, listAttachments, markWaiting, type Attachment } from "../canvas/attach";
 import {
-  addThread, agentThread, COMMENT_TEXT_LIMIT, getThread, listThreads, PROJECT_THREAD_LIMIT, replyThread, setDelivery, setThreadState, type Thread,
+  addThread, agentThread, getThread, listThreads, replyThread, setDelivery, setThreadState, type Thread,
 } from "../canvas/comments";
 import { confirmComments, deliverDeps, handOverId, sendBatch, sendThreads, sendToNewAgent, takeComments, type Batch, type DeliverDeps } from "../canvas/deliver";
 import { commentChanges, publishAttachment, publishThreads } from "../canvas/publish";
 import { projectState } from "../canvas/scan";
 import { canvasDatabase, getProject, listRevisions } from "../canvas/store";
 
-const threadId = z.string().regex(/^cth_[a-z2-7]{10}$/);
-const lease = z.string().regex(/^cat_[a-z2-7]{10}$/);
-/** Batch ids joined with "."; long enough for a project's every thread sent on its own. */
-const handOver = z.string().max(32_000).regex(/^cbt_[a-z2-7]{10}(\.cbt_[a-z2-7]{10})*$/);
-const revision = z.string().regex(/^[0-9a-f]{64}$/);
-const text = z.string().min(1).max(COMMENT_TEXT_LIMIT);
-const expectRev = z.number().int().nonnegative();
-/** Made by the client, once per comment: a call repeated because its answer was lost stores nothing more. */
-const requestId = z.string().min(1).max(128);
 
 const PAGE = 500;
 const WAIT_POLL_MS = 500;
@@ -168,9 +159,7 @@ async function sendAsWritten(ctx: Ctx, me: string, thread: Thread, deps: OpDeps)
 }
 
 export const canvasCommentOps: Record<string, OpDef> = {
-  "canvas.attach": op({
-    description: "Attach the calling agent to a view of a canvas project (default: the caller's own view, else base), so the person's comments reach it. Returns the attachment with its lease, which canvas.comment.wait and canvas.detach take; attaching again with the lease renews it. A view held by a live attachment returns conflict; one not renewed for 60 s is replaced. Executors attach only to their own view.",
-    params: z.object({ id: projectId, view: view.optional(), lease: lease.optional() }),
+  "canvas.attach": op({ ...OP_SCHEMAS["canvas.attach"],
     handler: async (ctx, p, deps) => {
       const access = requireProject(ctx, p.id);
       const me = callerParticipant(ctx, deps).id;
@@ -185,9 +174,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
       return { attachment };
     },
   }),
-  "canvas.detach": op({
-    description: "Release the caller's attachment. Takes the lease canvas.attach returned; a lease that is no longer held is not an error.",
-    params: z.object({ id: projectId, lease, view: view.optional() }),
+  "canvas.detach": op({ ...OP_SCHEMAS["canvas.detach"],
     handler: async (ctx, p, deps) => {
       requireProject(ctx, p.id);
       const me = callerParticipant(ctx, deps).id;
@@ -198,13 +185,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
       return { detached: true };
     },
   }),
-  "canvas.comment.list": op({
-    description: "A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own, and those sent to them from another.",
-    params: z.object({
-      id: projectId, board: boardId.optional(), state: z.enum(["open", "addressed", "resolved"]).optional(),
-      delivery: z.enum(["draft", "queued", "delivered", "read", "addressed"]).optional(),
-      lease: lease.optional(), after: threadId.optional(), limit: z.number().int().min(1).max(PAGE).optional(),
-    }),
+  "canvas.comment.list": op({ ...OP_SCHEMAS["canvas.comment.list"],
     handler: async (ctx, p, deps) => {
       const access = requireProject(ctx, p.id);
       const me = callerParticipant(ctx, deps).id;
@@ -229,9 +210,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
       return { threads: reader === null ? page : reread(ctx, page, me), more: all.length > limit };
     },
   }),
-  "canvas.comment.add": op({
-    description: "Add a comment thread at a place on a board; only for the person. It stays a draft until canvas.comment.send, or is sent at once when the project's send_mode is immediate (batch then says how it was delivered). A call repeated with the same request_id, which the client makes, returns the thread it already added.",
-    params: z.object({ id: projectId, anchor: anchorSchema, text, request_id: requestId.optional() }),
+  "canvas.comment.add": op({ ...OP_SCHEMAS["canvas.comment.add"],
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.comment.add", p, deps);
       requireProject(ctx, p.id);
@@ -241,9 +220,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
       return sendAsWritten(ctx, PERSON, addThread(ctx, p.id, p.anchor, p.text, PERSON, p.request_id), deps);
     },
   }),
-  "canvas.comment.reply": op({
-    description: "Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision. A call repeated with the same request_id, which the client makes, adds nothing.",
-    params: z.object({ thread: threadId, text, lease: lease.optional(), expect_rev: expectRev.optional(), request_id: requestId.optional() }),
+  "canvas.comment.reply": op({ ...OP_SCHEMAS["canvas.comment.reply"],
     handler: async (ctx, p, deps) => {
       const me = callerParticipant(ctx, deps).id;
       const { thread, access } = requireThread(ctx, p.thread, me);
@@ -253,9 +230,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
       return sendAsWritten(ctx, me, replied, deps);
     },
   }),
-  "canvas.comment.setState": op({
-    description: "Set a comment thread's state. Agents may only mark it addressed, naming as revision the content hash of a recorded revision of the thread's board; resolving and reopening are for the person. Takes an optional expect_rev, the thread's revision.",
-    params: z.object({ thread: threadId, state: z.enum(["open", "addressed", "resolved"]), revision: revision.optional(), expect_rev: expectRev.optional() }),
+  "canvas.comment.setState": op({ ...OP_SCHEMAS["canvas.comment.setState"],
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.comment.setState", p, deps);
       const me = callerParticipant(ctx, deps).id;
@@ -275,9 +250,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
       return { thread: shown(changed, me) ?? changed };
     },
   }),
-  "canvas.comment.send": op({
-    description: "Send draft comment threads to the agent on their view; only for the person. Sends every unresolved draft, or only one view's or the named threads. new_agent starts a new task for them instead, also taking comments still queued for an agent that did not pick them up; they must then be on one view. Returns one batch per view with the path it took; a batch no agent can take now stays queued with the reason and is retried.",
-    params: z.object({ id: projectId, view: view.optional(), threads: z.array(threadId).min(1).max(PROJECT_THREAD_LIMIT).optional(), new_agent: z.boolean().optional() }),
+  "canvas.comment.send": op({ ...OP_SCHEMAS["canvas.comment.send"],
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.comment.send", p, deps);
       requireProject(ctx, p.id);
@@ -298,9 +271,7 @@ export const canvasCommentOps: Record<string, OpDef> = {
       return { batches, threads: reread(ctx, chosen, PERSON) };
     },
   }),
-  "canvas.comment.wait": op({
-    description: "Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.",
-    params: z.object({ id: projectId, lease, view: view.optional(), confirm: handOver.nullish(), timeout_s: z.number().int().min(1).max(3000).optional() }),
+  "canvas.comment.wait": op({ ...OP_SCHEMAS["canvas.comment.wait"],
     handler: async (ctx, p, deps) => {
       const timeoutS = p.timeout_s ?? 600;
       const until = Date.now() + timeoutS * 1000;

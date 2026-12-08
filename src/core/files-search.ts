@@ -1,3 +1,5 @@
+import { filesSearchInputSchema } from "@pacer/protocol-schema/client/params/core-files-search";
+export { filesSearchInputSchema } from "@pacer/protocol-schema/client/params/core-files-search";
 import { lstat } from "node:fs/promises";
 import { z } from "zod";
 import { openReadOnlyStore, runningTasksReadOnly } from "../dispatch/readonly";
@@ -7,11 +9,6 @@ import { listRepos } from "./repos";
 import { progressBase, type TaskRecord } from "../tasks/types";
 import type { Ctx } from "../types";
 
-export const filesSearchInputSchema = z.strictObject({
-  query: z.string().min(1).max(200),
-  repo: z.string().min(1).max(512).optional(),
-  limit: z.number().int().min(1).max(50).optional(),
-});
 export type FilesSearchInput = z.input<typeof filesSearchInputSchema>;
 
 export interface FileMatch {

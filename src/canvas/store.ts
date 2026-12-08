@@ -27,7 +27,8 @@ export interface ProjectRow {
   /** `immediate` sends each comment as the person writes it; `batch` (the default) waits for "Send". */
   sendMode: SendMode;
 }
-export const SEND_MODES = ["batch", "immediate"] as const;
+export { SEND_MODES } from "@pacer/protocol-schema/client/params/canvas";
+import { SEND_MODES } from "@pacer/protocol-schema/client/params/canvas";
 export type SendMode = (typeof SEND_MODES)[number];
 /** `indexError`: this view's own canvas.json could not be read (its last good entries are used). */
 export interface ViewRow { projectId: string; view: string; root: string; taskId: string | null; state: "ok" | "missing"; indexError?: string | null }

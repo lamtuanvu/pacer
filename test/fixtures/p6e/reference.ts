@@ -15,6 +15,7 @@ function load(path: string, names: string[], deps: Record<string, any>) {
       readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"),
     )
     .replace(/^import[\s\S]*?;\n/gm, "")
+    .replace(/^export \{[^}]*\} from [^\n]*\n/gm, "")
     .replace(/\bexport /g, "");
   return Function(
     ...Object.keys(deps),
@@ -32,8 +33,21 @@ const error = (e: any) => {
   };
 };
 const hostsCfg = load("src/config/hosts.ts", ["canonical", "repoKey"], {});
-const { AGENTS } = load("src/config/agent-id.ts", ["AGENTS"], {});
-const runnerId = load("src/config/runner-id.ts", ["parseRunnerId"], { AGENTS });
+const { AGENTS } = load(
+  "packages/protocol-schema/src/client/params/config-agent-id.ts",
+  ["AGENTS"],
+  {},
+);
+const clientConsts = load(
+  "packages/protocol-schema/src/client/params/clients-registry.ts",
+  ["CLIENT_KINDS", "NOTIFICATION_ALERTS", "NOTIFICATION_PERMISSIONS"],
+  {},
+);
+const runnerId = load(
+  "packages/protocol-schema/src/client/params/config-runner-id.ts",
+  ["parseRunnerId"],
+  { AGENTS },
+);
 const { AGENT_BINS } = load("src/install/detection.ts", ["AGENT_BINS"], {});
 const { awaitsAnswer } = load("src/tasks/types.ts", ["awaitsAnswer"], {});
 const taskFns = load(
@@ -94,7 +108,7 @@ export async function reference(c: any): Promise<any> {
       const api = load(
         "src/clients/registry.ts",
         ["register", "heartbeat", "list", "activeNotifier"],
-        { ...memory, z, randomUUID: () => id },
+        { ...memory, z, randomUUID: () => id, ...clientConsts },
       );
       const results = [];
       for (const a of c.actions) {

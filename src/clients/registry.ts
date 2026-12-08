@@ -1,3 +1,5 @@
+import { CLIENT_KINDS, NOTIFICATION_ALERTS, NOTIFICATION_PERMISSIONS } from "@pacer/protocol-schema/client/params/clients-registry";
+export { CLIENT_KINDS, NOTIFICATION_ALERTS, NOTIFICATION_PERMISSIONS } from "@pacer/protocol-schema/client/params/clients-registry";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
@@ -5,9 +7,6 @@ import { CoreError } from "../core/errors";
 import { readJson, writeJsonAtomic } from "../fsutil";
 import type { Ctx } from "../types";
 
-export const CLIENT_KINDS = ["app", "desktop", "orca", "tui", "status", "tray", "cli"] as const;
-export const NOTIFICATION_PERMISSIONS = ["not_determined", "denied", "authorized", "provisional", "ephemeral", "unsupported"] as const;
-export const NOTIFICATION_ALERTS = ["none", "banner", "alert"] as const;
 const LEASE_S = 30;
 const LAPSE_S = 45;
 export interface RegisterOptions {

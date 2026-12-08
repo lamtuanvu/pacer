@@ -10,6 +10,9 @@
 // `approved` needs the `human` participant and is recorded in the service against the board's
 // content (ADR 0033 decision 8). As caller-policy.ts notes, this is not a hard boundary
 // against a same-user agent that reads the operator token.
+import { OP_SCHEMAS } from "@pacer/protocol-schema/client/ops";
+import { boardId, projectId, view } from "@pacer/protocol-schema/client/params/canvas";
+export { boardId, projectId, view };
 import { z } from "zod";
 import {
   closeSync, constants, fchmodSync, fstatSync, fsyncSync, readSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync,
@@ -26,14 +29,14 @@ import { callerParticipant } from "../messaging/participants";
 import { readTask } from "../tasks/store";
 import { publish } from "../link/publish";
 import { ASSET_FILE_LIMIT, BOARD_FILE_LIMIT, readBoardFile, readIndexFile, resolveInProject } from "../canvas/files";
-import { BOARD_STATUSES, canvasIndexSchema, type BoardEntry, type CanvasIndex } from "../canvas/schema";
+import { canvasIndexSchema, type BoardEntry, type CanvasIndex } from "../canvas/schema";
 import { boardKey, forgetProjectState, projectState, scanProject, writeProjectIndex, type BoardState, type ProjectState } from "../canvas/scan";
 import {
   bumpProject, clearApproval, closeProject, getProject, listProjects, listRevisions, openProject, readBlob, recordApproval, recordRevision,
-  SEND_MODES, setSendMode,
+  setSendMode,
   type ProjectRow,
 } from "../canvas/store";
-import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
+import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
 import { forgetReports, requestReport, type ReportOptions } from "../canvas/report";
 import { dropFindings, FINDINGS_BLOCK, gateBoard, gateRefusal, listFindings, projectCheckers, projectKinds, runChecks } from "../canvas/check";
@@ -47,12 +50,13 @@ const COMMENTS_FILE = "comments.json";
 
 export const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
 
-export const projectId = z.string().regex(/^cnv_[a-z2-7]{10}$/);
-export const boardId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
-export const view = z.string().regex(VIEW_PATTERN);
-const absPath = z.string().min(1).max(4096).refine(p => isAbsolute(p) && !p.includes("\0"), "must be an absolute path");
-const expectRev = z.number().int().nonnegative();
-const hash = z.string().regex(/^[0-9a-f]{64}$/);
+
+/** The platform absolute-path rule. The package schema only pre-checks the syntax (it cannot import node:path); this is the check that counts, with main's error shape (invalid_input, "<field>: must be an absolute path"). */
+const requireAbsolute = <P extends z.ZodTypeAny>(schema: P, field: string): P =>
+  schema.superRefine((v, c) => {
+    const p = (v as Record<string, unknown>)[field];
+    if (typeof p === "string" && !isAbsolute(p)) c.addIssue({ code: "custom", path: [field], message: "must be an absolute path" });
+  }) as unknown as P;
 
 const INDEX_FILE = "canvas.json";
 const DEFAULT_ASSETS = "system";
@@ -307,10 +311,10 @@ function boardFor(ctx: Ctx, p: { id: string; board: string; view?: string }): { 
   return { project: state.project, board };
 }
 
-const renderParams = z.object({ id: projectId, board: boardId, view: view.optional(), viewport: z.object({ w: z.number().int().min(1).max(4096), h: z.number().int().min(1).max(8192) }).optional(), theme: z.enum(["light", "dark"]).optional() });
+type RenderParams = z.infer<(typeof OP_SCHEMAS)["canvas.board.report"]["params"]>;
 
 /** What a caller wants rendered, with the board's own size and light unless it says otherwise. */
-function renderArgs(ctx: Ctx, p: z.infer<typeof renderParams>): [Ctx, string, string, ReportOptions] {
+function renderArgs(ctx: Ctx, p: RenderParams): [Ctx, string, string, ReportOptions] {
   const { board } = boardFor(ctx, p);
   const size = (n: number, max: number) => Math.min(max, Math.max(1, Math.round(n)));
   const viewport = p.viewport ?? { w: size(board.viewport ? VIEWPORT_WIDTHS[board.viewport] : board.w, 4096), h: size(board.h, 8192) };
@@ -558,26 +562,9 @@ function oncePerIdentity(rows: ProjectRow[]): ProjectRow[] {
 
 const NO_INDEX = "this folder has no canvas.json. To make it a canvas project, run: pacer canvas create <path> --name <name>";
 
-const boardSet = z.object({
-  id: projectId,
-  board: boardId,
-  expect_rev: expectRev,
-  title: z.string().max(256).optional(),
-  x: z.number().finite().optional(),
-  y: z.number().finite().optional(),
-  w: z.number().finite().positive().optional(),
-  h: z.number().finite().positive().optional(),
-  section: z.string().max(128).nullable().optional(),
-  viewport: z.enum(["phone", "tablet", "desktop"]).nullable().optional(),
-  status: z.enum(BOARD_STATUSES).optional(),
-  variant_of: boardId.nullable().optional(),
-  override_findings: z.boolean().optional(),
-});
 
 export const canvasOps: Record<string, OpDef> = {
-  "canvas.project.list": op({
-    description: "List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.",
-    params: z.object({}),
+  "canvas.project.list": op({ ...OP_SCHEMAS["canvas.project.list"],
     handler: (ctx) => {
       const scope = executorScope(ctx);
       const projects = oncePerIdentity(listProjects(ctx)).filter(p => {
@@ -587,9 +574,7 @@ export const canvasOps: Record<string, OpDef> = {
       return { projects: projects.map(p => summary(ctx, p)) };
     },
   }),
-  "canvas.project.open": op({
-    description: "Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree.",
-    params: z.object({ path: absPath }),
+  "canvas.project.open": op({ ...OP_SCHEMAS["canvas.project.open"], params: requireAbsolute(OP_SCHEMAS["canvas.project.open"].params, "path"),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
       let root: string;
@@ -605,9 +590,7 @@ export const canvasOps: Record<string, OpDef> = {
       return settled(ctx, requireProject(ctx, project.id), project.id);
     },
   }),
-  "canvas.project.create": op({
-    description: "Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.",
-    params: z.object({ path: absPath, name: z.string().trim().min(1).max(128) }),
+  "canvas.project.create": op({ ...OP_SCHEMAS["canvas.project.create"], params: requireAbsolute(OP_SCHEMAS["canvas.project.create"].params, "path"),
     handler: async (ctx, p) => {
       assertCanvasPathAllowed(ctx, p.path);
       const target = realOrAncestor(p.path);
@@ -624,9 +607,7 @@ export const canvasOps: Record<string, OpDef> = {
       return settled(ctx, requireProject(ctx, project.id), project.id);
     },
   }),
-  "canvas.project.get": op({
-    description: "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note.",
-    params: z.object({ id: projectId }),
+  "canvas.project.get": op({ ...OP_SCHEMAS["canvas.project.get"],
     handler: (ctx, p) => {
       const access = requireProject(ctx, p.id);
       const state = scoped(access, projectState(ctx, p.id));
@@ -634,10 +615,7 @@ export const canvasOps: Record<string, OpDef> = {
       return { ...state, attachments, preview_base: previewBase(state.project) };
     },
   }),
-  "canvas.project.set": op({
-    description: "Change a canvas project's settings; only for the person. send_mode batch (the default) keeps comments as drafts until canvas.comment.send; immediate sends each one as the person writes it. forget_check_kinds: pacer remembers every kind canvas.json has named, so that changing or removing `kind` does not switch off a check plugin; this clears them, leaving the kind named now.",
-    params: z.object({ id: projectId, send_mode: z.enum(SEND_MODES).optional(), forget_check_kinds: z.boolean().optional() })
-      .refine(p => p.send_mode !== undefined || p.forget_check_kinds === true, "name send_mode or forget_check_kinds"),
+  "canvas.project.set": op({ ...OP_SCHEMAS["canvas.project.set"],
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.project.set", p, deps);
       const access = requireProject(ctx, p.id);
@@ -646,9 +624,7 @@ export const canvasOps: Record<string, OpDef> = {
       return settled(ctx, access, p.id);
     },
   }),
-  "canvas.project.close": op({
-    description: "Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.",
-    params: z.object({ id: projectId }),
+  "canvas.project.close": op({ ...OP_SCHEMAS["canvas.project.close"],
     handler: async (ctx, p) => {
       executorRefusal(ctx, "canvas.project.close");
       requireProject(ctx, p.id);
@@ -667,47 +643,35 @@ export const canvasOps: Record<string, OpDef> = {
       return { closed: true };
     },
   }),
-  "canvas.project.export": op({
-    description: "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (for agents, without the person's unsent comments; last; refused when the project folder already has one). Nothing else is copied; links are not followed.",
-    params: z.object({ id: projectId, out: absPath }),
+  "canvas.project.export": op({ ...OP_SCHEMAS["canvas.project.export"], params: requireAbsolute(OP_SCHEMAS["canvas.project.export"].params, "out"),
     handler: (ctx, p, deps) => {
       const access = requireProjectFiles(ctx, p.id);
       assertCanvasPathAllowed(ctx, p.out);
       return exportProject(ctx, access, p.id, access.root, p.out, callerParticipant(ctx, deps).id === "human");
     },
   }),
-  "canvas.board.list": op({
-    description: "A canvas project's boards: base boards and incoming boards from task views and other checkouts.",
-    params: z.object({ id: projectId }),
+  "canvas.board.list": op({ ...OP_SCHEMAS["canvas.board.list"],
     handler: (ctx, p) => {
       const access = requireProject(ctx, p.id);
       return { boards: scoped(access, projectState(ctx, p.id)).boards };
     },
   }),
-  "canvas.board.get": op({
-    description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.",
-    params: z.object({ id: projectId, board: boardId, view: view.optional() }),
+  "canvas.board.get": op({ ...OP_SCHEMAS["canvas.board.get"],
     handler: (ctx, p) => {
       const { project, board } = boardFor(ctx, p);
       return { ...board, preview_url: previewUrl(project, board) };
     },
   }),
-  "canvas.board.report": op({
-    description: "Have a pacer page that shows this project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page shows the canvas, timeout, report_failed.",
-    params: renderParams,
+  "canvas.board.report": op({ ...OP_SCHEMAS["canvas.board.report"],
     handler: async (ctx, p) => {
       const { path, report } = await requestReport(...renderArgs(ctx, p));
       return { path, truncated: report.truncated, elements: report.elements.length };
     },
   }),
-  "canvas.board.screenshot": op({
-    description: "Show a board in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer, with no network, and return the path, width and height of a PNG of it. The same board content, shared files, viewport and theme give the stored picture. Without a viewport, the board's own size; without a theme, light. Takes up to 20 seconds. unavailable: no_renderer when no such browser is installed or it does not start, timeout, screenshot_failed.",
-    params: renderParams,
+  "canvas.board.screenshot": op({ ...OP_SCHEMAS["canvas.board.screenshot"],
     handler: (ctx, p) => screenshotBoard(...renderArgs(ctx, p)),
   }),
-  "canvas.board.set": op({
-    description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it. Status ready or approved is refused with conflict while a check plugin's blocking finding is open for the board's content; the person can pass override_findings (agent callers get not_allowed), which is kept for that content only. The board is checked first when it was not checked since it last changed.",
-    params: boardSet,
+  "canvas.board.set": op({ ...OP_SCHEMAS["canvas.board.set"],
     handler: async (ctx, p, deps) => {
       const access = requireProjectFiles(ctx, p.id);
       const { project, root } = access;
@@ -748,9 +712,7 @@ export const canvasOps: Record<string, OpDef> = {
       return settled(ctx, access, p.id);
     },
   }),
-  "canvas.board.remove": op({
-    description: "Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.",
-    params: z.object({ id: projectId, board: boardId, expect_rev: expectRev }),
+  "canvas.board.remove": op({ ...OP_SCHEMAS["canvas.board.remove"],
     handler: async (ctx, p) => {
       executorRefusal(ctx, "canvas.board.remove");
       const access = requireProjectFiles(ctx, p.id);
@@ -767,18 +729,14 @@ export const canvasOps: Record<string, OpDef> = {
       return settled(ctx, access, p.id);
     },
   }),
-  "canvas.finding.list": op({
-    description: "Findings that check plugins (and pacer, for a layout it could not verify) made about the boards' current content: severity block, warn or info, rule, message as plain text, optional element selector, the plugin and the board's content hash. A board that changed since it was checked has none until it is checked again. Optionally one board, one view or one severity. Executors see only their own view and the base view.",
-    params: z.object({ id: projectId, board: boardId.optional(), view: view.optional(), severity: z.enum(FINDING_SEVERITIES).optional() }),
+  "canvas.finding.list": op({ ...OP_SCHEMAS["canvas.finding.list"],
     handler: (ctx, p) => {
       const access = requireProject(ctx, p.id);
       if (p.view !== undefined && !seesView(access, p.view)) throw new CoreError("not_found", `unknown view ${p.view}`);
       return { findings: listFindings(ctx, p.id, { board: p.board, view: p.view, severity: p.severity }).filter(f => seesView(access, f.view)) };
     },
   }),
-  "canvas.check.run": op({
-    description: "Check boards now with the check plugins of the project's kind and return the findings: one board (in the view named, else your own changed copy or base) or, without board, every board you see. A plugin that is slow, fails or answers badly leaves one info finding and never blocks the others. Asks a pacer page that shows the canvas for layout reports first (up to 10 seconds); without one the findings say render.unverified. Needs the running service. Takes up to about 25 seconds per board.",
-    params: z.object({ id: projectId, board: boardId.optional(), view: view.optional() }),
+  "canvas.check.run": op({ ...OP_SCHEMAS["canvas.check.run"],
     handler: async (ctx, p, deps) => {
       const access = requireProject(ctx, p.id);
       if (p.view !== undefined && !seesView(access, p.view)) throw new CoreError("not_found", `unknown view ${p.view}`);
@@ -798,9 +756,7 @@ export const canvasOps: Record<string, OpDef> = {
       return { checked: checkers.length ? targets.length : 0, checkers, findings: listFindings(ctx, p.id).filter(f => shown.has(`${f.view}/${f.board}`)) };
     },
   }),
-  "canvas.board.revisions": op({
-    description: "Recorded revisions of a board's file (content hash, author, time), oldest first; optionally one view only.",
-    params: z.object({ id: projectId, board: boardId, view: view.optional() }),
+  "canvas.board.revisions": op({ ...OP_SCHEMAS["canvas.board.revisions"],
     handler: (ctx, p) => {
       const access = requireProject(ctx, p.id);
       const state = scoped(access, projectState(ctx, p.id));
@@ -812,9 +768,7 @@ export const canvasOps: Record<string, OpDef> = {
       return { revisions: revisions.filter(r => shown.has(r.view)) };
     },
   }),
-  "canvas.board.restore": op({
-    description: "Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev. A revision whose stored content no longer matches its hash is refused before the file is touched.",
-    params: z.object({ id: projectId, board: boardId, hash, expect_rev: expectRev }),
+  "canvas.board.restore": op({ ...OP_SCHEMAS["canvas.board.restore"],
     handler: async (ctx, p) => {
       executorRefusal(ctx, "canvas.board.restore");
       const access = requireProjectFiles(ctx, p.id);

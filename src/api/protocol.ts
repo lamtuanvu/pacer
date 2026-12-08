@@ -1,11 +1,10 @@
 export { httpStatus, toApiError, rpcError, type ApiErrorCode, type ApiErrorBody } from "./errors";
 import pkg from "../../package.json";
 import { opNames } from "./ops";
+import { PROTOCOL_VERSION, PREVIOUS } from "@pacer/protocol-schema/client/protocol";
 import { coreBuildDescriptor } from "../update/desktop/build-identity";
 
-export const PROTOCOL_VERSION = "3.0.0";
-
-export const PREVIOUS = "2.8.0";
+export { PROTOCOL_VERSION, PREVIOUS } from "@pacer/protocol-schema/client/protocol";
 export function helloBody() {
   return { coreBuild: coreBuildDescriptor(), protocol: PROTOCOL_VERSION, previous: PREVIOUS, pacer: pkg.version, ops: opNames(), events: ["desktop.update", "plugin", "pause", "task", "mode", "config", "reset", "planner", "executor", "account", "host", "repo", "counts", "attention", "activity", "job", "notify", "message", "liveness", "machine", "run", "decision", "question", "assistant", "discovery.found", "control", "terminal", "canvas_project", "canvas_board", "canvas_comment", "canvas_attachment", "canvas_finding"] };
 }

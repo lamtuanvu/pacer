@@ -14,7 +14,8 @@ export const taskView = (taskId: string): string => `task:${taskId}`;
 /** A plain extra view: the project's folder in another checkout no task owns, named after that checkout. */
 export const checkoutView = (name: string): string => `checkout:${name}`;
 /** Every view name: `base`, `task:<task id>` or `checkout:<name>`. */
-export const VIEW_PATTERN = /^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$/;
+import { VIEW_PATTERN } from "@pacer/protocol-schema/client/params/canvas";
+export { VIEW_PATTERN };
 
 /** A task's worktree counts while the task runs (or waits for an answer) or waits for the person's review. */
 export function taskCountsAsView(t: TaskRecord): boolean {

@@ -22,11 +22,12 @@ export interface Thread {
   comments: Comment[]; rev: number; createdAt: number; updatedAt: number;
 }
 
-export const COMMENT_TEXT_LIMIT = 4000;
+import { COMMENT_TEXT_LIMIT, PROJECT_THREAD_LIMIT } from "@pacer/protocol-schema/client/params/canvas";
+export { COMMENT_TEXT_LIMIT, PROJECT_THREAD_LIMIT };
 /** Each change publishes the whole thread as one event, so a thread's size is bounded. */
 export const THREAD_COMMENT_LIMIT = 100;
 export const THREAD_TEXT_LIMIT = 64_000;
-export const PROJECT_THREAD_LIMIT = 2000;
+
 const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 const THREAD_STATES: readonly ThreadState[] = ["open", "addressed", "resolved"];
 const DELIVERY_STATES: readonly DeliveryState[] = ["draft", "queued", "delivered", "read", "addressed"];

@@ -1,3 +1,4 @@
+import { delegateShape } from "@pacer/protocol-schema/client/params/tasks-api";
 import { managedDispatchConfigured } from "../dispatch/configured";
 type Difficulty = WorkOptions["difficulty"];
 import { route } from "../core/routing";
@@ -50,7 +51,7 @@ import type { Ctx } from "../types";
 import { taskDatabase, createTask, listTasksWhere, readTask, updateTask, withTaskLock } from "./store";
 import { isRecordedStopPending } from "./recorded-stop-pending";
 import { type Brief, type ManagedSkipReason, TERMINAL_STATES, type TaskRecord, type WorktreeRequest } from "./types";
-import { messagingOverrideSchema, userStartedGrants } from "../messaging/types";
+import { userStartedGrants } from "../messaging/types";
 import { callerParticipant } from "../messaging/participants";
 import { isWorkflowExecutorTask } from "../workflow/step-task";
 
@@ -61,25 +62,7 @@ export function validBase(base: string): boolean {
   if (!base || base.includes("\0") || base.startsWith("-") || base.includes("@{")) return false;
   return spawnSync("git", ["check-ref-format", "--branch", base], { stdio: "ignore" }).status === 0;
 }
-export const delegateSchema = {
-  difficulty: z.enum(["simple", "standard", "complex"]).optional(),
-  model: z.string().min(1).max(256).optional(),
-  dispatch: z.unknown().optional(),
-  title: z.string().trim().min(1).max(60).describe("Short task title (trimmed, 1–60 characters), stored separately from the full goal. Omitted titles are derived from the first goal clause with paths, URLs and backticked code removed and word-boundary truncation with an ellipsis. Snapshot tasks, task events, task.get, task.list, attention titles and activity text expose this title; older tasks derive it on read.").optional(),
-  request_id: z.string().min(1).max(128).optional(),
-  base: z.string().min(1).max(4096).refine(validBase, "base must be a branch name or a 7–40 hex SHA").optional(),
-  source: z.enum(["planner", "ui", "cli"]).optional(),
-  goal: z.string().min(1), repo: z.string().min(1),
-  scope: z.string().optional(), acceptance: z.string().optional(), acceptance_pipefail: z.boolean().optional(), acceptance_timeout_min: z.number().int().min(1).max(120).optional(), constraints: z.string().optional(), context: z.string().optional(),
-  kind: z.enum(KINDS).optional(), executor: z.string().optional(),
-  worktree_base: z.enum(["default", "head"]).optional(),
-  worktree: z.enum(["current", "new", "auto"]).optional(), worktree_reason: z.string().max(200).optional(),
-  timeout_min: z.number().min(1).max(240).optional(),
-  interactive: z.boolean().optional(),
-  group: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/, "group must be 1–40 characters, starting alphanumeric, of letters, digits, - and _").optional(),
-  messaging: messagingOverrideSchema.optional(),
-  grant: z.boolean().optional(),
-};
+export const delegateSchema = delegateShape(validBase);
 export function parseDelegateBrief(raw: unknown, defaultRepo: string): DelegateInput {
   const parsed=z.object(delegateSchema).safeParse({repo:defaultRepo,...(raw as object)});
   if(!parsed.success)throw new DelegateError(parsed.error.issues.map(i=>i.path[0]==="worktree"?"worktree must be one of current, new, auto":i.path[0]==="worktree_reason"?"worktree_reason must be a string of at most 200 characters":`${i.path.join(".")}: ${i.message}`).join("; "));

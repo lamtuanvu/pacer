@@ -2,7 +2,8 @@
 // newer writer's extra keys never break an older reader.
 import { z } from "zod";
 
-export const BOARD_STATUSES = ["draft", "ready", "approved"] as const;
+import { BOARD_STATUSES } from "@pacer/protocol-schema/client/params/canvas";
+export { BOARD_STATUSES };
 export type BoardStatus = (typeof BOARD_STATUSES)[number];
 
 export interface BoardEntry {
