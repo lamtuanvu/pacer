@@ -149,6 +149,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install dependencies
         run: bun install --frozen-lockfile
+      # M3 ratchet: no row of the TypeScript-removal gate may rise above scripts/gate/m3-baseline.json.
+      - name: M3 gate ratchet
+        run: bun run gate:m3 --ratchet
       - name: Check UI policy
         run: bun run ui:check --source-only
       - name: Typecheck
