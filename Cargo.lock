@@ -2219,6 +2219,7 @@ dependencies = [
 name = "pacer-status"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "chrono-tz",
  "futures",
  "hex",
