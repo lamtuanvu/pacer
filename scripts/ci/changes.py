@@ -19,6 +19,9 @@ def select(paths):
         # These generated documents have freshness tests, unlike ordinary prose.
         if re.fullmatch(r"docs/(?:plugin-)?protocol(?:-v\d+)?\.(?:md|json)", path):
             result["bun"] = True
+        # The generated M2 ledger is checked by `ledger:doc --check` in the Bun job.
+        elif path in ("docs/testing/m2-ledger.md", "scripts/ledger-doc.ts") or re.fullmatch(r"docs/testing/m2-ledger/[^/]+\.json", path):
+            result["bun"] = True
         elif path.endswith(".md") and (path.startswith(("docs/", ".project/", ".agents/skills/")) or path in ("app/README.md", "desktop/README.md")):
             continue
         elif path.startswith("app/"):

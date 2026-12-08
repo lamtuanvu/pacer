@@ -14,6 +14,14 @@ test("docs and portable skills avoid compiler/browser jobs", () => {
     .toMatchObject({ bun: false, rust: false, e2e: false, ui: false, codeql: false });
 });
 
+test("the generated M2 ledger and its inputs run the Bun checks but not Rust", () => {
+  for (const path of ["docs/testing/m2-ledger.md", "docs/testing/m2-ledger/mode.json", "scripts/ledger-doc.ts"]) {
+    expect(select([path])).toMatchObject({ bun: true, rust: false, e2e: false, ui: false, codeql: false });
+  }
+  expect(select(["docs/testing/m2-ledger.md", "docs/accounts.md"])).toMatchObject({ bun: true, rust: false });
+  expect(select(["docs/testing/m2-ledger/nested/x.json"])).toMatchObject({ rust: true });
+});
+
 test("UI changes retain browser e2e and evidence without the Rust workspace", () => {
   expect(select(["app/src/app.tsx"]))
     .toMatchObject({ bun: true, rust: false, e2e: true, ui: true, codeql: true });
