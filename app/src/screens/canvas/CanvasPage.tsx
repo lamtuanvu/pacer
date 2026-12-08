@@ -410,10 +410,10 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     </>}
     {state && current && builtShots && !compare && <span className="cv-toolbar__built" role="group" aria-label="Built screen">
       <span className="cv-label" id="cv-show-label">Show</span>
-      <SegmentedControl label="Show" value={showBuilt ? "compare" : "boards"} onChange={v => setShowBuilt(v === "compare")}
+      <SegmentedControl checked label="Show" value={showBuilt ? "compare" : "boards"} onChange={v => setShowBuilt(v === "compare")}
         options={[{ value: "boards", label: "Boards" }, { value: "compare", label: "Compare", buttonProps: { title: "The built screen beside its board" } }]} />
       {showBuilt && <><span className="cv-label">Compare as</span>
-        <SegmentedControl label="Compare as" value={builtAs} onChange={v => setBuiltAs(v as "side" | "slider")} options={[{ value: "side", label: "Side by side" }, { value: "slider", label: "Slider" }]} /></>}
+        <SegmentedControl checked label="Compare as" value={builtAs} onChange={v => setBuiltAs(v as "side" | "slider")} options={[{ value: "side", label: "Side by side" }, { value: "slider", label: "Slider" }]} /></>}
     </span>}
   </div>;
 

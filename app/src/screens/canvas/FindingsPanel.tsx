@@ -42,7 +42,7 @@ export function BoardStatusBlock({ board, blocking, unverified, human, busy, mes
     {title && <div className="cv-status__head"><h2 className="cv-selected__title">{board.title || board.id}</h2><Pill tone={status.tone}>{status.label}</Pill></div>}
     <div className="cv-status__row">
       <span className="cv-label" id="cv-status-label">Status</span>
-      <SegmentedControl label="Status" value={board.status} disabled={busy} onChange={value => onStatus(value as BoardStatus)} options={options} />
+      <SegmentedControl checked label="Status" value={board.status} disabled={busy} onChange={value => onStatus(value as BoardStatus)} options={options} />
     </div>
     {message && <div className="cv-notice cv-notice--warn" role="alert"><Glyph d={WARN} /><span className="cv-notice__text"><strong>Not saved</strong><span>{message}</span></span></div>}
     {held && human && <>

@@ -189,6 +189,22 @@ test("a person at a plain terminal approves; an executor shell is refused", asyn
   expect(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")).boards[1].status).toBe("draft");
 });
 
+test("build, approve and override take the person from the same check, so an inherited agent marker refuses all three (live P5)", async () => {
+  const { ctx, id } = await fixture();
+  const clean = { ...ctx, env: { ...ctx.env } };
+  for (const k of ["AI_AGENT", "CURSOR_AGENT", "OPENCODE", "CLAUDECODE", "PACER_PLANNER_SESSION", "PACER_ROLE", "PACER_TASK_ID"]) delete clean.env[k];
+  const cmds = [["build", id, "a"], ["board", "set", id, "a", "--status", "approved"], ["board", "set", id, "a", "--status", "ready", "--override-findings"]];
+  // A terminal that carries a harness's marker is an agent's (as when `live pacer` is run from an agent session): none of the three is the person's.
+  for (const marker of [{ AI_AGENT: "claude-code" }, { CLAUDECODE: "1" }]) {
+    const agent: Ctx = { ...clean, env: { ...clean.env, ...marker } };
+    for (const args of cmds) expect((await canvasCmd(args, agent, { isTTY: true })).code).toBe(2);
+  }
+  // A clean terminal is the person for build too: with no service it says the service is needed, not that it is the person's step.
+  const built = await canvasCmd(cmds[0]!, clean, { isTTY: true });
+  expect(built.err).toContain("needs the running pacer service");
+  expect(built.err).not.toContain("for the person");
+});
+
 test("the command registry's summary names every subcommand, board get included", () => {
   const usage = findCommand("canvas")!.usage;
   for (const sub of ["list", "open", "create", "show", "boards", "board get", "board set", "board remove", "revisions", "restore", "export", "close"]) expect(usage).toContain(sub);

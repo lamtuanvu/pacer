@@ -122,6 +122,16 @@ test("a redirect to a host that is not loopback aborts the run with not_allowed 
   expect(running(fake.path)).toEqual([]);
 });
 
+test("a page that takes the connection and never answers is a timeout naming the limit, not report_failed; a refused connection stays report_failed (live P5)", async () => {
+  for (const scenario of ["reset", "timed-out"] as const) {
+    const e = await failure(reportUrl(ctxOf(fakeBrowser(scenario).path), "http://127.0.0.1:5173/", opts));
+    expect(e).toMatchObject({ code: "unavailable", data: { reason: "timeout" } });
+    expect(`${e.message} ${e.hint}`).toMatch(/30 s.*limit of the page report/);
+  }
+  expect(await failure(reportUrl(ctxOf(fakeBrowser("refused").path), "http://127.0.0.1:5173/", opts))).toMatchObject({ code: "unavailable", data: { reason: "report_failed" } });
+  expect(profiles()).toEqual([]);
+});
+
 test("a script that takes the page to another host aborts the run with not_allowed", async () => {
   const fake = fakeBrowser("script");
   expect(await failure(reportUrl(ctxOf(fake.path), "http://localhost:5173/", opts))).toMatchObject({ code: "not_allowed" });
@@ -204,3 +214,14 @@ realTest("a real redirect to another host aborts with not_allowed; a server that
     expect(profiles()).toEqual([]);
   } finally { redirect.stop(); hang.stop(); }
 }, 90000);
+
+realTest("a real server that accepts the connection and then goes silent is a timeout, not report_failed", async () => {
+  const sockets: import("node:net").Socket[] = [];
+  const silent = createServer(s => { sockets.push(s); s.on("error", () => {}); setTimeout(() => s.destroy(), 1500); });
+  await new Promise<void>(r => silent.listen(0, "127.0.0.1", r));
+  try {
+    const e = await failure(reportUrl(realCtx(), `http://127.0.0.1:${(silent.address() as { port: number }).port}/`, { ...opts, timeoutMs: 20000 }));
+    expect(e).toMatchObject({ code: "unavailable", data: { reason: "timeout" } });
+    expect(e.hint ?? e.message).toContain("20 s");
+  } finally { sockets.forEach(s => s.destroy()); silent.close(); }
+}, 60000);

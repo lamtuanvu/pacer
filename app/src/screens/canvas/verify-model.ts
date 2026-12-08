@@ -9,10 +9,14 @@ import type { Attempt } from "../../../../src/canvas/shots";
 /** The last verify that failed before it made a result, as `canvas.board.get` returns it (`attempt`). */
 export type { Attempt };
 /** What the Build tab says of a failed verify, from its reason code: a refusal, a timeout (naming its limit) or another failure. */
+/** A refusal's words as sentences: the plugin's message and hint arrive as fragments ("only … verified", "Use …; a LAN address … loaded."). */
+export const sentences = (...parts: (string | undefined)[]): string =>
+  parts.filter((p): p is string => !!p).flatMap(p => p.split(/;\s+/)).map(t => t.trim()).filter(Boolean)
+    .map(t => (t[0]!.toUpperCase() + t.slice(1)).replace(/([^.!?])$/, "$1.")).join(" ");
 export function attemptWords(a: Attempt): { title: string; lead: string; body: string; next: string | null } {
   if (a.code === "timeout") return { title: "Verify timed out", lead: "The last attempt ran out of time. No result was recorded.",
     body: `The built screen was not loaded and measured within ${Math.round((a.limitMs ?? 30_000) / 1000)} s (the limit of ${a.limit ?? "the page report"}).`, next: "Check that the dev server answers, then run verify again." };
-  if (a.code === "invalid_input" || a.code === "not_allowed") return { title: "Verify refused", lead: "The last attempt was refused. Nothing was loaded.", body: [a.message, a.hint].filter(Boolean).join(" "), next: null };
+  if (a.code === "invalid_input" || a.code === "not_allowed") return { title: "Verify refused", lead: "The last attempt was refused. Nothing was loaded.", body: sentences(a.message, a.hint), next: null };
   return { title: "Verify failed", lead: "The last attempt failed. No result was recorded.", body: [a.message, a.hint].filter(Boolean).join(" "), next: "Run verify again once the cause is fixed." };
 }
 

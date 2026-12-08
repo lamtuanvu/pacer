@@ -56,10 +56,10 @@ function Slider({ built, boardSrc, w, hh, name, picked, onShape, onMissing }: { 
   const [at, setAt] = useState(50), box = useRef<HTMLDivElement>(null);
   const move = (clientX: number) => { const r = box.current?.getBoundingClientRect(); if (r && r.width > 0) setAt(Math.round(clamp(((clientX - r.left) / r.width) * 100))); };
   const handle = useRef<HTMLButtonElement>(null);
-  return <div className="cv-slider" ref={box} style={{ aspectRatio: `${w} / ${hh}` }} onPointerDown={e => { e.currentTarget.setPointerCapture?.(e.pointerId); move(e.clientX); handle.current?.focus(); }} onPointerMove={e => { if (e.buttons) move(e.clientX); }}>
-    <img className="cv-shot cv-slider__img" src={built} alt={name.built} onError={onMissing} onLoad={e => { const i = e.currentTarget; if (i.naturalWidth > 0) onShape(w * (i.naturalHeight / i.naturalWidth)); }} />
+  return <div className="cv-slider" ref={box} style={{ aspectRatio: `${w} / ${hh}` }} onPointerDown={e => { e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); move(e.clientX); handle.current?.focus(); }} onPointerMove={e => { if (e.buttons) move(e.clientX); }}>
+    <img className="cv-shot cv-slider__img" draggable={"false" as unknown as boolean} src={built} alt={name.built} onError={onMissing} onLoad={e => { const i = e.currentTarget; if (i.naturalWidth > 0) onShape(w * (i.naturalHeight / i.naturalWidth)); }} />
     <div className="cv-slider__clip" style={{ clipPath: `inset(0 0 0 ${at}%)` }}>{picked && <Outline rect={picked.rects?.built} name={picked.selector} w={w} hh={hh} />}</div>
-    <img className="cv-shot cv-slider__img" src={boardSrc} alt={name.board} style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }} onError={onMissing} />
+    <img className="cv-shot cv-slider__img" draggable={"false" as unknown as boolean} src={boardSrc} alt={name.board} style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }} onError={onMissing} />
     <div className="cv-slider__clip" style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }}>{picked && <Outline rect={picked.rects?.board} name={picked.selector} w={w} hh={hh} />}</div>
     <span className="cv-slider__tag cv-slider__tag--l">Board</span><span className="cv-slider__tag cv-slider__tag--r">Built</span>
     {/* A layer as wide as the picture, shifted by the divider's share of it: the line and the 44 px handle sit at its left edge. */}

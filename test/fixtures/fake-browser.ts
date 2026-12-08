@@ -16,7 +16,7 @@ export const png = (w: number, h: number): string => {
 export const ELEMENT = { selector: "#hi", tag: "h1", rect: { x: 0, y: 0, w: 100, h: 20 }, text: "Hi", color: "rgb(0, 0, 0)", background: "rgba(0, 0, 0, 0)", fontFamily: "Inter", fontSize: 16, fontWeight: 400, lineHeight: 20, radius: [0, 0, 0, 0], padding: [0, 0, 0, 0], gap: null, overflowX: false, overflowY: false, clipped: false, role: "heading", name: "Hi", focusable: false, href: null };
 
 /** `scenario` says what the page does: `ok` loads, `redirect` is sent to another host, `hang` never answers, `script` leaves loopback after loading. */
-export function fakeBrowser(scenario: "ok" | "redirect" | "hang" | "script" | "bad-report", elements: object[] = [ELEMENT], size = { w: 390, h: 844 }): { path: string; log: () => { method: string; params: Record<string, any> }[] } {
+export function fakeBrowser(scenario: "ok" | "redirect" | "hang" | "script" | "bad-report" | "reset" | "timed-out" | "refused", elements: object[] = [ELEMENT], size = { w: 390, h: 844 }): { path: string; log: () => { method: string; params: Record<string, any> }[] } {
   const dir = tmpDir(), logPath = join(dir, "log.jsonl"), script = join(dir, "fake.js"), path = join(dir, "browser");
   writeFileSync(logPath, "");
   writeFileSync(script, `
@@ -43,6 +43,9 @@ function handle(m) {
     case "Target.attachToTarget": return reply(m, { sessionId: "S" });
     case "Page.navigate":
       if (scenario === "hang") return;
+      if (scenario === "reset") return reply(m, { frameId: "T", errorText: "net::ERR_EMPTY_RESPONSE" });
+      if (scenario === "timed-out") return reply(m, { frameId: "T", errorText: "net::ERR_TIMED_OUT" });
+      if (scenario === "refused") return reply(m, { frameId: "T", errorText: "net::ERR_CONNECTION_REFUSED" });
       paused(m.params.url, "Document", "r1");
       if (scenario === "redirect") return paused("http://example.com/landing", "Document", "r2");
       paused("http://127.0.0.1:9/app.css", "Stylesheet", "r3");

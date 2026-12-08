@@ -259,6 +259,8 @@
   .cv-mode { left: var(--space-3); right: var(--space-3); transform: none; justify-content: center; }
   .cv-compose__actions { flex-direction: column; align-items: stretch; }
   .cv-body { flex-direction: column; }
+  /* The board is a preview above its panel (board CanvasVerify at 375): a short stage, so the Build tab is on the first screen. */
+  .cv-stage { min-height: var(--size-240); max-height: 40dvh; }
   .cv-inline-panel { width: auto; border-left: 0; border-top: 1px solid var(--line); }
   .cv-findings > .cv-status { position: static; }
   /* The actions follow the content on a phone, as drawn; the sheet itself scrolls. */
@@ -289,8 +291,8 @@
 .cv-built figcaption { display: flex; flex-direction: column; }
 .cv-shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-card); }
 .cv-compare__one { display: flex; flex-direction: column; gap: var(--space-2); max-width: 100%; }
-.cv-slider { position: relative; width: 100%; max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; touch-action: none; }
-.cv-slider__img { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; }
+.cv-slider { position: relative; width: 100%; max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.cv-slider__img { -webkit-user-drag: none; user-select: none; position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; }
 .cv-slider__clip { position: absolute; inset: 0; pointer-events: none; }
 .cv-slider__divider { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: var(--layer-sticky); }
 .cv-slider__bar { position: absolute; top: 0; bottom: 0; left: 0; width: var(--size-2); margin-left: calc(var(--size-2) / -2); background: var(--ink); }
@@ -310,3 +312,10 @@
 .cv-slider__tag--l { left: var(--space-1); } .cv-slider__tag--r { right: var(--space-1); }
 .cv-compare__hint { margin: 0; }
 @media (max-width: 767px) { .cv-built { flex: none; overflow: visible; } .cv-verify__foot { position: static; } .cv-built .cv-compare__side { flex-basis: 100%; } }
+
+/* A failed verify attempt (board CanvasVerify): the facts sit inside the notice, and Copy is its own full-width button under it. */
+.cv-notice--attempt .cv-notice__text { gap: var(--space-1); }
+.cv-facts.cv-facts--bare { margin: 0; padding: 0; background: none; border-radius: 0; gap: var(--space-half); }
+.cv-attempt__copy { margin: 0 var(--space-2\.5) var(--space-2); }
+.cv-attempt__copy .pc-button { width: 100%; justify-content: center; }
+.pc-segment-check { width: var(--size-12); height: var(--size-12); fill: none; stroke: currentColor; stroke-width: var(--stroke-icon); stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }

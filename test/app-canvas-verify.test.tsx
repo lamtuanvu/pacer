@@ -6,7 +6,7 @@ import { initialState, type StoreState } from "../app/src/data/store";
 import { TaskContext } from "../app/src/screens/task-shared";
 import { CanvasPage } from "../app/src/screens/canvas/CanvasPage";
 import { sliderKey, sliderValueText, sliderWords } from "../app/src/screens/canvas/BuiltCompare";
-import { attemptWords, buildHeader, buildView, clock, diffRows } from "../app/src/screens/canvas/verify-model";
+import { attemptWords, sentences, buildHeader, buildView, clock, diffRows } from "../app/src/screens/canvas/verify-model";
 import type { Attempt, Compared } from "../app/src/screens/canvas/verify-model";
 import type { ApiEvent } from "../src/api/protocol";
 import { domText, installDom, mount, tick, until, unmount, type TestDom } from "./app-setup-health-dom";
@@ -250,6 +250,18 @@ test("the slider is a 44 px handle with role slider, its position in words, and 
   expect(all(root).filter(n => n.tagName === "img").map(i => attr(i, "alt")).sort()).toEqual(["Built screen at http://127.0.0.1:5173/, 1200 × 800", "Sign in · A as designed, 1200 × 800"]);
 });
 
+test("the slider's pictures cannot be dragged natively, which would cancel the pointer (live P5)", async () => {
+  const { root } = await open(project(WITH()), { compared: COMPARED() });
+  await fire(button(root, /^Compare$/), "click");
+  await fire(button(root, /^Slider$/), "click");
+  const imgs = all(root).filter(n => n.tagName === "img");
+  expect(imgs).toHaveLength(2);
+  for (const i of imgs) expect(attr(i, "draggable")).toBe("false");
+  const css = await Bun.file(new URL("../app/src/screens/canvas/canvas.css", import.meta.url)).text();
+  expect(css).toMatch(/\.cv-slider\s*\{[^}]*user-select:\s*none/);
+  expect(css).toMatch(/\.cv-slider__img\s*\{[^}]*(-webkit-user-drag:\s*none|pointer-events:\s*none)/);
+});
+
 test("the selected difference is outlined in both pictures, from the report's rectangles, and named (I-2)", async () => {
   const { root } = await open(project(WITH()), { compared: COMPARED() });
   await build(root);
@@ -302,6 +314,33 @@ test("a refused verify says it was refused, why, for which address, with its rea
   const { root } = await open(project(approved({ handoff: HANDOFF, attempt: { at: 1 } })), { compared: null, attempt: ATTEMPT() });
   await build(root);
   for (const part of ["Not verified yet", "The last attempt was refused. Nothing was loaded.", "Verify refused", "Only this machine's loopback addresses are verified.", "http://192.168.1.20:5173/", "invalid_input", "Copy verify command"]) expect(text(root)).toContain(part);
+});
+
+test("a refusal reads as sentences, labels the address as given, and matches the board's panel (live P5)", async () => {
+  const live = ATTEMPT({ url: "http://example.com:3000/", message: "only this machine's own loopback addresses are verified", hint: "Use http://127.0.0.1:<port>/, http://[::1]:<port>/ or http://localhost:<port>/; a LAN address or a name is never loaded." });
+  expect(sentences(live.message, live.hint)).toBe("Only this machine's own loopback addresses are verified. Use http://127.0.0.1:<port>/, http://[::1]:<port>/ or http://localhost:<port>/. A LAN address or a name is never loaded.");
+  const { root } = await open(project(approved({ handoff: HANDOFF, attempt: { at: 1 } })), { compared: null, attempt: live });
+  await build(root);
+  expect(text(root)).toContain("Address given");
+  expect(text(root)).not.toContain("Attempted");
+  // The cross-in-circle icon, and Copy as its own button under the notice, with its icon.
+  expect(all(root).some(n => n.tagName === "path" && attr(n, "d")?.startsWith("M12 3a9 9 0 1 0"))).toBe(true);
+  const copy = button(root, /^Copy verify command$/);
+  expect(all(copy).some(n => n.tagName === "svg")).toBe(true);
+});
+
+test("the selected segment of Show, Compare as and Status carries a check mark", async () => {
+  const { root } = await open(project(WITH()), { compared: COMPARED() });
+  const checks = (name: RegExp) => all(button(root, name)).filter(n => n.tagName === "svg" && String(attr(n, "class")).includes("pc-segment-check")).length;
+  expect(checks(/^Boards$/)).toBe(1);
+  expect(checks(/^Compare$/)).toBe(0);
+  await fire(button(root, /^Compare$/), "click");
+  expect(checks(/^Compare$/)).toBe(1);
+  expect(checks(/^Side by side$/)).toBe(1);
+  expect(checks(/^Slider$/)).toBe(0);
+  await build(root);
+  expect(checks(/^Approved$/)).toBe(1);
+  expect(checks(/^Draft$/)).toBe(0);
 });
 
 test("a timed-out verify names the limit that was hit, not a generic failure (I-3)", async () => {

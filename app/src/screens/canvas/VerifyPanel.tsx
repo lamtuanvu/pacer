@@ -14,6 +14,9 @@ import { attemptWords, buildView, clock, diffLabel, diffRows, diffWord, differen
 const WARN = SEVERITY_WORDS.warn.glyph;
 const EYE = "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM9 12a3 3 0 1 0 6 0 3 3 0 0 0-6 0";
 const PLAY = "M8 5l11 7-11 7z";
+/** A circle with a cross (board CanvasVerify: the failed-attempt notice), and two sheets for Copy. */
+const FAILED = "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6";
+const COPY = "M9 9h11v11H9zM5 15V4h11";
 /** What a refused verify says when the board changed after its handoff (the plugin's own words). */
 export const STALE_REFUSAL = "conflict: Handoff is out of date; run handoff again";
 
@@ -58,15 +61,15 @@ function DiffRow({ d, picked, onPick }: { d: Diff; picked: boolean; onPick: () =
 /** A verify that failed before it made a result (board: Verify refused, Verify timed out): what happened, to which address, and the reason code. */
 function AttemptNotice({ attempt, copy, copied }: { attempt: Attempt; copy: () => void; copied: string }) {
   const w = attemptWords(attempt);
-  return <div className="cv-notice cv-notice--bad cv-notice--wide" role="alert"><Glyph d={WARN} /><span className="cv-notice__text"><strong>{w.title}</strong>
+  return <><div className="cv-notice cv-notice--bad cv-notice--wide cv-notice--attempt" role="alert"><Glyph d={FAILED} /><span className="cv-notice__text"><strong>{w.title}</strong>
     <span>{w.body}</span>
-    <Facts rows={[["Address", attempt.url], ["Reason", attempt.code], ["Attempted", clock(attempt.at)]]} />
-    {w.next && <span>{w.next}</span>}
-    <span><Button size="sm" onClick={copy}>Copy verify command</Button></span><span className="sr-only" role="status" aria-live="polite">{copied}</span></span></div>;
+    <Facts bare rows={[[attempt.code === "timeout" ? "Address" : "Address given", attempt.url], ["Reason", attempt.code]]} />
+    {w.next && <span>{w.next}</span>}</span></div>
+    <div className="cv-attempt__copy"><Button className="cv-attempt__btn" onClick={copy}><Glyph d={COPY} />Copy verify command</Button><span className="sr-only" role="status" aria-live="polite">{copied}</span></div></>;
 }
 
-function Facts({ rows }: { rows: [string, string][] }) {
-  return <dl className="cv-facts">{rows.map(([k, v]) => <div key={k} className="cv-facts__row"><dt className="cv-label">{k}</dt><dd className="cv-mono">{v}</dd></div>)}</dl>;
+function Facts({ rows, bare }: { rows: [string, string][]; bare?: boolean }) {
+  return <dl className={bare ? "cv-facts cv-facts--bare" : "cv-facts"}>{rows.map(([k, v]) => <div key={k} className="cv-facts__row"><dt className="cv-label">{k}</dt><dd className="cv-mono">{v}</dd></div>)}</dl>;
 }
 
 export function VerifyPanel(p: VerifyPanelProps) {
