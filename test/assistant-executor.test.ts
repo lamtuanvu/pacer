@@ -625,6 +625,8 @@ describe("claude-code ask mode", () => {
     expect(call!.argv).toContain("--input-format=stream-json");
     expect(call!.argv).toContain("--output-format=stream-json");
     expect(call!.argv).toContain("--include-hook-events");
+    // The answer streams as Claude Code writes it.
+    expect(call!.argv).toContain("--include-partial-messages");
     expect(call!.argv).toContain("--tools=");
     expect(call!.argv).toContain(`--allowedTools=${CLAUDE_ALLOWED_PACER_TOOLS}`);
     expect(call!.argv).toContain(`--disallowedTools=${CLAUDE_ASK_DISALLOWED.join(",")}`);

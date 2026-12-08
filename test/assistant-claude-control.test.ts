@@ -477,3 +477,63 @@ describe("context figure and models from the recorded CLI", () => {
     expect(r.models![1]).toEqual({ id: "haiku", name: "haiku" });
   });
 });
+
+describe("the answer streams as Claude Code writes it (--include-partial-messages)", () => {
+  const digest = () => plan({ tools: false, allowedTools: [], cwd: "/tmp/ask", expectVersion: "2.1.332" });
+  const recordedAnswer = "A status light lets the whole team see the health of the build at a glance without logging in or checking dashboards. A red light signals a broken build right away, which prompts someone to fix it before more changes pile on. Keeping the result visible also builds shared ownership and encourages developers to keep the main branch green.";
+  const textDelta = (index: number, text: string, parent: string | null = null) => ({ type: "stream_event", event: { type: "content_block_delta", index, delta: { type: "text_delta", text } }, parent_tool_use_id: parent });
+  const assistantText = (text: string) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
+  const result = (text: string) => ({ type: "result", subtype: "success", is_error: false, result: text, usage: { input_tokens: 1, output_tokens: 2 } });
+
+  test("a recorded partial-message turn gives the text in several deltas, in order, once", async () => {
+    const deltas: string[] = [];
+    const { child } = replayClaude({ partial: true });
+    const r = await runClaudeControlTurn(child, digest(), { onDelta: d => deltas.push(d) });
+    expect(r.error).toBeUndefined();
+    expect(deltas.length).toBeGreaterThan(10);
+    expect(deltas[0]).toBe("A status light");
+    expect(deltas.join("")).toBe(recordedAnswer);
+    // The final `assistant` message repeats the text: the answer is still stored once.
+    expect(r.text).toBe(recordedAnswer);
+    expect(r.deltas).toEqual(deltas);
+  });
+
+  test("a CLI that sends whole messages still streams each one once", async () => {
+    const deltas: string[] = [];
+    const { child } = replayClaude();
+    const r = await runClaudeControlTurn(child, digest(), { onDelta: d => deltas.push(d) });
+    expect(deltas).toEqual(["Hello there, nice meeting you!"]);
+    expect(r.text).toBe("Hello there, nice meeting you!");
+  });
+
+  test("text around a tool call streams once, and a block that did not stream catches up", async () => {
+    const deltas: string[] = [];
+    const { child } = replayClaude({ turn: [
+      textDelta(0, "Let me "), textDelta(0, "check."), assistantText("Let me check."),
+      { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "mcp__pacer__snapshot", input: {} }] } },
+      // A subagent's text is not the answer.
+      textDelta(0, "inner", "tu_1"),
+      // The next block's message arrives without deltas: its text is sent whole.
+      assistantText(" Two tasks need you."),
+      textDelta(0, " Start"), textDelta(0, " with the first."), assistantText(" Start with the first."),
+      result("ignored"),
+    ] });
+    const r = await runClaudeControlTurn(child, digest(), { onDelta: d => deltas.push(d) });
+    expect(r.text).toBe("Let me check. Two tasks need you. Start with the first.");
+    expect(deltas.join("")).toBe(r.text);
+    expect(deltas).toEqual(["Let me ", "check.", " Two tasks need you.", " Start", " with the first."]);
+  });
+
+  test("thinking and other deltas never reach the answer", async () => {
+    const deltas: string[] = [];
+    const { child } = replayClaude({ turn: [
+      { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "secret plan" } } },
+      { type: "stream_event", event: { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: "{\"a\":1}" } } },
+      { type: "stream_event", event: { type: "content_block_delta", index: 2, delta: { type: "text_delta", text: 42 } } },
+      textDelta(3, "Done."), assistantText("Done."), result("Done."),
+    ] });
+    const r = await runClaudeControlTurn(child, digest(), { onDelta: d => deltas.push(d) });
+    expect(deltas).toEqual(["Done."]);
+    expect(r.text).toBe("Done.");
+  });
+});

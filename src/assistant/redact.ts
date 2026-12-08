@@ -44,3 +44,47 @@ export function createRedactor(secrets: readonly string[] = [], home: string = h
   };
   return { text, json };
 }
+
+/** Redacts text that arrives in pieces, as an answer streams: what it returns, joined, is the redacted whole. */
+export interface StreamRedactor {
+  /** Add the next piece; returns what may be shown now (possibly ""). */
+  push(text: string): string;
+  /** The turn's text is complete: returns the rest. */
+  flush(): string;
+}
+
+/**
+ * A secret can be cut across two deltas, so a piece is never redacted alone. The text received so far is redacted up to
+ * its last whitespace (a key, token or path is one word, so the cut never splits one) and only what that adds to what
+ * was shown goes out. Two redactions start before their secret: a PEM block from its BEGIN line and an Authorization
+ * header from its name. Text from an open one is held until it ends (the END line, the end of the line). Should a
+ * redaction still disagree with what was shown, nothing more is shown until it agrees again or the text ends; the
+ * turn's final answer, redacted whole, stands either way.
+ */
+export function createStreamRedactor(redactor: Redactor): StreamRedactor {
+  let raw = "", shown = "";
+  const show = (upto: number): string => {
+    const clean = redactor.text(raw.slice(0, upto));
+    if (clean.length <= shown.length || !clean.startsWith(shown)) return "";
+    const next = clean.slice(shown.length);
+    shown = clean;
+    return next;
+  };
+  /** Where the text that may still be redacted from an earlier word starts. */
+  const open = (): number => {
+    let at = raw.length;
+    const pem = raw.lastIndexOf("-----BEGIN");
+    if (pem >= 0 && !/-----END [A-Z0-9 ]*-----/.test(raw.slice(pem))) at = pem;
+    const auth = raw.toLowerCase().lastIndexOf("authorization");
+    if (auth >= 0 && !raw.includes("\n", auth)) at = Math.min(at, auth);
+    return at;
+  };
+  return {
+    push(text) {
+      raw += text;
+      const cut = Math.min(Math.max(raw.lastIndexOf(" "), raw.lastIndexOf("\n"), raw.lastIndexOf("\t")) + 1, open());
+      return cut > 0 ? show(cut) : "";
+    },
+    flush: () => show(raw.length),
+  };
+}

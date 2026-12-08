@@ -84,6 +84,7 @@ export const ASK_REMOVED = [
  *   `--setting-sources ''`, `--disable-slash-commands`, empty `CLAUDE.md`.
  *   (`--safe-mode` is omitted: on Claude 2.1.x it disables `--mcp-config` servers.)
  * - `--include-hook-events` surfaces hook lifecycle events so a turn can fail closed if any appear.
+ * - `--include-partial-messages` streams the answer as it is written (`stream_event` text deltas).
  * - Continuity: `--session-id` with a deterministic UUID from the conversation id on the first turn,
  *   then `--resume=<uuid>`; only UUID-validated handles reach argv (SEC-5).
  * When `mcp_status` (or init) does not show a connected pacer server with the expected tools, the
@@ -513,6 +514,7 @@ export function claudeAskTurn(ctx: Ctx, o: {
     "--output-format=stream-json",
     "--verbose",
     "--include-hook-events",
+    "--include-partial-messages",
     "--tools=",
     `--disallowedTools=${CLAUDE_ASK_DISALLOWED.join(",")}`,
     "--strict-mcp-config",

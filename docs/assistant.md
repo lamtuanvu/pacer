@@ -293,7 +293,7 @@ turn's token usage is recorded as assistant use, apart from your tasks, with a `
 Not built yet, and recorded here so nobody looks for them: the ⌘K menu's `?` ask mode, its "Ask: …" result and footer hint,
 and a top-bar "Ask pacer" button. The command menu is a separate change; it calls `assistantEntry.ask({ text,
 newConversation })` and reads `assistantEntry.available()` (`app/src/shell/assistant-entry.ts`), which is the whole contract.
-Also deferred: streamed model tokens (the plugin returns the whole answer until plugins can stream), retrying on a different
+Also deferred: streamed tokens from pacer's own agent (it returns the whole answer; Claude Code, Codex and OpenCode stream theirs), retrying on a different
 executor, an Insights row for assistant use, and a native agent CLI backend.
 
 ## The per-turn stream
@@ -301,7 +301,12 @@ executor, an Insights row for assistant use, and a native agent CLI backend.
 `assistant.ask` returns `{ conversationId, turnId }`; the answer follows on `GET /v3/assistant/turns/<turnId>/stream`
 (Server-Sent Events, same authentication as every route, in memory only, at most ten frames a second). Each `data:` line is
 JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journal item> }`, `{ "snapshot": [<journal item>, …] }`, `{ "context": { "used", "max", "estimated" } }` or
-`{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`. Other windows
+`{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`.
+The agent CLIs stream their answer as they write it (Claude Code runs with `--include-partial-messages`). Deltas are
+redacted together, not one by one, so a secret cut across two of them is still removed: text is sent up to the last
+whole word, and a PEM block or an Authorization line is held until it ends. The last words follow when the answer ends,
+just before its `answer` item. Claude Code sends the text it writes after a tool call in one burst; the app shows a burst
+over a fraction of a second (at once under reduced motion or **Still aurora**). Other windows
 learn that History changed from an `assistant` event that carries no text.
 
 ### Chats and forks

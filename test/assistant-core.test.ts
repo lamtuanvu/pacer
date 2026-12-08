@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildCard } from "../src/assistant/actions";
-import { createRedactor } from "../src/assistant/redact";
+import { createRedactor, createStreamRedactor } from "../src/assistant/redact";
 import { assistantDatabase, conversationTurns, conversationWindow, readConversationContext, readSummary, unsummarised, writeConversationContext, writeSummary, deleteConversations, enforceRetention, finishTurn, forkConversation, getTurn, listConversations, readBackendSession, readSettings, settleInterruptedTurns, startTurn, turnsToday, usageToday, writeBackendSession, writeSettings } from "../src/assistant/store";
 import { RESULT_CAP_BYTES, READ_TOOLS, runReadTool, type ReadOp } from "../src/assistant/tools";
 import type { AssistantScope } from "../src/assistant/types";
@@ -9,6 +9,36 @@ import { fakeCtx } from "./helpers";
 
 const dispatch: AssistantScope = { kind: "dispatch", days: 7 };
 const redactor = createRedactor(["hunter2-endpoint-key"], "/home/alice");
+
+describe("streamed text is redacted across deltas", () => {
+  const j = (...parts: string[]) => parts.join("");
+  const sk = j("sk", "-abcdefghijklmnopqrstuvwx"), pem = j("-----BEGIN ", "PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END ", "PRIVATE KEY-----");
+  const secrets = ["exact-secret-value", sk, "MIIEvQ", "/home/alice", "zzzzzzzz1234", "abcdefghijkl.mno", "qwertyuiop"];
+  const text = `Here is a exact-secret-value and ${sk} then\n${pem}\nhome /home/alice/work, api_key=zzzzzzzz1234 and Bearer abcdefghijkl.mno then\nauthorization: Basic qwertyuiop\ndone.`;
+  /** Every way of cutting the text into deltas of `size` characters. */
+  const cuts = (size: number) => Array.from({ length: Math.ceil(text.length / size) }, (_, i) => text.slice(i * size, (i + 1) * size));
+
+  for (const size of [1, 2, 3, 5, 7, 13]) test(`no secret leaks when the text arrives ${size} characters at a time`, () => {
+    const stream = createStreamRedactor(createRedactor(["exact-secret-value"], "/home/alice"));
+    const shown: string[] = [];
+    for (const delta of cuts(size)) shown.push(stream.push(delta));
+    shown.push(stream.flush());
+    const all = shown.join("");
+    for (const leaked of secrets) expect(all).not.toContain(leaked);
+    // Nothing is lost or repeated: what was shown is the whole redacted text.
+    expect(all).toBe(createRedactor(["exact-secret-value"], "/home/alice").text(text));
+    // And it was shown as it came, not only at the end.
+    expect(shown.filter(Boolean).length).toBeGreaterThan(5);
+  });
+
+  test("a word is held until it ends, then shown", () => {
+    const stream = createStreamRedactor(createRedactor([], "/home/alice"));
+    expect(stream.push("Two tasks ne")).toBe("Two tasks ");
+    expect(stream.push("ed you")).toBe("need ");
+    expect(stream.flush()).toBe("you");
+    expect(stream.flush()).toBe("");
+  });
+});
 
 describe("redactor", () => {
   const r = createRedactor(["exact-secret-value"], "/home/alice");
