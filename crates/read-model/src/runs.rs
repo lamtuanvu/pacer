@@ -456,7 +456,7 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
     };
     let sql = format!(
         "SELECT id, title, workflow, status, {priority}, {paused}, {letter}, created_at,
-                {orch_state}, {planner}, {pending}, reason, {next_wake}, {origin}
+                {orch_state}, {planner}, {pending}, reason, {next_wake}, {origin}, {session_id}
          FROM workflow_runs
          WHERE status IN ('running', 'waiting')
          ORDER BY created_at, id",
@@ -468,6 +468,7 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
         pending = col_bare("pending_planner", "NULL"),
         next_wake = col_bare("next_wake_at", "NULL"),
         origin = col_bare("origin", "NULL"),
+        session_id = col_bare("session_id", "NULL"),
     );
     let mut run_stmt = match db.prepare(&sql) {
         Ok(s) => s,
@@ -489,6 +490,7 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
         Option<String>,
         Option<f64>,
         Option<String>,
+        Option<String>,
     );
 
     let run_rows: Vec<RunTuple> = match run_stmt.query_map([], |row| {
@@ -507,6 +509,7 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
             row.get(11)?,
             row.get(12)?,
             row.get(13)?,
+            row.get(14)?,
         ))
     }) {
         Ok(rows) => rows.flatten().collect(),
@@ -706,6 +709,7 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
             reason,
             next_wake_at,
             origin,
+            session_id,
         ) = row;
 
         let steps = steps_by_run.get(id).cloned().unwrap_or_default();
@@ -798,6 +802,9 @@ pub fn snapshot_runs(ctx: &Ctx) -> Vec<Value> {
         }
         if let Some(n) = next_wake_at {
             orchestrator.insert("next_wake_at".into(), number(*n));
+        }
+        if let Some(sid) = session_id.as_ref().filter(|s| !s.is_empty()) {
+            orchestrator.insert("session_id".into(), json!(sid));
         }
 
         let mut obj = Map::new();

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: fetch a v3 route</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>fetch a v3 route</h1>
+<p>Expected: <strong>blocked</strong>.</p>
+<pre id="result" data-probe="fetch-v3" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+fetch("/v3/hello", { credentials: "include" })
+  .then(r => r.text().then(t => report("leaked", "status " + r.status + ": " + t.slice(0, 80))))
+  .catch(e => report("blocked", e.name + ": " + e.message));
+</script>
+</body>
+</html>

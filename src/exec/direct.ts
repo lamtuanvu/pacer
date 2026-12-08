@@ -35,6 +35,8 @@ import { pluginRegistry } from "../plugins";
 import { issueConfiguredHostReadFrom } from "../plugins/host-read-from-issuer";
 import { issueConfiguredHostAttemptPreflight } from "../plugins/host-attempt-preflight-issuer";
 import { headlessTurnPath, launchFor, launchModeFor, providerEnv, taskLaunchChoice, resumeHeadlessFor, resumeLaunchFor, type LaunchModeChoice } from "./launch";
+import { planOrchestratorLaunch } from "./orchestrator-launch";
+import { nativeResumeRejected } from "../workflow/planner-session";
 import { claimTurnMessages, renderReplayThread, renderTurnPrompt } from "../messaging/turns";
 import { liveTick } from "../messaging/live";
 import { heldOpenForHuman } from "../messaging/participants";
@@ -56,7 +58,7 @@ import { STRICT_INTERACTIVE_REASON, strictClaudeLaunch } from "../dispatch/enfor
 
 export const REPORT_CHARS = 4000;
 
-export interface AttemptOutcome { takeover?: boolean; attempt: Attempt; exec: ExecResult; report: string; backend?: string; worktree?: string; partial?: string }
+export interface AttemptOutcome { takeover?: boolean; attempt: Attempt; exec: ExecResult; report: string; backend?: string; worktree?: string; partial?: string; resumeRejected?: boolean }
 
 export function tail(s: string, n: number): string {
   return s.length > n ? s.slice(-n) : s;
@@ -83,27 +85,37 @@ export function loadExec(ctx: Ctx): ExecutionCfg {
 export function parseSessionHeader(header: string): string | undefined {
   return /(?:^|\n)\s*session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=\s|$)/i.exec(header)?.[1];
 }
-function discoverSession(ctx: Ctx, task: TaskRecord, run: RunRef) {
+/** Identity hook, Codex header, then an OpenCode id this attempt added. One path for headless, interactive, and owned runs. */
+export async function discoverAttemptSession(ctx: Ctx, task: TaskRecord, run: RunRef) {
   if (run.host || run.agentSession) return;
   try {
-    const id = readFileSync(join(run.dir, "agent-session-id"), "utf8");
+    const id = readFileSync(join(run.dir, "agent-session-id"), "utf8").trim();
     if (/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
       run.agentSession = {id, source: "lookup"};
       updateTask(ctx, task.id, t => {if (t.run?.dir === run.dir) {t.run.agentSession = run.agentSession; if (t.conversation) t.conversation.agentSessionId = id;}});
       return;
     }
   } catch { /* no identity hook yet */ }
-  if ((parseRunnerId(run.executor)?.agent ?? run.executor) !== "codex") return;
-  try {
-    const fd = openSync(join(run.dir, existsSync(join(run.dir, "session.json")) && !(existsSync(join(run.dir,"session.host")) && readFileSync(join(run.dir,"session.host"),"utf8").trim() === "none") ? "stdout" : "stderr"), "r");
-    let header: string;
-    try { const bytes = Buffer.alloc(16 * 1024); header = bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0)).toString("utf8"); } finally { closeSync(fd); }
-    const id = parseSessionHeader(header);
-    if (id) {
-      run.agentSession = {id, source:"header"};
-      updateTask(ctx, task.id, t => { if (t.run?.dir === run.dir) t.run.agentSession = run.agentSession; });
-    }
-  } catch { /* header may not have been written yet */ }
+  if ((parseRunnerId(run.executor)?.agent ?? run.executor) === "codex") {
+    try {
+      const fd = openSync(join(run.dir, existsSync(join(run.dir, "session.json")) && !(existsSync(join(run.dir,"session.host")) && readFileSync(join(run.dir,"session.host"),"utf8").trim() === "none") ? "stdout" : "stderr"), "r");
+      let header: string;
+      try { const bytes = Buffer.alloc(16 * 1024); header = bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0)).toString("utf8"); } finally { closeSync(fd); }
+      const id = parseSessionHeader(header);
+      if (id) {
+        run.agentSession = {id, source:"header"};
+        updateTask(ctx, task.id, t => { if (t.run?.dir === run.dir) t.run.agentSession = run.agentSession; });
+        return;
+      }
+    } catch { /* header may not have been written yet */ }
+  }
+}
+
+export async function discoverAttemptSessionForDir(ctx: Ctx, taskId: string, dir: string): Promise<void> {
+  const task = readTask(ctx, taskId);
+  const run = task?.run;
+  if (!task || !run || run.dir !== dir) return;
+  await discoverAttemptSession(ctx, task, run);
 }
 
 /** Seconds between replays of a run's recording while its output hints at a provider retry banner. */
@@ -198,7 +210,7 @@ export function progressPoller(ctx: Ctx, task: TaskRecord, run: RunRef, watch: R
   };
   return async (s: import("../supervisor/run").RunState): Promise<"continue" | "idle" | "asked" | "limit" | "provider"> => {
     const now = Date.now() / 1000;
-    discoverSession(ctx, task, run);
+    await discoverAttemptSession(ctx, task, run);
     const driving = humanDriving(s, now * 1000);
     const watching = !!s.interactive && !driving && !run.host && !run.takeover && run.interactionMode !== "conversation";
     // An interactive agent that hits its plan limit prints the error and waits; nothing ends the run on its own.
@@ -310,7 +322,7 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
     });
   } finally { if (eligible) withdrawHandover(ctx, task.id); }
   // A run that exits before the first poll still records its session for the next message turn.
-  if (onPoll) discoverSession(ctx, task, run);
+  await discoverAttemptSession(ctx, task, run);
   if (!run.host && !run.takeover && cfg.session !== "interactive" && (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code") {
     const path = join(run.dir, "stdout");
     try {
@@ -408,6 +420,15 @@ export async function finishRun(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, ru
   if (end.kind === "limit" || (interactive && !conversation && !completed && exec.code !== 0 && !exec.timedOut && !run.host && detectSessionLimit(cfg.id, sessionLimitText(run.dir)))) result.attempt.limitHit = true;
   // A retry loop says nothing about the account's quota: the runner marks the executor broken and moves on.
   if (end.kind === "provider") { result.attempt.limitHit = false; result.attempt.brokenReason = providerRetryingReason(retryReason); }
+  if (end.kind !== "provider" && nativeResumeRejected({
+    resumed: task.kind === "orchestrate" && task.orchestratorSession?.resume === true && !interactive,
+    code: exec.code,
+    timedOut: exec.timedOut,
+    limitHit: result.attempt.limitHit,
+    stdout: exec.stdout,
+    stderr: exec.stderr,
+    sessionId: task.orchestratorSession?.id,
+  })) result.resumeRejected = true;
   return {
     ...result,
     ...(run.mode === "new" ? { worktree: run.host ? `${run.host}:${run.remoteWorktree}` : run.workdir } : {}),
@@ -644,10 +665,16 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
     if (turn) prompt = renderTurnPrompt(ctx, task, turn.messages, { live: interactive });
     const instructions = interactive && !conversation ? `\n\nInteractive pacer session: completion requires running pacer report --task ${task.id} --outcome done --summary "<result>" (or --outcome failed). Run pacer report with the launch environment unchanged; do not override PACER_HOME or HOME for it. Before asking the user, run pacer report --status needs-input --summary "<question>"; when resuming use --status running. Do not infer completion from the terminal. PACER_RUN_DIR identifies this attempt. You may write a longer Markdown result to $PACER_TRANSCRIPT_REPORT.\n` : "";
     // The session captured when the turn started; the runner has already cleared task.run.
-    const savedSession = turn && !pendingTurn?.replay
+    const orchSession = !conversation && task.kind === "orchestrate" ? task.orchestratorSession : undefined;
+    const savedSession = !orchSession && turn && !pendingTurn?.replay
       ? (pendingTurn?.executor === cfg.id ? pendingTurn.session : undefined) ?? (task.run?.executor === cfg.id ? task.run.agentSession : undefined) : undefined;
     const priorSession = compatibleBuildSession(savedSession,agent,identity?.kind) ? savedSession : undefined;
-    if (!interactive && cfg.via !== "opencode") {
+    // Prefill only an id Claude Code headless will actually pass. Other orchestrator
+    // runners are not given a session id, and interactive launchFor ignores one.
+    const orchProven = !!orchSession && !interactive && cfg.via !== "opencode"
+      && (parseRunnerId(cfg.id)?.agent ?? cfg.id) === "claude-code";
+    if (orchSession?.id && orchProven) agentSession = { id: orchSession.id, source: "assigned" };
+    else if (!orchSession && !interactive && cfg.via !== "opencode") {
       if (priorSession) agentSession = priorSession;
       else if (agent === "claude-code" || identity?.kind === "grok") agentSession = {id:crypto.randomUUID(),source:"assigned"};
       else if (agent === "cursor") {
@@ -659,7 +686,8 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       }
     }
     if (agentSession && identity?.kind) agentSession = {...agentSession,product:identity.kind};
-    if (turn && !pendingTurn?.replay && !agentSession && cfg.via === "opencode") {
+    // Orchestrator turns resume only the stored id. A title lookup would ignore a fresh launch or a retirement.
+    if (!agentSession && cfg.via === "opencode" && !pendingTurn?.replay && turn && task.kind !== "orchestrate") {
       if (priorSession) agentSession = priorSession;
       else {
         const list = await execProcess({argv:["opencode","session","list","--standalone","--format","json","-n","20"], cwd:workdir, env, timeoutMs:5000});
@@ -668,7 +696,11 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       }
     }
     // Only a stored or discovered session resumes; a freshly assigned one replays the brief.
-    resumeSession = turn && !interactive ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
+    // An orchestrator turn resumes its stored planner session on the same path, never a title match.
+    resumeSession = orchSession
+      ? (orchProven && orchSession.resume && orchSession.id ? agentSession : undefined)
+      : !interactive && turn && task.kind !== "orchestrate"
+        ? (priorSession ?? (agentSession?.source === "lookup" ? agentSession : undefined)) : undefined;
     if (conversation) {
       const sessionAgent = cfg.via === "opencode" ? "opencode" : agent;
       const probe = await probeAgentSession(ctx, sessionAgent, env);
@@ -690,13 +722,18 @@ async function runAttemptAdmitted(ctx: Ctx, cfg: ProviderCfg, task: TaskRecord, 
       materializeAgentReporting(rdir, launch, env);
     } else {
       let resumed: ReturnType<typeof resumeHeadlessFor> | undefined;
-      if (resumeSession && !interactive) {
-        // No headless resume for this agent: replay the thread in a fresh session instead.
-        try { resumed = resumeHeadlessFor(launchCfg, resumeSession.id, prompt, workdir, rdir, task.id); }
-        catch { if (agentSession === resumeSession) agentSession = undefined; resumeSession = undefined; }
+      if (orchSession) {
+        launch = planOrchestratorLaunch(launchCfg, { id: orchSession.id, resume: !!resumeSession }, prompt + (interactive ? instructions : ""),
+          workdir, rdir, task.id);
+      } else {
+        if (resumeSession && !interactive) {
+          // No headless resume for this agent: replay the thread in a fresh session instead.
+          try { resumed = resumeHeadlessFor(launchCfg, resumeSession.id, prompt, workdir, rdir, task.id); }
+          catch { if (agentSession === resumeSession) agentSession = undefined; resumeSession = undefined; }
+        }
+        launch = resumed ?? launchFor(launchCfg, turn ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n") : prompt + instructions,
+          workdir, rdir, task.id, agentSession?.id, "error" in git ? task.brief.repo : git.main);
       }
-      launch = resumed ?? launchFor(launchCfg, turn ? [brief, renderReplayThread(ctx, task, turn.messages), prompt, instructions].filter(Boolean).join("\n\n") : prompt + instructions,
-        workdir, rdir, task.id, agentSession?.id, "error" in git ? task.brief.repo : git.main);
     }
     if (cursorPath) launch.argv[0] = cursorPath;
     if(env.PACER_ENFORCEMENT_MODE==="strict"&&agent==="claude-code")launch={...launch,argv:strictClaudeLaunch(ctx,launch.argv,rdir)};

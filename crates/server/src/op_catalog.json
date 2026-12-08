@@ -782,12 +782,17 @@
     }
   },
   "assistant.ask": {
-    "description": "Ask the assistant one question. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.",
+    "description": "Ask the assistant one question, optionally pointing at up to five tasks, agents or repositories with `mentions`. `seedFrom` starts a new chat with that chat's summary. The answer streams from /v3/assistant/turns/<turnId>/stream; nothing runs until the user confirms a proposed action.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
         "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "seedFrom": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128
@@ -859,6 +864,71 @@
             }
           ]
         },
+        "mentions": {
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "task"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "executor"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "repo"
+                  },
+                  "repo": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  }
+                },
+                "required": [
+                  "kind",
+                  "repo"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
         "requestId": {
           "type": "string",
           "minLength": 1,
@@ -874,7 +944,7 @@
     }
   },
   "assistant.cancel": {
-    "description": "Cancel a turn that is still being answered.",
+    "description": "Cancel a turn that is still being answered or, with a conversation's id as `turnId`, the summary being written of it.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -963,7 +1033,7 @@
     }
   },
   "assistant.conversation": {
-    "description": "The turns of one conversation, with action cards and their outcomes.",
+    "description": "The turns of one conversation, with action cards and their outcomes, its last context figure (`{used,max,estimated}`, or null) and whether it has a summary (`summarised`).",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -981,7 +1051,7 @@
     }
   },
   "assistant.conversations": {
-    "description": "A page of assistant conversations, newest first.",
+    "description": "A page of assistant conversations, newest first, each with the account and backend it runs on and whether a turn is still running.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1013,6 +1083,29 @@
       "additionalProperties": false
     }
   },
+  "assistant.fork": {
+    "description": "Copy a conversation into a new one titled \"<title> (copy)\", up to and including one turn when given. The copy has the turns and their journal under new ids, and no backend session, usage, running turn or card still waiting for an answer. It runs where the original does, and keeps its summary when every turn the summary stands in for is copied.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "uptoTurnId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
   "assistant.selftest": {
     "description": "Run the fail-closed ask-mode check for one account the executor backend drives: canary turns in ask mode must attempt and be denied a shell command, a file read outside the run directory and a URL fetch, on a first and a resumed turn. Records the result for that account and the installed CLI version. Runs the agent CLI and spends the account's tokens.",
     "params": {
@@ -1032,7 +1125,7 @@
     }
   },
   "assistant.settings.get": {
-    "description": "The assistant's account, backend, limits and retention, with a revision for assistant.settings.set.",
+    "description": "The assistant's account, backend, model, limits and retention, with a revision for assistant.settings.set.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1041,7 +1134,7 @@
     }
   },
   "assistant.settings.set": {
-    "description": "Choose the account and backend the assistant answers on, and its limits and retention. Needs the current revision.",
+    "description": "Choose the account and backend the assistant answers on, its model, and its limits and retention. Needs the current revision. An absent field keeps its value, except a `runner` when the account changes. `model` is one the account offers, or null for its default; absent keeps it unless the account, backend or runner changes. A chat stays where it started: after a change, ask in a new one.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1074,31 +1167,26 @@
           "type": "object",
           "properties": {
             "maxInputTokens": {
-              "default": 32000,
               "type": "integer",
               "minimum": 1000,
               "maximum": 200000
             },
             "maxOutputTokens": {
-              "default": 8000,
               "type": "integer",
               "minimum": 100,
               "maximum": 32000
             },
             "maxToolRounds": {
-              "default": 6,
               "type": "integer",
               "minimum": 0,
               "maximum": 6
             },
             "turnsPerDay": {
-              "default": 50,
               "type": "integer",
               "minimum": 1,
               "maximum": 1000
             },
             "deadlineMs": {
-              "default": 120000,
               "type": "integer",
               "minimum": 1000,
               "maximum": 120000
@@ -1110,13 +1198,11 @@
           "type": "object",
           "properties": {
             "days": {
-              "default": 30,
               "type": "integer",
               "minimum": 1,
               "maximum": 365
             },
             "conversations": {
-              "default": 200,
               "type": "integer",
               "minimum": 1,
               "maximum": 1000
@@ -1135,11 +1221,21 @@
             "pacer",
             "executor"
           ]
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
-        "runner",
-        "account",
         "expect_rev"
       ],
       "additionalProperties": false
@@ -1151,6 +1247,24 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {},
+      "additionalProperties": false
+    }
+  },
+  "assistant.summarise": {
+    "description": "Summarise a conversation's answered turns to free context: one turn without tools on the account it ran on, counted like any turn. Later questions send the summary in place of those turns, which stay listed. Returns `{summarised}`, with the reason when it did not; the conversation is then unchanged.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id"
+      ],
       "additionalProperties": false
     }
   },
@@ -1248,8 +1362,800 @@
       "additionalProperties": false
     }
   },
+  "canvas.attach": {
+    "description": "Attach the calling agent to a view of a canvas project (default: the caller's own view, else base), so the person's comments reach it. Returns the attachment with its lease, which canvas.comment.wait and canvas.detach take; attaching again with the lease renews it. A view held by a live attachment returns conflict; one not renewed for 60 s is replaced. Executors attach only to their own view.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.board.get": {
+    "description": "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        }
+      },
+      "required": [
+        "id",
+        "board"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.board.list": {
+    "description": "A canvas project's boards: base boards and incoming boards from task views and other checkouts.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.board.remove": {
+    "description": "Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "board",
+        "expect_rev"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.board.report": {
+    "description": "Have a pacer page that shows this project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page shows the canvas, timeout, report_failed.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            }
+          },
+          "required": [
+            "w",
+            "h"
+          ],
+          "additionalProperties": false
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "board"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.board.restore": {
+    "description": "Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev. A revision whose stored content no longer matches its hash is refused before the file is touched.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "board",
+        "hash",
+        "expect_rev"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.board.revisions": {
+    "description": "Recorded revisions of a board's file (content hash, author, time), oldest first; optionally one view only.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        }
+      },
+      "required": [
+        "id",
+        "board"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.board.screenshot": {
+    "description": "Show a board in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer, with no network, and return the path, width and height of a PNG of it. The same board content, shared files, viewport and theme give the stored picture. Without a viewport, the board's own size; without a theme, light. Takes up to 20 seconds. unavailable: no_renderer when no such browser is installed or it does not start, timeout, screenshot_failed.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            }
+          },
+          "required": [
+            "w",
+            "h"
+          ],
+          "additionalProperties": false
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "board"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.board.set": {
+    "description": "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "h": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "viewport": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "phone",
+                "tablet",
+                "desktop"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "ready",
+            "approved"
+          ]
+        },
+        "variant_of": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "board",
+        "expect_rev"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.add": {
+    "description": "Add a comment thread at a place on a board; only for the person. It stays a draft until canvas.comment.send, or is sent at once when the project's send_mode is immediate (batch then says how it was delivered). A call repeated with the same request_id, which the client makes, returns the thread it already added.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "anchor": {
+          "type": "object",
+          "properties": {
+            "board": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "selector": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "relX": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "relY": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "boardX": {
+              "type": "number"
+            },
+            "boardY": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "board",
+            "view",
+            "file",
+            "boardX",
+            "boardY"
+          ],
+          "additionalProperties": false
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "id",
+        "anchor",
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.list": {
+    "description": "A canvas project's comment threads, oldest first, optionally only one board's, state's or delivery state's; more is true when threads follow (pass the last id as after). Threads delivered to the caller become read: a task is recognized by its identity, a session by the lease it passes. Listing also confirms the listed comments a wait handed to the caller. Agents see only comments the person has sent. Executors see threads on the base view and their own, and those sent to them from another.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "addressed",
+            "resolved"
+          ]
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "queued",
+            "delivered",
+            "read",
+            "addressed"
+          ]
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "after": {
+          "type": "string",
+          "pattern": "^cth_[a-z2-7]{10}$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.reply": {
+    "description": "Reply on a comment thread. The person's reply on a sent thread makes it a draft again (sent at once when the project's send_mode is immediate). An attached session passes its lease, which confirms it has the comments a wait handed over; a task needs none. Takes an optional expect_rev, the thread's revision. A call repeated with the same request_id, which the client makes, adds nothing.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": "string",
+          "pattern": "^cth_[a-z2-7]{10}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "thread",
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.send": {
+    "description": "Send draft comment threads to the agent on their view; only for the person. Sends every unresolved draft, or only one view's or the named threads. new_agent starts a new task for them instead, also taking comments still queued for an agent that did not pick them up; they must then be on one view. Returns one batch per view with the path it took; a batch no agent can take now stays queued with the reason and is retried.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "threads": {
+          "minItems": 1,
+          "maxItems": 2000,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^cth_[a-z2-7]{10}$"
+          }
+        },
+        "new_agent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.setState": {
+    "description": "Set a comment thread's state. Agents may only mark it addressed, naming as revision the content hash of a recorded revision of the thread's board; resolving and reopening are for the person. Takes an optional expect_rev, the thread's revision.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": "string",
+          "pattern": "^cth_[a-z2-7]{10}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "addressed",
+            "resolved"
+          ]
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "expect_rev": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "thread",
+        "state"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.comment.wait": {
+    "description": "Wait for the person's comments; only for the attached caller, which passes its lease. Returns as soon as there are comments, with hand_over naming them, or after timeout_s seconds (default 600, max 3000) with timedOut true. Pass hand_over back as confirm on the next wait to say they arrived (they become read); until they are confirmed, every wait returns them again at once. The canvas shows the agent as waiting meanwhile, and the lease is renewed. A task's wait returns the comments of every view it holds. A lease takes 4 waits at once; one more is a conflict.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "confirm": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 32000,
+              "pattern": "^cbt_[a-z2-7]{10}(\\.cbt_[a-z2-7]{10})*$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3000
+        }
+      },
+      "required": [
+        "id",
+        "lease"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.detach": {
+    "description": "Release the caller's attachment. Takes the lease canvas.attach returned; a lease that is no longer held is not an error.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "lease": {
+          "type": "string",
+          "pattern": "^cat_[a-z2-7]{10}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        }
+      },
+      "required": [
+        "id",
+        "lease"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.project.close": {
+    "description": "Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.project.create": {
+    "description": "Create a canvas project: writes an empty canvas.json in the folder (created if missing) and opens it. Refuses a folder that already has canvas.json with conflict.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "path",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.project.export": {
+    "description": "Copy canvas.json, the boards it lists and the assets folder (default system/) into out, which must be outside the project and empty or absent, and write the comment threads as comments.json (for agents, without the person's unsent comments; last; refused when the project folder already has one). Nothing else is copied; links are not followed.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "out": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "id",
+        "out"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.project.get": {
+    "description": "A canvas project's state (project row, views and boards, incoming ones included) plus preview_base, the token path its boards are served under, and attachments, the agent attached to each view. A board whose file says approved without a matching approval by the person is shown as ready with status_note.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.project.list": {
+    "description": "List the open canvas projects: id, name, base folder, revision, number of base boards and the index error. A project is one entry however many checkouts it was opened from. Executors see only projects in their own worktree.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  "canvas.project.open": {
+    "description": "Open a canvas project folder (one containing canvas.json) by absolute path; idempotent. A folder without canvas.json is not_found (create it with canvas.project.create). The project is identified by its repository and relative path, so the same folder in the main checkout and in any worktree is one project; the main checkout's copy is its base view. Executors may open only paths inside their own worktree.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.project.set": {
+    "description": "Change a canvas project's settings; only for the person. send_mode batch (the default) keeps comments as drafts until canvas.comment.send; immediate sends each one as the person writes it.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "send_mode": {
+          "type": "string",
+          "enum": [
+            "batch",
+            "immediate"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "send_mode"
+      ],
+      "additionalProperties": false
+    }
+  },
   "client.control.claim": {
-    "description": "Page worker polls for an action; renews its 60-second lease. Worker credential must remain private.",
+    "description": "Page worker polls for an action; renews its lease (60 seconds, 150 for a canvas page). Worker credential must remain private.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1355,6 +2261,15 @@
             "main",
             "tray"
           ]
+        },
+        "features": {
+          "description": "What the worker is for: canvas.report:<project id> renders boards of the canvas project the page shows and uploads their layout; such a worker is no target for other actions. Unknown ones are ignored.",
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
         }
       },
       "required": [
@@ -2982,7 +3897,7 @@
     }
   },
   "dispatch.list": {
-    "description": "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`.",
+    "description": "Page through work roots or children, optionally filtered by repository and state. Each row carries the executor, its account and the attempt's model (`account`, `model`) beside `executor`. A run step row carries runStep: true. An orchestrate or workflow-root row carries engineOwned: true. exclude_run_steps omits run steps and those engine-owned rows before the page limit, for the ordinary Tasks screen and the Dispatch ledger. An unfiltered list and dispatch by id still return them.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -3021,6 +3936,9 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 100
+        },
+        "exclude_run_steps": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -5805,7 +6723,7 @@
     }
   },
   "run.get": {
-    "description": "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. Person, or a live run grant for its own run (expect_rev for sync/publish).",
+    "description": "One run with its step instances and generated graph versions. When the exact workflow@version definition is stored, the result includes additive `definition` `{ entry, edges[{ from, to, when?, maxLoops? }], steps{ id: { type, branches? } } }` (fanout steps carry `branches`); the field is omitted when that version is missing. A step whose task recorded a tool route includes additive `routing` `{ chosen, why, missing, qualified }`. Person, a live run grant (own tree), or a resolved run participant. Another run is included only when the reader's messaging policy and that run's tree or project policy both allow run_peer. The project key is the one stored on the run at creation (`projectKey`, or `unresolved`). The read uses only that stored key and does not probe the checkout. An unresolved reader or destination, including a run with no stored key, is denied fail-closed instead of the global rules; the error stays `unknown run <id>` with hint `Cross-run read denied: project identity is unresolved`. The decision log is included only for the person.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -5822,7 +6740,7 @@
     }
   },
   "run.list": {
-    "description": "Runs, oldest first, optionally filtered by status.",
+    "description": "Runs, oldest first, optionally filtered by status. A resolved run participant sees runs in their own tree, and a foreign run only when both their messaging policy and that run's tree or project policy allow run_peer. The decision uses the project key stored at creation. An unresolved reader or destination is omitted (fail closed) instead of using global rules. List and get use the same decision, and neither probes a repository.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -8109,7 +9027,7 @@
     }
   },
   "task.list": {
-    "description": "Recent tasks, newest first, always returned as a cursor page.",
+    "description": "Recent tasks, newest first, always returned as a cursor page. Run step tasks (a workflow step, its retry, or work it delegated) are omitted unless include_run_steps is true. Orchestrate and workflow-root tasks stay omitted.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -8160,6 +9078,9 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "include_run_steps": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -8657,7 +9578,7 @@
     }
   },
   "workflow.list": {
-    "description": "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled.",
+    "description": "Installed workflow definitions, oldest first. Each entry includes origin (manual or plugin:<id>@<version>) and whether it is disabled. A resolved run participant may list them.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -8666,7 +9587,7 @@
     }
   },
   "workflow.validate": {
-    "description": "Validate a workflow file's text without storing it. Returns every error at once with its path.",
+    "description": "Validate a workflow file's text without storing it. Returns every error at once with its path. A resolved run participant may validate.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",

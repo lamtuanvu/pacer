@@ -329,7 +329,10 @@ impl ReadModel {
             })
             .collect();
         let active = ActiveCounts::from_sessions(&input.probes.sessions.active);
-        let tasks = tasks::snapshot_tasks(ctx, &active, &records, self.store(ctx)?, alive)?;
+        let tasks::SnapshotTaskViews {
+            listed,
+            including_run_steps: tasks,
+        } = tasks::snapshot_task_views(ctx, &active, &records, self.store(ctx)?, alive)?;
         let snapshot_tasks: Vec<_> = tasks
             .iter()
             .map(|t| {
@@ -431,10 +434,42 @@ impl ReadModel {
             legacy["budget"] = capacity::budget(&status);
         }
         let p = input.probes;
-        let executors = capacity::executors(ctx, &active, &status, &strategy, &tasks);
+        // Slot use comes from every running record, not the capped presentation
+        // list. A page of newer queued steps must not zero executor or host use.
+        // workflow-root is not an executor process. Orchestrate still counts locally.
+        let physical: Vec<Value> = records
+            .iter()
+            .filter(|t| t["state"] == "running" && text(&t["kind"]) != "workflow-root")
+            .map(|t| {
+                let host = t
+                    .get("run")
+                    .and_then(|run| run.get("host"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let executor = match t.get("executor") {
+                    Some(value) if !value.is_null() => value.clone(),
+                    _ => t.get("requestedExecutor").cloned().unwrap_or(Value::Null),
+                };
+                json!({
+                    "state": "running",
+                    "executor": executor,
+                    "host": host,
+                    "kind": t.get("kind").cloned().unwrap_or(Value::Null),
+                    "updatedAt": t.get("updatedAt").cloned().unwrap_or_else(|| t.get("createdAt").cloned().unwrap_or(json!(0))),
+                    "repo": t.get("repo").cloned().unwrap_or(Value::Null),
+                })
+            })
+            .collect();
+        let mut slot_tasks: Vec<Value> = tasks
+            .iter()
+            .filter(|t| t["state"] != "running")
+            .cloned()
+            .collect();
+        slot_tasks.extend(physical.iter().cloned());
+        let executors = capacity::executors(ctx, &active, &status, &strategy, &slot_tasks);
         let accounts = capacity::accounts_in_home(ctx, &status, &strategy);
         let planner = capacity::planner(&status, zone);
-        let hosts = summary::hosts(ctx, &strategy, &executors, &tasks);
+        let mut hosts = summary::hosts(ctx, &strategy, &executors, &tasks);
         let checklist = if let Some((at, value)) = self
             .contexts
             .get(&ctx.pacer_home)
@@ -460,38 +495,35 @@ impl ReadModel {
         let raised = attention::raised(
             ctx,
             &tasks,
-            &capacity::executors_without_ctx(&status, &strategy, &tasks, ctx.now),
+            &capacity::executors_without_ctx(&status, &strategy, &slot_tasks, ctx.now),
             &accounts,
             &json!({"items": checklist["items"]}),
             &planner,
             p.can_pair,
         );
         let mut repos = tasks::registered_repos(ctx);
-        for t in &tasks {
+        for t in &listed {
             if !repos.iter().any(|r| r["key"] == t["repo"]["key"]) {
                 repos.push(t["repo"].clone());
             }
         }
         // Visible local runners, plus hidden local orchestrate (occupies capacity;
-        // workflow-root does not). Matches src/api/read-model/index.ts.
+        // workflow-root does not). Counted from running records, not the window.
+        // Matches src/api/read-model/index.ts.
         let local_running_api = |t: &Value| {
             t["state"] == "running"
                 && t["host"].is_null()
                 && strategy["runners"][text(&t["executor"])]["host"].is_null()
         };
-        let local_running_record = |t: &Value| {
-            t["state"] == "running"
-                && t.get("run")
-                    .and_then(|r| r.get("host"))
-                    .is_none_or(Value::is_null)
-                && strategy["runners"][text(&t["executor"])]["host"].is_null()
-        };
-        let used = tasks.iter().filter(|t| local_running_api(t)).count()
-            + records
+        let used = physical.iter().filter(|t| local_running_api(t)).count() + active.total;
+        for host in &mut hosts {
+            let alias = text(&host["alias"]).to_string();
+            let running = physical
                 .iter()
-                .filter(|t| text(&t["kind"]) == "orchestrate" && local_running_record(t))
-                .count()
-            + active.total;
+                .filter(|t| text(&t["kind"]) != "orchestrate" && text(&t["host"]) == alias)
+                .count();
+            host["running"] = json!(running);
+        }
         let cap = strategy["execution"]["local_max_tasks"].clone();
         let mut machine = object();
         // Key order must match the TS owner (src/api/read-model/index.ts), which
@@ -531,7 +563,7 @@ impl ReadModel {
         // Key order matches TS liveSnapshot: buildReadModel fields (…, today, runs)
         // then tasks and strategies appended after the spread.
         let snapshot = json!({
-        "seq":number(V3_CURSOR_BASE+num(&legacy["seq"])),"at":legacy["at"],"mode":legacy["mode"],"policy":p.policy,"desktopUpdates":p.desktop_updates,"machine":machine,"pause":read_pause(ctx),"attention":attention,"service":service,"planner":planner,"executors":executors,"accounts":accounts,"hosts":hosts,"repos":repos,"setup":setup,"counts":summary::counts(&tasks,&executors,&setup,&hosts,&attention),"today":summary::today(ctx.now,&tasks,zone),"runs":runs,"tasks":snapshot_tasks,"strategies":strategies}
+        "seq":number(V3_CURSOR_BASE+num(&legacy["seq"])),"at":legacy["at"],"mode":legacy["mode"],"policy":p.policy,"desktopUpdates":p.desktop_updates,"machine":machine,"pause":read_pause(ctx),"attention":attention,"service":service,"planner":planner,"executors":executors,"accounts":accounts,"hosts":hosts,"repos":repos,"setup":setup,"counts":summary::counts(&listed,&executors,&setup,&hosts,&attention),"today":summary::today(ctx.now,&listed,zone),"runs":runs,"tasks":snapshot_tasks,"strategies":strategies}
         );
         let (console, consoles) = self.consoles.read(ctx, text(&p.service["version"]), alive);
         legacy["console"] = console;

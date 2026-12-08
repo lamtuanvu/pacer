@@ -2,9 +2,7 @@ import { z } from "zod";
 import type { OpDef } from "./ops";
 import { CoreError } from "../core/errors";
 import { publishConfigChange } from "../core/events";
-import { resolveRepoInputReadOnly } from "../core/repos";
-import { projectKey } from "../config/project-strategies";
-import { isAbsolute } from "node:path";
+import { resolveProjectMessagingRepo } from "../messaging/project-policy";
 import { workTree } from "../dispatch/work";
 import { callerParticipant, parentOf, rootOf, taskOf } from "../messaging/participants";
 import { checkSend, effectivePolicy } from "../messaging/policy";
@@ -21,11 +19,7 @@ import { autoCleanTask } from "../tasks/cleanup";
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
 const taskId = z.string().regex(/^t-\d{8}-\d{6}-[0-9a-f]{4}$/);
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-const repoKey = async (ctx: Parameters<OpDef["handler"]>[0], value: string) => {
-  if (projectKey(value)) return value;
-  if (isAbsolute(value)) return (await resolveRepoInputReadOnly(ctx, value)).key;
-  throw new CoreError("invalid_input", "repo must be an absolute path or a repository key");
-};
+const repoKey = (ctx: Parameters<OpDef["handler"]>[0], value: string) => resolveProjectMessagingRepo(ctx, value);
 const liveness = z.object({ interval_s: z.number().int().min(10).optional(), backoff_max_s: z.number().int().min(10).optional(),
   max_nudges: z.number().int().nonnegative().optional(),
   nudge_in_modes: z.array(z.enum(["relaxed", "normal", "strict", "emergency"])).optional(),

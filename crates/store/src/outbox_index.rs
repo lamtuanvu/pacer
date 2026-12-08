@@ -62,6 +62,8 @@ fn is_workflow_attention_id(id: &str) -> bool {
         || id.starts_with("unresolved_wake:")
         || id.starts_with("run_review:")
         || id.starts_with("publish_hold:")
+        || id.starts_with("missing_tool:")
+        || id.starts_with("canvas_delivery:")
 }
 
 fn workflow_problem_count(open: &HashMap<String, String>) -> usize {

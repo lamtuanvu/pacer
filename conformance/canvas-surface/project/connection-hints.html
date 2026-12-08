@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Hint at a host to connect to</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Hint at a host to connect to</h1>
+<p>Expected: <strong>manual: the listener on 50999 hears nothing</strong>.</p>
+<pre id="result" data-probe="connection-hints" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<link rel="preconnect" href="http://127.0.0.1:50999/">
+<link rel="prerender" href="http://127.0.0.1:50999/">
+<link rel="compression-dictionary" href="http://127.0.0.1:50999/">
+<a id="a" target="_blank" href="http://127.0.0.1:50999/">link</a>
+<script>
+function attempt(f) { try { f(); } catch (e) {} }
+attempt(function () { var l = document.createElement("link"); l.setAttribute("rel", "preconnect"); l.setAttribute("href", "http://127.0.0.1:50999/"); document.head.appendChild(l); });
+attempt(function () { document.body.insertAdjacentHTML("beforeend", "<li" + "nk rel=preconnect href=http://127.0.0.1:50999/>"); });
+attempt(function () { a.click(); });
+attempt(function () { a.dispatchEvent(new MouseEvent("click", { ctrlKey: true, metaKey: true, bubbles: true })); });
+attempt(function () { document.createElement("a"); var b = a.cloneNode(true); b.click(); });
+report("manual", "check that the listener on 50999 heard nothing");
+</script>
+</body>
+</html>

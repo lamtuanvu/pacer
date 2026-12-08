@@ -13,7 +13,7 @@ Any agent can read and edit it, with or without access to claude.ai.
 ```
 project/
   canvas.json            index: one entry per board (position, size, title, flags), notes, order, design system record
-  *.dc.html              one file per board (artboard); 48 boards
+  *.dc.html              one file per board (artboard); 52 boards
   ds/pacer/              the pacer design system copy: tokens.css, tokens.json, components/bundle.{css,js}
 BOARDS.md                generated board index
 ```

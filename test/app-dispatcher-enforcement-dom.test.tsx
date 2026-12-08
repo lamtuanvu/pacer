@@ -20,7 +20,7 @@ const OPS = ["dispatch.config.get", "dispatch.models", "dispatch.enforcement", "
 type Call = { op: string; params: unknown };
 
 const REPOS = [{ key: "repo-a", label: "repo-a", path: "/work/repo-a" }];
-async function open(tab: "overview" | "rules" | "profiles", ops = OPS, repos = REPOS) {
+async function open(tab: "overview" | "rules", ops = OPS, repos = REPOS) {
   const dom = installDom();
   const calls: Call[] = [];
   const api = { call: async (op: string, params: unknown = {}) => {
@@ -118,7 +118,7 @@ test("the agents link inside the sentence is underlined, not told apart by nothi
 });
 
 test("the other Dispatcher tabs do not repeat Native subagent control", async () => {
-  for (const tab of ["rules", "profiles"] as const) {
+  for (const tab of ["rules"] as const) {
     const { dom, calls } = await open(tab);
     try {
       expect(domText(dom.container)).not.toContain("Native subagent control");

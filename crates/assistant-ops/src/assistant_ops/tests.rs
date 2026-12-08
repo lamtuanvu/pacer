@@ -26,7 +26,7 @@ fn param_issues_match_zod_text_and_order() {
     let set = "assistant.settings.set";
     assert_eq!(
         message(set, json!({})),
-        "runner: Invalid input: expected string, received undefined; account: Invalid input: expected string, received undefined; expect_rev: Invalid input: expected number, received undefined"
+        "expect_rev: Invalid input: expected number, received undefined"
     );
     assert_eq!(
         message(
@@ -52,8 +52,29 @@ fn param_issues_match_zod_text_and_order() {
     let Params::Settings(p) = parse(set, json!({"runner":null,"account":null,"expect_rev":1,"limits":{"maxInputTokens":5000,"x":1},"extra":1})).unwrap() else {
         panic!("settings")
     };
-    assert_eq!(p.limits, Some(vec![5000, 8000, 6, 50, 120_000]));
+    assert_eq!(p.limits, Some(vec![Some(5000), None, None, None, None]));
     assert_eq!(p.retention, None);
+    assert_eq!(p.model, None);
+    let base = json!({"runner":null,"account":null,"expect_rev":1});
+    for (model, parsed) in [(json!(null), None), (json!("m1"), Some("m1".to_owned()))] {
+        let mut params = base.clone();
+        params["model"] = model;
+        let Params::Settings(p) = parse(set, params).unwrap() else {
+            panic!("settings")
+        };
+        assert_eq!(p.model, Some(parsed));
+    }
+    let mut bad = base.clone();
+    bad["model"] = json!("");
+    assert_eq!(
+        message(set, bad.clone()),
+        "model: Too small: expected string to have >=1 characters"
+    );
+    bad["model"] = json!(5);
+    assert_eq!(
+        message(set, bad),
+        "model: Invalid input: expected string, received number"
+    );
     assert_eq!(
         message("assistant.settings.get", json!([])),
         "params: Invalid input: expected object, received array"
@@ -114,19 +135,14 @@ fn strategy_endpoints_and_candidates_follow_endpoint_for() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("strategy.yaml"), STRATEGY).unwrap();
     let strategy = strategy(&ctx(&dir, &[])).unwrap();
-    assert!(endpoint_ok(&strategy, "ep", None, false));
-    assert!(endpoint_ok(&strategy, "ep", Some("opencode#ep"), false));
-    assert!(!endpoint_ok(&strategy, "bare", None, false));
-    assert!(!endpoint_ok(&strategy, "claude", None, false));
-    assert!(!endpoint_ok(&strategy, "missing", None, false));
-    // The executor backend's agent CLI holds the connection: any endpoint account qualifies.
-    assert!(endpoint_ok(&strategy, "ep", None, true));
-    assert!(endpoint_ok(&strategy, "bare", None, true));
-    assert!(!endpoint_ok(&strategy, "claude", None, true));
-    assert!(!endpoint_ok(&strategy, "missing", None, true));
+    assert!(endpoint_ok(&strategy, "ep", None));
+    assert!(endpoint_ok(&strategy, "ep", Some("opencode#ep")));
+    assert!(!endpoint_ok(&strategy, "bare", None));
+    assert!(!endpoint_ok(&strategy, "claude", None));
+    assert!(!endpoint_ok(&strategy, "missing", None));
     assert_eq!(
         Value::Array(candidates(&strategy)).to_string(),
-        r#"[{"account":"ep","backend":"pacer","available":false,"liveTools":false,"reason":"Pacer's assistant needs an update or repair: its native binary is missing or outdated.","models":[{"id":"m1","name":"Model One"},{"id":"m2","name":"m2"}],"runners":[{"id":"opencode#ep","model":"pacer-ep/m2"}],"isPlanner":false}]"#
+        r#"[{"account":"ep","backend":"pacer","available":false,"liveTools":false,"capabilities":{"liveTools":false,"resume":false,"contextUsage":false,"models":"configured"},"reason":"Pacer's assistant needs an update or repair: its native binary is missing or outdated.","models":[{"id":"m1","name":"Model One"},{"id":"m2","name":"m2"}],"runners":[{"id":"opencode#ep","model":"pacer-ep/m2"}],"isPlanner":false}]"#
     );
     assert!(
         array_index("0") && array_index("42") && !array_index("01") && !array_index("4294967295")
@@ -244,4 +260,49 @@ async fn callers_settings_and_status_route_like_typescript() {
         "assistant.delete",
         &json!({})
     ));
+}
+
+#[tokio::test]
+async fn saving_an_account_on_the_executor_backend_stays_with_the_core() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = ctx(&dir, &[("TZ", "UTC")]);
+    std::fs::write(dir.path().join("strategy.yaml"), STRATEGY).unwrap();
+    let stays =
+        |params: Value| assistant_stays_forwarded(&plain, "assistant.settings.set", &params);
+    // Which accounts an agent CLI can drive depends on adapters only the core knows.
+    for account in ["claude", "ep", "missing"] {
+        assert!(
+            stays(json!({"runner":null,"account":account,"backend":"executor","expect_rev":1})),
+            "{account}"
+        );
+    }
+    assert!(!stays(
+        json!({"runner":null,"account":"ep","backend":"pacer","expect_rev":1})
+    ));
+    assert!(!stays(
+        json!({"runner":null,"account":null,"backend":"executor","expect_rev":1})
+    ));
+    // Without a backend, the stored one decides.
+    let set = json!({"runner":null,"account":"claude","expect_rev":1});
+    assert!(!stays(set.clone()));
+    assistant_settings_set(
+        &plain,
+        json!({"runner":null,"account":null,"backend":"executor","expect_rev":1}),
+    )
+    .await
+    .unwrap();
+    assert!(stays(set));
+    assert!(!stays(
+        json!({"runner":null,"account":"ep","backend":"pacer","expect_rev":2})
+    ));
+    // A save that says nothing of where the assistant runs keeps the stored account and needs no check of it.
+    let sql = "UPDATE assistant_settings SET account='claude'";
+    with_db(&plain, |db| Ok(db.execute(sql, [])?)).unwrap();
+    assert!(!stays(json!({"limits":{"turnsPerDay":9},"expect_rev":2})));
+    assert!(stays(json!({"runner":null,"expect_rev":2})));
+    assert!(!stays(json!({"account":null,"expect_rev":2})));
+    // Which models an account offers is the core's to say; clearing the choice is not.
+    let choice = |model: Value| json!({"runner":null,"account":"ep","backend":"pacer","model":model,"expect_rev":2});
+    assert!(stays(choice(json!("m1"))));
+    assert!(!stays(choice(json!(null))));
 }

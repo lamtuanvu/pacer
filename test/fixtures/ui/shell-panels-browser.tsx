@@ -2,7 +2,17 @@ import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import fixture from "./snapshot.json";
 const options = new URLSearchParams(location.search);
-const snapshot = { ...fixture, tasks: options.has("no-tasks") ? [] : options.has("unselected") ? [...fixture.tasks].reverse() : fixture.tasks };
+const mixRepo = { key: "github.com/acme/api", label: "acme/api", path: "/tmp/acme/api" };
+const snapshot = options.has("ordinary-mix")
+  ? {
+      ...fixture,
+      repos: [mixRepo],
+      tasks: [
+        { ...fixture.tasks[0], id: "ordinary-live", goal: "ordinary live work", title: "ordinary live work", state: "running", updatedAt: 100, runStep: undefined, repo: mixRepo },
+        { ...fixture.tasks[0], id: "hidden-step", goal: "hidden workflow step", title: "hidden workflow step", state: "running", updatedAt: 200, runStep: true, repo: mixRepo },
+      ],
+    }
+  : { ...fixture, tasks: options.has("no-tasks") ? [] : options.has("unselected") ? [...fixture.tasks].reverse() : fixture.tasks };
 import { initialState } from "../../../app/src/data/store";
 import { TaskContext } from "../../../app/src/screens/task-shared";
 import { NavigationProvider } from "../../../app/src/navigation";
@@ -69,7 +79,7 @@ const state = {
 } as any;
 function App() {
   const [hash, setHash] = useState(location.hash || "#/"),
-    [selected, select] = useState<string | null>(options.has("unselected") ? null : snapshot.tasks[0]?.id ?? null),
+    [selected, select] = useState<string | null>(options.has("unselected") || options.has("ordinary-mix") ? null : snapshot.tasks[0]?.id ?? null),
     [revision, update] = useState(0);
   useEffect(() => {
     const change = () => setHash(location.hash);
