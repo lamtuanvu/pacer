@@ -697,3 +697,75 @@ test("deliveries to a loaded shell render immediately", () => {
   page.send("renderShell", { page: "takeoverRestored" });
   expect(page.element("h1").textContent).toBe("Kept your current service");
 });
+
+test("every page shown while the service is down offers the app's own update and the download", () => {
+  const label = (id: string) => html.match(new RegExp(`id="${id}"[^>]*>([^<]*)<`))?.[1];
+  expect(label("install-latest")).toBe("Install the latest version");
+  expect(label("download-latest")).toBe("Download the latest version");
+  for (const state of ["stuck", "unavailable", "startFailed", "sessionExpired", "protocol", "oldService", "oldApp", "outdatedService", "unverifiedService", "foreign"]) {
+    const page = shell(`?state=${state}`);
+    expect(page.element("#app-update").hidden).toBe(false);
+    expect(page.element("#install-latest").hidden).toBe(false);
+    expect(page.element("#install-latest").href).toBe("tauri://localhost/action/install-latest");
+    expect(page.element("#download-latest").hidden).toBe(false);
+    expect(page.element("#download-latest").href).toBe("tauri://localhost/action/download");
+  }
+  // The incomplete page has its own download button.
+  const incomplete = shell("?state=incomplete");
+  expect(incomplete.element("#app-update").hidden).toBe(false);
+  expect(incomplete.element("#download-latest").hidden).toBe(true);
+  for (const state of ["starting", "welcome", "consent", "existing", "relink", "install", "takeover", "installing"]) {
+    expect(shell(`?state=${state}`).element("#app-update").hidden).toBe(true);
+  }
+  // The tray popover runs no actions, and a permission prompt asks only for permission.
+  expect(shell("?state=stuck&compact=1").element("#app-update").hidden).toBe(true);
+  expect(shell("?state=stuck&prompt=1").element("#app-update").hidden).toBe(true);
+});
+
+test("the service pages show the app's update state, and offer only the download where installing cannot work", () => {
+  const page = shell("?state=stuck");
+  const state = (patch: Record<string, unknown>) => ({ phase: "idle", current: "1.0.0", version: null, received: 0, total: null, failure: null, location: null, ...patch });
+  page.send("renderAppUpdate", state({ phase: "available", version: "1.2.0" }));
+  expect(page.element("#app-update-status").textContent).toBe("pacer 1.2.0 is available. Installing it restarts the app.");
+  expect(page.element("#app-update-status").hidden).toBe(false);
+  expect(page.element("#install-latest").className).toBe("button primary");
+  page.send("renderAppUpdate", state({ phase: "downloading", version: "1.2.0", received: 50, total: 200 }));
+  expect(page.element("#app-update-status").textContent).toBe("Downloading pacer 1.2.0… 25%");
+  expect(page.element("#install-latest").hidden).toBe(true);
+  expect(page.element("#download-latest").hidden).toBe(false);
+  page.send("renderAppUpdate", state({ phase: "failed", version: "1.2.0", failure: { kind: "network", message: "reqwest: private" } }));
+  expect(page.element("#app-update-status").textContent).toContain("couldn't reach the update server");
+  expect(page.element("#app-update-status").textContent).not.toContain("reqwest");
+  expect(page.element("#install-latest").hidden).toBe(false);
+  expect(page.element("#install-latest").className).toBe("button");
+  page.send("renderAppUpdate", state({ phase: "failed", failure: { kind: "permission", message: "x" } }));
+  expect(page.element("#install-latest").hidden).toBe(true);
+  page.send("renderAppUpdate", state({ phase: "unsupported", location: "translocated" }));
+  expect(page.element("#app-update-status").textContent).toContain("Applications folder");
+  expect(page.element("#install-latest").hidden).toBe(true);
+  expect(page.element("#download-latest").hidden).toBe(false);
+  page.send("renderAppUpdate", state({ phase: "upToDate" }));
+  expect(page.element("#app-update-status").textContent).toBe("pacer 1.0.0 is the latest version.");
+  // Leaving for a page that is not a failure hides it; coming back shows the last state.
+  page.render({ page: "starting" });
+  expect(page.element("#app-update").hidden).toBe(true);
+  page.render({ page: "protocol" });
+  expect(page.element("#app-update").hidden).toBe(false);
+  expect(page.element("#app-update-status").textContent).toBe("pacer 1.0.0 is the latest version.");
+});
+
+test("an update state sent before the deferred shell script runs is shown once the document loads", () => {
+  const page = shell("", [["renderShell", { page: "stuck" }], ["renderAppUpdate", { phase: "available", current: "1.0.0", version: "1.2.0" }]]);
+  page.load();
+  expect(page.element("#app-update").hidden).toBe(false);
+  expect(page.element("#app-update-status").textContent).toContain("1.2.0");
+});
+
+test("the native shell gates the update actions to the pages the bundled shell shows them on", () => {
+  const logic = readFileSync(new URL("../desktop/src-tauri/src/logic.rs", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../desktop/ui/shell.js", import.meta.url), "utf8");
+  const native = logic.match(/pub const SERVICE_FAILURE_PAGES: \[&str; \d+\] = \[([\s\S]*?)\];/)![1]!.match(/"(\w+)"/g)!.map(s => s.slice(1, -1));
+  const bundled = js.match(/const updatePages = \[([^\]]*)\]/)![1]!.match(/'(\w+)'/g)!.map(s => s.slice(1, -1));
+  expect(bundled.sort()).toEqual(native.sort());
+  expect(logic).toContain('"/action/install-latest" => Some(ShellAction::InstallLatest)');
+});

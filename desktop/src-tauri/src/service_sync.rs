@@ -22,6 +22,53 @@ pub fn owns(pacer_home: &Path, bundled_cli: &Path) -> bool {
     record.owner == "desktop" && same(Path::new(&record.executable), bundled_cli)
 }
 
+/// `<bundle>.app/Contents/Resources/pacer`: the CLI inside a desktop app bundle.
+fn bundle_cli(path: &Path) -> bool {
+    let resources = path.parent();
+    let contents = resources.and_then(Path::parent);
+    let bundle = contents.and_then(Path::parent);
+    path.file_name().is_some_and(|name| name == "pacer")
+        && resources.and_then(Path::file_name).is_some_and(|name| name == "Resources")
+        && contents.and_then(Path::file_name).is_some_and(|name| name == "Contents")
+        && bundle.and_then(Path::extension).is_some_and(|ext| ext == "app")
+}
+
+/// The user moved the app. When the recorded owner is the desktop app and the CLI it names
+/// no longer exists, this app (a desktop bundle's CLI) takes the record for its own path and
+/// returns true. A record whose CLI still exists belongs to another copy of the app: it is
+/// left alone.
+pub fn reclaim_moved(pacer_home: &Path, bundled_cli: &Path, now: std::time::SystemTime) -> Result<bool, String> {
+    let Some(record) = crate::owner::read_owner(pacer_home) else {
+        return Ok(false);
+    };
+    let recorded = Path::new(&record.executable);
+    if record.owner != "desktop"
+        || recorded == bundled_cli
+        || std::fs::symlink_metadata(recorded).is_ok()
+        || !bundle_cli(bundled_cli)
+        || !bundled_cli.is_file()
+    {
+        return Ok(false);
+    }
+    crate::owner::claim_desktop_ownership(pacer_home, bundled_cli, now).map(|()| true)
+}
+
+/// The label prefixes of this installation's old recovery jobs, `com.pacer.update.<id>.`,
+/// for the installation ids that have a transaction folder under this `PACER_HOME`. Jobs of
+/// another pacer home on the same account are never matched.
+pub fn recovery_prefixes(pacer_home: &Path) -> Vec<String> {
+    let mut prefixes: Vec<String> = std::fs::read_dir(pacer_home.join("desktop-updates/native"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+        .filter(|name| name.len() == 64 && installation_entry(name))
+        .map(|id| format!("{}{id}.", RECOVERY_PREFIXES[0]))
+        .collect();
+    prefixes.sort();
+    prefixes
+}
+
 /// Recovery job labels in `launchctl list` output (`PID<TAB>Status<TAB>Label` rows).
 pub fn recovery_labels(listing: &str, prefixes: &[&str]) -> Vec<String> {
     listing
@@ -106,6 +153,62 @@ mod tests {
         assert!(!owns(home.path(), &cli), "another app's CLI");
         crate::owner::write_owner(home.path(), "desktop", &cli, SystemTime::now()).unwrap();
         assert!(owns(home.path(), &cli));
+    }
+
+    #[test]
+    fn a_moved_app_reclaims_the_installation_but_a_second_copy_does_not() {
+        let home = tempfile::tempdir().unwrap();
+        let cli = |app: &str| home.path().join(app).join("Contents/Resources/pacer");
+        let moved = cli("Moved/pacer.app");
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::write(&moved, b"").unwrap();
+        // The record names the old place, which no longer exists: the user moved the app.
+        crate::owner::write_owner(home.path(), "desktop", &cli("Old/pacer.app"), SystemTime::now()).unwrap();
+        assert!(!owns(home.path(), &moved));
+        assert_eq!(reclaim_moved(home.path(), &moved, SystemTime::now()), Ok(true));
+        assert!(owns(home.path(), &moved));
+        assert_eq!(reclaim_moved(home.path(), &moved, SystemTime::now()), Ok(false), "already the owner");
+
+        // Two apps: the recorded one still exists, so this copy takes nothing.
+        let other = cli("Other/pacer.app");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&other, b"").unwrap();
+        assert_eq!(reclaim_moved(home.path(), &other, SystemTime::now()), Ok(false));
+        assert!(owns(home.path(), &moved));
+
+        // A CLI owner, or a CLI outside an app bundle, is never replaced.
+        crate::owner::write_owner(home.path(), "cli", &cli("Gone/pacer.app"), SystemTime::now()).unwrap();
+        assert_eq!(reclaim_moved(home.path(), &moved, SystemTime::now()), Ok(false));
+        crate::owner::write_owner(home.path(), "desktop", &cli("Gone/pacer.app"), SystemTime::now()).unwrap();
+        let loose = home.path().join("bin/pacer");
+        std::fs::create_dir_all(loose.parent().unwrap()).unwrap();
+        std::fs::write(&loose, b"").unwrap();
+        assert_eq!(reclaim_moved(home.path(), &loose, SystemTime::now()), Ok(false));
+        let missing = tempfile::tempdir().unwrap();
+        assert_eq!(reclaim_moved(missing.path(), &moved, SystemTime::now()), Ok(false), "no record");
+    }
+
+    #[test]
+    fn only_this_installations_recovery_jobs_are_selected() {
+        let home = tempfile::tempdir().unwrap();
+        let ours = "a".repeat(64);
+        let theirs = "b".repeat(64);
+        assert!(recovery_prefixes(home.path()).is_empty(), "nothing to clean, nothing booted out");
+        std::fs::create_dir_all(home.path().join("desktop-updates/native").join(&ours)).unwrap();
+        std::fs::create_dir_all(home.path().join("desktop-updates/native/takeover")).unwrap();
+        let prefixes = recovery_prefixes(home.path());
+        assert_eq!(prefixes, [format!("com.pacer.update.{ours}.")]);
+        let prefixes: Vec<&str> = prefixes.iter().map(String::as_str).collect();
+        let listing = format!("PID\tStatus\tLabel\n-\t0\tcom.pacer.update.{ours}.tx-1\n-\t0\tcom.pacer.update.{theirs}.tx-2\n-\t0\tcom.pacer.serve\n");
+        assert_eq!(recovery_labels(&listing, &prefixes), [format!("com.pacer.update.{ours}.tx-1")]);
+        let agents = tempfile::tempdir().unwrap();
+        for id in [&ours, &theirs] {
+            std::fs::write(agents.path().join(format!("com.pacer.update.{id}.tx.plist")), b"").unwrap();
+        }
+        assert_eq!(
+            recovery_plists(agents.path(), &prefixes),
+            [agents.path().join(format!("com.pacer.update.{ours}.tx.plist"))]
+        );
     }
 
     #[test]

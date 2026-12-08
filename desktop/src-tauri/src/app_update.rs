@@ -6,9 +6,11 @@
 //! code that installs the next version ships in this one and cannot be fixed afterwards,
 //! so keep this module small.
 use serde::{Deserialize, Serialize};
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tauri_plugin_updater::UpdaterExt;
@@ -26,10 +28,35 @@ const FIXTURE_FEED: Option<&str> = option_env!("PACER_UPDATE_FIXTURE_FEED");
 #[cfg(not(feature = "ota-fixture"))]
 const FIXTURE_FEED: Option<&str> = None;
 pub const EVENT: &str = "app-update";
-const FIRST_CHECK: Duration = Duration::from_secs(15);
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
-const AUTO_RETRY: Duration = Duration::from_secs(5 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// A check after the owner's `service install` failed runs at most this often.
+const FAILURE_CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// How long each step may take. Tests shorten them.
+#[derive(Clone, Copy, Debug)]
+pub struct Timing {
+    pub first_check: Duration,
+    pub check_every: Duration,
+    pub auto_retry: Duration,
+    /// A download that receives no bytes for this long fails as a network failure.
+    pub stall: Duration,
+    /// No download runs longer than this.
+    pub download_cap: Duration,
+    /// How often an install waiting for an old helper's launch looks again.
+    pub maintenance_poll: Duration,
+}
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            first_check: Duration::from_secs(15),
+            check_every: Duration::from_secs(6 * 60 * 60),
+            auto_retry: Duration::from_secs(5 * 60),
+            stall: Duration::from_secs(60),
+            download_cap: Duration::from_secs(30 * 60),
+            maintenance_poll: Duration::from_secs(1),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -83,6 +110,17 @@ pub enum Phase {
     Failed,
 }
 
+/// Why an otherwise updatable app cannot replace itself where it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Location {
+    /// macOS runs the app from a randomized read-only copy (Gatekeeper app translocation)
+    /// because it was opened where it was downloaded.
+    Translocated,
+    /// The app's folder is on a read-only volume, such as a mounted disk image.
+    ReadOnly,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
@@ -101,6 +139,8 @@ pub struct State {
     pub auto: bool,
     /// Where "Download the latest version" goes.
     pub download_page: String,
+    /// Set, with phase `unsupported`, when the app runs from a place it cannot replace.
+    pub location: Option<Location>,
 }
 
 /// The feeds a check reads. Nightly installs take the newer of stable and nightly.
@@ -222,6 +262,16 @@ pub fn download_page(version: Option<&str>) -> String {
     }
 }
 
+/// A read-only filesystem: errno EROFS.
+const EROFS: i32 = 30;
+
+/// Whether an I/O error says this folder cannot be written: no permission, or a
+/// read-only volume (a disk image, or Gatekeeper's translocated copy).
+fn read_only(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
+        || error.raw_os_error() == Some(EROFS)
+}
+
 pub fn classify(error: &tauri_plugin_updater::Error) -> Failure {
     use tauri_plugin_updater::Error;
     let kind = match error {
@@ -233,13 +283,46 @@ pub fn classify(error: &tauri_plugin_updater::Error) -> Failure {
         | Error::MissingSignedVersion
         | Error::InvalidUpdaterFormat
         | Error::BinaryNotFoundInArchive => FailureKind::Signature,
-        Error::Io(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            FailureKind::Permission
-        }
+        Error::Io(error) if read_only(error) => FailureKind::Permission,
         Error::AuthenticationFailed | Error::TempDirNotOnSameMountPoint => FailureKind::Permission,
         _ => FailureKind::Other,
     };
     Failure { kind, message: error.to_string() }
+}
+
+/// Where `bundle` runs from, when that place cannot be replaced. `writable` asks whether
+/// the folder holding the bundle can be written (`access(2)` with `W_OK`).
+pub fn location_of(bundle: &Path, writable: impl Fn(&Path) -> std::io::Result<()>) -> Option<Location> {
+    if bundle.components().any(|part| part.as_os_str() == "AppTranslocation") {
+        return Some(Location::Translocated);
+    }
+    let folder = bundle.parent()?;
+    match writable(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::ReadOnlyFilesystem || error.raw_os_error() == Some(EROFS) => {
+            Some(Location::ReadOnly)
+        }
+        _ => None,
+    }
+}
+
+/// Where this app runs from, when it cannot replace itself there.
+pub fn location() -> Option<Location> {
+    let bundle = bundle_of_current_exe()?;
+    location_of(&bundle, |folder| {
+        use std::os::unix::ffi::OsStrExt;
+        extern "C" {
+            fn access(path: *const std::os::raw::c_char, mode: i32) -> i32;
+        }
+        const W_OK: i32 = 2;
+        let path = std::ffi::CString::new(folder.as_os_str().as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        // SAFETY: `path` is a valid NUL-terminated string for the duration of the call.
+        if unsafe { access(path.as_ptr(), W_OK) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    })
 }
 
 fn now_ms() -> u64 {
@@ -250,7 +333,13 @@ pub struct AppUpdate {
     state: Mutex<State>,
     /// One check or install at a time. A second request joins the running one.
     busy: AtomicBool,
+    /// The user asked for an install while another check or install ran: the running
+    /// flow installs what it finds, or runs again for it. A user's request is never dropped.
+    install_requested: AtomicBool,
     prefs_path: Option<PathBuf>,
+    timing: Timing,
+    /// When the last check after a failed service install ran.
+    failure_check: Mutex<Option<std::time::Instant>>,
 }
 
 impl AppUpdate {
@@ -269,22 +358,45 @@ impl AppUpdate {
                 channel: Channel::default(),
                 auto: prefs.auto,
                 download_page: download_page(None),
+                location: None,
             }),
             busy: AtomicBool::new(false),
+            install_requested: AtomicBool::new(false),
             prefs_path,
+            timing: Timing::default(),
+            failure_check: Mutex::new(None),
         }
     }
+    /// An app that runs from a place it cannot replace offers only the download.
+    pub fn at(self, location: Option<Location>) -> Self {
+        if location.is_some() {
+            self.change(|state| {
+                state.phase = Phase::Unsupported;
+                state.location = location;
+            });
+        }
+        self
+    }
+    #[cfg(test)]
+    fn with_timing(mut self, timing: Timing) -> Self {
+        self.timing = timing;
+        self
+    }
+    /// A panic elsewhere never leaves the update state unreadable.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
     pub fn state(&self) -> State {
-        self.state.lock().unwrap().clone()
+        self.lock().clone()
     }
     fn change(&self, edit: impl FnOnce(&mut State)) -> State {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         edit(&mut state);
         state.download_page = download_page(state.version.as_deref());
         state.clone()
     }
     fn supported(&self) -> bool {
-        self.state.lock().unwrap().phase != Phase::Unsupported
+        self.lock().phase != Phase::Unsupported
     }
     fn fail(&self, failure: Failure) -> State {
         self.change(|state| {
@@ -322,197 +434,394 @@ pub fn bundle_of_current_exe() -> Option<PathBuf> {
     (bundle.extension().is_some_and(|e| e == "app")).then(|| bundle.to_owned())
 }
 
+/// The updater plugin's configuration. A release must carry its version in its signed
+/// comment (`requireSignedVersion`), as the old helper required: a feed cannot pair a
+/// higher version with an older signed package.
+fn updater_config(key: &str, insecure_transport: bool) -> serde_json::Value {
+    serde_json::json!({
+        "pubkey": key,
+        "requireSignedVersion": true,
+        // Only a fixture build may read its feed over loopback HTTP.
+        "dangerousInsecureTransportProtocol": insecure_transport,
+    })
+}
+
 /// The updater plugin reads its configuration when the app is built, so the key and the
 /// transport rule are set on the context before `tauri::Builder::build`.
 pub fn configure(config: &mut tauri::Config) {
     let Some(key) = PUBLIC_KEY else { return };
-    config.plugins.0.insert(
-        "updater".into(),
-        serde_json::json!({
-            "pubkey": key,
-            // Only a fixture build may read its feed over loopback HTTP.
-            "dangerousInsecureTransportProtocol": FIXTURE_FEED.is_some(),
-        }),
-    );
+    config.plugins.0.insert("updater".into(), updater_config(key, FIXTURE_FEED.is_some()));
 }
 
 pub fn plugin<R: tauri::Runtime>() -> Option<tauri::plugin::TauriPlugin<R, tauri_plugin_updater::Config>> {
     PUBLIC_KEY.map(|key| tauri_plugin_updater::Builder::new().pubkey(key).build())
 }
 
-fn emit(app: &AppHandle, state: &State) {
-    let _ = app.emit(EVENT, state);
-    crate::refresh_tray_update(app);
+pub type Task<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub type Progress<'a> = Box<dyn FnMut(usize, Option<u64>) + Send + 'a>;
+
+/// Everything the update flow needs from the app and the network. The app's is
+/// `TauriHost`; tests drive the flow with a fake one.
+pub trait Host: Send + Sync + 'static {
+    type Offer: Send + Sync + 'static;
+    fn updates(&self) -> &AppUpdate;
+    /// Tells every window and the tray about a new state.
+    fn emit(&self, state: &State);
+    fn spawn(&self, task: Task<'static, ()>);
+    /// `pacer config get update_channel --json`, when the CLI answers.
+    fn channel_reply(&self) -> Task<'_, Option<String>>;
+    fn pacer_home(&self) -> PathBuf;
+    fn find(&self, feed: String) -> Task<'_, Result<Option<Self::Offer>, Failure>>;
+    /// The offer's version and release notes.
+    fn describe(offer: &Self::Offer) -> (String, Option<String>);
+    /// Downloads the package and verifies its signature.
+    fn download<'a>(&'a self, offer: &'a Self::Offer, progress: Progress<'a>) -> Task<'a, Result<Vec<u8>, Failure>>;
+    /// Replaces the bundle with a verified package.
+    fn install(&self, offer: Self::Offer, bytes: Vec<u8>) -> Task<'_, Result<(), Failure>>;
+    fn pause_work(&self) -> Task<'_, ()>;
+    fn resume_work(&self) -> Task<'_, ()>;
+    /// Restarts into the replaced bundle.
+    fn relaunch(&self);
+    fn window_in_use(&self) -> bool;
+    /// An old version's update helper launched this process and is still verifying it.
+    fn maintenance(&self) -> bool;
 }
 
-async fn find(app: &AppHandle, feed: &str) -> Result<Option<tauri_plugin_updater::Update>, Failure> {
-    let endpoint = feed.parse().map_err(|_| Failure {
-        kind: FailureKind::Other,
-        message: "The update feed address is invalid".into(),
-    })?;
-    app.updater_builder()
-        .endpoints(vec![endpoint])
-        .and_then(|builder| builder.timeout(REQUEST_TIMEOUT).build())
-        .map_err(|error| classify(&error))?
-        .check()
-        .await
-        .map_err(|error| classify(&error))
+/// What started a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want {
+    /// Check only.
+    Check,
+    /// The user asked for the update: check and install whatever is offered.
+    Install,
+    /// The timer: install only when automatic installs are on and nobody is using the window.
+    Automatic,
+}
+
+fn emit_change<H: Host>(host: &H, edit: impl FnOnce(&mut State)) {
+    host.emit(&host.updates().change(edit));
 }
 
 /// Checks the channel's feeds. Returns the offered update when there is one.
-async fn check(app: &AppHandle) -> Option<tauri_plugin_updater::Update> {
-    let updates = app.state::<AppUpdate>();
-    emit(app, &updates.change(|state| {
+async fn check<H: Host>(host: &H) -> Option<H::Offer> {
+    let updates = host.updates();
+    emit_change(host, |state| {
         state.phase = Phase::Checking;
         state.failure = None;
-    }));
-    let reply = crate::client::read_update_channel_setting().await;
-    let channel = effective_channel(reply.as_deref(), &crate::client::pacer_home(), updates.state().channel);
+    });
+    let reply = host.channel_reply().await;
+    let channel = effective_channel(reply.as_deref(), &host.pacer_home(), updates.state().channel);
     updates.change(|state| state.channel = channel);
     let mut results = Vec::new();
     for feed in feeds(channel) {
-        let result = find(app, &feed).await;
+        let result = host.find(feed.clone()).await;
         if let Err(failure) = &result {
             desktop_log!("pacer update: feed {feed} failed: {}", failure.message);
         }
         results.push(result);
     }
     let current = updates.state().current;
-    match pick(&current, results, |update| &update.version) {
-        Ok(Some(update)) => {
-            desktop_log!("pacer update: {} offered on the {channel:?} channel", update.version);
-            emit(app, &updates.change(|state| {
+    let offers = results
+        .into_iter()
+        .map(|result| result.map(|offer| offer.map(|offer| (H::describe(&offer), offer))))
+        .collect();
+    match pick(&current, offers, |((version, _), _)| version.as_str()) {
+        Ok(Some(((version, notes), offer))) => {
+            desktop_log!("pacer update: {version} offered on the {channel:?} channel");
+            emit_change(host, |state| {
                 state.phase = Phase::Available;
-                state.version = Some(update.version.clone());
-                state.notes = update.body.clone();
+                state.version = Some(version);
+                state.notes = notes;
                 state.checked_at = Some(now_ms());
-            }));
-            Some(update)
+            });
+            Some(offer)
         }
         Ok(None) => {
-            emit(app, &updates.change(|state| {
+            emit_change(host, |state| {
                 state.phase = Phase::UpToDate;
                 state.version = None;
                 state.notes = None;
                 state.checked_at = Some(now_ms());
-            }));
+            });
             None
         }
         Err(failure) => {
             desktop_log!("pacer update: check failed: {}", failure.message);
-            emit(app, &updates.fail(failure));
+            host.emit(&updates.fail(failure));
             None
         }
     }
 }
 
-/// Downloads, verifies and installs `update`, then relaunches. Returns only on failure.
-async fn install(app: &AppHandle, update: tauri_plugin_updater::Update) {
-    let updates = app.state::<AppUpdate>();
-    let version = update.version.clone();
-    emit(app, &updates.change(|state| {
+/// Resolves when no bytes arrived for `stall`; each `notify` restarts the wait.
+async fn stalled(notify: &tokio::sync::Notify, stall: Duration) {
+    while tokio::time::timeout(stall, notify.notified()).await.is_ok() {}
+}
+
+/// Downloads with a stall limit and an overall limit.
+async fn download<H: Host>(host: &H, offer: &H::Offer) -> Result<Vec<u8>, Failure> {
+    let timing = host.updates().timing;
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let arrived = notify.clone();
+    let mut reported = std::time::Instant::now();
+    let progress: Progress<'_> = Box::new(move |chunk, total| {
+        arrived.notify_one();
+        let state = host.updates().change(|state| {
+            state.received += chunk as u64;
+            state.total = total;
+        });
+        if reported.elapsed() >= Duration::from_millis(250) {
+            reported = std::time::Instant::now();
+            host.emit(&state);
+        }
+    });
+    let network = |message: &str| Failure { kind: FailureKind::Network, message: message.into() };
+    let bounded = async {
+        tokio::select! {
+            result = host.download(offer, progress) => result,
+            () = stalled(&notify, timing.stall) => Err(network("The download stopped receiving data")),
+        }
+    };
+    tokio::time::timeout(timing.download_cap, bounded)
+        .await
+        .unwrap_or_else(|_| Err(network("The download took too long")))
+}
+
+/// Downloads, verifies and installs `offer`, then relaunches. Returns only on failure.
+async fn install<H: Host>(host: &H, offer: H::Offer) {
+    let updates = host.updates();
+    let (version, _) = H::describe(&offer);
+    emit_change(host, |state| {
         state.phase = Phase::Downloading;
         state.version = Some(version.clone());
         state.received = 0;
         state.total = None;
         state.failure = None;
-    }));
-    let progress = app.clone();
-    let mut reported = std::time::Instant::now();
-    let downloaded = update
-        .download(
-            move |chunk, total| {
-                let updates = progress.state::<AppUpdate>();
-                let state = updates.change(|state| {
-                    state.received += chunk as u64;
-                    state.total = total;
-                });
-                if reported.elapsed() >= Duration::from_millis(250) {
-                    reported = std::time::Instant::now();
-                    emit(&progress, &state);
-                }
-            },
-            || {},
-        )
-        .await;
-    // `download` has verified the signature; an unverified package never reaches `install`.
-    let bytes = match downloaded {
+    });
+    // The download verifies the signature; an unverified package never reaches `install`.
+    let bytes = match download(host, &offer).await {
         Ok(bytes) => bytes,
-        Err(error) => {
-            desktop_log!("pacer update: download of {version} failed: {error}");
-            emit(app, &updates.fail(classify(&error)));
+        Err(failure) => {
+            desktop_log!("pacer update: download of {version} failed: {}", failure.message);
+            host.emit(&updates.fail(failure));
             return;
         }
     };
-    emit(app, &updates.change(|state| state.phase = Phase::Installing));
-    crate::client::pause_work_for_update().await;
-    let installed = tauri::async_runtime::spawn_blocking(move || update.install(bytes)).await;
-    match installed {
-        Ok(Ok(())) => {
+    emit_change(host, |state| state.phase = Phase::Installing);
+    // An old version's helper is still verifying this launch: never swap the bundle under
+    // it. The wait ends with that launch, at most three minutes after it started.
+    if host.maintenance() {
+        desktop_log!("pacer update: waiting for the previous version's update to finish");
+        while host.maintenance() {
+            tokio::time::sleep(updates.timing.maintenance_poll).await;
+        }
+    }
+    host.pause_work().await;
+    match host.install(offer, bytes).await {
+        Ok(()) => {
             desktop_log!("pacer update: installed {version}; relaunching");
-            crate::relaunch_replaced_bundle(app);
+            host.relaunch();
         }
-        Ok(Err(error)) => {
-            desktop_log!("pacer update: install of {version} failed: {error}");
-            emit(app, &updates.fail(classify(&error)));
-            crate::client::resume_work_after_failed_update().await;
-        }
-        Err(error) => {
-            desktop_log!("pacer update: install of {version} stopped: {error}");
-            emit(app, &updates.fail(Failure { kind: FailureKind::Other, message: error.to_string() }));
-            crate::client::resume_work_after_failed_update().await;
+        Err(failure) => {
+            desktop_log!("pacer update: install of {version} failed: {}", failure.message);
+            host.emit(&updates.fail(failure));
+            host.resume_work().await;
         }
     }
 }
 
-/// Runs one check, and the install when `then_install` and an update is offered.
-/// A request that arrives while another runs is dropped; the running one reports progress.
-fn start(app: &AppHandle, then_install: impl Fn(&AppHandle) -> bool + Send + 'static) {
-    let updates = app.state::<AppUpdate>();
-    if !updates.supported() || updates.busy.swap(true, Ordering::SeqCst) {
+/// Holds `busy` for one run. However the run ends, including a panic or a cancelled task,
+/// dropping it clears `busy`, and a run that did not finish leaves a failure with a way out
+/// instead of a step that never ends.
+struct Busy<H: Host> {
+    host: Arc<H>,
+    finished: bool,
+}
+impl<H: Host> Drop for Busy<H> {
+    fn drop(&mut self) {
+        let updates = self.host.updates();
+        if !self.finished
+            && matches!(updates.state().phase, Phase::Checking | Phase::Downloading | Phase::Installing)
+        {
+            desktop_log!("pacer update: the update stopped before it finished");
+            let state = updates.fail(Failure {
+                kind: FailureKind::Other,
+                message: "The update stopped before it finished".into(),
+            });
+            self.host.emit(&state);
+        }
+        updates.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+/// One check, then the install when it is wanted.
+async fn once<H: Host>(host: &H, want: Want) {
+    let updates = host.updates();
+    if want == Want::Install {
+        // This run honors the request.
+        updates.install_requested.store(false, Ordering::SeqCst);
+    }
+    let offer = check(host).await;
+    // A request that arrived during the check is answered by this check.
+    let requested = updates.install_requested.swap(false, Ordering::SeqCst);
+    let Some(offer) = offer else { return };
+    if want == Want::Install || requested || (want == Want::Automatic && automatic(host)) {
+        install(host, offer).await;
+    }
+}
+
+/// Runs one check, and the install when wanted. A request while another run is going is
+/// joined to it: an install request is recorded, and the running flow installs or runs again.
+pub fn start<H: Host>(host: &Arc<H>, want: Want) {
+    let updates = host.updates();
+    if !updates.supported() {
         return;
     }
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Some(update) = check(&app).await {
-            if then_install(&app) {
-                install(&app, update).await;
+    if want == Want::Install {
+        updates.install_requested.store(true, Ordering::SeqCst);
+    }
+    if updates.busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let runner = host.clone();
+    host.spawn(Box::pin(async move {
+        let mut want = want;
+        loop {
+            let mut busy = Busy { host: runner.clone(), finished: false };
+            once(&*runner, want).await;
+            busy.finished = true;
+            drop(busy);
+            // An install request that arrived after this run's check: run again for it,
+            // unless another run already took it.
+            let updates = runner.updates();
+            if !updates.install_requested.load(Ordering::SeqCst) || updates.busy.swap(true, Ordering::SeqCst) {
+                return;
             }
+            want = Want::Install;
         }
-        app.state::<AppUpdate>().busy.store(false, Ordering::SeqCst);
-    });
+    }));
 }
 
-/// An automatic install must not restart the app under the user's hands.
-fn window_in_use(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some_and(|window| {
-        window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
-    })
-}
-
-fn automatic(app: &AppHandle) -> bool {
-    app.state::<AppUpdate>().state().auto && !window_in_use(app) && !crate::maintenance_launch(app)
+fn automatic<H: Host>(host: &H) -> bool {
+    host.updates().state().auto && !host.window_in_use() && !host.maintenance()
 }
 
 /// Checks shortly after launch and then every six hours. While an update is on offer it
 /// looks again every five minutes for a moment when the window is not in use.
-pub fn watch(app: AppHandle) {
-    if !app.state::<AppUpdate>().supported() {
+pub fn watch<H: Host>(host: Arc<H>) {
+    if !host.updates().supported() {
         return;
     }
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(FIRST_CHECK).await;
-        let mut since_check = CHECK_EVERY;
+    let runner = host.clone();
+    host.spawn(Box::pin(async move {
+        let timing = runner.updates().timing;
+        tokio::time::sleep(timing.first_check).await;
+        let mut since_check = timing.check_every;
         loop {
-            let pending = app.state::<AppUpdate>().state().phase == Phase::Available;
-            if since_check >= CHECK_EVERY || (pending && automatic(&app)) {
+            let pending = runner.updates().state().phase == Phase::Available;
+            if since_check >= timing.check_every || (pending && automatic(&*runner)) {
                 since_check = Duration::ZERO;
-                start(&app, automatic);
+                start(&runner, Want::Automatic);
             }
-            tokio::time::sleep(AUTO_RETRY).await;
-            since_check += AUTO_RETRY;
+            tokio::time::sleep(timing.auto_retry).await;
+            since_check += timing.auto_retry;
         }
-    });
+    }));
+}
+
+/// The owner's `service install` failed. A newer release may fix the service, so check now
+/// instead of waiting for the timer; an offer then shows on the failure page.
+pub fn check_after_service_failure<H: Host>(host: &Arc<H>) {
+    let updates = host.updates();
+    {
+        let mut last = updates.failure_check.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.is_some_and(|at| at.elapsed() < FAILURE_CHECK_EVERY) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    desktop_log!("pacer update: the service did not install; checking for a newer release");
+    start(host, Want::Automatic);
+}
+
+/// The desktop app as the update flow's host.
+pub struct TauriHost(pub AppHandle);
+
+impl Host for TauriHost {
+    type Offer = tauri_plugin_updater::Update;
+    fn updates(&self) -> &AppUpdate {
+        self.0.state::<AppUpdate>().inner()
+    }
+    fn emit(&self, state: &State) {
+        let _ = self.0.emit(EVENT, state);
+        crate::refresh_tray_update(&self.0);
+        crate::render_app_update(&self.0);
+    }
+    fn spawn(&self, task: Task<'static, ()>) {
+        tauri::async_runtime::spawn(task);
+    }
+    fn channel_reply(&self) -> Task<'_, Option<String>> {
+        Box::pin(crate::client::read_update_channel_setting())
+    }
+    fn pacer_home(&self) -> PathBuf {
+        crate::client::pacer_home()
+    }
+    fn find(&self, feed: String) -> Task<'_, Result<Option<Self::Offer>, Failure>> {
+        Box::pin(async move {
+            let endpoint = feed.parse().map_err(|_| Failure {
+                kind: FailureKind::Other,
+                message: "The update feed address is invalid".into(),
+            })?;
+            self.0
+                .updater_builder()
+                .endpoints(vec![endpoint])
+                .and_then(|builder| builder.timeout(REQUEST_TIMEOUT).build())
+                .map_err(|error| classify(&error))?
+                .check()
+                .await
+                .map_err(|error| classify(&error))
+        })
+    }
+    fn describe(offer: &Self::Offer) -> (String, Option<String>) {
+        (offer.version.clone(), offer.body.clone())
+    }
+    fn download<'a>(&'a self, offer: &'a Self::Offer, progress: Progress<'a>) -> Task<'a, Result<Vec<u8>, Failure>> {
+        Box::pin(async move { offer.download(progress, || {}).await.map_err(|error| classify(&error)) })
+    }
+    fn install(&self, offer: Self::Offer, bytes: Vec<u8>) -> Task<'_, Result<(), Failure>> {
+        Box::pin(async move {
+            match tauri::async_runtime::spawn_blocking(move || offer.install(bytes)).await {
+                Ok(result) => result.map_err(|error| classify(&error)),
+                Err(error) => Err(Failure { kind: FailureKind::Other, message: error.to_string() }),
+            }
+        })
+    }
+    fn pause_work(&self) -> Task<'_, ()> {
+        Box::pin(crate::client::pause_work_for_update())
+    }
+    fn resume_work(&self) -> Task<'_, ()> {
+        Box::pin(crate::client::resume_work_after_failed_update())
+    }
+    fn relaunch(&self) {
+        crate::relaunch_replaced_bundle(&self.0);
+    }
+    fn window_in_use(&self) -> bool {
+        self.0.get_webview_window("main").is_some_and(|window| {
+            window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
+        })
+    }
+    fn maintenance(&self) -> bool {
+        crate::maintenance_launch(&self.0)
+    }
+}
+
+pub fn host(app: &AppHandle) -> Arc<TauriHost> {
+    Arc::new(TauriHost(app.clone()))
+}
+
+/// The user asked for the latest version from a page or the tray. Never refused.
+pub fn install_latest(app: &AppHandle) {
+    start(&host(app), Want::Install);
 }
 
 fn caller(window: &WebviewWindow, app: &AppHandle) -> Result<(), String> {
@@ -532,7 +841,7 @@ pub fn app_update_state(window: WebviewWindow, app: AppHandle) -> Result<State, 
 #[tauri::command]
 pub fn app_update_check(window: WebviewWindow, app: AppHandle) -> Result<State, String> {
     caller(&window, &app)?;
-    start(&app, |_| false);
+    start(&host(&app), Want::Check);
     Ok(app.state::<AppUpdate>().state())
 }
 
@@ -540,7 +849,7 @@ pub fn app_update_check(window: WebviewWindow, app: AppHandle) -> Result<State, 
 #[tauri::command]
 pub fn app_update_install(window: WebviewWindow, app: AppHandle) -> Result<State, String> {
     caller(&window, &app)?;
-    start(&app, |_| true);
+    install_latest(&app);
     Ok(app.state::<AppUpdate>().state())
 }
 
@@ -557,7 +866,7 @@ pub fn app_update_configure(
         write_prefs(path, Prefs { auto })
             .map_err(|error| format!("Unable to save update settings: {error}"))?;
     }
-    emit(&app, &state);
+    host(&app).emit(&state);
     Ok(state)
 }
 
@@ -758,5 +1067,324 @@ mod tests {
         assert_eq!(value["auto"], true);
         assert_eq!(value["checkedAt"], serde_json::Value::Null);
         assert_eq!(value["downloadPage"], format!("{RELEASES}/latest"));
+    }
+
+    #[test]
+    fn the_updater_requires_the_version_in_the_signed_comment() {
+        let config = updater_config("key", false);
+        assert_eq!(config["requireSignedVersion"], true);
+        assert_eq!(config["pubkey"], "key");
+        assert_eq!(config["dangerousInsecureTransportProtocol"], false);
+        let parsed: tauri_plugin_updater::Config = serde_json::from_value(config).unwrap();
+        assert!(parsed.require_signed_version);
+    }
+
+    #[test]
+    fn a_read_only_folder_is_a_permission_failure() {
+        use tauri_plugin_updater::Error;
+        let erofs = Error::Io(std::io::Error::from_raw_os_error(EROFS));
+        assert_eq!(classify(&erofs).kind, FailureKind::Permission);
+        let read_only = Error::Io(std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem));
+        assert_eq!(classify(&read_only).kind, FailureKind::Permission);
+        assert_eq!(classify(&Error::TempDirNotOnSameMountPoint).kind, FailureKind::Permission);
+    }
+
+    #[test]
+    fn a_translocated_or_read_only_app_offers_only_the_download() {
+        let writable = |_: &Path| Ok(());
+        let translocated = Path::new("/private/var/folders/x/T/AppTranslocation/ABCD/d/pacer.app");
+        assert_eq!(location_of(translocated, writable), Some(Location::Translocated));
+        let mounted = Path::new("/tmp/mounted image/pacer.app");
+        assert_eq!(location_of(mounted, |_| Err(std::io::Error::from_raw_os_error(EROFS))), Some(Location::ReadOnly));
+        let installed = Path::new("/Applications/pacer.app");
+        assert_eq!(location_of(installed, writable), None);
+        // A folder this user may not write is reported by the install, not guessed here.
+        assert_eq!(location_of(installed, |_| Err(std::io::Error::from_raw_os_error(13))), None);
+        let updates = AppUpdate::new("1.0.0", true, None).at(Some(Location::Translocated));
+        assert_eq!(updates.state().phase, Phase::Unsupported);
+        assert!(!updates.supported(), "no check or install runs");
+        let value = serde_json::to_value(updates.state()).unwrap();
+        assert_eq!(value["location"], "translocated");
+        assert_eq!(serde_json::to_value(AppUpdate::new("1.0.0", true, None).at(None).state()).unwrap()["location"], serde_json::Value::Null);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Fetch {
+        Bytes,
+        /// The connection stays open and sends nothing.
+        Stall,
+        /// A byte every 10 ms, forever.
+        Trickle,
+        Panic,
+    }
+
+    struct Fake {
+        updates: AppUpdate,
+        offer: Mutex<Option<String>>,
+        hold_check: AtomicBool,
+        gate: tokio::sync::Semaphore,
+        fetch: Mutex<Fetch>,
+        finds: std::sync::atomic::AtomicUsize,
+        installs: std::sync::atomic::AtomicUsize,
+        relaunches: std::sync::atomic::AtomicUsize,
+        pauses: std::sync::atomic::AtomicUsize,
+        resumes: std::sync::atomic::AtomicUsize,
+        window: AtomicBool,
+        maintenance: AtomicBool,
+        late_click: AtomicBool,
+    }
+
+    fn fake(timing: Timing) -> Arc<Fake> {
+        Arc::new(Fake {
+            updates: AppUpdate::new("1.0.0", true, None).with_timing(timing),
+            offer: Mutex::new(Some("1.1.0".into())),
+            hold_check: AtomicBool::new(false),
+            gate: tokio::sync::Semaphore::new(0),
+            fetch: Mutex::new(Fetch::Bytes),
+            finds: Default::default(),
+            installs: Default::default(),
+            relaunches: Default::default(),
+            pauses: Default::default(),
+            resumes: Default::default(),
+            window: AtomicBool::new(false),
+            maintenance: AtomicBool::new(false),
+            late_click: AtomicBool::new(false),
+        })
+    }
+
+    fn quick() -> Timing {
+        Timing {
+            first_check: Duration::from_millis(10),
+            check_every: Duration::from_secs(3600),
+            auto_retry: Duration::from_millis(20),
+            stall: Duration::from_secs(5),
+            download_cap: Duration::from_secs(10),
+            maintenance_poll: Duration::from_millis(5),
+        }
+    }
+
+    impl Host for Fake {
+        type Offer = String;
+        fn updates(&self) -> &AppUpdate {
+            &self.updates
+        }
+        fn emit(&self, _: &State) {}
+        fn spawn(&self, task: Task<'static, ()>) {
+            tokio::spawn(task);
+        }
+        fn channel_reply(&self) -> Task<'_, Option<String>> {
+            Box::pin(async { Some(r#"{"value":"stable"}"#.into()) })
+        }
+        fn pacer_home(&self) -> PathBuf {
+            PathBuf::from("/nonexistent/pacer-home")
+        }
+        fn find(&self, _: String) -> Task<'_, Result<Option<String>, Failure>> {
+            Box::pin(async move {
+                self.finds.fetch_add(1, Ordering::SeqCst);
+                if self.hold_check.load(Ordering::SeqCst) {
+                    self.gate.acquire().await.unwrap().forget();
+                }
+                Ok(self.offer.lock().unwrap().clone())
+            })
+        }
+        fn describe(offer: &String) -> (String, Option<String>) {
+            (offer.clone(), None)
+        }
+        fn download<'a>(&'a self, _: &'a String, mut progress: Progress<'a>) -> Task<'a, Result<Vec<u8>, Failure>> {
+            let fetch = *self.fetch.lock().unwrap();
+            Box::pin(async move {
+                match fetch {
+                    Fetch::Bytes => {
+                        progress(4, Some(4));
+                        Ok(vec![1, 2, 3, 4])
+                    }
+                    Fetch::Stall => std::future::pending().await,
+                    Fetch::Trickle => loop {
+                        progress(1, None);
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    },
+                    Fetch::Panic => panic!("download panicked"),
+                }
+            })
+        }
+        fn install(&self, _: String, _: Vec<u8>) -> Task<'_, Result<(), Failure>> {
+            self.installs.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        }
+        fn pause_work(&self) -> Task<'_, ()> {
+            self.pauses.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {})
+        }
+        fn resume_work(&self) -> Task<'_, ()> {
+            self.resumes.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {})
+        }
+        fn relaunch(&self) {
+            self.relaunches.fetch_add(1, Ordering::SeqCst);
+        }
+        fn window_in_use(&self) -> bool {
+            if self.late_click.swap(false, Ordering::SeqCst) {
+                self.updates.install_requested.store(true, Ordering::SeqCst);
+            }
+            self.window.load(Ordering::SeqCst)
+        }
+        fn maintenance(&self) -> bool {
+            self.maintenance.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Waits up to five seconds for `done`.
+    async fn until(what: &str, done: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    fn idle(host: &Fake) -> bool {
+        !host.updates.busy.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn a_user_install_during_a_background_check_is_installed() {
+        let host = fake(quick());
+        host.window.store(true, Ordering::SeqCst);
+        host.hold_check.store(true, Ordering::SeqCst);
+        start(&host, Want::Automatic);
+        until("the check", || host.updates.state().phase == Phase::Checking).await;
+        start(&host, Want::Install);
+        host.gate.add_permits(1);
+        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
+        assert_eq!(host.installs.load(Ordering::SeqCst), 1);
+        assert_eq!(host.pauses.load(Ordering::SeqCst), 1);
+        until("the run to end", || idle(&host)).await;
+        assert!(!host.updates.install_requested.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_background_check_does_not_install_under_the_users_hands() {
+        let host = fake(quick());
+        host.window.store(true, Ordering::SeqCst);
+        start(&host, Want::Automatic);
+        until("the check", || idle(&host) && host.updates.state().phase == Phase::Available).await;
+        assert_eq!(host.installs.load(Ordering::SeqCst), 0);
+        // Asking afterwards installs.
+        start(&host, Want::Install);
+        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
+    }
+
+    #[tokio::test]
+    async fn an_install_request_after_the_check_runs_again() {
+        let host = fake(quick());
+        host.window.store(true, Ordering::SeqCst);
+        // The click lands after the check answered, while the run still holds busy: what
+        // `start` records when a run is going.
+        host.late_click.store(true, Ordering::SeqCst);
+        start(&host, Want::Automatic);
+        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
+        assert_eq!(host.finds.load(Ordering::SeqCst), 2, "a second run checked again for the request");
+    }
+
+    #[tokio::test]
+    async fn a_stalled_download_fails_as_a_network_failure_and_frees_the_updater() {
+        let host = fake(Timing { stall: Duration::from_millis(50), ..quick() });
+        *host.fetch.lock().unwrap() = Fetch::Stall;
+        start(&host, Want::Install);
+        until("the stall", || idle(&host) && host.updates.state().phase == Phase::Failed).await;
+        let state = host.updates.state();
+        assert_eq!(state.failure.unwrap().kind, FailureKind::Network);
+        assert_eq!(state.version.as_deref(), Some("1.1.0"));
+        assert_eq!(host.installs.load(Ordering::SeqCst), 0);
+        *host.fetch.lock().unwrap() = Fetch::Bytes;
+        start(&host, Want::Install);
+        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
+    }
+
+    #[tokio::test]
+    async fn a_download_that_never_ends_is_capped() {
+        let host = fake(Timing { stall: Duration::from_secs(5), download_cap: Duration::from_millis(150), ..quick() });
+        *host.fetch.lock().unwrap() = Fetch::Trickle;
+        start(&host, Want::Install);
+        until("the cap", || idle(&host) && host.updates.state().phase == Phase::Failed).await;
+        assert_eq!(host.updates.state().failure.unwrap().kind, FailureKind::Network);
+        assert!(host.updates.state().received > 0);
+    }
+
+    #[tokio::test]
+    async fn a_panic_during_an_update_frees_the_updater_and_shows_a_failure() {
+        let host = fake(quick());
+        *host.fetch.lock().unwrap() = Fetch::Panic;
+        start(&host, Want::Install);
+        until("the panic", || idle(&host)).await;
+        let state = host.updates.state();
+        assert_eq!(state.phase, Phase::Failed);
+        assert_eq!(state.failure.unwrap().kind, FailureKind::Other);
+        *host.fetch.lock().unwrap() = Fetch::Bytes;
+        start(&host, Want::Install);
+        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_run_frees_the_updater() {
+        let host = fake(quick());
+        host.updates.busy.store(true, Ordering::SeqCst);
+        host.updates.change(|state| state.phase = Phase::Downloading);
+        drop(Busy { host: host.clone(), finished: false });
+        assert!(idle(&host));
+        assert_eq!(host.updates.state().phase, Phase::Failed);
+        // A finished run keeps its state.
+        host.updates.busy.store(true, Ordering::SeqCst);
+        host.updates.change(|state| state.phase = Phase::Installing);
+        drop(Busy { host: host.clone(), finished: true });
+        assert!(idle(&host));
+        assert_eq!(host.updates.state().phase, Phase::Installing);
+    }
+
+    #[tokio::test]
+    async fn an_install_waits_for_an_old_helpers_launch_to_end() {
+        let host = fake(quick());
+        host.maintenance.store(true, Ordering::SeqCst);
+        start(&host, Want::Install);
+        until("the download", || host.updates.state().phase == Phase::Installing).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(host.installs.load(Ordering::SeqCst), 0, "the bundle is not swapped under the helper");
+        assert_eq!(host.pauses.load(Ordering::SeqCst), 0);
+        host.maintenance.store(false, Ordering::SeqCst);
+        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
+        assert_eq!(host.installs.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn the_timer_installs_only_when_the_window_is_not_in_use() {
+        let host = fake(quick());
+        host.window.store(true, Ordering::SeqCst);
+        watch(host.clone());
+        until("the first check", || host.updates.state().phase == Phase::Available).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(host.installs.load(Ordering::SeqCst), 0);
+        host.window.store(false, Ordering::SeqCst);
+        until("the relaunch", || host.relaunches.load(Ordering::SeqCst) == 1).await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_service_install_checks_at_once_but_not_on_every_failure() {
+        let host = fake(quick());
+        host.window.store(true, Ordering::SeqCst);
+        check_after_service_failure(&host);
+        until("the check", || idle(&host) && host.updates.state().phase == Phase::Available).await;
+        check_after_service_failure(&host);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(host.finds.load(Ordering::SeqCst), 1);
+        assert_eq!(host.installs.load(Ordering::SeqCst), 0, "the user is looking at the page");
+    }
+
+    #[tokio::test]
+    async fn an_unsupported_build_never_checks() {
+        let host = Arc::new(Fake { updates: AppUpdate::new("1.0.0", true, None).at(Some(Location::ReadOnly)), ..Arc::into_inner(fake(quick())).unwrap() });
+        start(&host, Want::Install);
+        watch(host.clone());
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert_eq!(host.finds.load(Ordering::SeqCst), 0);
     }
 }

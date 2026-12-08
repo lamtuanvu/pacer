@@ -70,6 +70,9 @@ struct Shell {
     navigation: Mutex<pacer_desktop::ota::control::NavigationState>,
     adoption: Mutex<Option<pacer_desktop::ota::control::AdoptionReconnectPlan>>,
     maintenance: AtomicBool,
+    /// `maintenance` came from an old helper's launch ticket and ends with that launch:
+    /// when the helper exits or after three minutes (ADR 0034 design, part 3).
+    launch_maintenance: AtomicBool,
     /// Whether the last snapshot showed an update or adoption transaction in flight.
     update_transaction: AtomicBool,
     /// "Try again" was clicked: the lifecycle drops its service backoff.
@@ -133,6 +136,7 @@ impl Default for Shell {
             navigation: Mutex::new(Default::default()),
             adoption: Mutex::new(None),
             maintenance: AtomicBool::new(false),
+            launch_maintenance: AtomicBool::new(false),
             update_transaction: AtomicBool::new(false),
             retry_service: AtomicBool::new(false),
             tray_base: Mutex::new(None),
@@ -723,6 +727,24 @@ fn shell_action(app: &AppHandle, url: &Url, current: Option<&Url>, main: bool) -
             }
             return true;
         }
+        if matches!(action, logic::ShellAction::InstallLatest | logic::ShellAction::Download) {
+            // Only the main window's bundled page shows these, on the pages that offer them.
+            if !(main
+                && bundled
+                && app.state::<Shell>().main_page.lock().unwrap().allows_shell_action(action))
+            {
+                return true;
+            }
+            // The app's own update needs neither the service nor the lifecycle loop, which
+            // may be waiting on a service that does not answer.
+            if action == logic::ShellAction::InstallLatest {
+                desktop_log!("pacer update: install the latest version requested from a service page");
+                app_update::install_latest(app);
+            } else {
+                open_external(&Url::parse(logic::LATEST_RELEASE_URL).unwrap());
+            }
+            return true;
+        }
         if bundled && app.state::<Shell>().main_page.lock().unwrap().allows_shell_action(action)
         {
             // The lifecycle loop is the sole owner of setup and service mutations.
@@ -787,6 +809,20 @@ fn render_diagnosis_in(app: &AppHandle, labels: &[&str]) {
                     }
                 }
             }
+        }
+    }
+}
+/// Hands the app's own update state to the bundled shell in the main window, so a page
+/// shown while the service is down offers the update (ADR 0034).
+pub(crate) fn render_app_update(app: &AppHandle) {
+    let Some(updates) = app.try_state::<app_update::AppUpdate>() else { return };
+    let Ok(json) = serde_json::to_string(&updates.state()) else { return };
+    if app.state::<Shell>().main_page.lock().unwrap().current().is_none() {
+        return;
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        if window.url().is_ok_and(|url| shell_url(&url)) {
+            let _ = window.eval(logic::shell_delivery("renderAppUpdate", &json));
         }
     }
 }
@@ -1238,13 +1274,65 @@ fn schedule_relaunch(app: &AppHandle, bundle: &std::path::Path) {
     app.exit(0);
 }
 /// The update replaced this bundle: restart into it.
+/// While an old helper's launch is being verified the relaunch waits, as `watch_bundle`
+/// does: the helper owns this process until its launch ends.
 pub(crate) fn relaunch_replaced_bundle(app: &AppHandle) {
+    if maintenance_launch(app) {
+        desktop_log!("pacer update: relaunch waits for the previous version's update to finish");
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while maintenance_launch(&app) {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            relaunch_now(&app);
+        });
+        return;
+    }
+    relaunch_now(app);
+}
+fn relaunch_now(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     if let Some(bundle) = app_update::bundle_of_current_exe() {
         schedule_relaunch(app, &bundle);
         return;
     }
     app.restart();
+}
+/// Ends a launch-ticket maintenance state when the old helper that launched this process
+/// exits (launchd adopts this process) or after three minutes. Then service sync,
+/// leftover cleanup and automatic updates run normally.
+fn end_launch_maintenance(app: AppHandle) {
+    extern "C" {
+        fn getppid() -> i32;
+    }
+    // SAFETY: getppid has no preconditions.
+    let parent = unsafe { getppid() };
+    let started = std::time::Instant::now();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            // SAFETY: as above.
+            let parent_now = unsafe { getppid() };
+            let shell = app.state::<Shell>();
+            match logic::launch_maintenance_end(
+                shell.launch_maintenance.load(Ordering::SeqCst),
+                parent,
+                parent_now,
+                started.elapsed(),
+            ) {
+                logic::LaunchMaintenance::Over => return,
+                logic::LaunchMaintenance::Continue => continue,
+                logic::LaunchMaintenance::End(reason) => {
+                    if shell.launch_maintenance.swap(false, Ordering::SeqCst) {
+                        shell.maintenance.store(false, Ordering::SeqCst);
+                        desktop_log!("pacer lifecycle: the previous version's update launch ended ({reason})");
+                        shell.wake.notify_one();
+                    }
+                    return;
+                }
+            }
+        }
+    });
 }
 /// An old version's update helper started this process and is still verifying it.
 pub(crate) fn maintenance_launch(app: &AppHandle) -> bool {
@@ -1388,6 +1476,7 @@ fn main() {
                     std::process::exit(2);
                 }
                 shell.maintenance.store(ticket.is_some(), Ordering::SeqCst);
+                shell.launch_maintenance.store(ticket.is_some(), Ordering::SeqCst);
                 *shell.navigation.lock().unwrap() =
                     pacer_desktop::ota::control::NavigationState::with_ticket(ticket)
                         .expect("validated native ticket");
@@ -1550,6 +1639,7 @@ fn main() {
                             );
                             render_diagnosis(window.app_handle());
                             render_takeover(window.app_handle());
+                            render_app_update(window.app_handle());
                         }
                         if !matches!(payload.url().path(), "/app" | "/app/") {
                             return;
@@ -1725,12 +1815,16 @@ fn main() {
                 watch_bundle(handle.clone(), executable, started);
             }
             let prefs = app.path().app_config_dir().ok().map(|dir| dir.join("updates.json"));
-            app.manage(app_update::AppUpdate::new(
-                env!("CARGO_PKG_VERSION"),
-                app_update::supported(),
-                prefs,
-            ));
-            app_update::watch(handle.clone());
+            let supported = app_update::supported();
+            app.manage(
+                app_update::AppUpdate::new(env!("CARGO_PKG_VERSION"), supported, prefs)
+                    .at(supported.then(app_update::location).flatten()),
+            );
+            app_update::watch(app_update::host(&handle));
+            if handle.state::<Shell>().launch_maintenance.load(Ordering::SeqCst) {
+                end_launch_maintenance(handle.clone());
+            }
+
             tauri::async_runtime::spawn(client::run(handle));
             Ok(())
         })

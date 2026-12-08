@@ -121,6 +121,15 @@ export PATH="$HOME/.local/bin:$PATH"
       <p>Finish active tasks and terminal sessions before updating or restarting. An older updater may restart immediately and interrupt work.</p>
       <p><a href="https://github.com/lamtuanvu/pacer/blob/main/docs/desktop-updates.md">Service installation documentation</a></p>
     </section>
+    <!-- The app updates itself without the service (ADR 0034), so every page shown while the
+         service is down, unusable or not this app's offers the update and the download. -->
+    <section id="app-update" hidden aria-label="Update pacer">
+      <p id="app-update-status" role="status" aria-live="polite" hidden></p>
+      <div class="actions">
+        <a id="install-latest" class="button" href="tauri://localhost/action/install-latest">Install the latest version</a>
+        <a id="download-latest" class="button" href="tauri://localhost/action/download">Download the latest version</a>
+      </div>
+    </section>
     <section id="incomplete" hidden>
       <div class="actions"><a id="download" class="button primary" href="tauri://localhost/action/download">Download pacer</a></div>
     </section>

@@ -926,6 +926,40 @@ mod service_restart_tests {
     }
 
     #[test]
+    fn every_service_failure_page_offers_the_apps_own_update_and_the_download() {
+        let install = Url::parse("tauri://localhost/action/install-latest").unwrap();
+        assert_eq!(shell_action_url(&install), Some(ShellAction::InstallLatest));
+        assert_eq!(shell_action_url(&Url::parse("tauri://localhost/action/install-latest?v=1").unwrap()), None);
+        let mut page = MainPage::default();
+        page.finished(Url::parse("tauri://localhost/").unwrap());
+        for state in SERVICE_FAILURE_PAGES {
+            page.shell_state(state);
+            assert!(page.allows_shell_action(ShellAction::InstallLatest), "{state}");
+            assert!(page.allows_shell_action(ShellAction::Download), "{state}");
+        }
+        for state in ["stuck", "protocol", "foreign", "outdatedService", "sessionExpired", "unavailable", "startFailed"] {
+            assert!(SERVICE_FAILURE_PAGES.contains(&state), "{state}");
+        }
+        // Pages that are not failures keep their own actions only.
+        for state in ["starting", "welcome", "consent", "existing", "relink", "permission", "takeover", "installing"] {
+            page.shell_state(state);
+            assert!(!page.allows_shell_action(ShellAction::InstallLatest), "{state}");
+            assert!(!page.allows_shell_action(ShellAction::Download), "{state}");
+        }
+    }
+
+    #[test]
+    fn an_old_helpers_launch_ends_when_the_helper_exits_or_after_three_minutes() {
+        use std::time::Duration;
+        use LaunchMaintenance::*;
+        assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(10)), Continue);
+        assert_eq!(launch_maintenance_end(true, 400, 1, Duration::from_secs(10)), End("the helper exited"));
+        assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(179)), Continue);
+        assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(180)), End("three minutes passed"));
+        assert_eq!(launch_maintenance_end(false, 400, 1, Duration::from_secs(1)), Over);
+    }
+
+    #[test]
     fn try_again_is_offered_only_by_the_stuck_page() {
         let url = Url::parse("tauri://localhost/action/retry-service").unwrap();
         assert_eq!(shell_action_url(&url), Some(ShellAction::RetryService));
@@ -1052,6 +1086,58 @@ pub enum ShellAction {
     TakeoverConfirm { relink: bool },
     /// "Try again" on the page that shows why the service did not start.
     RetryService,
+    /// "Install the latest version": the app's own update, from a page shown while the
+    /// service is down or unusable (ADR 0034).
+    InstallLatest,
+}
+
+/// Where "Download the latest version" goes from a bundled page.
+pub const LATEST_RELEASE_URL: &str = "https://github.com/lamtuanvu/pacer/releases/latest";
+
+/// Bundled pages shown when the service is down, unusable or not this app's. Each offers
+/// the app's own update and the download, which need no service (ADR 0034 decision 4).
+pub const SERVICE_FAILURE_PAGES: [&str; 11] = [
+    "stuck",
+    "unavailable",
+    "startFailed",
+    "sessionExpired",
+    "protocol",
+    "oldService",
+    "oldApp",
+    "outdatedService",
+    "unverifiedService",
+    "foreign",
+    "incomplete",
+];
+
+/// An old helper's launch keeps the app in maintenance at most this long.
+pub const LAUNCH_MAINTENANCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchMaintenance {
+    /// Something else already ended it.
+    Over,
+    Continue,
+    End(&'static str),
+}
+
+/// Whether an old helper's launch is over: the helper that started this process exited
+/// (its parent changed) or the limit passed.
+pub fn launch_maintenance_end(
+    active: bool,
+    parent: i32,
+    parent_now: i32,
+    elapsed: std::time::Duration,
+) -> LaunchMaintenance {
+    if !active {
+        LaunchMaintenance::Over
+    } else if parent_now != parent {
+        LaunchMaintenance::End("the helper exited")
+    } else if elapsed >= LAUNCH_MAINTENANCE_LIMIT {
+        LaunchMaintenance::End("three minutes passed")
+    } else {
+        LaunchMaintenance::Continue
+    }
 }
 
 /// A takeover token is 32 random bytes in lowercase hex.
@@ -1114,9 +1200,10 @@ impl MainPage {
             | (Some("consent"),ShellAction::Consent{..})
             | (Some("existing"),ShellAction::UseApp | ShellAction::KeepMine)
             | (Some("relink"),ShellAction::Relink)
-            | (Some("incomplete"),ShellAction::Download)
             | (Some("outdatedService" | "unverifiedService"),ShellAction::ContinueOldService)
             | (Some("stuck"),ShellAction::RetryService))
+            || (matches!(action, ShellAction::Download | ShellAction::InstallLatest)
+                && self.shell_state.as_deref().is_some_and(|page| SERVICE_FAILURE_PAGES.contains(&page)))
     }
     pub fn in_shell_state(&self, state: &str) -> bool { self.shell_state.as_deref()==Some(state) }
     pub fn takeover_page(&self) -> Option<TakeoverPage> {
@@ -1240,6 +1327,8 @@ pub fn shell_action_url(url: &Url) -> Option<ShellAction> {
         "/action/download" => Some(ShellAction::Download),
         "/action/continue-old-service" => Some(ShellAction::ContinueOldService),
         "/action/retry-service" => Some(ShellAction::RetryService),
+        "/action/install-latest" => Some(ShellAction::InstallLatest),
+
         _ => None,
     }
 }
@@ -1569,7 +1658,15 @@ pub struct Lifecycle {
     connect_failures: u32,
     /// No sign-in attempt before this time: a failing exchange waits like other retries.
     next_connect: u64,
+    /// Reinstalls of a service that answered health but refused sign-in, since the last
+    /// session. A reinstall restarts running agents, so they back off; only a session
+    /// resets them.
+    unusable_reinstalls: u32,
+    /// No reinstall for a refused sign-in before this time.
+    next_unusable: u64,
 }
+/// The wait after each reinstall for a refused sign-in: 5, 15, then 30 minutes.
+pub const UNUSABLE_BACKOFF_SECS: [u64; 3] = [300, 900, 1800];
 /// A service that answers health but refuses every sign-in for this long counts as not
 /// answering: the owner reinstalls it (ADR 0034 design, part 2).
 pub const UNUSABLE_SECS: u64 = 30;
@@ -1626,11 +1723,17 @@ impl Lifecycle {
                 let unusable = self
                     .unusable_since
                     .is_some_and(|since| now.saturating_sub(since) >= UNUSABLE_SECS);
-                if self.owner && unusable && (retry_now || now >= self.next_action) {
+                if self.owner
+                    && unusable
+                    && (retry_now || (now >= self.next_action && now >= self.next_unusable))
+                {
                     self.unusable_since = None;
                     self.connect_failures = 0;
                     self.next_connect = 0;
                     self.next_action = now.saturating_add(OWNER_RETRY_SECS);
+                    let step = (self.unusable_reinstalls as usize).min(UNUSABLE_BACKOFF_SECS.len() - 1);
+                    self.unusable_reinstalls = self.unusable_reinstalls.saturating_add(1);
+                    self.next_unusable = now.saturating_add(UNUSABLE_BACKOFF_SECS[step]);
                     Restart
                 } else if !retry_now && now < self.next_connect {
                     Wait
@@ -1698,15 +1801,29 @@ impl Lifecycle {
     pub fn connect_backoff(&self) -> bool {
         self.unusable_since.is_some()
     }
+    /// Seconds until the next reinstall for a refused sign-in may run, while one waits.
+    pub fn reinstall_wait(&self, now: u64) -> Option<u64> {
+        (self.unusable_reinstalls > 0 && now < self.next_unusable).then(|| self.next_unusable - now)
+    }
+    /// A session was established: the service is usable, so reinstalls start over.
+    pub fn signed_in(&mut self) {
+        self.unusable_reinstalls = 0;
+        self.next_unusable = 0;
+    }
     /// The user asked to try again: forget the backoff and act at once.
     pub fn retry(&mut self) {
         self.ready();
+        self.next_unusable = 0;
         self.retry_now = true;
     }
+    /// Starts the clocks over. The reinstall backoff for a refused sign-in is kept: only a
+    /// session (`signed_in`) or the user (`retry`) ends it.
     pub fn ready(&mut self) {
         *self = Self {
             owner: self.owner,
             retry_now: self.retry_now,
+            unusable_reinstalls: self.unusable_reinstalls,
+            next_unusable: self.next_unusable,
             ..Self::default()
         };
     }
@@ -4697,8 +4814,60 @@ mod unusable_service_tests {
         assert!(!lifecycle.connect_backoff());
     }
 
+    /// Runs a service that answers but refuses every sign-in from `start` to `end` and
+    /// returns the times of the reinstalls. `session_at` signs in once at that time.
+    fn reinstalls(lifecycle: &mut Lifecycle, start: u64, end: u64, session_at: Option<u64>) -> Vec<u64> {
+        let mut at = Vec::new();
+        for now in start..=end {
+            if session_at == Some(now) {
+                lifecycle.signed_in();
+                lifecycle.ready();
+            }
+            match lifecycle.step(now, READY, RUNNING, false) {
+                RecoveryAction::Connect => lifecycle.connect_failed(now),
+                RecoveryAction::Restart => {
+                    at.push(now);
+                    // The install succeeded; the shell starts the clocks over.
+                    lifecycle.ready();
+                }
+                _ => {}
+            }
+        }
+        at
+    }
+
+    #[test]
+    fn a_service_that_keeps_refusing_sign_in_is_reinstalled_with_backoff() {
+        let mut lifecycle = Lifecycle { owner: true, ..Default::default() };
+        let at = reinstalls(&mut lifecycle, 0, 6000, None);
+        assert_eq!(at[0], 30);
+        let gaps: Vec<u64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps.len() >= 3, "{at:?}");
+        assert!(gaps[0] >= 300 && gaps[0] < 340, "{gaps:?}");
+        assert!(gaps[1] >= 900 && gaps[1] < 940, "{gaps:?}");
+        assert!(gaps[2..].iter().all(|gap| *gap >= 1800 && *gap < 1840), "capped at 30 min: {gaps:?}");
+        assert!(lifecycle.reinstall_wait(at[at.len() - 1] + 1).is_some());
+    }
+
+    #[test]
+    fn a_session_resets_the_reinstall_backoff_and_try_again_skips_it() {
+        let mut lifecycle = Lifecycle { owner: true, ..Default::default() };
+        assert_eq!(reinstalls(&mut lifecycle, 0, 100, None), [30]);
+        // Signed in at 100: the next refusal reinstalls after the usual 30 s, not 5 minutes.
+        assert_eq!(reinstalls(&mut lifecycle, 100, 200, Some(100)), [130]);
+        assert!(lifecycle.reinstall_wait(131).is_some());
+        // Try again: act at once, without the backoff.
+        lifecycle.retry();
+        assert_eq!(lifecycle.reinstall_wait(140), None);
+        assert_eq!(lifecycle.step(140, READY, RUNNING, false), RecoveryAction::Connect);
+        lifecycle.connect_failed(140);
+        let at = reinstalls(&mut lifecycle, 141, 300, None);
+        assert_eq!(at.first().copied(), Some(170), "{at:?}");
+    }
+
     #[test]
     fn after_a_failed_reinstall_the_owner_backoff_applies() {
+
         // Reproduce in one instance: 30 s of refused sign-in, a failed install, then 20 s.
         let mut l = Lifecycle { owner: true, ..Default::default() };
         let mut now = 0;

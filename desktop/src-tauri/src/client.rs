@@ -1464,15 +1464,19 @@ async fn connect_native(
         let callback = std::sync::Arc::new(move |kind: &str| {
             let shell = handle.state::<Shell>();
             if kind == "maintenance" {
+                // The connection holds maintenance now; the launch's time limit no longer ends it.
+                shell.launch_maintenance.store(false, Ordering::SeqCst);
                 shell.maintenance.store(true, Ordering::SeqCst);
                 #[cfg(target_os = "macos")]
                 shell.relaunch.lock().unwrap().take();
             }
             if kind == "resume" {
+                shell.launch_maintenance.store(false, Ordering::SeqCst);
                 shell.maintenance.store(false, Ordering::SeqCst);
                 shell.adoption.lock().unwrap().take();
             }
             if kind == "adoption-reconnect" {
+                shell.launch_maintenance.store(false, Ordering::SeqCst);
                 shell.maintenance.store(true, Ordering::SeqCst);
                 shell.expired.notify_one();
             }
@@ -1641,6 +1645,17 @@ fn record_native_update_error(shell: &Shell, error: pacer_desktop::ota::OtaError
     }
 }
 
+/// The user moved the app: the owner record names this app's old place, which is gone.
+/// The app takes the record for its own path, so the service keeps following it.
+fn reclaim_moved_app(pacer_home: &Path) {
+    let Some(bundled) = bundled_binary() else { return };
+    match crate::service_sync::reclaim_moved(pacer_home, &bundled, std::time::SystemTime::now()) {
+        Ok(true) => desktop_log!("pacer lifecycle: the app moved; it owns the installation at its new place"),
+        Ok(false) => {}
+        Err(error) => desktop_log!("pacer lifecycle: could not record the moved app as the owner: {error}"),
+    }
+}
+
 /// The installation record names this app's bundled CLI (ADR 0021).
 fn recorded_owner(pacer_home: &Path) -> bool {
     bundled_binary().is_some_and(|bundled| crate::service_sync::owns(pacer_home, &bundled))
@@ -1731,8 +1746,11 @@ pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) {
             .and_then(|trust| trust.fixture_policy().map(|policy| policy.recovery_label.clone()));
         #[cfg(feature = "ota-fixture")]
         let prefixes: Vec<&str> = fixture_label.iter().map(String::as_str).collect();
+        // Only this installation's jobs: the ids of the folders about to be deleted.
         #[cfg(not(feature = "ota-fixture"))]
-        let prefixes: Vec<&str> = crate::service_sync::RECOVERY_PREFIXES.to_vec();
+        let owned = crate::service_sync::recovery_prefixes(pacer_home);
+        #[cfg(not(feature = "ota-fixture"))]
+        let prefixes: Vec<&str> = owned.iter().map(String::as_str).collect();
         if let Ok(output) = manager_output("/bin/launchctl", &["list".into()]).await {
             let listing = String::from_utf8_lossy(&output.stdout);
             for label in crate::service_sync::recovery_labels(&listing, &prefixes) {
@@ -3125,9 +3143,12 @@ impl FirstRun {
                     app.state::<Shell>().startup.lock().unwrap().ready();
                     crate::recovery(app, "starting");
                 }
+                // The shell handles these at once (`shell_action` in main.rs); kept for
+                // a request queued by an older path.
                 logic::ShellAction::Download => crate::open_external(
-                    &Url::parse("https://github.com/lamtuanvu/pacer/releases/latest").unwrap(),
+                    &Url::parse(logic::LATEST_RELEASE_URL).unwrap(),
                 ),
+                logic::ShellAction::InstallLatest => crate::app_update::install_latest(app),
                 logic::ShellAction::Consent { .. } | logic::ShellAction::UseApp => {
                     let replace = action == logic::ShellAction::UseApp;
                     let rc = if matches!(action, logic::ShellAction::Consent { path: true }) {
@@ -3498,10 +3519,8 @@ pub async fn run(app: AppHandle) {
         crate::diagnostic_recovery(&app, &detail);
         return;
     }
-    // An old helper that launched this process is still finishing; leave its files alone.
-    if !app.state::<Shell>().maintenance.load(Ordering::SeqCst) && recorded_owner(&pacer_home()) {
-        clear_old_updater_leftovers(&pacer_home()).await;
-    }
+    reclaim_moved_app(&pacer_home());
+    let mut leftovers_cleared = false;
     let mut path = Cli::login_path().await;
     let probe_client = Client::builder()
         .no_proxy()
@@ -3529,6 +3548,14 @@ pub async fn run(app: AppHandle) {
             _ = shell.wake.notified() => {},
         }
         attempts.started(std::time::Instant::now());
+        // An old helper that launched this process is still finishing; leave its files alone
+        // until its launch ends (at most three minutes).
+        if !leftovers_cleared && !app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
+            leftovers_cleared = true;
+            if recorded_owner(&pacer_home()) {
+                clear_old_updater_leftovers(&pacer_home()).await;
+            }
+        }
         let _ = tokio::time::timeout(Duration::ZERO, app.state::<Shell>().expired.notified()).await;
         if app.state::<Shell>().retry.swap(false, Ordering::SeqCst) {
             path = Cli::login_path().await;
@@ -3653,9 +3680,11 @@ pub async fn run(app: AppHandle) {
                     continue;
                 }
                 if recovery_probe == logic::HealthProbe::Ready {
+                    let wait = lifecycle.reinstall_wait(clock.elapsed().as_secs()).unwrap_or(0);
                     desktop_log!(
-                        "pacer lifecycle: the service answers but has refused sign-in for {} s; reinstalling it",
-                        logic::UNUSABLE_SECS
+                        "pacer lifecycle: the service answers but has refused sign-in for {} s; reinstalling it (the next reinstall waits {} min)",
+                        logic::UNUSABLE_SECS,
+                        wait / 60
                     );
                 }
                 if !app.path().app_config_dir().is_ok_and(|config| consent_choice(&config).0) {
@@ -3704,6 +3733,10 @@ pub async fn run(app: AppHandle) {
                         }
                         Err(error) => {
                             lifecycle.failed(clock.elapsed().as_secs());
+                            if lifecycle.owner && *name == "install" {
+                                // A newer release may fix a service that does not install.
+                                crate::app_update::check_after_service_failure(&crate::app_update::host(&app));
+                            }
                             app.state::<Shell>().startup.lock().unwrap().failed(
                                 std::time::Instant::now(),
                                 &format!("Service {name} failed: {error}"),
@@ -3727,7 +3760,10 @@ pub async fn run(app: AppHandle) {
                         result = connected(&app, &cli, &mut first_run) => result,
                         result = monitor_health(&app, &probe_client) => result,
                     };
-                    previously_connected |= app.state::<Shell>().session.lock().unwrap().is_some();
+                    if app.state::<Shell>().session.lock().unwrap().is_some() {
+                        previously_connected = true;
+                        lifecycle.signed_in();
+                    }
                     if let Err(mut error) = result {
                         // Resume can surface the same move / takeover codes as connected();
                         // re-dispatch those through this loop instead of the generic recovery page.
@@ -3777,10 +3813,20 @@ pub async fn run(app: AppHandle) {
                                     }
                                 }
                                 logic::ConnectErrorKind::Recover => {
+                                    let now = clock.elapsed().as_secs();
+                                    let shown = match lifecycle.reinstall_wait(now) {
+                                        Some(wait) => format!(
+                                            "{}. pacer reinstalled the service and tries again in {} min; Try again retries now",
+                                            logic::startup_error(&error),
+                                            wait.div_ceil(60)
+                                        ),
+                                        None => logic::startup_error(&error).to_owned(),
+                                    };
                                     app.state::<Shell>().startup.lock().unwrap().failed(
                                         std::time::Instant::now(),
-                                        logic::startup_error(&error),
+                                        &shown,
                                     );
+
                                     desktop_log!(
                                         "pacer lifecycle: connection ended ({error}); rechecking automatically"
                                     );

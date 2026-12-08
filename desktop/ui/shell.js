@@ -154,6 +154,62 @@ function renderShell(detail) {
   retry.hidden = retryActions.hidden = permission || detail.page !== 'stuck' || compact;
   // Starting and update progress pages spin; permission and error pages ask for something.
   document.querySelector('#spinner').hidden = permission || (Boolean(pages[detail.page]) && !progress.includes(detail.page));
+  shownPage = permission ? null : detail.page;
+  renderUpdateSection();
+}
+// The app's own updater (ADR 0034) needs no service. These pages are shown while the service is
+// down, unusable or not this app's, so each offers the latest version (logic::SERVICE_FAILURE_PAGES).
+const updatePages = ['stuck', 'unavailable', 'startFailed', 'sessionExpired', 'protocol', 'oldService', 'oldApp', 'outdatedService', 'unverifiedService', 'foreign', 'incomplete'];
+const updateFailures = {
+  network: "pacer couldn't reach the update server. Check your connection, then try again.",
+  signature: "The download didn't pass its signature check, so it was not installed. Try again, or download the latest version.",
+  permission: "pacer can't replace itself in the folder it is installed in. Download the latest version and install it by hand.",
+  other: "The update couldn't finish. Try again, or download the latest version.",
+};
+const updatePlaces = {
+  translocated: "pacer is running from the folder it was downloaded to, where macOS doesn't let it update itself. Quit pacer, move it to your Applications folder and open it again, or download the latest version.",
+  readOnly: "pacer is running from a read-only disk, so it can't update itself. Move it to your Applications folder, or download the latest version.",
+};
+let shownPage = null;
+let appUpdate = null;
+function updateStatus(state) {
+  const version = state.version || 'the update';
+  switch (state.phase) {
+    case 'unsupported': return updatePlaces[state.location] || "This build can't update itself. Download the latest version to update.";
+    case 'idle': return `This is pacer ${state.current}. Install the latest version to check for a newer one and install it.`;
+    case 'checking': return 'Checking for a newer version of pacer…';
+    case 'upToDate': return `pacer ${state.current} is the latest version.`;
+    case 'available': return `pacer ${version} is available. Installing it restarts the app.`;
+    case 'downloading': {
+      const share = state.total > 0 ? ` ${Math.min(100, Math.floor(state.received / state.total * 100))}%` : '';
+      return `Downloading pacer ${version}…${share}`;
+    }
+    case 'installing': return `Installing pacer ${version}. pacer restarts in a moment.`;
+    case 'failed': return updateFailures[state.failure?.kind] || updateFailures.other;
+    default: return '';
+  }
+}
+function renderUpdateSection() {
+  const section = document.querySelector('#app-update');
+  // Actions run only from the main window, so the tray popover shows none.
+  section.hidden = compact || !updatePages.includes(shownPage);
+  const state = appUpdate;
+  const phase = state?.phase;
+  // A folder the app cannot write to, or a step already running, leaves only the download.
+  const install = !state || !(phase === 'unsupported' || phase === 'downloading' || phase === 'installing'
+    || (phase === 'failed' && state.failure?.kind === 'permission'));
+  const installLatest = document.querySelector('#install-latest');
+  installLatest.hidden = !install;
+  installLatest.className = phase === 'available' ? 'button primary' : 'button';
+  // The page for an incomplete copy has its own download button.
+  document.querySelector('#download-latest').hidden = shownPage === 'incomplete';
+  const status = document.querySelector('#app-update-status');
+  status.textContent = state ? updateStatus(state) : '';
+  status.hidden = !status.textContent;
+}
+function renderAppUpdate(state) {
+  appUpdate = state && typeof state === 'object' ? state : null;
+  renderUpdateSection();
 }
 // Paths and labels break only at their separators; each segment stays whole,
 // so a hyphen or hash inside a name never splits it.
@@ -248,6 +304,8 @@ function renderTakeover(data) {
 }
 const compact = query.get('compact') === '1';
 window.renderShell = renderShell;
+window.renderAppUpdate = renderAppUpdate;
+
 window.renderTakeover = renderTakeover;
 renderShell({
   page: query.get('state'), prompt: query.get('prompt') === '1', path: query.get('path'),
