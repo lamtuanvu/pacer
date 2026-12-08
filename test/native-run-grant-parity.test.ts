@@ -183,10 +183,10 @@ async function exercise(binary: string[], label: string, root: string) {
       if (!up) await Bun.sleep(20);
     }
     if (!up) throw new Error(`${label} service did not start`);
-    // The first workflow ticks replay the seeded changes; requests start once they have run.
-    const ticked = () => { try { return !!JSON.parse(readFileSync(join(env.PACER_HOME, "state/background-worker.json"), "utf8")).loops?.workflow; } catch { return false; } };
+    // Requests start once the Rust service loops have begun ticking.
+    const ticked = () => { try { return JSON.parse(readFileSync(join(env.PACER_HOME, "state/service-loops.json"), "utf8")).state === "running"; } catch { return false; } };
     for (let n = 0; n < 1500 && !ticked(); n++) await Bun.sleep(20);
-    expect(ticked(), `${label} workflow tick`).toBe(true);
+    expect(ticked(), `${label} service loops tick`).toBe(true);
     await Bun.sleep(1500);
     const replies: Reply[] = [];
     const send = async (name: string, bearer: string, path: string, body: unknown = {}, method = "POST") => {

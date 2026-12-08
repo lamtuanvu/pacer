@@ -8,20 +8,28 @@
 //! core child shuts down. Each loop is single-flight: a tick never overlaps
 //! itself, and a stop flag is checked between records of a long tick.
 
+pub mod broker;
+pub mod certification;
 pub mod clean;
 pub mod health;
 pub mod history;
 pub mod jobs_recovery;
+pub mod observations;
 pub mod runner_spawn;
 pub mod scheduler;
 pub mod supervise;
+pub mod usage;
 
+pub use broker::Broker;
+pub use certification::Certification;
 pub use clean::{CleanOptions, CleanResult, Kept, Sweep, auto_clean_task, clean, sweep_once};
 pub use health::{Health, LoopHealth};
 pub use history::{History, maintain_history};
 pub use jobs_recovery::recover_jobs;
+pub use observations::Observations;
 pub use scheduler::{ServiceLoops, tick_once};
 pub use supervise::Supervise;
+pub use usage::{CoreUsageRefresher, RefreshOutcome, RefreshResult, Usage, UsageRefresher};
 
 use pacer_foundation::{Ctx, api::CoreError, lock::LockError};
 use serde_json::Value;

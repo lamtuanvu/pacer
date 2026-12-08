@@ -6,26 +6,27 @@ import { isRunReadOp } from "../workflow/run-read";
 import { recoverOrphanTurns } from "../workflow/orchestrator";
 import { dispatchDatabase } from "../dispatch/store";
 import { workflowDatabase } from "../workflow/store";
+import { advanceRuns } from "../workflow/tick";
 import { authorizeEnforcementToken } from "../dispatch/enforcement-token";
-import { refreshObservations } from "../dispatch/refresh";
 import { desktopCaptureRoute } from "./desktop-capture";
 import { attachmentRoute } from "./attachment-routes";
 import { artifactRoute } from "./artifact-routes";
 import { canvasPreviewRoute } from "./canvas-preview-routes";
 import { canvasReportRoute } from "./canvas-report";
 import { profileDirs, stopScreenshots, sweepProfiles } from "../canvas/screenshot";
+import { canvasDeliveryTick } from "../canvas/publish";
+import { startCanvasWatcher } from "../canvas/watch";
+import { publish as publishOutboxEvents } from "../link/publish";
 import { resetCaptureBroker } from "../desktop/capture-broker";
 import { configuredNativeServices } from "../update/desktop/native-provider";
 import type { PairedNativeBootstrap } from "../update/desktop/native-paired-bootstrap";
 import { bindDesktopUpdateRuntime, createDesktopUpdateRuntime } from "../update/desktop/service";
 import { reconcileAdmissionSync } from "../update/desktop/admission";
-import { selfCommand } from "../tasks/api";
 import type { SpawnRunner } from "../tasks/api";
 import { startHealthListener } from "./health-listener";
 import { createReadCache } from "./read-cache";
 import { liveSnapshot } from "../api/events";
 import { shutdownPlugins } from "../plugins";
-import { heldOwnerKey } from "../plugins/host-bridge";
 import { triggerHandover } from "../tasks/handover-service";
 import { recoverFixtureHandover } from "../service/upgrade";
 import { compiledNativeFixture } from "../update/desktop/native-fixture";
@@ -40,18 +41,13 @@ import { join } from "node:path";
 import { loadStrategy } from "../config/strategy";
 import { computeStatus, type Status } from "../engine/status";
 import type { Ctx } from "../types";
-import { currentSnapshot, invalidateConsoleCache, notifyOutbox, refreshConsoleTerminals } from "../link/store";
-import { refreshAllUsage } from "../usage/refresh";
+import { currentSnapshot, invalidateConsoleCache, refreshConsoleTerminals } from "../link/store";
 import { defaultPumpDeps, pumpOnce } from "../link/pump";
-import { tick as certificationTick } from "../dispatch/certification-schedule";
-import { brokerTick } from "../messaging/broker";
-import { callerWake } from "./caller-wake";
 
 import { DEFAULT_PORT } from "./constants";
-import { writeJsonAtomic, sweepAtomicWriteTmps } from "../fsutil";
+import { sweepAtomicWriteTmps } from "../fsutil";
 import { sweepUsageState } from "../plugins/usage-state";
 import { pruneOrphanUsageStores } from "../usage/store";
-import { backgroundWorkerEntryURL } from "./worker-location";
 export { DEFAULT_PORT } from "./constants";
 /** How long a request waits for the first status before the snapshot answers as starting. */
 export const STATUS_WARMUP_WAIT_MS = 300;
@@ -74,10 +70,9 @@ export function ensureToken(ctx: Ctx): string {
 
 /** Localhost-only, token-protected API for versioned client protocols. */
 export function startServer(
-  getCtx: () => Ctx, opts: { internal?: { token: string }; pairedNative?: PairedNativeBootstrap; port?: number; backgroundWorker?: boolean; listener?: false; sseIntervalMs?: number; tailMs?: number; pumpMs?: number; opDeps?: OpDeps; bgMonitorMs?: number; bgSilenceTicks?: number; bgStopGraceMs?: number; bgHeartbeatMs?: number; bgUsageMs?: number } = {},
-): { port: number; token: string; backgroundWorker: () => Worker | undefined; stop: () => Promise<void> } {
+  getCtx: () => Ctx, opts: { internal?: { token: string }; pairedNative?: PairedNativeBootstrap; port?: number; listener?: false; sseIntervalMs?: number; tailMs?: number; pumpMs?: number; opDeps?: OpDeps } = {},
+): { port: number; token: string; stop: () => Promise<void> } {
   const initialCtx = getCtx();
-  const bg = !!opts.backgroundWorker;
   resetCaptureBroker(initialCtx.pacerHome);
   void sweepUsageState(initialCtx.pacerHome);
   sweepAtomicWriteTmps(initialCtx.pacerHome);
@@ -128,12 +123,10 @@ export function startServer(
   let statusPending: Promise<void> | null = null;
   let stopped = false;
   let listener: ReturnType<typeof startHealthListener> | undefined;
-  let certificationTimer: ReturnType<typeof setInterval> | undefined;
-  let brokerTimer: ReturnType<typeof setInterval> | undefined;
-  let usageStart: ReturnType<typeof setTimeout> | undefined;
-  let usageTimer: ReturnType<typeof setInterval> | undefined;
   let pumpTimer: ReturnType<typeof setInterval> | undefined;
-  let observationTimer: ReturnType<typeof setInterval> | undefined;
+  let workflowTimer: ReturnType<typeof setInterval> | undefined;
+  let canvasStart: ReturnType<typeof setTimeout> | undefined;
+  let canvasTimer: ReturnType<typeof setInterval> | undefined;
   const refreshStatus = () => {
     if(statusPending || stopped)return statusPending;
     statusPending = Promise.resolve().then(async()=>{
@@ -479,7 +472,10 @@ export function startServer(
             const body = await req.json().catch(() => null);
             const request = body && typeof body === "object" && !Array.isArray(body) ? (body as { request?: unknown }).request : undefined;
             const { loopEffectsBridge } = await import("../api/loop-effects-bridge");
-            return Response.json({ result: await loopEffectsBridge(getCtx(), request, { spawnRunner: opts.opDeps?.spawnRunner }) });
+            return Response.json({ result: await loopEffectsBridge(getCtx(), request, {
+              spawnRunner: opts.opDeps?.spawnRunner,
+              usageDone: opts.opDeps?.usageRefreshDone,
+            }) });
           } catch (error) {
             const { toApiError, httpStatus } = await import("../api/errors");
             const body = toApiError(error);
@@ -855,165 +851,42 @@ export function startServer(
   // Supervision is owned by the Rust service loop (M3 B1.1). It starts after
   // the Core child and stops before Core shutdown; this process only answers
   // the private loop effects the loop still needs from Core.
-  // Background periodic worker (spec §5): the pump, broker, clean sweep, certification,
-  // usage and observations run off the request thread in one Worker with its own SQLite
-  // connection. Health is mirrored to state/background-worker.json (written only on
-  // state change) so diagnostics can report it. On death or sustained silence the
-  // Worker is asked to stop gracefully — its current loop finishes and releases file
-  // locks — and only after a bounded grace period is it force-terminated; then it is
-  // restarted with backoff (no silent fallback to the request thread). The restart
-  // backoff clears once the worker has been healthy for 10 minutes. The _internal/*
-  // bridges and status refresh stay on the request thread because request handlers need
-  // them synchronously.
-  const bgDiag: { state: string; restarts: number; startedAt: number; lastError: string | null; lastHeartbeatAt: number; loops: Record<string, { at: number; ok: boolean }>; managed: string[] } =
-    { state: "stopped", restarts: 0, startedAt: 0, lastError: null, lastHeartbeatAt: 0, loops: {}, managed: [] };
-  let lastBgDiagSig = "";
-  const writeBgDiag = () => {
-    if (!bg) return;
-    // Write only on state change: heartbeats advance lastHeartbeatAt but must not touch the file.
-    const sig = JSON.stringify([bgDiag.state, bgDiag.restarts, bgDiag.lastError, bgDiag.managed, bgDiag.loops]);
-    if (sig === lastBgDiagSig) return;
-    lastBgDiagSig = sig;
-    try { const dir = join(initialCtx.pacerHome, "state"); mkdirSync(dir, { recursive: true }); writeJsonAtomic(join(dir, "background-worker.json"), bgDiag); }
-    catch { /* best-effort diagnostics */ }
+  // Service loops (M3 B1.4): broker, certification, usage and observations are
+  // scheduled by pacer-service in the Rust service process; this process only
+  // answers the private loop-effects that carry their bodies until B2/B8 land
+  // native implementations. There is no Bun background worker and no
+  // state/background-worker.json writer; health comes from
+  // state/service-loops.json, which pacer doctor reads.
+  let workflowAdvancing = false;
+  workflowTimer = setInterval(() => {
+    if (stopped || workflowAdvancing) return;
+    workflowAdvancing = true;
+    void Promise.resolve()
+      .then(() => advanceRuns(getCtx(), opts.opDeps?.spawnRunner))
+      .catch(error => { if (!stopped) console.error(`pacer: workflow tick failed: ${String(error)}`); })
+      .finally(() => { workflowAdvancing = false; });
+  }, 1000);
+  // Canvas comment delivery and the board watcher ran in the Bun background
+  // worker, which is retired. No Rust loop schedules them, so they stay here,
+  // single-flight, on the worker's cadence (first pass after 1.5 s, then 15 s).
+  let canvasDelivering = false;
+  const canvasTick = () => {
+    if (stopped || canvasDelivering) return;
+    canvasDelivering = true;
+    void Promise.resolve()
+      .then(() => canvasDeliveryTick(getCtx(), opts.opDeps?.spawnRunner))
+      .catch(error => { if (!stopped) console.error(`pacer: canvas delivery tick failed: ${String(error)}`); })
+      .finally(() => { canvasDelivering = false; });
   };
-  let bgWorker: Worker | undefined;
-  let bgRestartTimer: ReturnType<typeof setTimeout> | undefined;
-  let bgGraceTimer: ReturnType<typeof setTimeout> | undefined;
-  let bgSilentTicks = 0;
-  let bgHeartbeatSinceTick = false;
-  let bgBackoffExp = 0;   // grows per restart, cleared after sustained health
-  let bgLastStartAt = 0;  // reset on each healthy start
-  const bgMonitorMs = opts.bgMonitorMs ?? 5000;
-  const bgSilenceTicks = opts.bgSilenceTicks ?? 12; // ~60s at 5s monitor ticks
-  const bgStopGraceMs = opts.bgStopGraceMs ?? 5000;
-  const bgHeartbeatMs = opts.bgHeartbeatMs ?? 5000;
-  const bgUsageMs = opts.bgUsageMs;
-  const BG_BACKOFF_RESET_MS = 10 * 60_000;
-  const scheduleBgRestart = () => {
-    if (bgRestartTimer || stopped) return;
-    const backoff = Math.min(1000 * 2 ** Math.max(0, bgBackoffExp - 1), 30_000);
-    bgRestartTimer = setTimeout(() => { bgRestartTimer = undefined; startBackgroundWorker(); }, backoff);
-  };
-  const bgTrackRestart = (reason: string) => {
-    if (stopped) return;
-    bgDiag.lastError = reason; bgDiag.restarts += 1; bgBackoffExp += 1;
-    bgDiag.state = "restarting"; writeBgDiag();
-    if (!stopped) console.error(`pacer: background worker ${reason}; restarting with backoff`);
-  };
-  // Death from an error or sustained silence: ask the worker to stop itself so the
-  // current loop finishes and releases file locks, and force-terminate only if it
-  // does not exit within the bounded grace.
-  const bgRestartAfterStop = (reason: string) => {
-    if (!bgWorker || stopped) return;
-    bgTrackRestart(reason);
-    const w = bgWorker;
-    try { w.postMessage({ type: "stop" }); } catch { /* already gone; close will clean up */ }
-    if (bgGraceTimer) clearTimeout(bgGraceTimer);
-    bgGraceTimer = setTimeout(() => {
-      bgGraceTimer = undefined;
-      if (bgWorker === w) {
-        try { w.terminate(); } catch { /* already gone */ }
-        bgWorker = undefined;
-      }
-      scheduleBgRestart();
-    }, bgStopGraceMs);
-  };
-  const bgClose = () => {
-    const graceful = bgGraceTimer !== undefined;
-    if (graceful) { clearTimeout(bgGraceTimer); bgGraceTimer = undefined; }
-    if (!graceful && bgWorker) bgTrackRestart("exited");
-    bgWorker = undefined;
-    scheduleBgRestart();
-  };
-  const startBackgroundWorker = () => {
-    if (bgWorker || stopped || !bg || bgRestartTimer) return;
-    try {
-      bgWorker = new Worker(backgroundWorkerEntryURL(import.meta.url).href, { type: "module" });
-      bgDiag.state = "starting"; bgDiag.startedAt = Date.now(); bgDiag.lastHeartbeatAt = Date.now();
-      bgLastStartAt = Date.now(); bgSilentTicks = 0; bgHeartbeatSinceTick = false; writeBgDiag();
-      bgWorker.postMessage({
-        type: "init",
-        pacerHome: initialCtx.pacerHome,
-        env: initialCtx.env,
-        selfCommand: selfCommand(),
-        pumpMs,
-        ...(typeof bgHeartbeatMs === "number" ? { heartbeatMs: bgHeartbeatMs } : {}),
-        ...(typeof bgUsageMs === "number" ? { usageMs: bgUsageMs } : {}),
-        ...(heldOwnerKey() ? { ownerKey: heldOwnerKey() } : {}),
-      });
-      bgWorker.onmessage = (event: MessageEvent<Record<string, unknown>>) => {
-        if (stopped) return;
-        const d = event.data ?? {};
-        if (d.type === "heartbeat") { bgHeartbeatSinceTick = true; bgDiag.lastHeartbeatAt = Date.now(); bgDiag.state = "running"; writeBgDiag(); }
-        else if (d.type === "outbox") { try { notifyOutbox(initialCtx); } catch { /* SSE wake must not take the thread down */ } }
-        else if (d.type === "loop" && typeof d.name === "string") {
-          bgDiag.loops[d.name] = { at: Date.now(), ok: d.ok === true }; writeBgDiag();
-          // The usage loop owns refreshAllUsage; once it reports ok, recompute status
-          // on the main thread, exactly as the in-process path used to.
-          if (d.name === "usage" && d.ok === true) { void refreshStatusAfterPending(); }
-        }
-        else if (d.type === "loops" && Array.isArray(d.names)) { bgDiag.managed = (d.names as unknown[]) as string[]; writeBgDiag(); }
-        else if (d.type === "failed") { bgRestartAfterStop(`failed to start: ${String(d.reason ?? "")}`); }
-      };
-      bgWorker.onerror = (err) => bgRestartAfterStop(`error: ${err.message}`);
-      bgWorker.onmessageerror = (err) => bgRestartAfterStop(`message error: ${String(err)}`);
-      bgWorker.addEventListener("close", bgClose);
-    } catch (error) {
-      bgWorker = undefined;
-      bgDiag.lastError = error instanceof Error ? error.message : String(error);
-      bgDiag.state = "restarting"; writeBgDiag();
-      if (!stopped) console.error(`pacer: failed to start background worker: ${bgDiag.lastError}; retrying`);
-      bgBackoffExp += 1;
-      scheduleBgRestart();
-    }
-  };
-  const bgMonitorTimer = bg ? setInterval(() => {
-    if (stopped) return;
-    // A main-thread stall can delay delivered heartbeats, so count silence in
-    // monitor ticks rather than wall-clock Date.now() deltas.
-    if (bgWorker && !bgGraceTimer) {
-      if (bgHeartbeatSinceTick) { bgSilentTicks = 0; }
-      else { bgSilentTicks += 1; if (bgSilentTicks > bgSilenceTicks) bgRestartAfterStop("went silent"); }
-      bgHeartbeatSinceTick = false;
-      if (bgLastStartAt && Date.now() - bgLastStartAt > BG_BACKOFF_RESET_MS) { bgBackoffExp = 0; bgLastStartAt = 0; }
-    }
-  }, bgMonitorMs) : undefined;
-  startBackgroundWorker();
-  let certifying = false;
-  const certify = () => {
-    if (stopped || certifying) return;
-    certifying = true;
-    void certificationTick(getCtx())
-      .catch(error => { if (!stopped) console.warn(`pacer: certification probe tick failed: ${String(error)}`); })
-      .finally(() => { certifying = false; });
-  };
-  if (!bg) certificationTimer = setInterval(certify, 10 * 60_000);
-  let brokering = false;
-  const broker = () => {
-    if (stopped || brokering) return;
-    brokering = true;
-    void brokerTick(getCtx(), { spawnRunner: opts.opDeps?.spawnRunner, mode: async () => {
-      try { return (await status()).mode; } catch { return undefined; }
-    }, callerWake }).catch(error => { if (!stopped) console.error(`pacer: messaging broker failed: ${String(error)}`); })
-      .finally(() => { brokering = false; });
-  };
-  if (!bg) brokerTimer = setInterval(broker, 15_000);
-  const refreshUsage = () => {
-    if (stopped) return;
-    void refreshAllUsage({ ...getCtx(), now: Date.now() / 1000 }, true)
-      .then(refreshStatusAfterPending)
-      .catch(error => { if (!stopped) console.error(`pacer: usage refresh failed: ${String(error)}`); });
-  };
-  if (!bg) {
-    usageStart = setTimeout(refreshUsage, 1000);
-    usageTimer = setInterval(refreshUsage, 15 * 60_000);
-  }
+  canvasStart = setTimeout(canvasTick, 1500);
+  canvasTimer = setInterval(canvasTick, 15_000);
+  // A publish report with errors makes the watcher re-emit the change on its next scan.
+  const canvasWatcher = startCanvasWatcher(getCtx, events => publishOutboxEvents(getCtx(), events));
   const snapshotTimer=setInterval(refreshSnapshot,2000);
   const statusTimer=setInterval(refreshStatus,60000);
-  if (!bg) observationTimer = pumpMs>0?setInterval(()=>{if(!stopped)void refreshObservations(getCtx()).catch(()=>{});},60000):undefined;
   const terminalTimer=setInterval(()=>{if(!stopped)void Promise.resolve().then(()=>refreshConsoleTerminals(getCtx())).catch(()=>{});},10000);
-  if (!bg) pumpTimer = pumpMs > 0 ? setInterval(tick, pumpMs) : undefined;
+  // B1.2 has not landed on this stack: the link pump still runs here.
+  if (pumpMs > 0) pumpTimer = setInterval(tick, pumpMs);
   let stopPromise: Promise<void> | undefined;
   return { port: publicPort, token, stop: () => {
     if (stopPromise) return stopPromise;
@@ -1024,42 +897,18 @@ export function startServer(
     readCache.stop();
     unregisterJobs();
     stopped = true;
-    clearInterval(certificationTimer);
-    clearInterval(brokerTimer);
-    clearTimeout(usageStart);
-    clearInterval(usageTimer);
     clearInterval(pumpTimer);
+    clearInterval(workflowTimer);
+    clearTimeout(canvasStart);
+    clearInterval(canvasTimer);
+    canvasWatcher.stop();
     clearInterval(snapshotTimer);
     clearInterval(statusTimer);
-    clearInterval(observationTimer);
     clearInterval(terminalTimer);
     clearTimeout(scheduled);
-    clearTimeout(bgRestartTimer);
-    if (bgMonitorTimer) clearInterval(bgMonitorTimer);
-    if (bgGraceTimer) clearTimeout(bgGraceTimer);
-    const bgStopped = bgWorker ? new Promise<void>(resolve => {
-      const w = bgWorker!;
-      const finish = () => {
-        clearTimeout(timer);
-        w.removeEventListener("close", finish);
-        bgWorker = undefined;
-        resolve();
-      };
-      const timer = setTimeout(() => {
-        try { w.terminate(); } catch { /* already gone */ }
-        finish();
-      }, bgStopGraceMs);
-      w.addEventListener("close", finish);
-      try { w.postMessage({ type: "stop" }); } catch { finish(); }
-    }) : Promise.resolve();
-    bgDiag.state = "stopped";
-    writeBgDiag();
     for (const watcher of watchers) watcher.close();
     server.stop(true);
-    stopPromise = Promise.all([bgStopped, shutdownPlugins(initialCtx), stopScreenshots()]).then(() => {
-      bgDiag.state = "stopped";
-      writeBgDiag();
-    });
+    stopPromise = Promise.all([shutdownPlugins(initialCtx), stopScreenshots()]).then(() => {});
     return stopPromise;
-  }, backgroundWorker: () => bgWorker };
+  } };
 }

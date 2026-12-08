@@ -1027,20 +1027,39 @@ pub async fn run_serve(
     }
     // One scheduler per home: it starts after the core child and stops before
     // it shuts down, so a tick never outlives the Core it sends effects to.
+    let mut service_loops: Vec<Arc<dyn pacer_service::ServiceLoop>> = vec![
+        Arc::new(Supervise::new(
+            Arc::new(CoreChildEffects { core: core.clone() }),
+            argv,
+        )),
+        Arc::new(pacer_service::Sweep {
+            effects: Arc::new(CoreChildEffects { core: core.clone() }),
+        }),
+        Arc::new(pacer_service::History),
+        Arc::new(pacer_service::Broker {
+            effects: Arc::new(CoreChildEffects { core: core.clone() }),
+        }),
+        Arc::new(pacer_service::Certification {
+            effects: Arc::new(CoreChildEffects { core: core.clone() }),
+        }),
+        Arc::new(pacer_service::Usage::new(Arc::new(
+            pacer_service::CoreUsageRefresher {
+                effects: Arc::new(CoreChildEffects { core: core.clone() }),
+            },
+        ))),
+    ];
+    // Observations follow the pump cadence: with polling disabled the loop is
+    // not scheduled, exactly as `pumpMs > 0` gated it in background-worker.ts.
+    if ctx.env.get("PACER_PUMP_MS").map(String::as_str) != Some("0") {
+        service_loops.push(Arc::new(pacer_service::Observations {
+            effects: Arc::new(CoreChildEffects { core: core.clone() }),
+        }));
+    }
     let loops = pacer_service::ServiceLoops::start(
         ctx.home.clone(),
         ctx.pacer_home.clone(),
         ctx.env.clone(),
-        vec![
-            Arc::new(Supervise::new(
-                Arc::new(CoreChildEffects { core: core.clone() }),
-                argv,
-            )),
-            Arc::new(pacer_service::Sweep {
-                effects: Arc::new(CoreChildEffects { core: core.clone() }),
-            }),
-            Arc::new(pacer_service::History),
-        ],
+        service_loops,
     );
     let beats = Arc::new(heartbeat::Heartbeat::new());
     let probe = tokio::spawn(heartbeat::run(core.clone(), beats.clone()));

@@ -3,6 +3,13 @@ import { reapLiveWorkers } from "../exec/live";
 import { cleanTask } from "../tasks/cleanup";
 import { superviseAgentSessionChecks } from "../session/agents-checks";
 import { spawnRunner, summarizeTask, superviseTask, type SpawnRunner } from "../tasks/api";
+import { callerWake } from "../serve/caller-wake";
+import { brokerTick } from "../messaging/broker";
+import { tick as certificationTick } from "../dispatch/certification-schedule";
+import { refreshObservations } from "../dispatch/refresh";
+import { refreshAccountUsage } from "../usage/refresh";
+import { computeStatus } from "../engine/status";
+import { loadStrategy } from "../config/strategy";
 import type { Ctx } from "../types";
 
 /** Private effects the Rust service loops still ask Core to perform.
@@ -13,6 +20,8 @@ import type { Ctx } from "../types";
  */
 export interface LoopEffectsDeps {
   spawnRunner?: SpawnRunner;
+  /** Rebuild the cached status after an automatic usage refresh, as the worker did. */
+  usageDone?: () => Promise<void>;
 }
 
 export async function loopEffectsBridge(ctx: Ctx, request: unknown, deps: LoopEffectsDeps = {}): Promise<unknown> {
@@ -50,6 +59,29 @@ export async function loopEffectsBridge(ctx: Ctx, request: unknown, deps: LoopEf
       if (!task) throw new CoreError("unknown_task", `unknown task ${id}`);
       return summarizeTask(task);
     }
+    // B1.4: the four loops below are now scheduled by pacer-service. Their
+    // bodies stay here until B2/B8 land native implementations; each kind is
+    // deleted together with the body it forwards to.
+    case "broker.tick":
+      return await brokerTick(ctx, {
+        spawnRunner: deps.spawnRunner,
+        mode: async () => {
+          try { return (await computeStatus(ctx, loadStrategy(ctx))).mode; } catch { return undefined; }
+        },
+        callerWake,
+      });
+    case "certification.tick":
+      await certificationTick(ctx);
+      return { ok: true };
+    case "usage.refresh": {
+      const account = (request as { account?: unknown }).account;
+      if (typeof account !== "string" || !account) throw new CoreError("invalid_input", "account required");
+      const result = await refreshAccountUsage(ctx, account, false);
+      if (deps.usageDone && result.outcome !== "unchanged") await deps.usageDone();
+      return result;
+    }
+    case "observations.refresh":
+      return await refreshObservations(ctx);
     default:
       throw new CoreError("invalid_input", "unknown loop effect");
   }

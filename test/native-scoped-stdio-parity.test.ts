@@ -74,7 +74,7 @@ test.skipIf(!front)("the assistant's MCP server started through the front door s
     redactor: createRedactor([], ctx.home), cards: { task: () => null },
     state: { cards: [], notes: [], toolLog: [], seenTasks: new Set(), rounds: { used: 0, max: 6 } },
   });
-  const server = startServer(() => ctx, { port: 0, listener: false, pumpMs: 0, backgroundWorker: false, });
+  const server = startServer(() => ctx, { port: 0, listener: false, pumpMs: 0, });
   const home = mkdtempSync(join(tmpDir(), "pag-"));
   const client = new Client({ name: "test", version: "0.0.1" });
   try {

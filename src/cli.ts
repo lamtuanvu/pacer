@@ -908,7 +908,7 @@ function isParticipantRead(cmd: string, args: string[], ctx: Ctx): boolean {
           }
           const internalToken = secrets.internalToken;
           if (!internalToken) return { code: 2, out: "", err: tokenRequired };
-          const s = startServer(() => fresh(ctx), { internal: { token: internalToken }, backgroundWorker: true, ...(pairedNative ? {pairedNative} : {}) });
+          const s = startServer(() => fresh(ctx), { internal: { token: internalToken }, ...(pairedNative ? {pairedNative} : {}) });
           // Best-effort cleanup starts only after the listener binds; the helper logs errors.
           void pruneUndoSnapshotsAtStartup(ctx);
           void terminalEnv(ctx.env, { cwd: ctx.home }).catch(() => undefined);
@@ -923,7 +923,7 @@ function isParticipantRead(cmd: string, args: string[], ctx: Ctx): boolean {
           }
           return { code: 0, out: "", err: "", keepAlive: true };
         }
-        const s = startServer(() => fresh(ctx), { port: Number(str(opts.port) ?? ctx.env.PACER_PORT ?? DEFAULT_PORT), backgroundWorker: true });
+        const s = startServer(() => fresh(ctx), { port: Number(str(opts.port) ?? ctx.env.PACER_PORT ?? DEFAULT_PORT) });
         // Best-effort cleanup starts only after the listener binds; the helper logs errors.
         void pruneUndoSnapshotsAtStartup(ctx);
         ctx.env.PACER_PORT=String(s.port);

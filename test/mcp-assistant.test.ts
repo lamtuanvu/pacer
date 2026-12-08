@@ -63,7 +63,7 @@ test("it forwards each call to assistant.tool on the turn the grant names", asyn
     redactor: createRedactor([], base.home), cards: { task: () => null },
     state: { cards: [], notes: [], toolLog: [], seenTasks: new Set(), rounds: { used: 0, max: 6 } },
   });
-  const server = startServer(() => base, { port: 0, listener: false, pumpMs: 0, backgroundWorker: false, });
+  const server = startServer(() => base, { port: 0, listener: false, pumpMs: 0, });
   try {
     const ctx: Ctx = { ...base, env: { ...base.env, PACER_ASSISTANT_GRANT: live, PACER_ASSISTANT_TURN: TURN, PACER_ASSISTANT_URL: `http://127.0.0.1:${server.port}` } };
     const { client, call } = await connect(ctx);

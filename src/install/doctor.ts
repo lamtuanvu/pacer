@@ -202,19 +202,8 @@ export async function runDoctor(ctx: Ctx, deps: { status?: (ctx: Ctx) => Promise
   const hostSocket = await hostSocketCheck(ctx);
   if (hostSocket) checks.push(hostSocket);
 
-  // The background periodic worker (spec §5) mirrors its health to
-  // state/background-worker.json; surface it so `pacer doctor` reports degradation.
-  try {
-    const bg = readJson<{ state?: string; restarts?: number; lastError?: string | null; lastHeartbeatAt?: number }>(join(ctx.pacerHome, "state", "background-worker.json"));
-    if (bg && typeof bg.state === "string") {
-      const healthy = bg.state === "running";
-      const detail = `state: ${bg.state}; restarts: ${bg.restarts ?? 0}; last error: ${bg.lastError ?? "none"}`;
-      checks.push({ name: "Background worker", level: healthy ? "ok" : "warn", detail });
-    }
-  } catch { /* no background worker reported yet */ }
-
-  // The Rust service loop writes state/service-loops.json while the TypeScript
-  // background worker still writes its own file (until B1.4). Surface both.
+  // Service loop health comes from the Rust scheduler's state/service-loops.json
+  // only: the TypeScript background worker and its health file are retired (B1.4).
   try {
     const svc = readJson<{ state?: string; restarts?: number; lastError?: string | null; managed?: string[] }>(join(ctx.pacerHome, "state", "service-loops.json"));
     if (svc && typeof svc.state === "string") {

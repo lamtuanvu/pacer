@@ -61,8 +61,10 @@ type CompileOptions = { root: string; target: Target; version: string; outfile: 
 function validateDesktopTrust(trust?: SignerPins): void {
   if (trust && !validSignerPins(trust)) throw Error("Invalid desktop signer pins (Apple Team ID and/or signing certificate SHA-1)");
 }
-/** Files the service starts with `new Worker(new URL(..., import.meta.url))`. */
-export const COMPILED_WORKERS = ["src/serve/background-worker.ts"];
+/** Files the service starts with `new Worker(new URL(..., import.meta.url))`.
+ * The background worker was retired in B1.4; the health listener's worker uses
+ * an inline blob URL and needs no compile entrypoint. */
+export const COMPILED_WORKERS: string[] = [];
 
 export function compileCommand(o: CompileOptions): string[] {
   validateDesktopTrust(o.desktopTrust);

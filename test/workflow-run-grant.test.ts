@@ -158,7 +158,7 @@ describe("HTTP gate for prg_", () => {
     const revoked = issueRunGrant(base, { runId: run.id, turnId: "turn_rev", deadline: NOW + 3600 });
     revokeRunGrant(base, "turn_rev");
     const server = startServer(() => ({ ...base, now: NOW }), {
-      port: 0, listener: false, pumpMs: 0, backgroundWorker: false,
+      port: 0, listener: false, pumpMs: 0,
     });
     const call = async (bearer: string, path = "/v3/ops/task.review") => {
       const response = await fetch(`http://127.0.0.1:${server.port}${path}`, {
@@ -211,7 +211,7 @@ describe("orchestrator grant end-to-end (executorEnv → connectClient → HTTP)
     });
 
     const server = startServer(() => ({ ...base, now: NOW }), {
-      port: 0, listener: false, pumpMs: 0, backgroundWorker: false,
+      port: 0, listener: false, pumpMs: 0,
     });
     try {
       // Issue after serve start so start-up recovery cannot race the grant away.
@@ -286,7 +286,7 @@ describe("orchestrator grant end-to-end (executorEnv → connectClient → HTTP)
       startedAt: NOW, deadline: NOW + 1200, taskId: orchTask.id,
     });
     const server = startServer(() => ({ ...base, now: NOW }), {
-      port: 0, listener: false, pumpMs: 0, backgroundWorker: false,
+      port: 0, listener: false, pumpMs: 0,
     });
     try {
       await Bun.sleep(20);
