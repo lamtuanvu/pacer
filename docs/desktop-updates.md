@@ -185,7 +185,11 @@ previous updater and remain in protocol 3 for older clients. For a current app,
 `status` reports phase `idle` with no update actions, except while an older
 version's updater is still finishing its install. `check`, `download`,
 `restart`, `cancel` and `configure` are refused with a hint to use Settings >
-Updates in the app. These
+Updates in the app. An app older than this service (for example
+0.22.x connected to a newer service installed by Homebrew, `pacer update` or
+the CLI) instead sees phase `error` with no actions, telling it to download the
+latest pacer app from the releases page; the five refused operations return the
+same guidance for it. These
 commands are separate from `pacer update`, which updates standalone CLI
 installations.
 
