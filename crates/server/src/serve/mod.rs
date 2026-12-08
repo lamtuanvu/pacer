@@ -19,6 +19,10 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
+pub(crate) mod meta_routes;
+#[cfg(test)]
+#[path = "tests/meta_routes.rs"]
+mod meta_routes_tests;
 #[cfg(target_os = "macos")]
 mod native_bootstrap;
 #[cfg(target_os = "macos")]
@@ -35,6 +39,7 @@ pub mod native_listener;
 #[cfg(target_os = "macos")]
 pub mod native_trust;
 pub mod proxy;
+pub(crate) mod read_cache;
 mod session_ws;
 #[cfg(test)]
 #[path = "tests/session_ws.rs"]
@@ -87,6 +92,11 @@ struct Listener {
     plugins: crate::native::plugins::Service,
     forward_log_follow: bool,
     forward_events: bool,
+    /// Shared snapshot read cache for `/v3/snapshot` (stale-while-revalidate).
+    snapshot: read_cache::ReadCache,
+    forward_hello: bool,
+    forward_snapshot: bool,
+    forward_session_exchange: bool,
 }
 async fn forward_plugin_read(
     state: &Listener,
@@ -861,6 +871,47 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         )
         .await;
     }
+    match path {
+        "/v2/hello" | "/v3/hello" if !state.forward_hello && auth != auth::AuthKind::Task => {
+            if req.method() != axum::http::Method::GET {
+                return native_json(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    CoreError::new(Code::InvalidInput, "method not allowed").body(),
+                );
+            }
+            let version = if path == "/v2/hello" { 2 } else { 3 };
+            if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
+                eprintln!("native http.hello");
+            }
+            return meta_routes::hello_route(&state, req, auth, version).await;
+        }
+        "/v2/snapshot" | "/v3/snapshot" if !state.forward_snapshot => {
+            if req.method() != axum::http::Method::GET {
+                return native_json(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    CoreError::new(Code::InvalidInput, "method not allowed").body(),
+                );
+            }
+            let version = if path == "/v2/snapshot" { 2 } else { 3 };
+            if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
+                eprintln!("native http.snapshot");
+            }
+            return meta_routes::snapshot_route(&state, &ctx, version).await;
+        }
+        "/v2/session/exchange" | "/v3/session/exchange" if !state.forward_session_exchange => {
+            if req.method() != axum::http::Method::POST {
+                return native_json(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    CoreError::new(Code::InvalidInput, "method not allowed").body(),
+                );
+            }
+            if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
+                eprintln!("native http.session_exchange");
+            }
+            return meta_routes::session_exchange(&ctx);
+        }
+        _ => {}
+    }
     if let Some(response) = app_assets::route(&req) {
         return response;
     }
@@ -872,6 +923,20 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         return proxy::unavailable(path.starts_with("/app/"));
     };
     proxy::forward(req, target, auth).await
+}
+
+/// A hold or release must be visible to the next snapshot read, so a mode
+/// change rebuilds the shared snapshot cache once the op has taken effect
+/// (mirrors `http.ts:798-800`). Runs for both native and core-forwarded
+/// mode ops.
+async fn refresh_after_mode(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
+    let response = handle(State(Arc::clone(&state)), req).await;
+    let cache = state.snapshot.clone();
+    let build = meta_routes::snapshot_build(Arc::clone(&state.core), 3);
+    tokio::spawn(async move {
+        let _ = cache.refresh_after_pending(build).await;
+    });
+    response
 }
 fn native_error(error: CoreError) -> Response {
     let status =
@@ -925,6 +990,15 @@ pub async fn run_serve(
     let forward_events = forward
         .split(',')
         .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.events");
+    let forward_hello = forward
+        .split(',')
+        .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.hello");
+    let forward_snapshot = forward
+        .split(',')
+        .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.snapshot");
+    let forward_session_exchange = forward.split(',').any(|name| {
+        js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.session_exchange"
+    });
     let token = auth::ensure_token(&ctx)?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
@@ -996,8 +1070,14 @@ pub async fn run_serve(
         plugins,
         forward_log_follow,
         forward_events,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello,
+        forward_snapshot,
+        forward_session_exchange,
     });
     let app = Router::new()
+        .route("/v3/ops/mode.hold", any(refresh_after_mode))
+        .route("/v3/ops/mode.release", any(refresh_after_mode))
         .fallback(any(handle))
         .with_state(state.clone());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();

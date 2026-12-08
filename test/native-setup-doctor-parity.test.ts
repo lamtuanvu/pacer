@@ -190,7 +190,7 @@ async function serve(dir: string, forward: boolean) {
   for (const end = Date.now() + 60_000; !ready && Date.now() < end && child.exitCode === null; ) {
     try {
       token = readFileSync(join(dir, ".pacer/token"), "utf8").trim();
-      ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok
+      ready = (await fetch(base + "/health", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok
         && JSON.parse(readFileSync(join(dir, ".pacer/state/background-worker.json"), "utf8")).state === "running";
     } catch {}
     if (!ready) await Bun.sleep(20);
