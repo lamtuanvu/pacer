@@ -118,3 +118,22 @@ test("a pacer-run Claude task files its rate-limit event under the account's log
   expect(readAccountLedger(ctx, work)).toMatchObject({ source: "session-log", capturedAt: NOW, windows: [{ name: "weekly", usedPct: 42 }] });
   expect(pct(ctx, main)).toBeNull();
 });
+
+test("the ledger and the current read path report the same Claude reading", async () => {
+  const { fakeCtx: pluginCtx, cleanupUsageFixtures } = await import("./usage-plugin-fixtures");
+  const { readAccountUsage } = await import("../src/usage/index");
+  const ctx = pluginCtx({ now: NOW });
+  try {
+    const { main, work, workFolder } = await twoAccounts(ctx);
+    captureClaudeRateLimits(session(ctx, null), limits(29, 25));
+    captureClaudeRateLimits(session(ctx, workFolder), limits(97, null));
+    for (const a of [main, work]) {
+      const old = await readAccountUsage(ctx, a, []);
+      const filed = readAccountLedger(ctx, a);
+      expect(old.error).toBeUndefined();
+      expect(filed.windows).toEqual(old.windows.map(({ stale: _stale, ...w }) => w));
+      expect(filed.capturedAt).toBe(old.capturedAt);
+      expect(filed.source).toBe(old.source);
+    }
+  } finally { await cleanupUsageFixtures(); }
+});

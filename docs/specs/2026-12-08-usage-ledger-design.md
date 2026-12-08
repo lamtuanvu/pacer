@@ -105,6 +105,8 @@ Ledger files are removed in two cases. When an account is removed, its owner fil
 | Metered endpoint | `account` | The pacer account name | Spend is measured per configured account |
 | Cursor, Antigravity, other reactive or unmetered | none | n/a | Nothing on disk reports a limit. No ledger file is written |
 
+When Claude Code has recorded no login in a folder (a token-only setup, or nobody signed in), the folder itself is the owner. A folder owner belongs to that one folder, so its reading still cannot reach an account in another folder, and the account keeps a figure instead of losing it.
+
 Only the two id fields are read from `.claude.json`. No token, email or name is read or stored; the hash is opaque. This needs the security reviewer to confirm it is inside SEC-1.
 
 A Codex folder that is signed in to a different login later keeps its ledger file. The newest log entry replaces it on the next Codex run. This is a known limit of the `folder` owner.
@@ -117,7 +119,7 @@ The login id is resolved on each status-line run. If reading `.claude.json` on e
 
 | Writer | When | Notes |
 |---|---|---|
-| Claude Code status line (`pacer statusline`) | Every status line refresh of any Claude Code session | Already installed. Changes: resolve the owner from the session's config folder, write the ledger. If the owner cannot be resolved the reading is dropped and counted in diagnostics; it is never filed under another account |
+| Claude Code status line (`pacer statusline`) | Every status line refresh of any Claude Code session | Already installed. Changes: resolve the owner from the session's config folder, write the ledger. A session whose owner no account shares writes its own file; it is never filed under another account |
 | Claude stream capture | When a pacer-run Claude task emits a rate-limit event | Existing parser. Owner resolved from the task's account folder the same way |
 | Codex session logs | The service's usage loop, and after each Codex run | Existing parser and cursor store. Writes the newest observation only; older log entries are not kept as alternatives |
 | Codex on a remote host | After a host check or remote run | Existing SSH read. Writes the same ledger shape under the host-qualified owner |
@@ -135,7 +137,7 @@ An account resolves its owner at read time:
 
 - A Claude account resolves its config folder (default, configured `home`, or Orca account home), reads the login id from that folder's `.claude.json`, and reads that login's ledger file.
 - Two accounts on the same login share one file and show the same figure.
-- A Claude account whose folder has no signed-in login has no reading, and says "Not signed in".
+- A Claude account whose folder has no recorded login reads that folder's own file (section 2). After a sign-out it shows no reading, never the previous login's.
 - A login that reports usage but belongs to no account is listed in diagnostics as an unlinked login. It is not shown as an account and does not affect routing. Offering to add it as an account is a follow-up.
 
 The status computation stays the only producer of `UsageState` (ADR 0030 decision 1). Its input changes from "reading plus stored evidence" to "the ledger reading".
