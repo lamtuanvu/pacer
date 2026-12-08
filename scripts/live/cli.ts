@@ -69,7 +69,7 @@ const usage = `usage: bun run live <command> [--id <id>]
   attach <file>                   copy evidence into sandbox
   report                          render evidence/report.md
   status                          list sandboxes (or select --id)
-  app-update build|handoff|serve|launch|stop  desktop app's own updater fixtures (ADR 0034)
+  app-update build|handoff|serve|launch|observe|stop|reset  desktop app's own updater fixtures (ADR 0034)
   down [--keep]                   stop processes; --keep preserves evidence`;
 
 export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.env): Promise<number> {
@@ -165,7 +165,7 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
   if (command === "app-update") {
     // ADR 0034: the desktop app's own updater. See docs/testing/live-validation.md.
     const action = positionals[0];
-    if (!id || positionals.length < 1 || positionals.length > (positionals[0] === "observe" ? 2 : 1) || forwarded.length || flags.size) throw Error("usage: live app-update build|handoff|serve|launch|stop --id <id> [--cargo-target-dir <dir>]");
+    if (!id || positionals.length < 1 || positionals.length > (positionals[0] === "observe" ? 2 : 1) || forwarded.length || flags.size) throw Error("usage: live app-update build|handoff|serve|launch|observe|stop|reset --id <id> [--cargo-target-dir <dir>]");
     if ([...options.keys()].some(key => !["--id", ...(action === "build" ? ["--cargo-target-dir"] : [])].includes(key))) throw Error("Unsupported app-update option");
     const appUpdate = await import("./app-update");
     if (action === "build") await appUpdate.buildAppUpdateFixtures(id, options.get("--cargo-target-dir"));
@@ -186,6 +186,7 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
     else if (action === "serve") console.log(appUpdate.serveFeed(id));
     else if (action === "launch") { appUpdate.seedOwnedInstall(id); console.log(appUpdate.launchApp(id)); }
     else if (action === "stop") console.log(JSON.stringify(appUpdate.stopOwned(id)));
+    else if (action === "reset") appUpdate.resetInstalledApp(id);
     else if (action === "observe") console.log(await appUpdate.observe(id, positionals[1] ?? "observation"));
     // The fixture service takes the sandbox's home and inner port: stop the sandbox's own service first.
     else if (action === "handoff") { const { stopService } = await import("./core"); await stopService(loadSession(id)); }

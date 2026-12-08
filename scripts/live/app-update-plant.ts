@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { makeCtx } from "../../src/ctx";
+import { liveRoot } from "./core";
 import { admissionReserved, beginWorkSync, currentReservation, finishWorkSync, reserveIdle } from "../../src/update/desktop/admission";
 import { requestRestart } from "../../src/update/desktop/policy";
 import { readUpdate, writeUpdate } from "../../src/update/desktop/store";
@@ -14,7 +15,7 @@ import type { Candidate } from "../../src/update/desktop/types";
 
 const [action, home] = process.argv.slice(2);
 if (!home || !["plant", "inspect"].includes(action!)) throw Error("usage: app-update-plant plant|inspect <pacer home>");
-if (!home.includes("/.work/live/") || home === join(homedir(), ".pacer")) throw Error("Refusing a home outside a live sandbox");
+if (!home.startsWith(liveRoot + "/") || home === join(homedir(), ".pacer")) throw Error("Refusing a home outside a live sandbox");
 const ctx = makeCtx({ pacerHome: home, home, env: { ...process.env, HOME: home, PACER_HOME: home } });
 const id = "c0ffee".padEnd(64, "0");
 

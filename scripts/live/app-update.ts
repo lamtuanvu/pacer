@@ -4,8 +4,9 @@
  * static format. The compile lease is the same one `live ota build` reserves, so the apps run
  * only against this sandbox's home, port and launchd label.
  */
-import { symlinkSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { statSync, symlinkSync, chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { homedir } from "node:os";
 import { checkout, freePort, loadSession, record, type Session } from "./core";
 import { finishOtaBuild, otaFixturePolicy, readOtaRecord, reserveOtaBuild } from "./ota";
 import { copyFixtureSource, fixtureBuildEnvironment, fixtureCompileCommand, signFixtureBundle } from "./ota-build";
@@ -16,6 +17,8 @@ import { assetFile, hostTarget } from "../../src/update/manifest";
 import { fixtureEnvironment, seedFixtureConsent } from "./ota-native";
 
 const VERSIONS = ["0.2.3", "0.2.4"] as const;
+/** C: a newer release for scenarios that need a second update (nightly, failure-page install). Outside the lease. */
+const THIRD = "0.2.5";
 const ARCH = "aarch64" as const;
 export type AppUpdateLedger = { schema: 1; feedPort: number; publicKey: string; archive: string; signature: string; feedDir: string; built: string[] };
 
@@ -38,7 +41,7 @@ export async function buildAppUpdateFixtures(id: string, cargoTarget?: string): 
   const ledgerDir = join(session.root, "app-update");
   mkdirSync(ledgerDir, { mode: 0o700 });
   const temporary = mkdtempSync(join(session.root, ".app-update-key-")); chmodSync(temporary, 0o700);
-  // Keep every temporary file on the checkout's volume, never the boot volume.
+  // Keep every temporary file inside the sandbox.
   const tmp = join(ledgerDir, "tmp"); mkdirSync(tmp, { mode: 0o700 });
   const cli = join(checkout, "desktop/node_modules/@tauri-apps/cli/tauri.js"), key = join(temporary, "fixture.key");
   let environment: Record<string, string | undefined> = { PATH: process.env.PATH, HOME: temporary, TMPDIR: tmp, CI: "true", COPYFILE_DISABLE: "1" };
@@ -59,8 +62,8 @@ export async function buildAppUpdateFixtures(id: string, cargoTarget?: string): 
     const feedBase = `http://127.0.0.1:${feedPort}/`;
     environment = { ...fixtureBuildEnvironment(home, publicKey, policy), PACER_UPDATE_FIXTURE_FEED: feedBase, TMPDIR: tmp, CARGO_TARGET_DIR: cargoTarget ?? join(build, "target") };
     const targetDir = environment.CARGO_TARGET_DIR!;
-    for (const [index, version] of VERSIONS.entries()) {
-      const directory = join(build, index === 0 ? "baseline" : "candidate"), source = join(directory, "source"), release = join(directory, "release", version);
+    for (const [index, version] of [...VERSIONS, THIRD].entries()) {
+      const directory = join(build, ["baseline", "candidate", "third"][index]!), source = join(directory, "source"), release = join(directory, "release", version);
       copyFixtureSource(checkout, source, version);
       mkdirSync(release, { recursive: true, mode: 0o700 });
       process.stderr.write(`app-update: building ${version}\n`);
@@ -80,7 +83,8 @@ export async function buildAppUpdateFixtures(id: string, cargoTarget?: string): 
       await signFixtureBundle(app, entitlement, argv => run(argv));
       const shellVersion = (await run([join(app, "Contents/MacOS/pacer"), "--version"])).trim();
       if (shellVersion !== version) throw Error(`Built shell reports ${shellVersion}, expected ${version}`);
-      renameSync(app, state.sources[index].path);
+      if (index < VERSIONS.length) renameSync(app, state.sources[index].path);
+      else { mkdirSync(join(ledgerDir, "third"), { mode: 0o700 }); renameSync(app, join(ledgerDir, "third", "pacer.app")); }
       // A rebuilt crate must not inherit the previous version's bundle.
       rmSync(join(targetDir, "release/bundle/macos/pacer.app"), { recursive: true, force: true });
     }
@@ -91,6 +95,14 @@ export async function buildAppUpdateFixtures(id: string, cargoTarget?: string): 
     const archive = readFileSync(archivePath), signature = readFileSync(archivePath + ".sig", "utf8").trim();
     verifyUpdateSignature(archive, signature, publicKey, "0.2.4");
     writeFileSync(join(feedDir, "stable-2.json"), staticFeed("0.2.4", feedPort, signature));
+    // C and the disposable key stay in the sandbox so scenarios can publish C or re-sign files.
+    const third = join(ledgerDir, "third"), thirdArchive = join(third, desktopAssetName(THIRD, ARCH));
+    await run(["/usr/bin/tar", "--format", "ustar", "-czf", thirdArchive, "-C", third, "pacer.app"]);
+    await run([process.execPath, cli, "signer", "sign", "--private-key-path", key, "--password", "disposable-fixture", "--app-version", THIRD, thirdArchive], checkout, true);
+    verifyUpdateSignature(readFileSync(thirdArchive), readFileSync(thirdArchive + ".sig", "utf8").trim(), publicKey, THIRD);
+    writeFileSync(join(third, "feed.json"), staticFeed(THIRD, feedPort, readFileSync(thirdArchive + ".sig", "utf8").trim()));
+    const keep = join(ledgerDir, "key"); mkdirSync(keep, { mode: 0o700 });
+    copyFileSync(key, join(keep, "fixture.key")); copyFileSync(key + ".pub", join(keep, "fixture.key.pub")); chmodSync(join(keep, "fixture.key"), 0o600);
     finishAppUpdateBuild(id, publicKey);
     record(session, { kind: "note", behavior: "App update fixture build", surface: "harness", text: `Built A=0.2.3 and B=0.2.4 from this checkout with feed ${feedBase}` });
   } finally {
@@ -155,15 +167,21 @@ export function seedOwnedInstall(id: string): void {
   const bin = join(dirname(state.root), "app-update", "bin"), stub = join(bin, "security");
   mkdirSync(bin, { recursive: true, mode: 0o700 });
   if (!existsSync(stub)) { copyFileSync(join(dirname(state.root), "bin", "security"), stub); chmodSync(stub, 0o755); }
-  // launchd cannot open a job's StandardOutPath on this external volume (the job exits 78,
+  // launchd cannot open a job's StandardOutPath on an external volume (the job exits 78,
   // EX_CONFIG, with no log), and `service install` always logs to PACER_HOME/logs. The release
-  // home is on the boot volume, so give the sandbox's logs folder a small boot-volume target.
+  // home is on the boot volume, so a sandbox on another volume gets a boot-volume logs target.
+  // Prefer PACER_LIVE_ROOT on the boot volume (docs/testing/live-validation.md).
   const logs = join(state.pacerHome, "logs");
-  if (!lstatExists(logs)) {
+  if (!lstatExists(logs) && statSync(state.pacerHome).dev !== statSync(homedir()).dev) {
     const target = `/private/tmp/pacer-live-${state.nonce}-logs`;
     mkdirSync(target, { recursive: true, mode: 0o700 });
     symlinkSync(target, logs);
   }
+  // The desktop registers the service with its login shell's PATH (`zsh -l`, HOME = the
+  // sandbox), which would put the user's own agents (Homebrew codex) ahead of the fixture bin:
+  // a resumed agent would then be the real one. The sandbox profile puts the fixture bin first.
+  const profile = join(state.pacerHome, ".zprofile");
+  if (!existsSync(profile)) writeFileSync(profile, `export PATH='${bin}':"$PATH"\n`, { mode: 0o600 });
   const owner = join(state.pacerHome, "owner.json");
   if (!existsSync(owner)) {
     const fd = openSync(owner, "wx", 0o600);
@@ -212,6 +230,16 @@ export function stopOwned(id: string): string[] {
   const found = Bun.spawnSync(["/usr/bin/pgrep", "-f", shell], { stdout: "pipe" }).stdout.toString().trim().split("\n").filter(Boolean);
   for (const pid of found) { try { process.kill(Number(pid), "SIGTERM"); stopped.push(`desktop:${pid}`); } catch { /* gone */ } }
   return stopped;
+}
+
+/** Puts A back as the installed app (between scenarios); the desktop must not be running. */
+export function resetInstalledApp(id: string): void {
+  // The raw lease record: the OTA ledger check refuses registrations the bundled CLI wrote.
+  const session = loadSession(id), state = JSON.parse(readFileSync(join(session.root, "ota", "record.json"), "utf8")) as { currentApp: string; sources: { path: string }[] };
+  if (ownPid(session, "desktop")) throw Error("Stop the fixture desktop first");
+  rmSync(state.currentApp, { recursive: true, force: true });
+  cpSync(state.sources[0].path, state.currentApp, { recursive: true, verbatimSymlinks: true, errorOnExist: true });
+  record(session, { kind: "note", surface: "harness", text: "Reset current.app to A (0.2.3)" });
 }
 
 export function lstatExists(path: string): boolean { try { lstatSync(path); return true; } catch { return false; } }

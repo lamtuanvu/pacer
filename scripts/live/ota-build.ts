@@ -3,7 +3,7 @@ import { chmodSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdi
 import { createHash, randomBytes } from "node:crypto";
 import { dirname, join, relative, resolve } from "node:path";
 import { homedir } from "node:os";
-import { checkout } from "./core";
+import { checkout, liveRoot } from "./core";
 import { finishOtaBuild, otaFixturePolicy, readOtaRecord, reserveOtaBuild, initialLayoutSchema, baselineProcessTypeSchema, type InitialLayout, type BaselineProcessType } from "./ota";
 import { compileCommand, frontDoorBuildCommand, frontDoorBuildEnvironment, rustTarget, writeRelease } from "../release/build";
 import { stageDesktopPackage, verifyDesktopExecutable } from "../release/desktop";
@@ -27,7 +27,9 @@ function selectedSource(path: string): boolean {
     && (parts[0] !== ".cargo" || path === ".cargo" || path === ".cargo/config.toml");
 }
 const versions = ["0.2.3", "0.2.4"] as const;
-function fixtureVersion(version: string): void { if (!(versions as readonly string[]).includes(version)) throw Error("Unsupported fixture version"); }
+// 0.2.5 is the app-update harness's third release (C), built outside the lease; `live ota` builds `versions` only.
+const allowedVersions: readonly string[] = [...versions, "0.2.5"];
+function fixtureVersion(version: string): void { if (!allowedVersions.includes(version)) throw Error("Unsupported fixture version"); }
 export function fixtureCompileCommand(root: string, outfile: string, version: string, policy: NativeFixture): string[] {
   fixtureVersion(version); parseNativeFixture(JSON.stringify(policy));
   const target = hostTarget();
@@ -35,14 +37,22 @@ export function fixtureCompileCommand(root: string, outfile: string, version: st
   return [...compileCommand({ root, outfile, version, target }), "--define", `PACER_BUILD_OTA_FIXTURE=${JSON.stringify(JSON.stringify(policy))}`];
 }
 export function fixtureBuildEnvironment(home: string, publicKey: string, policy: NativeFixture, inherited: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
-  return { PATH: inherited.PATH, HOME: home, CI: "true", COPYFILE_DISABLE: "1", CARGO_NET_OFFLINE: "true", RUSTC_WRAPPER: "", CARGO_BUILD_RUSTC_WRAPPER: "", CARGO_HOME: inherited.CARGO_HOME ?? join(inherited.HOME ?? homedir(), ".cargo"), RUSTUP_HOME: inherited.RUSTUP_HOME ?? join(inherited.HOME ?? homedir(), ".rustup"), PACER_OTA_PUBLIC_KEY: publicKey, PACER_OTA_FIXTURE_POLICY: JSON.stringify(policy) };
+  // The app's own updater (ADR 0034) must never read the production feed from a fixture: a dead
+  // loopback feed by default; `live app-update` replaces it with its feed server.
+  return { PACER_UPDATE_FIXTURE_FEED: "http://127.0.0.1:9/", PATH: inherited.PATH, HOME: home, CI: "true", COPYFILE_DISABLE: "1", CARGO_NET_OFFLINE: "true", RUSTC_WRAPPER: "", CARGO_BUILD_RUSTC_WRAPPER: "", CARGO_HOME: inherited.CARGO_HOME ?? join(inherited.HOME ?? homedir(), ".cargo"), RUSTUP_HOME: inherited.RUSTUP_HOME ?? join(inherited.HOME ?? homedir(), ".rustup"), PACER_OTA_PUBLIC_KEY: publicKey, PACER_OTA_FIXTURE_POLICY: JSON.stringify(policy) };
+}
+/** The sandbox root holding a reserved path: `<source>/.work/live` or the PACER_LIVE_ROOT override. */
+function sandboxBase(source: string, destination: string, reserved: RegExp): string | null {
+  for (const base of [join(source, ".work/live"), liveRoot]) if (reserved.test(relative(base, destination))) return base;
+  return null;
 }
 /** Snapshot source only. Symlinks are limited to readonly dependency lookup roots after copying. */
 export function copyFixtureSource(source: string, destination: string, version: string): void {
   fixtureVersion(version); source = realpathSync(source); destination = resolve(destination);
-  const part = relative(source, destination);
-  if (!/^\.work\/live\/[a-zA-Z0-9_-]+\/ota\/build\/(?:(baseline|candidate)\/source|diagnostics\/source(?:-[234])?)$/.test(part) || existsSync(destination)) throw Error("Fixture source destination is not a fresh reserved build path");
-  for (let parent = dirname(destination); parent !== source; parent = dirname(parent)) if (existsSync(parent) && realpathSync(parent) !== parent) throw Error("Fixture refuses symlinked build parents");
+  const reserved = /^[a-zA-Z0-9_-]+\/ota\/build\/(?:(baseline|candidate|third)\/source|diagnostics\/source(?:-[234])?)$/;
+  const base = sandboxBase(source, destination, reserved);
+  if (!base || existsSync(destination)) throw Error("Fixture source destination is not a fresh reserved build path");
+  for (let parent = dirname(destination); parent !== base; parent = dirname(parent)) if (existsSync(parent) && realpathSync(parent) !== parent) throw Error("Fixture refuses symlinked build parents");
   mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
 
   const filter = (path: string) => {
@@ -146,9 +156,9 @@ export function assertPublishedBridgeTree(text: string): string[] {
   return paths;
 }
 async function snapshotPublishedBridge(destination: string, run: (argv: string[], cwd?: string) => Promise<string>): Promise<void> {
-  const expected = join(checkout, ".work/live"), part = relative(expected, destination);
-  if (!/^[a-zA-Z0-9_-]+\/ota\/build\/baseline\/source$/.test(part) || existsSync(destination)) throw Error("Published bridge needs a fresh reserved baseline path");
-  for (let parent = dirname(destination); parent !== checkout; parent = dirname(parent)) {
+  const base = sandboxBase(checkout, destination, /^[a-zA-Z0-9_-]+\/ota\/build\/baseline\/source$/);
+  if (!base || existsSync(destination)) throw Error("Published bridge needs a fresh reserved baseline path");
+  for (let parent = dirname(destination); parent !== base; parent = dirname(parent)) {
     if (existsSync(parent) && realpathSync(parent) !== parent) throw Error("Published bridge refuses redirected parents");
   }
   const tree = await run(["git", "ls-tree", "-rz", "--full-tree", PUBLISHED_BRIDGE_SOURCE], checkout);
@@ -261,14 +271,16 @@ export async function buildOtaFixtures(id: string, signerMode: "adhoc" | "cert" 
   if (baselineProcessType === "Standard" && initialLayout !== "paired") throw Error("Standard baseline requires paired layout");
   if (oldServiceChoice && baselineProcessType === "Standard" && !baselineRequestStages) throw Error("Fixture Standard old-service choice requires paired Standard request stages");
   if (baselineRequestStages && (baselineProcessType !== "Standard" || initialLayout !== "paired")) throw Error("Baseline request stages require paired Standard layout");
-  if (cargoTargetDir && !baselineRequestStages) throw Error("External Cargo target requires baseline request stages");
+  // The bridge layout may also build into an external target, so a sandbox on the boot volume
+  // (PACER_LIVE_ROOT) keeps Cargo's output on another disk.
+  if (cargoTargetDir && !baselineRequestStages && initialLayout !== "bridge") throw Error("External Cargo target requires baseline request stages");
   if (process.platform !== "darwin") throw Error("Native fixtures require macOS");
   if (signerMode !== "cert") throw Error("Old-bridge to paired native OTA requires --signer cert");
   const target = hostTarget(); if (!target || target.os !== "darwin") throw Error("Unsupported fixture host");
   // macOS Intel (x86_64) is temporarily not built for release (see DESKTOP_ARCHES); fixtures track aarch64.
   const arch: DesktopArch = "aarch64";
   // Guard the lease before even invoking the disposable signer. No fixture can replace an existing record.
-  const { loadSession, liveRoot } = await import("./core");
+  const { loadSession } = await import("./core");
   const session = loadSession(id), root = join(session.root, "ota");
   if (existsSync(root) || realpathSync(session.root) !== session.root || session.seed || session.stopped || !session.innerPort) throw Error("Fixture requires a fresh unseeded live sandbox");
   const externalTarget = cargoTargetDir ? validateExternalCargoTarget(cargoTargetDir, id, statSync(session.root).dev) : null;
