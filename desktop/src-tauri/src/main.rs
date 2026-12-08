@@ -71,8 +71,11 @@ struct Shell {
     adoption: Mutex<Option<pacer_desktop::ota::control::AdoptionReconnectPlan>>,
     maintenance: AtomicBool,
     /// `maintenance` came from an old helper's launch ticket and ends with that launch:
-    /// when the helper exits or after three minutes (ADR 0034 design, part 3).
+    /// when the helper exits or after ten minutes (ADR 0034 design, part 3).
     launch_maintenance: AtomicBool,
+    /// When the native connection last put the app into maintenance (`maintenance` or
+    /// `adoption-reconnect`); `None` once it ended. That maintenance ends by itself too.
+    connection_maintenance: Mutex<Option<std::time::Instant>>,
     /// Whether the last snapshot showed an update or adoption transaction in flight.
     update_transaction: AtomicBool,
     /// "Try again" was clicked: the lifecycle drops its service backoff.
@@ -137,6 +140,7 @@ impl Default for Shell {
             adoption: Mutex::new(None),
             maintenance: AtomicBool::new(false),
             launch_maintenance: AtomicBool::new(false),
+            connection_maintenance: Mutex::new(None),
             update_transaction: AtomicBool::new(false),
             retry_service: AtomicBool::new(false),
             tray_base: Mutex::new(None),
@@ -1282,27 +1286,107 @@ fn schedule_relaunch(app: &AppHandle, bundle: &std::path::Path) {
 }
 /// The update replaced this bundle: restart into it.
 /// While an old helper's launch is being verified the relaunch waits, as `watch_bundle`
-/// does: the helper owns this process until its launch ends. The wait is bounded whatever
-/// set maintenance: the new bundle is on disk and work is paused, so it never waits forever.
+/// does: the helper owns this process until its launch ends. The wait shares the install
+/// step's deadline, so a wait that already timed out there is not repeated, and at the
+/// deadline maintenance ends here, so the exit runs the relaunch instead of dropping it.
 pub(crate) fn relaunch_replaced_bundle(app: &AppHandle) {
     if maintenance_launch(app) {
         desktop_log!("pacer update: relaunch waits for the previous version's update to finish");
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            let ended = app_update::wait_out_maintenance(
-                || maintenance_launch(&app),
-                std::time::Duration::from_secs(1),
-                logic::LAUNCH_MAINTENANCE_LIMIT,
-            )
-            .await;
-            if !ended {
+            let host = app_update::host(&app);
+            let started = app_update::installing_since(app.state::<app_update::AppUpdate>().inner())
+                .unwrap_or_else(std::time::Instant::now);
+            if !app_update::wait_out_maintenance(&*host, started).await {
                 desktop_log!("pacer update: maintenance did not end in time; relaunching anyway");
+                abandon_maintenance(&app);
             }
             relaunch_now(&app);
         });
         return;
     }
     relaunch_now(app);
+}
+/// The update's maintenance wait timed out: the app takes its process back from the old
+/// transaction. Maintenance and any adoption hand-off end, as on `resume`.
+pub(crate) fn abandon_maintenance(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    shell.launch_maintenance.store(false, Ordering::SeqCst);
+    shell.maintenance.store(false, Ordering::SeqCst);
+    shell.connection_maintenance.lock().unwrap().take();
+    shell.adoption.lock().unwrap().take();
+    shell.wake.notify_one();
+}
+/// Whatever holds maintenance is still there: the helper that launched this process is
+/// still its parent, or the native connection is open, still in maintenance, and the
+/// service's last snapshot still shows its update transaction.
+pub(crate) fn maintenance_owner_alive(app: &AppHandle) -> bool {
+    let shell = app.state::<Shell>();
+    if shell.launch_maintenance.load(Ordering::SeqCst) {
+        extern "C" {
+            fn getppid() -> i32;
+        }
+        // SAFETY: getppid has no preconditions. launchd (1) adopts this process when the
+        // helper exits.
+        return unsafe { getppid() } != 1;
+    }
+    connection_transaction_in_flight(&shell)
+}
+fn connection_transaction_in_flight(shell: &Shell) -> bool {
+    let native = shell.native.lock().unwrap().clone();
+    native.is_some_and(|native| native.alive() && native.maintenance_active())
+        && shell.update_transaction.load(Ordering::SeqCst)
+}
+/// The native connection put the app into maintenance. Only `resume` ended it before, so a
+/// transaction that died without one held automatic updates, the failure retry, service
+/// sync and leftover cleanup off for the whole session. It now also ends when the
+/// connection drops, and after `logic::LAUNCH_MAINTENANCE_LIMIT` (`MAINTENANCE_HARD_LIMIT`
+/// while the transaction is still in flight).
+pub(crate) fn start_connection_maintenance(app: &AppHandle) {
+    let started = {
+        let shell = app.state::<Shell>();
+        let mut since = shell.connection_maintenance.lock().unwrap();
+        if since.is_some() {
+            // Already timed: a further `maintenance` or hand-off never renews the limit.
+            return;
+        }
+        let now = std::time::Instant::now();
+        *since = Some(now);
+        now
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let shell = app.state::<Shell>();
+            if *shell.connection_maintenance.lock().unwrap() != Some(started) {
+                return;
+            }
+            if !shell.maintenance.load(Ordering::SeqCst) {
+                shell.connection_maintenance.lock().unwrap().take();
+                return;
+            }
+            let alive = shell.native.lock().unwrap().as_ref().map(|native| native.alive());
+            let over = logic::connection_maintenance_over(
+                started.elapsed(),
+                alive,
+                connection_transaction_in_flight(&shell),
+                shell.adoption.lock().unwrap().is_some(),
+            );
+            if over {
+                desktop_log!(
+                    "pacer lifecycle: the service's maintenance ended without resume (connection alive={alive:?}, {} s)",
+                    started.elapsed().as_secs()
+                );
+                abandon_maintenance(&app);
+                return;
+            }
+        }
+    });
+}
+/// `resume` ended the native connection's maintenance.
+pub(crate) fn end_connection_maintenance(app: &AppHandle) {
+    app.state::<Shell>().connection_maintenance.lock().unwrap().take();
 }
 fn relaunch_now(app: &AppHandle) {
     #[cfg(target_os = "macos")]
@@ -1313,7 +1397,7 @@ fn relaunch_now(app: &AppHandle) {
     app.restart();
 }
 /// Ends a launch-ticket maintenance state when the old helper that launched this process
-/// exits (launchd adopts this process) or after three minutes. Then service sync,
+/// exits (launchd adopts this process) or after ten minutes. Then service sync,
 /// leftover cleanup and automatic updates run normally.
 fn end_launch_maintenance(app: AppHandle) {
     extern "C" {
@@ -1850,11 +1934,11 @@ fn main() {
             tauri::RunEvent::Reopen { .. } => show(_app),
             tauri::RunEvent::Exit => {
                 native_popover::shutdown();
-                if _app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
-                    _app.state::<Shell>().relaunch.lock().unwrap().take();
+                let command = _app.state::<Shell>().relaunch.lock().unwrap().take();
+                if !logic::relaunch_on_exit(_app.state::<Shell>().maintenance.load(Ordering::SeqCst), command.is_some()) {
                     return;
                 }
-                if let Some(mut command) = _app.state::<Shell>().relaunch.lock().unwrap().take() {
+                if let Some(mut command) = command {
                     if let Err(error) = command.spawn() {
                         desktop_log!("Unable to schedule pacer relaunch: {error}");
                     }

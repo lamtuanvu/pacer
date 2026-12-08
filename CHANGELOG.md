@@ -20,7 +20,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 - A service that answers but keeps refusing sign-in is registered again after 30 seconds, then no sooner than 5, 15 and then every 30 minutes later, so running agents are not restarted in a loop. **Try again** clears the wait.
 - Moving `pacer.app` keeps it the owner of the installation, and the relaunch after an update keeps a custom `PACER_HOME` or `PACER_PORT`.
 - A release is installed only if its signature names its version.
-- After an update installed by a previous version's updater, the new app holds back its service sync, cleanup and automatic installs for at most three minutes.
+- After an update installed by a previous version's updater, the new app holds back its service sync, cleanup and automatic installs until that updater exits, for at most ten minutes.
 - Settings and the tray take the app's update state from the app itself. The tray popover keeps showing an available update after the service stops. An app from 0.22.x or earlier whose service is newer is told to download the latest app.
 - The new updater follows `update_channel` as before: a nightly install stays on Nightly and is offered the newer of the stable and nightly releases.
 

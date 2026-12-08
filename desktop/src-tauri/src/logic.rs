@@ -926,6 +926,33 @@ mod service_restart_tests {
     }
 
     #[test]
+    fn maintenance_ends_by_itself() {
+        use std::time::Duration;
+        let s = Duration::from_secs;
+        assert!(!maintenance_wait_over(s(179), false));
+        assert!(maintenance_wait_over(s(180), false));
+        assert!(!maintenance_wait_over(s(599), true), "a live old transaction gets up to ten minutes");
+        assert!(maintenance_wait_over(s(600), true));
+        // A plain maintenance ends when its connection drops.
+        assert!(connection_maintenance_over(s(1), Some(false), false, false));
+        assert!(connection_maintenance_over(s(1), Some(false), true, false));
+        // An open connection whose transaction is still in flight: up to the hard cap.
+        assert!(!connection_maintenance_over(s(300), Some(true), true, false));
+        assert!(connection_maintenance_over(s(600), Some(true), true, false));
+        // An open connection with no transaction left: the three-minute limit.
+        assert!(!connection_maintenance_over(s(179), Some(true), false, false));
+        assert!(connection_maintenance_over(s(180), Some(true), false, false));
+        // Before the connection is published, and during an adoption hand-off, the limit applies.
+        assert!(!connection_maintenance_over(s(10), None, false, false));
+        assert!(connection_maintenance_over(s(180), None, true, false));
+        assert!(!connection_maintenance_over(s(10), Some(false), false, true));
+        assert!(connection_maintenance_over(s(180), Some(false), false, true));
+        assert!(!relaunch_on_exit(true, true), "an old helper owns a maintenance exit");
+        assert!(relaunch_on_exit(false, true));
+        assert!(!relaunch_on_exit(false, false));
+    }
+
+    #[test]
     fn every_service_failure_page_offers_the_apps_own_update_and_the_download() {
         let install = Url::parse("tauri://localhost/action/install-latest").unwrap();
         assert_eq!(shell_action_url(&install), Some(ShellAction::InstallLatest));
@@ -960,8 +987,10 @@ mod service_restart_tests {
         use LaunchMaintenance::*;
         assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(10)), Continue);
         assert_eq!(launch_maintenance_end(true, 400, 1, Duration::from_secs(10)), End("the helper exited"));
-        assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(179)), Continue);
-        assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(180)), End("three minutes passed"));
+        // The helper is still the parent: it is waited for, up to the hard limit.
+        assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(180)), Continue);
+        assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(599)), Continue);
+        assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(600)), End("ten minutes passed"));
         assert_eq!(launch_maintenance_end(false, 400, 1, Duration::from_secs(1)), Over);
     }
 
@@ -1124,8 +1153,54 @@ pub const SERVICE_FAILURE_PAGES: [&str; 13] = [
 /// not started under a step that may still be running, but the download is always offered.
 pub const DOWNLOAD_ONLY_PAGES: [&str; 2] = ["installing", "rollingBack"];
 
-/// An old helper's launch keeps the app in maintenance at most this long.
+/// Maintenance whose owner is gone holds an update at most this long.
 pub const LAUNCH_MAINTENANCE_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// No maintenance holds an update or the app's own lifecycle longer than this, even while
+/// the old transaction that set it still looks alive.
+pub const MAINTENANCE_HARD_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Whether a wait on maintenance is over: after `LAUNCH_MAINTENANCE_LIMIT` once whatever set
+/// it is gone, and after `MAINTENANCE_HARD_LIMIT` in any case.
+pub fn maintenance_wait_over(elapsed: std::time::Duration, owner_alive: bool) -> bool {
+    maintenance_wait_over_within(elapsed, owner_alive, LAUNCH_MAINTENANCE_LIMIT, MAINTENANCE_HARD_LIMIT)
+}
+/// `maintenance_wait_over` with the two limits given (tests shorten them).
+pub fn maintenance_wait_over_within(
+    elapsed: std::time::Duration,
+    owner_alive: bool,
+    limit: std::time::Duration,
+    hard: std::time::Duration,
+) -> bool {
+    elapsed >= hard || (elapsed >= limit && !owner_alive)
+}
+
+/// Whether maintenance held by the native connection ends by itself. `alive` is the current
+/// connection's state (`None` before one is published); `in_flight` is whether that open
+/// connection is still in maintenance and the service's last snapshot still shows its update
+/// transaction. A dropped connection ends a plain `maintenance` at once (nothing can send its
+/// `resume` any more); an adoption hand-off expects that drop, so it waits for the limit. A
+/// transaction still in flight is waited for up to the hard limit, anything else up to the
+/// launch limit.
+pub fn connection_maintenance_over(
+    elapsed: std::time::Duration,
+    alive: Option<bool>,
+    in_flight: bool,
+    adoption: bool,
+) -> bool {
+    match alive {
+        Some(false) if !adoption => true,
+        Some(true) => maintenance_wait_over(elapsed, in_flight),
+        _ => maintenance_wait_over(elapsed, false),
+    }
+}
+
+/// At exit, a scheduled relaunch runs unless maintenance still holds: then an old helper owns
+/// this process and starts the next one itself. A maintenance wait that timed out clears the
+/// flag first, so the update's own relaunch runs.
+pub fn relaunch_on_exit(maintenance: bool, scheduled: bool) -> bool {
+    scheduled && !maintenance
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchMaintenance {
@@ -1136,7 +1211,8 @@ pub enum LaunchMaintenance {
 }
 
 /// Whether an old helper's launch is over: the helper that started this process exited
-/// (its parent changed) or the limit passed.
+/// (its parent changed) or `MAINTENANCE_HARD_LIMIT` passed. While the helper lives it may
+/// still roll the bundle back, so a stuck helper is waited for, but never without a limit.
 pub fn launch_maintenance_end(
     active: bool,
     parent: i32,
@@ -1147,8 +1223,10 @@ pub fn launch_maintenance_end(
         LaunchMaintenance::Over
     } else if parent_now != parent {
         LaunchMaintenance::End("the helper exited")
-    } else if elapsed >= LAUNCH_MAINTENANCE_LIMIT {
-        LaunchMaintenance::End("three minutes passed")
+    } else if elapsed >= MAINTENANCE_HARD_LIMIT {
+        // The helper is still this process's parent, so it may still restore the bundle:
+        // wait for it, but never past the hard limit.
+        LaunchMaintenance::End("ten minutes passed")
     } else {
         LaunchMaintenance::Continue
     }

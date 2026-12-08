@@ -67,7 +67,7 @@ On every launch, before part 2, the app:
 - deletes `PACER_HOME/desktop-updates/native` and the per-installation record;
 - never reads their contents to decide anything.
 
-If an old updater's transaction is in flight (the app was started by the old helper with a launch ticket), the cleanup waits until that helper exits or three minutes pass. This is the only case where the bridge keeps old behavior: the new app still answers the old helper's readiness check so the old version's update commits.
+If an old updater's transaction is in flight (the app was started by the old helper with a launch ticket), the cleanup waits until that helper exits or ten minutes pass. While the helper lives it may still roll the bundle back, so an install also waits for it, never longer than ten minutes. Maintenance set by an old service's native connection ends on `resume`, when that connection drops, or after three minutes (ten while the connection stays open and the service's snapshot still shows its update transaction). An install and its relaunch share one such deadline; at the deadline maintenance ends, so the relaunch runs. This is the only case where the bridge keeps old behavior: the new app still answers the old helper's readiness check so the old version's update commits.
 
 The service, on start, releases any desktop-update admission reservation and resets a non-idle update record to idle.
 

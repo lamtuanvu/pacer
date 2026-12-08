@@ -136,7 +136,13 @@ update or to start the service. To recover:
 
 If the old version's own updater installs the new app, the new app holds back its
 cleanup, service restarts and automatic installs until that updater exits, for at
-most three minutes. An install you ask for in that time downloads and then waits.
+most ten minutes. An install you ask for in that time downloads and then waits.
+
+The same holds while an old service puts the app into maintenance for its own
+update. That maintenance ends when the service says it is done, when its
+connection to the app drops, or after three minutes (ten while the service still
+shows its update running). An install that waited past that point goes ahead
+and relaunches the app as usual; it never waits twice.
 
 ## The service follows the app
 

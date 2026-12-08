@@ -1469,15 +1469,18 @@ async fn connect_native(
                 shell.maintenance.store(true, Ordering::SeqCst);
                 #[cfg(target_os = "macos")]
                 shell.relaunch.lock().unwrap().take();
+                crate::start_connection_maintenance(&handle);
             }
             if kind == "resume" {
                 shell.launch_maintenance.store(false, Ordering::SeqCst);
                 shell.maintenance.store(false, Ordering::SeqCst);
                 shell.adoption.lock().unwrap().take();
+                crate::end_connection_maintenance(&handle);
             }
             if kind == "adoption-reconnect" {
                 shell.launch_maintenance.store(false, Ordering::SeqCst);
                 shell.maintenance.store(true, Ordering::SeqCst);
+                crate::start_connection_maintenance(&handle);
                 shell.expired.notify_one();
             }
             if kind == "shutdown" {
@@ -3568,7 +3571,7 @@ pub async fn run(app: AppHandle) {
         }
         attempts.started(std::time::Instant::now());
         // An old helper that launched this process is still finishing; leave its files alone
-        // until its launch ends (at most three minutes).
+        // until its launch ends (at most ten minutes).
         if !leftovers_cleared && !app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
             leftovers_cleared = true;
             if recorded_owner(&pacer_home()) {
