@@ -135,10 +135,7 @@ export async function readAccountUsage(ctx: Ctx, account: AccountCfg, runners: R
   // A source that reports windows without saying when (a log line with no timestamp) cannot be
   // filed. It is shown as a reading of unknown age, unless the ledger already has a dated one. A
   // later collection that fails keeps it, with the failure beside it, like any other reading.
-  if (filed.capturedAt === null && collected.capturedAt === null && collected.windows.length) {
-    const { alternatives: _alternatives, collectedAt: _asked, ...undated } = collected;
-    return undated;
-  }
+  if (filed.capturedAt === null && collected.capturedAt === null && collected.windows.length) return undatedReading(collected, ctx.now);
   // What the source said about the account itself (signed out, no subscription, credits) was
   // observed when it was collected. When that is the reading just filed, it belongs to it. When
   // the collection failed or filed nothing, it travels as a reading of its own time, so an account
@@ -152,6 +149,19 @@ export async function readAccountUsage(ctx: Ctx, account: AccountCfg, runners: R
   const observed: UsageReading = { windows: [], capturedAt: collected.error ? asked : collected.capturedAt ?? asked, stale: false,
     ...(collected.source ? { source: collected.source } : {}), ...said };
   return { ...filed, alternatives: [observed, ...(filed.alternatives ?? [])], ...failure };
+}
+
+/**
+ * A reading with windows but no time, as it is shown. What a failing source said about the account
+ * (signed out, out of credits) was observed when it was asked: an undated reading has no time to
+ * lend it, and a fact without a time excludes nothing, so it travels as a reading of its own time.
+ */
+export function undatedReading(collected: UsageReading, now: number): UsageReading {
+  const { alternatives: _alternatives, collectedAt: asked, ...undated } = collected;
+  if (!collected.error || (!collected.availability && !collected.spending)) return undated;
+  const { availability, spending, ...windowsOnly } = undated;
+  return { ...windowsOnly, alternatives: [{ windows: [], capturedAt: asked ?? now, stale: false,
+    ...(collected.source ? { source: collected.source } : {}), ...(availability ? { availability } : {}), ...(spending ? { spending } : {}) }] };
 }
 
 async function readAccountUsageUnrecorded(ctx: Ctx, account: AccountCfg, runners: RunnerCfg[], refresh = false, cacheOnly = false, hosts?: Record<string, import("../config/hosts").HostCfg>): Promise<UsageReading> {

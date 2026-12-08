@@ -115,6 +115,30 @@ test("an undated Codex reading stays, with the failure beside it, when a later r
   expect(after).toMatchObject({ capturedAt: null, windows: [{ name: "5h", usedPct: 28 }] });
 });
 
+test("what a failing source says about the account keeps its own time beside an undated reading", async () => {
+  const { undatedReading } = await import("../src/usage");
+  const { accountEvidenceScope } = await import("../src/core/evidence");
+  const { emptyEvidence, readingEvidence, reconcileEvidence } = await import("../src/engine/evidence");
+  const { evaluateEligibility } = await import("../src/engine/eligibility");
+  const now = 1_800_000_000;
+  const windows = [{ name: "5h", usedPct: 28, resetsAt: null, lengthS: 18000, paced: false }];
+  const collected = { windows, capturedAt: null, stale: true, source: "provider-cli" as const, error: "usage command failed", collectedAt: now - 3,
+    availability: { state: "unavailable" as const, reason: "credits_exhausted", validUntil: null } };
+  const shown = undatedReading(collected, now);
+  expect(shown).toMatchObject({ windows, capturedAt: null, error: "usage command failed" });
+  expect(shown.availability).toBeUndefined();
+  expect("collectedAt" in shown).toBe(false);
+  expect(shown.alternatives).toEqual([{ windows: [], capturedAt: now - 3, stale: false, source: "provider-cli", availability: collected.availability }]);
+  // With a time, the fact excludes the account; without one it would be ignored.
+  const account = loadStrategy(setup()).accounts.codex, scope = accountEvidenceScope(account);
+  const state = (reading: Parameters<typeof readingEvidence>[1]) => evaluateEligibility({ now, scope, usage: "quota", allowPaid: false, evidence: reconcileEvidence(emptyEvidence(), readingEvidence(scope, reading, "quota"), now), restrictions: [] }).state;
+  expect(state(shown)).toBe("ineligible");
+  expect(state(collected)).not.toBe("ineligible");
+  // Without a failure nothing moves: the reading is returned as the source gave it.
+  const { error: _error, ...quiet } = collected;
+  expect(undatedReading(quiet, now)).toEqual({ windows, capturedAt: null, stale: true, source: "provider-cli", availability: collected.availability });
+});
+
 test("passive Claude refresh reports unchanged rather than making old data fresh", async () => {
   const ctx = setup();
   const result = await refreshAccountUsage(ctx, "claude-code");
