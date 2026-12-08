@@ -1,27 +1,41 @@
 import { plannerSessionStatus } from "./role";
 import { resolve } from "node:path";
-import { orcaAccountHome } from "../orca/accounts";
-import { claudeCacheFile } from "../usage/claude";
+import type { AccountCfg } from "../config/accounts";
+import { defaultAccountFolder } from "../exec/account-folder";
+import { claudeCacheFile, claudeWindows } from "../usage/claude";
+import { writeLedger, type LedgerOwner } from "../usage/ledger";
+import { claudeAccountOwner, claudeSessionOwner } from "../usage/owner";
 import { loadStrategy } from "../config/strategy";
 import { writeJsonAtomic } from "../fsutil";
 import { renderLine } from "../render/line";
 import type { Ctx } from "../types";
 import { isObj } from "../util";
 
-function claudeCaptureTarget(ctx: Ctx) {
+/** The config folder of the Claude Code session whose status line this is. */
+function sessionFolder(ctx: Ctx): string {
   const folder = ctx.env.CLAUDE_CONFIG_DIR;
-  if (!folder || resolve(folder) === resolve(ctx.home, ".claude")) return {};
-  try {
-    const account = Object.values(loadStrategy(ctx).accounts).find(a => {
-      if (a.kind !== "claude" || a.source === "default") return false;
-      const home = a.source === "orca" ? orcaAccountHome(ctx, "claude", a.orcaAccount ?? "") : a.home;
-      return home !== null && resolve(home.replace(/^~(?=\/|$)/, ctx.home)) === resolve(folder);
-    });
-    if (account) return { account };
-  } catch { /* Capture still works before a strategy is installed. */ }
-  return { warning: "unknown CLAUDE_CONFIG_DIR; using the default Claude account" };
+  return folder ? resolve(folder) : resolve(ctx.home, ".claude");
 }
 
+/** Configured Claude accounts whose folder has the same owner as this session. */
+function accountsOwnedBy(ctx: Ctx, owner: LedgerOwner): AccountCfg[] {
+  let accounts: AccountCfg[];
+  try { accounts = Object.values(loadStrategy(ctx).accounts); }
+  // Capture still works before a strategy is installed: the home default folder is the default account.
+  catch { return sessionFolder(ctx) === resolve(defaultAccountFolder(ctx, "claude")) ? [DEFAULT_ACCOUNT] : []; }
+  return accounts.filter(account => {
+    if (account.kind !== "claude") return false;
+    const own = claudeAccountOwner(ctx, account);
+    return own !== null && own.kind === owner.kind && own.id === owner.id;
+  });
+}
+const DEFAULT_ACCOUNT = { source: "default" } as AccountCfg;
+
+/**
+ * Save the limits Claude Code handed to this status line under whoever is signed in to the
+ * session's folder. A session whose owner no configured account shares still writes its own
+ * ledger file; it is never filed under another account.
+ */
 export function captureClaudeRateLimits(ctx: Ctx, stdin: string): boolean {
   let input: unknown;
   try {
@@ -32,12 +46,16 @@ export function captureClaudeRateLimits(ctx: Ctx, stdin: string): boolean {
   if (!isObj(input) || !isObj(input.rate_limits) || !isObj(input.rate_limits.seven_day)) {
     return false;
   }
-  const selected = claudeCaptureTarget(ctx);
-  writeJsonAtomic(claudeCacheFile(ctx, selected.account), {
-    ...input.rate_limits,
-    captured_at: ctx.now,
-    ...(selected.warning ? { warning: selected.warning } : {}),
-  });
+  const owner = claudeSessionOwner(ctx);
+  // The pre-ledger cache file, read until the readers switch to the ledger.
+  for (const account of accountsOwnedBy(ctx, owner)) {
+    writeJsonAtomic(claudeCacheFile(ctx, account), { ...input.rate_limits, captured_at: ctx.now });
+  }
+  // Filing in the ledger must not undo the capture the current readers use.
+  try {
+    const windows = claudeWindows(input.rate_limits);
+    if (windows.length) writeLedger(ctx, "claude", owner, { capturedAt: ctx.now, source: "status-line", windows });
+  } catch { /* the next refresh retries */ }
   return true;
 }
 
@@ -46,9 +64,7 @@ export async function statusLine(ctx: Ctx, stdin: string): Promise<string> {
     captureClaudeRateLimits(ctx, stdin);
   } catch { /* Cache persistence must not prevent budget rendering. */ }
   try {
-    const line = renderLine(await plannerSessionStatus(ctx));
-    const warning = claudeCaptureTarget(ctx).warning;
-    return warning ? `${line}\nWarning: ${warning}` : line;
+    return renderLine(await plannerSessionStatus(ctx));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return `◆ Budget ? (${message.split(/\r?\n/)[0]})`;
