@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Socket } from "node:net";
-import { holdOwnerKey } from "../../src/plugins/host-bridge";
+import { heldOwnerKey, holdOwnerKey } from "../../src/plugins/host-bridge";
 
 /**
  * The owner's side of the bridge credential (#918) for stand-in owners: Core in this test
@@ -15,9 +15,15 @@ export function useOwnerKey(): Buffer {
   return key;
 }
 
-/** The credential in-process Core holds, installing one first if needed. */
+/**
+ * The credential in-process Core holds, installing one first if needed. Core's credential is process-wide and other test
+ * files replace it (a real owner's key, or none), while `key` here lives as long as the process: hand it back to Core
+ * whenever it holds another, or a stand-in owner would fail Core's check of its proof.
+ */
 export function ownerKey(): Buffer {
-  return key ?? useOwnerKey();
+  if (!key) return useOwnerKey();
+  if (heldOwnerKey() !== key.toString("hex")) holdOwnerKey(key.toString("hex"));
+  return key;
 }
 
 const proof = (secret: Buffer, label: string, caller: string, owner: string) =>

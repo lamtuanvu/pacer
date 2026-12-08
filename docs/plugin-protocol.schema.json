@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "pacer plugin protocol 1.12.0",
-  "version": "1.12.0",
+  "title": "pacer plugin protocol 1.13.0",
+  "version": "1.13.0",
   "$defs": {
     "pluginMetadata": {
       "oneOf": [
@@ -102,7 +102,8 @@
             "canvas_project",
             "canvas_board",
             "canvas_comment",
-            "canvas_attachment"
+            "canvas_attachment",
+            "canvas_finding"
           ]
         },
         "data": {
@@ -592,6 +593,130 @@
                 },
                 "additionalProperties": false
               }
+            },
+            "mcpTools": {
+              "maxItems": 24,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "$ref": "#/$defs/manifest_pluginContributionName"
+                  },
+                  "description": {
+                    "$ref": "#/$defs/manifest_pluginContributionDescription"
+                  },
+                  "inputSchema": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "$ref": "#/$defs/manifest___schema4"
+                    },
+                    "description": "JSON Schema for the tool input. The root is `type: \"object\"`, as MCP clients require."
+                  }
+                },
+                "required": [
+                  "name",
+                  "description",
+                  "inputSchema"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "commands": {
+              "maxItems": 24,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "$ref": "#/$defs/manifest_pluginContributionName"
+                  },
+                  "summary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "name",
+                  "summary"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "canvasCheck": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/manifest_pluginContributionName"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "startWorkflow": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "handoffTool": {
+                      "$ref": "#/$defs/manifest_pluginContributionName"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            "agentSkill": {
+              "type": "object",
+              "properties": {
+                "skills": {
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "$ref": "#/$defs/manifest_pluginContributionName"
+                      },
+                      "description": {
+                        "$ref": "#/$defs/manifest_pluginContributionDescription"
+                      },
+                      "file": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "description",
+                      "file"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "skills"
+              ],
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -621,7 +746,8 @@
                   "usage.state",
                   "hosts",
                   "orca",
-                  "assistant.tool"
+                  "assistant.tool",
+                  "fs.tree"
                 ]
               },
               "scopes": {
@@ -787,6 +913,46 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/manifest___schema3"
+          }
+        }
+      ]
+    },
+    "manifest_pluginContributionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "manifest_pluginContributionDescription": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "manifest___schema4": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/manifest___schema4"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/manifest___schema4"
           }
         }
       ]
@@ -1031,6 +1197,130 @@
                     },
                     "additionalProperties": false
                   }
+                },
+                "mcpTools": {
+                  "maxItems": 24,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "$ref": "#/$defs/helloParams_pluginContributionName"
+                      },
+                      "description": {
+                        "$ref": "#/$defs/helloParams_pluginContributionDescription"
+                      },
+                      "inputSchema": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "$ref": "#/$defs/helloParams___schema4"
+                        },
+                        "description": "JSON Schema for the tool input. The root is `type: \"object\"`, as MCP clients require."
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "description",
+                      "inputSchema"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "commands": {
+                  "maxItems": 24,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "$ref": "#/$defs/helloParams_pluginContributionName"
+                      },
+                      "summary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "summary"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "canvasCheck": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "$ref": "#/$defs/helloParams_pluginContributionName"
+                        },
+                        "title": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "startWorkflow": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "handoffTool": {
+                          "$ref": "#/$defs/helloParams_pluginContributionName"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                "agentSkill": {
+                  "type": "object",
+                  "properties": {
+                    "skills": {
+                      "minItems": 1,
+                      "maxItems": 4,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "$ref": "#/$defs/helloParams_pluginContributionName"
+                          },
+                          "description": {
+                            "$ref": "#/$defs/helloParams_pluginContributionDescription"
+                          },
+                          "file": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "description",
+                          "file"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "skills"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false
@@ -1060,7 +1350,8 @@
                       "usage.state",
                       "hosts",
                       "orca",
-                      "assistant.tool"
+                      "assistant.tool",
+                      "fs.tree"
                     ]
                   },
                   "scopes": {
@@ -1121,7 +1412,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/helloParams___schema4"
+            "$ref": "#/$defs/helloParams___schema5"
           }
         },
         "grants": {
@@ -1145,7 +1436,8 @@
               "usage.state",
               "hosts",
               "orca",
-              "assistant.tool"
+              "assistant.tool",
+              "fs.tree"
             ]
           }
         }
@@ -1283,6 +1575,15 @@
         }
       ]
     },
+    "helloParams_pluginContributionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "helloParams_pluginContributionDescription": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
     "helloParams___schema4": {
       "anyOf": [
         {
@@ -1310,6 +1611,37 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/helloParams___schema4"
+          }
+        }
+      ]
+    },
+    "helloParams___schema5": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/helloParams___schema5"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/helloParams___schema5"
           }
         }
       ]
@@ -2859,6 +3191,53 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 4096
+            },
+            "skills": {
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/planner.install.params_pluginContributionName"
+                  },
+                  "installedName": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9][a-z0-9-]*$"
+                  },
+                  "description": {
+                    "$ref": "#/$defs/planner.install.params_pluginContributionDescription"
+                  },
+                  "body": {
+                    "type": "string",
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "name",
+                  "installedName",
+                  "description",
+                  "body"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "skillsKeep": {
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64,
+                "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+              }
             }
           },
           "required": [
@@ -2912,6 +3291,15 @@
         "binary"
       ],
       "additionalProperties": false
+    },
+    "planner.install.params_pluginContributionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "planner.install.params_pluginContributionDescription": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
     },
     "planner.install.params___schema0": {
       "anyOf": [
@@ -3171,6 +3559,53 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 4096
+            },
+            "skills": {
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/planner.uninstall.params_pluginContributionName"
+                  },
+                  "installedName": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9][a-z0-9-]*$"
+                  },
+                  "description": {
+                    "$ref": "#/$defs/planner.uninstall.params_pluginContributionDescription"
+                  },
+                  "body": {
+                    "type": "string",
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "name",
+                  "installedName",
+                  "description",
+                  "body"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "skillsKeep": {
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64,
+                "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+              }
             }
           },
           "required": [
@@ -3224,6 +3659,15 @@
         "binary"
       ],
       "additionalProperties": false
+    },
+    "planner.uninstall.params_pluginContributionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "planner.uninstall.params_pluginContributionDescription": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
     },
     "planner.uninstall.params___schema0": {
       "anyOf": [
@@ -3483,6 +3927,53 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 4096
+            },
+            "skills": {
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/planner.preview.params_pluginContributionName"
+                  },
+                  "installedName": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9][a-z0-9-]*$"
+                  },
+                  "description": {
+                    "$ref": "#/$defs/planner.preview.params_pluginContributionDescription"
+                  },
+                  "body": {
+                    "type": "string",
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "name",
+                  "installedName",
+                  "description",
+                  "body"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "skillsKeep": {
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64,
+                "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+              }
             }
           },
           "required": [
@@ -3536,6 +4027,15 @@
         "binary"
       ],
       "additionalProperties": false
+    },
+    "planner.preview.params_pluginContributionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "planner.preview.params_pluginContributionDescription": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
     },
     "planner.preview.params___schema0": {
       "anyOf": [
@@ -3662,6 +4162,53 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 4096
+            },
+            "skills": {
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "plugin": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/planner.plan.params_pluginContributionName"
+                  },
+                  "installedName": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 64,
+                    "pattern": "^[a-z0-9][a-z0-9-]*$"
+                  },
+                  "description": {
+                    "$ref": "#/$defs/planner.plan.params_pluginContributionDescription"
+                  },
+                  "body": {
+                    "type": "string",
+                    "maxLength": 32768
+                  }
+                },
+                "required": [
+                  "plugin",
+                  "name",
+                  "installedName",
+                  "description",
+                  "body"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "skillsKeep": {
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 64,
+                "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+              }
             }
           },
           "required": [
@@ -3715,6 +4262,15 @@
         "binary"
       ],
       "additionalProperties": false
+    },
+    "planner.plan.params_pluginContributionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "planner.plan.params_pluginContributionDescription": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
     },
     "planner.plan.params___schema0": {
       "anyOf": [
@@ -5973,6 +6529,492 @@
       },
       "required": [
         "workflows"
+      ],
+      "additionalProperties": false
+    },
+    "mcpTool.call.params": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/mcpTool.call.params_pluginContributionName"
+        },
+        "input": {
+          "$ref": "#/$defs/mcpTool.call.params___schema0"
+        },
+        "caller": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "user"
+                },
+                "repo": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "planner"
+                },
+                "workdir": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "repo": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "executor"
+                },
+                "taskId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "workdir": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "repo": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "kind",
+                "taskId",
+                "workdir"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "input",
+        "caller"
+      ],
+      "additionalProperties": false
+    },
+    "mcpTool.call.params_pluginContributionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "mcpTool.call.params___schema0": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mcpTool.call.params___schema0"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/mcpTool.call.params___schema0"
+          }
+        }
+      ]
+    },
+    "mcpTool.call.result": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "maxItems": 32,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 131072
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "isError": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "content",
+        "isError"
+      ],
+      "additionalProperties": false
+    },
+    "command.run.params": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/command.run.params_pluginContributionName"
+        },
+        "argv": {
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "description": "The arguments as typed, never a shell string. The host passes them to the plugin unparsed; the plugin parses and validates them."
+        },
+        "stdin": {
+          "type": "string",
+          "maxLength": 262144
+        },
+        "caller": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "user"
+                },
+                "repo": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "planner"
+                },
+                "workdir": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "repo": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "executor"
+                },
+                "taskId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "workdir": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "repo": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "kind",
+                "taskId",
+                "workdir"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "argv",
+        "caller"
+      ],
+      "additionalProperties": false
+    },
+    "command.run.params_pluginContributionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "command.run.result": {
+      "type": "object",
+      "properties": {
+        "stdout": {
+          "type": "string",
+          "maxLength": 131072
+        },
+        "stderr": {
+          "type": "string",
+          "maxLength": 131072
+        },
+        "exitCode": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "stdout",
+        "stderr",
+        "exitCode"
+      ],
+      "additionalProperties": false
+    },
+    "canvas.check.params": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "kind": {
+              "$ref": "#/$defs/canvas.check.params_pluginContributionName"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "board": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "file": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "viewport": {
+              "type": "string",
+              "enum": [
+                "phone",
+                "tablet",
+                "desktop"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "file"
+          ],
+          "additionalProperties": false
+        },
+        "hash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "projectPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "boardPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "assetsPath": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reports": {
+          "maxItems": 6,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "viewport": {
+                "type": "string",
+                "enum": [
+                  "phone",
+                  "tablet",
+                  "desktop"
+                ]
+              },
+              "theme": {
+                "type": "string",
+                "enum": [
+                  "light",
+                  "dark"
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "viewport",
+              "theme"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "project",
+        "board",
+        "hash",
+        "projectPath",
+        "boardPath",
+        "assetsPath",
+        "reports"
+      ],
+      "additionalProperties": false
+    },
+    "canvas.check.params_pluginContributionName": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "canvas.check.result": {
+      "type": "object",
+      "properties": {
+        "findings": {
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "block",
+                  "warn",
+                  "info"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "selector": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "viewport": {
+                "type": "string",
+                "enum": [
+                  "phone",
+                  "tablet",
+                  "desktop"
+                ]
+              },
+              "theme": {
+                "type": "string",
+                "enum": [
+                  "light",
+                  "dark"
+                ]
+              }
+            },
+            "required": [
+              "rule",
+              "severity",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "findings"
       ],
       "additionalProperties": false
     },
@@ -9362,7 +10404,8 @@
               "canvas_project",
               "canvas_board",
               "canvas_comment",
-              "canvas_attachment"
+              "canvas_attachment",
+              "canvas_finding"
             ]
           }
         }
@@ -12609,6 +13652,219 @@
       },
       "required": [
         "ok"
+      ],
+      "additionalProperties": false
+    },
+    "capability.fs.tree.roots.params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "capability.fs.tree.roots.result": {
+      "type": "object",
+      "properties": {
+        "trees": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tree": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "read-write"
+                ]
+              }
+            },
+            "required": [
+              "tree",
+              "name",
+              "path",
+              "mode"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "trees"
+      ],
+      "additionalProperties": false
+    },
+    "capability.fs.tree.list.params": {
+      "type": "object",
+      "properties": {
+        "tree": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "after": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "limit": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "tree"
+      ],
+      "additionalProperties": false
+    },
+    "capability.fs.tree.list.result": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "maxItems": 500,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 1024
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "file",
+                  "directory",
+                  "symlink",
+                  "other"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "entries",
+        "skipped"
+      ],
+      "additionalProperties": false
+    },
+    "capability.fs.tree.read.params": {
+      "type": "object",
+      "properties": {
+        "tree": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 262144
+        }
+      },
+      "required": [
+        "tree",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "capability.fs.tree.read.result": {
+      "type": "object",
+      "properties": {
+        "base64": {
+          "type": "string",
+          "maxLength": 349528
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "mtimeMs": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "base64",
+        "size",
+        "mtimeMs"
+      ],
+      "additionalProperties": false
+    },
+    "capability.fs.tree.write.params": {
+      "type": "object",
+      "properties": {
+        "tree": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "base64": {
+          "type": "string",
+          "maxLength": 699052
+        }
+      },
+      "required": [
+        "tree",
+        "path",
+        "base64"
+      ],
+      "additionalProperties": false
+    },
+    "capability.fs.tree.write.result": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "bytes"
       ],
       "additionalProperties": false
     },

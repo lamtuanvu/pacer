@@ -64,6 +64,8 @@ JSON-RPC errors use `{ jsonrpc: "2.0", id, error: { code, message, data? } }`:
 | Route | Response |
 |---|---|
 | `POST /v3/session/exchange` | Bearer authentication only; creates an app cookie session, returns 204 with Set-Cookie and Cache-Control: no-store |
+| `POST /v3/session/exchange?for=terminal` | As above, for one call from a terminal: the session lasts two minutes, renewed by use, and is never extended to a month |
+| `POST /v3/session/end` | Bearer authentication; ends the session named in `X-Pacer-Session` (a terminal's call is one call); returns 204 whether or not it existed. Protocol 3 only |
 | `GET /v3/hello` | `{ protocol, pacer, ops, events, coreBuild }`: versions, operation names, event types and an optional diagnostic core build descriptor. The descriptor is a claim, not native proof. |
 | `GET /v3/snapshot` | `{ protocol, seq, snapshot }`: current snapshot and its sequence number |
 | `GET /v3/events?since=<seq>` | SSE events after `since` (default 0); `Last-Event-ID` overrides the query parameter |
@@ -153,7 +155,7 @@ Executor questions appear as `needs_input` (label: Needs your answer). A live di
 
 ## Events
 
-The advertised v3 event types are `task`, `mode`, `config`, `pause`, `reset`, `planner`, `executor`, `account`, `host`, `repo`, `counts`, `attention`, `activity`, `job`, `notify`, `message`, `machine`, `run`, `discovery.found`, `terminal`, `canvas_project`, `canvas_board`, `canvas_comment` and `canvas_attachment`. A `config` event `{ area, at }` follows every successful configuration change (`area` is one of `config`, `accounts`, `runners`, `routing`, `strategy`, `hosts`, `setup`, `update`, `plugins`, `machine`, `discovery`); clients refetch that area. Events have `{ seq, at, type, data }`; `seq` is the resume cursor, `at` is the publication time (legacy entries fall back to read time), and `data` carries the event payload.
+The advertised v3 event types are `task`, `mode`, `config`, `pause`, `reset`, `planner`, `executor`, `account`, `host`, `repo`, `counts`, `attention`, `activity`, `job`, `notify`, `message`, `machine`, `run`, `discovery.found`, `terminal`, `canvas_project`, `canvas_board`, `canvas_comment`, `canvas_attachment` and `canvas_finding`. A `config` event `{ area, at }` follows every successful configuration change (`area` is one of `config`, `accounts`, `runners`, `routing`, `strategy`, `hosts`, `setup`, `update`, `plugins`, `machine`, `discovery`); clients refetch that area. Events have `{ seq, at, type, data }`; `seq` is the resume cursor, `at` is the publication time (legacy entries fall back to read time), and `data` carries the event payload.
 
 The `discovery.found` event carries `{ discoveryId, name, version }` once for each machine on the LAN that a prompt was taken for (at most three an hour). `name` and `version` are sanitized but unverified; show them as such and never build URLs or commands from them. A `discovery` attention item (Pair, Later) and, while the current network is unanswered, a `discovery-network` item (Allow, Not on this network) accompany it in the snapshot. `discovery.*` operations, this event, the `discovery` config area and these attention items are not sent to v2 clients.
 
@@ -162,7 +164,7 @@ The `terminal` entity event (`id` is the terminal id) carries the `terminal.list
 
 The `run` entity event (`id` is the run id, `run_<10 base32 characters>`) carries the workflow run row `{ id, workflow, version, repo, brief, title, status, reason?, rev, createdAt, updatedAt, loops, projectKey? }` after the engine creates the run and after every status or step change it makes (step settlements, fan-out joins, failures, done, answers and stops). `status` is `running`, `waiting`, `done`, `failed` or `stopped`; `reason` explains a failure and is absent otherwise; `rev` is the run's optimistic-concurrency revision (run.answer and run.stop require the current one as `expect_rev`); `createdAt` and `updatedAt` are Unix seconds; `loops` maps `from->to` edge keys to their back-edge counts. `projectKey` is the repository identity recorded at creation, or `unresolved` when that identity could not be established; runs from before the field omit it and are treated as unresolved for cross-run reads. Step instances are read with `run.get { id }`, not carried in the event. Workflow runs are v3-only: run events, like the `run.*` and `step.result` operations, are not sent to v2 clients.
 
-The `canvas_project` entity event (`id` is the project id, `cnv_<10 base32 characters>`) carries `{ id, name, root, rev, index_error, boards, views, sections, branch, send_mode }` when a project is opened or created, when its `canvas.json` or a view changes, and when the service rescans it; closing a project publishes `{ id, removed: true }` after one `canvas_board` removal per board. `rev` only grows: a client ignores an event whose `rev` is lower than the one it holds and refetches the project with `canvas.project.get` when `rev` skips ahead. `index_error` names why `canvas.json` could not be read (the service keeps serving the last good index meanwhile). The `canvas_board` entity event (`id` is `<project id>/<view>/<board id>`, where view is `base`, `task:<task id>` or `checkout:<name>`) carries the board state `{ projectId, id, view, file, title, x, y, w, h, section?, viewport?, status, status_note?, variantOf?, hash, problem?, incoming, author? }` after a board is added or changes, and `{ id, removed: true }` after it is removed. `status` is `approved` only when the person approved the board through `canvas.board.set` and its content has not changed since; otherwise a file that says `approved` shows `ready` and `status_note` says why. The `canvas_comment` entity event (`id` is the comment thread id, `cth_<10 base32 characters>`) carries the thread `{ id, projectId, anchor, state, delivery, addressedBy?, addressedRevision?, sentTo?, comments, unsent?, rev, createdAt, updatedAt }` without the comments the person has not sent (`unsent` counts them), or only `{ id, projectId, state, delivery, rev }` while none was sent, after it is added, replied to, sent, delivered, read or changes state; a client ignores an event whose `rev` is lower than the one it holds. The `canvas_attachment` entity event (`id` is `<project id>/<view>`) carries the agent attached to that view `{ projectId, view, kind, ref, participant, hookFamily, taskId, attachedAt, lastSeenAt, waitingUntil, stale, waiting, holder }` when it attaches, starts or stops waiting and about every 30 seconds while it waits, and `{ id, removed: true }` after it detaches. The agent waits for comments while the time is before both `waitingUntil` and `lastSeenAt` plus 60. Comment and attachment times are Unix seconds, and these events never move the project `rev`. The attachment's lease is never in an event. Canvas events are v3-only: they are not sent to v2 clients.
+The `canvas_project` entity event (`id` is the project id, `cnv_<10 base32 characters>`) carries `{ id, name, root, rev, index_error, boards, views, sections, branch, send_mode }` when a project is opened or created, when its `canvas.json` or a view changes, and when the service rescans it; closing a project publishes `{ id, removed: true }` after one `canvas_board` removal per board. `rev` only grows: a client ignores an event whose `rev` is lower than the one it holds and refetches the project with `canvas.project.get` when `rev` skips ahead. `index_error` names why `canvas.json` could not be read (the service keeps serving the last good index meanwhile). The `canvas_board` entity event (`id` is `<project id>/<view>/<board id>`, where view is `base`, `task:<task id>` or `checkout:<name>`) carries the board state `{ projectId, id, view, file, title, x, y, w, h, section?, viewport?, status, status_note?, variantOf?, hash, problem?, incoming, author? }` after a board is added or changes, and `{ id, removed: true }` after it is removed. `status` is `approved` only when the person approved the board through `canvas.board.set` and its content has not changed since; otherwise a file that says `approved` shows `ready` and `status_note` says why. The `canvas_comment` entity event (`id` is the comment thread id, `cth_<10 base32 characters>`) carries the thread `{ id, projectId, anchor, state, delivery, addressedBy?, addressedRevision?, sentTo?, comments, unsent?, rev, createdAt, updatedAt }` without the comments the person has not sent (`unsent` counts them), or only `{ id, projectId, state, delivery, rev }` while none was sent, after it is added, replied to, sent, delivered, read or changes state; a client ignores an event whose `rev` is lower than the one it holds. The `canvas_attachment` entity event (`id` is `<project id>/<view>`) carries the agent attached to that view `{ projectId, view, kind, ref, participant, hookFamily, taskId, attachedAt, lastSeenAt, waitingUntil, stale, waiting, holder }` when it attaches, starts or stops waiting and about every 30 seconds while it waits, and `{ id, removed: true }` after it detaches. The agent waits for comments while the time is before both `waitingUntil` and `lastSeenAt` plus 60. Comment and attachment times are Unix seconds, and these events never move the project `rev`. The attachment's lease is never in an event. The `canvas_finding` entity event (`id` is `<project id>/<view>/<board id>`) carries `{ projectId, view, board, hash, findings }` when a check changed the findings of a board for its content `hash`, each finding as `canvas.finding.list` returns it (`{ id, plugin, rule, severity, message, selector?, viewport?, theme?, … }`) with `severity` `block`, `warn` or `info` and `message` plain text of at most 500 characters, and `{ id, removed: true }` when the board or its checks are gone. Canvas events are v3-only: they are not sent to v2 clients.
 
 The `machine` entity event (`id: "self"`) is published when the machine key is rotated (the machine peers design calls it `machine.rotated`). Its value is `{ event: "rotated", oldId, newId, signature }`. `signature` is the base64 ed25519 signature of the old key, whose public key is `oldId`, over `"pacer-machine-sig/v1" 0x00 "pacer" 0x00 "rotate" 0x00 oldId 0x00 newId`, with both ids as ASCII base32. The event is published at most once, after the rotation is committed, including a rotation that pacer completes after an interruption; a stop right after the commit loses it. The statement is always in `machine.get`, as `rotatedFrom` and `rotationSignature`, so a client that missed the event can still read it. Plugins do not receive this event yet. Machine events are not sent to v2 clients.
 
@@ -2113,7 +2115,7 @@ Params JSON Schema:
 
 ### `canvas.board.set`
 
-Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it.
+Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it. Status ready or approved is refused with conflict while a check plugin's blocking finding is open for the board's content; the person can pass override_findings (agent callers get not_allowed), which is kept for that content only. The board is checked first when it was not checked since it last changed.
 
 Params JSON Schema:
 
@@ -2197,12 +2199,46 @@ Params JSON Schema:
           "type": "null"
         }
       ]
+    },
+    "override_findings": {
+      "type": "boolean"
     }
   },
   "required": [
     "id",
     "board",
     "expect_rev"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.check.run`
+
+Check boards now with the check plugins of the project's kind and return the findings: one board (in the view named, else your own changed copy or base) or, without board, every board you see. A plugin that is slow, fails or answers badly leaves one info finding and never blocks the others. Asks a pacer page that shows the canvas for layout reports first (up to 10 seconds); without one the findings say render.unverified. Needs the running service. Takes up to about 25 seconds per board.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    }
+  },
+  "required": [
+    "id"
   ],
   "additionalProperties": false
 }
@@ -2557,6 +2593,45 @@ Params JSON Schema:
 }
 ```
 
+### `canvas.finding.list`
+
+Findings that check plugins (and pacer, for a layout it could not verify) made about the boards' current content: severity block, warn or info, rule, message as plain text, optional element selector, the plugin and the board's content hash. A board that changed since it was checked has none until it is checked again. Optionally one board, one view or one severity. Executors see only their own view and the base view.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "block",
+        "warn",
+        "info"
+      ]
+    }
+  },
+  "required": [
+    "id"
+  ],
+  "additionalProperties": false
+}
+```
+
 ### `canvas.project.close`
 
 Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.
@@ -2703,7 +2778,7 @@ Params JSON Schema:
 
 ### `canvas.project.set`
 
-Change a canvas project's settings; only for the person. send_mode batch (the default) keeps comments as drafts until canvas.comment.send; immediate sends each one as the person writes it.
+Change a canvas project's settings; only for the person. send_mode batch (the default) keeps comments as drafts until canvas.comment.send; immediate sends each one as the person writes it. forget_check_kinds: pacer remembers every kind canvas.json has named, so that changing or removing `kind` does not switch off a check plugin; this clears them, leaving the kind named now.
 
 Params JSON Schema:
 
@@ -2722,11 +2797,13 @@ Params JSON Schema:
         "batch",
         "immediate"
       ]
+    },
+    "forget_check_kinds": {
+      "type": "boolean"
     }
   },
   "required": [
-    "id",
-    "send_mode"
+    "id"
   ],
   "additionalProperties": false
 }
@@ -6713,6 +6790,47 @@ Params JSON Schema:
 }
 ```
 
+### `plugin.command.run`
+
+Run one plugin command (pacer x). argv reaches the plugin unparsed and never a shell. The service derives the caller. The output is the plugin's, unsanitized. Needs the running service.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "plugin": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "command": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "argv": {
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    },
+    "stdin": {
+      "type": "string",
+      "maxLength": 262144
+    }
+  },
+  "required": [
+    "plugin",
+    "command",
+    "argv"
+  ],
+  "additionalProperties": false
+}
+```
+
 ### `plugin.disable`
 
 Stop a plugin and record it as disabled.
@@ -6758,7 +6876,7 @@ Params JSON Schema:
 
 ### `plugin.enable`
 
-Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow names) until called with grant: true.
+Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow, tool, command and skill names) until called with grant: true.
 
 Params JSON Schema:
 
@@ -6927,6 +7045,84 @@ Params JSON Schema:
       ]
     }
   }
+}
+```
+
+### `plugin.tool.allow`
+
+Let planner sessions list and call a plugin's tools and run its commands (pacer x), or stop them. Only the person may do this.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "plugin": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "allow": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "plugin",
+    "allow"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `plugin.tool.call`
+
+Call one plugin tool. The service derives the caller. The content is the plugin's, so treat it as untrusted; a plugin that fails, times out or returns an invalid result answers with isError. Needs the running service.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "plugin": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "tool": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+    },
+    "input": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
+    }
+  },
+  "required": [
+    "plugin",
+    "tool",
+    "input"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `plugin.tool.list`
+
+Plugin tools the caller may call, with their MCP names. A planner session sees a plugin's tools only after the person allowed them (plugin.tool.allow). Needs the running service; starts no plugin.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
 }
 ```
 

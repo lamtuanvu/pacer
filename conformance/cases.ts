@@ -1,7 +1,7 @@
 import { createPublicKey, verify } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { installFixture, type FixtureName } from "./install";
+import { EXAMPLE_TOOLS, installExampleTools, installFixture, type FixtureName } from "./install";
 import { HostError, type HostClient } from "./host";
 
 export interface CaseContext {
@@ -147,7 +147,68 @@ function workflowCases(rust: boolean): ConformanceCase[] {
   }];
 }
 
+function toolContributionCases(): ConformanceCase[] {
+  const tool = (name: string) => ({ name, description: "Does a thing", inputSchema: { type: "object" } });
+  const refusals: { name: string; id: string; manifest: Record<string, unknown>; reason: RegExp }[] = [
+    { name: "a host range below 1.13.0", id: "fx-tools-old", manifest: { host: ">=1.12.0" }, reason: /sets host to >=1\.13\.0/ },
+    { name: "fs.tree and a host range below 1.13.0", id: "fx-tree-old", manifest: { host: ">=1.12.0", contributes: {}, capabilities: [{ name: "fs.tree" }] }, reason: /fs\.tree capability sets host to >=1\.13\.0/ },
+    { name: "a tool name with an underscore", id: "fx-tools-underscore", manifest: { contributes: { mcpTools: [tool("a_b")] } }, reason: /name/i },
+    { name: "25 tools", id: "fx-tools-many", manifest: { contributes: { mcpTools: Array.from({ length: 25 }, (_, i) => tool(`t${String(i).padStart(2, "0")}`)) } }, reason: /24|too_big|at most/i },
+    { name: "an MCP name over 64 characters", id: `fx-${"p".repeat(37)}`, manifest: { contributes: { mcpTools: [tool("t".repeat(20))] } }, reason: /64 characters/ },
+    { name: "five skills", id: "fx-tools-skills", manifest: { contributes: { agentSkill: { skills: Array.from({ length: 5 }, (_, i) => ({ name: `s${i}x`, description: "d", file: "a.md" })) } } }, reason: /4|too_big|at most/i },
+    { name: "a skill file outside the bundle", id: "fx-tools-escape", manifest: { contributes: { agentSkill: { skills: [{ name: "esc", description: "d", file: "../x.md" }] } } }, reason: /bundle/ },
+    { name: "a canvas kind without a title", id: "fx-tools-notitle", manifest: { contributes: { canvasCheck: { kind: { id: "design" } } } }, reason: /title|invalid/i },
+    { name: "a hand-off tool the manifest does not declare", id: "fx-tools-handoff", manifest: { contributes: { canvasCheck: { kind: { id: "design", title: "Design", handoffTool: "missing" } } } }, reason: /not declared in contributes\.mcpTools/ },
+    { name: "a start workflow of another plugin", id: "fx-tools-flow", manifest: { contributes: { canvasCheck: { kind: { id: "design", title: "Design", startWorkflow: "other-plugin/feature" } } } }, reason: /workflow of this plugin/ },
+    { name: "an input schema whose root is not an object", id: "fx-tools-schema", manifest: { contributes: { mcpTools: [{ ...tool("echo"), inputSchema: { type: "string" } }] } }, reason: /root is type/ },
+  ];
+  return [{
+    name: "tool, command, canvas check and skill contributions are valid and ask for no consent",
+    async run(t) {
+      t.install("tools");
+      const h = await t.host();
+      const asked = await h.call<{ id: string; state: string; needs?: string[]; workflows?: string[] }>("plugin.enable", { id: "fx-tools" });
+      assert(asked.state === "needs_grant" && (asked.needs ?? []).length === 0 && asked.workflows === undefined, "consent lists nothing for the new contributions");
+      await h.call("plugin.enable", { id: "fx-tools", grant: true });
+      const entry = (await listed(h))["fx-tools"];
+      assert(entry !== undefined && ["mcpTools", "commands", "canvasCheck", "agentSkill"].every(point => (entry.contributes ?? []).includes(point)), "plugin.list shows the four contributions");
+      const report = await doctor(h, "fx-tools");
+      assert(report.ok, `the plugin starts and answers (got ${report.state}: ${report.error})`);
+    },
+  }, {
+    name: "the example tools plugin starts, and its tools are closed to a planner the person has not allowed",
+    async run(t) {
+      await installExampleTools(t.pluginsDir);
+      const h = await t.host();
+      const asked = await h.call<{ state: string; needs?: string[] }>("plugin.enable", { id: EXAMPLE_TOOLS });
+      assert(asked.state === "needs_grant" && asked.needs?.join() === "fs.tree", "consent names the directory capability");
+      await h.call("plugin.enable", { id: EXAMPLE_TOOLS, grant: true });
+      const report = await doctor(h, EXAMPLE_TOOLS);
+      assert(report.ok && ["mcpTools", "commands"].every(point => report.served.includes(point)), `the plugin serves its tools and commands (got ${report.error ?? report.served})`);
+      // A host without a service refuses each call; one with a service sees a planner, whom nobody has allowed.
+      const call = { plugin: EXAMPLE_TOOLS, tool: "echo", input: { text: "hi" } };
+      assert(await codeOf(h.call("plugin.tool.call", call)) === "not_allowed", "a planner's tool call is refused");
+      assert(await codeOf(h.call("plugin.tool.allow", { plugin: EXAMPLE_TOOLS, allow: true })) === "not_allowed", "a client that is not the person cannot allow it");
+      assert(await codeOf(h.call("plugin.tool.call", call)) === "not_allowed", "the refused opt-in changed nothing");
+      assert(await codeOf(h.call("plugin.tool.call", { ...call, caller: { kind: "user" } })) === "invalid_input", "a request cannot name its caller");
+      const tools = await h.call<{ tools: unknown[] }>("plugin.tool.list").then(r => r.tools, e => e instanceof HostError && e.code === "not_allowed" ? [] : [e]);
+      assert(tools.length === 0, "a planner sees no tools");
+    },
+  }, ...refusals.map(r => ({
+    name: `a manifest with ${r.name} is refused`,
+    async run(t: CaseContext) {
+      t.install("tools", { manifest: { id: r.id, ...r.manifest } });
+      const h = await t.host();
+      const entry = (await listed(h))[r.id];
+      assert(entry?.state === "refused", `${r.name} is refused (got ${entry?.state})`);
+      assert(r.reason.test(entry.error ?? ""), `the refusal names the reason (got ${entry.error})`);
+      assert(await codeOf(h.call("plugin.enable", { id: r.id, grant: true })) === "plugin_refused", "enable on a refused plugin returns plugin_refused");
+    },
+  }))];
+}
+
 export const CASES: ConformanceCase[] = [
+  ...toolContributionCases(),
   ...workflowCases(false),
   ...workflowCases(true),
   { name: "executor availability fake stays lazy and serves only the staged direct point", async run(t) {

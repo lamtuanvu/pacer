@@ -11,4 +11,6 @@ export interface BundledPlugin {
   main?: () => Promise<{ handlers: Record<string, unknown> }>;
   /** Basename of a sibling of pacer-core; spawn that binary instead of `plugin run <id>`. */
   executable?: string;
+  /** Text files embedded in the binary by bundle path (a bundled plugin has no folder to read), for example its `agentSkill` bodies. */
+  files?: Readonly<Record<string, string>>;
 }

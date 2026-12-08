@@ -69,6 +69,9 @@ generated = true
 [crates.pacer-plugin-workflow-protocol]
 layer = 0
 generated = true
+[crates.pacer-plugin-contribution-protocol]
+layer = 0
+generated = true
 [crates.pacer-plugin-hosts-protocol]
 layer = 0
 generated = true

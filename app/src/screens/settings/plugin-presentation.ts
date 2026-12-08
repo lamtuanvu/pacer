@@ -6,11 +6,19 @@ export function pluginIcon(plugin: string, surfaces: SurfaceInfo[]) {
   const icon = surfaces.find(s => s.plugin === plugin && (s.surface === "activity" || s.surface === "panelTabs"))?.icon;
   return PLUGIN_ICONS[icon as keyof typeof PLUGIN_ICONS] ?? "plugin";
 }
-const capabilities: Record<string,string> = { "tasks.read":"Read tasks", "events.subscribe":"Follow events", "process.spawn":"Run programs", "fs.read":"Read files", "net.http":"Reach the network", "assistant.tool":"Read pacer data for the assistant", "secrets.resolve":"Use secret references", "config.get":"Read its settings", "entitlement.report":"Report its licence", log:"Write logs" };
+const capabilities: Record<string,string> = { "tasks.read":"Read tasks", "events.subscribe":"Follow events", "process.spawn":"Run programs", "fs.read":"Read files", "fs.tree":"Read and change files in folders pacer opens for a call", "net.http":"Reach the network", "assistant.tool":"Read pacer data for the assistant", "secrets.resolve":"Use secret references", "config.get":"Read its settings", "entitlement.report":"Report its licence", log:"Write logs" };
+/** One capability in the person's words, as the card shows it; an unknown name stays as it is. */
+export const capabilityWord = (name: string) => capabilities[name] ?? name;
+/** What the plugin may do beyond its declared capabilities: a check reads boards and shared files, a skill writes into the connected agents' folders. */
+const contributedAccess: Record<string, string> = {
+  canvasCheck: "Read canvas boards and their shared files, to check them",
+  agentSkill: "Write skills into the folders of connected agents",
+};
+export const accessWords = (plugin: PluginInfo) => [...capabilityWords(plugin), ...plugin.contributes.flatMap(point => contributedAccess[point] ? [contributedAccess[point]!] : [])];
 export const capabilityWords = (plugin: PluginInfo) => plugin.capabilities.map(cap => `${capabilities[cap.name] ?? cap.name}${cap.scopes?.length ? `: ${cap.scopes.join(", ")}` : ""}`);
 export function pluginAdditions(plugin: PluginInfo) {
   const names = {settings:"Settings page",activity:"Activity view",panelTabs:"Right-panel tab",status:"Status bar item"};
-  const points: Record<string,string> = {diagnostic:"Diagnostic checks",agentSession:"Terminal sessions",observation:"Usage reader",decision:"Routing engine"};
+  const points: Record<string,string> = {diagnostic:"Diagnostic checks",agentSession:"Terminal sessions",observation:"Usage reader",decision:"Routing engine",mcpTools:"Tools for agents",commands:"Commands for agents",agentSkill:"Skills for agents",canvasCheck:"Design checks for canvas boards"};
   return [...Object.entries(names).flatMap(([kind,label]) => { const count = plugin.ui[kind as keyof typeof names]; return count ? [count > 1 ? `${label} · ${count}` : label] : []; }), ...plugin.contributes.flatMap(point => points[point] ? [points[point]!] : [])];
 }
 /** Optional native sibling of pacer-core is absent or stale (ADR 0028/0031). The backend is unavailable; not attention. */

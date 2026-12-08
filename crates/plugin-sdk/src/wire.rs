@@ -84,6 +84,13 @@ pub fn parse(line: &str) -> Option<Incoming> {
     })
 }
 
+/// One frame is one line of at most 1 MiB, newline included. The host drops a longer one.
+pub(crate) const MAX_FRAME_BYTES: usize = 1024 * 1024;
+
+pub(crate) fn fits(line: &str) -> bool {
+    line.len() <= MAX_FRAME_BYTES
+}
+
 fn line(v: Value) -> String {
     let mut s = v.to_string();
     s.push('\n');

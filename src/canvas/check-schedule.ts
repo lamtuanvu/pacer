@@ -1,0 +1,146 @@
+// Decides when boards are checked (check.ts does the checking). Runs in the service's main thread. The background
+// worker's watcher says that a project changed (a message the service forwards to `poke`); this also looks at every
+// open project now and then, so a missed message, a restart, a plugin that was just enabled or an edit made while
+// the service was down all end in a check. Projects wait in a set and are worked one at a time, so a project that
+// changes all the time is checked once per pass, not once per change.
+import type { Ctx } from "../types";
+import { projectCheckers, checkSignature, runChecks, dropFindings, unrenderedBoards } from "./check";
+import { checkRecords, setChecksApply, storedBoards } from "./findings";
+import { connectedPages } from "./report";
+import { keyer } from "./report-key";
+import { projectState } from "./scan";
+import { canvasDatabase, canvasInUse, getProject, listProjects } from "./store";
+import { onCanvasChanged } from "./watch";
+
+export const CHECK_DEBOUNCE_MS = 400;
+export const CHECK_POLL_MS = 5000;
+/** A project that keeps changing is still checked at least this often. */
+const CHECK_MAX_WAIT_MS = 3000;
+
+export interface CheckScheduler {
+  poke(projectId: string): void;
+  stop(): void;
+  /** Resolves when nothing is waiting or running (tests, and shutdown). */
+  settled(): Promise<void>;
+}
+
+/** Whether anything of an earlier check is stored: findings, records of what was checked, overrides. */
+const hasCheckState = (ctx: Ctx, projectId: string): boolean => {
+  const db = canvasDatabase(ctx);
+  return ["canvas_findings", "canvas_checks", "canvas_finding_overrides"].some(t => db.query(`SELECT 1 FROM ${t} WHERE project_id = ? LIMIT 1`).get(projectId) !== null);
+};
+
+/**
+ * Boards that were checked while no page could render them are checked again once a page that shows the project is
+ * connected: once per content (the record's key) and connection, so a page that cannot render does not make a loop.
+ */
+const retried = new Map<string, Set<string>>();
+const retriedKey = (ctx: Ctx, projectId: string) => `${ctx.pacerHome}\0${projectId}`;
+/**
+ * A tab that keeps dropping and enrolling again forgets the set above each time; this is when a content was last retried,
+ * and it is kept across connections, so such a tab cannot make a recheck more often than every `RETRY_MIN_S`.
+ */
+export const RETRY_MIN_S = 60;
+const retriedAt = new Map<string, number>();
+const nowS = (ctx: Ctx): number => (ctx.clock ?? (() => Math.floor(Date.now() / 1000)))();
+
+/** Checks the boards of one project that were not checked for their current content and the current plugins. One scan serves the whole pass. */
+export async function checkProject(ctx: Ctx, projectId: string, stopped: () => boolean = () => false): Promise<number> {
+  const project = getProject(ctx, projectId);
+  if (!project?.token) return 0;
+  const checkers = projectCheckers(ctx, projectId);
+  if (!checkers.length) {
+    // Nothing checks this project: what plugins found earlier goes, records included, so no board waits for a check that
+    // will not come (a plugin was disabled, removed or refused). The remembered kinds stay: the plugin back checks again.
+    setChecksApply(ctx, projectId, false);
+    if (hasCheckState(ctx, projectId)) await dropFindings(ctx, projectId);
+    return 0;
+  }
+  setChecksApply(ctx, projectId, true);
+  const state = projectState(ctx, projectId), signature = checkSignature(checkers);
+  const keyOf = keyer(ctx, projectId, v => state.views.find(x => x.view === v)?.root);
+  const records = checkRecords(ctx, projectId);
+  const present = new Set(state.boards.map(b => `${b.view}/${b.id}`));
+  // A board that is gone from a view takes what was stored for it in that view along, and nothing in another view.
+  for (const f of storedBoards(ctx, projectId).filter(f => !present.has(`${f.view}/${f.board}`))) await dropFindings(ctx, projectId, f.board, f.view);
+  const unrendered = unrenderedBoards(ctx, projectId), pages = connectedPages(ctx, projectId), tried = retried.get(retriedKey(ctx, projectId)) ?? new Set<string>();
+  if (!pages) retried.delete(retriedKey(ctx, projectId));
+  let ran = 0;
+  for (const board of state.boards) {
+    if (stopped()) break;
+    if (board.hash === null) continue;
+    let key: string;
+    try { key = keyOf(board.view, board.file, board.hash); } catch { continue; }
+    const record = records.get(JSON.stringify([board.view, board.id]));
+    if (record?.key === key && record.signature === signature) {
+      const stamp = `${retriedKey(ctx, projectId)}\0${key}`, now = nowS(ctx);
+      const again = pages > 0 && unrendered.has(JSON.stringify([board.view, board.id])) && !tried.has(key) && now - (retriedAt.get(stamp) ?? -Infinity) >= RETRY_MIN_S;
+      if (!again) continue;
+      if (retriedAt.size > 256) for (const [k, at] of retriedAt) if (now - at >= RETRY_MIN_S) retriedAt.delete(k);
+      retriedAt.set(stamp, now);
+      tried.add(key);
+      retried.set(retriedKey(ctx, projectId), tried);
+    }
+    try { await runChecks(ctx, projectId, board.id, board.view); ran++; } catch { /* a board that cannot be read has no findings to make */ }
+  }
+  return ran;
+}
+
+/**
+ * Starts checking boards in this thread. `getCtx` gives a current context each time; nothing runs until a project
+ * changes or the poll comes round, and with no check plugin enabled each pass is one registry look and a query.
+ */
+export function startCanvasChecks(getCtx: () => Ctx, opts: { debounceMs?: number; pollMs?: number } = {}): CheckScheduler {
+  const debounceMs = opts.debounceMs ?? CHECK_DEBOUNCE_MS, pollMs = opts.pollMs ?? CHECK_POLL_MS;
+  let stopped = false, draining: Promise<void> | null = null;
+  const queue = new Set<string>(), timers = new Map<string, { timer: ReturnType<typeof setTimeout>; since: number }>();
+
+  const drain = (): void => {
+    if (draining || stopped) return;
+    draining = (async () => {
+      try {
+        while (!stopped && queue.size) {
+          const id = queue.values().next().value as string;
+          queue.delete(id);
+          try { await checkProject(getCtx(), id, () => stopped); } catch { /* the next change or poll tries again */ }
+        }
+      } finally {
+        draining = null;
+      }
+    })();
+  };
+
+  const poke = (projectId: string): void => {
+    if (stopped) return;
+    const now = Date.now(), cur = timers.get(projectId);
+    if (cur) clearTimeout(cur.timer);
+    const since = cur?.since ?? now;
+    const delay = Math.max(0, Math.min(debounceMs, since + CHECK_MAX_WAIT_MS - now));
+    timers.set(projectId, { since, timer: setTimeout(() => { timers.delete(projectId); queue.add(projectId); drain(); }, delay) });
+  };
+
+  const poll = setInterval(() => {
+    if (stopped) return;
+    try { const ctx = getCtx(); if (canvasInUse(ctx)) for (const p of listProjects(ctx)) if (!timers.has(p.id)) poke(p.id); } catch { /* retried next time */ }
+  }, pollMs);
+  const first = setTimeout(() => { try { const ctx = getCtx(); if (canvasInUse(ctx)) for (const p of listProjects(ctx)) poke(p.id); } catch { /* the poll tries again */ } }, 0);
+  const off = onCanvasChanged((_ctx, projectId) => poke(projectId));
+
+  return {
+    poke,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(poll); clearTimeout(first); off();
+      for (const { timer } of timers.values()) clearTimeout(timer);
+      timers.clear(); queue.clear();
+    },
+    settled() {
+      const idle = () => stopped || (!draining && !queue.size && !timers.size);
+      if (idle()) return Promise.resolve();
+      return new Promise<void>(resolve => {
+        const tick = setInterval(() => { if (idle()) { clearInterval(tick); resolve(); } }, 10);
+      });
+    },
+  };
+}

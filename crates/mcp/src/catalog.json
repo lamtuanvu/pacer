@@ -179,6 +179,32 @@
       }
     },
     {
+      "name": "canvas_check_run",
+      "description": "Check boards now with the project's check plugins and return { checked, checkers, findings }: one board (view defaults to your own changed copy, else base) or, without board, every board you see. Needs a running pacer service, and takes up to about 25 seconds per board: a page that shows the canvas supplies layout reports, and without one the findings say render.unverified. A plugin that fails leaves one info finding and the others are kept.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "canvas_comment_addressed",
       "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread. Marking addressed does not confirm receipt: first confirm by calling canvas_comments_list or canvas_comment_reply with your lease (or pass the hand_over back as confirm to a canvas_comments_wait with a small timeout_s); then mark addressed and wait again.",
       "inputSchema": {
@@ -333,6 +359,40 @@
         "required": [
           "id",
           "lease"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_findings",
+      "description": "Findings that the project's check plugins (and pacer, for a layout it could not verify) made about the boards as they are now: severity block, warn or info, rule, message, element selector when there is one, plugin, and the content hash. A block finding stops status ready; fix it, or ask the person to override. Optionally one board, one view or one severity. A board that changed since it was checked has none until it is checked again (canvas_check_run).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "block",
+              "warn",
+              "info"
+            ]
+          }
+        },
+        "required": [
+          "id"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -1779,6 +1839,32 @@
       }
     },
     {
+      "name": "canvas_check_run",
+      "description": "Check boards now with the project's check plugins and return { checked, checkers, findings }: one board (view defaults to your own changed copy, else base) or, without board, every board you see. Needs a running pacer service, and takes up to about 25 seconds per board: a page that shows the canvas supplies layout reports, and without one the findings say render.unverified. A plugin that fails leaves one info finding and the others are kept.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "canvas_comment_addressed",
       "description": "Mark a comment thread addressed after you changed the board. revision is the content hash of a recorded revision of that board (see canvas_get or the board's revisions). Only the person resolves or reopens a thread. Marking addressed does not confirm receipt: first confirm by calling canvas_comments_list or canvas_comment_reply with your lease (or pass the hand_over back as confirm to a canvas_comments_wait with a small timeout_s); then mark addressed and wait again.",
       "inputSchema": {
@@ -1933,6 +2019,40 @@
         "required": [
           "id",
           "lease"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "canvas_findings",
+      "description": "Findings that the project's check plugins (and pacer, for a layout it could not verify) made about the boards as they are now: severity block, warn or info, rule, message, element selector when there is one, plugin, and the content hash. A block finding stops status ready; fix it, or ask the person to override. Optionally one board, one view or one severity. A board that changed since it was checked has none until it is checked again (canvas_check_run).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The canvas project id (cnv_...)."
+          },
+          "board": {
+            "type": "string",
+            "minLength": 1
+          },
+          "view": {
+            "type": "string",
+            "minLength": 1
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "block",
+              "warn",
+              "info"
+            ]
+          }
+        },
+        "required": [
+          "id"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }

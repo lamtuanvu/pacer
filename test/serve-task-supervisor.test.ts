@@ -9,7 +9,8 @@ test("service supervision runs every five seconds, is single in-flight, and leav
   let tick!: () => void, release!: () => void;
   const interval = globalThis.setInterval;
   const timers = spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => {
-    if (ms === 5000) tick = fn;
+    // Other 5 s timers exist (the canvas check poll, the background monitor); the supervisor's is the first set.
+    if (ms === 5000 && !tick) tick = fn;
     return interval(fn, ms);
   }) as typeof setInterval);
   const supervise = spyOn(tasks, "superviseTasks").mockImplementation(() => new Promise<void>(resolve => {release = resolve;}));
@@ -36,7 +37,8 @@ test("service tick settles dead tasks without a status request and stops on shut
   let tick!: () => void;
   const interval = globalThis.setInterval;
   const timers = spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms: number) => {
-    if (ms === 5000) tick = fn;
+    // Other 5 s timers exist (the canvas check poll, the background monitor); the supervisor's is the first set.
+    if (ms === 5000 && !tick) tick = fn;
     return interval(fn, ms);
   }) as typeof setInterval);
   const server = startServer(() => ctx, {port: 0, listener: false, pumpMs: 0});

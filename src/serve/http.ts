@@ -55,6 +55,7 @@ import { writeJsonAtomic, sweepAtomicWriteTmps } from "../fsutil";
 import { sweepUsageState } from "../plugins/usage-state";
 import { pruneOrphanUsageStores } from "../usage/store";
 import { backgroundWorkerEntryURL, supervisionWorkerEntryURL } from "./worker-location";
+import { startCanvasChecks } from "../canvas/check-schedule";
 export { DEFAULT_PORT } from "./constants";
 /** How long a request waits for the first status before the snapshot answers as starting. */
 export const STATUS_WARMUP_WAIT_MS = 300;
@@ -805,7 +806,7 @@ export function startServer(
         // terminals and settings keep bearer behavior.
         const session = req.headers.get("x-pacer-session") ?? "";
         const humanSession = bearer && !workGrant && !enforcementToken && /^[0-9a-f]{64}$/.test(session) && checkSession(getCtx(), session);
-        const response=await handleV2(req, { getCtx: requestCtx, opDeps: {...opts.opDeps, usageRefreshDone: refreshStatusAfterPending, snapshotProbe:false, terminalPresetsOnly: !bearer,appAuthenticated:!bearer&&!workGrant&&!assistantGrant&&!runGrant, ...(humanSession ? {participant: "human"} : runGrant ? {participant: "orchestrator"} : {})}, tailMs, status, snapshot: () => readCache.get() });
+        const response=await handleV2(req, { getCtx: requestCtx, opDeps: {...opts.opDeps, usageRefreshDone: refreshStatusAfterPending, snapshotProbe:false, inService: true, terminalPresetsOnly: !bearer,appAuthenticated:!bearer&&!workGrant&&!assistantGrant&&!runGrant, ...(humanSession ? {participant: "human"} : runGrant ? {participant: "orchestrator"} : {})}, tailMs, status, snapshot: () => readCache.get() });
         if (response.ok && req.method === "POST" && /^\/v[23]\/ops\/mode\.(hold|release)$/.test(pathname)) {
           await readCache.refreshAfterPending();
         }
@@ -956,6 +957,8 @@ export function startServer(
     try { const dir = join(initialCtx.pacerHome, "state"); mkdirSync(dir, { recursive: true }); writeJsonAtomic(join(dir, "background-worker.json"), bgDiag); }
     catch { /* best-effort diagnostics */ }
   };
+  // Design canvas checks run in this thread (plugins and connected pages live here); the worker's watcher only says what changed.
+  const canvasChecks = startCanvasChecks(getCtx);
   let bgWorker: Worker | undefined;
   let bgRestartTimer: ReturnType<typeof setTimeout> | undefined;
   let bgGraceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1026,6 +1029,8 @@ export function startServer(
         const d = event.data ?? {};
         if (d.type === "heartbeat") { bgHeartbeatSinceTick = true; bgDiag.lastHeartbeatAt = Date.now(); bgDiag.state = "running"; writeBgDiag(); }
         else if (d.type === "outbox") { try { notifyOutbox(initialCtx); } catch { /* SSE wake must not take the thread down */ } }
+        // The worker's watcher saw a canvas project change; checks run here, where the plugins and the pages are.
+        else if (d.type === "canvas" && typeof d.project === "string") canvasChecks.poke(d.project);
         else if (d.type === "loop" && typeof d.name === "string") {
           bgDiag.loops[d.name] = { at: Date.now(), ok: d.ok === true }; writeBgDiag();
           // The usage loop owns refreshAllUsage; once it reports ok, recompute status
@@ -1115,6 +1120,7 @@ export function startServer(
     clearInterval(statusTimer);
     clearInterval(observationTimer);
     clearInterval(terminalTimer);
+    canvasChecks.stop();
     clearTimeout(scheduled);
     worker?.terminate();
     clearTimeout(bgRestartTimer);

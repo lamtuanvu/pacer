@@ -34,6 +34,11 @@ fn unavailable() -> PluginError {
     PluginError::new("plugin_unavailable", "host closed the connection")
 }
 
+/// The refusal of a frame over the 1 MiB limit, as the TypeScript SDK words it.
+pub(crate) fn too_large() -> PluginError {
+    PluginError::new("too_large", "plugin complete frame exceeds limit")
+}
+
 impl Host {
     pub(crate) fn new(out: mpsc::UnboundedSender<String>) -> Self {
         Self {
@@ -63,17 +68,17 @@ impl Host {
             .capability_call
             .as_ref()
             .map(|token| json!({ "capabilityCall": token }));
+        let request = wire::request_with_meta(&id, method, params, meta.as_ref());
+        if !wire::fits(&request) {
+            return Err(too_large());
+        }
         {
             let mut pending = self.pending.lock().await;
             if self.closed.load(Ordering::Acquire) {
                 return Err(unavailable());
             }
             pending.insert(id.clone(), tx);
-            if self
-                .out
-                .send(wire::request_with_meta(&id, method, params, meta.as_ref()))
-                .is_err()
-            {
+            if self.out.send(request).is_err() {
                 pending.remove(&id);
                 return Err(unavailable());
             }

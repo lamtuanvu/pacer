@@ -1513,12 +1513,36 @@
               "type": "null"
             }
           ]
+        },
+        "override_findings": {
+          "type": "boolean"
         }
       },
       "required": [
         "id",
         "board",
         "expect_rev"
+      ],
+      "additionalProperties": false
+    },
+    "CanvasCheckRunParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        }
+      },
+      "required": [
+        "id"
       ],
       "additionalProperties": false
     },
@@ -1801,6 +1825,35 @@
       ],
       "additionalProperties": false
     },
+    "CanvasFindingListParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "block",
+            "warn",
+            "info"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
     "CanvasProjectCloseParams": {
       "type": "object",
       "properties": {
@@ -1898,11 +1951,13 @@
             "batch",
             "immediate"
           ]
+        },
+        "forget_check_kinds": {
+          "type": "boolean"
         }
       },
       "required": [
-        "id",
-        "send_mode"
+        "id"
       ],
       "additionalProperties": false
     },
@@ -4793,6 +4848,37 @@
       "properties": {},
       "additionalProperties": false
     },
+    "PluginCommandRunParams": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        },
+        "command": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        },
+        "argv": {
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "stdin": {
+          "type": "string",
+          "maxLength": 262144
+        }
+      },
+      "required": [
+        "plugin",
+        "command",
+        "argv"
+      ],
+      "additionalProperties": false
+    },
     "PluginDisableParams": {
       "type": "object",
       "properties": {
@@ -4927,6 +5013,54 @@
           }
         }
       ]
+    },
+    "PluginToolAllowParams": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        },
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "plugin",
+        "allow"
+      ],
+      "additionalProperties": false
+    },
+    "PluginToolCallParams": {
+      "type": "object",
+      "properties": {
+        "plugin": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        },
+        "tool": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"
+        },
+        "input": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "plugin",
+        "tool",
+        "input"
+      ],
+      "additionalProperties": false
+    },
+    "PluginToolListParams": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
     },
     "PluginUiActionParams": {
       "type": "object",

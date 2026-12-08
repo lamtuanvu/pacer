@@ -6,6 +6,23 @@ import { ORCA_CAPABILITY_METHODS, ORCA_METHOD_CAPABILITY } from "./executor-orca
 import { HOSTS_METHODS, HOSTS_METHOD_CAPABILITY } from "./hosts-protocol";
 import { REMOTE_CALLER_METHODS } from "./remote-caller-protocol";
 import { WORKFLOW_METHODS, workflowContribution } from "./workflow-protocol";
+import { TOOL_METHODS, PLUGIN_ID, mcpToolsContribution, commandsContribution, toolContributionIssues } from "./tools-protocol";
+import { CANVAS_CHECK_METHODS, canvasCheckContribution, canvasCheckIssues } from "./canvas-check-protocol";
+import { agentSkillContribution, agentSkillIssues } from "./agent-skill-protocol";
+export {
+  PLUGIN_ID, PLUGIN_CONTRIBUTION_MAX, PLUGIN_MCP_NAME_MAX, TOOL_CALL_DEADLINE_MS, TOOL_SCHEMA_MAX_BYTES, TOOL_INPUT_MAX_BYTES,
+  TOOL_OUTPUT_FIELD_MAX_BYTES, TOOL_RESULT_MAX_BYTES, COMMAND_ARGV_MAX_BYTES, COMMAND_ARGV_MAX, COMMAND_ARG_MAX, MCP_TOOL_DESCRIPTION_MAX, COMMAND_SUMMARY_MAX,
+  pluginName, pluginMcpName, pluginCaller, mcpToolContribution, mcpToolsContribution, commandContribution, commandsContribution,
+  mcpToolCallParams, mcpToolCallResult, commandRunParams, commandRunResult, type PluginCaller,
+} from "./tools-protocol";
+export {
+  CANVAS_CHECK_DEADLINE_MS, CANVAS_FINDINGS_MAX, CANVAS_FINDING_MESSAGE_MAX, CANVAS_REPORTS_MAX, CANVAS_FINDING_SEVERITIES, CANVAS_VIEWPORTS, CANVAS_THEMES,
+  canvasCheckContribution, canvasCheckParams, canvasCheckResult, canvasFinding, type CanvasCheckParams, type CanvasCheckResult,
+} from "./canvas-check-protocol";
+export {
+  AGENT_SKILLS_MAX, AGENT_SKILL_BODY_MAX_BYTES, PLANNER_SKILLS_SERIALIZED_MAX_BYTES, plannerSkills, plannerSkillsKeep, PLANNER_SKILLS_KEEP_MAX, AGENT_SKILL_DESCRIPTION_MAX, PLANNER_SKILLS_MAX, INSTALLED_SKILL_NAME_MAX,
+  agentSkillContribution, agentSkillEntry, agentSkillBodyFits, installedSkillName, plannerSkill, type PlannerSkill,
+} from "./agent-skill-protocol";
 export {HOST_RUNNER_SCRIPTS,hostRunnerAlias,hostRunnerSession,hostRunnerScript,hostRunnerContribution} from "./host-runner-protocol";
 export { executorContribution, executorAvailableParams, executorAvailableResult } from "./executor-protocol";
 export {
@@ -20,6 +37,7 @@ import { SCOPED_CAPABILITY_METHODS, SCOPED_METHOD_CAPABILITY } from "./capabilit
 import { usageReadParams, usageReading } from "./usage-protocol";
 export { usageReadParams, usageReading, usageAccount, usageWindow, callMetadata, type UsageReadParams } from "./usage-protocol";
 import { ENDPOINT_METHODS } from "./endpoint-protocol";
+import { TREE_METHODS, TREE_METHOD_CAPABILITY } from "./tree-protocol";
 import { FS_WRITE_METHODS, FS_WRITE_METHOD_CAPABILITY } from "./write-protocol";
 export { endpointAccount, endpointState, discoveredModel, discoveryResult } from "./endpoint-protocol";
 export { FILE_WRITE_CHUNK_FEATURE, FILE_WRITE_MAX_BYTES, FILE_WRITE_CHUNK_BYTES } from "./write-protocol";
@@ -36,15 +54,15 @@ export * from "./ui-schema";
 import { observationMethodSchema, observationScopeSchema, observationSchema, decisionRequestSchema, proposalSchema } from "../dispatch/types";
 
 /** Plugin protocol version; independent of the client protocol (P4 applies to both). */
-export const PLUGIN_PROTOCOL_VERSION = "1.12.0";
+export const PLUGIN_PROTOCOL_VERSION = "1.13.0";
 /** Release that added the #503 policy redaction metadata and `kind:name` secret references. */
 export const PLUGIN_HARDENING_PROTOCOL_VERSION = "1.8.0";
 export const PLUGIN_PROTOCOL_MAJOR = 1;
 
-export const EXTENSION_POINTS = ["diagnostic", "agentSession", "observation", "decision", "ui", "assistant", "pairing", "usage", "classifier", "notifier", "endpoint", "planner", "policy", "hostRunner", "remoteCaller", "executor", "workflow"] as const;
+export const EXTENSION_POINTS = ["diagnostic", "agentSession", "observation", "decision", "ui", "assistant", "pairing", "usage", "classifier", "notifier", "endpoint", "planner", "policy", "hostRunner", "remoteCaller", "executor", "workflow", "mcpTools", "commands", "canvasCheck", "agentSkill"] as const;
 export type ExtensionPoint = (typeof EXTENSION_POINTS)[number];
 
-export const CAPABILITIES = ["tasks.read", "events.subscribe", "process.spawn", "fs.read", "net.http", "secrets.resolve", "config.get", "entitlement.report", "log", "identity.sign", "net.p2p", "fs.write", "worktree", "usage.state", "hosts", "orca", "assistant.tool"] as const;
+export const CAPABILITIES = ["tasks.read", "events.subscribe", "process.spawn", "fs.read", "net.http", "secrets.resolve", "config.get", "entitlement.report", "log", "identity.sign", "net.p2p", "fs.write", "worktree", "usage.state", "hosts", "orca", "assistant.tool", "fs.tree"] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 /** Extension points and capabilities added in 1.6.0; a manifest that uses one gates on that host. */
 export const M0_EXTENSION_POINTS = ["usage", "classifier", "notifier", "endpoint", "planner", "policy"] as const satisfies readonly ExtensionPoint[];
@@ -53,7 +71,9 @@ export const M0_CAPABILITIES = ["fs.write", "usage.state"] as const satisfies re
 export const HOSTS_EXTENSION_POINTS = ["hostRunner", "remoteCaller", "executor"] as const satisfies readonly ExtensionPoint[];
 export const HOSTS_CAPABILITIES = ["hosts"] as const satisfies readonly Capability[];
 
-export const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{1,63}$/;
+/** Extension points added in 1.13.0; a manifest that uses one sets `host` to `>=1.13.0`. */
+export const TOOLS_EXTENSION_POINTS = ["mcpTools", "commands", "canvasCheck", "agentSkill"] as const satisfies readonly ExtensionPoint[];
+
 /** Host signatures use this plugin id in the signing domain, so no plugin may claim it. */
 export const RESERVED_PLUGIN_IDS = ["pacer"] as const;
 const SEMVER_RANGE = /^(\^|~|>=)?\d+(\.\d+){0,2}$|^\*$/;
@@ -92,6 +112,10 @@ export const manifestContributes = z.object({
   remoteCaller: genericContribution.optional(),
   executor: executorContribution.optional(),
   workflow: workflowContribution.optional(),
+  mcpTools: mcpToolsContribution.optional(),
+  commands: commandsContribution.optional(),
+  canvasCheck: canvasCheckContribution.optional(),
+  agentSkill: agentSkillContribution.optional(),
 }).strict();
 
 export const manifestSchema = z.object({
@@ -119,8 +143,17 @@ export const manifestSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["capabilities"], message: "a manifest with assistant.tool sets host to >=1.11.0" });
   if (m.contributes.assistant?.reply === true && !hostFloorAtLeast(m.host, "1.11.0"))
     ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with contributes.assistant.reply sets host to >=1.11.0" });
+  if (m.capabilities.some(c => c.name === "fs.tree") && !hostFloorAtLeast(m.host, "1.13.0"))
+    ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with the fs.tree capability sets host to >=1.13.0" });
   if (m.contributes.workflow !== undefined && !hostFloorAtLeast(m.host, "1.12.0"))
     ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with contributes.workflow sets host to >=1.12.0" });
+  if (!hostFloorAtLeast(m.host, "1.13.0"))
+    for (const point of TOOLS_EXTENSION_POINTS.filter(point => m.contributes[point] !== undefined))
+      ctx.addIssue({ code: "custom", path: ["host"], message: `a manifest with contributes.${point} sets host to >=1.13.0` });
+  for (const issue of toolContributionIssues(m.id, m.contributes)) ctx.addIssue({ code: "custom", ...issue });
+  const toolNames = new Set((m.contributes.mcpTools ?? []).map(tool => tool.name));
+  if (m.contributes.canvasCheck) for (const issue of canvasCheckIssues(m.id, m.contributes.canvasCheck, toolNames)) ctx.addIssue({ code: "custom", ...issue });
+  if (m.contributes.agentSkill) for (const issue of agentSkillIssues(m.id, m.contributes.agentSkill)) ctx.addIssue({ code: "custom", ...issue });
   if (m.capabilities.some(c => c.name === "identity.sign") && !hostFloorAtLeast(m.host, "1.4.0")) ctx.addIssue({ code: "custom", path: ["host"], message: "a manifest with the identity.sign capability sets host to >=1.4.0" });
   if (Object.hasOwn(m.contributes, "pairing")) {
     if (!m.capabilities.some(c => c.name === "net.p2p")) ctx.addIssue({ code: "custom", path: ["capabilities"], message: "a manifest with contributes.pairing declares net.p2p" });
@@ -297,6 +330,8 @@ export const EXTENSION_METHODS: Record<string, MethodDef> = {
   ...REMOTE_CALLER_METHODS,
   ...EXECUTOR_METHODS,
   ...WORKFLOW_METHODS,
+  ...TOOL_METHODS,
+  ...CANVAS_CHECK_METHODS,
   ...CLASSIFIER_METHODS,
   ...NOTIFIER_METHODS,
   ...ENDPOINT_METHODS,
@@ -318,6 +353,13 @@ export const EXTENSION_METHODS: Record<string, MethodDef> = {
   "diagnostic.ping": method({ description: "Liveness check used by plugin.doctor.", params: z.object({}), result: z.object({ ok: z.literal(true), uptimeS: z.number().nonnegative() }), deadlineMs: 5000 }),
 };
 
+/** Methods whose extension point is not their first name segment: the manifest key is the plural or longer form. */
+export const METHOD_EXTENSION_POINT: Readonly<Record<string, ExtensionPoint>> = {
+  "mcpTool.call": "mcpTools", "command.run": "commands", "canvas.check": "canvasCheck",
+};
+/** The extension point a host → plugin method belongs to (the key a plugin claims in `plugin.hello`). */
+export const methodPoint = (method: string): string => METHOD_EXTENSION_POINT[method] ?? method.split(".")[0]!;
+
 /** Plugin → host. Keys are `capability.<name>`; answered only when the manifest declares the capability. */
 export const CAPABILITY_METHODS: Record<string, MethodDef> = {
   ...HOSTS_METHODS,
@@ -327,6 +369,7 @@ export const CAPABILITY_METHODS: Record<string, MethodDef> = {
   ...WORKTREE_CAPABILITY_METHODS,
   ...ORCA_CAPABILITY_METHODS,
   ...FS_WRITE_METHODS,
+  ...TREE_METHODS,
   ...HTTP_CAPABILITY_METHODS,
   "capability.assistant.tool": method({ description: "Run one assistant tool for the assistant.reply call in progress: the host's read pipeline (permitted op, parameter parsing, scope, projection, redaction and size cap), with propose_action becoming a card. Answered only under the authority of that call, for its turnId, and only within its tool-round budget.", params: assistantToolParams, result: assistantToolResult, deadlineMs: 30000 }),
   "capability.log": method({ description: "Append a line to the plugin's log file under PACER_HOME/logs/plugins.", params: z.object({ level: z.enum(["debug", "info", "warn", "error"]), message: z.string().max(4096) }), result: z.object({ ok: z.literal(true) }), deadlineMs: 1000 }),
@@ -345,7 +388,7 @@ function isCanonicalBase64(s: string): boolean {
   return s.length % 4 === 0 && Buffer.from(s, "base64").toString("base64") === s;
 }
 
-export const METHOD_CAPABILITY: Readonly<Record<string, Capability>> = { ...HOSTS_METHOD_CAPABILITY, ...POLICY_METHOD_CAPABILITY, ...PLANNER_METHOD_CAPABILITY, ...SCOPED_METHOD_CAPABILITY, ...WORKTREE_METHOD_CAPABILITY, ...ORCA_METHOD_CAPABILITY, ...FS_WRITE_METHOD_CAPABILITY, ...HTTP_METHOD_CAPABILITY };
+export const METHOD_CAPABILITY: Readonly<Record<string, Capability>> = { ...HOSTS_METHOD_CAPABILITY, ...POLICY_METHOD_CAPABILITY, ...PLANNER_METHOD_CAPABILITY, ...SCOPED_METHOD_CAPABILITY, ...WORKTREE_METHOD_CAPABILITY, ...ORCA_METHOD_CAPABILITY, ...FS_WRITE_METHOD_CAPABILITY, ...TREE_METHOD_CAPABILITY, ...HTTP_METHOD_CAPABILITY };
 
 export function capabilityOf(method: string): Capability | null {
   if (Object.hasOwn(METHOD_CAPABILITY, method)) return METHOD_CAPABILITY[method]!;

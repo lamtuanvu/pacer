@@ -190,6 +190,20 @@ export async function pluginNativeRequest(ctx: Ctx, raw: unknown, o: { stdio?: b
           }
         }
         if (p.invalidate) reg.invalidatePlugin(ctx, p.id);
+        else {
+          // Enabling, disabling or removing a plugin that contributes skills changes the connected harnesses' folders.
+          try {
+            const { syncPluginSkills } = await import("../install/plugin-skills");
+            // The sync writes its failures and kept or left files to the plugin's log, and Core answers them to the native
+            // door, which puts them in its enable, disable and remove answers as `skillNotes` (as the registry does).
+            const synced = await syncPluginSkills(ctx, p.id, { taking: p.reset });
+            if (synced.notes.length) value = { skillNotes: synced.notes };
+          } catch (error) {
+            const line = `skills were not updated: ${error instanceof Error ? error.message : String(error)}`;
+            appendPluginLog(ctx, p.id, "skills", line);
+            value = { skillNotes: [line] };
+          }
+        }
         if (!p.reset) {
           const info = reg.list(ctx).find(entry => entry.id === p.id);
           const { disablePluginWorkflows, pluginWorkflowsShouldBeDisabled } = await import("../workflow/plugin-sync");

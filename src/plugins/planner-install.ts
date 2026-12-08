@@ -17,8 +17,10 @@ import { pluginRegistry } from "./index";
 import type { PluginRegistry } from "./registry";
 import { createCallAuthority } from "./authority";
 import { absolutePath, declaredPath } from "./capability-paths";
-import { PlannerResources } from "./planner-resources";
+import { PlannerResources, notRegularSkillFile } from "./planner-resources";
 import { preparedPlannerPlan } from "./planner-protocol";
+import type { PlannerSkill } from "./protocol";
+import { assertKeptSkillsUntouched, plannerSkillsFor } from "../install/plugin-skills";
 
 /** A repair can be undone for 7 days after the connect that changed files. `ctx.now` is Unix seconds. */
 export const UNDO_WINDOW_S = 7 * 86_400;
@@ -69,6 +71,8 @@ export async function restorePlannerInstall(
         const path = absolutePath(entry.path);
         if (path !== entry.path || !lease.permits(path))
           throw new CoreError("capability_denied", `undo path outside allowed planner folders: ${entry.path}`);
+        // A link or directory the person put at a plugin skill is theirs: not read, not followed, not touched.
+        if (notRegularSkillFile(path)) { kept.push(entry.path); continue; }
         const text = readInstallFile(path);
         const intact = entry.afterHash === null
           ? text === null
@@ -130,6 +134,11 @@ export async function restorePlannerInstall(
   });
 }
 
+/** `planner.install` env as the host builds it; `skills` is added once the registry is known. */
+interface PlannerEnv {
+  now: number; pacerArgv: string[]; plannerKey: string; mcp?: boolean; folder?: string; plannerAccount?: string;
+  configEnv?: Record<string, string>; mode?: "connect" | "reconcile"; skillFolder?: string; skills?: PlannerSkill[]; skillsKeep?: string[];
+}
 export interface PlannerInstallOptions {
   pluginId: string;
   roots: readonly string[];
@@ -175,7 +184,7 @@ export async function withPlannerInstall(
     env: structuredClone(source.ctx.env),
     which: (name: string) => selected.get(name) ?? null,
   };
-  const env = structuredClone({
+  const env: PlannerEnv = structuredClone({
     now: ctx.now,
     pacerArgv: source.pacerArgv,
     plannerKey: source.plannerKey ?? planner,
@@ -190,8 +199,26 @@ export async function withPlannerInstall(
   const action = async () => {
     if (!options.prepareOnly)
       await recoverPlannerInstall(ctx, options.roots, options.files);
-    const registry = options.registry ?? pluginRegistry(ctx),
-      info = registry
+    const registry = options.registry ?? pluginRegistry(ctx);
+    // Skills of enabled plugins go to every harness this call plans for. If they cannot be collected nothing is sent:
+    // an absent list removes nothing, an empty one would remove every plugin skill.
+    const skillNotes: string[] = [];
+    if (options.operation !== "uninstall") {
+      try {
+        const found = plannerSkillsFor(ctx, registry);
+        // A plugin whose taken text is missing or damaged must not lose the skills already installed.
+        // A held plugin's skills are left out and its installed names go in `skillsKeep`: the installer neither
+        // writes nor removes them, and every other plugin proceeds as usual.
+        if (found.send) {
+          env.skills = found.skills;
+          if (found.keep.length) env.skillsKeep = found.keep;
+        }
+        skillNotes.push(...found.skipped);
+      } catch (error) {
+        skillNotes.push(`plugin skills were not checked: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    const info = registry
         .list(ctx)
         .find((value) => value.id === options.pluginId && value.enabled);
     if (!info && !options.prepareMissing)
@@ -375,6 +402,9 @@ export async function withPlannerInstall(
       );
       if (pending.size !== plan.files.length)
         refused("planner returned duplicate file destination");
+      // A planner that does not know `skillsKeep` must not take a held plugin's installed skill away.
+      try { assertKeptSkillsUntouched(plan.files, env.skillsKeep ?? []); }
+      catch (error) { refused(error instanceof Error ? error.message : String(error)); }
       const associated = new Set<string>();
       // A plan may retire a prior record entry outright (a stale MCP record);
       // the prior record still authorizes declaring a write to that path.
@@ -427,11 +457,20 @@ export async function withPlannerInstall(
         // all — and never over a moved entry: anything else would leave a write
         // to a previously owned path that the record can neither attribute nor
         // undo.
+        // A whole file pacer created (a plugin skill whose plugin is gone) may be removed when it is still exactly
+        // what pacer wrote; anything the person changed is never staged for removal.
+        const retiredWhole =
+          old?.action === "created" &&
+          old.undo.length === 0 &&
+          change.after === null &&
+          change.before !== null &&
+          sha256(change.before) === old.afterHash;
         if (
           !old ||
           old.action === "moved" ||
           change.before === null ||
-          (change.after !== change.before &&
+          (!retiredWhole &&
+            change.after !== change.before &&
             change.after !== applyUndo(change.before, old.undo))
         )
           refused("planner prepared an unassociated file destination");
@@ -461,7 +500,7 @@ export async function withPlannerInstall(
       if (options.prepareOnly)
         return {
           record: structuredClone(record),
-          notes: [...plan.notes],
+          notes: [...plan.notes, ...skillNotes],
           touched: [...plan.touched],
           prepared: structuredClone(plan),
         };
@@ -471,7 +510,7 @@ export async function withPlannerInstall(
         lease.operationDeadline,
         () => lease.assertFileRoots(),
       );
-      const hostNotes: string[] = [];
+      const hostNotes: string[] = [...skillNotes];
       let stagedDir: string | undefined;
       let clearAfterCommit = false;
       try {

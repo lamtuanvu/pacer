@@ -141,5 +141,5 @@ test("executor sessions cannot grant plugins", () => {
   const ctx = home();
   const executor = { ...ctx, env: { ...ctx.env, PACER_ROLE: "executor" } };
   expect(() => assertCallerCanInvoke(executor, "plugin.enable", { id: "x", grant: true })).toThrow();
-  expect(() => assertCallerCanInvoke(executor, "plugin.enable", { id: "x" })).not.toThrow();
+  expect(() => assertCallerCanInvoke(executor, "plugin.enable", { id: "x" })).toThrow();
 });
