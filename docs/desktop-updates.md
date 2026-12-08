@@ -182,8 +182,10 @@ so redact them before posting.
 
 `pacer desktop-update` and the `desktop.update.*` operations belong to the
 previous updater and remain in protocol 3 for older clients. For a current app,
-`status` reports that the desktop app manages updates, and `check`, `download`,
-`restart`, `cancel` and `configure` are refused with the same hint. These
+`status` reports phase `idle` with no update actions, except while an older
+version's updater is still finishing its install. `check`, `download`,
+`restart`, `cancel` and `configure` are refused with a hint to use Settings >
+Updates in the app. These
 commands are separate from `pacer update`, which updates standalone CLI
 installations.
 
