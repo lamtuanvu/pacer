@@ -131,6 +131,8 @@ async fn v2_and_deferred_patterns_still_reach_core() {
     // session WebSockets are native on main, so neither belongs here.)
     for (method, path, headers) in [
         ("GET", "/v2/tasks", BEARER),
+        // Only v3 snapshots are cached natively; v2 is derived by Core.
+        ("GET", "/v2/snapshot", BEARER),
         ("GET", "/v3/assistant/turns/turn-1/stream", BEARER),
         ("POST", "/v3/ops/not.a.native.op", BEARER),
         (

@@ -187,7 +187,7 @@ console.log(JSON.stringify({internal:{port:server.port}}));"#;
     )
     .await;
     assert!(hold.starts_with("HTTP/1.1 200"), "{hold}");
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // The reply waits for the rebuild (as http.ts does), so no sleep is needed.
     assert_eq!(snapshot_seq(server.port).await, 2);
     core.shutdown().await;
     server.abort();

@@ -917,7 +917,10 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             }
             return meta_routes::hello_route(&state, req, auth, version).await;
         }
-        "/v2/snapshot" | "/v3/snapshot"
+        // Only v3 is cached natively. TypeScript derives the v2 body from its
+        // v3 cache, so `/v2/snapshot` keeps the /v2 forward path rather than
+        // sharing (and mixing) one cache between the two shapes.
+        "/v3/snapshot"
             if !state.scoped_work && !state.forward_snapshot && auth != auth::AuthKind::Task =>
         {
             if req.method() != axum::http::Method::GET {
@@ -926,11 +929,10 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
                     CoreError::new(Code::InvalidInput, "method not allowed").body(),
                 );
             }
-            let version = if path == "/v2/snapshot" { 2 } else { 3 };
             if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
                 eprintln!("native http.snapshot");
             }
-            return meta_routes::snapshot_route(&state, &ctx, version).await;
+            return meta_routes::snapshot_route(&state, &ctx, 3).await;
         }
         // A work-grant scoped serve refuses everything but ops in Core
         // (src/api/http.ts handleV2), so these native routes stand down.
@@ -1056,12 +1058,14 @@ fn forward_escape(state: &Listener, req: &Request<Body>, path: &str) -> bool {
 /// (mirrors `http.ts:798-800`). Runs for both native and core-forwarded
 /// mode ops.
 async fn refresh_after_mode(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
+    let post = req.method() == axum::http::Method::POST;
     let response = handle(State(Arc::clone(&state)), req).await;
-    let cache = state.snapshot.clone();
-    let build = meta_routes::snapshot_build(Arc::clone(&state.core), 3);
-    tokio::spawn(async move {
-        let _ = cache.refresh_after_pending(build).await;
-    });
+    // As TypeScript: only a successful POST refreshes, and the reply waits for
+    // the rebuild so the very next snapshot read already shows the change.
+    if post && response.status().is_success() {
+        let build = meta_routes::snapshot_build(Arc::clone(&state.core), 3);
+        let _ = state.snapshot.refresh_after_pending(build).await;
+    }
     response
 }
 fn native_error(error: CoreError) -> Response {
@@ -1204,6 +1208,8 @@ pub async fn run_serve(
     let app = Router::new()
         .route("/v3/ops/mode.hold", any(refresh_after_mode))
         .route("/v3/ops/mode.release", any(refresh_after_mode))
+        .route("/v2/ops/mode.hold", any(refresh_after_mode))
+        .route("/v2/ops/mode.release", any(refresh_after_mode))
         .fallback(any(handle))
         .with_state(state.clone());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
