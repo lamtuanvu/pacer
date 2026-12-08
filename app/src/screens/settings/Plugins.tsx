@@ -10,7 +10,7 @@ import { useDialogs } from "../../ds/useDialogs";
 import { useTaskContext, ErrorMessage } from "../task-shared";
 import { Feedback, useOperation, useResource } from "./shared";
 
-import { agentCallableConsent } from "../../../../src/view-model/plugin-consent";
+import { agentCallableConsent } from "@pacer/view-model/plugin-consent";
 import { capabilityWord, pluginPresentation, pluginIcon } from "./plugin-presentation";
 import { usePluginSettingsStyles } from "./plugin-styles";
 
