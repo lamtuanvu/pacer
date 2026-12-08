@@ -1,0 +1,17 @@
+{
+  "area": "notifications",
+  "operations": [
+    {
+      "name": "notifications.get",
+      "status": "native",
+      "slice": "P2-C",
+      "reason": "Native settings migration and writes; TypeScript remains the forward fallback."
+    },
+    {
+      "name": "notifications.set",
+      "status": "native",
+      "slice": "P2-C",
+      "reason": "Native settings migration and writes; TypeScript remains the forward fallback."
+    }
+  ]
+}

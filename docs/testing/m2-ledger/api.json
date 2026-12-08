@@ -1,0 +1,17 @@
+{
+  "area": "api",
+  "operations": [
+    {
+      "name": "api.describe",
+      "status": "native",
+      "slice": "P9",
+      "reason": "Registry introspection from checked-in `op_catalog.json` (parity with TypeScript `opJsonSchemas()`). `api.list` filters match TS prefix/search semantics; `api.describe` returns captured JSON parameter schemas. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "api.list",
+      "status": "native",
+      "slice": "P9",
+      "reason": "Registry introspection from checked-in `op_catalog.json` (parity with TypeScript `opJsonSchemas()`). `api.list` filters match TS prefix/search semantics; `api.describe` returns captured JSON parameter schemas. `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}

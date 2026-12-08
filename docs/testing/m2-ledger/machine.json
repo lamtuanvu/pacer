@@ -1,0 +1,23 @@
+{
+  "area": "machine",
+  "operations": [
+    {
+      "name": "machine.get",
+      "status": "native",
+      "slice": "P8",
+      "reason": "Rust owns the identity store (`crates/server/src/native/machine_identity.rs`): load/create, clone detection, rename, crash-safe rotation and recovery, signature audit, the rotation activity line and `machine` entity event, and the `machine` config publication. It shares `identity/` files, Keychain items (via `security`), the install salt and the `identity` lock with `src/identity/`. No Core bridge. Cross-runtime coverage: `test/native-machine-parity.test.ts` and `cargo test -p pacer-server machine`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "machine.rotate",
+      "status": "native",
+      "slice": "P8",
+      "reason": "Rust owns the identity store (`crates/server/src/native/machine_identity.rs`): load/create, clone detection, rename, crash-safe rotation and recovery, signature audit, the rotation activity line and `machine` entity event, and the `machine` config publication. It shares `identity/` files, Keychain items (via `security`), the install salt and the `identity` lock with `src/identity/`. No Core bridge. Cross-runtime coverage: `test/native-machine-parity.test.ts` and `cargo test -p pacer-server machine`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "machine.set",
+      "status": "native",
+      "slice": "P8",
+      "reason": "Rust owns the identity store (`crates/server/src/native/machine_identity.rs`): load/create, clone detection, rename, crash-safe rotation and recovery, signature audit, the rotation activity line and `machine` entity event, and the `machine` config publication. It shares `identity/` files, Keychain items (via `security`), the install salt and the `identity` lock with `src/identity/`. No Core bridge. Cross-runtime coverage: `test/native-machine-parity.test.ts` and `cargo test -p pacer-server machine`. `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}

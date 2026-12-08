@@ -154,6 +154,8 @@ jobs:
       - name: Typecheck
         if: ${{ needs.changes.outputs.full == 'true' }}
         run: bun run typecheck
+      - name: Check M2 ledger is generated
+        run: bun run ledger:doc --check
       - name: Build
         run: bun run build
       - name: Smoke test release artifact

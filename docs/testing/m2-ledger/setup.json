@@ -1,0 +1,23 @@
+{
+  "area": "setup",
+  "operations": [
+    {
+      "name": "setup.check",
+      "status": "selective",
+      "slice": "M2 setup",
+      "reason": "`pacer-config-ops::setup_checklist` owns the `parseOpParams` refusals (the stripping `z.object({})`: `null` reads as `{}`) and applies the checklist rules and reply of `checkSetup` (`src/setup/check.ts`) over the facts Core gathers across the core bridge (`/_internal/setup-check` / `_internal.setup.check`, stdio sealed; `p8_bridge_ops` -> `doctor_ops::run` in `pacer-config-ops`). Core still supplies the cache-only status facts (in-process status cache and plugin readings), the service backend and link probe and `policySummary` over the plugin registry (`src/api/setup-check-bridge.ts`); Serve adds `snapshotProbe: false` like the HTTP op deps. Work-grant and `PACER_FORWARD_OPS` callers still forward; other callers the front doors answer natively so long as the core bridge is present. Parity: `test/native-setup-gate-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "setup.health",
+      "status": "selective",
+      "slice": "M2 setup and doctor",
+      "reason": "Startup Checking-setup gate: Rust owns the params (`pacer-config-ops::doctor_ops` checks `trigger` against `startup`/`update`/`manual` with Zod issue text, strips other keys and refuses invalid input itself), runs the bounded doctor and setup steps as fixed steps, owns the persisted last-pass fingerprint, the snapshot probe and the gate report (the `setup.check` step and the fingerprint write), and writes `setup-health.json` byte-identically with the `setup-health.required` clear (`setup_health`, `setup_gate`, `diagnostic_summary`); v3-only. Core supplies the doctor checks and the setup facts over the setup doctor bridge (see `doctor.run` and `setup.check`). Serve adds `snapshotProbe: false` like the HTTP op deps; stdio leaves Core's default. Parity: `test/native-setup-gate-parity.test.ts`, `test/native-setup-doctor-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch; forwarded while `PACER_WORK_GRANT` is set."
+    },
+    {
+      "name": "setup.init",
+      "status": "native",
+      "slice": "M2",
+      "reason": "Rust (`pacer-config-ops::setup_init_ops`) validates the planner (Zod issue text, local planner IDs), sets the planner on an existing strategy without integrations (`pacer-config::settings::set_planner_without_integrations`) or detects installed CLIs, Ollama and LM Studio (`lms ls --json`) and writes the starter strategy with the accounts migration, then publishes the `config` and `setup` changes. The Ollama `/api/tags` sub-effect uses a bridge: Rust asks Core through the setup effects bridge (`ollama_model`), which runs the `pacer init` `fetch` (`ollamaModel` in `src/install/init.ts`), so every `OLLAMA_HOST` form (scheme, port default, path, query, fragment, userinfo, IPv6, invalid values) and every response framing behaves as in TypeScript. Forwarded while `PACER_WORK_GRANT` is set."
+    }
+  ]
+}

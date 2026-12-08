@@ -1,0 +1,35 @@
+{
+  "area": "question",
+  "operations": [
+    {
+      "name": "question.answer",
+      "status": "forwarded",
+      "reason": "Answer a structured run question as the current answerer (person or grant)."
+    },
+    {
+      "name": "question.ask",
+      "status": "forwarded",
+      "reason": "Ask a structured run question from an executor step or orchestrator grant (`src/workflow/questions.ts`)."
+    },
+    {
+      "name": "question.convert_prompt",
+      "status": "forwarded",
+      "reason": "Person-only: convert a step task's prompt-wait mark into a structured question."
+    },
+    {
+      "name": "question.escalate",
+      "status": "forwarded",
+      "reason": "Escalate an orchestrator-answerer question to the person with a suggested answer."
+    },
+    {
+      "name": "question.get",
+      "status": "forwarded",
+      "reason": "Read one structured run question by id (grant-scoped)."
+    },
+    {
+      "name": "question.list",
+      "status": "forwarded",
+      "reason": "List structured run questions, optionally filtered by run (grant-scoped)."
+    }
+  ]
+}

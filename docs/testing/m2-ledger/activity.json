@@ -1,0 +1,10 @@
+{
+  "area": "activity",
+  "operations": [
+    {
+      "name": "activity.list",
+      "status": "native",
+      "reason": "`src/api/ops.ts` is the forward fallback; `src/core/task-detail.ts` reads the same activity log."
+    }
+  ]
+}

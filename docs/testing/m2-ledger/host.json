@@ -1,0 +1,77 @@
+{
+  "area": "host",
+  "operations": [
+    {
+      "name": "host.account.add",
+      "status": "native",
+      "slice": "P2-D",
+      "reason": "`pacer-config::host` maps `hosts.<alias>.accounts.<account>.home` and returns the login command (`account_login_command`); native callers retain endpoint sync and `hosts` publication. No SSH or host-adapter I/O. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.add",
+      "status": "native",
+      "slice": "P2-D",
+      "reason": "`pacer-config::host` owns YAML identity/edits and refusal parity. Native callers retain the private TypeScript endpoint-plugin synchronization bridge (`finishNativeConfigEdit`), publish the `hosts` area, and record `host.set` pause activity in Rust. `host.set` composes its summary via the host-read bridge after sync. Plugin-owned SSH execution stays forwarded. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.check",
+      "status": "selective",
+      "slice": "M2 host effects",
+      "reason": "`pacer-config-ops::host_check_clean_setup_ops` answers the enforcement-identity refusal, the published params schemas (`host.repo.setup` refuses any `consent` other than literal `true` with the Zod text), `unknown host <alias>` before any SSH, the `host.repo.setup` canonical-key and `repo not mapped on <alias>` refusal (strategy read only, no git), and `host.clean` dry runs: it reads the task store, runs the local transfer gate (`git rev-parse --verify`, `git remote get-url origin`, each bounded to ten seconds and, like `ctx.run`, leaving the repo path probe alone on a timeout) and `pacer-lifecycle::hosts::clean`, and writes nothing. Every other request runs the reference operation in Core: over HTTP through the whole-operation host effects bridge (`/_internal/host-effects`, `{\"request\":{\"kind\":<op>,\"params\":<original params>}}`, no front-door deadline), whose result or error is the reply unchanged; over stdio the original request is forwarded, so the core child keeps answering pipelined requests while the job runs. Jobs, the setup local checkout search, plugin SSH probes, clones, identity writes, clean mutations, one-use grants, `state/host-checks.json` and the remote usage cache stay in Core. A strategy or task store Rust cannot read leaves the request to Core. Work-grant callers forward. `test/native-host-check-clean-parity.test.ts`, `test/native-host-setup-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.clean",
+      "status": "selective",
+      "slice": "M2 host effects",
+      "reason": "`pacer-config-ops::host_check_clean_setup_ops` answers the enforcement-identity refusal, the published params schemas (`host.repo.setup` refuses any `consent` other than literal `true` with the Zod text), `unknown host <alias>` before any SSH, the `host.repo.setup` canonical-key and `repo not mapped on <alias>` refusal (strategy read only, no git), and `host.clean` dry runs: it reads the task store, runs the local transfer gate (`git rev-parse --verify`, `git remote get-url origin`, each bounded to ten seconds and, like `ctx.run`, leaving the repo path probe alone on a timeout) and `pacer-lifecycle::hosts::clean`, and writes nothing. Every other request runs the reference operation in Core: over HTTP through the whole-operation host effects bridge (`/_internal/host-effects`, `{\"request\":{\"kind\":<op>,\"params\":<original params>}}`, no front-door deadline), whose result or error is the reply unchanged; over stdio the original request is forwarded, so the core child keeps answering pipelined requests while the job runs. Jobs, the setup local checkout search, plugin SSH probes, clones, identity writes, clean mutations, one-use grants, `state/host-checks.json` and the remote usage cache stay in Core. A strategy or task store Rust cannot read leaves the request to Core. Work-grant callers forward. `test/native-host-check-clean-parity.test.ts`, `test/native-host-setup-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.get",
+      "status": "native",
+      "slice": "P2-D",
+      "reason": "`pacer-lifecycle::hosts::list` / `detail` compose summaries and detail rows once Core supplies reachability, check caches, jobs, runners, repos and tasks through `/_internal/host-read-parts` (serve) or `_internal.host-read.parts` (stdio, sealed by the door's config-sync key). TypeScript still owns live task/job/reachability reads and read-model executors for `host.get`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.list",
+      "status": "native",
+      "slice": "P2-D",
+      "reason": "`pacer-lifecycle::hosts::list` / `detail` compose summaries and detail rows once Core supplies reachability, check caches, jobs, runners, repos and tasks through `/_internal/host-read-parts` (serve) or `_internal.host-read.parts` (stdio, sealed by the door's config-sync key). TypeScript still owns live task/job/reachability reads and read-model executors for `host.get`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.remove",
+      "status": "native",
+      "slice": "P2-D",
+      "reason": "`pacer-config::host` owns YAML identity/edits and refusal parity. Native callers retain the private TypeScript endpoint-plugin synchronization bridge (`finishNativeConfigEdit`), publish the `hosts` area, and record `host.set` pause activity in Rust. `host.set` composes its summary via the host-read bridge after sync. Plugin-owned SSH execution stays forwarded. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.repo.map",
+      "status": "native",
+      "slice": "P2-D",
+      "reason": "`pacer-config::host` owns YAML identity/edits and refusal parity. Native callers retain the private TypeScript endpoint-plugin synchronization bridge (`finishNativeConfigEdit`), publish the `hosts` area, and record `host.set` pause activity in Rust. `host.set` composes its summary via the host-read bridge after sync. Plugin-owned SSH execution stays forwarded. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.repo.setup",
+      "status": "selective",
+      "slice": "M2 host effects",
+      "reason": "`pacer-config-ops::host_check_clean_setup_ops` answers the enforcement-identity refusal, the published params schemas (`host.repo.setup` refuses any `consent` other than literal `true` with the Zod text), `unknown host <alias>` before any SSH, the `host.repo.setup` canonical-key and `repo not mapped on <alias>` refusal (strategy read only, no git), and `host.clean` dry runs: it reads the task store, runs the local transfer gate (`git rev-parse --verify`, `git remote get-url origin`, each bounded to ten seconds and, like `ctx.run`, leaving the repo path probe alone on a timeout) and `pacer-lifecycle::hosts::clean`, and writes nothing. Every other request runs the reference operation in Core: over HTTP through the whole-operation host effects bridge (`/_internal/host-effects`, `{\"request\":{\"kind\":<op>,\"params\":<original params>}}`, no front-door deadline), whose result or error is the reply unchanged; over stdio the original request is forwarded, so the core child keeps answering pipelined requests while the job runs. Jobs, the setup local checkout search, plugin SSH probes, clones, identity writes, clean mutations, one-use grants, `state/host-checks.json` and the remote usage cache stay in Core. A strategy or task store Rust cannot read leaves the request to Core. Work-grant callers forward. `test/native-host-check-clean-parity.test.ts`, `test/native-host-setup-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.set",
+      "status": "native",
+      "slice": "P2-D",
+      "reason": "`pacer-config::host` owns YAML identity/edits and refusal parity. Native callers retain the private TypeScript endpoint-plugin synchronization bridge (`finishNativeConfigEdit`), publish the `hosts` area, and record `host.set` pause activity in Rust. `host.set` composes its summary via the host-read bridge after sync. Plugin-owned SSH execution stays forwarded. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.suggest",
+      "status": "native",
+      "slice": "P2-D",
+      "reason": "`pacer-config::ssh_config` reads `~/.ssh` aliases (Includes, HostName, no shell execution) and filters configured host `ssh` targets from `load_strategy`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "host.terminal",
+      "status": "selective",
+      "reason": "`pacer-config-ops::host_check_clean_setup_ops` registers it alongside `host.check`/`clean`/`repo.setup` and answers the enforcement-identity refusal, the published params schema (`alias` id, optional `request_id` uuid with Zod issue text, non-truthy values read like `parseOpParams`), and the unknown-host refusal before any SSH (`configured` in `src/remote/hosts.ts`). Every admitted request runs the reference operation (`hosts.terminal` → `openInTerminal`) in Core: over HTTP through the whole-operation host effects bridge (`/_internal/host-effects`, `{\"kind\":\"host.terminal\",\"params\":<original params>}`, no front-door deadline), whose result or error is the reply unchanged; over stdio the original request is forwarded, so the core child keeps answering pipelined requests while an opener runs. Terminal open (`openInTerminal` / builtin registry) — the SSH argv/title, the external- or builtin-terminal spawn and any receipt — stays in Core; `pacer-lifecycle::hosts::terminal_ssh` remains the library that owns SSH argv/title only and does not open a session. Work-grant callers forward. Parity: `test/native-install-apply-e2e.test.ts` (host.terminal over HTTP and stdio, replies and opener effects byte-identical to `PACER_FORWARD_OPS` forcing, with native front-door traces) and `test/host-effects-bridge.test.ts` (the four host operations dispatch with no other request fields), plus `cargo test -p pacer-config-ops` (host_check_clean_setup_ops terminal schema refusals, unknown host, and bridge relay; `cargo test -p pacer-server` serve listener relays the bridged reply). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    }
+  ]
+}

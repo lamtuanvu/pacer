@@ -1,0 +1,29 @@
+{
+  "area": "executor",
+  "operations": [
+    {
+      "name": "executor.models.available",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "`pacer-config-ops::available_ops` with `pacer-models` (`src/models/available.ts`): a fresh 10-minute listing cache under `cache/available-models/` is echoed exactly as `JSON.parse` read it (odd shapes included), else connection models or native OpenCode discovery: `opencode models` runs with the environment and working directory the front door gives the Core child, minus the keys Core consumes at startup (`PACER_CORE_SECRETS`, `PACER_HOST_SOCKET_KEY`, `PACER_INTERNAL_NATIVE_BOOTSTRAP`, `PACER_INTERNAL_TOKEN`, `PACER_NATIVE_CONFIG_SYNC_KEY`) on both doors, the same names TypeScript removes before it spawns anything; a 90 s timeout or more than 64 MiB of stdout kills its process group and gives the \"could not list\" note, `<provider>/` lines get catalog facts from `cache/models.json`, and a non-empty listing is cached with a `wx` 0600 temp file and rename in a 0700 directory (never a failed or empty listing, never a connection list). `refresh: true` skips the cache; failures and empty listings return the TypeScript notes. Forwards an unloadable strategy, a runner id that is an inherited object key, a cache or reply serde cannot spell as `JSON.stringify` does (lone surrogates), a catalog entry the fact lookup throws on, and doors that recorded no Core working directory. If `cache/models.json` changes to an entry the lookup throws on between that check and the run, the reply is `unavailable` after the CLI ran (also on `runner.set` and `runner.models.*`). `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "executor.setup.candidates",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "Rust (`pacer-config-ops::executor_candidates_ops`) reads the cached models.dev catalog, the OpenCode config providers and the strategy accounts, runs `opencode auth list --format json` (argv only, 15 s timeout, capped stdout) and builds the candidate groups, order and notes. Probing the two fixed local server URLs (Ollama, LM Studio) goes through the endpoint plugin on Core via the setup effects bridge (`discover`), because endpoint discovery is plugin-owned (P13). The bridge numbers failed probes in the order they settle, so distinct failure notes keep `detectCandidates`' order. Inputs stay forwarded when the catalog is missing, stale or malformed (TypeScript refreshes it over the network), when the strategy does not load, or while `PACER_WORK_GRANT` is set."
+    },
+    {
+      "name": "executor.setup.connect",
+      "status": "native",
+      "slice": "M2",
+      "reason": "Pure: Zod checks on `provider` and `key`, then the `opencode auth login --standalone <provider>` hand-off. It writes nothing."
+    },
+    {
+      "name": "executor.setup.models",
+      "status": "selective",
+      "slice": "M2",
+      "reason": "`pacer-config-ops::executor_setup_ops` ranks cached catalog models from `cache/models.json` (fresh within 24 hours, strict `parseCatalog` shape): usable filter, coding, context and release ordering with ICU collation, and `classify` usage labels. The `local` group, `base_url` probes and providers without a usable cached catalog entry forward, because they need local model-server probes, the `opencode models` subprocess or a models.dev fetch."
+    }
+  ]
+}

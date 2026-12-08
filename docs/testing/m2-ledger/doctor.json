@@ -1,0 +1,17 @@
+{
+  "area": "doctor",
+  "operations": [
+    {
+      "name": "doctor.fix.delegate",
+      "status": "selective",
+      "reason": "`pacer-task-ops::task_delegation_ops` answers the enforcement-identity refusal, the Zod issues in schema key order and the executor refusal. Residual: every other request is forwarded unchanged, because the brief comes from the service's latest `doctor.run` result, never client text, and the task goes through `task.delegate` routing, pacing and review in Core. Parity: `test/native-task-delegation-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    },
+    {
+      "name": "doctor.run",
+      "status": "selective",
+      "slice": "M2 setup and doctor",
+      "reason": "Rust owns the params (`pacer-config-ops::doctor_ops` checks params as the stripping `z.object({})` does — `null` reads as `{}`, non-objects get Zod issue text — and refuses invalid input itself), then runs the diagnostics: it stamps and stores the doctor report (`doctor_ops::store_doctor_report`; the Rust write has no `ctx.readOnly` flag, so it always writes, where `saveDoctorReport` would skip under read-only) and owns the check summary rules. Core supplies the doctor checks over the setup doctor bridge (`/_internal/setup-doctor`, `_internal.setup.doctor` sealed on stdio, `pacer-server::native::setup_doctor_sync`): the planner plugin's `planner.check`/`planner.plan` read the in-process plugin registry, the Claude handler probes run the TypeScript hook handlers (`probeClaudeHandlers`) and the status checks need `computeStatus` over live plugin usage readers. Diagnostic classification (`pacer-config-ops::diagnostic_summary`) is Rust. Parity: `test/native-setup-doctor-parity.test.ts`, `test/native-p8-ops-parity.test.ts`. `PACER_FORWARD_OPS` remains the escape hatch; forwarded while `PACER_WORK_GRANT` is set."
+    }
+  ]
+}

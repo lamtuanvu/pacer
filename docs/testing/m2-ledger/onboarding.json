@@ -1,0 +1,17 @@
+{
+  "area": "onboarding",
+  "operations": [
+    {
+      "name": "onboarding.skip",
+      "status": "native",
+      "slice": "P9",
+      "reason": "Writes `onboarding/skipped` and publishes the `setup` config area via `pacer_store`; TypeScript remains the forward fallback via `PACER_FORWARD_OPS`."
+    },
+    {
+      "name": "onboarding.try",
+      "status": "selective",
+      "reason": "Scratch-repo onboarding delegation via setup mutation (`setup.onboardingTry` in `src/setup/`, the first-delegation exercise). `pacer-update::onboarding` registers it and owns the refusals in `tryDelegation` order: the enforcement identity, the empty `z.object({})` params schema with Zod issue text and unknown keys dropped, then the executor-session refusal (`isExecutorSession`). Core supplies the reference effect through the new `onboarding.effects` bridge (`/_internal/onboarding-effects`, `_internal.onboarding.effects`, no front-door deadline): routing, the scratch git repo, delegate and spawn all need the live TypeScript core. Over stdio an admitted request is forwarded unchanged, because an inline bridge call would hold the request loop for the delegation. HTTP maps unknown_executor to 404 like the reference. Work-grant callers forward (hello plus the op). Parity: `test/native-install-apply-parity.test.ts` (native onboarding.try validates like TypeScript and hands the delegation to Core; refuses executor sessions like the Core handler) and `test/native-install-apply-e2e.test.ts` (onboarding.try over both front doors byte-identical to `PACER_FORWARD_OPS` forcing, including HTTP 404 on unknown executor and the granted stdio forward). `PACER_FORWARD_OPS` remains the escape hatch.",
+      "route": "Native (Selective)"
+    }
+  ]
+}

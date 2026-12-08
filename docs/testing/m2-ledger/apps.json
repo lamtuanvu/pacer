@@ -1,0 +1,30 @@
+{
+  "area": "apps",
+  "operations": [
+    {
+      "name": "apps.add",
+      "status": "forwarded",
+      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+    },
+    {
+      "name": "apps.list",
+      "status": "forwarded",
+      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+    },
+    {
+      "name": "apps.open",
+      "status": "forwarded",
+      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+    },
+    {
+      "name": "apps.remove",
+      "status": "forwarded",
+      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+    },
+    {
+      "name": "apps.update",
+      "status": "forwarded",
+      "reason": "Orca Apps settings surface (`src/apps/`); person-only install/list/open/remove/update of approved apps."
+    }
+  ]
+}

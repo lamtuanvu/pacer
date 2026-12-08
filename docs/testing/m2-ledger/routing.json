@@ -1,0 +1,29 @@
+{
+  "area": "routing",
+  "operations": [
+    {
+      "name": "routing.get",
+      "status": "native",
+      "slice": "P5b",
+      "reason": "Pure strategy routing document read via `pacer-config::config_writes::get_routing` (rules + available executor ids). No usage broker. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "routing.route",
+      "status": "selective",
+      "slice": "P5d, M2 wave 4",
+      "reason": "Broker-backed `usage_broker::routing_route` / `status::rank_route` (TypeScript reply and ranked-entry key order, `uncertain` always present, Zod params with unknown keys stripped, strategy errors `internal`). `repo` as an absolute checkout registers under the `repos` lock (`pacer_repos::register_repo`, strict when a project names executors) or names a registered key; the identity refusal, the `repo must be…` error and `policy` (`projectPolicy`) match TypeScript. TypeScript's `resolvePolicyRepoInput` registers without that lock (`repo.add` and `repo.remove` take it), so a native lock timeout answers `internal` where TypeScript would register. `pacing.balance: least-loaded` reorders bands with `pacer_engine::balance::balance_by_load` over the slot-holding tasks. Forwards for `goal` (classifier, Q3), any runner with a `host` (remote eligibility, finding F1, Q8: TypeScript's `remoteExclusion` excludes a paused host's runner even without `repo`, which Rust ranked before wave 4), a relative `repo` that names no registered key (Q12), a `project-strategies.json` or registry only TypeScript reads, live agent sessions under least-loaded (`slotUse(…, ctx)` counts them), and any strategy Rust does not load as Bun does (`strategy_load::native_load` is not `Ok`), checked before the host runners: an absolute or dotted `active` name resolves to another file in Rust than Node's `path.join`. A routed id without a configured runner is excluded as `not configured`, as in TypeScript `rankExecutors`. `PACER_FORWARD_OPS` remains the escape hatch."
+    },
+    {
+      "name": "routing.set",
+      "status": "native",
+      "slice": "P2-C",
+      "reason": "Native document effects retain the private TypeScript endpoint-plugin synchronization bridge before publishing config changes. Host YAML mutations share the same bridge."
+    },
+    {
+      "name": "routing.status",
+      "status": "native",
+      "slice": "P5d",
+      "reason": "Composed via `pacer_engine::usage_broker::routing_status` with the same P5c `accounts` + `providers` bridge (`/_internal/status-broker-parts` / `_internal.status-broker.parts`). TypeScript still owns live `computeStatus`. The bridge also carries `policy`, `calendarPace` and `warnings`, and the reply keeps `computeStatus`'s key order, including `executors.uncertain`, and its `planner` id (`<agent>#<account>` unless the account is that agent's only default). `PACER_FORWARD_OPS` remains the escape hatch."
+    }
+  ]
+}
