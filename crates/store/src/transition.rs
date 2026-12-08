@@ -6,7 +6,9 @@
 //! is refused with [`StoreError::StateChanged`] ("task state changed").
 //!
 //! Rows owned by later slices (S5 sessions, S6 workflow steps, Orca) are
-//! defined here and refuse until those slices enable them. `resume_turn` is
+//! defined here and refuse until those slices enable them, including the
+//! S6 `wfconflict` accept (needs_input to done) and the S5 agent-check
+//! failure (done to partial). `resume_turn` is
 //! owned by S1 but stays disabled until S1.11 (answer delivery) or S1.14
 //! (managed dispatch) enables it.
 use crate::StoreError;
@@ -51,6 +53,8 @@ pub enum Transition {
     StepStop,
     StepHold,
     StepAsk,
+    StepConflictAccept,
+    AgentCheckFail,
     OrcaSettle,
     Annotate,
 }
@@ -138,6 +142,10 @@ pub const TABLE: &[Row] = &[
     row(Transition::StepStop, "step_stop", F(&["queued", "running", "needs_input"]), T(&["stopped"]), "S6", false),
     row(Transition::StepHold, "step_hold", F(&["running", "needs_input"]), T(&["queued"]), "S6", false),
     row(Transition::StepAsk, "step_ask", F(&["queued", "running"]), T(&["needs_input"]), "S6", false),
+    // core/tasks.ts:294: a review accepts a `wfconflict:` record.
+    row(Transition::StepConflictAccept, "step_conflict_accept", F(&["needs_input"]), T(&["done"]), "S6", false),
+    // session/agents-checks.ts:106: a failed agent-session acceptance.
+    row(Transition::AgentCheckFail, "agent_check_fail", F(&["done"]), T(&["partial"]), "S5", false),
     // plugins/orca-attempt.ts:162-168 (Orca excluded in S1, delivery-plan decision 4)
     row(Transition::OrcaSettle, "orca_settle", F(&["needs_input"]), T(&["partial"]), "Orca", false),
     // Field changes only: review, dismissed, resolved, archived, queue.

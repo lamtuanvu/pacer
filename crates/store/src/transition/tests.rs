@@ -21,6 +21,8 @@ fn every_variant_has_exactly_one_row_and_a_unique_name() {
         Transition::StepStop,
         Transition::StepHold,
         Transition::StepAsk,
+        Transition::StepConflictAccept,
+        Transition::AgentCheckFail,
         Transition::OrcaSettle,
         Transition::Annotate,
     ];
@@ -54,6 +56,9 @@ fn refused_pairs_have_no_enabled_row() {
         ("done", "queued"),
         ("queued", "needs_input"),
         ("needs_input", "partial"),
+        // Disabled S6 and S5 rows, refused until those slices enable them.
+        ("needs_input", "done"),
+        ("done", "partial"),
     ] {
         let error = Transition::infer(Some(from), to).unwrap_err();
         assert!(

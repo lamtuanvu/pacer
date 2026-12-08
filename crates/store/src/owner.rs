@@ -102,6 +102,8 @@ pub struct StoreOwner {
     stop: Arc<AtomicBool>,
     pool: Pool,
     notifier: Arc<ChangeNotifier>,
+    /// The `state/tasks.db` inode the writer and readers opened.
+    inode: u64,
 }
 
 fn reader(path: &Path) -> Result<Connection> {
@@ -120,6 +122,7 @@ impl StoreOwner {
     pub fn open(home: impl AsRef<Path>) -> Result<Arc<Self>> {
         let home = home.as_ref().to_path_buf();
         let mut store = TaskStore::open(&home)?;
+        let inode = store.inode();
         let path = home.join("state/tasks.db");
         let idle = (0..READERS)
             .map(|_| reader(&path))
@@ -161,7 +164,20 @@ impl StoreOwner {
                 returned: Condvar::new(),
             },
             notifier,
+            inode,
         }))
+    }
+
+    /// Refuses to serve once `state/tasks.db` is not the file this owner
+    /// opened: its readers would keep answering from the old file while the
+    /// writer reopened the new one (or refused it).
+    fn same_database(&self) -> Result<()> {
+        match crate::task::file_inode(&self.home.join("state/tasks.db")) {
+            Ok(inode) if inode == self.inode => Ok(()),
+            Ok(_) => Err(StoreError::DatabaseReplaced),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(StoreError::DatabaseReplaced),
+            Err(e) => Err(e.into()),
+        }
     }
 
     pub fn home(&self) -> &Path {
@@ -178,6 +194,7 @@ impl StoreOwner {
         &self,
         write: impl FnOnce(&mut TaskStore) -> Result<T> + Send + 'static,
     ) -> Result<T> {
+        self.same_database()?;
         let (reply, answer) = mpsc::sync_channel(1);
         let job: Job = Box::new(move |store| {
             let _ = reply.send(write(store));
@@ -194,6 +211,7 @@ impl StoreOwner {
 
     /// Runs `read` on one of the pooled `query_only` connections.
     pub fn read<T>(&self, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        self.same_database()?;
         let db = {
             let mut idle = self.pool.idle.lock().unwrap_or_else(|e| e.into_inner());
             loop {

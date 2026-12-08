@@ -339,7 +339,7 @@ fn settle(home: &Path) {
         .unwrap();
 }
 
-#[allow(dead_code)]
+/// The TypeScript reader's view of a task, for the compatibility tests.
 fn ts_read(home: &Path, id: &str) -> serde_json::Value {
     let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/tasks/store.ts");
     let code = format!(

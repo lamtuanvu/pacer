@@ -27,7 +27,8 @@ pub use publish::{PublishReport, publish, publish_config_change};
 pub use record::{TaskRecord, TaskState};
 pub use retention::{PruneResult, PrunedTask};
 pub use task::{
-    ImportReport, JSON_IMPORT_MARKER, SCHEMA_VERSION, StoreError, TaskFilter, TaskLogReader,
-    TaskStore, awaits_answer, is_task_id, retention_eligible, settled_at,
+    ImportReport, JSON_IMPORT_MARKER, JSON_RECOVERY_PREFIX, SCHEMA_VERSION, StoreError, TaskFilter,
+    TaskLogReader, TaskStore, awaits_answer, is_task_id, recover_from_json, retention_eligible,
+    settled_at,
 };
 pub use transition::Transition;

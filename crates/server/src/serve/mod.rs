@@ -1201,20 +1201,17 @@ pub async fn run_serve(
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
     // Core-off, this process owns tasks.db (design §3.3): the writer, the
-    // readers and the one-time JSON import run here, before any request.
+    // readers and the one-time JSON import run here, before any request. A
+    // store that cannot open (an I/O error during the import, or a database
+    // that needs the explicit recovery) stops the start: serving without the
+    // owner would answer from short-lived stores that fail the same way.
     let _task_store = if core_off {
         let home = ctx.pacer_home.clone();
-        match tokio::task::spawn_blocking(move || pacer_store::StoreOwner::install(home)).await {
-            Ok(Ok(owner)) => Some(owner),
-            Ok(Err(error)) => {
-                eprintln!("pacer: task store: {error}");
-                None
-            }
-            Err(error) => {
-                eprintln!("pacer: task store: {error}");
-                None
-            }
-        }
+        let owner = tokio::task::spawn_blocking(move || pacer_store::StoreOwner::install(home))
+            .await
+            .map_err(io::Error::other)?
+            .map_err(|error| io::Error::other(format!("task store: {error}")))?;
+        Some(owner)
     } else {
         None
     };

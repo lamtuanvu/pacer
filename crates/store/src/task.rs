@@ -47,6 +47,19 @@ pub enum StoreError {
         from: String,
         to: String,
     },
+    /// `tasks.db` does not record the one-time import but the import marker
+    /// says it ran: the database was lost, moved aside or replaced.
+    #[error(
+        "state/tasks.db does not record the one-time task import, but state/json-import.json says it ran: \
+the database was lost, moved aside or replaced. The task JSON is frozen at the cutover, so pacer \
+will not rebuild from it on its own. Stop pacer, then restore state/tasks.db from a backup, or run \
+`pacer-store-recover <PACER_HOME>` to rebuild it from the JSON copies with every queued or running \
+task stopped"
+    )]
+    ImportRecoveryRequired,
+    /// `state/tasks.db` was replaced under a running store owner.
+    #[error("state/tasks.db was replaced while pacer was running; restart pacer")]
+    DatabaseReplaced,
     #[error("process-wide task import tracking lock was poisoned")]
     ImportTrackingPoisoned,
 }
@@ -87,12 +100,36 @@ pub fn is_task_id(id: &str) -> bool {
 fn number(value: Option<&Value>) -> Option<f64> {
     value?.as_f64().filter(|v| v.is_finite())
 }
+/// A double as JavaScript `JSON.stringify` writes it: a whole value below
+/// 1e21 in magnitude is an integer (`600`, not `600.0`; `-0` is `0`; above
+/// 2^53 the double's shortest digits padded with zeros, as JavaScript prints
+/// them). Fractions and larger magnitudes stay doubles.
+pub(crate) fn js_number(n: f64) -> Value {
+    if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e21 {
+        if n == 0.0 {
+            return json!(0);
+        }
+        // Rust's `Display` for f64 prints the shortest round-trip digits
+        // without an exponent, as JavaScript does below 1e21.
+        let digits = n.to_string();
+        if let Ok(i) = digits.parse::<i64>() {
+            return json!(i);
+        }
+        if let Ok(u) = digits.parse::<u64>() {
+            return json!(u);
+        }
+    }
+    json!(n)
+}
+
+/// Normalises an imported copy's numbers as `JSON.stringify(JSON.parse(..))`
+/// would: every number becomes a double, then is written back as JavaScript
+/// prints it.
 fn import_numbers(value: &mut Value) {
     match value {
         Value::Number(n) => {
             if let Some(n) = n.as_f64() {
-                // JSON.parse uses doubles; JSON.stringify writes negative zero as 0.
-                *value = if n == 0.0 { json!(0) } else { json!(n) };
+                *value = js_number(n);
             }
         }
         Value::Array(values) => values.iter_mut().for_each(import_numbers),
@@ -287,7 +324,10 @@ mod selection;
 
 #[path = "json_import.rs"]
 pub(crate) mod json_import;
-pub use json_import::{ImportReport, MARKER as JSON_IMPORT_MARKER};
+pub use json_import::{
+    ImportReport, MARKER as JSON_IMPORT_MARKER, RECOVERY_PREFIX as JSON_RECOVERY_PREFIX,
+    recover as recover_from_json,
+};
 
 /// `PRAGMA user_version` of a store this binary has opened (design §3.3).
 pub const SCHEMA_VERSION: i64 = 1;
@@ -396,8 +436,14 @@ pub struct TaskFilter<'a> {
     pub query: Option<&'a str>,
 }
 impl TaskStore {
+    /// Opens the store and runs the one-time JSON import if the database does
+    /// not record it yet. Refuses ([`StoreError::ImportRecoveryRequired`]) a
+    /// database without the import while the import marker exists.
     pub fn open(home: impl AsRef<Path>) -> Result<Self> {
-        let home = home.as_ref().to_path_buf();
+        Self::open_with(home.as_ref(), true)
+    }
+    fn open_with(home: &Path, import: bool) -> Result<Self> {
+        let home = home.to_path_buf();
         private_dir(&home.join("state"))?;
         let path = home.join("state/tasks.db");
         drop(private_file(&path)?);
@@ -446,7 +492,9 @@ impl TaskStore {
         selection::ensure_index(&db)?;
         // Forward migration (design §7): the one-time JSON import, then
         // `user_version=1`. Neither runs again on this database.
-        json_import::ensure(&mut db, &home)?;
+        if import {
+            json_import::ensure(&mut db, &home)?;
+        }
         let inode = file_inode(&path)?;
         Ok(Self {
             home,
@@ -455,6 +503,10 @@ impl TaskStore {
             inode,
         })
     }
+    /// The inode of `state/tasks.db` this store opened.
+    pub(crate) fn inode(&self) -> u64 {
+        self.inode
+    }
     pub(crate) fn refresh(&mut self) -> Result<()> {
         let current = match file_inode(&self.home.join("state/tasks.db")) {
             Ok(inode) => Some(inode),
@@ -462,15 +514,18 @@ impl TaskStore {
             Err(e) => return Err(e.into()),
         };
         if current != Some(self.inode) {
+            // Reopening runs `ensure`, which refuses a replacement database
+            // that does not record the import instead of importing again.
             let generation = self.generation + 1;
             *self = Self::open(&self.home)?;
             self.generation = generation;
         }
         Ok(())
     }
-    /// Run the JSON import pass again, ignoring the marker, and return the
-    /// number of rows the revision guard accepted. Read-only on JSON; for
-    /// explicit recovery and tests, never a request path.
+    /// Run the JSON import pass again over an open store, ignoring the
+    /// marker, and return the number of rows the revision guard accepted.
+    /// Read-only on JSON; for tests, never a request path. The operator
+    /// recovery of a lost database is [`json_import::recover`].
     pub fn reconcile_json(&mut self) -> Result<usize> {
         self.refresh()?;
         Ok(json_import::run(&mut self.db, &self.home)?.imported)
@@ -593,8 +648,12 @@ impl TaskStore {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         records.into_iter().map(|s| parse_record(&s)).collect()
     }
-    /// Store a record as given: the seed path for fixtures and for records a
-    /// caller built in another state. A new delegated task uses [`Self::create`].
+    /// Store a record as given, without the transition table: the seed path
+    /// for fixtures and probes only. Production code creates with
+    /// [`Self::create`] / [`Self::create_with`] and changes state through the
+    /// checked update paths; hidden from the docs so later slices do not
+    /// reach for it.
+    #[doc(hidden)]
     pub fn insert(&mut self, task: &Value, now: f64) -> Result<()> {
         self.insert_with(task, now, |_| Ok(()))
     }
@@ -616,6 +675,8 @@ impl TaskStore {
     }
     /// Admit related domain rows under the task insert's IMMEDIATE transaction.
     /// A rejected admission rolls the insert back. No JSON copy is written (A5).
+    /// Seed path only, like [`Self::insert`].
+    #[doc(hidden)]
     pub fn insert_with(
         &mut self,
         task: &Value,
@@ -847,7 +908,7 @@ impl TaskStore {
             let settles = |state: &str| TERMINAL.contains(&state) && state != "needs_input";
             let terminal = settles(state);
             if terminal && !settles(prior.as_str()) {
-                task["settledAt"] = json!(now);
+                task["settledAt"] = js_number(now);
             }
             if !terminal {
                 task.as_object_mut()
@@ -905,12 +966,12 @@ fn current_seconds() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 #[cfg(unix)]
-fn file_inode(path: &Path) -> io::Result<u64> {
+pub(crate) fn file_inode(path: &Path) -> io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
     Ok(fs::metadata(path)?.ino())
 }
 #[cfg(not(unix))]
-fn file_inode(path: &Path) -> io::Result<u64> {
+pub(crate) fn file_inode(path: &Path) -> io::Result<u64> {
     Ok(fs::metadata(path)?.len())
 }
 pub fn retention_eligible(task: &Value, days: i64, now: f64) -> bool {

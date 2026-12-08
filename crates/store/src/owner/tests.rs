@@ -165,3 +165,36 @@ fn installs_racing_on_one_home_end_with_one_registered_owner() {
     let installed = StoreOwner::installed(home.path()).unwrap();
     assert!(owners.iter().any(|owner| Arc::ptr_eq(owner, &installed)));
 }
+
+/// Readers and the writer stop serving once `state/tasks.db` is replaced:
+/// neither a restored copy nor a lost database is answered from the old file.
+#[test]
+fn a_replaced_database_stops_reads_and_writes() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let owner = StoreOwner::open(h).unwrap();
+    owner
+        .write(|store| store.create(&task(1, "queued"), 1000.0))
+        .unwrap();
+    let id = task(1, "queued")["id"].as_str().unwrap().to_owned();
+    assert!(owner.read_task(&id).unwrap().is_some());
+    // A copy restored over the live file (new inode, same contents).
+    std::fs::copy(h.join("state/tasks.db"), h.join("state/restored.db")).unwrap();
+    std::fs::rename(h.join("state/restored.db"), h.join("state/tasks.db")).unwrap();
+    assert!(matches!(
+        owner.read_task(&id).unwrap_err(),
+        StoreError::DatabaseReplaced
+    ));
+    assert!(matches!(
+        owner
+            .write(|store| store.create(&task(2, "queued"), 1000.0))
+            .unwrap_err(),
+        StoreError::DatabaseReplaced
+    ));
+    // A deleted database is refused the same way.
+    std::fs::remove_file(h.join("state/tasks.db")).unwrap();
+    assert!(matches!(
+        owner.read_task(&id).unwrap_err(),
+        StoreError::DatabaseReplaced
+    ));
+}

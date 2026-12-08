@@ -8,7 +8,15 @@
 //! a crash mid-import leaves version 0 and the next open imports again; the
 //! revision guard makes that idempotent. The version lives in the database
 //! itself, so a second open of the same database never reads JSON again, and a
-//! database moved aside is re-imported from whatever JSON copies exist.
+//! database without the import while `state/json-import.json` exists (lost,
+//! moved aside or replaced) is refused with
+//! [`StoreError::ImportRecoveryRequired`], never re-imported implicitly.
+//!
+//! Recovery is an explicit operator step: [`recover`], run by the internal
+//! `pacer-store-recover <PACER_HOME>` binary of this crate while pacer is
+//! stopped. It imports the frozen copies with every queued or running record
+//! forced to `stopped` (nothing is dispatched again), records itself in
+//! `state/json-recovery-<ms>.json` and leaves the import marker as it is.
 //!
 //! JSON is only read: it is never written, renamed or deleted. Corrupt or
 //! invalid copies are reported on stderr and in the marker, and left in place;
@@ -31,6 +39,9 @@ pub struct ImportReport {
     pub imported: usize,
     /// Copies left unread because they are corrupt or invalid, relative to the home.
     pub corrupt: Vec<String>,
+    /// Task rows in the database after the pass (a resumed import counts
+    /// earlier passes here, not in `imported`).
+    pub rows: i64,
 }
 
 /// The marker as written, or None when it is absent or unreadable. It records
@@ -55,9 +66,18 @@ pub fn has_candidates(home: &Path) -> io::Result<bool> {
 
 /// Runs the import unless the database says it finished, then records it.
 /// Returns the report of the pass, or None when there was nothing to do.
+///
+/// A database without the import while the marker says it ran was lost,
+/// moved aside or replaced. The JSON is frozen at the cutover, so importing it
+/// again would revert every later change and bring finished tasks back as
+/// queued or running: the open is refused instead, naming the recovery
+/// ([`recover`]).
 pub(crate) fn ensure(db: &mut Connection, home: &Path) -> Result<Option<ImportReport>> {
     if done(db)? {
         return Ok(None);
+    }
+    if fs::symlink_metadata(home.join(MARKER)).is_ok() {
+        return Err(StoreError::ImportRecoveryRequired);
     }
     let report = run(db, home)?;
     db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -69,8 +89,49 @@ pub(crate) fn ensure(db: &mut Connection, home: &Path) -> Result<Option<ImportRe
     Ok(Some(report))
 }
 
+/// Where an explicit recovery records itself; the import marker is never
+/// overwritten.
+pub const RECOVERY_PREFIX: &str = "state/json-recovery-";
+
+/// The explicit operator recovery for a lost `tasks.db` (see [`ensure`]):
+/// imports the frozen JSON copies into a database that does not record the
+/// import, with every `queued` or `running` record forced to `stopped` (so
+/// nothing is dispatched again) and annotated `recoveredFromJson`. Writes its
+/// own `state/json-recovery-<ms>.json` and leaves `state/json-import.json`
+/// as it is. Refuses a database that already records the import.
+pub fn recover(home: &Path, now: f64) -> Result<ImportReport> {
+    let mut store = TaskStore::open_with(home, false)?;
+    let db = &mut store.db;
+    if done(db)? {
+        return Err(StoreError::Admission(
+            "tasks.db already records the task import; there is nothing to recover".into(),
+        ));
+    }
+    let report = run_with(db, home, Some(now))?;
+    db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    let name = format!("{RECOVERY_PREFIX}{}.json", (now * 1000.0) as i64);
+    write_record(home, &name, &report, Some(now))?;
+    Ok(report)
+}
+
 /// One full pass over every candidate copy. Read-only on JSON.
 pub(crate) fn run(db: &mut Connection, home: &Path) -> Result<ImportReport> {
+    run_with(db, home, None)
+}
+
+/// Forces a live record to `stopped` for a recovery at `at`.
+fn stop_recovered(task: &mut Value, at: f64) {
+    let state = field(task, "state").unwrap_or_default().to_owned();
+    if state == "queued" || state == "running" {
+        task["state"] = json!("stopped");
+        task["recoveredFromJson"] = json!({"at": js_number(at), "state": state});
+        if task.get("settledAt").is_none_or(Value::is_null) {
+            task["settledAt"] = js_number(at);
+        }
+    }
+}
+
+fn run_with(db: &mut Connection, home: &Path, recovery: Option<f64>) -> Result<ImportReport> {
     let files = candidates(home)?;
     let mut report = ImportReport {
         files: files.len(),
@@ -90,7 +151,12 @@ pub(crate) fn run(db: &mut Connection, home: &Path) -> Result<ImportReport> {
                 )
             })?;
             match parsed {
-                Ok(Some(row)) => rows.push(row),
+                Ok(Some(mut row)) => {
+                    if let Some(at) = recovery {
+                        stop_recovered(&mut row.0, at);
+                    }
+                    rows.push(row)
+                }
                 Ok(None) => (),
                 Err(reason) => {
                     let name = path
@@ -130,6 +196,7 @@ pub(crate) fn run(db: &mut Connection, home: &Path) -> Result<ImportReport> {
         db.pragma_update(None, "synchronous", "NORMAL")?;
         report.imported += committed?;
     }
+    report.rows = db.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?;
     Ok(report)
 }
 
@@ -155,7 +222,9 @@ fn candidates(home: &Path) -> io::Result<Vec<(String, PathBuf)>> {
                 continue;
             }
             let path = task.path().join(format!("{id}.json"));
-            if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+            // Anything at the path is a candidate; `candidate` follows a
+            // symlink and reports what is not a regular file.
+            if fs::symlink_metadata(&path).is_ok() {
                 out.push((id, path));
             }
         }
@@ -170,7 +239,13 @@ fn read_dir_if_present(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(io::Error::new(
             e.kind(),
-            format!("task import cannot list {}: {e}", dir.display()),
+            format!(
+                "task import cannot list {}: {e}",
+                dir.file_name().map_or_else(
+                    || dir.display().to_string(),
+                    |n| n.to_string_lossy().into_owned()
+                )
+            ),
         )),
     }
 }
@@ -183,9 +258,17 @@ type Parsed = std::result::Result<Option<(Value, f64)>, String>;
 /// so `user_version` stays 0 and the next open retries instead of dropping the
 /// task for good.
 fn candidate(id: &str, path: &Path) -> io::Result<Parsed> {
-    let metadata = match fs::symlink_metadata(path) {
+    // Follows a symlink to a regular file, as TypeScript's statSync does; a
+    // dangling one reads as a vanished copy... unless the link itself exists.
+    let metadata = match fs::metadata(path) {
         Ok(m) => m,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Ok(None)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Ok(if fs::symlink_metadata(path).is_ok() {
+                Err("dangling symlink".into())
+            } else {
+                Ok(None)
+            });
+        }
         Err(e) => return Err(e),
     };
     if !metadata.is_file() {
@@ -201,7 +284,9 @@ fn candidate(id: &str, path: &Path) -> io::Result<Parsed> {
 }
 
 fn parse(id: &str, bytes: &[u8], mtime: f64) -> Parsed {
-    let mut task: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    // TypeScript reads the copy as UTF-8 with replacement characters.
+    let text = String::from_utf8_lossy(bytes);
+    let mut task: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if !task.is_object() {
         return Err("not an object".into());
     }
@@ -218,15 +303,29 @@ fn parse(id: &str, bytes: &[u8], mtime: f64) -> Parsed {
 }
 
 fn write_marker(home: &Path, report: &ImportReport) -> Result<()> {
+    write_record(home, MARKER, report, None)
+}
+
+fn write_record(
+    home: &Path,
+    name: &str,
+    report: &ImportReport,
+    recovered: Option<f64>,
+) -> Result<()> {
     private_dir(&home.join("state"))?;
-    let marker = json!({
+    let mut marker = json!({
         "version": 1,
         "completedAt": current_seconds(),
         "files": report.files,
         "imported": report.imported,
+        "rows": report.rows,
         "corrupt": report.corrupt,
     });
-    crate::file::atomic(&home.join(MARKER), &crate::file::json_bytes(&marker)?)?;
+    if let Some(at) = recovered {
+        marker["recoveredAt"] = js_number(at);
+        marker["stoppedLive"] = json!(true);
+    }
+    crate::file::atomic(&home.join(name), &crate::file::json_bytes(&marker)?)?;
     Ok(())
 }
 

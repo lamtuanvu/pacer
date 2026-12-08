@@ -2,6 +2,7 @@
 //! S1.1 scenarios: the Rust task store owns `tasks.db` with the core off.
 //!
 //! F1: the first core-off start imports a TypeScript home once and never touches its JSON.
+//! F1 (B1): a lost `tasks.db` stops the start until the explicit recovery rebuilds it.
 //! F3: an import killed part-way completes on the next start, without loss or duplicates.
 //! W8 (read part): `task.list`, `task.get` and `task.log` answer natively, on a fresh home too.
 //! K2 (restore part): `task.prune` archives a reviewed, settled task and `task.restore` undoes it.
@@ -178,6 +179,55 @@ fn f1_the_first_core_off_start_imports_a_typescript_home_once() {
         fs::read(home.join("state/json-import.json")).unwrap(),
         first
     );
+    assert!(!sb.marker_present());
+}
+
+/// After the import, a lost `tasks.db` stops the core-off start instead of
+/// rebuilding from the JSON frozen at the cutover (which would bring finished
+/// tasks back as queued or running). The explicit recovery
+/// (`pacer_store::recover_from_json`, the `pacer-store-recover` command) then
+/// rebuilds it with live tasks stopped, and the next start serves it.
+#[test]
+fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
+    let sb = off();
+    let home = sb.pacer_home();
+    put(
+        &home.join(format!("tasks/{}.json", id(1))),
+        &record(&sb, 1, 1, "running"),
+    );
+    put(
+        &home.join(format!("tasks/{}.json", id(2))),
+        &record(&sb, 2, 2, "done"),
+    );
+    {
+        let service = sb.serve();
+        assert_eq!(listed(&sb, &service), vec![id(1), id(2)]);
+    }
+    let first = fs::read(home.join("state/json-import.json")).unwrap();
+    for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
+        let _ = fs::remove_file(home.join("state").join(name));
+    }
+    let refused = sb.cli(&["serve", "--port", "0"]);
+    assert_ne!(refused.code, 0, "serve started on a lost database");
+    assert!(
+        refused.stderr.contains("pacer-store-recover"),
+        "{}",
+        refused.stderr
+    );
+
+    // The recovery refuses a database that records the import, so its
+    // success also shows the refused start imported nothing.
+    let report = pacer_store::recover_from_json(&home, now()).unwrap();
+    assert_eq!((report.imported, report.rows), (2, 2), "{report:?}");
+    assert_eq!(
+        fs::read(home.join("state/json-import.json")).unwrap(),
+        first
+    );
+    let service = sb.serve();
+    let one = result(&sb, &service, "task.get", json!({"id": id(1)}));
+    assert_eq!(one["state"], "stopped", "{one}");
+    let two = result(&sb, &service, "task.get", json!({"id": id(2)}));
+    assert_eq!(two["state"], "done", "{two}");
     assert!(!sb.marker_present());
 }
 

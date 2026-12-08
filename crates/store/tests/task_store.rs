@@ -503,6 +503,8 @@ fn importing_copies_the_rows_already_hold_changes_no_row() {
             .unwrap()
             .execute_batch("PRAGMA user_version=0")
             .unwrap();
+        // A TypeScript release never wrote the Rust import marker.
+        fs::remove_file(home.join(pacer_store::JSON_IMPORT_MARKER)).unwrap();
     }
     let changes_before: i64 = rusqlite::Connection::open(home.join("state/tasks.db"))
         .unwrap()
@@ -577,8 +579,11 @@ fn json_written_after_the_import_is_not_read_on_reopen() {
     assert!(store.read(ID).unwrap().is_none());
 }
 
+/// A replaced `tasks.db` (new inode, no import recorded) is refused while the
+/// import marker says the import ran: the frozen JSON is never re-imported
+/// implicitly. A home with no marker (a TypeScript release's) still imports.
 #[test]
-fn open_after_inode_change_imports() {
+fn open_after_inode_change_refuses_to_rebuild_from_json() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().to_path_buf();
     TaskStore::open(&home).unwrap();
@@ -599,6 +604,11 @@ fn open_after_inode_change_imports() {
     fs::remove_file(home.join("state/tasks.db")).unwrap();
     let _ = fs::remove_file(home.join("state/tasks.db-wal"));
     let _ = fs::remove_file(home.join("state/tasks.db-shm"));
+    assert!(matches!(
+        TaskStore::open(&home).err().unwrap(),
+        StoreError::ImportRecoveryRequired
+    ));
+    fs::remove_file(home.join(pacer_store::JSON_IMPORT_MARKER)).unwrap();
     let mut reopened = TaskStore::open(&home).unwrap();
     assert_eq!(reopened.read(ID).unwrap().unwrap()["rev"], 1);
 }
@@ -1125,4 +1135,76 @@ fn a_typescript_archive_restored_natively_prunes_again_and_keeps_its_json() {
     fs::write(archive.join("other"), b"x").unwrap();
     assert!(store.prune(1, false, 100_004.0).is_err());
     assert!(log.exists());
+}
+
+/// A prune into an archive that keeps TypeScript's `<id>.json` which crashed
+/// after moving some of its files is completed by the next prune, not stalled
+/// as a conflict; a moved copy that differs from its source still conflicts.
+#[test]
+fn a_prune_that_crashed_part_way_into_a_json_archive_is_completed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = TaskStore::open(dir.path()).unwrap();
+    let mut settled = task();
+    settled["state"] = json!("done");
+    settled["settledAt"] = json!(1100.0);
+    settled["review"] = json!({"at":1100.0});
+    store.insert(&settled, 1100.0).unwrap();
+    fs::create_dir_all(dir.path().join("tasks")).unwrap();
+    let log = dir.path().join(format!("tasks/{ID}.log"));
+    let result = dir.path().join(format!("tasks/{ID}.result.json"));
+    fs::write(&log, b"log text\n").unwrap();
+    fs::write(&result, b"{\"ok\":true}").unwrap();
+    let archive = store.prune(1, false, 100_000.0).unwrap().tasks[0]
+        .archive_path
+        .clone();
+    let json_copy = archive.join(format!("{ID}.json"));
+    fs::write(&json_copy, b"{\"id\":\"ts copy\"}").unwrap();
+    store.restore(ID, 100_001.0).unwrap();
+    // The crashed prune moved the result copy in, then died before the log.
+    fs::copy(&result, archive.join(format!("{ID}.result.json"))).unwrap();
+    let again = store.prune(1, false, 100_002.0).unwrap();
+    assert_eq!(again.tasks.len(), 1);
+    assert!(!log.exists() && !result.exists());
+    assert!(archive.join(format!("{ID}.log.gz")).exists());
+    assert_eq!(
+        fs::read(archive.join(format!("{ID}.result.json"))).unwrap(),
+        b"{\"ok\":true}"
+    );
+    assert_eq!(fs::read(&json_copy).unwrap(), b"{\"id\":\"ts copy\"}");
+    // A leftover that differs from its source is a conflict.
+    store.restore(ID, 100_003.0).unwrap();
+    fs::write(archive.join(format!("{ID}.result.json")), b"other").unwrap();
+    assert!(store.prune(1, false, 100_004.0).is_err());
+    assert!(log.exists() && result.exists());
+}
+
+/// The log stream's reader refuses a lost database after the import the same
+/// way the store does, instead of answering "no such task".
+#[test]
+fn the_log_reader_refuses_a_lost_database_after_the_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::create_dir_all(home.join("tasks")).unwrap();
+    fs::write(
+        home.join(format!("tasks/{ID}.json")),
+        serde_json::to_vec(&task()).unwrap(),
+    )
+    .unwrap();
+    drop(TaskStore::open(home).unwrap());
+    let reader = pacer_store::TaskLogReader::open(home).unwrap();
+    assert!(reader.read(ID).unwrap().is_some());
+    for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
+        let _ = fs::remove_file(home.join("state").join(name));
+    }
+    assert!(matches!(
+        reader.read(ID).unwrap_err(),
+        StoreError::ImportRecoveryRequired
+    ));
+    assert!(matches!(
+        pacer_store::TaskLogReader::open(home)
+            .unwrap()
+            .read(ID)
+            .unwrap_err(),
+        StoreError::ImportRecoveryRequired
+    ));
 }

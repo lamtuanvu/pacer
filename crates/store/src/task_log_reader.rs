@@ -103,6 +103,9 @@ impl Reader {
                 Some(db) if self.current_schema => json_import::done(db)?,
                 _ => false,
             };
+            if !done && fs::symlink_metadata(home.join(json_import::MARKER)).is_ok() {
+                return Err(StoreError::ImportRecoveryRequired);
+            }
             if !done && json_import::has_candidates(home)? {
                 return Err(StoreError::CompatibilityRequired);
             }
