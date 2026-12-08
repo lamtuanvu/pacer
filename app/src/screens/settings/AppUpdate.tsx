@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { appUpdateView, type AppUpdateState } from "../../../../src/view-model/app-update";
+import { appUpdateView, type AppUpdateState, type ShellAppUpdate } from "../../../../src/view-model/app-update";
+
 import { configureAppUpdate, readAppUpdate, runAppUpdate, watchAppUpdate, type AppUpdateCommand, type DesktopUpdateConnection } from "../../data/desktop";
 import { platform } from "../../platform";
 import type { ConfigData } from "../../model/strategy";
@@ -12,17 +13,32 @@ import { time, useResource } from "./shared";
 import type { ServiceWork } from "./RunningWork";
 import { ServiceTakeoverOffer, useDesktopUpdateConnection } from "./DesktopUpdateConnection";
 import { UpdateChannel } from "./UpdateChannel";
+import { followAppUpdate } from "../../tray/app-update";
+
+
+/**
+ * Follows the shell's updater for Settings. An announced state is newer than the first read's
+ * answer, so a slow read never puts back a state the shell has left (as the tray does).
+ */
+export function followSettingsAppUpdate(change: (state: AppUpdateState | null) => void, read = readAppUpdate, watch = watchAppUpdate): () => void {
+  return followAppUpdate(state => { if (state !== "loading") change(state); }, read, watch);
+}
 
 /** The shell's update state, kept current by its `app-update` event. Null until read, or when the shell has no updater. */
 export function useAppUpdate(): { state: AppUpdateState | null; loaded: boolean; set(next: AppUpdateState | null): void } {
   const [value, setValue] = useState<{ state: AppUpdateState | null; loaded: boolean }>({ state: null, loaded: false });
-  useEffect(() => {
-    let active = true, stop: (() => void) | undefined;
-    void readAppUpdate().then(state => { if (active) setValue({ state, loaded: true }); });
-    void watchAppUpdate(state => { if (active) setValue({ state, loaded: true }); }).then(unlisten => { if (active) stop = unlisten; else unlisten(); });
-    return () => { active = false; stop?.(); };
-  }, []);
+  useEffect(() => followSettingsAppUpdate(state => setValue({ state, loaded: true })), []);
   return { ...value, set: next => { if (next) setValue({ state: next, loaded: true }); } };
+}
+
+/**
+ * The shell's updater as indicators read it (`updateIndicator`): `"loading"` until a desktop shell answers,
+ * `null` in a browser or a shell without its own updater. `initial` stands in until the shell answers.
+ */
+export function useShellAppUpdate(initial?: ShellAppUpdate): ShellAppUpdate {
+  const app = useAppUpdate();
+  if (app.loaded) return app.state;
+  return initial !== undefined ? initial : platform.desktop ? "loading" : null;
 }
 
 function RunningCount({ children }: { children: (running: number) => preact.ComponentChildren }) {

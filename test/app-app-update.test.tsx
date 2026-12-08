@@ -3,7 +3,11 @@ import { renderToString } from "preact-render-to-string";
 import { TaskContext } from "../app/src/screens/task-shared";
 import { initialState } from "../app/src/data/store";
 import { emptySnapshot } from "../src/link/envelope";
-import { AppUpdateSection } from "../app/src/screens/settings/AppUpdate";
+import { AppUpdateSection, followSettingsAppUpdate } from "../app/src/screens/settings/AppUpdate";
+import { SettingsGeneral } from "../app/src/screens/settings/General";
+import { settingsAttention } from "../app/src/settings-pages";
+import { desktopUpdateIndicator } from "../src/view-model/updates";
+import { adoptionStatus, desktopStatus } from "./fixtures/desktop-update/status";
 import { readAppUpdate, runAppUpdate, configureAppUpdate, watchAppUpdate } from "../app/src/platform/native";
 import type { AppUpdateState } from "../src/view-model/app-update";
 
@@ -87,4 +91,67 @@ test("the platform functions call the shell's commands and tolerate a shell with
   expect(await readAppUpdate({} as never)).toBeNull();
   expect(await readAppUpdate({ __TAURI__: { core: { invoke: async () => { throw Error("unknown command"); } } } } as never)).toBeNull();
   await expect(runAppUpdate("check", {} as never)).rejects.toThrow("App updates unavailable");
+});
+
+test("Settings never lets the first read's slower answer replace a newer announced state", async () => {
+  const seen: (AppUpdateState | null)[] = [];
+  let announce!: (state: AppUpdateState) => void, answer!: (state: AppUpdateState | null) => void, unlistened = 0;
+  const stop = followSettingsAppUpdate(state => seen.push(state),
+    () => new Promise(resolve => { answer = resolve; }),
+    async change => { announce = change; return () => { unlistened++; }; });
+  // The read was issued while checking; the check finished before the read answered.
+  const upToDate = { ...base, phase: "upToDate" as const };
+  announce(upToDate);
+  answer({ ...base, phase: "checking" });
+  await Bun.sleep(0);
+  expect(seen).toEqual([upToDate]);
+  stop();
+  expect(unlistened).toBe(1);
+  // A shell without the updater still answers once, with null.
+  const none: (AppUpdateState | null)[] = [];
+  followSettingsAppUpdate(state => none.push(state), async () => null, async () => { throw Error("not allowed"); });
+  await Bun.sleep(0);
+  expect(none).toEqual([null]);
+});
+
+// The bridge service reports an app older than itself as an error meant for 0.22.x apps (ADR 0034).
+const olderApp = [desktopStatus({ phase: "error", actions: [], error: { code: "app_older_than_service", message: "This pacer app is older than its service and can't update itself.", hint: "Get the latest pacer app" } })];
+
+test("Settings attention follows the app's own updater, and an older shell keeps the service's", () => {
+  const snapshot = { ...emptySnapshot(), desktopUpdates: olderApp };
+  const service = desktopUpdateIndicator(olderApp)!;
+  expect(service.tone).toBe("bad");
+  // An older shell (no updater of its own): the service's status, as before.
+  expect(settingsAttention(snapshot, null)).toMatchObject({ app: { label: service.label, tone: "bad" } });
+  expect(settingsAttention(snapshot, null, null).app?.label).toBe(service.label);
+  // A self-updating app: the service's guidance for older apps is noise.
+  expect(settingsAttention(snapshot, null, base).app).toBeUndefined();
+  expect(settingsAttention(snapshot, null, "loading").app).toBeUndefined();
+  expect(settingsAttention(snapshot, null, { ...base, phase: "available", version: "1.1.0" }).app).toMatchObject({ label: "Update available", tone: "info" });
+  // A service adoption that needs attention still comes from the service.
+  const adopting = [desktopStatus({ adoption: adoptionStatus({ phase: "recovery-failed" }) })];
+  expect(settingsAttention({ ...emptySnapshot(), desktopUpdates: adopting }, null, base).app?.label).toBe("Service recovery needs attention");
+});
+
+test("the Settings overview reads the app's update from the app on a new shell and from the service on an older one", () => {
+  const state = { ...initialState(), connected: true, snapshot: { ...emptySnapshot(), desktopUpdates: olderApp }, features: { readModel: true, ops: new Set<string>() } };
+  const overview = (appUpdate?: AppUpdateState | null) => renderToString(
+    <TaskContext.Provider value={{ api, state } as never}><SettingsGeneral initialData={{ appUpdate }}/></TaskContext.Provider>);
+  const service = desktopUpdateIndicator(olderApp)!.label;
+  expect(overview(undefined)).toContain(service);
+  expect(overview(null)).toContain(service);
+  expect(overview(base)).not.toContain(service);
+  expect(overview({ ...base, phase: "available", version: "1.1.0" })).toContain("Update available");
+});
+
+test("the tray shows the app's update with no service snapshot", async () => {
+  const { Tray } = await import("../app/src/tray/Tray");
+  const { createTrayIpc } = await import("../app/src/tray/ipc");
+  const ipc = createTrayIpc({ location: { assign() {} } });
+  const tray = (appUpdate: AppUpdateState | null) => renderToString(<Tray api={api as never} ipc={ipc} snapshot={null} appUpdate={appUpdate}/>);
+  const offline = tray({ ...base, phase: "available", version: "1.1.0" });
+  expect(offline).toContain("Update available");
+  expect(tray({ ...base, phase: "failed", version: "1.1.0", failure: { kind: "network", message: "x" } })).toContain("Update didn't finish");
+  expect(tray(base)).not.toContain("Update available");
+  expect(tray(null)).not.toContain("Update");
 });

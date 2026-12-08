@@ -1,8 +1,8 @@
 import { agentInfo, markAgent } from "../../../src/view-model/agents";
 import { policyCaption } from "../../../src/view-model/words";
 import { usageView, windowWords, resetWords } from "../../../src/view-model/usage";
-import { desktopUpdateIndicator } from "../../../src/view-model/updates";
-import { appUpdateAttention, appUpdateView, type AppUpdateState } from "../../../src/view-model/app-update";
+import { updateIndicator, type ShellAppUpdate } from "../../../src/view-model/app-update";
+
 import { OutcomeError } from "../../../src/view-model/run-gate";
 import { settingsPath } from "../router";
 import type { Action } from "../../../src/attention/types";
@@ -75,21 +75,13 @@ export function offExecutorLabel(executor: ExecutorRow): string {
   return `${name}: ${reason || "unable to take work"}`;
 }
 /** `null`: this shell has no updater of its own. `"loading"`: not answered yet, so nothing is claimed. */
-export type TrayAppUpdate = AppUpdateState | "loading" | null;
-/** A service adoption is the service's own flow: read it without the record's update fields. */
-function adoptionIndicator(updates: ClientSnapshot["desktopUpdates"]) {
-  return desktopUpdateIndicator(updates?.filter(item => item.adoption).map(item => ({ ...item, phase: "idle" as const, target: null, error: null })));
-}
+export type TrayAppUpdate = ShellAppUpdate;
 /**
  * The popover's update row. With the app's own updater (ADR 0034) the update comes from the app and only a
  * service adoption from the service; an older shell keeps the service's status.
  */
 export function trayUpdate(updates: ClientSnapshot["desktopUpdates"], app: TrayAppUpdate = null) {
-  if (!app) return desktopUpdateIndicator(updates);
-  const adoption = adoptionIndicator(updates);
-  if (app === "loading" || !appUpdateAttention(app)) return adoption;
-  const { label, tone, glyph } = appUpdateView(app);
-  return adoption && (adoption.tone === "bad" || tone !== "bad") ? adoption : { label, tone, glyph, route: "/settings/updates" };
+  return updateIndicator(updates, app);
 }
 export function trayModel(snapshot: ClientSnapshot, activity: ActivityEntry[] = [], appUpdate: TrayAppUpdate = null) {
   const attention = needsYou(snapshot, { repo: null });

@@ -31,7 +31,8 @@ import { Card } from "../../ds/Patterns";
 import { UsageMeter } from "../../ds/UsageMeter";
 import { modeWords, toneFor } from "../../../../src/view-model/words";
 import { StatusDot } from "../../ds/StatusDot";
-import { desktopUpdateIndicator } from "../../../../src/view-model/updates";
+import { updateIndicator, type ShellAppUpdate } from "../../../../src/view-model/app-update";
+import { useShellAppUpdate } from "./AppUpdate";
 import { DiagnosticsSection } from "./Diagnostics";
 import { PageHead } from "../../shell/slots";
 import {
@@ -100,6 +101,8 @@ export interface SettingsData {
   strategies?: StrategyRow[];
   notifications?: { level: string; sound: string };
   updates?: UpdateReport;
+  /** The shell's own update state until the shell answers (ADR 0034). */
+  appUpdate?: ShellAppUpdate;
 }
 /** The footer for pages whose changes reach routing; Overview, App preferences and Diagnostics have none. */
 export function settingsNote(section: string | undefined): string | null {
@@ -204,7 +207,10 @@ function GeneralOverview({ query, initialData }: { query: RouteQuery; initialDat
   const setup = typeof active === "object" ? active : initialData.strategies?.find(s => s.active);
   const value = (key: string) => config.data?.keys[key]?.value;
   const href = (page: string) => withQuery(`#/settings/${page}`, query);
-  const update = desktopUpdateIndicator(snapshot?.desktopUpdates);
+  // A shell with its own updater says whether the app needs an update; the service says only
+  // whether a service adoption needs attention (ADR 0034).
+  const update = updateIndicator(snapshot?.desktopUpdates, useShellAppUpdate(initialData.appUpdate));
+
   const checks: { account?: string; title: string; detail?: string; tooltip?: string; tone: "good" | "bad" | "warn" | "neutral"; page: string; link: string }[] = [];
   for (const e of executors ?? []) {
     const status = readiness(e);

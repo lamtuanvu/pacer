@@ -1,8 +1,12 @@
 import type { Status } from "./words";
+import type { UpdateStatus } from "../update/desktop/types";
+import { desktopUpdateIndicator } from "./updates";
 
 /** The desktop app's own update state (ADR 0034), as its `app_update_state` command returns it. */
 export type AppUpdatePhase = "unsupported" | "idle" | "checking" | "upToDate" | "available" | "downloading" | "installing" | "failed";
 export type AppUpdateFailureKind = "network" | "signature" | "permission" | "other";
+/** Why an updatable app cannot replace itself where it runs: opened from Downloads (translocated) or a read-only volume. */
+export type AppUpdateLocation = "translocated" | "readOnly";
 export interface AppUpdateState {
   phase: AppUpdatePhase;
   current: string;
@@ -15,6 +19,8 @@ export interface AppUpdateState {
   channel: "stable" | "nightly";
   auto: boolean;
   downloadPage: string;
+  /** Set with phase "unsupported" when the app runs from a place it cannot replace. Older shells omit it. */
+  location?: AppUpdateLocation | null;
 }
 export type AppUpdateAction = "check" | "install";
 export interface AppUpdateView extends Status {
@@ -44,6 +50,7 @@ export function parseAppUpdate(value: unknown): AppUpdateState | null {
     failure: failure ? { kind: KINDS.includes(failure.kind as string) ? failure.kind as AppUpdateFailureKind : "other", message: text(failure.message) ?? "" } : null,
     checkedAt: count(v.checkedAt), channel: v.channel === "nightly" ? "nightly" : "stable", auto: v.auto !== false,
     downloadPage: v.downloadPage,
+    ...(v.location === "translocated" || v.location === "readOnly" ? { location: v.location } : {}),
   };
 }
 
@@ -65,13 +72,19 @@ export function appUpdateView(state: AppUpdateState, running = 0): AppUpdateView
     ({ label, tone, glyph, detail, action, primary, download: false, busy: false, ...extra });
   const pauses = running > 0 ? ` ${running} running task${running === 1 ? " pauses and resumes" : "s pause and resume"} after the update.` : "";
   switch (state.phase) {
-    case "unsupported": return view("Updates unavailable", "neutral", "?", "This build can't update itself. Download the latest version to update.", null, null, { download: true });
+    case "unsupported": return state.location
+      ? view("Move pacer to Applications", "warn", "!", state.location === "translocated"
+        ? "pacer is running from the folder it was downloaded to, where macOS doesn't let it update itself. Quit pacer, move it to your Applications folder and open it again, or download the latest version and install it."
+        : "pacer is running from a read-only disk, so it can't update itself. Move it to your Applications folder, or download the latest version and install it.", null, null, { download: true })
+      : view("Updates unavailable", "neutral", "?", "This build can't update itself. Download the latest version to update.", null, null, { download: true });
     case "idle": return view("Not checked yet", "neutral", "…", "pacer checks for updates in the background.", "check", "Check for updates");
     case "checking": return view("Checking for updates", "info", "…", "Looking for a new version.", null, null, { busy: true });
     case "upToDate": return view("Up to date", "good", "✓", `pacer ${state.current} is the latest version.`, "check", "Check for updates");
     case "available": return view("Update available", "info", "↓", `pacer ${state.version ?? "update"} is ready to install. The app restarts to finish.${pauses}`, "install", state.version ? `Install ${state.version}` : "Install update");
-    case "downloading": return view("Downloading update", "info", "↓", `${percent(state)} You can keep working.`, null, null, { busy: true });
-    case "installing": return view("Installing update", "info", "…", "pacer restarts in a moment.", null, null, { busy: true });
+    // The download stays reachable while a step runs: a step that never ends must not trap the user.
+    case "downloading": return view("Downloading update", "info", "↓", `${percent(state)} You can keep working.`, null, null, { busy: true, download: true });
+    case "installing": return view("Installing update", "info", "…", "pacer restarts in a moment.", null, null, { busy: true, download: true });
+
     case "failed": {
       const kind = state.failure?.kind ?? "other";
       // A folder the app cannot write to will not become writable by trying again.
@@ -80,7 +93,30 @@ export function appUpdateView(state: AppUpdateState, running = 0): AppUpdateView
   }
 }
 
+/** What a surface knows of the shell's updater: `null` when this shell has none (a browser, or a shell from
+ * before ADR 0034); `"loading"` before the shell answered, so nothing is claimed. */
+export type ShellAppUpdate = AppUpdateState | "loading" | null;
+
+/** A service adoption is the service's own flow: read it without the record's update fields. */
+function adoptionIndicator(updates: UpdateStatus[] | undefined) {
+  return desktopUpdateIndicator(updates?.filter(item => item.adoption).map(item => ({ ...item, phase: "idle" as const, target: null, error: null })));
+}
+
+/**
+ * The update indicator for the tray and Settings. With the app's own updater (ADR 0034) the update comes from
+ * the app and only a service adoption from the service, so the service's guidance for older apps is never
+ * shown to an app that updates itself; an older shell keeps the service's status.
+ */
+export function updateIndicator(updates: UpdateStatus[] | undefined, app: ShellAppUpdate = null) {
+  if (!app) return desktopUpdateIndicator(updates);
+  const adoption = adoptionIndicator(updates);
+  if (app === "loading" || !appUpdateAttention(app)) return adoption;
+  const { label, tone, glyph } = appUpdateView(app);
+  return adoption && (adoption.tone === "bad" || tone !== "bad") ? adoption : { label, tone, glyph, route: "/settings/updates" };
+}
+
 /** The shell's notice and the tray show an update only when one is on offer or needs attention. */
+
 export function appUpdateAttention(state: AppUpdateState | null): "available" | "failed" | null {
   if (!state) return null;
   if (state.phase === "available") return "available";
