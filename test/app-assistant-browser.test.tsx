@@ -257,12 +257,14 @@ browserTest("assistant_answer_moved_to_the_full_view_mid_answer_keeps_what_was_a
     await openSheet(page);
     await ask(page, "what needs me");
     await page.waitForFunction(() => (document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0) > 20);
-    // Click Full view and read the page's answer on the very first frame it is drawn.
-    const [before, first] = await page.evaluate(() => new Promise<[number, number]>(resolve => {
+    // Expand to the full view and read its answer on the very first frame the full view is drawn.
+    const [before, first] = await page.evaluate(() => new Promise<[number, number]>((resolve, reject) => {
       const before = document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0;
-      (document.querySelector('a[href*="assistant"].pc-assistant-pill, a.pc-assistant-pill') as HTMLElement | null)?.click();
+      const expand = document.querySelector<HTMLElement>('button[aria-label="Expand assistant"]');
+      if (!expand) { reject(new Error("no Expand control")); return; }
+      expand.click();
       const tick = () => {
-        const answer = document.querySelector(".pc-assistant-page .pc-assistant-answer");
+        const answer = document.querySelector(".pc-aurora--max .pc-assistant-answer");
         if (answer) resolve([before, answer.textContent?.length ?? 0]); else requestAnimationFrame(tick);
       };
       tick();
@@ -1553,10 +1555,10 @@ browserTest("assistant_expands_to_the_full_content_area_and_restores", async () 
     const sheet = page.locator(".pc-aurora");
     const before = await sheet.evaluate(el => el.getBoundingClientRect().height);
     await page.getByRole("button", { name: "Expand assistant" }).click();
-    const restore = page.getByRole("button", { name: "Restore assistant size" });
+    const restore = page.getByRole("button", { name: "Collapse assistant" });
     await restore.waitFor();
-    const after = await sheet.evaluate(el => el.getBoundingClientRect().height);
-    expect(after).toBeGreaterThan(before + 200);
+    // The size animates: wait for it to settle.
+    await page.waitForFunction(h => document.querySelector(".pc-aurora")!.getBoundingClientRect().height > h + 200 && !document.getAnimations().some(a => a instanceof CSSTransition && a.transitionProperty.includes("height")), before);
     // The expanded sheet stops below the top bar, and its close button stays inside it.
     const [close, top, bar] = await Promise.all([page.getByRole("button", { name: "Close assistant" }).evaluate(el => el.getBoundingClientRect().top), sheet.evaluate(el => el.getBoundingClientRect().top), page.locator(".pc-topbar").evaluate(el => el.getBoundingClientRect().bottom)]);
     expect(top).toBeGreaterThanOrEqual(bar);
@@ -1570,7 +1572,7 @@ browserTest("assistant_expands_to_the_full_content_area_and_restores", async () 
       expect(await page.evaluate(() => !!document.activeElement?.closest(".pc-work"))).toBe(false);
     }
     await restore.click();
-    expect(Math.round(await sheet.evaluate(el => el.getBoundingClientRect().height))).toBe(Math.round(before));
+    await page.waitForFunction(h => Math.round(document.querySelector(".pc-aurora")!.getBoundingClientRect().height) === Math.round(h), before);
     await page.waitForFunction(() => !(document.querySelector(".pc-work") as HTMLElement).inert);
   } finally { await browser.close(); }
 }, 20_000);
@@ -2459,8 +2461,8 @@ const draft = (page: Page) => page.locator('input[aria-label="Ask pacer"]');
 const asks = (page: Page) => page.evaluate(() => (window as any).asked.map((a: any) => [a.text, a.conversationId]));
 const streams = (page: Page) => page.evaluate(() => (window as any).streams);
 async function choose(page: Page, title: string) { await pill(page).click(); await menu(page).getByRole("button", { name: title }).click(); await menu(page).waitFor({ state: "detached" }); }
-async function fullView(page: Page) { await page.getByRole("link", { name: "Full view" }).click(); await column(page).waitFor(); }
-async function backToSheet(page: Page) { await page.getByRole("link", { name: "Back to sheet" }).click(); await page.getByRole("region", { name: "Assistant" }).waitFor(); }
+async function fullView(page: Page) { await page.getByRole("button", { name: "Expand assistant" }).click(); await column(page).waitFor(); await focused(page, 'input[aria-label="Ask pacer"]'); }
+async function backToSheet(page: Page) { await page.getByRole("button", { name: "Collapse assistant" }).click(); await page.getByRole("button", { name: "Expand assistant" }).waitFor(); }
 /** A page with the full view open from its own address, as after a reload. */
 async function inFullView(search: string, body: (page: Page) => Promise<void>, viewport = { width: 1440, height: 900 }) {
   const built = await build();
@@ -2469,7 +2471,7 @@ async function inFullView(search: string, body: (page: Page) => Promise<void>, v
     const page = await browser.newPage({ viewport });
     await open(page, built, search);
     await page.evaluate(() => { location.hash = "#/assistant"; });
-    await page.getByRole("link", { name: "Back to sheet" }).waitFor();
+    await page.getByRole("button", { name: "Collapse assistant" }).waitFor();
     await body(page);
   } finally { await browser.close(); }
 }
@@ -2559,37 +2561,47 @@ browserTest("assistant_full_view_shows_the_sheets_chat_and_returns_to_it", async
     await choose(page, "Why reviews");
     await transcript(page).getByText(B).waitFor();
     await draft(page).fill("half a thought");
+    const composer = await draft(page).elementHandle();
     await fullView(page);
-    expect(await page.evaluate(() => location.hash)).toBe("#/assistant");
-    await transcript(page).getByText(B).waitFor();
-    await page.getByRole("heading", { level: 1, name: "Why reviews pile up on Mondays" }).waitFor();
-    await expect(page.getByRole("heading", { level: 1 }).count()).resolves.toBe(1);
-    expect(await draft(page).inputValue()).toBe("half a thought");
-    // One face at a time: no sheet, no launcher, one composer, and the page is the app's main region.
-    expect(await page.locator(".pc-aurora, .pc-aurora-launcher").count()).toBe(0);
-    await expect(draft(page).count()).resolves.toBe(1);
-    expect(await page.evaluate(() => !!document.querySelector("#main-content .pc-assistant-page"))).toBe(true);
-    // The shortcut goes to the composer.
+    // Expanding happens in place: no change of address, and the same composer element, focused, with its draft.
+    expect(await page.evaluate(() => location.hash)).toBe("#/dispatch");
+    expect(await composer!.evaluate(el => el.isConnected)).toBe(true);
     await focused(page, 'input[aria-label="Ask pacer"]');
-    await column(page).getByRole("button", { name: "What needs me today" }).focus();
+    await transcript(page).getByText(B).waitFor();
+    await page.getByRole("heading", { level: 2, name: "Why reviews pile up on Mondays and what would spread them out across the rest of the working week" }).waitFor();
+    expect(await draft(page).inputValue()).toBe("half a thought");
+    // One face at a time: one sheet (now the full view), no launcher, one composer.
+    expect(await page.locator(".pc-aurora--max").count()).toBe(1);
+    expect(await page.locator(".pc-aurora-launcher").count()).toBe(0);
+    await expect(draft(page).count()).resolves.toBe(1);
+    // The footer keeps the + menu, context and agent: the chats and the size controls are in the header.
+    expect(await page.locator(".pc-assistant-composer .pc-assistant-chats, .pc-assistant-composer .pc-aurora-controls").count()).toBe(0);
+    // Escape collapses first; the next one closes.
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Expand assistant" }).waitFor();
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("open");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    await page.keyboard.press("Escape");
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("closed");
+    // Reopened, it is the size it was left at; collapsing returns the sheet with the same chat and draft.
     await page.keyboard.press("Meta+j");
     await focused(page, 'input[aria-label="Ask pacer"]');
-    await column(page).getByRole("button", { name: "What needs me today" }).focus();
-    await page.keyboard.press("Control+j");
-    await focused(page, 'input[aria-label="Ask pacer"]');
-    // Escape leaves nothing: there is no sheet here to close.
-    await page.keyboard.press("Escape");
-    expect(await page.evaluate(() => location.hash)).toBe("#/assistant");
+    expect(await page.locator(".pc-aurora--max").count()).toBe(0);
+    await fullView(page);
+    await page.keyboard.press("Meta+j");
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("closed");
+    await page.keyboard.press("Meta+j");
+    await column(page).waitFor();
     await backToSheet(page);
-    await page.waitForFunction(() => location.hash === "#/dispatch");
+    expect(await page.evaluate(() => location.hash)).toBe("#/dispatch");
     await focused(page, 'input[aria-label="Ask pacer"]');
     await transcript(page).getByText(B).waitFor();
     expect(await draft(page).inputValue()).toBe("half a thought");
-    // Leaving the full view by the app's own navigation does not open the sheet.
+    // The app's own navigation under the full view collapses it to the sheet over the new page.
     await fullView(page);
     await page.evaluate(() => { location.hash = "#/tasks"; });
-    await page.getByRole("button", { name: "Open assistant" }).waitFor();
-    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("closed");
+    await page.getByRole("button", { name: "Expand assistant" }).waitFor();
+    expect(await page.locator(".pc-aurora").getAttribute("data-state")).toBe("open");
   });
 }, 50_000);
 
@@ -2754,7 +2766,7 @@ browserTest("assistant_a_slow_chat_never_lands_over_the_one_chosen_after_it", as
     await transcript(page).getByText(A).waitFor();
     await page.waitForTimeout(1200);
     expect(await transcript(page).getByText(B).count()).toBe(0);
-    await page.getByRole("heading", { level: 1, name: "What needs me today" }).waitFor();
+    await page.getByRole("heading", { level: 2, name: "What needs me today" }).waitFor();
   });
 }, 40_000);
 
@@ -2847,7 +2859,10 @@ browserTest("assistant_keys_on_the_full_view_never_run_page_shortcuts", async ()
     await draft(page).focus();
     await page.keyboard.type("sgts");
     await page.keyboard.press("Meta+9");
+    // Escape collapses the full view (and never reaches the page); ⇧⌘E brings it back in place.
     await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Expand assistant" }).waitFor();
+    await page.keyboard.press("Meta+Shift+e");
     await column(page).getByLabel("Find a chat").focus();
     await page.keyboard.type("sgt");
     await column(page).getByLabel("Find a chat").fill("");
@@ -2925,9 +2940,13 @@ browserTest("assistant_full_view_keeps_the_repository_scope_there_back_and_after
     const shown = () => page.waitForFunction(() => /repository/i.test(document.querySelector(".pc-aurora-scope")?.textContent ?? ""));
     await shown();
     await fullView(page);
-    expect(await page.evaluate(() => location.hash)).toBe("#/assistant?repo=acme");
+    expect(await page.evaluate(() => location.hash)).toBe("#/insights?repo=acme");
     await shown();
-    // The browser's own Back and Forward keep it.
+    // Its address keeps it too, and the browser's own Back and Forward.
+    await backToSheet(page);
+    await page.evaluate(() => { location.hash = "#/assistant?repo=acme"; });
+    await column(page).waitFor();
+    await shown();
     await page.goBack(); await page.waitForFunction(() => location.hash === "#/insights?repo=acme");
     await page.goForward(); await column(page).waitFor();
     await shown();
@@ -2939,8 +2958,9 @@ browserTest("assistant_full_view_keeps_the_repository_scope_there_back_and_after
     await backToSheet(page);
     expect(await page.evaluate(() => location.hash)).toBe("#/insights?repo=acme");
     await shown();
-    // Reloaded on the full view: the same choice, and the way back stays in the repository.
-    await fullView(page);
+    // Reloaded on the full view's address: the same choice, and the way back stays in the repository.
+    await page.evaluate(() => { location.hash = "#/assistant?repo=acme"; });
+    await column(page).waitFor();
     await page.reload();
     await page.evaluate(css => { document.head.insertAdjacentHTML("beforeend", `<style>${css}</style>`); }, built.css);
     await page.evaluate(async code => { const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); await import(url); URL.revokeObjectURL(url); }, built.source);
@@ -2970,7 +2990,8 @@ browserTest("assistant_full_view_says_when_it_cannot_load_and_tries_again", asyn
     await page.evaluate(() => { (window as any).hostFails = false; });
     await page.getByRole("button", { name: "Try again" }).click();
     await transcript(page).getByText(A).waitFor();
-    await expect(heading.allTextContents()).resolves.toEqual(["What needs me today"]);
+    await expect(heading.allTextContents()).resolves.toEqual(["Assistant"]);
+    await page.getByRole("heading", { level: 2, name: "What needs me today" }).waitFor();
     await focused(page, 'input[aria-label="Ask pacer"]');
     // Operations not known (yet): still a page with its name.
     await page.evaluate(() => (window as any).setOps([]));
@@ -2992,40 +3013,32 @@ browserTest("assistant_full_view_keeps_a_long_title_readable_at_every_width", as
     await draft(page).focus();
     await ask(page, "keep working");
     await page.getByText("Working", { exact: true }).waitFor();
-    // The right panel was opened by hand, so it is wanted at every width.
-    for (const pressed of ["false", "true"]) { const right = page.getByRole("button", { name: /^Toggle right panel/ }); await right.click(); await page.waitForFunction(now => document.querySelector('[aria-label^="Toggle right panel"]')?.getAttribute("aria-pressed") === now, pressed); }
-    for (const width of [1440, 1100, 900, 800, 768, 767, 700, 600, 561, 560, 375, 320]) {
+    for (const width of [1440, 1100, 1099, 900, 800, 768, 767, 700, 600, 561, 560, 375, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await page.waitForTimeout(150);
-      const h1 = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
-      expect(h1.width, `${width}px`).toBeGreaterThanOrEqual(150);
-      expect(h1.x + h1.width, `${width}px`).toBeLessThanOrEqual(width);
+      // The full view's title, where it has one; on narrow screens the sheet's chat button carries it.
+      const title = (await (width > 560 ? page.getByRole("heading", { level: 2 }).first() : pill(page)).boundingBox())!;
+      expect(title.width, `${width}px`).toBeGreaterThanOrEqual(150);
+      expect(title.x + title.width, `${width}px`).toBeLessThanOrEqual(width);
       expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= document.scrollingElement!.clientWidth), `${width}px`).toBe(true);
-      // The chats are in the side panel where the app has one, and in a menu elsewhere.
-      await expect(column(page).count(), `${width}px`).resolves.toBe(width >= 768 ? 1 : 0);
-      await expect(pill(page).count(), `${width}px`).resolves.toBe(width >= 768 ? 0 : 1);
+      // The chats are a panel where there is room for both panels, and a menu elsewhere.
+      await expect(column(page).count(), `${width}px`).resolves.toBe(width >= 1100 ? 1 : 0);
+      await expect(pill(page).count(), `${width}px`).resolves.toBe(width >= 1100 ? 0 : 1);
     }
-    // Where the two side panels would squeeze the chat, the right one waits until the chats are closed.
-    await page.setViewportSize({ width: 900, height: 800 });
-    await column(page).waitFor();
-    const right = page.locator(".pc-body > .pc-side-panel--right");
-    await expect(right.count()).resolves.toBe(0);
-    await page.getByRole("button", { name: "Toggle left panel" }).click();
-    await right.waitFor();
-    expect((await page.getByRole("heading", { level: 1 }).boundingBox())!.width).toBeGreaterThanOrEqual(150);
   });
 }, 60_000);
 
 browserTest("assistant_chat_column_is_the_frames_left_panel", async () => {
   await inFullView("?hold&chats", async page => {
     await transcript(page).getByText(A).waitFor();
-    await expect(page.locator(".pc-body > .pc-side-panel--left").getByRole("navigation", { name: "Chats" }).count()).resolves.toBe(1);
+    // The chats are the full view's left panel, floating on the aurora; the page's own side panels are hidden behind it.
+    await expect(page.locator(".pc-aurora__panel--start").getByRole("navigation", { name: "Chats" }).count()).resolves.toBe(1);
     expect(await page.evaluate(() => !!document.querySelector("#main-content nav[aria-label=Chats]"))).toBe(false);
-    expect((await page.locator(".pc-body > .pc-side-panel--left").boundingBox())!.width).toBe(264);
+    expect((await page.locator(".pc-aurora__panel--start").boundingBox())!.width).toBe(272);
     const toggle = page.getByRole("button", { name: "Toggle left panel" });
     await toggle.click();
     await column(page).waitFor({ state: "detached" });
-    // Closed, the chats are a menu in the page's head, so they stay in reach.
+    // Closed, the chats are a menu in the header, so they stay in reach.
     await pill(page).click();
     await menu(page).getByRole("button", { name: "Why reviews" }).click();
     await transcript(page).getByText(B).waitFor();
@@ -3180,7 +3193,7 @@ browserTest("assistant_fork_shows_the_copy_unless_the_reader_moved_on", async ()
   await inFullView("?hold&chats", async page => {
     await transcript(page).getByText(A).waitFor();
     await page.getByRole("button", { name: "Fork chat" }).click();
-    await page.getByRole("heading", { level: 1, name: "What needs me today (copy)" }).waitFor();
+    await page.getByRole("heading", { level: 2, name: "What needs me today (copy)" }).waitFor();
     await transcript(page).getByText(A).waitFor();
     expect(await page.evaluate(() => (window as any).calls.filter((c: any) => c.op === "assistant.fork").map((c: any) => c.params))).toEqual([{ id: "conv-a" }]);
   });
@@ -3250,8 +3263,10 @@ browserTest("assistant_chats_and_the_full_view_fit_phone_width", async () => {
     await menu(page).getByRole("listitem").first().waitFor();
     await fits("sheet");
     await page.keyboard.press("Escape");
-    await page.getByRole("link", { name: "Full view" }).click();
-    await page.getByRole("link", { name: "Back to sheet" }).waitFor();
+    // Narrow screens have no Expand: the sheet already fills the window. The full view's address opens the same one column.
+    expect(await page.getByRole("button", { name: "Expand assistant" }).count()).toBe(0);
+    await page.evaluate(() => { location.hash = "#/assistant"; });
+    await page.waitForFunction(() => location.hash === "#/assistant");
     // One column: the chats are a menu here too.
     expect(await column(page).count()).toBe(0);
     await pill(page).click();
@@ -3261,9 +3276,9 @@ browserTest("assistant_chats_and_the_full_view_fit_phone_width", async () => {
     await transcript(page).getByText(B).waitFor();
     const box = (await draft(page).boundingBox())!, nav = (await page.locator(".pc-bottom-bar").boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(nav.y);
-    await page.getByRole("link", { name: "Back to sheet" }).click();
-    await focused(page, 'input[aria-label="Ask pacer"]');
-    await transcript(page).getByText(B).waitFor();
+    // Close leaves the address for the page the user was on.
+    await page.getByRole("button", { name: "Close assistant" }).click();
+    await page.waitForFunction(() => location.hash === "#/dispatch" && document.querySelector(".pc-aurora")?.getAttribute("data-state") === "closed");
   } finally { await browser.close(); }
 }, 40_000);
 
@@ -3289,8 +3304,8 @@ browserTest("assistant_chats_screenshots", async () => {
         await page.waitForTimeout(300);
         await page.screenshot({ path: `${dir}/sheet-menu-${name}-${colorScheme}.png` });
         await page.keyboard.press("Escape");
-        await page.getByRole("link", { name: "Full view" }).click();
-        await page.getByRole("link", { name: "Back to sheet" }).waitFor();
+        await page.getByRole("button", { name: "Expand assistant" }).click();
+        await page.getByRole("button", { name: "Collapse assistant" }).waitFor();
         await page.waitForTimeout(400);
         await page.screenshot({ path: `${dir}/full-${name}-${colorScheme}.png` });
         if (name === "375") { await pill(page).click(); await menu(page).getByText("answering now").waitFor(); await page.screenshot({ path: `${dir}/full-menu-${name}-${colorScheme}.png` }); await page.keyboard.press("Escape"); }
@@ -3676,7 +3691,7 @@ browserTest("runs_on_the_model_select_saves_the_choice_for_the_next_message", as
 
 browserTest("runs_on_the_full_view_shows_it_in_the_right_panel_and_changes_it_from_there", async () => {
   await inFullView(PLACES, async page => {
-    const aside = page.getByRole("complementary", { name: "Inspector" });
+    const aside = page.getByRole("complementary", { name: "This chat" });
     await aside.getByText("OpenCode").waitFor();
     expect(await aside.getByText("Live tools").count()).toBe(1);
     expect(await aside.getByText("Titles and states of tasks.").count()).toBe(1);
@@ -3692,7 +3707,7 @@ browserTest("runs_on_the_full_view_shows_it_in_the_right_panel_and_changes_it_fr
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await open(page, built, "?unconfigured");
     await page.evaluate(() => { location.hash = "#/assistant"; });
-    await page.getByRole("complementary", { name: "Inspector" }).getByText("Nothing is chosen yet.").waitFor();
+    await page.getByRole("complementary", { name: "This chat" }).getByText("Nothing is chosen yet.").waitFor();
   } finally { await browser.close(); }
 }, 30_000);
 
@@ -4128,7 +4143,7 @@ browserTest("meter_shows_the_live_figure_in_the_sheets_pill_and_says_when_it_is_
 browserTest("meter_in_the_full_view_sits_in_the_right_panel_and_a_summary_clears_it", async () => {
   await inFullView(`${PLACES}&menus`, async page => {
     await transcript(page).getByText(A).waitFor();
-    const aside = page.getByRole("complementary", { name: "Inspector" });
+    const aside = page.getByRole("complementary", { name: "This chat" });
     await aside.getByText("OpenCode").waitFor();
     expect(await aside.getByRole("meter").count()).toBe(0);
     await draft(page).focus();
@@ -4442,11 +4457,12 @@ browserTest("menus_pills_in_a_chat_about_one_task_say_they_may_not_be_read", asy
 browserTest("meter_is_in_the_full_views_pill_while_its_right_panel_is_closed", async () => {
   const setup = async (page: Page) => {
     await page.evaluate(() => { const w = window as any; w.contexts["conv-b"] = { used: 76000, max: 200000, estimated: false }; });
-    await column(page).getByRole("button", { name: "Why reviews" }).click();
+    // The chats panel where there is room for it, else the chats menu.
+    if (await column(page).count()) await column(page).getByRole("button", { name: "Why reviews" }).click(); else await choose(page, "Why reviews");
     await transcript(page).getByText(B).waitFor();
   };
   const meters = (page: Page) => page.getByRole("meter", { name: "Context window used" }).count();
-  // Closed by default here.
+  // No room for the panels at this width.
   await inFullView(MENUS, async page => {
     await setup(page);
     await page.waitForFunction(() => document.querySelector(".pc-assistant-pill--agent")?.textContent?.includes("context 38%"));
@@ -4465,11 +4481,11 @@ browserTest("meter_is_in_the_full_views_pill_while_its_right_panel_is_closed", a
     await page.getByRole("button", { name: "Toggle right panel" }).click();
     await page.getByRole("meter", { name: "Context window used" }).waitFor();
     expect(await agentPill(page).textContent()).not.toContain("context");
-    // Wanted, but without room for it beside the chats: the figure is in the pill until they are closed.
+    // Wanted, but without room for the panels: the figure is in the pill until the window is wide enough again.
     await page.setViewportSize({ width: 1000, height: 800 });
     await page.waitForFunction(() => document.querySelector(".pc-assistant-pill--agent")?.textContent?.includes("context 38%"));
     expect(await meters(page)).toBe(0);
-    await page.getByRole("button", { name: "Toggle left panel" }).click();
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("meter", { name: "Context window used" }).waitFor();
     expect(await agentPill(page).textContent()).not.toContain("context");
   });
@@ -4498,7 +4514,7 @@ browserTest("menus_screenshots", async () => {
       await page.keyboard.type("@upd"); await mentionList(page).getByRole("option").first().waitFor(); await shot("mentions");
       await page.keyboard.press("Escape");
       await page.evaluate(() => { location.hash = "#/assistant"; });
-      await page.getByRole("link", { name: "Back to sheet" }).waitFor();
+      await page.getByRole("button", { name: "Collapse assistant" }).waitFor();
       await shot("full");
       await page.evaluate(() => { (window as any).summaryDelay = 1500; });
       await draft(page).fill(""); await page.keyboard.type("/"); await commandList(page).waitFor(); await shot("full-slash");
@@ -4571,3 +4587,299 @@ browserTest("assistant_keeps_focus_when_a_lazy_screen_mounts_or_status_arrives_a
     }
   } finally { await browser.close(); }
 }, 40_000);
+
+// The full view is the expanded sheet (AssistantFull board): Expand and Collapse in the sheet's header, ⇧⌘E, panels on the aurora.
+const sheet = (page: Page) => page.locator(".pc-aurora");
+const isFull = (page: Page) => page.evaluate(() => !!document.querySelector(".pc-aurora--max"));
+
+browserTest("assistant_expand_and_collapse_keep_the_draft_focus_and_running_turn", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await ask(page, "first");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await draft(page).fill("still typing");
+    const composer = await draft(page).elementHandle();
+    // The shortcut, pressed while typing, expands in place: same field, still focused, same caret, the turn still followed.
+    await page.keyboard.press("Meta+Shift+e");
+    await page.waitForFunction(() => !!document.querySelector(".pc-aurora--max"));
+    expect(await composer!.evaluate(el => el.isConnected && el === document.activeElement)).toBe(true);
+    expect(await draft(page).inputValue()).toBe("still typing");
+    await page.getByRole("button", { name: "Stop answer" }).waitFor();
+    await page.keyboard.press("Meta+Shift+e");
+    await page.waitForFunction(() => !document.querySelector(".pc-aurora--max"));
+    expect(await composer!.evaluate(el => el.isConnected && el === document.activeElement)).toBe(true);
+    // The buttons do the same, and hand focus back to the composer.
+    await page.getByRole("button", { name: "Expand assistant" }).click();
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    expect(await isFull(page)).toBe(true);
+    await page.getByRole("button", { name: "Collapse assistant" }).click();
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    expect(await streams(page)).toEqual(["turn-1"]);
+    expect(await page.evaluate(() => (window as any).aborted)).toEqual([]);
+    await finish(page, "turn-1");
+    await transcript(page).getByText("Three tasks need you.").last().waitFor();
+    expect(await draft(page).inputValue()).toBe("still typing");
+    // The shortcut is the registry's, shown in the tooltip on keyboard focus.
+    await page.getByRole("button", { name: "Expand assistant" }).focus();
+    await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
+    await expect(page.getByRole("tooltip").filter({ hasText: "Expand to the full view" }).textContent()).resolves.toContain("⇧⌘E");
+  });
+}, 40_000);
+
+browserTest("assistant_escape_collapses_the_full_view_before_closing_and_the_size_is_remembered", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await fullView(page);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".pc-aurora--max"));
+    expect(await sheet(page).getAttribute("data-state")).toBe("open");
+    await page.keyboard.press("Escape");
+    expect(await sheet(page).getAttribute("data-state")).toBe("closed");
+    // Collapsing was the last choice: the sheet opens collapsed; once expanded, it opens expanded, after a reload too.
+    await page.keyboard.press("Meta+j");
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    expect(await isFull(page)).toBe(false);
+    await page.keyboard.press("Meta+Shift+e");
+    await page.keyboard.press("Meta+j");
+    expect(await sheet(page).getAttribute("data-state")).toBe("closed");
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pacer.assistant.view")!).expanded)).toBe(true);
+    await page.keyboard.press("Meta+j");
+    await column(page).waitFor();
+    await focused(page, 'input[aria-label="Ask pacer"]');
+    expect(await isFull(page)).toBe(true);
+    // ⇧⌘E on a closed sheet opens it expanded.
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".pc-aurora--max"));
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector(".pc-aurora")?.getAttribute("data-state") === "closed");
+    await page.keyboard.press("Meta+Shift+e");
+    await column(page).waitFor();
+    await focused(page, 'input[aria-label="Ask pacer"]');
+  });
+}, 40_000);
+
+browserTest("assistant_full_view_panels_hide_and_show_and_keep_focus", async () => {
+  await inSheet("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    await fullView(page);
+    const details = page.getByRole("complementary", { name: "This chat" });
+    await details.waitFor();
+    // The page's own side panels are not shown beside the full view.
+    expect(await page.evaluate(() => [...document.querySelectorAll(".pc-body > .pc-side-panel")].every(el => getComputedStyle(el).display === "none"))).toBe(true);
+    await page.getByRole("button", { name: "Hide chats" }).click();
+    await column(page).waitFor({ state: "detached" });
+    // Hidden, the chats are the menu in the header.
+    await pill(page).click();
+    await menu(page).getByRole("button", { name: "Why reviews" }).click();
+    await transcript(page).getByText(B).waitFor();
+    await page.getByRole("button", { name: "Show chats" }).click();
+    await column(page).waitFor();
+    await page.getByRole("button", { name: "Hide chat details" }).click();
+    await details.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Show chat details" }).click();
+    await details.waitFor();
+    // ⌘B hides the chats from inside them; focus goes to the toggle that stays in the header.
+    await column(page).getByLabel("Find a chat").focus();
+    await page.keyboard.press("Meta+b");
+    await column(page).waitFor({ state: "detached" });
+    await focused(page, 'button[aria-label^="Chats:"]');
+    await page.keyboard.press("Meta+b");
+    await column(page).waitFor();
+    await page.keyboard.press("Alt+Meta+b");
+    await details.waitFor({ state: "detached" });
+    // Remembered with the size.
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("pacer.assistant.view")!))).toEqual({ expanded: true, chats: true, details: false });
+    // A tooltip opened by keyboard focus closes on Escape and on blur; a click leaves none open.
+    await page.getByRole("button", { name: "Show chat details" }).click();
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(150);
+    expect(await page.getByRole("tooltip").count()).toBe(0);
+    const toggle = page.getByRole("button", { name: "Hide chat details" });
+    await toggle.focus(); await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
+    const tip = page.getByRole("tooltip").filter({ hasText: "Hide chat details" });
+    await tip.waitFor();
+    await page.keyboard.press("Escape");
+    await tip.waitFor({ state: "detached" });
+    await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab");
+    await tip.waitFor();
+    await page.keyboard.press("Shift+Tab");
+    await tip.waitFor({ state: "detached" });
+  });
+}, 40_000);
+
+browserTest("assistant_full_view_lays_out_at_1440_1024_and_375_and_the_scope_list_stays_in_view", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const width of [1440, 1024, 375]) {
+      const page = await browser.newPage({ viewport: { width, height: width === 375 ? 780 : 900 } });
+      await open(page, built, "?hold&chats");
+      await page.evaluate(() => { location.hash = "#/assistant"; });
+      await draft(page).waitFor();
+      await transcript(page).getByText(A).waitFor();
+      const panels = await page.locator(".pc-aurora__panel").count();
+      // Panels only with room for them; the chats menu otherwise. At 375 px it is the one-column sheet.
+      expect(panels, `${width}`).toBe(width >= 1100 ? 2 : 0);
+      expect(await isFull(page), `${width}`).toBe(width >= 768);
+      if (width < 1100) await pill(page).waitFor();
+      if (width >= 1100) {
+        const [list, log, side] = await Promise.all([column(page).boundingBox(), transcript(page).boundingBox(), page.getByRole("complementary", { name: "This chat" }).boundingBox()]);
+        expect(log!.x).toBeGreaterThanOrEqual(list!.x + list!.width);
+        expect(side!.x).toBeGreaterThanOrEqual(log!.x + log!.width);
+        // Inset from the edges, on the aurora.
+        const area = (await page.locator(".pc-aurora").boundingBox())!;
+        expect(list!.x).toBeGreaterThan(area.x); expect(side!.x + side!.width).toBeLessThan(area.x + area.width);
+      }
+      expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= document.scrollingElement!.clientWidth), `${width}`).toBe(true);
+      // The context list opens where it can be seen, above the composer, inside the window and above the status bar.
+      await page.getByRole("button", { name: /Change context/ }).click();
+      const list = page.locator(".pc-choice-picker__popover");
+      await list.waitFor();
+      const box = (await list.boundingBox())!, floor = await page.evaluate(() => document.querySelector(".pc-statusbar, .pc-bottom-bar")?.getBoundingClientRect().top ?? innerHeight);
+      expect(box.y, `${width}`).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height, `${width}`).toBeLessThanOrEqual(Math.min(floor, width === 375 ? 780 : 900));
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 60_000);
+
+browserTest("assistant_change_of_size_moves_only_with_motion_allowed", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const reducedMotion of ["no-preference", "reduce"] as const) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion });
+      await open(page, built);
+      await openSheet(page);
+      const props = await sheet(page).evaluate(el => [getComputedStyle(el).transitionProperty, getComputedStyle(el).transitionDuration]);
+      if (reducedMotion === "reduce") expect(props[1]).toBe("0s");
+      else { expect(props[0]).toContain("height"); expect(props[1]).not.toBe("0s"); }
+      await page.getByRole("button", { name: "Expand assistant" }).click();
+      // Under reduced motion the full size is there at once.
+      if (reducedMotion === "reduce") expect(await sheet(page).evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThan(700);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 30_000);
+
+// F2: the chat on screen is marked in the frosted chats panel by more than a tint: an inset bar of at least 3:1, in both themes.
+browserTest("assistant_full_view_marks_the_current_chat_visibly_on_the_frosted_panel", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme });
+      await open(page, built, "?hold&chats");
+      await page.evaluate(() => { location.hash = "#/assistant"; });
+      await column(page).locator('[aria-current="true"]').waitFor();
+      const bar = await column(page).locator('[aria-current="true"]').evaluate(el => {
+        const shadow = getComputedStyle(el).boxShadow, panel = getComputedStyle(el.closest(".pc-aurora__panel")!).backgroundColor;
+        return { shadow, panel };
+      });
+      expect(bar.shadow, colorScheme).toContain("inset");
+      // rgb(r, g, b) from the shadow; color(srgb r g b / a) from the glass, a colour mix (its alpha is close to 1 and ignored).
+      const parse = (s: string) => { const srgb = /color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(s); return srgb ? srgb.slice(1, 4).map(v => parseFloat(v) * 255) : (/rgba?\(([^)]+)\)/.exec(s)?.[1] ?? "").split(",").map(v => parseFloat(v)); };
+      const lum = (c: number[]) => c.slice(0, 3).map(v => { const x = v / 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i]!, 0);
+      const [a, b] = [lum(parse(bar.shadow)), lum(parse(bar.panel))].sort((x, y) => y - x);
+      expect((a! + .05) / (b! + .05), colorScheme).toBeGreaterThanOrEqual(3);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 30_000);
+
+// F3: where a press does not focus a button (WebKit), the tooltip still shows when the keyboard reaches it later.
+browserTest("assistant_tooltip_shows_on_keyboard_focus_after_a_press_that_did_not_focus", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    const toggle = page.getByRole("button", { name: "Hide chat details" });
+    // A press with no focus, as WebKit does for a button.
+    await toggle.evaluate(el => { el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true })); });
+    await page.getByRole("button", { name: "Collapse assistant" }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await focused(page, '[aria-label="Hide chat details"]');
+    await page.getByRole("tooltip").filter({ hasText: "Hide chat details" }).waitFor({ timeout: 2000 });
+  });
+}, 30_000);
+
+// F4: the size and panels are remembered for the next open; a sheet already open in another window keeps its size.
+browserTest("assistant_size_from_another_window_applies_at_the_next_open_only", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const [one, two] = [await context.newPage(), await context.newPage()];
+    for (const page of [one, two]) { await open(page, built, "?hold&chats"); await openSheet(page); }
+    await one.keyboard.press("Meta+Shift+e");
+    await one.waitForFunction(() => !!document.querySelector(".pc-aurora--max"));
+    await two.waitForTimeout(500);
+    expect(await two.evaluate(() => !!document.querySelector(".pc-aurora--max"))).toBe(false);
+    expect(await two.evaluate(() => (document.querySelector(".pc-work") as HTMLElement).inert)).toBe(false);
+    // Closed and opened again, window two takes the remembered size.
+    await two.keyboard.press("Escape");
+    await two.keyboard.press("Meta+j");
+    await two.waitForFunction(() => !!document.querySelector(".pc-aurora--max"));
+  } finally { await browser.close(); }
+}, 30_000);
+
+// R1: a panel change in this window keeps this window's size, whatever another window stored since.
+browserTest("assistant_panel_toggle_keeps_this_windows_size_after_another_window_collapses", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const [one, two] = [await context.newPage(), await context.newPage()];
+    // Window two opens at the size window one chose: both are in the full view.
+    for (const page of [one, two]) { await open(page, built, "?hold&chats"); await openSheet(page); if (!await isFull(page)) await page.keyboard.press("Meta+Shift+e"); await column(page).waitFor(); }
+    await one.keyboard.press("Meta+Shift+e");
+    await one.waitForFunction(() => !document.querySelector(".pc-aurora--max"));
+    await two.getByRole("button", { name: "Hide chats" }).click();
+    await column(two).waitFor({ state: "detached" });
+    await two.waitForTimeout(300);
+    expect(await two.evaluate(() => !!document.querySelector(".pc-aurora--max"))).toBe(true);
+    // What is stored is the last choice of each: window one's size and window two's panels.
+    expect(await two.evaluate(() => JSON.parse(localStorage.getItem("pacer.assistant.view")!))).toEqual({ expanded: false, chats: false, details: true });
+  } finally { await browser.close(); }
+}, 30_000);
+
+// R2: ⇧⌘E pressed right after Escape collapses the full view opened from its address is not undone by the navigation back.
+browserTest("assistant_expand_right_after_an_escape_collapse_from_the_address_stays_expanded", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (let run = 0; run < 3; run++) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await open(page, built, "?hold&chats");
+      await page.evaluate(() => { location.hash = "#/assistant"; });
+      await column(page).waitFor();
+      await draft(page).focus();
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Meta+Shift+e");
+      await page.waitForTimeout(400);
+      expect(await page.evaluate(() => !!document.querySelector(".pc-aurora--max")), `run ${run}`).toBe(true);
+      await column(page).waitFor({ timeout: 2000 });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 40_000);
+
+// R3: Escape collapses the full view opened from its address; ⌘J twice at once then closes and reopens the sheet, even while
+// the address is still on its way back to the page.
+browserTest("assistant_two_shortcut_presses_right_after_an_escape_collapse_reopen_the_sheet", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (let run = 0; run < 6; run++) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      await open(page, built, "?hold&chats");
+      await page.evaluate(() => { location.hash = "#/assistant"; });
+      await column(page).waitFor();
+      await draft(page).focus();
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Meta+j");
+      await page.keyboard.press("Meta+j");
+      await page.waitForTimeout(400);
+      expect(await page.evaluate(() => [location.hash, document.querySelector(".pc-aurora")?.getAttribute("data-state")]), `run ${run}`).toEqual(["#/dispatch", "open"]);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 60_000);
