@@ -4,7 +4,7 @@ import type { RouteQuery } from "../../router";
 import { Button } from "../../ds/Button";
 import { Skeleton } from "../../ds/Patterns";
 
-type Tab = "overview" | "rules" | "profiles";
+type Tab = "overview" | "rules";
 let resolvedView: ComponentType<{query:RouteQuery;tab?:Tab}>|null = null;
 export function LazyDispatcher({query,tab}:{query:RouteQuery;tab?:Tab}) {
   const [View,setView]=useState<ComponentType<{query:RouteQuery;tab?:Tab}>|null>(() => resolvedView),[error,setError]=useState(false),[attempt,retry]=useState(0);

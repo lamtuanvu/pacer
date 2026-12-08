@@ -10,7 +10,7 @@ export const unsavedCopy = (count: number) => `${count} unsaved change${count ==
  * Pending-changes bar: the count, Discard and the region's one primary Save. The live
  * region stays mounted while clean so the first change and a later notice are announced.
  */
-export function SaveBar({ count, onSave, onDiscard, busy, saveLabel = "Save changes", blockedReason, notice, children, scope, statusDot = false, size = "md", alwaysVisible = false, inline = false }: {
+export function SaveBar({ count, onSave, onDiscard, busy, saveLabel = "Save changes", blockedReason, notice, children, secondaryAction, scope, statusDot = false, size = "md", alwaysVisible = false, inline = false }: {
   scope?: string;
   alwaysVisible?: boolean;
   inline?: boolean;
@@ -25,6 +25,7 @@ export function SaveBar({ count, onSave, onDiscard, busy, saveLabel = "Save chan
   blockedReason?: string;
   /** Polite status shown after the bar is clean again, such as "Changes saved". */
   notice?: string;
+  secondaryAction?: ComponentChildren;
   /** Errors or extra status for the pending save. */
   children?: ComponentChildren;
 }) {
@@ -39,6 +40,7 @@ export function SaveBar({ count, onSave, onDiscard, busy, saveLabel = "Save chan
     </div>
     {(dirty || alwaysVisible) && <div className="pc-save-bar__actions">
       <Button size={size} variant={statusDot ? "ghost" : "secondary"} onClick={onDiscard} disabled={busy || !dirty}>Discard</Button>
+      {secondaryAction}
       <Button size={size} variant="primary" onClick={onSave} busy={busy} disabled={!!blockedReason || !dirty} aria-describedby={blockedReason ? reasonId : undefined}>{saveLabel}</Button>
     </div>}
   </div>;

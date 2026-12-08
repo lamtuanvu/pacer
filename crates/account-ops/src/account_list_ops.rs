@@ -135,7 +135,7 @@ fn row(ctx: &Ctx, s: &Value, account: &Value, part: &Value) -> Value {
         _ => Value::Null,
     };
     row.insert("signedIn".into(), signed_in.clone());
-    row.insert("usageCheck".into(), usage_check(account));
+    row.insert("usageCheck".into(), usage_check(s, account));
     row.insert(
         "runnable".into(),
         json!(account["source"] != "orca" || folder.is_some()),
@@ -181,8 +181,27 @@ fn row(ctx: &Ctx, s: &Value, account: &Value, part: &Value) -> Value {
     Value::Object(row)
 }
 
+/// Metered spend is read per model; an account no model points at has nothing to read.
+pub(crate) const METERED_WITHOUT_MODEL: &str =
+    "No executor on this account has a model yet, so it has no spend to check.";
+
+/// `accountUsageCapability`'s metered-without-model case.
+pub(crate) fn metered_without_model(s: &Value, name: &str, account: &Value) -> bool {
+    let has_model = |v: &Value| v.as_str().is_some_and(|m| !m.is_empty());
+    let mut runners = s["runners"]
+        .as_object()
+        .into_iter()
+        .flat_map(|runners| runners.values())
+        .filter(|r| r["account"] == name)
+        .peekable();
+    // Spend is read per runner model: none, or one runner without a model, leaves nothing to read.
+    account["usage"] == "metered"
+        && !has_model(&account["model"])
+        && (runners.peek().is_none() || runners.any(|r| !has_model(&r["model"])))
+}
+
 /// `accountUsageCapability`.
-fn usage_check(account: &Value) -> Value {
+fn usage_check(s: &Value, account: &Value) -> Value {
     let (action, consent, description) = if account["usage"] == "unmetered" {
         (
             "unmetered",
@@ -195,6 +214,8 @@ fn usage_check(account: &Value) -> Value {
             true,
             "Runs a small Claude Code task using this account’s quota to collect new usage telemetry.",
         )
+    } else if metered_without_model(s, account["name"].as_str().unwrap_or(""), account) {
+        ("unsupported", false, METERED_WITHOUT_MODEL)
     } else if refresh_capability(account) != "unavailable" {
         (
             "refresh",

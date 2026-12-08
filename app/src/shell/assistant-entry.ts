@@ -1,3 +1,5 @@
+import { useEffect, useState } from "preact/hooks";
+
 /**
  * The assistant's entry point for the rest of the shell. This module stays in the main bundle and is tiny: the sheet
  * itself loads lazily. The ⌘K menu's `?` mode (a follow-up to the command menu) calls `assistantEntry.ask(...)`, and
@@ -30,24 +32,22 @@ export const assistantEntry = {
   },
 };
 
-/** Appearance is local to this browser/window; account selection remains service-owned. */
-export interface AssistantPreferences { showButton: boolean; stillAurora: boolean }
-const preferenceKey = "pacer.assistant.preferences";
-const preferenceWatchers = new Set<() => void>();
-export function assistantPreferences(): AssistantPreferences {
-  try {
-    const saved = JSON.parse(localStorage.getItem(preferenceKey) ?? "{}");
-    return { showButton: saved.showButton !== false, stillAurora: saved.stillAurora === true };
-  } catch { return { showButton: true, stillAurora: false }; }
-}
-export function setAssistantPreferences(patch: Partial<AssistantPreferences>, reportFailure = false): void {
-  try { localStorage.setItem(preferenceKey, JSON.stringify({ ...assistantPreferences(), ...patch })); }
-  catch (error) { if (reportFailure) throw error; }
-  preferenceWatchers.forEach(w => w());
-}
-export function watchAssistantPreferences(watcher: () => void): () => void {
-  preferenceWatchers.add(watcher);
-  const changed = (event: StorageEvent) => { if (event.key === preferenceKey || event.key === null) watcher(); };
-  window.addEventListener("storage", changed);
-  return () => { preferenceWatchers.delete(watcher); window.removeEventListener("storage", changed); };
+/**
+ * The assistant's lazy host, and where it draws the full view (`#/assistant`): the route mounts the place, and the host
+ * fills it. `host` is undefined until the host's chunk has loaded, and null when it could not be.
+ */
+type Host = typeof import("./assistant/AssistantHost").default;
+let place: HTMLElement | null = null, host: Host | null | undefined;
+const placeWatchers = new Set<() => void>(), changed = () => placeWatchers.forEach(w => w());
+export const assistantPage = {
+  element: (): HTMLElement | null => place,
+  mount(element: HTMLElement | null): void { place = element; changed(); },
+  watch(watcher: () => void): () => void { placeWatchers.add(watcher); return () => { placeWatchers.delete(watcher); }; },
+  load(): void { host = undefined; changed(); void import("./assistant/AssistantHost").then(m => { host = m.default; }, () => { host = null; }).then(changed); },
+};
+export function useAssistantHost() {
+  const [now, set] = useState(() => host);
+  // Read again once watching: the chunk may have arrived since this was drawn.
+  useEffect(() => { const read = () => set(() => host); read(); return assistantPage.watch(read); }, []);
+  return now;
 }

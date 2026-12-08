@@ -65,6 +65,8 @@ test('desktop attachments use bounded typed commands', async () => {
   await adapter.request(`/v3/attachments?draft=${draft}&batch=${draft}`,{method:'POST',body:new Blob(['hello']),headers:{'X-Pacer-Filename':'a.txt','Content-Type':'text/plain'}});
   expect(calls.map(call=>call.command)).toEqual(['attachment_list','attachment_delete','attachment_upload']);
   expect(calls.at(-1)?.args.bytes).toEqual([104,101,108,108,111]);
+  await adapter.request(`/v3/canvas/report/${draft}`,{method:'POST',body:'{"v":1}',headers:{'X-Pacer-Client-Worker':'w'}});
+  expect(calls.at(-1)).toMatchObject({command:'canvas_report_upload',args:{id:draft,worker:'w',body:'{"v":1}'}});
 });
 test('desktop bundle uses relative assets and Tauri style nonce without weakening default source', async () => {
   const files = await buildApp('desktop');

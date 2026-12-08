@@ -45,9 +45,7 @@ export function askModeCheckCopy(raw: string | null | undefined, cli?: Assistant
   return 'The ask-mode check is incomplete.';
 }
 
-/** Shared plain phrases for live-tools vs digest-only assistant backends (Settings + sheet). */
-export const ASSISTANT_LIVE_TOOLS_PHRASE = "Answers through the agent CLI with pacer's live tools.";
-export const ASSISTANT_SUMMARY_ONLY_PHRASE = "Answers through the agent CLI, from pacer's summary.";
+/** What an agent without live tools reads. */
 export const ASSISTANT_READS_SUMMARY_ONLY = "The agent answers from pacer's summary only.";
 
 /** Product name for an ask-mode CLI (`claude-code` → "Claude Code"). */
@@ -55,7 +53,7 @@ export function assistantCliName(cli: AssistantCli): string {
   return agentInfo(cli).name;
 }
 
-/** Shared Settings / sheet label for one assistant candidate row (UI-10 / UI-12). */
+/** One account and backend in words (UI-10 / UI-12). */
 export function assistantBackendChoiceLabel(
   account: string,
   backend: "pacer" | "executor",
@@ -67,24 +65,6 @@ export function assistantBackendChoiceLabel(
   return `${name} · via ${assistantCliName(cli ?? "opencode")}`;
 }
 
-/** Settings picker description for an executor candidate row. */
-export function executorAssistantDescription(available: boolean, liveTools: boolean | undefined): string {
-  if (!available) return "Needs the ask-mode check first.";
-  return liveTools
-    ? `${ASSISTANT_LIVE_TOOLS_PHRASE} Slower; no extra key.`
-    : `${ASSISTANT_SUMMARY_ONLY_PHRASE} Slower; no extra key.`;
-}
-
-/**
- * Sheet setup note + title for a checked executor row.
- * The row's strong line already carries `via {CLI}` (UI-15: state the CLI once); the note is the check status only.
- */
-export function executorSetupToolsCopy(liveTools: boolean | undefined, _cli: AssistantCli = "opencode"): { note: string; title: string } {
-  if (liveTools) {
-    return { note: "checked · with pacer's live tools", title: ASSISTANT_LIVE_TOOLS_PHRASE };
-  }
-  return { note: "checked · from pacer's summary", title: ASSISTANT_SUMMARY_ONLY_PHRASE };
-}
 /** True when a status/admission reason is an ask-mode check string (plain copy + technical details). */
 export function isAskModeCheckReason(raw: string | null | undefined): boolean {
   if (!raw) return false;

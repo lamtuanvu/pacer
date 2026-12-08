@@ -65,7 +65,7 @@ export async function hostReadDetailParts(ctx: Ctx, alias: string) {
   const executors = buildExecutors(
     status,
     strategy,
-    snapshotTasks(ctx, listActiveAndRecentTasks(ctx)),
+    snapshotTasks(ctx, listActiveAndRecentTasks(ctx), { includeRunSteps: true }),
     ctx.now,
     ctx,
   ).filter(e => e.host === alias);

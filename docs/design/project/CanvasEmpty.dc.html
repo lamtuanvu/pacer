@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Canvas states</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/pacer/tokens.css">
+<link rel="stylesheet" href="ds/pacer/components/bundle.css">
+<script src="ds/pacer/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--surface-lane)}
+a{color:var(--link)}a:hover{color:var(--ink)}
+.lbl{font-size:11px;line-height:14px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-muted)}
+.cap{font-size:12px;line-height:16px;color:var(--ink-muted)}
+.mono{font-family:var(--font-mono);font-size:12px}
+.frame{width:660px;height:460px;box-sizing:border-box;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface-page)}
+.tbar{height:40px;flex-shrink:0;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 10px 0 12px;border-bottom:1px solid var(--line);background:var(--surface-card)}
+.sep{width:1px;height:20px;background:var(--line);flex-shrink:0}
+.ib{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--ink-secondary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0}
+.ib:hover{background:var(--surface-lane);color:var(--ink)}
+.ib svg,.pick svg,.mi svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.tbtn{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:inherit;font-size:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:4px;cursor:pointer}
+.tbtn:hover{background:var(--surface-lane)}
+.pick{height:28px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface-page);color:var(--ink);font:inherit;display:inline-flex;align-items:center;gap:6px;cursor:pointer;box-sizing:border-box}
+.ptab{height:36px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--ink-secondary);font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+.ptab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--ink)}
+.stage{position:relative;flex-grow:1;min-width:0;min-height:0;overflow:hidden;background-color:var(--surface-lane);background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:20px 20px}
+.bh{height:20px;display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px}
+.bt{font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bx{position:relative;box-sizing:border-box;overflow:hidden;border:1px solid var(--line);border-radius:4px;background:var(--surface-page);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.mk{position:absolute;left:0;top:0;width:1200px;height:800px;transform-origin:0 0;background:var(--surface-page);color:var(--ink);font-family:var(--font-sans);font-size:13px;line-height:19px}
+.mk-l{font-size:13px;font-weight:600}
+.mk-in{height:44px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px;border:1px solid var(--line);border-radius:8px;color:var(--ink-muted);font-size:16px}
+.mk-btn{height:44px;display:flex;align-items:center;justify-content:center;border-radius:8px;background:var(--link);color:var(--ink-on-ink);font-size:16px;font-weight:600}
+.menu{position:absolute;z-index:5;width:340px;padding:4px;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;background:var(--surface-card);box-shadow:0 8px 24px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:1px}
+.mi{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 8px;box-sizing:border-box;border:0;border-radius:6px;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer;width:100%}
+.mi:hover,.mi[aria-selected="true"]{background:var(--surface-lane)}
+.rv{display:flex;align-items:flex-start;gap:8px;padding:8px;border-radius:6px}
+.rv:hover{background:var(--surface-lane)}
+.rv input{margin:2px 0 0;width:16px;height:16px;accent-color:var(--ink);flex-shrink:0}
+button:focus-visible,a:focus-visible,input:focus-visible,[role="tab"]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 1440px; box-sizing: border-box; padding: 32px 40px 40px; display: flex; flex-direction: column; gap: 20px; color: var(--ink); font-family: var(--font-sans); font-size: 13px; line-height: 19px; font-variant-numeric: tabular-nums;">
+<header style="display: flex; flex-direction: column; gap: 4px;"><h1 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 650;">Canvas states · empty, project picker, index error, missing view, revisions</h1><span class="cap" style="color: var(--ink-secondary);">Each frame is the canvas area of board 29 (right of the activity bar, below the title bar). Every state says what happened in words and offers the one action that helps.</span></header>
+<div style="display: grid; grid-template-columns: repeat(2, 660px); gap: 32px 40px;">
+
+<figure style="margin: 0; display: flex; flex-direction: column; gap: 8px;">
+<figcaption><b>No project yet</b> <span class="cap">· nothing opened; the right panel is hidden because there is nothing to list</span></figcaption>
+<div class="frame">
+<div class="tbar">
+<button class="pick" type="button" aria-haspopup="listbox" aria-label="Project: none open. Choose a project"><svg viewBox="0 0 24 24" aria-hidden="true" style="color: var(--ink-secondary);"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg><span style="color: var(--ink-secondary);">No project</span><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--ink-muted);"><path d="M6 9l6 6 6-6"></path></svg></button>
+<span style="flex-grow: 1;"></span>
+</div>
+<div class="stage" style="display: flex; align-items: center; justify-content: center; padding: 32px;">
+<section aria-labelledby="ce-empty-h" style="width: 460px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px 28px 24px; text-align: center; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-page);">
+<svg viewBox="0 0 24 24" aria-hidden="true" style="width: 28px; height: 28px; fill: none; stroke: var(--ink-muted); stroke-width: 1.6; stroke-linecap: round;"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg>
+<h2 id="ce-empty-h" style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 650;">No canvas project open</h2>
+<span style="color: var(--ink-secondary);">A canvas project is a folder with a <span class="mono">canvas.json</span> and one HTML file per board. Agents create one when they start design work. To make one yourself, run:</span>
+<div style="align-self: stretch; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 12px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-card);">
+<code class="mono" style="flex-grow: 1; text-align: left; color: var(--ink);">pacer canvas create &lt;path&gt; --name &lt;name&gt;</code>
+<button class="ib" type="button" aria-label="Copy command" title="Copy command"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V5a2 2 0 0 1 2-2h10"></path></svg></button>
+</div>
+<div style="display: flex; gap: 8px; align-items: center; margin-top: 4px;"><x-import component-from-global-scope="Pacer.Button" variant="primary" size="sm">Open folder…</x-import><span class="cap">A folder that already has a canvas.json</span></div>
+</section>
+</div>
+</div>
+</figure>
+
+<figure style="margin: 0; display: flex; flex-direction: column; gap: 8px;">
+<figcaption><b>Project picker</b> <span class="cap">· open; a project whose index cannot be read says so in text</span></figcaption>
+<div class="frame">
+<div class="tbar">
+<button class="pick" type="button" aria-haspopup="listbox" aria-expanded="true" aria-label="Project: Sign-up flow. Change project" style="border-color: var(--ink);"><svg viewBox="0 0 24 24" aria-hidden="true" style="color: var(--ink-secondary);"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg><span style="font-weight: 650;">Sign-up flow</span><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--ink-muted);"><path d="M18 15l-6-6-6 6"></path></svg></button>
+<span class="mono" style="color: var(--ink-muted); white-space: nowrap;">acme/web · design/signup-flow</span>
+<span style="flex-grow: 1;"></span>
+</div>
+<div class="stage">
+<div class="menu" role="listbox" aria-label="Canvas projects" style="left: 12px; top: 6px;">
+<label style="display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-page);"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; fill: none; stroke: var(--ink-muted); stroke-width: 1.8; stroke-linecap: round;"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Find a project</span><input type="text" placeholder="Find a project" style="flex-grow: 1; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; padding: 0;"></label>
+<button class="mi" type="button" role="option" aria-selected="true"><span style="display: flex; flex-direction: column; flex-grow: 1; min-width: 0;"><b style="font-weight: 600;">Sign-up flow</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">acme/web · design/signup-flow</span></span><span class="cap">5 boards</span><svg viewBox="0 0 24 24" aria-label="Current" role="img" style="color: var(--ink);"><path d="M5 12l5 5 9-10"></path></svg></button>
+<button class="mi" type="button" role="option" aria-selected="false"><span style="display: flex; flex-direction: column; flex-grow: 1; min-width: 0;"><b style="font-weight: 600;">Settings redesign</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">acme/web · design/settings</span></span><span class="cap">12 boards</span><span style="width: 16px;"></span></button>
+<button class="mi" type="button" role="option" aria-selected="false"><span style="display: flex; flex-direction: column; flex-grow: 1; min-width: 0;"><b style="font-weight: 600;">Release notes page</b><span class="mono" style="font-size: 11px; color: var(--ink-muted);">acme/ota-client · design/release-notes</span></span><x-import component-from-global-scope="Pacer.Pill" tone="warn">Index unreadable</x-import></button>
+<span aria-hidden="true" style="height: 1px; background: var(--line); margin: 4px 0;"></span>
+<button class="mi" type="button" style="min-height: 32px;"><svg viewBox="0 0 24 24" aria-hidden="true" style="color: var(--ink-secondary);"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Open folder…</button>
+<span class="cap" style="padding: 4px 8px 6px;">New project: <span class="mono" style="font-size: 11px;">pacer canvas create &lt;path&gt; --name &lt;name&gt;</span></span>
+</div>
+<div style="position: absolute; left: 380px; top: 40px; display: flex; flex-direction: column; gap: 6px; width: 240px;">
+<div class="bh"><span class="bt">Sign in · A</span><span style="flex-grow: 1;"></span><x-import component-from-global-scope="Pacer.Pill" tone="info">Ready</x-import></div>
+<div class="bx" style="width: 240px; height: 160px;"><div class="mk" aria-hidden="true" style="transform: scale(.2);"><div style="display: flex; height: 100%;"><div style="width: 520px; background: var(--surface-lane);"></div><div style="flex-grow: 1; display: flex; align-items: center; justify-content: center;"><div style="width: 380px; display: flex; flex-direction: column; gap: 12px;"><span style="font-size: 28px; line-height: 34px; font-weight: 650;">Welcome back</span><span class="mk-in">Your work email</span><span class="mk-in">••••••••••</span><span class="mk-btn">Sign in</span></div></div></div></div></div>
+</div>
+</div>
+</div>
+</figure>
+
+<figure style="margin: 0; display: flex; flex-direction: column; gap: 8px;">
+<figcaption><b>Index error</b> <span class="cap">· canvas.json is half-written or malformed; the last good index stays on screen</span></figcaption>
+<div class="frame">
+<div class="tbar">
+<button class="pick" type="button" aria-haspopup="listbox" aria-label="Project: Sign-up flow. Change project"><svg viewBox="0 0 24 24" aria-hidden="true" style="color: var(--ink-secondary);"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg><span style="font-weight: 650;">Sign-up flow</span><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--ink-muted);"><path d="M6 9l6 6 6-6"></path></svg></button>
+<span class="sep" aria-hidden="true"></span>
+<span style="display: inline-flex; align-items: center; gap: 6px;"><span class="lbl">View</span><span class="mono" style="font-weight: 600; color: var(--ink);">main</span></span>
+<span style="flex-grow: 1;"></span>
+<button class="ib" type="button" aria-label="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+<button class="tbtn" type="button" aria-haspopup="menu" aria-label="Zoom 20%, choose a level" style="min-width: 52px;">20%</button>
+<button class="ib" type="button" aria-label="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg></button>
+</div>
+<div role="status" style="flex-shrink: 0; display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-fg);">
+<svg viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px; margin-top: 2px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;"><path d="M12 3l9 16H3z"></path><path d="M12 10v4"></path><path d="M12 17h.01"></path></svg>
+<span style="display: flex; flex-direction: column; gap: 2px; min-width: 0;"><span><b>canvas.json could not be read:</b> <span class="mono">Unexpected token } at line 42, column 3</span>. Showing the last good version.</span><span style="font-size: 12px; line-height: 16px;">The canvas updates on its own once the file is valid again. Board files still update live.</span></span>
+</div>
+<div class="stage">
+<div style="position: absolute; left: 32px; top: 24px; display: flex; flex-direction: column; gap: 6px; width: 240px;">
+<div class="bh"><span class="bt">Sign in · A</span><span style="flex-grow: 1;"></span><x-import component-from-global-scope="Pacer.Pill" tone="info">Ready</x-import></div>
+<div class="bx" style="width: 240px; height: 160px;"><div class="mk" aria-hidden="true" style="transform: scale(.2);"><div style="display: flex; height: 100%;"><div style="width: 520px; background: var(--surface-lane);"></div><div style="flex-grow: 1; display: flex; align-items: center; justify-content: center;"><div style="width: 380px; display: flex; flex-direction: column; gap: 12px;"><span style="font-size: 28px; line-height: 34px; font-weight: 650;">Welcome back</span><span class="mk-in">Your work email</span><span class="mk-in">••••••••••</span><span class="mk-btn">Sign in</span></div></div></div></div></div>
+</div>
+<div style="position: absolute; left: 296px; top: 24px; display: flex; flex-direction: column; gap: 6px; width: 240px;">
+<div class="bh"><span class="bt">Pricing</span><span style="flex-grow: 1;"></span><x-import component-from-global-scope="Pacer.Pill" tone="good">Approved</x-import></div>
+<div class="bx" style="width: 240px; height: 160px;"><div class="mk" aria-hidden="true" style="transform: scale(.2);"><div style="height: 100%; box-sizing: border-box; padding: 64px 80px; display: flex; flex-direction: column; align-items: center; gap: 12px;"><span style="font-size: 28px; line-height: 34px; font-weight: 650;">Simple plans for small teams</span><div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; width: 100%; margin-top: 40px;"><div style="height: 420px; border: 1px solid var(--line); border-radius: 12px;"></div><div style="height: 420px; border: 2px solid var(--link); border-radius: 12px;"></div><div style="height: 420px; border: 1px solid var(--line); border-radius: 12px;"></div></div></div></div></div>
+</div>
+</div>
+</div>
+</figure>
+
+<figure style="margin: 0; display: flex; flex-direction: column; gap: 8px;">
+<figcaption><b>Missing view</b> <span class="cap">· the view's folder was moved or deleted; other views and projects keep working</span></figcaption>
+<div class="frame">
+<div class="tbar">
+<button class="pick" type="button" aria-haspopup="listbox" aria-label="Project: Sign-up flow. Change project"><svg viewBox="0 0 24 24" aria-hidden="true" style="color: var(--ink-secondary);"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg><span style="font-weight: 650;">Sign-up flow</span><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--ink-muted);"><path d="M6 9l6 6 6-6"></path></svg></button>
+<span class="sep" aria-hidden="true"></span>
+<span style="display: inline-flex; align-items: center; gap: 6px;"><span class="lbl">View</span><span class="mono" style="font-weight: 600; color: var(--ink);">main</span><x-import component-from-global-scope="Pacer.Pill" tone="bad">Missing</x-import></span>
+<span style="flex-grow: 1;"></span>
+</div>
+<div class="stage" style="display: flex; align-items: center; justify-content: center; padding: 32px;">
+<section aria-labelledby="ce-miss-h" style="width: 440px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px 28px; text-align: center; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-page);">
+<svg viewBox="0 0 24 24" aria-hidden="true" style="width: 28px; height: 28px; fill: none; stroke: var(--bad-fg); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><path d="M10 11l4 4M14 11l-4 4"></path></svg>
+<h2 id="ce-miss-h" style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 650;">This view's folder is missing</h2>
+<span style="color: var(--ink-secondary);"><span class="mono">design/signup-flow</span> is no longer in the main checkout of <span class="mono">acme/web</span>. It was moved, deleted or is on another branch. Revisions are kept.</span>
+<div style="display: flex; gap: 8px; margin-top: 4px;"><x-import component-from-global-scope="Pacer.Button" variant="primary" size="sm">Open folder…</x-import><x-import component-from-global-scope="Pacer.Button" size="sm">Show revisions</x-import></div>
+<span class="cap">Reopening the folder recovers the view. A missing task worktree marks only that task's incoming boards.</span>
+</section>
+</div>
+</div>
+</figure>
+
+<figure style="margin: 0; display: flex; flex-direction: column; gap: 8px; grid-column: 1 / -1;">
+<figcaption><b>Revisions</b> <span class="cap">· the Revisions tab of the right panel; pick two to compare side by side, restore any older one</span></figcaption>
+<div class="frame" style="width: 1360px; height: 540px;">
+<div class="tbar">
+<button class="pick" type="button" aria-haspopup="listbox" aria-label="Project: Sign-up flow. Change project"><svg viewBox="0 0 24 24" aria-hidden="true" style="color: var(--ink-secondary);"><path d="M7 3v18M17 3v18M3 7h18M3 17h18"></path></svg><span style="font-weight: 650;">Sign-up flow</span><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--ink-muted);"><path d="M6 9l6 6 6-6"></path></svg></button>
+<span class="sep" aria-hidden="true"></span>
+<span style="display: inline-flex; align-items: center; gap: 6px;"><span class="lbl">View</span><span class="mono" style="font-weight: 600; color: var(--ink);">main</span></span>
+<span style="flex-grow: 1;"></span>
+</div>
+<div style="flex-grow: 1; min-height: 0; display: flex;">
+<section aria-labelledby="ce-cmp-h" style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface-lane);">
+<div style="height: 44px; flex-shrink: 0; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--line); background: var(--surface-page);">
+<h2 id="ce-cmp-h" style="margin: 0; font-size: 14px; line-height: 20px; font-weight: 650;">Sign in · A</h2><span class="cap">· comparing revision 5 with revision 7 (current)</span>
+<span style="flex-grow: 1;"></span>
+<x-import component-from-global-scope="Pacer.Button" size="sm">Restore revision 5</x-import>
+<button class="ib" type="button" aria-label="Close compare" title="Close compare (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"></path><path d="M18 6L6 18"></path></svg></button>
+</div>
+<div style="flex-grow: 1; display: flex; gap: 24px; padding: 20px 24px; justify-content: center;">
+<div style="display: flex; flex-direction: column; gap: 6px;">
+<div class="bh"><span class="bt">Revision 5</span><span class="cap">· yesterday 17:40 · file edit</span></div>
+<div class="bx" style="width: 480px; height: 320px;"><div class="mk" aria-hidden="true" style="transform: scale(.4);">
+<div style="display: flex; height: 100%;">
+<div style="width: 520px; box-sizing: border-box; padding: 56px; display: flex; flex-direction: column; justify-content: space-between; background: var(--surface-lane);"><span style="font-size: 22px; line-height: 28px; font-weight: 650;">Fieldnote</span><span style="font-size: 28px; line-height: 34px; font-weight: 650; max-width: 360px;">Your notes, in one place.</span><span></span></div>
+<div style="flex-grow: 1; display: flex; align-items: center; justify-content: center;"><div style="width: 380px; display: flex; flex-direction: column; gap: 12px;"><span style="font-size: 28px; line-height: 34px; font-weight: 650; margin-bottom: 12px;">Log in</span><span class="mk-l">Email</span><span class="mk-in">Your work email</span><span class="mk-l">Password</span><span class="mk-in">••••••••••</span><span class="mk-btn" style="margin-top: 12px;">Log in</span></div></div>
+</div>
+</div></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px;">
+<div class="bh"><span class="bt">Revision 7 · current</span><span class="cap">· 4 min ago · Claude Code</span></div>
+<div class="bx" style="width: 480px; height: 320px;"><div class="mk" aria-hidden="true" style="transform: scale(.4);">
+<div style="display: flex; height: 100%;">
+<div style="width: 520px; box-sizing: border-box; padding: 56px; display: flex; flex-direction: column; justify-content: space-between; background: var(--surface-lane);"><span style="font-size: 22px; line-height: 28px; font-weight: 650;">Fieldnote</span><span style="font-size: 28px; line-height: 34px; font-weight: 650; max-width: 360px;">Notes your whole team can find again.</span><span style="font-size: 14px; color: var(--ink-secondary);">Trusted by 4,000 small teams</span></div>
+<div style="flex-grow: 1; display: flex; align-items: center; justify-content: center;"><div style="width: 380px; display: flex; flex-direction: column; gap: 12px;"><span style="font-size: 28px; line-height: 34px; font-weight: 650; margin-bottom: 12px;">Welcome back</span><span class="mk-l">Email</span><span class="mk-in">Your work email</span><span class="mk-l">Password</span><span class="mk-in">••••••••••</span><span class="mk-btn" style="margin-top: 12px;">Sign in</span><span style="font-size: 14px; color: var(--link);">Forgot your password?</span></div></div>
+</div>
+</div></div>
+</div>
+</div>
+</section>
+
+<aside aria-label="Canvas panel" style="width: 320px; flex-shrink: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface-card);">
+<div style="height: 37px; flex-shrink: 0; box-sizing: border-box; display: flex; align-items: center; padding: 0 6px; border-bottom: 1px solid var(--line);">
+<div role="tablist" aria-label="Canvas panel" style="display: flex; align-items: flex-end; height: 36px;">
+<button class="ptab" role="tab" aria-selected="false" type="button">Boards<span class="cap">5</span></button>
+<button class="ptab" role="tab" aria-selected="true" type="button">Revisions</button>
+</div>
+</div>
+<div role="tabpanel" aria-label="Revisions" style="flex-grow: 1; min-height: 0; overflow: auto; padding: 10px 8px; display: flex; flex-direction: column; gap: 2px;">
+<div style="display: flex; align-items: center; gap: 6px; padding: 0 8px 6px;"><span style="font-weight: 650; flex-grow: 1;">Sign in · A</span><span class="cap">7 revisions</span></div>
+<fieldset style="margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 2px;">
+<legend style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Choose two revisions to compare</legend>
+<label class="rv" style="background: var(--surface-lane);"><input type="checkbox" checked><span style="display: flex; flex-direction: column; flex-grow: 1; min-width: 0;"><span><b>Revision 7</b> · current · <span class="mono" style="font-size: 11px; color: var(--ink-muted);">3f9a2c1</span></span><span class="cap" style="display: inline-flex; align-items: center; gap: 4px;"><dc-import name="AgentMark" mono="Cl" size="14" hint-size="14px,14px"></dc-import>Claude Code · task <span class="mono" style="font-size: 11px;">t-1198</span> · 4 min ago</span></span></label>
+<label class="rv"><input type="checkbox"><span style="display: flex; flex-direction: column; flex-grow: 1; min-width: 0;"><span><b>Revision 6</b> · <span class="mono" style="font-size: 11px; color: var(--ink-muted);">b81e04d</span></span><span class="cap">File edit · 22 min ago</span></span></label>
+<label class="rv" style="background: var(--surface-lane);"><input type="checkbox" checked><span style="display: flex; flex-direction: column; flex-grow: 1; min-width: 0;"><span><b>Revision 5</b> · <span class="mono" style="font-size: 11px; color: var(--ink-muted);">7c3d915</span></span><span class="cap">File edit · yesterday 17:40</span></span><button class="tbtn" type="button" aria-label="Restore revision 5" style="color: var(--ink-secondary);">Restore</button></label>
+<label class="rv"><input type="checkbox"><span style="display: flex; flex-direction: column; flex-grow: 1; min-width: 0;"><span><b>Revision 4</b> · <span class="mono" style="font-size: 11px; color: var(--ink-muted);">e40b7a2</span></span><span class="cap" style="display: inline-flex; align-items: center; gap: 4px;"><dc-import name="AgentMark" mono="Cx" size="14" hint-size="14px,14px"></dc-import>Codex · task <span class="mono" style="font-size: 11px;">t-1187</span> · yesterday 16:05</span></span></label>
+<label class="rv"><input type="checkbox"><span style="display: flex; flex-direction: column; flex-grow: 1; min-width: 0;"><span><b>Revision 3</b> · <span class="mono" style="font-size: 11px; color: var(--ink-muted);">19fd6c0</span></span><span class="cap">Restored from revision 1 · Dec 4</span></span></label>
+</fieldset>
+<span class="cap" style="padding: 8px 8px 0;">Restoring writes the old content as a new revision; nothing is lost.</span>
+</div>
+</aside>
+</div>
+</div>
+</figure>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1720}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -135,6 +135,7 @@ test("Layout Close skips disabled tab buttons and closes only the first availabl
       [{ agentsPanels: true, inspectorOpen: true }, "inspector"],
       [{ taskPanels: true, detailsOpen: true, tasksOpen: true }, "details"],
       [{ workPanels: true, scopeOpen: true }, "scope"],
+      [{ chatPanels: true, inspectorOpen: true, scopeOpen: true }, "scope"],
       [{ taskPanels: true, tasksOpen: true }, "tasks"],
       [{ hasLeft: true, leftOpen: true }, "left"],
       [{ setupPanels: true, leftOpen: true }, "left"],

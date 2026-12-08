@@ -37,6 +37,7 @@ async function seededGrantRun(ctx: Ctx) {
   const repo = gitRepo();
   const run = insertRun(ctx, {
     workflow: "t/feat", version: 1, repo, brief: "b", stepMode: "plain",
+    projectKey: "github.com/example/r3i2",
   });
   await ensureRunBranch(ctx, run);
   const { setPublishOptIn } = await import("../src/workflow/store");
@@ -53,30 +54,34 @@ async function seededGrantRun(ctx: Ctx) {
   return { run: getRun(ctx, run.id)!, bearer, repo };
 }
 
-test("R3-I2: run.get accepts a grant for its own run and refuses foreign/unknown with the same text", async () => {
+test("R3-I2: run.get accepts a grant for its own run; a resolved orchestrator may read another run", async () => {
   const ctx = fakeCtx({ now: NOW, run: realRun });
   const { run, bearer } = await seededGrantRun(ctx);
   const granted = grantCtx(ctx, bearer);
 
-  const own = await callOp(granted, "run.get", { id: run.id }) as { run: { id: string; rev: number } };
+  const own = await callOp(granted, "run.get", { id: run.id }) as { run: { id: string; rev: number }; decisions?: unknown };
   expect(own.run.id).toBe(run.id);
   expect(own.run.rev).toBe(run.rev);
+  expect(own.decisions).toBeUndefined();
 
-  const other = insertRun(ctx, { workflow: "t/other", version: 1, repo: tmpDir(), brief: "x" });
-  let foreignMsg = "";
+  const other = insertRun(ctx, {
+    workflow: "t/other", version: 1, repo: tmpDir(), brief: "x",
+    projectKey: "github.com/example/r3i2",
+  });
+  const foreign = await callOp(granted, "run.get", { id: other.id }) as { run: { id: string }; decisions?: unknown };
+  expect(foreign.run.id).toBe(other.id);
+  expect(foreign.decisions).toBeUndefined();
+
   let unknownMsg = "";
-  try {
-    await callOp(granted, "run.get", { id: other.id });
-  } catch (error) {
-    foreignMsg = error instanceof Error ? error.message : String(error);
-  }
   try {
     await callOp(granted, "run.get", { id: "run_zzzzzzzzzz" });
   } catch (error) {
     unknownMsg = error instanceof Error ? error.message : String(error);
   }
-  expect(foreignMsg).toBe(unknownMsg);
-  expect(foreignMsg.length).toBeGreaterThan(0);
+  expect(unknownMsg).toBe("unknown run run_zzzzzzzzzz");
+  await expect(callOp(granted, "run.decide", {
+    id: other.id, step: "route", choice: "approve", reason: "no",
+  })).rejects.toThrow(/outside this run grant|requires a live run grant/);
 });
 
 test("R3-I2: runCmd sync with PACER_RUN_GRANT reaches run.get then sync_base over HTTP", async () => {

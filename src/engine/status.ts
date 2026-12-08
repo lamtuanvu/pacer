@@ -100,6 +100,14 @@ function figureOf(limit: UsageLimit | null, binding: WindowStatus | null): Usage
   return null;
 }
 
+/** A window the latest reading no longer reports at all, and whose period is over, has been superseded
+ *  by absence: it does not age the reading. Claude Code stopped reporting the 5h window, so its old fact is
+ *  never replaced. A window the source still reports keeps aging the reading until a new one is observed. */
+function anyStale(windows: WindowStatus[], reported: ReadonlySet<string>): boolean {
+  const current = reported.size ? windows.filter(w => !(w.rolled && !reported.has(w.name))) : windows;
+  return (current.length ? current : windows).some(w => w.stale);
+}
+
 /** Stale or failed readings are history for the whole record, not a number. An active limit is a
  *  current fact, so a limited record is fresh even when the reading under it has aged. */
 function freshnessOf(reading: { error?: string; stale: boolean }, binding: WindowStatus | null, windows: WindowStatus[], limit: UsageLimit | null = null): UsageFreshness {
@@ -221,6 +229,7 @@ export async function computeStatus(
     ];
     const usage = reading.source === "reactive" ? "reactive" : account.usage;
     const fresh = markFreshness(reading, ctx.now);
+    const reported = new Set(reading.windows.map(w => w.name));
     const scope = accountEvidenceScope(account, s.hosts);
     const incoming = readingEvidence(scope, reading, usage);
     // Percentages derived from a previous cap remain history, not current constraints.
@@ -255,7 +264,7 @@ export async function computeStatus(
     const binding = bindingWindow(live) ?? bindingWindow(windows);
     const bindingFact = snapshot.evidence.facts.budget.find(f => f.value.name === binding?.name);
     const reconciledReading = { ...fresh, windows: usageWindows,
-      stale: fresh.stale || usageWindows.some(w => w.stale),
+      stale: fresh.stale || anyStale(windows, reported),
       ...(bindingFact ? { capturedAt: bindingFact.observedAt,
         ...(!["execution", "configuration"].includes(bindingFact.source) ? { source: bindingFact.source as UsageSource } : {}) } : {}),
     };
@@ -273,13 +282,13 @@ export async function computeStatus(
     // A stale or failed reading is history for the account record too (D7); evaluated once here.
     const accountEligibility: import("../evidence/types").EligibilityDecision = (reading.error || reading.stale) && eligibility.state === "eligible"
       ? { ...eligibility, state: "uncertain" as const, reasons: [{ code: "refresh_failed", evidenceIds: [] }] } : eligibility;
-    return { account, runners, reading: reconciledReading, windows, binding, verdict, endpointReason, endpointNotTested: endpoint.state === "not_tested", scope, snapshot, eligibility: accountEligibility, usage, unlimited };
+    return { account, runners, reading: reconciledReading, reported, windows, binding, verdict, endpointReason, endpointNotTested: endpoint.state === "not_tested", scope, snapshot, eligibility: accountEligibility, usage, unlimited };
   }));
   trace("budgets");
   const byAccount = Object.fromEntries(budgets.map(b => [b.account.name, b]));
   const broken = Object.fromEntries(Object.entries(readBroken(ctx)).map(([id, mark]) => [resolveRunner(s, id)?.id ?? id, mark]));
   const providers: ProviderStatus[] = Object.values(s.runners).map(runner => {
-    const { account, reading, endpointReason, endpointNotTested, scope, snapshot, usage, unlimited } = byAccount[runner.account];
+    const { account, reading, reported, endpointReason, endpointNotTested, scope, snapshot, usage, unlimited } = byAccount[runner.account];
     const runnerScope = { ...scope, runner: runner.name, model: runner.model ?? "default", host: runner.host ?? "local" };
     const windows = snapshot.evidence.facts.budget.filter(f => appliesTo(f, runnerScope)).map(f => evaluateWindow({ ...f.value,
       stale: f.value.stale || !currentEvidence(f, ctx.now, evidenceDeadline(f)) }, ctx.now, profile, {
@@ -303,7 +312,7 @@ export async function computeStatus(
       ...(endpointReason ? {unavailableReason: endpointReason} : {}),
       ...(endpointNotTested ? {endpointNotTested: true as const} : {}),
       installed: runner.host !== null || (cli ? !!cli.path : installed(BINARIES[runner.agent] ?? runner.agent)),
-      stale: reading.stale || windows.some(w => w.stale),
+      stale: reading.stale || anyStale(windows, reported),
       ...(blocked[runner.name] ? { blockedReason: blocked[runner.name].reason, blockedUntil: blocked[runner.name].until } : {}),
       ...(brokenReason ? { brokenReason } : {}),
       ...(reading.error ? { error: reading.error } : {}),

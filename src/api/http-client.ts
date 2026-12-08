@@ -2,6 +2,9 @@ import type { LinkSnapshot } from "../link/envelope";
 import { ApiError, type ApiClient, type Hello } from "./client-types";
 import type { ApiErrorBody, ApiEvent } from "./protocol";
 
+/** Operations that wait for a board to render, longer than the usual timeout allows. */
+const RENDER_OPS = new Set(["canvas.board.report", "canvas.board.screenshot"]), RENDER_TIMEOUT_MS = 30_000;
+
 export class HttpClient implements ApiClient {
   readonly kind = "http";
   private readonly controller = new AbortController();
@@ -20,9 +23,9 @@ export class HttpClient implements ApiClient {
     }
   }
 
-  private async request<T>(path: string, params?: unknown): Promise<T> {
+  private async request<T>(path: string, params?: unknown, atLeastMs = 0): Promise<T> {
     const response = await fetch(`${this.base}${path}`, {
-      signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(this.o.timeoutMs ?? 15000)]),
+      signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(Math.max(this.o.timeoutMs ?? 15000, atLeastMs))]),
       method: params === undefined ? "GET" : "POST",
       headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
       ...(params === undefined ? {} : { body: JSON.stringify(params) }),
@@ -43,7 +46,7 @@ export class HttpClient implements ApiClient {
     return this.request(`/v${this.o.protocol ?? 2}/snapshot`);
   }
   async call<T = unknown>(op: string, params?: unknown): Promise<T> {
-    const body = await this.request<{ result: T }>(`/v${this.o.protocol ?? 2}/ops/${encodeURIComponent(op)}`, params ?? {});
+    const body = await this.request<{ result: T }>(`/v${this.o.protocol ?? 2}/ops/${encodeURIComponent(op)}`, params ?? {}, RENDER_OPS.has(op) ? RENDER_TIMEOUT_MS : 0);
     return body.result;
   }
 

@@ -1402,7 +1402,88 @@ pub fn raised(
         }
     }
     items.extend(run_question_items(ctx));
+    items.extend(canvas_delivery_items(ctx));
     items
+}
+
+/// Untrusted text as one bounded line. The TypeScript twin is `line` in src/canvas/text.ts.
+fn plain_line(text: &str, max: usize) -> String {
+    let control = |c: char| matches!(c, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let mut line = String::new();
+    let mut gap = false;
+    for c in text.chars() {
+        if !control(c) {
+            line.push(c);
+        } else if !gap {
+            line.push(' ');
+        }
+        gap = control(c);
+    }
+    line.trim().chars().take(max).collect()
+}
+
+/// Sent canvas comments no agent has received after 300 s, one item per project view.
+/// The TypeScript twin is `deriveCanvasAttention` in src/canvas/attention.ts.
+fn canvas_delivery_items(ctx: &Ctx) -> Vec<Value> {
+    let path = ctx.pacer_home.join("state/tasks.db");
+    let Ok(db) = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return Vec::new();
+    };
+    // The statement does not prepare until the canvas tables exist.
+    let Ok(mut stmt) = db.prepare(
+        "SELECT b.project_id, b.view, p.name, MIN(b.at), COUNT(DISTINCT t.id), MAX(b.target),
+           MIN(a.lease IS NOT NULL)
+         FROM canvas_batches b JOIN canvas_projects p ON p.id = b.project_id
+         JOIN canvas_threads t ON t.batch_id = b.id AND t.delivery = 'queued' AND t.state <> 'resolved'
+         LEFT JOIN canvas_attachments a ON a.project_id = b.project_id AND a.view = b.view AND a.lease = b.handed_to
+           AND (a.task_id IS NULL OR EXISTS (SELECT 1 FROM tasks k WHERE k.id = a.task_id AND (k.state IN ('queued', 'running')
+             OR k.state = 'needs_input' AND json_extract(k.record, '$.question') IS NOT NULL AND json_type(k.record, '$.question.answer') IS NULL
+             AND json_extract(k.record, '$.retriedBy') IS NULL AND NOT COALESCE(json_extract(k.record, '$.dismissed'), 0))
+             AND COALESCE(json_extract(k.record, '$.attemptStartedAt'), 0) <= b.handed_at))
+         WHERE b.state = 'queued' AND CASE WHEN a.lease IS NULL THEN ?1 - b.at >= 300 ELSE ?1 - b.handed_at >= 1800 END
+         GROUP BY b.project_id, b.view ORDER BY b.project_id, b.view",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([ctx.now], |r| {
+        let (project, view): (String, String) = (r.get(0)?, r.get(1)?);
+        let (name, at, n): (String, f64, i64) = (r.get(2)?, r.get(3)?, r.get(4)?);
+        let place = if view == "base" {
+            String::new()
+        } else {
+            format!(" ({view})")
+        };
+        let s = if n == 1 { "" } else { "s" };
+        let what = format!("{n} comment{s} on “{}”{place}", plain_line(&name, 80));
+        let (title, detail) = if r.get::<_, bool>(6)? {
+            (
+                "Design comments are not confirmed yet",
+                format!("The agent has not confirmed {what} yet."),
+            )
+        } else if r.get::<_, Option<String>>(5)?.is_some() {
+            (
+                "Design comments are not picked up yet",
+                format!("The agent has not picked up {what} yet. pacer keeps trying."),
+            )
+        } else {
+            (
+                "Design comments are not delivered",
+                format!("{what} did not reach an agent. pacer keeps trying."),
+            )
+        };
+        Ok(item(
+            "canvas_delivery",
+            &format!("{project}/{view}"),
+            title,
+            &detail,
+            vec![open("Open canvas", json!({"view":"canvas","id":project}))],
+            ctx.now,
+            json!({"since":number(at),"raisedAt":number(at)}),
+        ))
+    }) else {
+        return Vec::new();
+    };
+    rows.flatten().collect()
 }
 
 /// The stalled item's detail; a no-progress stall counts minutes from its last progress, as the TypeScript rules do.

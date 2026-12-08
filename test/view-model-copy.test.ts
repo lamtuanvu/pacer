@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { clock } from '../src/view-model/format';
-import { reasonCopy, costCopy, kindCopy, kindSourceCopy, timelineCopy, sessionTime, branchCopy, executorIdHelp, askModeCheckCopy, isAskModeCheckReason, ASSISTANT_LIVE_TOOLS_PHRASE, ASSISTANT_SUMMARY_ONLY_PHRASE, ASSISTANT_READS_SUMMARY_ONLY, executorAssistantDescription, executorSetupToolsCopy, assistantBackendChoiceLabel, assistantCliName } from '../src/view-model/copy';
+import { reasonCopy, costCopy, kindCopy, kindSourceCopy, timelineCopy, sessionTime, branchCopy, executorIdHelp, askModeCheckCopy, isAskModeCheckReason, ASSISTANT_READS_SUMMARY_ONLY, assistantBackendChoiceLabel, assistantCliName } from '../src/view-model/copy';
 const now = Date.parse('2026-10-19T03:24:00Z') / 1000;
 test('one clock distinguishes local calendar days, yesterday and a full week', () => {
   const at = (s: string) => Date.parse(s) / 1000;
@@ -103,18 +103,7 @@ test('account and tool names never turn a containment failure into a sign-in hin
   expect(isAskModeCheckReason('Design in review')).toBe(false);
 });
 
-test("assistant live-tools phrases are shared for Settings and the sheet", () => {
-  expect(executorAssistantDescription(false, false)).toBe("Needs the ask-mode check first.");
-  expect(executorAssistantDescription(true, true)).toBe(`${ASSISTANT_LIVE_TOOLS_PHRASE} Slower; no extra key.`);
-  expect(executorAssistantDescription(true, false)).toBe(`${ASSISTANT_SUMMARY_ONLY_PHRASE} Slower; no extra key.`);
-  expect(executorSetupToolsCopy(true, "opencode")).toEqual({
-    note: "checked · with pacer's live tools",
-    title: ASSISTANT_LIVE_TOOLS_PHRASE,
-  });
-  expect(executorSetupToolsCopy(false, "claude-code")).toEqual({
-    note: "checked · from pacer's summary",
-    title: ASSISTANT_SUMMARY_ONLY_PHRASE,
-  });
+test("assistant places have one set of words", () => {
   expect(assistantBackendChoiceLabel("claude-code", "executor", "claude-code")).toBe("claude-code · via Claude Code");
   expect(assistantBackendChoiceLabel("codex", "executor", "codex")).toBe("codex · via Codex");
   expect(assistantBackendChoiceLabel("oc-glm", "executor", "opencode")).toBe("oc-glm · via OpenCode");

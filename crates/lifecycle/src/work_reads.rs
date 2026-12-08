@@ -26,6 +26,14 @@ pub struct WorkListFilter<'a> {
     pub repo: &'a str,
     pub before: &'a str,
     pub limit: i64,
+    /// Omit run step rows before the page limit. Dispatch by id is unchanged.
+    pub exclude_run_steps: bool,
+}
+
+struct StepIndex {
+    direct: HashSet<String>,
+    retry_of: std::collections::HashMap<String, String>,
+    parent_of: std::collections::HashMap<String, String>,
 }
 
 /// One read session over the shared task database with the dispatch schema applied.
@@ -71,6 +79,114 @@ const RESTARTABLE: &[&str] = &[
     "done",
 ];
 const TOKEN_FIELDS: [&str; 4] = ["input", "output", "cacheRead", "cacheWrite"];
+
+fn table_exists(db: &Connection, name: &str) -> Result<bool, WorkReadError> {
+    Ok(db
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
+            [name],
+            |_| Ok(1),
+        )
+        .optional()?
+        .is_some())
+}
+
+fn column_exists(db: &Connection, table: &str, column: &str) -> Result<bool, WorkReadError> {
+    if !table_exists(db, table)? {
+        return Ok(false);
+    }
+    let mut stmt = db.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn step_index(db: &Connection) -> Result<StepIndex, WorkReadError> {
+    let mut direct = HashSet::new();
+    let mut retry_of = std::collections::HashMap::new();
+    let mut parent_of = std::collections::HashMap::new();
+    if table_exists(db, "tasks")? {
+        let mut marked = db.prepare(
+            "SELECT id FROM tasks WHERE json_valid(record) AND json_type(record, '$.workflowStep') = 'true'",
+        )?;
+        let ids = marked.query_map([], |row| row.get::<_, String>(0))?;
+        for id in ids {
+            direct.insert(id?);
+        }
+        let mut retries = db.prepare(
+            "SELECT id, json_extract(record, '$.retryOf') FROM tasks WHERE json_valid(record) AND json_type(record, '$.retryOf') = 'text'",
+        )?;
+        let pairs = retries.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for pair in pairs {
+            let (id, retry) = pair?;
+            if !retry.is_empty() {
+                retry_of.insert(id, retry);
+            }
+        }
+    }
+    if column_exists(db, "workflow_steps", "task_id")? {
+        let mut steps =
+            db.prepare("SELECT task_id FROM workflow_steps WHERE task_id IS NOT NULL")?;
+        let ids = steps.query_map([], |row| row.get::<_, String>(0))?;
+        for id in ids {
+            direct.insert(id?);
+        }
+    }
+    if column_exists(db, "work_nodes", "parent_id")? {
+        let mut links =
+            db.prepare("SELECT task_id, parent_id FROM work_nodes WHERE parent_id IS NOT NULL")?;
+        let pairs = links.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for pair in pairs {
+            let (child, parent) = pair?;
+            if !parent.is_empty() {
+                parent_of.insert(child, parent);
+            }
+        }
+    }
+    Ok(StepIndex {
+        direct,
+        retry_of,
+        parent_of,
+    })
+}
+
+fn is_step(task: &Value, index: &StepIndex) -> bool {
+    let id = task.get("id").and_then(Value::as_str).unwrap_or("");
+    if id.is_empty() {
+        return false;
+    }
+    let mut seen = HashSet::new();
+    let own_retry = task
+        .get("retryOf")
+        .and_then(Value::as_str)
+        .filter(|retry| !retry.is_empty())
+        .map(str::to_owned);
+    let marked = task.get("workflowStep") == Some(&json!(true));
+    let mut stack = vec![(id.to_string(), marked, own_retry)];
+    while let Some((current, marked, retry)) = stack.pop() {
+        if !seen.insert(current.clone()) {
+            continue;
+        }
+        if marked || index.direct.contains(&current) {
+            return true;
+        }
+        if let Some(retry) = retry.or_else(|| index.retry_of.get(&current).cloned()) {
+            stack.push((retry, false, None));
+        }
+        if let Some(parent) = index.parent_of.get(&current) {
+            stack.push((parent.clone(), false, None));
+        }
+    }
+    false
+}
 
 impl WorkReads<'_> {
     /// `scopedWorkTree` without a work grant: the node and its descendants.
@@ -136,31 +252,11 @@ impl WorkReads<'_> {
     /// `listWork`: a page of work roots or children, newest id first.
     pub fn list(&self, filter: &WorkListFilter<'_>) -> Result<Value, WorkReadError> {
         let limit = filter.limit.clamp(1, 100);
-        let mut statement = self.db.prepare(
-            "SELECT n.* FROM work_nodes n JOIN tasks t ON t.id=n.task_id WHERE (?='all' OR (?='roots' AND n.parent_id IS NULL) OR (?='children' AND n.parent_id IS NOT NULL)) AND (?='' OR (CASE WHEN t.state='running' AND json_extract(t.record,'$.question.text') IS NOT NULL AND json_extract(t.record,'$.question.answer') IS NULL THEN 'needs_input' ELSE t.state END)=?) AND (?='' OR json_extract(t.record,'$.repo.key')=?) AND (?='' OR n.task_id<?) ORDER BY n.task_id DESC LIMIT ?",
-        )?;
-        let rows = statement
-            .query_map(
-                params![
-                    filter.relation,
-                    filter.relation,
-                    filter.relation,
-                    filter.state,
-                    filter.state,
-                    filter.repo,
-                    filter.repo,
-                    filter.before,
-                    filter.before,
-                    limit + 1
-                ],
-                node_row,
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let page = &rows[..rows.len().min(limit as usize)];
-        let mut tasks = Vec::new();
-        for row in page {
+        let index = step_index(self.db)?;
+        let page_rows = |before: &str, fetch: i64| self.work_page(filter, before, fetch);
+        let build = |row: &NodeRow| -> Result<Option<Map<String, Value>>, WorkReadError> {
             let Some(task) = self.task(&row.task_id)? else {
-                continue;
+                return Ok(None);
             };
             let mut item = Map::new();
             put(&mut item, "id", task.get("id"));
@@ -185,16 +281,114 @@ impl WorkReads<'_> {
                 "tokens".into(),
                 self.list_tokens(&row.task_id, attempts_of(&task))?,
             );
-            tasks.push(Value::Object(item));
-        }
-        let next = if rows.len() as i64 > limit {
-            page.last().map_or(Value::Null, |r| json!(r.task_id))
+            if is_step(&task, &index) {
+                item.insert("runStep".into(), json!(true));
+            }
+            let kind = task.get("kind").and_then(Value::as_str).unwrap_or("");
+            if kind == "orchestrate" || kind == "workflow-root" {
+                item.insert("engineOwned".into(), json!(true));
+            }
+            Ok(Some(item))
+        };
+        let (tasks, next) = if !filter.exclude_run_steps {
+            let rows = page_rows(filter.before, limit + 1)?;
+            let page = &rows[..rows.len().min(limit as usize)];
+            let mut tasks = Vec::new();
+            for row in page {
+                if let Some(item) = build(row)? {
+                    tasks.push(Value::Object(item));
+                }
+            }
+            let next = if rows.len() as i64 > limit {
+                page.last().map_or(Value::Null, |r| json!(r.task_id))
+            } else {
+                Value::Null
+            };
+            (tasks, next)
         } else {
-            Value::Null
+            let mut visible: Vec<Map<String, Value>> = Vec::new();
+            let mut cursor = filter.before.to_string();
+            while (visible.len() as i64) <= limit {
+                let fetch = (limit + 1 - visible.len() as i64)
+                    .saturating_add(20)
+                    .max(21);
+                let batch = page_rows(&cursor, fetch)?;
+                if batch.is_empty() {
+                    break;
+                }
+                let last = batch
+                    .last()
+                    .map(|row| row.task_id.clone())
+                    .unwrap_or_default();
+                if cursor == last {
+                    break;
+                }
+                for row in &batch {
+                    let Some(item) = build(row)? else { continue };
+                    if item.get("runStep").is_some_and(|v| v == &json!(true))
+                        || item.get("engineOwned").is_some_and(|v| v == &json!(true))
+                    {
+                        continue;
+                    }
+                    visible.push(item);
+                    if visible.len() as i64 > limit {
+                        break;
+                    }
+                }
+                cursor = last;
+                if visible.len() as i64 > limit {
+                    break;
+                }
+            }
+            let next = if visible.len() as i64 > limit {
+                visible
+                    .get(limit as usize - 1)
+                    .and_then(|row| row.get("id").cloned())
+                    .unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            };
+            (
+                visible
+                    .into_iter()
+                    .take(limit as usize)
+                    .map(Value::Object)
+                    .collect(),
+                next,
+            )
         };
         let mut out = json!({"tasks": tasks, "next": next});
         js_numbers(&mut out);
         Ok(out)
+    }
+
+    fn work_page(
+        &self,
+        filter: &WorkListFilter<'_>,
+        before: &str,
+        fetch: i64,
+    ) -> Result<Vec<NodeRow>, WorkReadError> {
+        let mut statement = self.db.prepare(
+            "SELECT n.* FROM work_nodes n JOIN tasks t ON t.id=n.task_id WHERE (?='all' OR (?='roots' AND n.parent_id IS NULL) OR (?='children' AND n.parent_id IS NOT NULL)) AND (?='' OR (CASE WHEN t.state='running' AND json_extract(t.record,'$.question.text') IS NOT NULL AND json_extract(t.record,'$.question.answer') IS NULL THEN 'needs_input' ELSE t.state END)=?) AND (?='' OR json_extract(t.record,'$.repo.key')=?) AND (?='' OR n.task_id<?) ORDER BY n.task_id DESC LIMIT ?",
+        )?;
+        let rows = statement
+            .query_map(
+                params![
+                    filter.relation,
+                    filter.relation,
+                    filter.relation,
+                    filter.state,
+                    filter.state,
+                    filter.repo,
+                    filter.repo,
+                    before,
+                    before,
+                    fetch
+                ],
+                node_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     fn work(&self, id: &str) -> Result<Option<NodeRow>, WorkReadError> {

@@ -1,9 +1,9 @@
 #![allow(clippy::result_large_err)]
-//! Core bridge for native `assistant.ask` and `assistant.cancel`: the turn runs in the TypeScript
-//! process (`src/api/assistant-turn-bridge.ts`). Only those two operations cross this channel.
+//! Core bridge for native `assistant.ask`, `assistant.cancel` and `assistant.summarise`: the turn runs in the
+//! TypeScript process (`src/api/assistant-turn-bridge.ts`). Only those operations cross this channel.
 use pacer_assistant_ops::assistant_ops::turn::TurnBridge;
 pub(crate) use pacer_assistant_ops::assistant_ops::turn::{
-    call, needs_turn_bridge as needs_bridge,
+    call, check, needs_turn_bridge as needs_bridge,
 };
 use pacer_foundation::api::{Code, CoreError, OpFuture};
 use serde_json::{Value, json};
@@ -11,8 +11,9 @@ use std::time::Duration;
 
 /// The largest reply accepted; a turn reply is two ids or one flag.
 const MAX_REPLY: usize = 1024 * 1024;
-/// Admission reads the cached status before a turn starts. A repeat with the same `requestId` is safe.
-const DEADLINE: Duration = Duration::from_secs(120);
+/// Admission reads the cached status before a turn starts, and a summary runs one turn of at most 120 s
+/// after it. A repeat with the same `requestId` is safe.
+const DEADLINE: Duration = Duration::from_secs(150);
 
 fn unavailable(message: &str) -> CoreError {
     CoreError::new(Code::Unavailable, message)

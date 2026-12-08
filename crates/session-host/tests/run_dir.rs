@@ -162,7 +162,8 @@ async fn start_run_pipe_executes_wrapper_clears_stale_and_finishes_lease() {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let state = read_run(&dir);
-        if state.exit.is_some() {
+        // The wrapper records `exit` before it finishes the admission lease, so wait for both.
+        if state.exit.is_some() && dir.join("admission.complete").exists() {
             assert_eq!(state.exit, Some(0));
             assert!(!state.alive);
             break;

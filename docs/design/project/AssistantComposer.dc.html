@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Composer menus</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/pacer/tokens.css">
+<link rel="stylesheet" href="ds/pacer/components/bundle.css">
+<script src="ds/pacer/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--surface-page)}
+.ico{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+button:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 1100px; height: 680px; box-sizing: border-box; padding: 28px 40px; display: flex; flex-direction: column; gap: 20px; background: var(--surface-page); color: var(--ink); font-family: var(--font-sans); font-size: 13px; line-height: 19px; font-variant-numeric: tabular-nums;">
+
+<h1 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 650; letter-spacing: -0.01em;">The composer</h1>
+
+<div style="flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px;">
+
+<section aria-labelledby="cm-slash" style="display: flex; flex-direction: column; justify-content: flex-end; gap: 8px;">
+<h2 id="cm-slash" style="margin: 0 0 auto; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted);">Typing / lists commands</h2>
+<div role="listbox" aria-label="Commands" style="display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-page); overflow: hidden;">
+<span style="padding: 8px 12px 4px; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted);">This chat</span>
+<sc-for list="{{chatCmds}}" as="c" hint-placeholder-count="5">
+<div role="option" aria-selected="{{c.sel}}" style="display: flex; align-items: baseline; gap: 12px; padding: 6px 12px; background: {{c.bg}};">
+<code style="flex: 0 0 96px; font-family: var(--font-mono); font-size: 12px; line-height: 18px;">{{c.cmd}}</code>
+<span style="color: var(--ink-secondary);">{{c.what}}</span>
+</div>
+</sc-for>
+</div>
+<div style="display: flex; align-items: center; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px;">
+<label style="flex-grow: 1; display: flex;">
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Ask pacer</span>
+<input type="text" value="/su" style="flex-grow: 1; min-width: 0; height: 32px; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; padding: 0 4px;">
+</label>
+<button type="button" aria-label="Send" style="width: 32px; height: 32px; border: 0; border-radius: 8px; background: var(--ink); color: var(--ink-on-ink); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px;"><path d="M12 19V5 M5 12l7-7 7 7"></path></svg></button>
+</div>
+</section>
+
+<section aria-labelledby="cm-at" style="display: flex; flex-direction: column; justify-content: flex-end; gap: 8px;">
+<h2 id="cm-at" style="margin: 0 0 auto; font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted);">Typing @ adds something pacer knows</h2>
+<div role="listbox" aria-label="Mentions" style="display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-page); overflow: hidden;">
+<sc-for list="{{mentions}}" as="g" hint-placeholder-count="3">
+<span style="padding: 8px 12px 4px; border-top: 1px solid var(--surface-lane); font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-muted);">{{g.group}}</span>
+<sc-for list="{{g.items}}" as="m" hint-placeholder-count="2">
+<div role="option" aria-selected="{{m.sel}}" style="display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: {{m.bg}};">
+<span style="flex: 1 1 0; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{m.name}}</span>
+<span style="font-size: 12px; line-height: 16px; color: var(--ink-secondary); white-space: nowrap;">{{m.meta}}</span>
+</div>
+</sc-for>
+</sc-for>
+<span style="padding: 8px 12px; border-top: 1px solid var(--surface-lane); font-size: 12px; line-height: 16px; color: var(--ink-secondary);">A mention sends the item’s name, state and times. It never sends goals, diffs or files.</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 10px;">
+<div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 32px; padding: 0 4px;">
+<span>Why did</span>
+<span style="display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--surface-lane); font-weight: 600;">@Fix updater banner</span>
+<span>fail on @cur</span>
+</div>
+<div style="display: flex; align-items: center; gap: 6px;">
+<button type="button" aria-label="Add a task, an agent or a repository" style="width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-page); color: var(--ink-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px;"><path d="M12 5v14 M5 12h14"></path></svg></button>
+<button type="button" style="height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink-secondary); font: inherit; font-size: 12px; cursor: pointer;">Dispatch · 7 days</button>
+<span style="flex-grow: 1;"></span>
+<button type="button" aria-label="Send" style="width: 32px; height: 32px; border: 0; border-radius: 8px; background: var(--ink); color: var(--ink-on-ink); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px;"><path d="M12 19V5 M5 12l7-7 7 7"></path></svg></button>
+</div>
+</div>
+</section>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1100,"height":680}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const off = 'transparent', on = 'var(--surface-lane)';
+    return {
+      chatCmds: [
+        { cmd: '/new', what: 'Start a new chat', sel: 'false', bg: off },
+        { cmd: '/summarise', what: 'Shorten older turns to free up context', sel: 'true', bg: on },
+        { cmd: '/scope', what: 'Change what this chat looks at', sel: 'false', bg: off },
+        { cmd: '/fork', what: 'Copy this chat and continue from here', sel: 'false', bg: off },
+        { cmd: '/resume', what: 'Open an earlier chat', sel: 'false', bg: off }
+      ],
+      mentions: [
+        { group: 'Agents', items: [
+          { name: 'Cursor', meta: 'Ready · tried this task twice', sel: 'true', bg: on }
+        ] },
+        { group: 'Tasks', items: [
+          { name: 'Cursor CLI update check', meta: 'Done · Mon 10:12', sel: 'false', bg: off },
+          { name: 'Fix updater banner', meta: 'Failed twice · Cursor', sel: 'false', bg: off }
+        ] },
+        { group: 'Repositories', items: [
+          { name: 'pacer/app', meta: '4 tasks this week', sel: 'false', bg: off }
+        ] }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
