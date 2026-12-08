@@ -331,60 +331,8 @@ async fn forward_input<
             && let Some(request) = request.as_ref()
         {
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-            // Changed-planner installs and Orca backend readiness remain on the TypeScript path.
-            if !(op.name == "config.set"
-                && crate::native::config_set_stays_forwarded(&ctx.at_now(), &params))
-                && !crate::native::status_residue_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !(op.name == "repo.remove"
-                    && crate::native::repo_remove_stays_forwarded(&ctx.at_now(), &params))
-                && !crate::native::project_messaging_stays_forwarded(
-                    &ctx.at_now(),
-                    op.name,
-                    &params,
-                )
-                && !crate::native::msg_stays_forwarded(op.name, ctx)
-                && !crate::native::workflow_hold_stays_forwarded(ctx, op.name, &params)
-                && !crate::native::msg_answer_stays_forwarded(op.name, ctx, &params)
-                && !crate::native::repo_registry_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::discovery_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::desktop_reconcile_stays_forwarded(op.name)
-                && !crate::native::assistant_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::dependencies_waive_stays_forwarded(op.name, &params)
-                && !crate::native::insights_stays_forwarded(op.name, &params)
-                && !crate::native::planning_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::dispatch_lifecycle_stays_forwarded(
-                    &ctx.at_now(),
-                    op.name,
-                    &params,
-                )
-                && !crate::native::job_strategy_setup_stays_forwarded(
-                    &ctx.at_now(),
-                    op.name,
-                    &params,
-                )
-                && !crate::native::runner_attention_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::service_agent_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::account_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::host_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::strategy_settings_stays_forwarded(
-                    &ctx.at_now(),
-                    op.name,
-                    &params,
-                )
-                && !crate::native::dispatch_preview_stays_forwarded(&ctx.at_now(), op.name, &params)
-                && !crate::native::dispatch_enforcement_stays_forwarded(
-                    &ctx.at_now(),
-                    op.name,
-                    &params,
-                )
-                && !crate::native::session_lifecycle_stays_forwarded(
-                    &ctx.at_now(),
-                    op.name,
-                    &params,
-                )
-                && !crate::native::client_stays_forwarded(&ctx.at_now(), op.name)
-                && !crate::native::terminal_stays_forwarded(&ctx.at_now(), op.name, &params)
-            {
+            // The shared per-area forward decision: HTTP and stdio agree.
+            if !crate::native::forward::stays_forwarded(&ctx.at_now(), op.name, &params) {
                 let request_ctx = ctx.at_now();
                 if crate::native::task_delegation_ops::is_delegation_op(op.name) {
                     use crate::native::task_delegation_ops::{Admission, admit};
