@@ -26,17 +26,15 @@ test("account and runner operations share configuration and publish matching eve
   expect(await callOp(ctx, "runner.add", {agent: "codex", account: "work"})).toMatchObject({id: "codex#work", job: {kind: "runner.check", state: "failed"}});
   expect((await error(callOp(ctx, "account.remove", {name: "work"}))).code).toBe("conflict");
   expect(await callOp(ctx, "runner.remove", {id: "codex#work"})).toEqual({removed: true});
-  // Removal deletes the account's persisted usage store with its evidence.
-  const { writeUsageEntry } = await import("../src/usage/store");
-  const { accountEvidenceScope } = await import("../src/core/evidence");
-  const { loadStrategy: loadForStore } = await import("../src/config/strategy");
-  const workAccount = loadStrategy(ctx).accounts.work;
-  const storeId = accountEvidenceScope(workAccount, loadForStore(ctx).hosts ?? {}).identity;
-  writeUsageEntry(ctx, storeId, "claude-code", { windows: [], capturedAt: null, stale: false, source: "reactive" });
-  expect(existsSync(join(ctx.pacerHome, "state", "usage", `${storeId}.json`))).toBe(true);
+  // Removal retires the account's evidence; its reading stays with the folder that reported it and ages out later.
+  const { writeLedger, ledgerPath } = await import("../src/usage/ledger");
+  const { accountOwners } = await import("../src/usage/owner");
+  const [own] = accountOwners(ctx, loadStrategy(ctx).accounts.work);
+  writeLedger(ctx, own.agent, own.owner, { capturedAt: ctx.now - 5, source: "session-log", windows: [] });
+  expect(existsSync(ledgerPath(ctx, own.agent, own.owner.id))).toBe(true);
   expect(await callOp(ctx, "account.remove", {name: "work", delete_home: true})).toEqual({removed: true});
   expect(existsSync(added.account.folder)).toBe(false);
-  expect(existsSync(join(ctx.pacerHome, "state", "usage", `${storeId}.json`))).toBe(false);
+  expect(existsSync(ledgerPath(ctx, own.agent, own.owner.id))).toBe(true);
   expect(eventsSince(ctx, 0).events.filter(e => e.type === "config").map(e => e.data)).toEqual(["accounts", "runners", "runners", "accounts"].map(area => ({area, at: ctx.now})));
 });
 

@@ -40,7 +40,7 @@ test("simultaneous idle refreshes of one account share one provider request", as
   expect(results[0]).toMatchObject({ outcome: "updated", capturedAt: ctx.now, source: "provider-cli" });
 });
 
-test("failed active refresh keeps a previous measured reading historical", async () => {
+test("a failed active refresh leaves the previous measured reading and its age untouched", async () => {
   const ctx = setup();
   const { failure } = syntheticCodex(ctx, 46);
   await refreshAccountUsage(ctx, "codex");
@@ -51,10 +51,11 @@ test("failed active refresh keeps a previous measured reading historical", async
   const reading = await readAccountUsage(ctx, strategy.accounts.codex, [strategy.runners.codex], false, true);
   expect(result).toMatchObject({ outcome: "failed", capturedAt: 1_800_000_000 });
   expect(reading.windows[0]?.usedPct).toBe(46);
-  expect(reading.stale).toBe(true);
+  expect(reading.capturedAt).toBe(1_800_000_000);
+  expect(reading.stale).toBe(false);
 });
 
-test("an Ark CLI sign-in failure replaces prior subscription availability", async () => {
+test("an Ark CLI sign-in failure reports the availability beside the last good reading", async () => {
   let expired = false;
   const ctx = pluginFixtureCtx({ now: 1_800_000_000, run: async () => ({ code: 0, stderr: "", stdout: JSON.stringify({ items: [{
     product: "coding-plan", subscribed: !expired,
@@ -65,11 +66,14 @@ test("an Ark CLI sign-in failure replaces prior subscription availability", asyn
   expired = true;
   ctx.now += 300;
   const reading = await readAccountUsage(ctx, account as never, [], true);
-  expect(reading.availability).toMatchObject({state:"unknown",reason:"authentication_failed"});
-  expect(reading.windows).toEqual([]);
+  // The sign-in failure was observed now; the usage reading keeps the time it was captured.
+  expect(reading.alternatives?.[0]).toMatchObject({capturedAt: 1_800_000_300, windows: [], availability: {state:"unknown",reason:"authentication_failed"}});
+  expect(reading.availability).toBeUndefined();
+  expect(reading.windows.map(w => w.usedPct)).toEqual([18]);
+  expect(reading.capturedAt).toBe(1_800_000_000);
 });
 
-test("a malformed Ark CLI refresh retains measured windows as historical", async () => {
+test("a malformed Ark CLI refresh keeps the measured windows and reports the failure beside them", async () => {
   let malformed = false;
   const ctx = pluginFixtureCtx({ now: 1_800_000_000, run: async () => ({ code: 0, stderr: "", stdout: JSON.stringify(malformed ? {} : { items: [{
     product: "coding-plan", subscribed: true, periods: [{ label: "weekly", percent: 18 }],
@@ -80,8 +84,9 @@ test("a malformed Ark CLI refresh retains measured windows as historical", async
   ctx.now += 300;
   const reading = await readAccountUsage(ctx, account as never, [], true);
   expect(reading.windows[0]?.usedPct).toBe(18);
-  expect(reading.stale).toBe(true);
-  expect(reading.availability).toMatchObject({ state: "unknown", reason: "subscription_response_invalid" });
+  expect(reading.capturedAt).toBe(1_800_000_000);
+  expect(reading.stale).toBe(false);
+  expect(reading.alternatives?.[0]).toMatchObject({ capturedAt: 1_800_000_300, availability: { state: "unknown", reason: "subscription_response_invalid" } });
   expect(reading.error).toBe("invalid coding-plan subscription response");
 });
 
@@ -114,4 +119,40 @@ test("independent Codex polling recovers persisted 0h and exhausted quota withou
   const recovered = await poll();
   expect(evaluateEligibility({ now: ctx.now, scope, usage: "quota", allowPaid: false, evidence: recovered.evidence, restrictions: [] }).state).toBe("eligible");
   expect(readFileSync(invocations, "utf8").trim().split("\n")).toHaveLength(2);
+});
+
+
+test("an account first seen without a subscription is excluded at once, with nothing filed", async () => {
+  const { computeStatus } = await import("../src/engine/status");
+  const { validateStrategy } = await import("../src/config/strategy");
+  const { existsSync } = await import("node:fs");
+  const ctx = pluginFixtureCtx({ now: 1_800_000_000, run: async () => ({ code: 0, stderr: "", stdout: JSON.stringify({ items: [{ product: "coding-plan", subscribed: false }] }) }) });
+  const s = validateStrategy({ planner: "claude-code", accounts: { "claude-code": { kind: "claude" },
+    plan: { kind: "endpoint", model: "coding-plan/x", usage: "quota", quota_source: "arkcli" } }, routing: [{ default: ["opencode#plan"] }] }, "test");
+  const reading = await readAccountUsage(ctx, s.accounts.plan!, []);
+  expect(reading.capturedAt).toBeNull();
+  expect(reading.alternatives?.[0]).toMatchObject({ capturedAt: 1_800_000_000, availability: { state: "unavailable", reason: "subscription_missing" } });
+  const st = await computeStatus(ctx, s, { profile: null });
+  const provider = st.providers.find(p => p.account === "plan")!;
+  expect(provider.eligibility?.state).toBe("ineligible");
+  expect(provider.eligibility?.reasons.map(r => r.code)).toContain("subscription_missing");
+  expect(existsSync(`${ctx.pacerHome}/usage`)).toBe(false);
+});
+
+test("a source that keeps failing is one observation per collection, not one per status computation", async () => {
+  const { computeStatus } = await import("../src/engine/status");
+  const { validateStrategy } = await import("../src/config/strategy");
+  const { accountEvidenceScope, readEvidence } = await import("../src/core/evidence");
+  const ctx = pluginFixtureCtx({ now: 1_800_000_000, run: async () => ({ code: 0, stderr: "", stdout: JSON.stringify({ items: [{ product: "coding-plan", subscribed: false }] }) }) });
+  const s = validateStrategy({ planner: "claude-code", accounts: { "claude-code": { kind: "claude" },
+    plan: { kind: "endpoint", model: "coding-plan/x", usage: "quota", quota_source: "arkcli" } }, routing: [{ default: ["opencode#plan"] }] }, "test");
+  const revision = () => readEvidence(ctx, accountEvidenceScope(s.accounts.plan!, s.hosts)).revision;
+  await computeStatus(ctx, s, { profile: null });
+  const first = revision();
+  for (let i = 0; i < 4; i++) { ctx.now += 5; await computeStatus(ctx, s, { profile: null }); }
+  // Read back four times inside the minute: the same failure, the same evidence.
+  expect(revision()).toBe(first);
+  const reading = await readAccountUsage(ctx, s.accounts.plan!, []);
+  expect(reading.alternatives?.[0]?.capturedAt).toBe(1_800_000_000);
+  expect(reading).not.toHaveProperty("collectedAt");
 });

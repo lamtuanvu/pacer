@@ -69,6 +69,9 @@ function retireInvalidZero(budget: Evidence<UsageWindow>[], now: number): Set<st
   return retired;
 }
 
+/** A window as it was observed: freshness is computed when it is read and never stored with it. */
+function unmarked({ stale: _stale, ...window }: UsageWindow): UsageWindow { return window; }
+
 /** Retain the latest observation of each fact, including equal-authority conflicts. */
 export function reconcileEvidence(previous: AccountEvidence, incoming: AccountEvidence, now: number, budgetPolicy?: string): ReconciledEvidence {
   const facts = emptyEvidence(), conflicts: string[] = [];
@@ -93,7 +96,8 @@ export function reconcileEvidence(previous: AccountEvidence, incoming: AccountEv
       const contemporaries = candidates.filter(f => (observationValid(f, now) ? f.observedAt! : -Infinity) === newest);
       const priority = Math.max(...contemporaries.map(f => precedence(f.source)));
       const peers = contemporaries.filter(f => precedence(f.source) === priority);
-      const unique = [...new Map(peers.map(f => [JSON.stringify([f.value, f.validUntil]), f])).values()];
+      // A window is the same observation whether or not a reader had marked it stale; the mark is not part of its identity.
+      const unique = [...new Map(peers.map(f => [JSON.stringify([kind === "budget" ? unmarked(f.value as UsageWindow) : f.value, f.validUntil]), f])).values()];
       if (unique.length > 1) conflicts.push(...unique.map(f => f.id));
       (facts[kind] as Evidence<unknown>[]).push(...unique);
     }

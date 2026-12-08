@@ -5,8 +5,8 @@ import type { AccountCfg } from "../config/accounts";
 import type { HostCfg } from "../config/hosts";
 import { defaultAccountFolder, recordedDefaultFolder } from "../exec/account-folder";
 import { orcaAccountHome } from "../orca/accounts";
-import type { Ctx, UsageReading } from "../types";
-import { readLedger, type LedgerAgent, type LedgerOwner } from "./ledger";
+import type { Ctx, UsageReading, UsageWindow } from "../types";
+import { readLedger, type LedgerAgent, type LedgerOwner, type LedgerWindow } from "./ledger";
 
 /**
  * An opaque file name for an owner. The inputs are identifiers (an account id, a folder path),
@@ -36,19 +36,31 @@ export function claudeLoginOwner(ctx: Pick<Ctx, "home">, folder: string, named =
  * loading, so it is not parsed: only the login object's two id strings are picked out of the text.
  */
 function recordedLoginIds(text: string): [string, string] | null {
-  const key = text.indexOf('"oauthAccount"');
-  const open = key < 0 ? -1 : text.indexOf("{", key);
-  if (open < 0 || !/^"\s*:\s*$/.test(text.slice(key + '"oauthAccount'.length, open))) return null;
-  // Find the end of the login object, skipping braces inside strings.
-  let depth = 0, end = -1, quoted = false;
-  for (let i = open; i < text.length; i++) {
+  // One pass over the text: find the top-level "oauthAccount" member (the last one, as a JSON
+  // parser would keep) and where its object ends. Braces and keys inside strings or nested
+  // objects are not the login.
+  let depth = 0, open = -1, end = -1, pending = false;
+  for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (quoted) { if (c === "\\") i++; else if (c === '"') quoted = false; continue; }
-    if (c === '"') quoted = true;
-    else if (c === "{") depth++;
-    else if (c === "}" && --depth === 0) { end = i; break; }
+    if (c === '"') {
+      const start = i;
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+      pending = depth === 1 && i - start === 13 && text.startsWith("oauthAccount", start + 1) && /^\s*:/.test(text.slice(i + 1, i + 257));
+      continue;
+    }
+    if (c === "{" || c === "[") {
+      if (pending && depth === 1) { open = c === "{" ? i : -1; end = -1; }
+      depth++; pending = false;
+    } else if (c === "}" || c === "]") {
+      depth--;
+      if (c === "}" && depth === 1 && open >= 0 && end < 0) end = i;
+    } else if (c !== ":" && c !== " " && c !== "\n" && c !== "\r" && c !== "\t") {
+      // A later top-level login that is not an object (null after a sign-out) replaces an earlier one.
+      if (pending) { open = -1; end = -1; }
+      pending = false;
+    }
   }
-  if (end < 0) return null;
+  if (open < 0 || end < 0) return null;
   const body = text.slice(open, end + 1);
   const pick = (name: string) => new RegExp(`"${name}"\\s*:\\s*"([^"\\\\]{1,200})"`).exec(body)?.[1];
   const account = pick("accountUuid"), organization = pick("organizationUuid");
@@ -106,6 +118,8 @@ export function claudeAccountOwner(ctx: Ctx, account: AccountCfg): LedgerOwner |
 export const codexFolderOwner = (host: string | null, folder: string): LedgerOwner =>
   ({ kind: "folder", id: ownerId(["codex", host ?? "local", folder]) });
 
+const plain = ({ capturedAt: _own, ...window }: LedgerWindow): UsageWindow => window;
+
 export interface AccountOwner { agent: LedgerAgent; owner: LedgerOwner; host: string | null }
 
 /**
@@ -129,8 +143,11 @@ export function accountOwners(ctx: Ctx, account: AccountCfg, hosts: Record<strin
     }
     return owners;
   }
+  // A metered figure is a share of the account's cap, so a reading belongs to the cap it was
+  // measured against: changing the cap starts a new file instead of showing the old share.
   if (account.kind === "endpoint" && (account.usage === "metered" || account.usage === "quota"))
-    return [{ agent: "endpoint", owner: { kind: "account", id: ownerId(["endpoint", account.name]) }, host: null }];
+    return [{ agent: "endpoint", owner: { kind: "account", id: ownerId(["endpoint", account.name,
+      ...(account.usage === "metered" ? [account.weeklyUsd, account.weeklyTokens] : [])]) }, host: null }];
   return [];
 }
 
@@ -145,7 +162,15 @@ export function readAccountLedger(ctx: Ctx, account: AccountCfg, hosts: Record<s
   for (const { agent, owner, host } of owners) {
     const reading = readLedger(ctx, agent, owner.id);
     if (!reading || reading.capturedAt > ctx.now || newest && reading.capturedAt <= newest.capturedAt) continue;
-    newest = { windows: reading.windows, capturedAt: reading.capturedAt, stale: false, source: reading.source,
+    // Windows the newest capture reported are the reading; ones carried from an earlier capture
+    // follow as readings of their own, each with the time it was observed.
+    const current = reading.windows.filter(w => w.capturedAt === undefined).map(plain);
+    const earlier = new Map<number, UsageWindow[]>();
+    for (const w of reading.windows) if (w.capturedAt !== undefined) earlier.set(w.capturedAt, [...(earlier.get(w.capturedAt) ?? []), plain(w)]);
+    const alternatives = [...earlier].sort(([a], [b]) => b - a).map(([capturedAt, windows]): UsageReading =>
+      ({ windows, capturedAt, stale: false, source: reading.source, ...(host ? { remoteHost: host } : {}) }));
+    newest = { windows: current, capturedAt: reading.capturedAt, stale: false, source: reading.source,
+      ...(alternatives.length ? { alternatives } : {}),
       ...(reading.spendUsd != null ? { spendUsd: reading.spendUsd } : {}), ...(host ? { remoteHost: host } : {}) };
   }
   return newest ?? { windows: [], capturedAt: null, stale: false };

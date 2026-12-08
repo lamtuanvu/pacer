@@ -50,12 +50,49 @@ test("an unchanged reading is rewritten at most every 30 s; a changed one at onc
   expect(readLedger(ctx, "claude", owner.id)?.capturedAt).toBe(NOW + 43);
 });
 
-test("a window name appears once and a reading replaces every window", () => {
+test("a window name appears once and a reading replaces every window it reports", () => {
   const ctx = fakeCtx({ now: NOW });
   writeLedger(ctx, "claude", owner, reading(NOW - 60, [weekly(10), fiveHour(5), weekly(12)]));
   expect(readLedger(ctx, "claude", owner.id)?.windows.map(w => [w.name, w.usedPct])).toEqual([["5h", 5], ["weekly", 12]]);
-  writeLedger(ctx, "claude", owner, reading(NOW, [weekly(13)]));
-  expect(readLedger(ctx, "claude", owner.id)?.windows.map(w => [w.name, w.usedPct])).toEqual([["weekly", 13]]);
+  writeLedger(ctx, "claude", owner, reading(NOW, [weekly(13), fiveHour(6)]));
+  expect(readLedger(ctx, "claude", owner.id)?.windows.map(w => [w.name, w.usedPct, w.capturedAt])).toEqual([["weekly", 13, undefined], ["5h", 6, undefined]]);
+});
+
+test("a window a newer reading omits stays under its own capture time while it is fresh", () => {
+  const ctx = fakeCtx({ now: NOW });
+  writeLedger(ctx, "claude", owner, reading(NOW - 600, [weekly(10), fiveHour(5)]));
+  // Claude Code's task stream reports the week only.
+  expect(writeLedger(ctx, "claude", owner, reading(NOW, [weekly(11)]))).toBe("written");
+  expect(readLedger(ctx, "claude", owner.id)).toMatchObject({ capturedAt: NOW, windows: [
+    { name: "weekly", usedPct: 11 }, { name: "5h", usedPct: 5, capturedAt: NOW - 600 },
+  ] });
+  // It keeps that first capture time through later weekly-only readings, and goes once it is past its cap.
+  const later = { ...ctx, now: NOW + 3000 };
+  writeLedger(later, "claude", owner, reading(NOW + 3000, [weekly(12)]));
+  expect(readLedger(ctx, "claude", owner.id)?.windows.find(w => w.name === "5h")?.capturedAt).toBe(NOW - 600);
+  // The next weekly-only reading still carries it, and reports it again with the older time: no rewrite storm.
+  expect(writeLedger({ ...ctx, now: NOW + 3010 }, "claude", owner, reading(NOW + 3010, [weekly(12)]))).toBe("unchanged");
+  const past = NOW - 600 + 7200;
+  writeLedger({ ...ctx, now: past }, "claude", owner, reading(past, [weekly(13)]));
+  expect(readLedger(ctx, "claude", owner.id)?.windows.map(w => w.name)).toEqual(["weekly"]);
+});
+
+test("an omitted window that was exhausted stays until its reset, and one that reset goes at once", () => {
+  const ctx = fakeCtx({ now: NOW });
+  const spent: UsageWindow = { name: "5h", usedPct: 100, resetsAt: NOW + 4 * 3600, lengthS: 18000, paced: false };
+  writeLedger(ctx, "claude", owner, reading(NOW - 600, [weekly(10), spent]));
+  const threeHours = NOW + 3 * 3600;
+  writeLedger({ ...ctx, now: threeHours }, "claude", owner, reading(threeHours, [weekly(20)]));
+  expect(readLedger(ctx, "claude", owner.id)?.windows.find(w => w.name === "5h")).toMatchObject({ usedPct: 100, capturedAt: NOW - 600 });
+  const afterReset = NOW + 4 * 3600;
+  writeLedger({ ...ctx, now: afterReset }, "claude", owner, reading(afterReset, [weekly(21)]));
+  expect(readLedger(ctx, "claude", owner.id)?.windows.map(w => w.name)).toEqual(["weekly"]);
+});
+
+test("a writer cannot hand in a window with a capture time of its own", () => {
+  const ctx = fakeCtx({ now: NOW });
+  writeLedger(ctx, "claude", owner, reading(NOW, [{ ...weekly(10), capturedAt: NOW - 9999 } as UsageWindow]));
+  expect(readLedger(ctx, "claude", owner.id)?.windows[0].capturedAt).toBeUndefined();
 });
 
 test("a stale flag on an incoming window is not stored", () => {
