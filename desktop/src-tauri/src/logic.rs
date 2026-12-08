@@ -934,22 +934,39 @@ mod service_restart_tests {
         assert!(!maintenance_wait_over(s(599), true), "a live old transaction gets up to ten minutes");
         assert!(maintenance_wait_over(s(600), true));
         // A plain maintenance ends when its connection drops.
-        assert!(connection_maintenance_over(s(1), Some(false), false, false));
-        assert!(connection_maintenance_over(s(1), Some(false), true, false));
+        assert!(connection_maintenance_over(s(1), Some(false), false, false, None));
+        assert!(connection_maintenance_over(s(1), Some(false), true, false, None));
         // An open connection whose transaction is still in flight: up to the hard cap.
-        assert!(!connection_maintenance_over(s(300), Some(true), true, false));
-        assert!(connection_maintenance_over(s(600), Some(true), true, false));
+        assert!(!connection_maintenance_over(s(300), Some(true), true, false, None));
+        assert!(connection_maintenance_over(s(600), Some(true), true, false, None));
         // An open connection with no transaction left: the three-minute limit.
-        assert!(!connection_maintenance_over(s(179), Some(true), false, false));
-        assert!(connection_maintenance_over(s(180), Some(true), false, false));
-        // Before the connection is published, and during an adoption hand-off, the limit applies.
-        assert!(!connection_maintenance_over(s(10), None, false, false));
-        assert!(connection_maintenance_over(s(180), None, true, false));
-        assert!(!connection_maintenance_over(s(10), Some(false), false, true));
-        assert!(connection_maintenance_over(s(180), Some(false), false, true));
-        assert!(!relaunch_on_exit(true, true), "an old helper owns a maintenance exit");
-        assert!(relaunch_on_exit(false, true));
-        assert!(!relaunch_on_exit(false, false));
+        assert!(!connection_maintenance_over(s(179), Some(true), false, false, None));
+        assert!(connection_maintenance_over(s(180), Some(true), false, false, None));
+        // Before the connection is published: the limit.
+        assert!(!connection_maintenance_over(s(10), None, false, false, None));
+        assert!(connection_maintenance_over(s(180), None, true, false, None));
+        // An adoption hand-off survives the drop and the short limit, up to the hard cap.
+        assert!(!connection_maintenance_over(s(10), Some(false), false, true, None));
+        assert!(!connection_maintenance_over(s(300), Some(false), false, true, None));
+        assert!(!connection_maintenance_over(s(300), None, false, true, None));
+        assert!(connection_maintenance_over(s(600), Some(false), false, true, None));
+        // A live helper parent holds maintenance through a drop, until ten minutes after it
+        // launched this process.
+        assert!(!connection_maintenance_over(s(5), Some(false), false, false, Some(s(200))));
+        assert!(!connection_maintenance_over(s(400), None, false, false, Some(s(599))));
+        assert!(connection_maintenance_over(s(5), Some(false), false, false, Some(s(600))));
+        // A relaunch is dropped at exit only while maintenance holds and nothing committed it.
+        assert!(!relaunch_on_exit(true, true, false), "an old helper owns a maintenance exit");
+        assert!(relaunch_on_exit(true, true, true), "a swapped bundle's relaunch is never dropped");
+        assert!(relaunch_on_exit(false, true, false));
+        assert!(!relaunch_on_exit(false, false, true));
+        assert!(connection_maintenance_accepted(false));
+        assert!(!connection_maintenance_accepted(true));
+        // Old update folders: kept while they may be running, never past the hard limit idle.
+        assert!(leftover_in_flight(false, false, s(599)));
+        assert!(!leftover_in_flight(false, false, s(600)));
+        assert!(leftover_in_flight(false, true, s(6000)));
+        assert!(!leftover_in_flight(true, true, s(1)));
     }
 
     #[test]
@@ -992,6 +1009,9 @@ mod service_restart_tests {
         assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(599)), Continue);
         assert_eq!(launch_maintenance_end(true, 400, 400, Duration::from_secs(600)), End("ten minutes passed"));
         assert_eq!(launch_maintenance_end(false, 400, 1, Duration::from_secs(1)), Over);
+        // The helper was already gone at setup (parent 1): the short limit only.
+        assert_eq!(launch_maintenance_end(true, 1, 1, Duration::from_secs(179)), Continue);
+        assert_eq!(launch_maintenance_end(true, 1, 1, Duration::from_secs(180)), End("three minutes passed"));
     }
 
     #[test]
@@ -1175,31 +1195,55 @@ pub fn maintenance_wait_over_within(
     elapsed >= hard || (elapsed >= limit && !owner_alive)
 }
 
-/// Whether maintenance held by the native connection ends by itself. `alive` is the current
-/// connection's state (`None` before one is published); `in_flight` is whether that open
-/// connection is still in maintenance and the service's last snapshot still shows its update
-/// transaction. A dropped connection ends a plain `maintenance` at once (nothing can send its
-/// `resume` any more); an adoption hand-off expects that drop, so it waits for the limit. A
-/// transaction still in flight is waited for up to the hard limit, anything else up to the
-/// launch limit.
+/// Whether maintenance held by the native connection ends by itself.
+/// - `helper`: how long ago the old helper launched this process, while it is verifiably
+///   still alive (still this process's parent). It may still roll the bundle back, so it is
+///   waited for whatever the connection does, up to `MAINTENANCE_HARD_LIMIT` from its launch.
+/// - `adoption`: an adoption plan is held. The hand-off drops the connection on purpose and
+///   may take minutes, so it gets the hard limit, counted from its latest `adoption-reconnect`.
+/// - Otherwise a dropped connection (`alive == Some(false)`) ends a plain `maintenance` at
+///   once, since nothing can send its `resume` any more. An open connection whose transaction
+///   is still in flight (`in_flight`) gets the hard limit; anything else the launch limit.
 pub fn connection_maintenance_over(
     elapsed: std::time::Duration,
     alive: Option<bool>,
     in_flight: bool,
     adoption: bool,
+    helper: Option<std::time::Duration>,
 ) -> bool {
-    match alive {
-        Some(false) if !adoption => true,
-        Some(true) => maintenance_wait_over(elapsed, in_flight),
-        _ => maintenance_wait_over(elapsed, false),
+    if let Some(helper) = helper {
+        return helper >= MAINTENANCE_HARD_LIMIT;
     }
+    if adoption {
+        return elapsed >= MAINTENANCE_HARD_LIMIT;
+    }
+    match alive {
+        Some(false) => true,
+        Some(true) => maintenance_wait_over(elapsed, in_flight),
+        None => maintenance_wait_over(elapsed, false),
+    }
+}
+
+/// Whether an old updater's transaction folder may still be in use, so leftover cleanup
+/// leaves it: its journal is not terminal, and its recovery job runs or its files changed
+/// less than `MAINTENANCE_HARD_LIMIT` ago. Past that it is a leftover, so cleanup never
+/// waits forever.
+pub fn leftover_in_flight(finished: bool, job_running: bool, age: std::time::Duration) -> bool {
+    !finished && (job_running || age < MAINTENANCE_HARD_LIMIT)
 }
 
 /// At exit, a scheduled relaunch runs unless maintenance still holds: then an old helper owns
 /// this process and starts the next one itself. A maintenance wait that timed out clears the
 /// flag first, so the update's own relaunch runs.
-pub fn relaunch_on_exit(maintenance: bool, scheduled: bool) -> bool {
-    scheduled && !maintenance
+pub fn relaunch_on_exit(maintenance: bool, scheduled: bool, committed: bool) -> bool {
+    scheduled && (committed || !maintenance)
+}
+
+/// Whether a `maintenance` or `adoption-reconnect` from the native connection is taken.
+/// Once this app's own update has swapped the bundle its relaunch is committed: a late
+/// frame from an old transaction must not drop it.
+pub fn connection_maintenance_accepted(relaunch_committed: bool) -> bool {
+    !relaunch_committed
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1223,6 +1267,14 @@ pub fn launch_maintenance_end(
         LaunchMaintenance::Over
     } else if parent_now != parent {
         LaunchMaintenance::End("the helper exited")
+    } else if parent <= 1 {
+        // The helper was already gone when this process looked: nothing can roll the
+        // bundle back from under it, so only the short limit applies.
+        if elapsed >= LAUNCH_MAINTENANCE_LIMIT {
+            LaunchMaintenance::End("three minutes passed")
+        } else {
+            LaunchMaintenance::Continue
+        }
     } else if elapsed >= MAINTENANCE_HARD_LIMIT {
         // The helper is still this process's parent, so it may still restore the bundle:
         // wait for it, but never past the hard limit.

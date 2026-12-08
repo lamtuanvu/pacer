@@ -1464,23 +1464,14 @@ async fn connect_native(
         let callback = std::sync::Arc::new(move |kind: &str| {
             let shell = handle.state::<Shell>();
             if kind == "maintenance" {
-                // The connection holds maintenance now; the launch's time limit no longer ends it.
-                shell.launch_maintenance.store(false, Ordering::SeqCst);
-                shell.maintenance.store(true, Ordering::SeqCst);
-                #[cfg(target_os = "macos")]
-                shell.relaunch.lock().unwrap().take();
-                crate::start_connection_maintenance(&handle);
+                crate::begin_connection_maintenance(&handle, false);
             }
             if kind == "resume" {
-                shell.launch_maintenance.store(false, Ordering::SeqCst);
-                shell.maintenance.store(false, Ordering::SeqCst);
-                shell.adoption.lock().unwrap().take();
                 crate::end_connection_maintenance(&handle);
             }
             if kind == "adoption-reconnect" {
-                shell.launch_maintenance.store(false, Ordering::SeqCst);
-                shell.maintenance.store(true, Ordering::SeqCst);
-                crate::start_connection_maintenance(&handle);
+                // The hand-off's clock starts again at each reconnect.
+                crate::begin_connection_maintenance(&handle, true);
                 shell.expired.notify_one();
             }
             if kind == "shutdown" {
@@ -1740,12 +1731,16 @@ pub(crate) async fn resume_work_after_failed_update() {
 }
 
 /// Unloads the old updater's recovery jobs and deletes its transaction folders and
-/// records. Their contents are never read: old state must not decide anything.
-pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) {
+/// records. Only a journal's `state` is read, to leave a transaction that may still be
+/// running alone (`service_sync::unfinished_installations`). Returns whether such a
+/// transaction was left, so the caller tries again later.
+pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) -> bool {
     // Installations whose recovery job did not unload: their folder and job file stay, so
     // the next launch derives the job's label again and retries.
     #[allow(unused_mut)]
     let mut keep: Vec<String> = Vec::new();
+    #[allow(unused_mut)]
+    let mut in_flight: Vec<String> = Vec::new();
     #[cfg(target_os = "macos")]
     {
         extern "C" {
@@ -1767,11 +1762,17 @@ pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) {
         if listed.is_err() {
             // Unknown whether any job is loaded: delete nothing it could be found by.
             desktop_log!("pacer lifecycle: could not list launchd jobs; old update state stays until the next launch");
-            return;
+            return false;
         }
         if let Ok(output) = listed {
             let listing = String::from_utf8_lossy(&output.stdout);
+            let running = crate::service_sync::running_recovery_installations(&listing, &prefixes);
+            in_flight = crate::service_sync::unfinished_installations(pacer_home, &running, std::time::SystemTime::now());
+            keep.extend(in_flight.iter().cloned());
             for label in crate::service_sync::recovery_labels(&listing, &prefixes) {
+                if crate::service_sync::label_installation(&label).is_some_and(|id| in_flight.iter().any(|kept| kept == id)) {
+                    continue;
+                }
                 let target = format!("gui/{uid}/{label}");
                 let gone = manager_output("/bin/launchctl", &["bootout".into(), target]).await;
                 let gone = gone.is_ok_and(|output| output.status.success());
@@ -1791,12 +1792,21 @@ pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) {
             }
         }
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        in_flight = crate::service_sync::unfinished_installations(pacer_home, &[], std::time::SystemTime::now());
+        keep.extend(in_flight.iter().cloned());
+    }
+    if !in_flight.is_empty() {
+        desktop_log!("pacer lifecycle: an old update transaction may still be running; its files stay for now");
+    }
     for path in crate::service_sync::without_installations(crate::service_sync::leftover_paths(pacer_home), &keep) {
         match crate::service_sync::remove(&path) {
             Ok(()) => desktop_log!("pacer lifecycle: removed old update state {}", path.display()),
             Err(error) => desktop_log!("pacer lifecycle: could not remove old update state: {error}"),
         }
     }
+    !in_flight.is_empty()
 }
 
 /// The service job runs this bundle's CLI and no update or maintenance journal is in flight
@@ -3575,7 +3585,9 @@ pub async fn run(app: AppHandle) {
         if !leftovers_cleared && !app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
             leftovers_cleared = true;
             if recorded_owner(&pacer_home()) {
-                clear_old_updater_leftovers(&pacer_home()).await;
+                // A transaction that may still be running is left alone and looked at again
+                // on a later pass; at most ten minutes after it stops changing it is deleted.
+                leftovers_cleared = !clear_old_updater_leftovers(&pacer_home()).await;
             }
         }
         let _ = tokio::time::timeout(Duration::ZERO, app.state::<Shell>().expired.notified()).await;

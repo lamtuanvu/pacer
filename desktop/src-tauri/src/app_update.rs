@@ -1210,7 +1210,8 @@ mod tests {
         window: AtomicBool,
         maintenance: AtomicBool,
         owner_alive: AtomicBool,
-        /// Relaunches the exit path would really run (`logic::relaunch_on_exit`).
+        /// Relaunches the exit path would run (`logic::relaunch_on_exit`) even without the
+        /// committed-relaunch rule: maintenance itself must have ended.
         honoured: std::sync::atomic::AtomicUsize,
         late_click: AtomicBool,
     }
@@ -1307,7 +1308,7 @@ mod tests {
         }
         fn relaunch(&self) {
             self.relaunches.fetch_add(1, Ordering::SeqCst);
-            if crate::logic::relaunch_on_exit(self.maintenance.load(Ordering::SeqCst), true) {
+            if crate::logic::relaunch_on_exit(self.maintenance.load(Ordering::SeqCst), true, false) {
                 self.honoured.fetch_add(1, Ordering::SeqCst);
             }
         }

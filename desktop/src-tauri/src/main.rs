@@ -75,7 +75,15 @@ struct Shell {
     launch_maintenance: AtomicBool,
     /// When the native connection last put the app into maintenance (`maintenance` or
     /// `adoption-reconnect`); `None` once it ended. That maintenance ends by itself too.
-    connection_maintenance: Mutex<Option<std::time::Instant>>,
+    /// The current episode (its generation and start) of that maintenance: a timer ends
+    /// only the episode it was started for.
+    connection_maintenance: Mutex<Option<(u64, std::time::Instant)>>,
+    connection_maintenance_epoch: std::sync::atomic::AtomicU64,
+    /// An old helper launched this process: its pid (this process's parent then; 1 if it
+    /// was already gone) and when. It may roll the bundle back while it lives.
+    helper_launch: Mutex<Option<(i32, std::time::Instant)>>,
+    /// This app's own update swapped the bundle: its relaunch is committed.
+    relaunch_committed: AtomicBool,
     /// Whether the last snapshot showed an update or adoption transaction in flight.
     update_transaction: AtomicBool,
     /// "Try again" was clicked: the lifecycle drops its service backoff.
@@ -141,6 +149,9 @@ impl Default for Shell {
             maintenance: AtomicBool::new(false),
             launch_maintenance: AtomicBool::new(false),
             connection_maintenance: Mutex::new(None),
+            connection_maintenance_epoch: Default::default(),
+            helper_launch: Mutex::new(None),
+            relaunch_committed: AtomicBool::new(false),
             update_transaction: AtomicBool::new(false),
             retry_service: AtomicBool::new(false),
             tray_base: Mutex::new(None),
@@ -1290,6 +1301,7 @@ fn schedule_relaunch(app: &AppHandle, bundle: &std::path::Path) {
 /// step's deadline, so a wait that already timed out there is not repeated, and at the
 /// deadline maintenance ends here, so the exit runs the relaunch instead of dropping it.
 pub(crate) fn relaunch_replaced_bundle(app: &AppHandle) {
+    app.state::<Shell>().relaunch_committed.store(true, Ordering::SeqCst);
     if maintenance_launch(app) {
         desktop_log!("pacer update: relaunch waits for the previous version's update to finish");
         let app = app.clone();
@@ -1311,82 +1323,113 @@ pub(crate) fn relaunch_replaced_bundle(app: &AppHandle) {
 /// transaction. Maintenance and any adoption hand-off end, as on `resume`.
 pub(crate) fn abandon_maintenance(app: &AppHandle) {
     let shell = app.state::<Shell>();
+    let mut episode = shell.connection_maintenance.lock().unwrap();
+    end_maintenance_locked(&shell, &mut episode);
+}
+/// Ends every kind of maintenance. The caller holds the episode lock, so a `maintenance`
+/// arriving meanwhile starts a new episode after this instead of being wiped by it.
+fn end_maintenance_locked(shell: &Shell, episode: &mut Option<(u64, std::time::Instant)>) {
+    episode.take();
     shell.launch_maintenance.store(false, Ordering::SeqCst);
     shell.maintenance.store(false, Ordering::SeqCst);
-    shell.connection_maintenance.lock().unwrap().take();
     shell.adoption.lock().unwrap().take();
+    // A dropped connection keeps its own maintenance mark, which would stop the supervisor
+    // from ever connecting again: forget it, so native update authority comes back.
+    let mut native = shell.native.lock().unwrap();
+    if native.as_ref().is_some_and(|native| !native.alive()) {
+        native.take();
+    }
+    drop(native);
     shell.wake.notify_one();
 }
+/// How long ago the old helper launched this process, while it is verifiably still alive:
+/// still this process's parent (launchd, pid 1, adopts this process when it exits).
+fn live_helper(shell: &Shell) -> Option<std::time::Duration> {
+    extern "C" {
+        fn getppid() -> i32;
+    }
+    let (parent, since) = (*shell.helper_launch.lock().unwrap())?;
+    // SAFETY: getppid has no preconditions.
+    (parent > 1 && unsafe { getppid() } == parent).then(|| since.elapsed())
+}
 /// Whatever holds maintenance is still there: the helper that launched this process is
-/// still its parent, or the native connection is open, still in maintenance, and the
-/// service's last snapshot still shows its update transaction.
+/// still its parent, an adoption hand-off is held, or the native connection is open, still
+/// in maintenance, and the service's last snapshot still shows its update transaction.
 pub(crate) fn maintenance_owner_alive(app: &AppHandle) -> bool {
     let shell = app.state::<Shell>();
-    if shell.launch_maintenance.load(Ordering::SeqCst) {
-        extern "C" {
-            fn getppid() -> i32;
-        }
-        // SAFETY: getppid has no preconditions. launchd (1) adopts this process when the
-        // helper exits.
-        return unsafe { getppid() } != 1;
-    }
-    connection_transaction_in_flight(&shell)
+    live_helper(&shell).is_some()
+        || shell.adoption.lock().unwrap().is_some()
+        || connection_transaction_in_flight(&shell)
 }
 fn connection_transaction_in_flight(shell: &Shell) -> bool {
     let native = shell.native.lock().unwrap().clone();
     native.is_some_and(|native| native.alive() && native.maintenance_active())
         && shell.update_transaction.load(Ordering::SeqCst)
 }
-/// The native connection put the app into maintenance. Only `resume` ended it before, so a
-/// transaction that died without one held automatic updates, the failure retry, service
-/// sync and leftover cleanup off for the whole session. It now also ends when the
-/// connection drops, and after `logic::LAUNCH_MAINTENANCE_LIMIT` (`MAINTENANCE_HARD_LIMIT`
-/// while the transaction is still in flight).
-pub(crate) fn start_connection_maintenance(app: &AppHandle) {
-    let started = {
-        let shell = app.state::<Shell>();
-        let mut since = shell.connection_maintenance.lock().unwrap();
-        if since.is_some() {
-            // Already timed: a further `maintenance` or hand-off never renews the limit.
+/// The native connection put the app into maintenance (`maintenance`, or `adoption-reconnect`
+/// with `restart`). It ends on `resume`, and by itself as `logic::connection_maintenance_over`
+/// decides. A further `maintenance` joins the running episode; `adoption-reconnect` restarts
+/// its clock. Once this app's own update committed its relaunch, the frame is ignored.
+pub(crate) fn begin_connection_maintenance(app: &AppHandle, restart: bool) {
+    let shell = app.state::<Shell>();
+    let (epoch, started) = {
+        let mut episode = shell.connection_maintenance.lock().unwrap();
+        if !logic::connection_maintenance_accepted(shell.relaunch_committed.load(Ordering::SeqCst)) {
+            desktop_log!("pacer lifecycle: ignored the service's maintenance: this app's update is relaunching");
             return;
         }
+        // The connection holds maintenance now; the launch's own end no longer applies.
+        shell.launch_maintenance.store(false, Ordering::SeqCst);
+        shell.maintenance.store(true, Ordering::SeqCst);
+        #[cfg(target_os = "macos")]
+        shell.relaunch.lock().unwrap().take();
+        if episode.is_some() && !restart {
+            return;
+        }
+        let epoch = shell.connection_maintenance_epoch.fetch_add(1, Ordering::SeqCst) + 1;
         let now = std::time::Instant::now();
-        *since = Some(now);
-        now
+        *episode = Some((epoch, now));
+        (epoch, now)
     };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             let shell = app.state::<Shell>();
-            if *shell.connection_maintenance.lock().unwrap() != Some(started) {
+            let mut episode = shell.connection_maintenance.lock().unwrap();
+            if episode.map(|(current, _)| current) != Some(epoch) {
                 return;
             }
             if !shell.maintenance.load(Ordering::SeqCst) {
-                shell.connection_maintenance.lock().unwrap().take();
+                episode.take();
                 return;
             }
             let alive = shell.native.lock().unwrap().as_ref().map(|native| native.alive());
+            let helper = live_helper(&shell);
             let over = logic::connection_maintenance_over(
                 started.elapsed(),
                 alive,
                 connection_transaction_in_flight(&shell),
                 shell.adoption.lock().unwrap().is_some(),
+                helper,
             );
             if over {
                 desktop_log!(
-                    "pacer lifecycle: the service's maintenance ended without resume (connection alive={alive:?}, {} s)",
+                    "pacer lifecycle: the service's maintenance ended without resume (connection alive={alive:?}, helper alive={}, {} s)",
+                    helper.is_some(),
                     started.elapsed().as_secs()
                 );
-                abandon_maintenance(&app);
+                end_maintenance_locked(&shell, &mut episode);
                 return;
             }
         }
     });
 }
-/// `resume` ended the native connection's maintenance.
+/// `resume` ended the native connection's maintenance and any adoption hand-off.
 pub(crate) fn end_connection_maintenance(app: &AppHandle) {
-    app.state::<Shell>().connection_maintenance.lock().unwrap().take();
+    let shell = app.state::<Shell>();
+    let mut episode = shell.connection_maintenance.lock().unwrap();
+    end_maintenance_locked(&shell, &mut episode);
 }
 fn relaunch_now(app: &AppHandle) {
     #[cfg(target_os = "macos")]
@@ -1421,6 +1464,7 @@ fn end_launch_maintenance(app: AppHandle) {
                 logic::LaunchMaintenance::Over => return,
                 logic::LaunchMaintenance::Continue => continue,
                 logic::LaunchMaintenance::End(reason) => {
+                    let _episode = shell.connection_maintenance.lock().unwrap();
                     if shell.launch_maintenance.swap(false, Ordering::SeqCst) {
                         shell.maintenance.store(false, Ordering::SeqCst);
                         desktop_log!("pacer lifecycle: the previous version's update launch ended ({reason})");
@@ -1575,6 +1619,14 @@ fn main() {
                 }
                 shell.maintenance.store(ticket.is_some(), Ordering::SeqCst);
                 shell.launch_maintenance.store(ticket.is_some(), Ordering::SeqCst);
+                if ticket.is_some() {
+                    extern "C" {
+                        fn getppid() -> i32;
+                    }
+                    // SAFETY: getppid has no preconditions.
+                    *shell.helper_launch.lock().unwrap() =
+                        Some((unsafe { getppid() }, std::time::Instant::now()));
+                }
                 *shell.navigation.lock().unwrap() =
                     pacer_desktop::ota::control::NavigationState::with_ticket(ticket)
                         .expect("validated native ticket");
@@ -1935,7 +1987,11 @@ fn main() {
             tauri::RunEvent::Exit => {
                 native_popover::shutdown();
                 let command = _app.state::<Shell>().relaunch.lock().unwrap().take();
-                if !logic::relaunch_on_exit(_app.state::<Shell>().maintenance.load(Ordering::SeqCst), command.is_some()) {
+                if !logic::relaunch_on_exit(
+                    _app.state::<Shell>().maintenance.load(Ordering::SeqCst),
+                    command.is_some(),
+                    _app.state::<Shell>().relaunch_committed.load(Ordering::SeqCst),
+                ) {
                     return;
                 }
                 if let Some(mut command) = command {
