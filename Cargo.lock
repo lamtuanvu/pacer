@@ -1867,7 +1867,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "pacer-plugin-agent-session-protocol",
  "pacer-plugin-assistant-protocol",
@@ -1886,7 +1886,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin-agent-session-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "regress",
  "serde",
@@ -1895,7 +1895,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin-assistant-protocol"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "regress",
  "serde",
@@ -1936,7 +1936,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin-decision-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "regress",
  "serde",
@@ -1945,7 +1945,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin-exec-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "regress",
  "serde",
@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin-hosts-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "regress",
  "serde",
@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin-install-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "regress",
  "serde",
@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin-protocol"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "regress",
  "serde",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "pacer-plugin-workflow-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "regress",
  "serde",

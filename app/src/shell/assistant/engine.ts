@@ -7,9 +7,11 @@ import type { ContextFigure } from "../../../../src/assistant/reported";
 import type { ActionCard, AssistantScope, TurnView } from "../../../../src/assistant/types";
 import { ApiError } from "../../data/api";
 import { keys } from "../../keys/instance";
+import { hrefFor, routes, type Route } from "../../router";
+import { assistantSizeShortcut } from "../../keys/registry";
 import { useTaskContext } from "../../screens/task-shared";
 import type { AssistantCli } from "../../../../src/view-model/copy";
-import { assistantEntry, assistantPage } from "../assistant-entry";
+import { assistantEntry, assistantView } from "../assistant-entry";
 import { assistantPreferences, watchAssistantPreferences } from "../assistant-preferences";
 import type { QueueHold } from "./QueueCard";
 import { QUEUE_FULL, QUEUE_LIMIT, enqueue, list as listQueue, mark as markQueued, remove as removeQueued, toHead, type QueuedFollowUp } from "./queue";
@@ -51,18 +53,24 @@ const draftField = (chat?: string) => chat ? `draft:assistant:${chat}` : "draft:
  * The assistant's one engine: the chat on screen, the turn being followed, its drafts, queue and proposals. The sheet and
  * the full view are two faces of it, and only one is on screen at a time, so there is never a second follower or sender.
  */
-export function useAssistant({ route, repo, repoLabel, onNewTask }: {
-  route: { name: string; id?: string }; repo: string | null; repoLabel: string | null; onNewTask: () => void;
+export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false }: {
+  route: { name: string; id?: string; query?: Route["query"] }; repo: string | null; repoLabel: string | null; onNewTask: () => void; narrow?: boolean;
 }) {
   const context = useTaskContext();
   const api = context?.api;
   const layer = useRef<HTMLDivElement>(null);
-  // The full view's place on the page, while its route is open. The sheet and its launcher are not drawn then.
+  // `#/assistant` opens the full view: the sheet, expanded. Leaving the address leaves it.
   const onPage = route.name === "assistant", onPageRef = useRef(onPage); onPageRef.current = onPage;
-  const [slot, setSlot] = useState(assistantPage.element);
-  useEffect(() => { setSlot(assistantPage.element()); return assistantPage.watch(() => setSlot(assistantPage.element())); }, []);
-  /** The face on screen: what "in the assistant" means for focus and keys. */
-  const surface = useMemo(() => ({ get current(): HTMLElement | null { return onPageRef.current ? assistantPage.element() : layer.current; } }), []);
+  const narrowRef = useRef(narrow); narrowRef.current = narrow;
+  /** The face on screen: what "in the assistant" means for focus and keys. Sheet and full view are one element. */
+  const surface = layer;
+  // Where Collapse and Close return from `#/assistant`: the last page that was not the full view.
+  const back = useRef(hrefFor(routes.dispatch(), route.query));
+  if (!onPage && typeof location !== "undefined" && !location.hash.startsWith("#/assistant")) back.current = location.hash || "#/";
+  /** How the full view's address is being left: by Collapse (the sheet stays open), by Close, or by the app's navigation. */
+  const leaving = useRef<"sheet" | "closed" | null>(null);
+  /** The assistant itself is changing the address, so the navigation that follows is not the app's. */
+  const ownMove = useRef(false);
   const [preferences, setPreferences] = useState(assistantPreferences);
   useEffect(() => watchAssistantPreferences(() => setPreferences(assistantPreferences())), []);
   const [status, setStatus] = useState<Status | null>(null);
@@ -98,7 +106,17 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   // The chosen context outlives a reload of this window, as the repository in the address does.
   const [scopeValue, setScopeValue] = useState(savedScope);
   useEffect(() => { try { sessionStorage.setItem(SCOPE_KEY, scopeValue); } catch { /* kept for this page only */ } }, [scopeValue]);
-  const [maximized, setMaximized] = useState(false);
+  // The sheet's size and the full view's panels, kept for this browser.
+  const [view, setView] = useState(assistantView.get);
+  useEffect(() => assistantView.watch(() => setView(assistantView.get())), []);
+  // Each open reads what was last chosen, in any window of this browser, before it is drawn.
+  const openedRef = useRef(false);
+  useLayoutEffect(() => { if (open && !openedRef.current) setView(assistantView.reload()); openedRef.current = open; }, [open]);
+  // The address forces the full view, except in the moment Collapse is leaving it, before the route has caught up. An address
+  // that points at the assistant again (back before the route ever left) supersedes that leave.
+  const atAddress = typeof location !== "undefined" && location.hash.startsWith("#/assistant");
+  if (onPage && atAddress && leaving.current) { leaving.current = null; ownMove.current = false; }
+  const expanded = (onPage && !(leaving.current === "sheet" && !atAddress)) || view.expanded;
   // How full the chat on screen is: from its last read, then live.
   const [contextFigure, setContextFigure] = useState<ContextFigure | null>(null);
   // One summary at a time: the service refuses every question while it writes one.
@@ -176,10 +194,47 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     void trackRef.current(left.turnId, left.question, [], left.chat);
   };
   const focusEntry = () => surface.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
-  // In the full view there is no sheet to open: the shortcut goes to the composer.
-  const toggle = useCallback((next?: boolean) => { if (onPageRef.current) focusEntry(); else setOpen(o => next ?? !o); }, []);
-  // The sheet gives way to the full view when that has arrived.
-  useEffect(() => { if (onPage) setOpen(false); }, [onPage]);
+  /** Leaves `#/assistant` for the page the user was on, with the sheet left open or closed. */
+  const leavePage = (to: "sheet" | "closed") => { leaving.current = to; ownMove.current = true; location.hash = back.current; };
+  // `fullRef` is also set at once by every change of size, so keys pressed within one frame see the new size.
+  const fullRef = useRef(false);
+  const close = useCallback(() => { fullRef.current = false; if (onPageRef.current) leavePage("closed"); else setOpen(false); }, []);
+  // On `#/assistant` the shortcut that opens the sheet closes the full view, as it closes the sheet; a request to open it goes to the composer.
+  const toggle = useCallback((next?: boolean) => {
+    // While Collapse or Close is taking the address back to the page, a press acts on the sheet that is left there.
+    if (!onPageRef.current || leaving.current) {
+      setOpen(o => { const now = next ?? !o; if (leaving.current) leaving.current = now ? "sheet" : "closed"; return now; });
+      return;
+    }
+    if (next === true) focusEntry(); else leavePage("closed");
+  }, []);
+  /** Expand: the sheet becomes the full view in place, with no change of address. Opening a closed sheet opens it expanded. */
+  const expand = useCallback(() => { fullRef.current = !narrowRef.current; assistantView.set({ expanded: true }); setOpen(true); }, []);
+  /** Collapse: the full view becomes the sheet. From `#/assistant`, over the page the user came from. */
+  const collapse = useCallback(() => { fullRef.current = false; assistantView.set({ expanded: false }); setOpen(true); if (onPageRef.current) leavePage("sheet"); }, []);
+  fullRef.current = open && expanded && !narrow;
+  const toggleSize = useCallback(() => { if (fullRef.current) collapse(); else expand(); }, [collapse, expand]);
+  /** Escape collapses the full view first; the next one closes the sheet. */
+  const escape = useCallback(() => { if (fullRef.current) collapse(); else close(); }, [collapse, close]);
+  // The address opens the full view; leaving it by Collapse keeps the sheet open, by anything else closes it.
+  const wasOnPage = useRef(false);
+  useEffect(() => {
+    const before = wasOnPage.current; wasOnPage.current = onPage;
+    if (onPage) { setOpen(true); return; }
+    if (!before) return;
+    const how = leaving.current; leaving.current = null;
+    if (how !== "sheet") setOpen(false);
+  }, [onPage]);
+  // The app's own navigation under the full view opened in place gives the new page room: the full view collapses to the sheet.
+  // Not when the assistant moved the address itself (Collapse or Close from `#/assistant`), nor when leaving `#/assistant`,
+  // which its own effect handles: a size chosen in between (⇧⌘E right after Escape) stays.
+  const where = `${route.name}:${route.id ?? ""}`, wasWhere = useRef(where);
+  useLayoutEffect(() => {
+    const before = wasWhere.current, own = ownMove.current;
+    if (before === where) return;
+    wasWhere.current = where; ownMove.current = false;
+    if (!onPage && !own && !before.startsWith("assistant:") && fullRef.current) assistantView.set({ expanded: false });
+  }, [where]);
   const connected = !!context?.state.connected;
   useEffect(() => {
     if (!active) return;
@@ -492,21 +547,23 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     else if (request.newConversation) { startConversation(); void refreshRef.current(); }
   }), [startConversation]);
   useLayoutEffect(() => {
-    const off = keys.register({ keys: "Ctrl-j", label: "Ask pacer", scope: "global", allowInControl: false, run: () => toggle() });
+    const offs = [keys.register({ keys: "Ctrl-j", label: "Ask pacer", scope: "global", allowInControl: false, run: () => toggle() }),
+      // Not on narrow screens, where the sheet already fills the window.
+      ...(narrow ? [] : [keys.register(assistantSizeShortcut(() => toggleSize()))])];
     // The key registry ignores the Command key, so ⌘J is handled here.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && open && !event.defaultPrevented && !document.querySelector("dialog[open]")) { event.preventDefault(); setOpen(false); return; }
-      if (event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "j" && !event.defaultPrevented) { event.preventDefault(); toggle(); }
+      if (event.key === "Escape" && open && !event.defaultPrevented && !document.querySelector("dialog[open]")) { event.preventDefault(); escape(); return; }
+      if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "j" && !event.defaultPrevented) { event.preventDefault(); toggle(); }
     };
     window.addEventListener("keydown", onKey);
-    return () => { off(); window.removeEventListener("keydown", onKey); };
-  }, [toggle, open]);
+    return () => { offs.forEach(off => off()); window.removeEventListener("keydown", onKey); };
+  }, [toggle, toggleSize, escape, open, narrow]);
 
   const available = status?.available === true;
   const setup = status?.configured === false;
   const placed = useRef(false);
   useEffect(() => {
-    if (!open && !(onPage && slot)) { placed.current = false; return; }
+    if (!open && !onPage) { placed.current = false; return; }
     // Status may arrive after opening. Focus a usable target for each state, after the sheet's own open effect.
     let release = () => {};
     const frame = requestAnimationFrame(() => {
@@ -527,7 +584,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
       for (const type of types) window.addEventListener(type, theirs, true);
     });
     return () => { cancelAnimationFrame(frame); release(); };
-  }, [open, onPage, slot, setup, available]);
+  }, [open, onPage, setup, available]);
   const onNewTaskRef = useRef(onNewTask); onNewTaskRef.current = onNewTask;
   // The service pushes live updates that re-render the whole app; rebuild (and re-parse) the conversation only when it changes.
   const liveTurnId = pending ? pending.turnId ?? "pending" : null;
@@ -600,8 +657,12 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
   const queueHold: QueueHold = hold ?? (early.length && !pending ? { kind: "failed", itemId: null, error: "" } : null) ?? (asks ? { kind: "proposal" } : moved ? { kind: "moved" } : connected && !available ? { kind: "unavailable" } : summarising && !pending ? { kind: "summary" } : pending || armed ? { kind: "turn" } : !connected ? { kind: "offline" } : { kind: "idle" });
   const sendBlocked = moved ? "This chat runs on another agent." : chatLoad ? "This chat is still loading." : !connected ? "Reconnecting… Send when pacer reconnects." : !available ? "The assistant is unavailable." : early.length ? pending ? "Your first question is being sent." : "Send your first question again first." : claiming ? "Another follow-up is being sent." : summarising ? "pacer is summarising a chat." : undefined;
   return {
-    api, layer, surface, slot, onPage, preferences, status, available, setup, connected, refresh,
-    open, toggle, openSheet: () => setOpen(true), maximized, setMaximized, sent, announcement, notice,
+    api, layer, surface, onPage, preferences, status, available, setup, connected, refresh,
+    open, toggle, close, escape, sent, announcement, notice,
+    /** The size the sheet opens at, and whether the full view is on screen (never on narrow screens, where the sheet fills the window). */
+    expanded, full: open && expanded && !narrow, expand, collapse, toggleSize,
+    /** The full view's panels, as the user left them. */
+    panels: { chats: view.chats, details: view.details, set: (patch: { chats?: boolean; details?: boolean }) => assistantView.set(patch) },
     chats: { ...chats, list: listChats }, conversationId, chatLoad, openChat, startConversation, forking, forkError,
     /** "New chat" from the list: an empty conversation, with the composer ready. */
     newChat: () => { startConversation(); endDraft(); requestAnimationFrame(focusEntry); }, focusEntry: () => { requestAnimationFrame(focusEntry); },
@@ -615,7 +676,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask }: {
     queues: !!pending || (summarising && !!conversationId),
     summarise, summariseBlocked, summarising, /** The summary asked for in the chat on screen, in words. */ summary: summary && summary.chat === conversationId ? summary : null,
     /** The list of chats: the menu's, or in the full view that of the frame's left panel while it is open. */
-    openChats: () => { const at = onPage && document.querySelector<HTMLElement>(".pc-assistant-page__chats input") || surface.current?.querySelector<HTMLElement>('.pc-assistant-chats > button[aria-expanded="false"]'); if (at instanceof HTMLInputElement) at.focus(); else at?.click(); },
+    openChats: () => { const at = surface.current?.querySelector<HTMLElement>(".pc-assistant-chat-panel input") || surface.current?.querySelector<HTMLElement>('.pc-assistant-chats > button[aria-expanded="false"]'); if (at instanceof HTMLInputElement) at.focus(); else at?.click(); },
     mentions, setMentions: (next: Pill[]) => { const pills = addPills([], next); setPills(conversationId, pills); typed(text || (pills.length ? "@" : "")); }, scope, snapshot: context?.state.snapshot,
     text, /** The same, read at once: in the full view the field can be drawn before this engine has caught up with a key. */ textNow: () => workspaceManager.get(draftKey, draftField(conversationId), ""), write: (value: string) => { setDraft(conversationId, value); typed(value || (pillsOf(conversationId).length ? "@" : "")); }, drafting, send, stop, queueUp,
     choices, scopeValue, setScopeValue, scopeButton,

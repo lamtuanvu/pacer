@@ -104,16 +104,16 @@ test("release graph packages every independent area before the SDK", async () =>
   const metadata = pluginCrateFolders.map(folder => Bun.TOML.parse(readFileSync(new URL(`../crates/${folder}/Cargo.toml`, import.meta.url), "utf8")) as { package: { name: string; version: string; publish: boolean }; dependencies: Record<string, unknown> });
   // A crate whose published bytes change needs its own version bump; the SDK pins each area's current version.
   const versions: Record<string, string> = {
-    "pacer-plugin-decision-protocol": "0.4.0",
-    "pacer-plugin-agent-session-protocol": "0.4.0",
-    "pacer-plugin-install-protocol": "0.4.0",
-    "pacer-plugin-hosts-protocol": "0.4.0",
-    "pacer-plugin-exec-protocol": "0.4.0",
-    "pacer-plugin-assistant-protocol": "0.5.0",
-    "pacer-plugin-workflow-protocol": "0.3.0",
+    "pacer-plugin-decision-protocol": "0.5.0",
+    "pacer-plugin-agent-session-protocol": "0.5.0",
+    "pacer-plugin-install-protocol": "0.5.0",
+    "pacer-plugin-hosts-protocol": "0.5.0",
+    "pacer-plugin-exec-protocol": "0.5.0",
+    "pacer-plugin-assistant-protocol": "0.6.0",
+    "pacer-plugin-workflow-protocol": "0.4.0",
     "pacer-plugin-contribution-protocol": "0.1.0",
-    "pacer-plugin-protocol": "0.6.0",
-    "pacer-plugin": "0.7.0",
+    "pacer-plugin-protocol": "0.7.0",
+    "pacer-plugin": "0.8.0",
   };
   for (const item of metadata) expect(item.package).toMatchObject({ version: versions[item.package.name], publish: true });
   const sdk = metadata.at(-1)!;
