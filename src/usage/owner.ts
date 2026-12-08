@@ -1,0 +1,87 @@
+import { createHash } from "node:crypto";
+import { join, resolve } from "node:path";
+import type { AccountCfg } from "../config/accounts";
+import type { HostCfg } from "../config/hosts";
+import { defaultAccountFolder } from "../exec/account-folder";
+import { readJson } from "../fsutil";
+import { accountFolder } from "../install/role";
+import type { Ctx, UsageReading } from "../types";
+import { readLedger, type LedgerAgent, type LedgerOwner } from "./ledger";
+
+const ownerId = (parts: unknown[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+const expand = (ctx: Pick<Ctx, "home">, path: string): string => resolve(path.replace(/^~(?=\/|$)/, ctx.home));
+
+/**
+ * The login signed in to a Claude Code config folder. Claude Code records who is signed in
+ * in `.claude.json`: beside the home default folder, inside any other folder. Only the two
+ * id fields are read; no token, email or name. The owner id is an opaque hash of them.
+ */
+export function claudeLoginOwner(ctx: Pick<Ctx, "home">, folder: string): LedgerOwner | null {
+  const dir = expand(ctx, folder);
+  const file = dir === resolve(ctx.home, ".claude") ? join(ctx.home, ".claude.json") : join(dir, ".claude.json");
+  const account = readJson<{ oauthAccount?: { accountUuid?: unknown; organizationUuid?: unknown } }>(file)?.oauthAccount;
+  if (!account || typeof account !== "object") return null;
+  const { accountUuid, organizationUuid } = account;
+  if (typeof accountUuid !== "string" || !accountUuid || typeof organizationUuid !== "string" || !organizationUuid) return null;
+  return { kind: "login", id: ownerId(["claude", accountUuid, organizationUuid]) };
+}
+
+/** The folder a Claude or Codex account's own program uses on this machine. */
+export function localAccountFolder(ctx: Ctx, account: AccountCfg): string | null {
+  if (account.kind !== "claude" && account.kind !== "codex") return null;
+  if (account.source === "default") return resolve(defaultAccountFolder(ctx, account.kind));
+  const folder = accountFolder(ctx, account);
+  return folder ? expand(ctx, folder) : null;
+}
+
+export const codexFolderOwner = (host: string | null, folder: string): LedgerOwner =>
+  ({ kind: "folder", id: ownerId(["codex", host ?? "local", folder]) });
+
+export interface AccountOwner { agent: LedgerAgent; owner: LedgerOwner; host: string | null }
+
+/**
+ * Every ledger file an account reads. A Claude account has the login of its folder (none when
+ * nobody is signed in there); a Codex account has its local folder and one per configured host;
+ * a plan-command or metered endpoint has itself. Reactive and unmetered accounts have none.
+ */
+export function accountOwners(ctx: Ctx, account: AccountCfg, hosts: Record<string, HostCfg> = {}): AccountOwner[] {
+  if (account.kind === "claude") {
+    if (account.usage !== "quota") return [];
+    const folder = localAccountFolder(ctx, account);
+    const owner = folder ? claudeLoginOwner(ctx, folder) : null;
+    return owner ? [{ agent: "claude", owner, host: null }] : [];
+  }
+  if (account.kind === "codex") {
+    if (account.usage !== "quota") return [];
+    const owners: AccountOwner[] = [];
+    const folder = localAccountFolder(ctx, account);
+    if (folder) owners.push({ agent: "codex", owner: codexFolderOwner(null, folder), host: null });
+    for (const host of Object.values(hosts).sort((a, b) => a.alias.localeCompare(b.alias))) {
+      const home = host.accounts[account.name]?.home;
+      if (home !== undefined) owners.push({ agent: "codex", owner: codexFolderOwner(host.alias, home), host: host.alias });
+    }
+    return owners;
+  }
+  if (account.kind === "endpoint" && (account.usage === "metered" || account.usage === "quota"))
+    return [{ agent: "endpoint", owner: { kind: "account", id: ownerId(["endpoint", account.name]) }, host: null }];
+  return [];
+}
+
+/**
+ * The account's reading, straight from the ledger: the newest capture among its owner files.
+ * Nothing is merged, aged or cached here; freshness is the caller's rule over `capturedAt`.
+ */
+export function readAccountLedger(ctx: Ctx, account: AccountCfg, hosts: Record<string, HostCfg> = {}): UsageReading {
+  if (account.usage === "reactive" || account.usage === "unmetered") return { windows: [], capturedAt: null, stale: false, source: account.usage };
+  const owners = accountOwners(ctx, account, hosts);
+  let newest: (UsageReading & { capturedAt: number }) | null = null;
+  for (const { agent, owner, host } of owners) {
+    const reading = readLedger(ctx, agent, owner.id);
+    if (!reading || reading.capturedAt > ctx.now || newest && reading.capturedAt <= newest.capturedAt) continue;
+    newest = { windows: reading.windows, capturedAt: reading.capturedAt, stale: false, source: reading.source,
+      ...(reading.spendUsd != null ? { spendUsd: reading.spendUsd } : {}), ...(host ? { remoteHost: host } : {}) };
+  }
+  if (newest) return newest;
+  const signedOut = account.kind === "claude" && account.usage === "quota" && owners.length === 0;
+  return { windows: [], capturedAt: null, stale: false, ...(signedOut ? { error: "Not signed in" } : {}) };
+}
