@@ -3,10 +3,12 @@ import { isMacPlatform } from "./commands";
 export interface Shortcut { keys: string; label: string; scope: "global" | string; run: () => void; allowInControl?: boolean }
 export interface KeyInput {
   key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey?: boolean;
+  /** The physical key ("KeyE"), used only when `key` is not a letter. */
+  code?: string;
   target: unknown; preventDefault(): void; defaultPrevented?: boolean;
 }
 /** Shortcuts that start with a modifier, which are never the start of typing. */
-const APP_WIDE = /^(Alt-)?(Mod|Meta|Ctrl)-/;
+const APP_WIDE = /^(Alt-|Shift-)?(Mod|Meta|Ctrl)-/;
 const NOT_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "color", "file"]);
 /** Single keys must not fire while someone is typing. Duck-typed so it works on DOM elements and test doubles alike. */
 function isTextTarget(target: unknown): boolean {
@@ -50,6 +52,13 @@ export function createKeyRegistry(opts: { controlActive: () => boolean; blocked?
       const active = () => shortcutsIn(claimed);
       // A sequence never spans the page and the surface over it.
       if (claimed) pending = null;
+      // Shift-Mod-<letter>: ⇧⌘ on macOS, Ctrl+Shift elsewhere. Only a registered one is taken; any other falls through as before.
+      if (e.shiftKey && !e.altKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
+        // The character, as everywhere in this registry, so it follows the layout; the physical key only when no letter came through.
+        const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
+        const match = active().find(s => s.keys === `Shift-Mod-${letter}`);
+        if (match) { pending = null; e.preventDefault(); match.run(); return true; }
+      }
       if (e.altKey) {
         const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
         const match = mod && !e.shiftKey ? active().find(s => s.keys === `Alt-Mod-${e.key.toLowerCase()}`) : undefined;
@@ -100,6 +109,20 @@ export const shortcutLabel = (keys: string): string => keys.replace(/^Meta-(.)$/
 export function newTaskShortcut(run: () => void, apple = isApplePlatform()): Shortcut {
   return { keys: modShortcut("n", apple), label: "New task", scope: "global", run };
 }
+
+/**
+ * ⇧⌘E (Ctrl+Shift+E elsewhere) turns the assistant sheet into its full view and back, and opens it at that size when it
+ * is closed. No other shortcut here uses Shift with the command key; ⌘J / Ctrl-J stays the key that opens and closes.
+ */
+export const ASSISTANT_SIZE_KEYS = "Shift-Mod-e";
+export function assistantSizeShortcut(run: () => void): Shortcut {
+  return { keys: ASSISTANT_SIZE_KEYS, label: "Expand or collapse the assistant", scope: "global", run };
+}
+/** How a Shift-Mod shortcut is written for people: ⇧⌘E on Apple platforms, Ctrl+Shift+E elsewhere. */
+export const shiftModLabel = (keys: string, apple = isApplePlatform()): string => {
+  const key = keys.replace(/^Shift-Mod-/, "").toUpperCase();
+  return apple ? `⇧⌘${key}` : `Ctrl+Shift+${key}`;
+};
 
 /** The only DOM-touching export: one keydown listener for the whole app. */
 export function attachKeyRegistry(registry: KeyRegistry, target: Window): () => void {

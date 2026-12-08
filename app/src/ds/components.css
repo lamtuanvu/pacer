@@ -358,7 +358,8 @@ button.pc-comment-pin{cursor:pointer}
 .pc-prose p{margin:0;white-space:pre-wrap}.pc-prose ul{margin:0;padding-left:var(--space-5)}
 .pc-prose li+li{margin-top:var(--space-2)}.pc-prose strong{font-weight:var(--type-body-strong-weight)}
 .pc-prose code{font-family:var(--font-mono);font-size:var(--type-code-size);line-height:var(--type-code-line);white-space:pre;overflow-wrap:normal;word-break:normal}
-.pc-prose p:has(code),.pc-prose li:has(code){overflow-x:auto}
+/* A list item never clips: overflow on it hides its outside bullet. A long code span scrolls on its own (max-width 100%). */
+.pc-prose p:has(code){overflow-x:auto}
 .pc-prose pre{max-width:100%;overflow:auto;margin:0;padding:var(--space-3);background:var(--surface-card);border:1px solid var(--line);border-radius:var(--radius-md)}
 .pc-attachments{display:flex;flex-direction:column;gap:var(--space-2);padding:0;margin:0;list-style:none}
 .pc-attachments>li{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-md)}
@@ -620,8 +621,8 @@ button.pc-comment-pin{cursor:pointer}
 .pc-aurora-layer{position:sticky;bottom:var(--size-32);height:0;pointer-events:none;z-index:var(--layer-overlay)}
 .pc-aurora-layer--narrow{position:fixed;inset:0;height:auto}
 .pc-aurora-layer>*{pointer-events:auto}
-.pc-aurora{position:absolute;left:0;right:0;bottom:0;height:var(--size-520);max-height:calc(100dvh - var(--size-120));display:flex;flex-direction:column;justify-content:flex-end;pointer-events:none;transform:none;transition:transform var(--motion-fast) var(--motion-ease),visibility 0s linear 0s}
-.pc-aurora[data-state=closed]{transform:translateY(var(--space-4));visibility:hidden;transition:transform var(--motion-fast) var(--motion-ease),visibility 0s linear var(--motion-fast)}
+.pc-aurora{position:absolute;left:0;right:0;bottom:0;height:var(--size-520);max-height:calc(100dvh - var(--size-120));display:flex;flex-direction:column;justify-content:flex-end;pointer-events:none;transform:none;transition:transform var(--motion-fast) var(--motion-ease),height var(--motion-sheet) var(--motion-sheet-ease),max-height var(--motion-sheet) var(--motion-sheet-ease),visibility 0s linear 0s}
+.pc-aurora[data-state=closed]{transform:translateY(var(--space-4));visibility:hidden;transition:transform var(--motion-fast) var(--motion-ease),height 0s,max-height 0s,visibility 0s linear var(--motion-fast)}
 .pc-aurora--narrow{top:0;height:auto;max-height:none}
 .pc-aurora-layer--narrow .pc-aurora-launcher{bottom:calc(var(--control-touch) + var(--space-4))}
 .pc-aurora__veil{position:absolute;inset:0;background:linear-gradient(0deg,var(--surface-page) 0%,color-mix(in srgb,var(--surface-page) 75%,transparent) 55%,transparent 100%);-webkit-backdrop-filter:blur(var(--space-1\.5));backdrop-filter:blur(var(--space-1\.5));-webkit-mask-image:linear-gradient(to top,var(--ink) 45%,transparent 100%);mask-image:linear-gradient(to top,var(--ink) 45%,transparent 100%)}
@@ -643,8 +644,11 @@ button.pc-comment-pin{cursor:pointer}
  .pc-aurora__blobs span:nth-child(3){animation:pc-aurora-drift var(--motion-aurora-last) ease-in-out infinite}
 }
 @media (prefers-reduced-motion:reduce){.pc-aurora,.pc-aurora[data-state=closed]{transition:none;transform:none}}
+/* One frame in both sizes: the header bar, the panels (full view only) and the column. */
+.pc-aurora__frame{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;pointer-events:none}
+.pc-aurora__frame>*{pointer-events:auto}
 .pc-aurora__column{position:relative;pointer-events:auto;width:calc(100% - var(--space-12)*2);max-width:calc(var(--size-680) + var(--size-80));margin:0 auto var(--size-18);display:flex;flex-direction:column;gap:var(--space-2\.5);min-height:0}
-.pc-aurora--narrow .pc-aurora__column{width:calc(100% - var(--space-4)*2);height:100%;margin-bottom:var(--space-3)}
+.pc-aurora--narrow .pc-aurora__column{width:calc(100% - var(--space-4)*2);flex:1;margin-bottom:var(--space-3)}
 .pc-aurora__log{display:flex;flex-direction:column;gap:var(--space-2\.5);max-height:var(--size-280);overflow-y:auto;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(to bottom,transparent 0%,var(--ink) var(--size-56));mask-image:linear-gradient(to bottom,transparent 0%,var(--ink) var(--size-56));scrollbar-width:none}
 .pc-aurora__log[data-expanded=true]{max-height:var(--size-360)}
 .pc-aurora__log::before{content:"";flex:1 0 0}
@@ -654,16 +658,53 @@ button.pc-comment-pin{cursor:pointer}
    fills the sheet but passes clicks through its empty part; only its children take pointer events. */
 .pc-aurora:not(.pc-aurora--narrow) .pc-aurora__column{flex:1;justify-content:flex-end;pointer-events:none}
 .pc-aurora:not(.pc-aurora--narrow) .pc-aurora__column>*{pointer-events:auto}
-.pc-aurora:not(.pc-aurora--narrow) .pc-aurora__bar{position:absolute;top:0;right:0;padding:var(--size-2);border:1px solid var(--line);border-radius:var(--radius-full);background:var(--surface-card)}
-.pc-aurora--max .pc-aurora__column{padding-top:var(--size-40)}
+/* The header: the chat at the start, the size and close controls at the end; in the sheet it rides the sheet's top edge, as wide as the column. */
+.pc-aurora__bar{display:flex;align-items:center;gap:var(--space-2);box-sizing:border-box;width:calc(100% - var(--space-12)*2);max-width:calc(var(--size-680) + var(--size-80));margin:0 auto;pointer-events:none}
+.pc-aurora__bar>*{pointer-events:auto}
+.pc-aurora__lead{flex:1;min-width:0;display:flex;align-items:center;gap:var(--space-1\.5)}
+.pc-aurora__title{display:none;min-width:0}
+.pc-aurora__actions{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:var(--space-1\.5)}
+.pc-aurora:not(.pc-aurora--narrow):not(.pc-aurora--max) .pc-aurora__bar{position:absolute;top:var(--space-6);left:0;right:0;z-index:var(--layer-base)}
+/* The sheet is one surface from just above its header down: the page never shows between messages or behind the controls. */
+.pc-aurora:not(.pc-aurora--narrow):not(.pc-aurora--max) .pc-aurora__veil{background:var(--surface-page);-webkit-mask-image:linear-gradient(to bottom,transparent 0,var(--ink) var(--space-6));mask-image:linear-gradient(to bottom,transparent 0,var(--ink) var(--space-6))}
+.pc-aurora:not(.pc-aurora--narrow):not(.pc-aurora--max) .pc-aurora__log{margin-top:var(--size-80)}
+.pc-aurora--narrow .pc-aurora__bar{flex:none;width:calc(100% - var(--space-4)*2);margin-top:var(--space-3)}
+/* The full view (AssistantFull board): the aurora fills the area; a header of three zones over three columns, the chats and the
+   chat's details as frosted panels floating on the aurora, and the conversation in a centered column between them. */
 .pc-aurora--max .pc-aurora__veil{background:var(--surface-page);-webkit-mask-image:none;mask-image:none;pointer-events:auto}
-.pc-aurora--max .pc-aurora__column{flex:1;max-width:var(--size-960)}
+.pc-aurora--max .pc-aurora__glow{-webkit-mask-image:linear-gradient(to top,var(--ink) 0%,var(--ink) 30%,color-mix(in srgb,var(--ink) 62%,transparent) 70%,color-mix(in srgb,var(--ink) 38%,transparent) 100%);mask-image:linear-gradient(to top,var(--ink) 0%,var(--ink) 30%,color-mix(in srgb,var(--ink) 62%,transparent) 70%,color-mix(in srgb,var(--ink) 38%,transparent) 100%)}
+.pc-aurora--max .pc-aurora__blobs{height:var(--size-520)}
+.pc-aurora--max .pc-aurora__frame{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);column-gap:var(--space-4);row-gap:var(--space-1);padding:var(--space-2) var(--space-3) var(--space-3)}
+.pc-aurora--max[data-start=open] .pc-aurora__frame{grid-template-columns:var(--size-272) minmax(0,1fr) auto}
+.pc-aurora--max[data-end=open] .pc-aurora__frame{grid-template-columns:auto minmax(0,1fr) var(--size-300)}
+.pc-aurora--max[data-start=open][data-end=open] .pc-aurora__frame{grid-template-columns:var(--size-272) minmax(0,1fr) var(--size-300)}
+.pc-aurora--max .pc-aurora__bar{grid-column:1 / -1;grid-row:1;display:grid;grid-template-columns:subgrid;width:auto;max-width:none;min-height:var(--size-44)}
+.pc-aurora--max .pc-aurora__lead{grid-column:1}
+.pc-aurora--max .pc-aurora__title{grid-column:2;display:flex}
+.pc-aurora--max .pc-aurora__title>*{flex:1;max-width:calc(var(--size-680) + var(--size-80));margin-inline:auto}
+.pc-aurora--max .pc-aurora__actions{grid-column:3}
+.pc-aurora--max .pc-aurora__column{grid-column:2;grid-row:2;width:auto;max-width:none;margin:0}
+.pc-aurora--max .pc-aurora__column>*{box-sizing:border-box;width:100%;max-width:calc(var(--size-680) + var(--size-80));margin-inline:auto}
 .pc-aurora--max .pc-aurora__log,.pc-aurora--max .pc-aurora__log[data-expanded=true]{flex:1;max-height:none}
+.pc-aurora__panel{grid-row:2;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--assistant-glass-line);border-radius:var(--radius-xl);background:var(--assistant-glass);-webkit-backdrop-filter:blur(var(--size-24));backdrop-filter:blur(var(--size-24));box-shadow:var(--shadow-popover)}
+.pc-aurora__panel--start{grid-column:1}
+.pc-aurora__panel--end{grid-column:3}
+.pc-aurora__panel>*{flex:1;min-height:0}
+/* The item on screen in a frosted panel (the current chat): an inset bar in ink, not only a tint that the glass can wash out. */
+.pc-aurora__panel .pc-btn[aria-current=true]{box-shadow:inset var(--stroke-focus) 0 0 var(--ink)}
+/* The header's controls (AssistantSheet2 and AssistantFull boards): tooltips wrap them inline; one pill group for size and close. */
+.pc-aurora__bar .pc-tooltip{display:inline-flex}
+.pc-aurora-controls{display:inline-flex;align-items:center;gap:var(--size-2);padding:var(--size-2);border:1px solid var(--line);border-radius:var(--radius-full);background:var(--surface-card)}
+.pc-aurora-controls .pc-btn--quiet{color:var(--ink)}
+.pc-aurora-controls .pc-btn--pill:not(.pc-icon-button){padding:0 var(--space-2\.5) 0 var(--space-2);font-weight:var(--type-label-weight)}
+.pc-aurora-title{margin:0;min-width:0;font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Below 900px the header's labelled pills show their icon only (their names stay), so the chat's title keeps room. */
+@media (max-width:899px){.pc-aurora__bar .pc-btn--pill:not(.pc-icon-button)>svg+span{display:none}.pc-aurora__bar .pc-btn--pill:not(.pc-icon-button),.pc-aurora-controls .pc-btn--pill:not(.pc-icon-button){padding:0 var(--space-2)}}
 .pc-aurora__chips{display:flex;flex-wrap:wrap;gap:var(--space-1\.5)}
 @media (forced-colors:active){
  .pc-aurora__veil,.pc-aurora__glow{display:none}
  .pc-aurora--max .pc-aurora__veil{display:block;background:var(--surface-page)}
- .pc-aurora__column{border:var(--stroke-icon) solid currentColor;padding:var(--space-2)}
+ .pc-aurora__column,.pc-aurora__panel{border:var(--stroke-icon) solid currentColor;padding:var(--space-2)}
  .pc-aurora__log{-webkit-mask-image:none;mask-image:none}
  .pc-aurora-composer:focus-within{outline:var(--stroke-focus) solid currentColor;outline-offset:var(--stroke-focus)}
 }
@@ -678,6 +719,9 @@ button.pc-comment-pin{cursor:pointer}
 .pc-aurora-avatar--sm{width:var(--size-20);height:var(--size-20)}
 .pc-aurora-thinking{display:inline-flex;align-items:center;gap:var(--space-1\.5);color:var(--ink-secondary)}
 .pc-aurora-thinking .pc-icon,.pc-aurora-thinking svg{width:var(--size-16);height:var(--size-16)}
+.pc-aurora-thinking__spinner{display:none;flex:none;box-sizing:border-box;width:var(--size-12);height:var(--size-12);margin-inline:var(--size-2);border:var(--size-2) solid var(--line);border-top-color:var(--ink);border-radius:var(--radius-full)}
+@media (prefers-reduced-motion:no-preference){.pc-aurora-thinking__spinner{display:inline-block;animation:pc-icon-spin var(--motion-loading) linear infinite}.pc-aurora-thinking__spinner+svg{display:none}}
+@media (forced-colors:active){.pc-aurora-thinking__spinner{border-color:currentColor}}
 .pc-aurora-composer{display:flex;flex-direction:row;align-items:center;gap:var(--space-1\.5);padding:var(--space-1\.5);border-radius:var(--radius-xl);background:var(--surface-card);border:1px solid var(--line)}
 .pc-aurora-composer .pc-input{flex:1;min-width:0;border:0;background:transparent;box-shadow:none}
 .pc-aurora-composer{position:relative}
@@ -698,7 +742,6 @@ button.pc-comment-pin{cursor:pointer}
 .pc-aurora-card__result{color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line)}
 .pc-aurora-scope{width:auto;max-width:var(--size-240);flex:none}
 .pc-aurora-scope .pc-choice-picker__trigger{border-radius:var(--radius-full);background:var(--surface-page);color:var(--ink-secondary);font-size:var(--type-caption-size)}
-.pc-aurora__bar{display:flex;justify-content:flex-end;gap:var(--space-1)}
 
 .pc-aurora--narrow .pc-aurora__veil{background:var(--surface-page);-webkit-mask-image:none;mask-image:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 .pc-aurora--narrow .pc-aurora-composer{flex-wrap:wrap}
@@ -725,7 +768,7 @@ button.pc-comment-pin{cursor:pointer}
 .pc-suggest__note{flex:none;margin:0;padding:var(--space-2) var(--space-3)}
 .pc-suggest__note[hidden]{display:none}
 .pc-suggest__list~.pc-suggest__note{border-top:1px solid var(--surface-lane)}
-.pc-aurora--narrow .pc-suggest__option,.pc-assistant-page--narrow .pc-suggest__option{min-height:var(--control-touch)}
+.pc-aurora--narrow .pc-suggest__option{min-height:var(--control-touch)}
 @media (forced-colors:active){.pc-suggest__option[aria-selected=true]{outline:var(--stroke-focus) solid currentColor;outline-offset:calc(-1 * var(--stroke-focus))}}
 .pc-aurora-menu{position:absolute;bottom:calc(100% + var(--space-1));left:0;z-index:var(--layer-overlay);display:flex;flex-direction:column;min-width:var(--size-180);padding:var(--space-1);border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-card);box-shadow:var(--shadow-popover)}
 .pc-aurora-menu .pc-btn{justify-content:flex-start;border-color:transparent}
@@ -1469,3 +1512,10 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 .pc-selectable-row.pc-selectable-row--list{min-height:var(--size-40);height:auto;padding:var(--space-1\.5) var(--space-2);border:0;border-left:var(--stroke-focus) solid transparent;border-radius:var(--radius-sm);color:var(--ink);font-weight:var(--type-body-weight)}
 .pc-selectable-row.pc-selectable-row--list:hover{background:var(--surface-lane)}
 .pc-selectable-row.pc-selectable-row--list:is([aria-pressed=true],[aria-current=true]){background:var(--surface-lane);border-left-color:var(--ink)}
+/* Button shape and glass variant (after the density rules, which also set a radius). */
+.pc-btn.pc-btn--pill{border-radius:var(--radius-full)}
+.pc-btn.pc-btn--pill svg{width:var(--size-14);height:var(--size-14)}
+.pc-btn.pc-btn--glass{border-color:var(--assistant-glass-line);background:var(--assistant-glass);color:var(--ink)}
+.pc-btn.pc-btn--glass:hover{background:var(--surface-card)}
+.pc-btn.pc-btn--glass[aria-pressed=false]{color:var(--ink-secondary)}
+@media (forced-colors:active){.pc-btn.pc-btn--glass{border-color:currentColor}}

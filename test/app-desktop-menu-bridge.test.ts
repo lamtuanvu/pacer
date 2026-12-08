@@ -135,7 +135,6 @@ test("Layout Close skips disabled tab buttons and closes only the first availabl
       [{ agentsPanels: true, inspectorOpen: true }, "inspector"],
       [{ taskPanels: true, detailsOpen: true, tasksOpen: true }, "details"],
       [{ workPanels: true, scopeOpen: true }, "scope"],
-      [{ chatPanels: true, inspectorOpen: true, scopeOpen: true }, "scope"],
       [{ taskPanels: true, tasksOpen: true }, "tasks"],
       [{ hasLeft: true, leftOpen: true }, "left"],
       [{ setupPanels: true, leftOpen: true }, "left"],
@@ -145,6 +144,16 @@ test("Layout Close skips disabled tab buttons and closes only the first availabl
       expect(state.closed).toEqual([expected]);
     }
   }
+});
+
+test("Layout Close collapses the assistant's full view before any panel behind it", () => {
+  const base = layoutCloseState(), state = { ...base, dockAvailable: true, dockOpen: true, assistant: () => { base.closed.push("assistant"); return true; } };
+  expect(closeLayoutView(state, { querySelector: () => null })).toBe(true);
+  expect(state.closed).toEqual(["assistant"]);
+  // With no full view up, the cascade goes on as before.
+  const next = { ...layoutCloseState(), dockAvailable: true, dockOpen: true, assistant: () => false };
+  expect(closeLayoutView(next, { querySelector: () => null })).toBe(true);
+  expect(next.closed).toEqual(["dock"]);
 });
 
 test("Layout Close reports no closable view for absent, closed or unavailable panels", async () => {

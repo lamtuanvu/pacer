@@ -84,6 +84,7 @@ export const ASK_REMOVED = [
  *   `--setting-sources ''`, `--disable-slash-commands`, empty `CLAUDE.md`.
  *   (`--safe-mode` is omitted: on Claude 2.1.x it disables `--mcp-config` servers.)
  * - `--include-hook-events` surfaces hook lifecycle events so a turn can fail closed if any appear.
+ * - `--include-partial-messages` streams the answer as it is written (`stream_event` text deltas).
  * - Continuity: `--session-id` with a deterministic UUID from the conversation id on the first turn,
  *   then `--resume=<uuid>`; only UUID-validated handles reach argv (SEC-5).
  * When `mcp_status` (or init) does not show a connected pacer server with the expected tools, the
@@ -121,6 +122,32 @@ export const CLAUDE_PERMISSION_MODE = "dontAsk";
 /** Who answers permission prompts: the host CONTROL driver (`--permission-prompt-tool stdio`). */
 export const CLAUDE_PERMISSION_PROMPTS = "host";
 export const CLAUDE_PERMISSION_PROMPT_TOOL = "stdio";
+/** The fixed flags of every Claude Code ask-mode command, in argv order (`--mcp-config` goes after the first seven). */
+const CLAUDE_ASK_FLAGS = [
+  "--input-format=stream-json",
+  "--output-format=stream-json",
+  "--verbose",
+  "--include-hook-events",
+  "--include-partial-messages",
+  "--tools=",
+  `--disallowedTools=${CLAUDE_ASK_DISALLOWED.join(",")}`,
+  "--strict-mcp-config",
+  "--setting-sources=",
+  `--settings=${CLAUDE_ASK_SETTINGS}`,
+  "--disable-slash-commands",
+  `--permission-mode=${CLAUDE_PERMISSION_MODE}`,
+  `--permission-prompts=${CLAUDE_PERMISSION_PROMPTS}`,
+  `--permission-prompt-tool=${CLAUDE_PERMISSION_PROMPT_TOOL}`,
+];
+/**
+ * What the ask-mode check proved, beyond the CLI's version: the fixed flags pacer runs it with. A pass recorded with
+ * other flags (or before this was recorded) does not count, so a change of command asks for the check once more.
+ * Only Claude Code's command is fingerprinted today; the other adapters return null and are checked by version alone.
+ */
+export function askArgvFingerprint(adapter: AskAdapter): string | null {
+  if (adapter !== "claude-code") return null;
+  return createHash("sha256").update(JSON.stringify(CLAUDE_ASK_FLAGS)).digest("hex").slice(0, 16);
+}
 /** Env key carrying the CLI version the stream-json init event must match (host-side expect). */
 export const CLAUDE_EXPECT_VERSION_ENV = "CLAUDE_CODE_EXPECT_VERSION";
 /** Comma-separated `mcp__pacer__*` names the init event must list exactly when MCP tools are on. */
@@ -509,20 +536,9 @@ export function claudeAskTurn(ctx: Ctx, o: {
   // Prefer `--flag=value` where safe so the pin stays within the spawn argv arity cap (32).
   const baseFlags = (systemPath: string, mcp: string, allowPacer: boolean) => [
     "claude", "-p",
-    "--input-format=stream-json",
-    "--output-format=stream-json",
-    "--verbose",
-    "--include-hook-events",
-    "--tools=",
-    `--disallowedTools=${CLAUDE_ASK_DISALLOWED.join(",")}`,
-    "--strict-mcp-config",
+    ...CLAUDE_ASK_FLAGS.slice(0, 7),
     `--mcp-config=${mcp}`,
-    "--setting-sources=",
-    `--settings=${CLAUDE_ASK_SETTINGS}`,
-    "--disable-slash-commands",
-    `--permission-mode=${CLAUDE_PERMISSION_MODE}`,
-    `--permission-prompts=${CLAUDE_PERMISSION_PROMPTS}`,
-    `--permission-prompt-tool=${CLAUDE_PERMISSION_PROMPT_TOOL}`,
+    ...CLAUDE_ASK_FLAGS.slice(7),
     `--system-prompt-file=${systemPath}`,
     ...(allowPacer ? [`--allowedTools=${CLAUDE_ALLOWED_PACER_TOOLS}`] : []),
     ...(o.model ? [`--model=${o.model}`] : []),

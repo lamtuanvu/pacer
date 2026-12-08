@@ -26,7 +26,7 @@ import { runSelfTest, selfTestStatus, type SelfTestRecord } from "./selftest";
 import { buildDigest, mentionedBlocks } from "./digest";
 import { listRepos } from "../core/repos";
 import { SUMMARY_STATUS, summariseIfFull, summaryHistory } from "./summarise";
-import { createRedactor, type Redactor } from "./redact";
+import { createRedactor, createStreamRedactor, type Redactor, type StreamRedactor } from "./redact";
 import { harnessFor, type HarnessCapabilities } from "./harness";
 import { assistantDatabase, checkpoint, conversationHome, conversationWindow, deleteConversations as deleteAll, enforceRetention, listConversations, finishTurn, freshAccountModels, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, savedPlace, readSummary, settleInterruptedTurns, startTurn, turnsToday, unsummarised, updateCard, usageToday, writeAccountModels, writeBackendSession, writeConversationContext, writeSettings } from "./store";
 import { type ReadOp, READ_TOOLS, runReadTool, toolDefinitions } from "./tools";
@@ -329,8 +329,8 @@ export function saveSettings(ctx: Ctx, input: Parameters<typeof writeSettings>[1
 
 // ---- Turns -----------------------------------------------------------------------------------------------------
 
-export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] } | { context: ContextFigure };
-interface Live { /** Where the host's facts about this turn (the CLI's context figure, its model list) land; set once the turn knows its account. */ onFact?: (fact: AssistantTurnFact) => void; /** The turn's redactor, applied to streamed text as to the final answer; set once the turn has built it. */ redactor?: Redactor; frames: StreamFrame[]; /** The turn's journal items by id; frames carry their current state. */ items: Map<string, JournalItem>; toolCount: number; listeners: Set<(frame: StreamFrame) => void>; closed: boolean; cancelled: boolean; /** The backend streamed text itself, so the final answer must not be replayed as one more delta. */ streamed: boolean; stop: () => void; stopped: Promise<never>; abort: AbortController }
+export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] } | { context: ContextFigure } | { reset: true };
+interface Live { /** Where the host's facts about this turn (the CLI's context figure, its model list) land; set once the turn knows its account. */ onFact?: (fact: AssistantTurnFact) => void; /** The turn's redactor, applied to streamed text as to the final answer; set once the turn has built it. */ redactor?: Redactor; /** Redacts the answer's deltas together, so a secret cut across two of them is still found. */ streamText?: StreamRedactor; frames: StreamFrame[]; /** The turn's journal items by id; frames carry their current state. */ items: Map<string, JournalItem>; toolCount: number; listeners: Set<(frame: StreamFrame) => void>; closed: boolean; cancelled: boolean; /** The backend streamed text itself, so the final answer must not be replayed as one more delta. */ streamed: boolean; stop: () => void; stopped: Promise<never>; abort: AbortController }
 const live = new Map<string, Live>();
 const inflight = new Map<string, string>();
 
@@ -371,9 +371,13 @@ setAssistantDeltaSink((turnId, kind, text) => {
   if (!entry || entry.closed) return;
   // Nothing streams before the turn's redactor exists, so no unredacted text reaches the sheet.
   if (!entry.redactor) return;
-  const clean = entry.redactor.text(text);
-  if (kind === "text") entry.streamed = true;
-  emit(turnId, kind === "text" ? { delta: clean } : { status: clean });
+  // A run that ended without an answer: what it streamed is not the answer, and the next run starts the text again.
+  if (kind === "reset") { if (entry.streamText) { entry.streamText = undefined; emit(turnId, { reset: true }); } return; }
+  if (kind !== "text") { emit(turnId, { status: entry.redactor.text(text) }); return; }
+  entry.streamed = true;
+  entry.streamText ??= createStreamRedactor(entry.redactor);
+  const clean = entry.streamText.push(text);
+  if (clean) emit(turnId, { delta: clean });
 });
 
 // Facts the host learned from the turn's agent CLI reach the turn that is live; any other is dropped.
@@ -738,6 +742,9 @@ async function runTurn(ctx: Ctx, turn: { conversationId: string; turnId: string 
   // Nothing may stay "running" once the turn is over, whatever its final state.
   for (const it of entry.items.values()) if (it.kind === "tool" && it.state === "running") upsertItem(turn.turnId, { ...it, state: "failed" });
   for (const card of cards) upsertItem(turn.turnId, { id: `${turn.turnId}:p:${card.id}`, turnId: turn.turnId, kind: "proposal", cardId: card.id });
+  // The streamed text's last words, held until the text ended; the answer item that follows is the whole of it.
+  const rest = entry.streamText?.flush();
+  if (rest && state === "done") emit(turn.turnId, { delta: rest });
   upsertItem(turn.turnId, { id: `${turn.turnId}:a`, turnId: turn.turnId, kind: "answer", text: answer, state });
   // The journal is stored with the final state in one write, after the last item has settled.
   finishTurn(ctx, turn.turnId, { state, answer: answer || null, error, cards, citations, toolCalls: toolLog, usage, items: turnItems(turn.turnId) ?? [] });

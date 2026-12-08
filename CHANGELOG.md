@@ -4,6 +4,19 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-08
+
+### Changed
+
+- The assistant's full view is the expanded sheet. **Expand**, with Close at the sheet's top right (⇧⌘E, Ctrl-Shift-E elsewhere), turns the sheet into the full view in place: the aurora fills the content area, the conversation stays in a centered column, and the chats and the chat's details float beside it as panels, each of which can be hidden (⌘B, ⌥⌘B). **Collapse** returns to the sheet; Escape collapses first, then closes; the sheet opens at the size you left it. `#/assistant` still opens the full view. The composer keeps the + menu, context and agent; the chat menu moved to the sheet's header. The collapsed sheet now covers the page behind its messages. See [the assistant guide](docs/assistant.md#chats-and-the-full-view).
+
+### Fixed
+
+- The assistant's context list opens upward when there is no room below it, instead of being cut off under the composer of an expanded sheet.
+- A tooltip no longer stays open after a click leaves focus on its button, and Escape with a tooltip shown closes only the tooltip.
+- A list item with code in it (a task id, a setup step) lost its bullet in the assistant and wherever pacer shows formatted text: the item clipped its own overflow, which hides an outside bullet. Long code still scrolls within the line.
+- The assistant's answer on a Claude Code account now streams as Claude Code writes it: pacer starts it with `--include-partial-messages` and sends each piece of text as it comes, instead of the whole answer at the end. Text Claude Code sends in one burst, as it does after a tool call, is shown within about a second. Because the Claude Code command changed, a Claude Code account asks for the ask-mode check once more. Streamed text is redacted across pieces, so a secret cut in two is still removed. A running turn also shows that it is working: a turning spinner while it thinks and a blinking caret while it writes, both still under reduced motion and with **Still aurora**.
+
 ## [0.22.0] - 2026-12-08
 
 ### Added

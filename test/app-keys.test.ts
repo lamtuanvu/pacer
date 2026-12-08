@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createKeyRegistry } from "../app/src/keys/registry";
+import { ASSISTANT_SIZE_KEYS, assistantSizeShortcut, createKeyRegistry, shiftModLabel } from "../app/src/keys/registry";
 
 type Target = { tagName?: string; isContentEditable?: boolean; type?: string };
 let now = 0;
@@ -183,4 +183,32 @@ test("a surface that claims the keyboard keeps plain keys and page shortcuts, an
   release();
   registry.handle(key("s", {}, sheet));
   expect(ran).toEqual(["Ctrl-j", "Mod-k", "s", "s"]);
+});
+
+test("Shift-Mod-e expands the assistant on either platform, in a text field, and clashes with no other binding", () => {
+  for (const mac of [true, false]) {
+    const ran: string[] = [];
+    const registry = createKeyRegistry({ controlActive: () => false, mac });
+    registry.register(assistantSizeShortcut(() => ran.push("size")));
+    registry.register({ keys: "Mod-k", label: "k", scope: "global", run: () => ran.push("k") });
+    const mod = mac ? { metaKey: true } : { ctrlKey: true };
+    // Browsers disagree on the case of `key` with Shift held; the physical key decides.
+    for (const k of ["E", "e"]) {
+      const event = Object.assign(key(k, mod, { tagName: "INPUT", type: "text" }), { shiftKey: true, code: "KeyE" });
+      expect(registry.handle(event)).toBe(true);
+      expect(event.prevented).toBe(true);
+    }
+    // The other modifier, or no Shift, is not it.
+    expect(registry.handle({ ...key("E", mac ? { ctrlKey: true } : { metaKey: true }), shiftKey: true, code: "KeyE" })).toBe(false);
+    expect(registry.handle({ ...key("e", mod), code: "KeyE" })).toBe(false);
+    // An unregistered Shift-Mod key falls through as before.
+    expect(registry.handle({ ...key("K", mod), shiftKey: true, code: "KeyK" })).toBe(false);
+    expect(ran).toEqual(["size", "size"]);
+    // A surface that claims the keyboard still lets it through: it is an app-wide modifier shortcut.
+    registry.claim(() => true);
+    expect(registry.handle({ ...key("E", mod), shiftKey: true, code: "KeyE" })).toBe(true);
+  }
+  expect(ASSISTANT_SIZE_KEYS).toBe("Shift-Mod-e");
+  expect(shiftModLabel(ASSISTANT_SIZE_KEYS, true)).toBe("⇧⌘E");
+  expect(shiftModLabel(ASSISTANT_SIZE_KEYS, false)).toBe("Ctrl+Shift+E");
 });

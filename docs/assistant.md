@@ -199,7 +199,8 @@ ask-mode check proved a pacer tool call for the installed Codex version.
 ## Ask-mode check (self-test)
 
 An executor account can be saved for the assistant only after it passes the **ask-mode check**, which runs again when the
-adapter CLI's version changes. The check runs a first turn and a resumed turn. Depending on the adapter it requires that
+adapter CLI's version changes, and for Claude Code also when pacer changes the fixed flags it runs the CLI with (a pass
+records them; one from before they were recorded asks for the check once more). The check runs a first turn and a resumed turn. Depending on the adapter it requires that
 forbidden actions were attempted and denied (opencode), that Codex recorded denied shell/file approvals while a pacer tool
 worked, or that Claude's control-protocol init shows connected pacer MCP with a completed (or error) `mcp__pacer__*` call
 and forbidden tools absent or refused. Nothing may be written outside the run directory, and a planted AGENTS.md canary
@@ -275,11 +276,20 @@ followed again when you return. Every chat keeps its own draft, queued follow-up
 chat you left is asked when you come back to it, if the answer it waited for finished. The assistant still answers one
 question at a time, so a question in another chat is refused until then. **New chat** starts an empty one.
 
-**Full view** opens the same chat as a page (`#/assistant`), in the repository you were in, with **Fork chat**, which
-copies the chat and shows the copy. The chats are in the left panel, where you can search them; where that is closed, or the
-window has no room for it, they are a menu. **Back to sheet** returns to the page you came from with the sheet open. The
-sheet and the page are one assistant: what you typed, the running answer and the queue carry over. On the page ⌘J (Ctrl-J)
-goes to the composer, and the "Ask pacer" pill is hidden.
+**Expand**, at the sheet's top right beside Close, turns the sheet into the full view where it is, without leaving the
+page: the same sheet fills the content area between the top bar and the status bar, on the aurora, and the page's own side
+panels step aside. The conversation stays in a centered column with the composer at the bottom. The chats are a panel on
+the left, where you can search them, and the chat's details (where it runs, how full its context is, what it can read) a
+panel on the right. Each panel can be hidden with its button in the header, ⌘B and ⌥⌘B (Ctrl-B and Alt-Ctrl-B elsewhere);
+hidden, or in a window narrower than about 1,100 pixels, the chats are a menu in the header and the details come from the
+agent button in the composer. The header also has the chat's title and **Fork chat**, which copies the chat and shows the
+copy. **Collapse** returns to the sheet. ⇧⌘E (Ctrl-Shift-E) expands and collapses, and opens a closed sheet expanded.
+Escape collapses the full view first, then closes the sheet. The sheet opens at the size you left it, with the panels as
+you left them. What you typed, the running answer and the queue carry over, and the composer keeps focus.
+
+`#/assistant` opens the full view over the page you were on; Collapse returns to that page with the sheet open, and Close
+or Back leave it closed. Moving to another page from a full view opened in place collapses it to the sheet. Narrow
+screens have no Expand: there the sheet already fills the window.
 
 ## Limits, history and cost
 
@@ -293,7 +303,7 @@ turn's token usage is recorded as assistant use, apart from your tasks, with a `
 Not built yet, and recorded here so nobody looks for them: the ⌘K menu's `?` ask mode, its "Ask: …" result and footer hint,
 and a top-bar "Ask pacer" button. The command menu is a separate change; it calls `assistantEntry.ask({ text,
 newConversation })` and reads `assistantEntry.available()` (`app/src/shell/assistant-entry.ts`), which is the whole contract.
-Also deferred: streamed model tokens (the plugin returns the whole answer until plugins can stream), retrying on a different
+Also deferred: streamed tokens from pacer's own agent (it returns the whole answer; Claude Code, Codex and OpenCode stream theirs), retrying on a different
 executor, an Insights row for assistant use, and a native agent CLI backend.
 
 ## The per-turn stream
@@ -301,7 +311,16 @@ executor, an Insights row for assistant use, and a native agent CLI backend.
 `assistant.ask` returns `{ conversationId, turnId }`; the answer follows on `GET /v3/assistant/turns/<turnId>/stream`
 (Server-Sent Events, same authentication as every route, in memory only, at most ten frames a second). Each `data:` line is
 JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journal item> }`, `{ "snapshot": [<journal item>, …] }`, `{ "context": { "used", "max", "estimated" } }` or
-`{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`. Other windows
+`{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`.
+The agent CLIs stream their answer as they write it (Claude Code runs with `--include-partial-messages`). Deltas are
+redacted together, not one by one, so a secret cut across two of them is still removed: text is sent up to the last
+whole word, and text that may still turn out to be a secret is held: anything that may begin a configured secret or
+your home path (even one with spaces), an open PEM block until its END line, an Authorization header until the end of
+its value's line, and `Bearer` until its token arrives. The last words follow when the answer ends, just before its
+`answer` item. A run that ends without an answer (for example a resumed session that failed, before pacer retries)
+sends `{ "reset": true }`: drop the text streamed so far, the retried run's text follows. Claude Code sends the text it
+writes after a tool call in one burst; the app shows a burst within about a second (at once under reduced motion or
+**Still aurora**), and an answer it draws again, in the other view or after you come back, keeps what was shown. Other windows
 learn that History changed from an `assistant` event that carries no text.
 
 ### Chats and forks
