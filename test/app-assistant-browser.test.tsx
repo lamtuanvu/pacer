@@ -257,12 +257,14 @@ browserTest("assistant_answer_moved_to_the_full_view_mid_answer_keeps_what_was_a
     await openSheet(page);
     await ask(page, "what needs me");
     await page.waitForFunction(() => (document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0) > 20);
-    // Click Full view and read the page's answer on the very first frame it is drawn.
-    const [before, first] = await page.evaluate(() => new Promise<[number, number]>(resolve => {
+    // Expand to the full view and read its answer on the very first frame the full view is drawn.
+    const [before, first] = await page.evaluate(() => new Promise<[number, number]>((resolve, reject) => {
       const before = document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0;
-      (document.querySelector('a[href*="assistant"].pc-assistant-pill, a.pc-assistant-pill') as HTMLElement | null)?.click();
+      const expand = document.querySelector<HTMLElement>('button[aria-label="Expand assistant"]');
+      if (!expand) { reject(new Error("no Expand control")); return; }
+      expand.click();
       const tick = () => {
-        const answer = document.querySelector(".pc-assistant-page .pc-assistant-answer");
+        const answer = document.querySelector(".pc-aurora--max .pc-assistant-answer");
         if (answer) resolve([before, answer.textContent?.length ?? 0]); else requestAnimationFrame(tick);
       };
       tick();
