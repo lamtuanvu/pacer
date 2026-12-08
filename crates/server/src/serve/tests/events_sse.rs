@@ -131,7 +131,7 @@ async fn a_rust_pump_publish_wakes_the_v3_event_stream_within_a_second() {
     assert!(report.transports.contains(&"outbox"));
     let frame = tokio::time::timeout(Duration::from_secs(1), body.frame()).await;
     server.abort();
-    let frame = frame.expect("Rust publish did not wake /v3/events within 1 s");
+    let frame = frame.unwrap_or_else(|_| panic!("Rust publish did not wake /v3/events within 1 s"));
     let frame = frame.unwrap().unwrap().into_data().unwrap();
     assert!(
         String::from_utf8(frame.to_vec())

@@ -138,9 +138,9 @@ impl Pump {
                 return Ok(());
             }
         };
-        let _ = status_events::mode_hold_ended(ctx, &status)
+        status_events::mode_hold_ended(ctx, &status)
             .map_err(|e| LoopError::other(e.to_string()))?;
-        let _ = status_events::status_activity(ctx, &status)
+        status_events::status_activity(ctx, &status)
             .map_err(|e| LoopError::other(e.to_string()))?;
 
         let budget = status_events::budget_from_status(&status);
@@ -193,14 +193,11 @@ impl Pump {
 
         // Plugin-mediated steps: one call each, outside every lock. The reply may
         // carry extra outbox events the publisher must append with this tick.
-        if expiry::host_probe_due(ctx, 300.0) {
-            match self.effects.call(json!({"kind":"pump.host-probes"})).await {
-                Ok(reply) => {
-                    extend_from_reply(&mut events, &reply);
-                    let _ = expiry::mark_host_probe(ctx);
-                }
-                Err(_) => {}
-            }
+        if expiry::host_probe_due(ctx, 300.0)
+            && let Ok(reply) = self.effects.call(json!({"kind":"pump.host-probes"})).await
+        {
+            extend_from_reply(&mut events, &reply);
+            let _ = expiry::mark_host_probe(ctx);
         }
         let orca_due = {
             let mut state = self.state();
@@ -230,14 +227,13 @@ impl Pump {
                 extend_from_reply(&mut events, &reply);
             }
         }
-        if let Some(items) = attention_items(ctx) {
-            if let Ok(reply) = self
+        if let Some(items) = attention_items(ctx)
+            && let Ok(reply) = self
                 .effects
                 .call(json!({"kind":"pump.notify","items":items}))
                 .await
-            {
-                extend_from_reply(&mut events, &reply);
-            }
+        {
+            extend_from_reply(&mut events, &reply);
         }
 
         if !events.is_empty() {

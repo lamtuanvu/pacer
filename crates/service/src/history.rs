@@ -50,18 +50,19 @@ fn retry_busy<T>(
     label: &str,
     mut f: impl FnMut() -> Result<T, rusqlite::Error>,
 ) -> Result<T, LoopError> {
-    for attempt in 0..=RETRY_MS.len() {
+    let mut delays = RETRY_MS.iter();
+    loop {
         match f() {
             Ok(value) => return Ok(value),
-            Err(error) if busy(&error) && attempt < RETRY_MS.len() => {
-                std::thread::sleep(Duration::from_millis(RETRY_MS[attempt]));
-            }
+            Err(error) if busy(&error) => match delays.next() {
+                Some(ms) => std::thread::sleep(Duration::from_millis(*ms)),
+                None => return Err(LoopError::other(format!("{label}: {error}"))),
+            },
             Err(error) => {
                 return Err(LoopError::other(format!("{label}: {error}")));
             }
         }
     }
-    unreachable!("retry loop always returns")
 }
 
 fn num(value: Option<&Value>) -> Option<f64> {
@@ -337,12 +338,12 @@ pub fn maintain_history(ctx: &Ctx) -> Result<(), LoopError> {
             history_failure = Some(error);
         }
     }
-    if history_failure.is_none() {
-        if let Err(error) = retry_busy("attempt-usage backfill", || {
+    if history_failure.is_none()
+        && let Err(error) = retry_busy("attempt-usage backfill", || {
             backfill_attempt_usage(ctx, &mut db)
-        }) {
-            history_failure = Some(error);
-        }
+        })
+    {
+        history_failure = Some(error);
     }
     if let Err(error) = prune_task_changes(ctx, &db) {
         eprintln!("pacer: task change log prune failed: {error}");

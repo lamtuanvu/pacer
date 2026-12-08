@@ -8,6 +8,8 @@
 //! core child shuts down. Each loop is single-flight: a tick never overlaps
 //! itself, and a stop flag is checked between records of a long tick.
 
+#![allow(clippy::result_large_err)] // LoopError carries CoreError, the shared operation ABI.
+
 pub mod broker;
 pub mod certification;
 pub mod clean;

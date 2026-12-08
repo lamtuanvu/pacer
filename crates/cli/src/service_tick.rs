@@ -4,6 +4,8 @@
 //! a user command. With `PACER_TEST_CORE_URL` it builds an HTTP `CoreEffects`
 //! against a test Core; without one, effects refuse with `plugin_unavailable`.
 
+#![allow(clippy::result_large_err)] // LoopError carries CoreError, the shared operation ABI.
+
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
@@ -138,10 +140,16 @@ pub fn run(args: &[String], env: &HashMap<String, String>) -> i32 {
         .and_then(|value| value.parse::<f64>().ok())
         .unwrap_or_else(pacer_foundation::ctx::unix_now);
     let ctx = Ctx::with(home, pacer_home, env.clone(), now);
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .expect("pacer-service tick runtime");
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("pacer: _service-tick could not start a runtime: {error}");
+            return 1;
+        }
+    };
     let result = runtime.block_on(async {
         if jobs {
             recover_jobs(&ctx).map(|_| ())

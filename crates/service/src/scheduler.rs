@@ -186,25 +186,45 @@ impl ServiceLoops {
         let thread_tasks = tasks.clone();
         let thread_abort = abort.clone();
         let thread_notify = notify.clone();
-        std::thread::Builder::new()
+        // A start failure must not panic the service (RUST-2): the loops stay
+        // off, and the health file says why so `pacer doctor` reports it.
+        let failed = |health: &health::SharedHealth, pacer_home: &PathBuf, reason: String| {
+            eprintln!("pacer: service loops did not start: {reason}");
+            let mut doc = health::lock(health);
+            doc.set_state("failed");
+            doc.last_error = Some(reason);
+            let _ = doc.write(pacer_home);
+        };
+        let thread_failed_health = health.clone();
+        let thread_pacer_home = pacer_home.clone();
+        let spawned = std::thread::Builder::new()
             .name("pacer-service-loops".into())
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
+                match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .expect("pacer-service loop runtime");
-                runtime.block_on(run_all(
-                    thread_stop,
-                    loops,
-                    thread_ctx,
-                    thread_health,
-                    thread_tasks,
-                    thread_abort,
-                    thread_notify,
-                ));
+                {
+                    Ok(runtime) => runtime.block_on(run_all(
+                        thread_stop,
+                        loops,
+                        thread_ctx,
+                        thread_health,
+                        thread_tasks,
+                        thread_abort,
+                        thread_notify,
+                    )),
+                    Err(error) => failed(
+                        &thread_failed_health,
+                        &thread_pacer_home,
+                        format!("loop runtime: {error}"),
+                    ),
+                }
                 thread_done.store(true, Ordering::SeqCst);
-            })
-            .expect("pacer-service loop thread");
+            });
+        if let Err(error) = spawned {
+            failed(&health, &pacer_home, format!("loop thread: {error}"));
+            done.store(true, Ordering::SeqCst);
+        }
         Self {
             stop,
             done,

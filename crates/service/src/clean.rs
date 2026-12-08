@@ -566,45 +566,44 @@ fn agent_holds_workspace(ctx: &Ctx, path: &str) -> bool {
     let Some(db) = read_db(ctx) else {
         return false;
     };
-    if has_table(&db, "agent_sessions") {
-        if let Ok(mut stmt) = db.prepare("SELECT task, record FROM agent_sessions") {
-            let rows: Vec<(String, String)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map(|rows| rows.filter_map(Result::ok).collect())
-                .unwrap_or_default();
-            for (_task, record) in rows {
-                // Like Core's agentWorkspaceBusy, no task exclusion: a task's own
-                // still-live session holds its checkout too.
-                let record: Value = serde_json::from_str(&record).unwrap_or(Value::Null);
-                let cwd = record
-                    .get("cwd")
-                    .and_then(Value::as_str)
-                    .or_else(|| record.get("workdir").and_then(Value::as_str));
-                if cwd.is_some_and(|cwd| paths_overlap(cwd, path)) {
-                    return true;
-                }
+    if has_table(&db, "agent_sessions")
+        && let Ok(mut stmt) = db.prepare("SELECT task, record FROM agent_sessions")
+    {
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default();
+        for (_task, record) in rows {
+            // Like Core's agentWorkspaceBusy, no task exclusion: a task's own
+            // still-live session holds its checkout too.
+            let record: Value = serde_json::from_str(&record).unwrap_or(Value::Null);
+            let cwd = record
+                .get("cwd")
+                .and_then(Value::as_str)
+                .or_else(|| record.get("workdir").and_then(Value::as_str));
+            if cwd.is_some_and(|cwd| paths_overlap(cwd, path)) {
+                return true;
             }
         }
     }
-    if has_table(&db, "agent_session_checks") {
-        if let Ok(mut stmt) = db
+    if has_table(&db, "agent_session_checks")
+        && let Ok(mut stmt) = db
             .prepare("SELECT task, workspace FROM agent_session_checks WHERE generation > verified")
-        {
-            let rows: Vec<(String, Option<String>)> = stmt
-                .query_map([], |r| Ok((r.get(0)?, r.get(1).ok().flatten())))
-                .map(|rows| rows.filter_map(Result::ok).collect())
-                .unwrap_or_default();
-            let mut store = TaskStore::open(&ctx.pacer_home).ok();
-            for (task, workspace) in rows {
-                let workspace = workspace.or_else(|| {
-                    store
-                        .as_mut()
-                        .and_then(|store| store.read(&task).ok().flatten())
-                        .and_then(|task| worktree_of(&task))
-                });
-                if workspace.is_some_and(|workspace| paths_overlap(&workspace, path)) {
-                    return true;
-                }
+    {
+        let rows: Vec<(String, Option<String>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1).ok().flatten())))
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default();
+        let mut store = TaskStore::open(&ctx.pacer_home).ok();
+        for (task, workspace) in rows {
+            let workspace = workspace.or_else(|| {
+                store
+                    .as_mut()
+                    .and_then(|store| store.read(&task).ok().flatten())
+                    .and_then(|task| worktree_of(&task))
+            });
+            if workspace.is_some_and(|workspace| paths_overlap(&workspace, path)) {
+                return true;
             }
         }
     }

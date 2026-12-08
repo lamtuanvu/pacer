@@ -62,12 +62,13 @@ impl Default for Health {
 impl Health {
     /// The initial "starting" document, before the first tick completes.
     pub fn starting(managed: Vec<String>, at_ms: f64) -> Self {
-        let mut health = Self::default();
-        health.state = "starting".into();
-        health.started_at = at_ms;
-        health.last_heartbeat_at = at_ms;
-        health.managed = managed;
-        health
+        Self {
+            state: "starting".into(),
+            started_at: at_ms,
+            last_heartbeat_at: at_ms,
+            managed,
+            ..Self::default()
+        }
     }
 
     /// Record one loop tick. Timestamps advance in memory but do not by

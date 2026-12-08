@@ -1,3 +1,4 @@
+#![allow(clippy::result_large_err)] // LoopError carries CoreError, the shared operation ABI.
 #![allow(clippy::unwrap_used)]
 //! Task history maintenance: idempotent first-settle backfill and bounded
 //! task-change pruning over the shared task database.

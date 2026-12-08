@@ -75,7 +75,7 @@ fn read_jobs(ctx: &Ctx) -> Vec<(String, Value, std::path::PathBuf)> {
         if !jobs::valid_id(id) {
             continue;
         }
-        let Ok(bytes) = fs::read(&dir.join(&name)) else {
+        let Ok(bytes) = fs::read(dir.join(&name)) else {
             continue;
         };
         let Ok(job) = serde_json::from_slice::<Value>(&bytes) else {

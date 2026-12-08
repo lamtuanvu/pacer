@@ -191,10 +191,10 @@ fn recorded_stop_pending(task: &Value) -> bool {
     if pending > attempts {
         return false;
     }
-    if let Some(run) = task.get("run") {
-        if run.get("attempt").and_then(Value::as_f64).unwrap_or(0.0) as usize > attempts {
-            return false;
-        }
+    if let Some(run) = task.get("run")
+        && run.get("attempt").and_then(Value::as_f64).unwrap_or(0.0) as usize > attempts
+    {
+        return false;
     }
     !alive(task.get("runnerPid")) && !alive(task.get("childPid"))
 }
@@ -315,7 +315,7 @@ fn record_stopped_handover(
             .get("attemptStartedAt")
             .cloned()
             .unwrap_or_else(|| run.get("startedAt").cloned().unwrap_or(Value::Null));
-        task["attempts"].as_array_mut().map(|a| {
+        if let Some(a) = task["attempts"].as_array_mut() {
             a.push(json!({
                 "executor": run.get("executor").cloned().unwrap_or(Value::Null),
                 "model": Value::Null,
@@ -325,7 +325,7 @@ fn record_stopped_handover(
                 "timedOut": false, "limitHit": false,
                 "log": run.get("logFile").cloned().unwrap_or(Value::Null),
             }))
-        });
+        }
         let report = match exit {
             Some(exit) => format!("Stopped during a runner handover; the run exited with {exit}."),
             None => {
@@ -695,6 +695,12 @@ impl RecordingEffects {
         Self {
             calls: Mutex::new(Vec::new()),
         }
+    }
+}
+
+impl Default for RecordingEffects {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

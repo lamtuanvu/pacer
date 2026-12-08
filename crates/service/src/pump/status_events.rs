@@ -397,7 +397,7 @@ pub fn agent_session_event(ctx: &Ctx, revision: &str) -> io::Result<Option<Value
         )?;
         return Ok(None);
     }
-    let _ = fs::metadata(&ctx.pacer_home.join("link"));
+    let _ = fs::metadata(ctx.pacer_home.join("link"));
     Ok(Some(json!({
         "type": "config",
         "data": {"area": "agent-sessions", "at": ctx.now},

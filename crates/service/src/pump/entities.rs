@@ -191,7 +191,10 @@ pub fn task_data(task: &Value) -> Value {
         "session": json!({"host":"none","live":false,"controller":null,"active":null,"viewers":0}),
         "terminalPresent": false,
     });
-    let fields = data.as_object_mut().expect("task data object");
+    // `data` is built by `json!({..})` above, so it is always an object.
+    let Some(fields) = data.as_object_mut() else {
+        return data;
+    };
     for key in [
         "account",
         "model",
