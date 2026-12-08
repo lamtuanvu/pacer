@@ -1,6 +1,6 @@
 # pacer context index
 
-Updated: 2026-12-03. The entry point for agents and contributors. Load this file and [constitution.md](constitution.md), then only the rules and reviewers that match the paths your change touches.
+Updated: 2026-12-08. The entry point for agents and contributors. Load this file and [constitution.md](constitution.md), then only the rules and reviewers that match the paths your change touches.
 
 ## Purpose
 
