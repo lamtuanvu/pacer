@@ -18,16 +18,16 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
-| `binary-e2e` | 20 | 17 | 3 | 6271 |
-| `src-unit` | 1105 | 1010 | 95 | 182400 |
-| `kept` | 397 | 283 | 114 | 43540 |
-| `parity` | 167 | 154 | 13 | 33147 |
+| `binary-e2e` | 19 | 16 | 3 | 4854 |
+| `src-unit` | 1104 | 1009 | 95 | 184051 |
+| `kept` | 398 | 284 | 114 | 43567 |
+| `parity` | 173 | 160 | 13 | 35013 |
 | `plugin` | 49 | 42 | 7 | 10237 |
-| **Total** | 1738 | 1506 | 232 | 275595 |
+| **Total** | 1743 | 1511 | 232 | 277722 |
 
-Data files: 293 in 61 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
+Data files: 306 in 62 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
-Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
+Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
 ## Code files
 
@@ -78,7 +78,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/api-stdio-client.test.ts` | test | `src-unit` | src | 143 | 4 | yes | api |
 | `test/api-stdio.test.ts` | test | `src-unit` | src | 120 | 3 | yes | api |
 | `test/api-task-list-enrichment.test.ts` | test | `src-unit` | src | 56 | 6 | yes | api |
-| `test/api-terminal.test.ts` | test | `src-unit` | src | 180 | 7 | yes | api |
+| `test/api-terminal.test.ts` | test | `src-unit` | src | 197 | 9 | yes | api |
 | `test/api-v2-compat.test.ts` | test | `src-unit` | src | 576 | 27 | yes | api |
 | `test/api-v2-deprecation.test.ts` | test | `src-unit` | src | 58 | 4 | yes | api |
 | `test/api-v3.test.ts` | test | `src-unit` | src | 104 | 12 | yes | api |
@@ -258,7 +258,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/app-service-notifier.test.ts` | test | `src-unit` | src | 463 | 1 | yes | app |
 | `test/app-session-board-browser.test.ts` | test | `kept` | none | 39 | 0 | no | app |
 | `test/app-session-bundle.test.ts` | test | `src-unit` | src | 25 | 2 | yes | app |
-| `test/app-session-client.test.ts` | test | `src-unit` | src | 252 | 3 | yes | app |
+| `test/app-session-client.test.ts` | test | `src-unit` | src | 252 | 2 | yes | app |
 | `test/app-session-lifecycle.test.ts` | test | `src-unit` | src | 46 | 1 | yes | app |
 | `test/app-session-panel.test.tsx` | test | `src-unit` | src | 150 | 1 | yes | app |
 | `test/app-session-recovery.test.ts` | test | `kept` | none | 33 | 0 | no | app |
@@ -378,6 +378,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/backend.test.ts` | test | `src-unit` | src | 212 | 9 | yes | backend |
 | `test/balance.test.ts` | test | `src-unit` | src | 150 | 5 | yes | balance |
 | `test/bench-metrics.test.ts` | test | `src-unit` | src | 92 | 2 | yes | bench |
+| `test/bench-status-latency.test.ts` | test | `kept` | none | 27 | 0 | yes | bench |
 | `test/bench.test.ts` | test | `plugin` | plugin | 174 | 10 | yes | bench |
 | `test/build-core-compiled.test.ts` | test | `src-unit` | src | 33 | 1 | yes | build |
 | `test/build-version.test.ts` | test | `kept` | none | 59 | 0 | yes | build |
@@ -716,7 +717,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/fixtures/serve-health-block.ts` | support | `src-unit` | src | 10 | 1 | yes | serve |
 | `test/fixtures/serve-help-guard.ts` | support | `kept` | none | 17 | 0 | no | serve |
 | `test/fixtures/session-screen-browser.tsx` | support | `kept` | none | 82 | 0 | no | session |
-| `test/fixtures/session/fault-runner.ts` | support | `src-unit` | src | 10 | 2 | yes | fault |
+| `test/fixtures/session/viewer-hub.ts` | support | `src-unit` | src | 351 | 2 | yes | viewer |
 | `test/fixtures/sessions/cli-branches.ts` | support | `src-unit` | src | 93 | 4 | yes | cli |
 | `test/fixtures/shared-tabs-browser.tsx` | support | `kept` | none | 10 | 0 | no | shared |
 | `test/fixtures/sp-forge/install.ts` | support | `kept` | none | 36 | 0 | no | install |
@@ -822,7 +823,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/grant-planner-hooks.test.ts` | test | `src-unit` | src | 122 | 4 | yes | grant |
 | `test/grok-routing.test.ts` | test | `src-unit` | src | 63 | 6 | yes | grok |
 | `test/guard.test.ts` | test | `src-unit` | src | 298 | 9 | yes | guard |
-| `test/helpers.ts` | support | `src-unit` | src | 160 | 6 | yes | helpers |
+| `test/helpers.ts` | support | `src-unit` | src | 161 | 6 | yes | helpers |
 | `test/hook-account.test.ts` | test | `src-unit` | src | 53 | 2 | yes | hook |
 | `test/hooks.test.ts` | test | `src-unit` | src | 119 | 8 | yes | hooks |
 | `test/host-account-native-parity.test.ts` | test | `parity` | parity | 64 | 2 | yes | host |
@@ -889,7 +890,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/install-undo-content.test.ts` | test | `src-unit` | src | 151 | 6 | yes | install |
 | `test/install-uninstall-user-content.test.ts` | test | `src-unit` | src | 43 | 5 | yes | install |
 | `test/integration-lifecycle.test.ts` | test | `src-unit` | src | 42 | 5 | yes | integration |
-| `test/interactive-lifecycle.test.ts` | test | `src-unit` | src | 135 | 12 | yes | interactive |
+| `test/interactive-lifecycle.test.ts` | test | `src-unit` | src | 135 | 11 | yes | interactive |
 | `test/isolated-port.ts` | support | `kept` | none | 33 | 0 | no | isolated |
 | `test/issue-import.test.ts` | test | `src-unit` | src | 269 | 8 | yes | issue |
 | `test/jobs.test.ts` | test | `src-unit` | src | 114 | 6 | yes | jobs |
@@ -987,7 +988,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/messaging-hooks.test.ts` | test | `src-unit` | src | 195 | 9 | yes | messaging |
 | `test/messaging-identity.test.ts` | test | `binary-e2e` | e2e | 78 | 4 | yes | messaging |
 | `test/messaging-lifecycle.test.ts` | test | `src-unit` | src | 257 | 8 | yes | messaging |
-| `test/messaging-live.test.ts` | test | `src-unit` | src | 634 | 17 | yes | messaging |
+| `test/messaging-live.test.ts` | test | `src-unit` | src | 634 | 16 | yes | messaging |
 | `test/messaging-liveness.test.ts` | test | `src-unit` | src | 337 | 6 | yes | messaging |
 | `test/messaging-ops.test.ts` | test | `src-unit` | src | 98 | 3 | yes | messaging |
 | `test/messaging-participants.test.ts` | test | `src-unit` | src | 86 | 3 | yes | messaging |
@@ -1041,7 +1042,8 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/native-machine-parity.test.ts` | test | `parity` | parity | 174 | 5 | yes | native |
 | `test/native-managed-attention-parity.test.ts` | test | `parity` | parity | 56 | 4 | yes | native |
 | `test/native-meta-ops-parity.test.ts` | test | `parity` | parity | 92 | 1 | yes | native |
-| `test/native-msg-live-answer-parity.test.ts` | test | `parity` | parity | 127 | 7 | yes | native |
+| `test/native-meta-routes-parity.test.ts` | test | `parity` | parity | 239 | 0 | no | native |
+| `test/native-msg-live-answer-parity.test.ts` | test | `parity` | parity | 127 | 6 | yes | native |
 | `test/native-msg-policy-parity.test.ts` | test | `parity` | parity | 157 | 5 | yes | native |
 | `test/native-msg-reads-parity.test.ts` | test | `parity` | parity | 221 | 5 | yes | native |
 | `test/native-msg-writes-parity.test.ts` | test | `parity` | parity | 256 | 5 | yes | native |
@@ -1070,21 +1072,25 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/native-scoped-stdio-parity.test.ts` | test | `parity` | parity | 97 | 7 | yes | native |
 | `test/native-service-update-parity.test.ts` | test | `parity` | parity | 200 | 3 | yes | native |
 | `test/native-session-context-parity.test.ts` | test | `parity` | parity | 116 | 3 | yes | native |
-| `test/native-session-lifecycle-parity.test.ts` | test | `parity` | parity | 233 | 1 | yes | native |
+| `test/native-session-host-parity.test.ts` | test | `parity` | parity | 240 | 2 | yes | native |
+| `test/native-session-lifecycle-parity.test.ts` | test | `parity` | parity | 244 | 1 | yes | native |
 | `test/native-setup-doctor-parity.test.ts` | test | `parity` | parity | 245 | 5 | yes | native |
 | `test/native-setup-gate-parity.test.ts` | test | `parity` | parity | 216 | 7 | yes | native |
 | `test/native-setup-parity.test.ts` | test | `parity` | parity | 401 | 2 | yes | native |
-| `test/native-snapshot-get-parity.test.ts` | test | `parity` | parity | 242 | 3 | yes | native |
+| `test/native-snapshot-get-parity.test.ts` | test | `parity` | parity | 428 | 3 | yes | native |
+| `test/native-status-goldens.test.ts` | test | `src-unit` | src | 618 | 13 | yes | native |
+| `test/native-status-parity.test.ts` | test | `parity` | parity | 524 | 6 | yes | native |
 | `test/native-stdio-request-id-parity.test.ts` | test | `parity` | parity | 67 | 0 | yes | native |
 | `test/native-task-delegation-parity.test.ts` | test | `parity` | parity | 243 | 5 | yes | native |
 | `test/native-task-get-parity.test.ts` | test | `parity` | parity | 105 | 3 | yes | native |
 | `test/native-task-list-parity.test.ts` | test | `parity` | parity | 115 | 2 | yes | native |
 | `test/native-task-reads-parity.test.ts` | test | `parity` | parity | 276 | 1 | yes | native |
 | `test/native-task-review-parity.test.ts` | test | `parity` | parity | 191 | 4 | yes | native |
-| `test/native-task-send-parity.test.ts` | test | `parity` | parity | 285 | 8 | yes | native |
+| `test/native-task-send-parity.test.ts` | test | `parity` | parity | 285 | 7 | yes | native |
 | `test/native-task-stop-parity.test.ts` | test | `parity` | parity | 108 | 5 | yes | native |
 | `test/native-task-wait-parity.test.ts` | test | `parity` | parity | 82 | 3 | yes | native |
-| `test/native-terminal-parity.test.ts` | test | `parity` | parity | 355 | 5 | yes | native |
+| `test/native-terminal-parity.test.ts` | test | `parity` | parity | 394 | 8 | yes | native |
+| `test/native-usage-read-parity.test.ts` | test | `parity` | parity | 182 | 5 | yes | native |
 | `test/native-workflow-attention-parity.test.ts` | test | `parity` | parity | 277 | 8 | yes | native |
 | `test/needs-you-old-questions.test.ts` | test | `src-unit` | src | 67 | 4 | yes | needs |
 | `test/notification-health.test.ts` | test | `src-unit` | src | 194 | 6 | yes | notification |
@@ -1132,6 +1138,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/plugin-fixtures.test.ts` | test | `kept` | none | 34 | 0 | no | plugin |
 | `test/plugin-host-structure.test.ts` | test | `kept` | none | 18 | 0 | no | plugin |
 | `test/plugin-list-workflow-parity.test.ts` | test | `parity` | parity | 83 | 2 | yes | plugin |
+| `test/plugin-native-extension.test.ts` | test | `parity` | parity | 64 | 1 | yes | plugin |
 | `test/plugin-orca-cli-approve.test.ts` | test | `src-unit` | src | 83 | 3 | yes | plugin |
 | `test/plugin-orca-panel-cli.test.ts` | test | `src-unit` | src | 224 | 2 | yes | plugin |
 | `test/plugin-owning-call-methods.test.ts` | test | `src-unit` | src | 23 | 2 | yes | plugin |
@@ -1203,7 +1210,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/plugins-executor-progress.test.ts` | test | `src-unit` | src | 53 | 3 | yes | plugins |
 | `test/plugins-executor-run-claim.test.ts` | test | `src-unit` | src | 436 | 7 | yes | plugins |
 | `test/plugins-executor-run-contract.test.ts` | test | `src-unit` | src | 161 | 7 | yes | plugins |
-| `test/plugins-executor-run-monitor.test.ts` | test | `src-unit` | src | 254 | 11 | yes | plugins |
+| `test/plugins-executor-run-monitor.test.ts` | test | `src-unit` | src | 254 | 10 | yes | plugins |
 | `test/plugins-executor-run-state.test.ts` | test | `src-unit` | src | 78 | 4 | yes | plugins |
 | `test/plugins-executor-session-state.test.ts` | test | `plugin` | plugin | 111 | 7 | yes | plugins |
 | `test/plugins-executor-worktree-protocol.test.ts` | test | `src-unit` | src | 451 | 11 | yes | plugins |
@@ -1361,7 +1368,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/remote-eligibility.test.ts` | test | `src-unit` | src | 123 | 6 | yes | remote |
 | `test/remote-hosts.test.ts` | test | `src-unit` | src | 384 | 8 | yes | remote |
 | `test/remote-preflight-facts.test.ts` | test | `src-unit` | src | 12 | 1 | yes | remote |
-| `test/remote-run-io.test.ts` | test | `binary-e2e` | e2e | 1417 | 52 | yes | remote |
+| `test/remote-run-io.test.ts` | test | `src-unit` | src | 1417 | 51 | yes | remote |
 | `test/remote-ssh.test.ts` | test | `src-unit` | src | 94 | 4 | yes | remote |
 | `test/remote-transfer.test.ts` | test | `src-unit` | src | 298 | 7 | yes | remote |
 | `test/remote-usage.test.ts` | test | `src-unit` | src | 174 | 8 | yes | remote |
@@ -1392,7 +1399,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/runner-models-endpoint-state.test.ts` | test | `src-unit` | src | 43 | 2 | yes | runner |
 | `test/runner-models.test.ts` | test | `src-unit` | src | 168 | 3 | yes | runner |
 | `test/runner-owned-broken.test.ts` | test | `src-unit` | src | 243 | 9 | yes | runner |
-| `test/runner-owned-direct-process.test.ts` | test | `src-unit` | src | 52 | 4 | yes | runner |
+| `test/runner-owned-direct-process.test.ts` | test | `src-unit` | src | 53 | 4 | yes | runner |
 | `test/runner-queue.test.ts` | test | `src-unit` | src | 147 | 9 | yes | runner |
 | `test/runner-routing.test.ts` | test | `src-unit` | src | 857 | 15 | yes | runner |
 | `test/runner.test.ts` | test | `src-unit` | src | 741 | 22 | yes | runner |
@@ -1401,7 +1408,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/rust-goldens.test.ts` | test | `kept` | none | 15 | 0 | yes | rust |
 | `test/self-signing-cert.test.ts` | test | `kept` | none | 27 | 0 | yes | self |
 | `test/send-cli.test.ts` | test | `src-unit` | src | 51 | 2 | yes | send |
-| `test/send.test.ts` | test | `src-unit` | src | 372 | 15 | yes | send |
+| `test/send.test.ts` | test | `src-unit` | src | 372 | 14 | yes | send |
 | `test/serve-auto-clean.test.ts` | test | `src-unit` | src | 50 | 2 | yes | serve |
 | `test/serve-background-worker.test.ts` | test | `src-unit` | src | 288 | 3 | yes | serve |
 | `test/serve-cached-auth.test.ts` | test | `src-unit` | src | 59 | 2 | yes | serve |
@@ -1416,7 +1423,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/serve-plugin-native.test.ts` | test | `src-unit` | src | 302 | 2 | yes | serve |
 | `test/serve-read-cache.test.ts` | test | `src-unit` | src | 59 | 1 | yes | serve |
 | `test/serve-snapshot-cache.test.ts` | test | `src-unit` | src | 42 | 2 | yes | serve |
-| `test/serve-status-cache.test.ts` | test | `src-unit` | src | 54 | 2 | yes | serve |
+| `test/serve-status-cache.test.ts` | test | `parity` | parity | 159 | 2 | yes | serve |
 | `test/serve-task-supervisor.test.ts` | test | `src-unit` | src | 52 | 3 | yes | serve |
 | `test/serve-tui-human.test.ts` | test | `src-unit` | src | 57 | 3 | yes | serve |
 | `test/serve-usage-refresh.test.ts` | test | `src-unit` | src | 65 | 3 | yes | serve |
@@ -1427,7 +1434,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/service-update-parity.test.ts` | test | `parity` | parity | 152 | 9 | yes | service |
 | `test/service-upgrade-restart.test.ts` | test | `src-unit` | src | 83 | 2 | yes | service |
 | `test/service.test.ts` | test | `binary-e2e` | e2e | 473 | 6 | yes | service |
-| `test/session-agent-grants.test.ts` | test | `src-unit` | src | 150 | 4 | yes | session |
+| `test/session-agent-grants.test.ts` | test | `src-unit` | src | 162 | 4 | yes | session |
 | `test/session-agent-identity.test.ts` | test | `src-unit` | src | 101 | 2 | yes | session |
 | `test/session-agent-overhead.test.ts` | test | `src-unit` | src | 137 | 8 | yes | session |
 | `test/session-agent-policy.test.ts` | test | `src-unit` | src | 107 | 3 | yes | session |
@@ -1441,37 +1448,35 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/session-cli-flow-parity.test.ts` | test | `parity` | parity | 13 | 0 | yes | session |
 | `test/session-command.test.ts` | test | `src-unit` | src | 7 | 1 | yes | session |
 | `test/session-control-parity.test.ts` | test | `parity` | parity | 24 | 0 | yes | session |
-| `test/session-conversation.test.ts` | test | `src-unit` | src | 338 | 18 | yes | session |
-| `test/session-create.test.ts` | test | `src-unit` | src | 252 | 5 | yes | session |
+| `test/session-conversation.test.ts` | test | `src-unit` | src | 333 | 17 | yes | session |
+| `test/session-create.test.ts` | test | `src-unit` | src | 270 | 6 | yes | session |
 | `test/session-dispatch-parity.test.ts` | test | `parity` | parity | 13 | 0 | no | session |
 | `test/session-door.ts` | support | `parity` | parity | 48 | 1 | yes | session |
 | `test/session-file-viewer.test.tsx` | test | `kept` | none | 276 | 0 | no | session |
-| `test/session-files.test.ts` | test | `src-unit` | src | 159 | 5 | yes | session |
-| `test/session-host-parity.test.ts` | test | `parity` | parity | 167 | 6 | yes | session |
-| `test/session-interactive.test.ts` | test | `src-unit` | src | 196 | 4 | yes | session |
-| `test/session-keys-parity.test.ts` | test | `parity` | parity | 14 | 0 | yes | session |
-| `test/session-lifecycle-bridge-access.test.ts` | test | `src-unit` | src | 37 | 4 | yes | session |
+| `test/session-files.test.ts` | test | `src-unit` | src | 160 | 5 | yes | session |
+| `test/session-host-parity.test.ts` | test | `parity` | parity | 151 | 5 | yes | session |
+| `test/session-interactive.test.ts` | test | `src-unit` | src | 200 | 4 | yes | session |
+| `test/session-lifecycle-bridge-access.test.ts` | test | `src-unit` | src | 34 | 4 | yes | session |
 | `test/session-limit.test.ts` | test | `src-unit` | src | 171 | 12 | yes | session |
 | `test/session-link-flow.test.tsx` | test | `src-unit` | src | 24 | 2 | yes | session |
 | `test/session-link.test.ts` | test | `src-unit` | src | 35 | 6 | yes | session |
 | `test/session-multiple.test.ts` | test | `src-unit` | src | 489 | 26 | yes | session |
 | `test/session-native-identity.test.ts` | test | `src-unit` | src | 22 | 1 | yes | session |
-| `test/session-ops-parity.test.ts` | test | `parity` | parity | 356 | 12 | yes | session |
+| `test/session-ops-parity.test.ts` | test | `parity` | parity | 359 | 12 | yes | session |
 | `test/session-ops-reference.ts` | support | `src-unit` | src | 61 | 3 | yes | session |
 | `test/session-params-parity.test.ts` | test | `parity` | parity | 86 | 2 | yes | session |
-| `test/session-protocol.test.ts` | test | `src-unit` | src | 114 | 7 | yes | session |
+| `test/session-protocol.test.ts` | test | `src-unit` | src | 114 | 6 | yes | session |
 | `test/session-replay-gate.test.ts` | test | `kept` | none | 50 | 0 | yes | session |
 | `test/session-replay-oracle.test.ts` | test | `kept` | none | 13 | 0 | yes | session |
 | `test/session-routes-parity.test.ts` | test | `parity` | parity | 13 | 0 | yes | session |
 | `test/session-run-parity.test.ts` | test | `parity` | parity | 168 | 1 | yes | session |
 | `test/session-screen-checkpoint.test.ts` | test | `src-unit` | src | 59 | 1 | yes | session |
-| `test/session-service.test.ts` | test | `src-unit` | src | 131 | 9 | yes | session |
+| `test/session-service.test.ts` | test | `src-unit` | src | 133 | 9 | yes | session |
 | `test/session-surfaces-parity.test.ts` | test | `parity` | parity | 13 | 0 | yes | session |
-| `test/session-takeover.test.ts` | test | `src-unit` | src | 432 | 20 | yes | session |
-| `test/session-transport-parity.test.ts` | test | `parity` | parity | 220 | 2 | yes | session |
-| `test/session-viewers.test.ts` | test | `src-unit` | src | 420 | 3 | yes | session |
+| `test/session-takeover.test.ts` | test | `src-unit` | src | 440 | 22 | yes | session |
+| `test/session-transport-parity.test.ts` | test | `parity` | parity | 220 | 1 | yes | session |
 | `test/session-ws-codec.test.ts` | test | `src-unit` | src | 27 | 1 | yes | session |
-| `test/session.test.ts` | test | `src-unit` | src | 979 | 32 | yes | session |
+| `test/session.test.ts` | test | `src-unit` | src | 761 | 30 | yes | session |
 | `test/setup-checklist.test.ts` | test | `src-unit` | src | 63 | 5 | yes | setup |
 | `test/setup-command.test.ts` | test | `src-unit` | src | 147 | 5 | yes | setup |
 | `test/setup-detect-safety.test.ts` | test | `src-unit` | src | 104 | 3 | yes | setup |
@@ -1482,9 +1487,9 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/setup-health-update-stamp.test.ts` | test | `src-unit` | src | 22 | 2 | yes | setup |
 | `test/setup-health-view-model.test.ts` | test | `src-unit` | src | 319 | 4 | yes | setup |
 | `test/setup-reviewed-cache.test.ts` | test | `src-unit` | src | 83 | 3 | yes | setup |
-| `test/setup-snapshot-probe.test.ts` | test | `src-unit` | src | 70 | 4 | yes | setup |
+| `test/setup-snapshot-probe.test.ts` | test | `src-unit` | src | 119 | 7 | yes | setup |
 | `test/setup-toolchain-home.test.ts` | test | `kept` | none | 30 | 0 | yes | setup |
-| `test/setup.ts` | support | `src-unit` | src | 117 | 2 | yes | setup |
+| `test/setup.ts` | support | `src-unit` | src | 122 | 2 | yes | setup |
 | `test/short-title.test.ts` | test | `src-unit` | src | 78 | 1 | yes | short |
 | `test/sign-local.test.ts` | test | `src-unit` | src | 109 | 2 | yes | sign |
 | `test/slots.test.ts` | test | `src-unit` | src | 97 | 4 | yes | slots |
@@ -1509,7 +1514,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/sqlite-startup-contention.test.ts` | test | `src-unit` | src | 428 | 12 | yes | sqlite |
 | `test/ssh-config-parity.test.ts` | test | `parity` | parity | 56 | 1 | yes | ssh |
 | `test/ssh-config.test.ts` | test | `src-unit` | src | 43 | 1 | yes | ssh |
-| `test/status-broker-parts-bridge.test.ts` | test | `src-unit` | src | 250 | 7 | yes | status |
+| `test/status-broker-parts-bridge.test.ts` | test | `parity` | parity | 240 | 3 | yes | status |
 | `test/status.test.ts` | test | `src-unit` | src | 134 | 6 | yes | status |
 | `test/statusline-counts.test.ts` | test | `src-unit` | src | 53 | 4 | yes | statusline |
 | `test/statusline-v3-snapshot.test.ts` | test | `src-unit` | src | 39 | 4 | yes | statusline |
@@ -1567,7 +1572,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/terminal-login-shell.test.ts` | test | `src-unit` | src | 33 | 1 | yes | terminal |
 | `test/terminal-open.test.ts` | test | `src-unit` | src | 169 | 5 | yes | terminal |
 | `test/terminal-parity.test.ts` | test | `parity` | parity | 131 | 5 | yes | terminal |
-| `test/terminal-parts-bridge.test.ts` | test | `src-unit` | src | 85 | 5 | yes | terminal |
+| `test/terminal-registry-edge.test.ts` | test | `src-unit` | src | 192 | 6 | yes | terminal |
 | `test/terminal-runtime.test.ts` | test | `src-unit` | src | 16 | 1 | yes | terminal |
 | `test/terminal-workspace.test.ts` | test | `src-unit` | src | 98 | 4 | yes | terminal |
 | `test/test-sandbox.test.ts` | test | `kept` | none | 14 | 0 | no | test |
@@ -1593,7 +1598,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/update-run.test.ts` | test | `src-unit` | src | 588 | 10 | yes | update |
 | `test/update-upgrade-paths.test.ts` | test | `src-unit` | src | 120 | 4 | yes | update |
 | `test/update-version.test.ts` | test | `src-unit` | src | 107 | 3 | yes | update |
-| `test/upgrade-compat.test.ts` | test | `src-unit` | src | 112 | 9 | yes | upgrade |
+| `test/upgrade-compat.test.ts` | test | `src-unit` | src | 112 | 8 | yes | upgrade |
 | `test/upgrade-visibility.test.tsx` | test | `src-unit` | src | 109 | 5 | yes | upgrade |
 | `test/usage-accounts.test.ts` | test | `src-unit` | src | 204 | 7 | yes | usage |
 | `test/usage-cross-surface.test.tsx` | test | `src-unit` | src | 220 | 14 | yes | usage |
@@ -1608,7 +1613,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/usage-plugin-fixtures.ts` | support | `src-unit` | src | 44 | 3 | yes | usage |
 | `test/usage-refresh-adapter.test.ts` | test | `src-unit` | src | 92 | 4 | yes | usage |
 | `test/usage-refresh-coordinator.test.ts` | test | `src-unit` | src | 117 | 6 | yes | usage |
-| `test/usage-refresh-parity.test.ts` | test | `parity` | parity | 72 | 2 | yes | usage |
+| `test/usage-refresh-parity.test.ts` | test | `parity` | parity | 81 | 2 | yes | usage |
 | `test/usage-semantic-contracts.test.ts` | test | `src-unit` | src | 104 | 4 | yes | usage |
 | `test/usage-state-contract.test.ts` | test | `src-unit` | src | 403 | 13 | yes | usage |
 | `test/usage-state-sweep.test.ts` | test | `src-unit` | src | 47 | 2 | yes | usage |
@@ -1682,7 +1687,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/workflow-human-questions.test.ts` | test | `src-unit` | src | 231 | 11 | yes | workflow |
 | `test/workflow-human-step-note.test.ts` | test | `src-unit` | src | 218 | 13 | yes | workflow |
 | `test/workflow-letters.test.ts` | test | `src-unit` | src | 107 | 6 | yes | workflow |
-| `test/workflow-live-answer.test.ts` | test | `src-unit` | src | 483 | 21 | yes | workflow |
+| `test/workflow-live-answer.test.ts` | test | `src-unit` | src | 483 | 20 | yes | workflow |
 | `test/workflow-messaging-route.test.ts` | test | `src-unit` | src | 300 | 13 | yes | workflow |
 | `test/workflow-ops.test.ts` | test | `src-unit` | src | 518 | 14 | yes | workflow |
 | `test/workflow-orch-loop.test.ts` | test | `src-unit` | src | 344 | 16 | yes | workflow |
@@ -1792,7 +1797,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/fixtures/config-writes-goldens.json` | 1 | `src-unit`, `parity` |
 | `test/fixtures/dashboard-frame` | 3 | `parity` |
 | `test/fixtures/desktop-update` | 11 | `binary-e2e`, `src-unit`, `kept` |
-| `test/fixtures/engine` | 1 | `kept` |
+| `test/fixtures/engine` | 1 | `kept`, `parity` |
 | `test/fixtures/gate-m3` | 9 | `binary-e2e` |
 | `test/fixtures/host-broker` | 1 | `src-unit`, `plugin` |
 | `test/fixtures/install` | 5 | `src-unit`, `plugin` |
@@ -1800,6 +1805,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/fixtures/js-trim-parity.json` | 1 | `parity` |
 | `test/fixtures/link` | 2 | unreferenced |
 | `test/fixtures/live-control` | 1 | `src-unit`, `kept` |
+| `test/fixtures/m3` | 9 | `src-unit`, `parity` |
 | `test/fixtures/mcp` | 2 | `kept`, `parity` |
 | `test/fixtures/models-dev-sample.json` | 1 | `src-unit`, `plugin` |
 | `test/fixtures/native-listener-adoption.py` | 1 | `kept` |
@@ -1825,7 +1831,7 @@ Code files that reach `src/` transitively: 1419, of which 107 are `kept` (direct
 | `test/fixtures/read-model` | 2 | `src-unit`, `parity` |
 | `test/fixtures/service-update-boundaries.json` | 1 | `parity` |
 | `test/fixtures/session-ops` | 16 | `src-unit`, `parity` |
-| `test/fixtures/sessions` | 14 | `parity` |
+| `test/fixtures/sessions` | 18 | `src-unit`, `parity` |
 | `test/fixtures/strategy-doc` | 3 | outside-test |
 | `test/fixtures/strategy-read` | 7 | `parity` |
 | `test/fixtures/task-admission` | 15 | `src-unit`, `parity` |
