@@ -44,6 +44,9 @@ test("an unchanged reading is rewritten at most every 30 s; a changed one at onc
   writeLedger(ctx, "claude", owner, reading(NOW));
   expect(writeLedger({ ...ctx, now: NOW + 10 }, "claude", owner, reading(NOW + 10))).toBe("unchanged");
   expect(readLedger(ctx, "claude", owner.id)?.capturedAt).toBe(NOW);
+  // A reading someone asked for is recorded even when nothing changed.
+  expect(writeLedger({ ...ctx, now: NOW + 11 }, "claude", owner, reading(NOW + 11), true)).toBe("written");
+  expect(readLedger(ctx, "claude", owner.id)?.capturedAt).toBe(NOW + 11);
   expect(writeLedger({ ...ctx, now: NOW + 12 }, "claude", owner, reading(NOW + 12, [weekly(30), fiveHour(25)]))).toBe("written");
   expect(readLedger(ctx, "claude", owner.id)?.capturedAt).toBe(NOW + 12);
   expect(writeLedger({ ...ctx, now: NOW + 43 }, "claude", owner, reading(NOW + 43, [weekly(30), fiveHour(25)]))).toBe("written");

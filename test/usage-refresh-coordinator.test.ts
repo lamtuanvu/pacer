@@ -40,6 +40,15 @@ test("simultaneous idle refreshes of one account share one provider request", as
   expect(results[0]).toMatchObject({ outcome: "updated", capturedAt: ctx.now, source: "provider-cli" });
 });
 
+test("a refresh seconds after another, with the same figures, still reports a new observation", async () => {
+  const ctx = setup();
+  syntheticCodex(ctx, 23);
+  expect(await refreshAccountUsage(ctx, "codex")).toMatchObject({ outcome: "updated", capturedAt: ctx.now });
+  // Inside the 30 s window in which passive reports with identical figures are not rewritten.
+  const soon = { ...ctx, now: ctx.now + 5 };
+  expect(await refreshAccountUsage(soon, "codex")).toMatchObject({ outcome: "updated", capturedAt: soon.now });
+});
+
 test("a failed active refresh leaves the previous measured reading and its age untouched", async () => {
   const ctx = setup();
   const { failure } = syntheticCodex(ctx, 46);

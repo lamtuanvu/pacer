@@ -81,7 +81,7 @@ async function cachedBase(ctx:Ctx,cfg:ProviderCfg,account?:AccountCfg, refresh =
  * File a successful provider reading in the usage ledger under the account's local owner.
  * Claude readings are written where they are captured (status line, stream), not here.
  */
-function recordInLedger(ctx: Ctx, account: AccountCfg, reading: UsageReading): boolean {
+function recordInLedger(ctx: Ctx, account: AccountCfg, reading: UsageReading, asked = false): boolean {
   if (account.kind === "claude" || reading.error || reading.stale || reading.capturedAt === null || reading.remoteHost) return false;
   if (reading.source === "reactive" || reading.source === "unmetered") return false;
   const own = accountOwners(ctx, account).find(candidate => candidate.host === null);
@@ -96,7 +96,7 @@ function recordInLedger(ctx: Ctx, account: AccountCfg, reading: UsageReading): b
         windows: earlier.windows.filter(w => w.name !== "limit") });
     }
     return writeLedger(ctx, own.agent, own.owner, { capturedAt: reading.capturedAt, source: reading.source ?? "provider-cli",
-      windows: reading.windows.filter(w => w.name !== "limit"), spendUsd: reading.spendUsd ?? null }) !== "skipped";
+      windows: reading.windows.filter(w => w.name !== "limit"), spendUsd: reading.spendUsd ?? null }, asked) !== "skipped";
   } catch { return false; }
 }
 
@@ -124,7 +124,7 @@ export async function readAccountUsage(ctx: Ctx, account: AccountCfg, runners: R
   const collected = await readAccountUsageUnrecorded(ctx, account, runners, refresh, false, hosts);
   if (collected.source === "reactive" || collected.source === "unmetered") { const { collectedAt: _asked, ...contract } = collected; return contract; }
   const local = collected.remoteHost ? (collected.alternatives ?? []).find(r => !r.remoteHost) ?? collected : collected;
-  const recorded = recordInLedger(ctx, account, local);
+  const recorded = recordInLedger(ctx, account, local, refresh);
   const filed = readAccountLedger(ctx, account, hosts);
   // A read-only context (a strategy preview) files nothing; it shows what the source just said when that is newer.
   if (!recorded && ctx.readOnly && !local.error && !local.stale && local.capturedAt !== null && local.capturedAt <= ctx.now

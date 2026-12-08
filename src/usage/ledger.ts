@@ -102,9 +102,10 @@ function carried(stored: LedgerReading, next: LedgerReading): LedgerWindow[] {
  * Replace the owner's reading when this capture is newer. Every window the reading reports
  * is replaced; one it omits is kept only as `carried` allows. There is no lock: the rename is
  * atomic, so the file is always one complete reading. A file written by a newer schema is
- * left alone; a damaged schema-1 file is replaced.
+ * left alone; a damaged schema-1 file is replaced. `asked` marks a reading collected on an
+ * explicit refresh.
  */
-export function writeLedger(ctx: Pick<Ctx, "pacerHome" | "now" | "readOnly">, agent: LedgerAgent, owner: LedgerOwner, reading: LedgerReading): LedgerWrite {
+export function writeLedger(ctx: Pick<Ctx, "pacerHome" | "now" | "readOnly">, agent: LedgerAgent, owner: LedgerOwner, reading: LedgerReading, asked = false): LedgerWrite {
   // Incoming windows all belong to this capture; only the ledger assigns a window an older time.
   const incoming = normalize({ ...reading, windows: Array.isArray(reading.windows) ? reading.windows.map(({ capturedAt: _own, ...w }: LedgerWindow) => w) : reading.windows });
   if (!incoming || !OWNER_ID.test(owner.id) || incoming.capturedAt > ctx.now) return "rejected";
@@ -116,7 +117,9 @@ export function writeLedger(ctx: Pick<Ctx, "pacerHome" | "now" | "readOnly">, ag
   if (stored.state === "ok") {
     if (next.capturedAt <= stored.reading.capturedAt) return "older";
     next = { ...incoming, windows: [...incoming.windows, ...carried(stored.reading, incoming)] };
-    if (shape(next) === shape(stored.reading) && next.capturedAt - stored.reading.capturedAt < REWRITE_AFTER_S) return "unchanged";
+    // Passive reports repeat every few seconds, so an identical one is not rewritten at once. A reading
+    // someone asked for is always recorded: its capture time is the answer to "is this current?".
+    if (!asked && shape(next) === shape(stored.reading) && next.capturedAt - stored.reading.capturedAt < REWRITE_AFTER_S) return "unchanged";
   }
   if (ctx.readOnly) return "skipped";
   const dir = dirname(path);
