@@ -6,14 +6,21 @@
 //! authority stays in Core until B0c (see `docs/testing/m2-ledger.md`).
 
 use crate::{CoreEffects, LoopError};
-use pacer_foundation::{Ctx, fsutil};
+use pacer_config::strategy::load_strategy;
+use pacer_foundation::{
+    Ctx,
+    api::{Code, CoreError},
+    fsutil,
+    lock::{LockOptions, with_lock},
+};
 use pacer_lifecycle::{
-    AdmissionState, DrainOptions, DrainRoute, RouteAdmission, SlotLimits, queue_preflight,
-    resolve_runner,
+    AdmissionError, AdmissionState, DrainOptions, DrainRoute, RouteAdmission, SlotLimits,
+    queue_preflight, resolve_runner, validate_project_strategies,
 };
 use pacer_plugin_host::{Blocker, BlockerKind, begin_blocker};
+use pacer_store::{TaskFilter, TaskStore};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct DrainOutcome {
@@ -36,24 +43,18 @@ impl RunnerSpawn for NativeRunnerSpawn {
     }
 }
 
-fn strategy(ctx: &Ctx) -> Value {
-    for path in [
-        ctx.pacer_home.join("strategy.yaml"),
-        ctx.pacer_home.join("strategy.json"),
-        ctx.home.join("strategy.yaml"),
-    ] {
-        if let Some(value) = fsutil::read_json::<Value>(&path) {
-            return value;
-        }
-    }
-    json!({})
+/// `deps.loadStrategy(ctx)`: the active validated strategy. A missing or invalid
+/// strategy is an error here, as it is in `drainQueue`, so the tick fails and
+/// every queued task stays queued.
+fn strategy(ctx: &Ctx) -> Result<Value, LoopError> {
+    load_strategy(&ctx.pacer_home).map_err(|e| LoopError::other(e.to_string()))
 }
 
 /// Counts enabled installed plugins that contribute a policy decision. This is
 /// `policySummary(ctx).plugins` in `src/plugins/policy.ts`, enough to decide
 /// whether Rust may drain on its own.
-fn plugin_decides(ctx: &Ctx) -> bool {
-    let plugin_config: Value = strategy(ctx).get("plugins").cloned().unwrap_or(Value::Null);
+fn plugin_decides(strategy: &Value) -> bool {
+    let plugin_config: Value = strategy.get("plugins").cloned().unwrap_or(Value::Null);
     let installed = &plugin_config["installed"];
     let entries: Vec<(String, &Value)> = if let Some(map) = installed.as_object() {
         map.iter().map(|(id, value)| (id.clone(), value)).collect()
@@ -135,6 +136,84 @@ fn routes(strategy: &Value, task: &Value, machine_guard: Option<Value>) -> Vec<D
     out
 }
 
+fn policy_is_strict(projects: &Value) -> bool {
+    projects["projects"]
+        .as_object()
+        .is_some_and(|p| p.values().any(|p| !p["executors"].is_null()))
+}
+
+fn failed_before_policy(report: String) -> Value {
+    json!({"status":"failed","executor":null,"model":null,"files":"","report":report,"backend":"direct"})
+}
+
+/// The repository step of `drainQueue`: a task keeps a verified `repo`, else the
+/// brief's repository is resolved (`resolvePolicyRepo`). A failure terminates
+/// the task with `String(error)`; it runs before the pause check, as in TypeScript.
+/// The resolved repository is kept for the later project checks.
+fn repo_preflight(
+    ctx: &Ctx,
+    strict: &Result<bool, AdmissionError>,
+    repos: &RefCell<HashMap<String, Value>>,
+    task: &Value,
+) -> Result<Option<Value>, AdmissionError> {
+    let id = task["id"].as_str().unwrap_or("").to_owned();
+    if let Some(repo) = task
+        .get("repo")
+        .filter(|repo| repo.is_object() && repo["identityUnverified"] != true)
+    {
+        repos.borrow_mut().insert(id, repo.clone());
+        return Ok(None);
+    }
+    let strict = match strict {
+        Ok(strict) => *strict,
+        Err(error) => {
+            return Ok(Some(failed_before_policy(format!(
+                "CoreError: {}",
+                error.0
+            ))));
+        }
+    };
+    match resolve_policy_repo(ctx, task["brief"]["repo"].as_str().unwrap_or(""), strict) {
+        Ok(repo) => {
+            repos.borrow_mut().insert(id, repo);
+            Ok(None)
+        }
+        Err(error) => Ok(Some(failed_before_policy(format!(
+            "CoreError: {}",
+            error.message
+        )))),
+    }
+}
+
+/// `resolvePolicyRepo`: an absolute checkout registers, strictly when a project
+/// policy names executors; any other value names a registered repository.
+fn resolve_policy_repo(ctx: &Ctx, value: &str, strict: bool) -> Result<Value, CoreError> {
+    if !std::path::Path::new(value).is_absolute() {
+        return pacer_repos::list_repos(ctx, false)?
+            .into_iter()
+            .find(|known| known.key == value)
+            .map(|known| known.to_json())
+            .ok_or_else(|| {
+                CoreError::new(
+                    Code::InvalidInput,
+                    "repo must be an absolute path or a registered repo key",
+                )
+            });
+    }
+    let mut repo = with_lock(ctx, "repos", LockOptions::default(), || {
+        pacer_repos::register_repo(ctx, value, strict)
+    })
+    .map_err(|e| CoreError::new(Code::Internal, e.to_string()))??;
+    repo["path"] = json!(pacer_repos::canonical(value)?);
+    if repo["identityUnverified"] == true && strict {
+        return Err(CoreError::new(
+            Code::InvalidInput,
+            "Cannot establish repository identity for project routing",
+        ));
+    }
+    Ok(repo)
+}
+
 /// One native drain pass. A desktop reservation refuses the operation lease and
 /// leaves the queue untouched, as `beginWorkSync` does in TypeScript.
 pub async fn drain_queue(
@@ -166,8 +245,20 @@ async fn drain_inner(
     effects: &dyn CoreEffects,
     spawn: &dyn RunnerSpawn,
 ) -> Result<DrainOutcome, LoopError> {
-    let s = strategy(ctx);
-    if plugin_decides(ctx) {
+    // `drainQueue` returns before it reads the strategy when nothing is queued.
+    let waiting = TaskStore::open(&ctx.pacer_home)
+        .and_then(|mut store| {
+            store.list(&TaskFilter {
+                states: Some(&["queued"]),
+                ..Default::default()
+            })
+        })
+        .map_err(LoopError::store)?;
+    if !waiting.iter().any(|task| task.get("queue").is_some()) {
+        return Ok(DrainOutcome::default());
+    }
+    let s = strategy(ctx)?;
+    if plugin_decides(&s) {
         let reply = effects.call(json!({"kind": "drain.core"})).await?;
         let spawned = reply["spawned"]
             .as_array()
@@ -181,7 +272,8 @@ async fn drain_inner(
     let projects =
         fsutil::read_json::<Value>(&ctx.pacer_home.join("state/project-strategies.json"))
             .unwrap_or_else(|| json!({"version":1,"projects":{}}));
-    let empty_repo = json!({});
+    let strict = validate_project_strategies(&projects).map(|p| policy_is_strict(&p));
+    let repos: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
     let mut machine_guard = s["execution"]["machine_guard"].clone();
     if machine_guard.is_null() {
         // A legacy fixture may put the guard next to the execution block.
@@ -209,7 +301,15 @@ async fn drain_inner(
                 read_only: false,
                 policy_plugins: 0,
             },
-            |task| queue_preflight(&s, &projects, &empty_repo, task),
+            |task| repo_preflight(ctx, &strict, &repos, task),
+            |task| {
+                let repo = repos
+                    .borrow()
+                    .get(task["id"].as_str().unwrap_or(""))
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                queue_preflight(&s, &projects, &repo, task)
+            },
             |task| {
                 Ok(RouteAdmission::unrestricted(routes(
                     &s,

@@ -494,7 +494,7 @@ fn receipt_context_tracks_js_serialization_order_and_number_equivalence() {
 }
 
 #[test]
-fn queue_project_and_removed_runner_checks_precede_pause_and_policy() {
+fn queue_project_and_removed_runner_checks_follow_pause_and_precede_policy() {
     use pacer_lifecycle::{DrainOptions, queue_preflight};
     let dir = tempfile::tempdir().unwrap();
     let mut state = AdmissionState::open(dir.path()).unwrap();
@@ -506,6 +506,8 @@ fn queue_project_and_removed_runner_checks_precede_pause_and_policy() {
     let s = json!({"runners":{}});
     let projects = json!({"version":1,"projects":{}});
     let repo = json!({"key":"local:abcdef123456"});
+    // `drainQueue` checks the pause before the removed-runner check: a paused
+    // delegation leaves the task queued.
     state
         .drain_checked(
             2.0,
@@ -513,6 +515,18 @@ fn queue_project_and_removed_runner_checks_precede_pause_and_policy() {
                 paused: true,
                 ..Default::default()
             },
+            |_| Ok(None),
+            |task| queue_preflight(&s, &projects, &repo, task),
+            |_| panic!("paused policy"),
+            |_| panic!("paused launch"),
+        )
+        .unwrap();
+    assert_eq!(state.read(id).unwrap().unwrap()["state"], "queued");
+    state
+        .drain_checked(
+            3.0,
+            DrainOptions::default(),
+            |_| Ok(None),
             |task| queue_preflight(&s, &projects, &repo, task),
             |_| panic!("removed runner policy"),
             |_| panic!("removed runner launch"),

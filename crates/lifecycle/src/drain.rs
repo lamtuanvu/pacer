@@ -95,14 +95,23 @@ impl AdmissionState {
         mut authorize: impl FnMut(&Value) -> Result<RouteAdmission<'a>, AdmissionError>,
         mut launch: impl FnMut(&Value) -> Result<Option<u32>, AdmissionError>,
     ) -> Result<Vec<String>, AdmissionError> {
-        self.drain_checked(now, options, |_| Ok(None), &mut authorize, &mut launch)
+        self.drain_checked(
+            now,
+            options,
+            |_| Ok(None),
+            |_| Ok(None),
+            &mut authorize,
+            &mut launch,
+        )
     }
-    /// Current repository/project and requested-runner checks precede pause and
-    /// route policy. A terminal preflight result never invokes policy or launch.
+    /// Repository identity precedes the pause check; the project and
+    /// requested-runner checks follow it and precede route policy, as in
+    /// `drainQueue`. A terminal result never invokes policy or launch.
     pub fn drain_checked<'a>(
         &mut self,
         now: f64,
         options: DrainOptions,
+        mut repo_preflight: impl FnMut(&Value) -> Result<Option<Value>, AdmissionError>,
         mut preflight: impl FnMut(&Value) -> Result<Option<Value>, AdmissionError>,
         mut authorize: impl FnMut(&Value) -> Result<RouteAdmission<'a>, AdmissionError>,
         mut launch: impl FnMut(&Value) -> Result<Option<u32>, AdmissionError>,
@@ -117,18 +126,47 @@ impl AdmissionState {
                 &ctx,
                 now,
                 options,
-                &mut preflight,
+                &mut Preflights {
+                    repo: &mut repo_preflight,
+                    project: &mut preflight,
+                },
                 &mut authorize,
                 &mut launch,
             )
         })?
+    }
+    /// Terminates a queued task when a preflight stage refuses it. A conflict
+    /// skips the task; returns whether the task was handled.
+    fn fail_queued(
+        &mut self,
+        task: &Value,
+        now: f64,
+        outcome: Result<Option<Value>, AdmissionError>,
+    ) -> Result<bool, AdmissionError> {
+        let result = match outcome {
+            Ok(None) => return Ok(false),
+            Ok(Some(result)) => result,
+            Err(error) if error.is_conflict() => return Ok(true),
+            Err(error) => failed_result(None, error.to_string()),
+        };
+        let id = task["id"].as_str().unwrap_or("");
+        let rev = task["rev"].as_i64().unwrap_or(1);
+        match self.tasks.update(id, rev, now, |t| {
+            t["state"] = json!("failed");
+            remove(t, "queue");
+            t["result"] = result;
+        }) {
+            Ok(_) | Err(StoreError::Conflict) => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(true)
     }
     fn drain_locked<'a>(
         &mut self,
         ctx: &Ctx,
         now: f64,
         options: DrainOptions,
-        preflight: &mut impl FnMut(&Value) -> Result<Option<Value>, AdmissionError>,
+        checks: &mut Preflights<'_>,
         authorize: &mut impl FnMut(&Value) -> Result<RouteAdmission<'a>, AdmissionError>,
         launch: &mut impl FnMut(&Value) -> Result<Option<u32>, AdmissionError>,
     ) -> Result<Vec<String>, AdmissionError> {
@@ -178,23 +216,13 @@ impl AdmissionState {
             {
                 continue;
             }
-            let failure = match preflight(&task) {
-                Ok(result) => result,
-                Err(error) if error.is_conflict() => continue,
-                Err(error) => Some(failed_result(None, error.to_string())),
-            };
-            if let Some(result) = failure {
-                match self.tasks.update(id, rev, now, |t| {
-                    t["state"] = json!("failed");
-                    remove(t, "queue");
-                    t["result"] = result;
-                }) {
-                    Ok(_) | Err(StoreError::Conflict) => {}
-                    Err(error) => return Err(error.into()),
-                }
+            if self.fail_queued(&task, now, (checks.repo)(&task))? {
                 continue;
             }
             if options.paused || read_pause(ctx) {
+                continue;
+            }
+            if self.fail_queued(&task, now, (checks.project)(&task))? {
                 continue;
             }
             let started = std::time::Instant::now();
@@ -437,6 +465,14 @@ fn read_pause(ctx: &Ctx) -> bool {
         && valid_text("by")
 }
 
+type Preflight<'p> = &'p mut dyn FnMut(&Value) -> Result<Option<Value>, AdmissionError>;
+
+/// The two pre-policy stages of `drainQueue`, either side of the pause check.
+struct Preflights<'p> {
+    repo: Preflight<'p>,
+    project: Preflight<'p>,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct DrainOptions {
     pub paused: bool,
@@ -444,8 +480,10 @@ pub struct DrainOptions {
     pub policy_plugins: usize,
 }
 
-/// The pre-policy checks in drainQueue. A removed requested runner and an
-/// unavailable project identity terminate queued work even while paused.
+/// The post-pause checks in drainQueue (`requireProjectExecutor` and the
+/// removed-runner check). A paused delegation never reaches them, so paused
+/// work is neither failed nor started. Repository identity is resolved before
+/// the pause check by the caller and arrives here as `repo`.
 pub fn queue_preflight(
     strategy: &Value,
     projects: &Value,

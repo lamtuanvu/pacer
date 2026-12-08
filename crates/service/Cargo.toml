@@ -13,6 +13,7 @@ pacer-store = { path = "../store" }
 pacer-lifecycle = { path = "../lifecycle" }
 pacer-plugin-host = { path = "../plugin-host" }
 pacer-config = { path = "../config" }
+pacer-repos = { path = "../repos" }
 sha2 = "0.10"
 nix = { version = "0.31", features = ["signal", "process"] }
 rusqlite = { version = "0.41", features = ["bundled"] }

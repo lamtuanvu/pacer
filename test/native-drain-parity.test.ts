@@ -12,7 +12,6 @@ import { loopEffectsBridge } from "../src/api/loop-effects-bridge";
 import { beginWorkSync } from "../src/update/desktop/admission";
 import { registerWork } from "../src/dispatch/work";
 import { setMachineReaders } from "../src/engine/machine";
-import { writeJsonAtomic } from "../src/fsutil";
 import type { Ctx } from "../src/types";
 
 const front = process.env.PACER_TEST_FRONT_DOOR;
@@ -41,9 +40,9 @@ function strategyFor(options: Options) {
   const strategy: Record<string, unknown> = { ...base };
   if (options.machineGuard) {
     // TypeScript derives the guard from execution signals; Rust reads the
-    // explicit strategy guard. Both produce the same queue reason.
+    // explicit `execution.machine_guard` (added to its YAML below, since the
+    // TypeScript strategy schema rejects the key). Both produce the same queue reason.
     strategy.execution = { local_memory_pressure_limit: "critical" };
-    strategy.machineGuard = { reason: "machine_memory_pressure", detail: "memory pressure critical", machine: { memoryPressure: "critical" } };
   }
   return options.strategy ? options.strategy(base) : strategy;
 }
@@ -96,7 +95,11 @@ async function parity(name: string, options: Options = {}) {
   const tsCtx: Ctx = { ...base, home: tsHome, pacerHome: join(tsHome, ".pacer") };
   const rsCtx: Ctx = { ...base, home: rsHome, pacerHome: join(rsHome, ".pacer") };
   for (const ctx of [tsCtx, rsCtx]) {
-    writeJsonAtomic(join(ctx.pacerHome, "strategy.yaml"), strategy);
+    // Block YAML, as `pacer strategy save` writes it.
+    const onDisk = ctx === rsCtx && options.machineGuard
+      ? { ...strategy, execution: { ...(strategy.execution as object), machine_guard: { reason: "machine_memory_pressure", detail: "memory pressure critical", machine: { memoryPressure: "critical" } } } }
+      : strategy;
+    writeFileSync(join(ctx.pacerHome, "strategy.yaml"), Bun.YAML.stringify(onDisk, null, 2));
   }
 
   let server: ReturnType<typeof Bun.serve> | undefined;
