@@ -45,6 +45,7 @@ import { computeStatus, type Status } from "../engine/status";
 import type { Ctx } from "../types";
 import { currentSnapshot, invalidateConsoleCache, notifyOutbox, refreshConsoleTerminals } from "../link/store";
 import { refreshAllUsage } from "../usage/refresh";
+import { sweepLedgerTmps } from "../usage/ledger";
 import { defaultPumpDeps, pumpOnce } from "../link/pump";
 import { tick as certificationTick } from "../dispatch/certification-schedule";
 import { brokerTick } from "../messaging/broker";
@@ -85,6 +86,7 @@ export function startServer(
   resetCaptureBroker(initialCtx.pacerHome);
   void sweepUsageState(initialCtx.pacerHome);
   sweepAtomicWriteTmps(initialCtx.pacerHome);
+  sweepLedgerTmps(initialCtx);
   // Drop usage-store files whose evidence identity no strategy under the home still has.
   try {
     pruneOrphanUsageStores(initialCtx);
