@@ -42,7 +42,8 @@ export interface FanoutStep {
   type: "fanout";
   branches: string[];
   each: AgentStep;
-  /** `settled` waits until no branch is running or starting; it fails only when every branch failed, and lists the failed ones in the join result. */
+  /** `settled` waits until no branch is running or starting; it fails only when every branch failed, and lists the failed ones in the join result.
+   *  A branch the person rejects at review is settled as failed (no retry or skip is owed). */
   join: "all" | "any" | "settled" | { quorum: number };
 }
 

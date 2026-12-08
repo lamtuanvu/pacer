@@ -113,19 +113,17 @@ async function bothParked() {
   }
   const stepOf = (branch: string) => stepsOfRun(w.ctx, run.id).find(s => s.stepId === "variants" && s.branch === branch)!;
   const runBranch = getRun(w.ctx, run.id)!.branch!;
-  /** The person chooses a: accepts it, rejects b and skips its step; the review opens. */
+  /** The person chooses a: accepts it and rejects b; under `join: settled` the reject settles b's branch, and the review opens. */
   const choose = async () => {
     await tasks.review(w.ctx, a, { verdict: "accept" });
     await w.tick();
     await tasks.review(w.ctx, b, { verdict: "reject" });
     await w.tick();
-    await skipFailedStep(w.ctx, { runId: run.id, stepId: "variants", branch: "b" }, undefined, w.deps);
-    await w.tick();
   };
   return { w, project, run, a, b, stepOf, runBranch, choose };
 }
 
-test("the chosen variant reaches the run branch through accept; a second accept is refused; the unchosen one is rejected and skipped; base is untouched until publish", async () => {
+test("the chosen variant reaches the run branch through accept; a second accept is refused; rejecting the unchosen one settles its branch; base is untouched until publish", async () => {
   const { w, run, a, b, stepOf, runBranch } = await bothParked();
   // Both wait unmerged for the person: no review question yet, nothing on the run branch.
   expect([stepOf("a").status, stepOf("b").status]).toEqual(["waiting", "waiting"]);
@@ -139,11 +137,14 @@ test("the chosen variant reaches the run branch through accept; a second accept 
   await expect(tasks.review(w.ctx, b, { verdict: "accept" })).rejects.toMatchObject({ code: "conflict", message: SECOND_VARIANT_REFUSED });
   expect(w.show(runBranch, "design/home-b.html")).toBeNull();
   expect(readTask(w.ctx, b)!.review).toBeUndefined();
+  // Rejecting b settles its branch (P3-R33): no retry or skip is asked for, and the review opens.
   await tasks.review(w.ctx, b, { verdict: "reject" });
   await w.tick();
-  await skipFailedStep(w.ctx, { runId: run.id, stepId: "variants", branch: "b" }, undefined, w.deps);
-  await w.tick();
+  expect(stepOf("b").status).toBe("failed");
   expect(listQuestions(w.ctx, run.id, "open")[0]?.stepId).toBe("review");
+  const joined = stepsOfRun(w.ctx, run.id).find(s => s.stepId === "variants" && s.branch === undefined)!;
+  expect(joined.result).toMatchObject({ failedBranches: ["b"], done: 1 });
+  await expect(skipFailedStep(w.ctx, { runId: run.id, stepId: "variants", branch: "b" }, undefined, w.deps)).rejects.toThrow();
   expect(w.show(runBranch, "design/home-b.html")).toBeNull();
   expect(JSON.parse(w.show(runBranch, "design/canvas.json")!).boards.map((x: { id: string }) => x.id)).toEqual(["home-a"]);
   // Nothing has reached the base branch: that is the publish gate's job.
@@ -210,4 +211,18 @@ test("N9: a send-back of a variant dismisses nothing: its threads stay open and 
   await tasks.review(w.ctx, b, { verdict: "send_back", note: "again" }, { spawnRunner: () => 4242 }).catch(() => undefined);
   expect(listThreads(w.ctx, project.id).find(t => t.id === onB)!.state).toBe("open");
   expect(isDismissedVariant(w.ctx, b)).toBe(false);
+});
+
+test("P3-R33: a reject before the choice settles that branch only; the join waits for the other; rejecting every variant fails the run", async () => {
+  const { w, run, a, b, stepOf } = await bothParked();
+  await tasks.review(w.ctx, b, { verdict: "reject" });
+  await w.tick();
+  // b is settled as failed; a still waits for the person, so nothing joins yet and nobody is asked to retry or skip b.
+  expect(stepOf("b").status).toBe("failed");
+  expect(stepOf("a").status).toBe("waiting");
+  expect(stepsOfRun(w.ctx, run.id).some(s => s.stepId === "variants" && s.branch === undefined)).toBe(false);
+  expect(getRun(w.ctx, run.id)!.status).not.toBe("failed");
+  await tasks.review(w.ctx, a, { verdict: "reject" });
+  await w.tick();
+  expect(getRun(w.ctx, run.id)!.status).toBe("failed");
 });
