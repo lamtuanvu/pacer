@@ -1564,7 +1564,15 @@ pub struct Lifecycle {
     failures: u32,
     /// The user asked to try again: act on the next silent probe.
     retry_now: bool,
+    /// When sign-in to a service that answers health first failed, and failures since.
+    unusable_since: Option<u64>,
+    connect_failures: u32,
+    /// No sign-in attempt before this time: a failing exchange waits like other retries.
+    next_connect: u64,
 }
+/// A service that answers health but refuses every sign-in for this long counts as not
+/// answering: the owner reinstalls it (ADR 0034 design, part 2).
+pub const UNUSABLE_SECS: u64 = 30;
 /// The owner's `service install` runs at most this often, and after three failures in a
 /// row only every five minutes (ADR 0034 design, part 2).
 const OWNER_RETRY_SECS: u64 = 20;
@@ -1585,6 +1593,11 @@ impl Lifecycle {
         if waiting {
             self.hung_since = None;
             self.failed_probes = 0;
+            // A permission or consent window is open: never a service action, and sign-in
+            // failures while it is open do not count.
+            self.unusable_since = None;
+            self.connect_failures = 0;
+            self.next_connect = 0;
             return if matches!(health, HealthProbe::Ready | HealthProbe::Starting) {
                 Connect
             } else {
@@ -1602,8 +1615,29 @@ impl Lifecycle {
             self.hung_since = None;
             self.failed_probes = 0;
         }
+        if !matches!(health, HealthProbe::Ready | HealthProbe::Starting) {
+            // Sign-in failures count only while the service answers health.
+            self.unusable_since = None;
+            self.connect_failures = 0;
+            self.next_connect = 0;
+        }
         match health {
-            HealthProbe::Ready | HealthProbe::Starting => Connect,
+            HealthProbe::Ready | HealthProbe::Starting => {
+                let unusable = self
+                    .unusable_since
+                    .is_some_and(|since| now.saturating_sub(since) >= UNUSABLE_SECS);
+                if self.owner && unusable && (retry_now || now >= self.next_action) {
+                    self.unusable_since = None;
+                    self.connect_failures = 0;
+                    self.next_connect = 0;
+                    self.next_action = now.saturating_add(OWNER_RETRY_SECS);
+                    Restart
+                } else if !retry_now && now < self.next_connect {
+                    Wait
+                } else {
+                    Connect
+                }
+            }
             HealthProbe::Invalid => Protocol,
             // The owner treats silence from an unloaded or unreadable job the same way;
             // a refused port there is handled at once by the arm below.
@@ -1651,6 +1685,18 @@ impl Lifecycle {
     /// Whether the last service action failed, so its error is still the one to show.
     pub fn failing(&self) -> bool {
         self.failures > 0
+    }
+    /// A sign-in to a service that answered health failed at `now` without a session.
+    /// The next attempt waits 2, 4, 8, 16, then 20 seconds.
+    pub fn connect_failed(&mut self, now: u64) {
+        self.unusable_since.get_or_insert(now);
+        self.connect_failures = self.connect_failures.saturating_add(1);
+        let wait = (1u64 << self.connect_failures.min(5)).min(OWNER_RETRY_SECS);
+        self.next_connect = now.saturating_add(wait);
+    }
+    /// Waiting before the next sign-in attempt; the failed sign-in stays the error shown.
+    pub fn connect_backoff(&self) -> bool {
+        self.unusable_since.is_some()
     }
     /// The user asked to try again: forget the backoff and act at once.
     pub fn retry(&mut self) {
@@ -4472,4 +4518,210 @@ mod bundled_navigation_tests {
         }
     }
 
+}
+
+/// The script that reopens the bundle once `$1` (the old process) has exited. Every variable
+/// value reaches `open` as a positional parameter through `"$@"`, never as shell text.
+pub const RELAUNCH_SCRIPT: &str =
+    "sleep 1; while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; shift; exec /usr/bin/open -n -g \"$@\"";
+
+/// The variables a relaunch passes to `open --env`: LaunchServices starts the new process from
+/// launchd's environment, so without them an app run on a custom pacer home or port would come
+/// back on the default ones. A fixture also keeps its sandbox `HOME`, `PATH` and `TMPDIR`, and
+/// the `PACER_BIN` the live harness sets in place of the release's Rust front door.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn relaunch_env_names(fixture: bool) -> &'static [&'static str] {
+    if fixture {
+        &["HOME", "PACER_HOME", "PACER_PORT", "PATH", "TMPDIR", "PACER_BIN"]
+    } else {
+        &["PACER_HOME", "PACER_PORT"]
+    }
+}
+
+/// The arguments after `/bin/sh` for a relaunch. Variables that are not set add nothing.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn relaunch_argv(
+    pid: u32,
+    bundle: &Path,
+    route: &str,
+    hidden: bool,
+    names: &[&str],
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    use std::ffi::OsString;
+    let mut argv: Vec<OsString> = vec!["-c".into(), RELAUNCH_SCRIPT.into(), "pacer-relaunch".into(), pid.to_string().into()];
+    for name in names {
+        if let Some(value) = get(name) {
+            let mut pair = OsString::from(format!("{name}="));
+            pair.push(value);
+            argv.push("--env".into());
+            argv.push(pair);
+        }
+    }
+    argv.push(bundle.as_os_str().to_owned());
+    argv.push("--args".into());
+    argv.push(format!("--pacer-relaunch-route={route}").into());
+    if hidden {
+        argv.push("--pacer-relaunch-hidden".into());
+    }
+    argv
+}
+
+#[cfg(test)]
+mod relaunch_tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    fn argv(vars: &[(&str, &str)], fixture: bool) -> Vec<String> {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        relaunch_argv(42, Path::new("/Applications/pacer.app"), "#/tasks", true, relaunch_env_names(fixture), |name| {
+            vars.iter().find(|(k, _)| k == name).map(|(_, v)| OsString::from(v))
+        })
+        .into_iter()
+        .map(|a| a.into_string().unwrap())
+        .collect()
+    }
+
+    #[test]
+    fn without_a_custom_home_or_port_the_command_is_unchanged() {
+        assert_eq!(
+            argv(&[("HOME", "/Users/u"), ("PATH", "/usr/bin"), ("TMPDIR", "/tmp/x")], false),
+            ["-c", RELAUNCH_SCRIPT, "pacer-relaunch", "42", "/Applications/pacer.app", "--args", "--pacer-relaunch-route=#/tasks", "--pacer-relaunch-hidden"]
+        );
+    }
+
+    #[test]
+    fn a_custom_home_or_port_is_passed_on() {
+        assert_eq!(
+            argv(&[("PACER_HOME", "/srv/pacer")], false)[4..7],
+            ["--env", "PACER_HOME=/srv/pacer", "/Applications/pacer.app"]
+        );
+        assert_eq!(
+            argv(&[("PACER_HOME", "/srv/pacer"), ("PACER_PORT", "7433")], false)[4..9],
+            ["--env", "PACER_HOME=/srv/pacer", "--env", "PACER_PORT=7433", "/Applications/pacer.app"]
+        );
+    }
+
+    #[test]
+    fn values_with_spaces_equals_or_shell_syntax_stay_one_argument() {
+        let home = "/Users/u/my pacer=home; $(touch /tmp/x) \"q\"";
+        let built = argv(&[("PACER_HOME", home)], false);
+        assert_eq!(built[5], format!("PACER_HOME={home}"));
+        // The script is fixed text; values only ever arrive as positional parameters.
+        assert_eq!(built[1], RELAUNCH_SCRIPT);
+        assert!(!RELAUNCH_SCRIPT.contains("PACER"));
+    }
+
+    #[test]
+    fn a_fixture_also_keeps_its_sandbox_home_path_and_temp_folder() {
+        let built = argv(&[("HOME", "/s/home"), ("PACER_HOME", "/s/home"), ("PACER_PORT", "5000"), ("PATH", "/usr/bin"), ("TMPDIR", "/s/tmp"), ("PACER_BIN", "/s/p")], true);
+        assert_eq!(
+            built[4..16],
+            ["--env", "HOME=/s/home", "--env", "PACER_HOME=/s/home", "--env", "PACER_PORT=5000", "--env", "PATH=/usr/bin", "--env", "TMPDIR=/s/tmp", "--env", "PACER_BIN=/s/p"]
+        );
+        // A release build never passes PACER_BIN, HOME, PATH or TMPDIR on.
+        assert!(!argv(&[("PACER_BIN", "/s/p"), ("HOME", "/s/home")], false).iter().any(|a| a.contains("PACER_BIN") || a.contains("HOME=")));
+    }
+}
+
+#[cfg(test)]
+mod unusable_service_tests {
+    use super::*;
+    const READY: HealthProbe = HealthProbe::Ready;
+    const RUNNING: JobState = JobState::Running;
+
+    /// Sign-in fails at every Connect from `start`; returns the action at each second up to `end`.
+    fn run(owner: bool, start: u64, end: u64) -> Vec<(u64, RecoveryAction)> {
+        let mut lifecycle = Lifecycle { owner, ..Default::default() };
+        let mut seen = Vec::new();
+        for now in start..=end {
+            let action = lifecycle.step(now, READY, RUNNING, false);
+            if action == RecoveryAction::Connect {
+                lifecycle.connect_failed(now);
+            }
+            seen.push((now, action));
+        }
+        seen
+    }
+
+    #[test]
+    fn a_service_that_answers_but_refuses_sign_in_is_reinstalled_after_30_seconds() {
+        let seen = run(true, 100, 129);
+        assert!(seen.iter().all(|(_, a)| *a != RecoveryAction::Restart), "29 s: still waiting");
+        let seen = run(true, 100, 130);
+        assert_eq!(seen.last().unwrap(), &(130, RecoveryAction::Restart));
+    }
+
+    #[test]
+    fn failed_sign_ins_back_off_instead_of_spinning() {
+        let connects: Vec<u64> = run(true, 0, 29)
+            .into_iter()
+            .filter(|(_, a)| *a == RecoveryAction::Connect)
+            .map(|(t, _)| t)
+            .collect();
+        assert_eq!(connects, [0, 2, 6, 14]);
+        let connects = run(false, 0, 120).into_iter().filter(|(_, a)| *a == RecoveryAction::Connect).count();
+        assert!(connects <= 9, "{connects} sign-ins in two minutes");
+    }
+
+    #[test]
+    fn an_app_that_does_not_own_the_installation_never_reinstalls() {
+        assert!(run(false, 0, 600).iter().all(|(_, a)| *a != RecoveryAction::Restart));
+    }
+
+    #[test]
+    fn a_successful_session_resets_the_clock() {
+        let mut lifecycle = Lifecycle { owner: true, ..Default::default() };
+        assert_eq!(lifecycle.step(0, READY, RUNNING, false), RecoveryAction::Connect);
+        lifecycle.connect_failed(0);
+        // Connected later; the session ended and the shell calls ready().
+        lifecycle.ready();
+        assert!(!lifecycle.connect_backoff());
+        assert_eq!(lifecycle.step(29, READY, RUNNING, false), RecoveryAction::Connect);
+        lifecycle.connect_failed(29);
+        assert_ne!(lifecycle.step(40, READY, RUNNING, false), RecoveryAction::Restart, "only 11 s since the reset");
+    }
+
+    #[test]
+    fn a_hold_or_a_silent_service_clears_the_sign_in_failures() {
+        let mut lifecycle = Lifecycle { owner: true, ..Default::default() };
+        lifecycle.step(0, READY, RUNNING, false);
+        lifecycle.connect_failed(0);
+        // Waiting on a permission or consent window: no service action, and the clock restarts.
+        assert_eq!(lifecycle.step(40, READY, RUNNING, true), RecoveryAction::Connect);
+        assert!(!lifecycle.connect_backoff());
+        assert_eq!(lifecycle.step(41, READY, RUNNING, false), RecoveryAction::Connect);
+        // A service that stops answering is handled by the silent-service rules instead.
+        lifecycle.connect_failed(41);
+        lifecycle.step(42, HealthProbe::Refused, RUNNING, false);
+        assert!(!lifecycle.connect_backoff());
+    }
+
+    #[test]
+    fn after_a_failed_reinstall_the_owner_backoff_applies() {
+        // Reproduce in one instance: 30 s of refused sign-in, a failed install, then 20 s.
+        let mut l = Lifecycle { owner: true, ..Default::default() };
+        let mut now = 0;
+        loop {
+            match l.step(now, READY, RUNNING, false) {
+                RecoveryAction::Connect => l.connect_failed(now),
+                RecoveryAction::Restart => break,
+                _ => {}
+            }
+            now += 1;
+        }
+        assert_eq!(now, 30);
+        l.failed(now);
+        // Sign-in keeps failing; the next reinstall waits for the 30 s window and the 20 s retry.
+        let mut next = now + 1;
+        loop {
+            match l.step(next, READY, RUNNING, false) {
+                RecoveryAction::Connect => l.connect_failed(next),
+                RecoveryAction::Restart => break,
+                _ => {}
+            }
+            next += 1;
+        }
+        assert!(next >= now + UNUSABLE_SECS, "reinstalled again after {} s", next - now);
+    }
 }

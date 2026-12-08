@@ -69,6 +69,7 @@ const usage = `usage: bun run live <command> [--id <id>]
   attach <file>                   copy evidence into sandbox
   report                          render evidence/report.md
   status                          list sandboxes (or select --id)
+  app-update build|handoff|serve|launch|stop  desktop app's own updater fixtures (ADR 0034)
   down [--keep]                   stop processes; --keep preserves evidence`;
 
 export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.env): Promise<number> {
@@ -93,7 +94,8 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
     else positionals.push(arg);
   }
   const id = options.get("--id");
-  if (command !== "ota" && ["--from-app", "--to-app", "--scenario", "--signer", "--initial-layout", "--baseline-process-type", "--cargo-target-dir"].some(key => options.has(key))) throw Error("OTA options require the ota command");
+  if (command !== "ota" && ["--from-app", "--to-app", "--scenario", "--signer", "--initial-layout", "--baseline-process-type"].some(key => options.has(key))) throw Error("OTA options require the ota command");
+  if (!["ota", "app-update"].includes(command) && options.has("--cargo-target-dir")) throw Error("OTA options require the ota command");
   if (flags.has("--fixture-continue-old-service") && command !== "ota") throw Error("Fixture old-service choice requires OTA build");
   if (flags.has("--baseline-request-stages") && command !== "ota") throw Error("Baseline request stages require OTA build");
   if (options.has("--seed") && command !== "up") throw Error("--seed is only valid for up");
@@ -158,6 +160,36 @@ export async function main(argv: string[], outer: NodeJS.ProcessEnv = process.en
     }
     else if (action === "cleanup") await cleanupOta(id);
     else throw Error("Unsupported OTA action");
+    return 0;
+  }
+  if (command === "app-update") {
+    // ADR 0034: the desktop app's own updater. See docs/testing/live-validation.md.
+    const action = positionals[0];
+    if (!id || positionals.length < 1 || positionals.length > (positionals[0] === "observe" ? 2 : 1) || forwarded.length || flags.size) throw Error("usage: live app-update build|handoff|serve|launch|stop --id <id> [--cargo-target-dir <dir>]");
+    if ([...options.keys()].some(key => !["--id", ...(action === "build" ? ["--cargo-target-dir"] : [])].includes(key))) throw Error("Unsupported app-update option");
+    const appUpdate = await import("./app-update");
+    if (action === "build") await appUpdate.buildAppUpdateFixtures(id, options.get("--cargo-target-dir"));
+    else if (action === "finish") {
+      // Recovery for a build whose finalization failed: the updater key is read back from A.
+      const { readOtaRecord } = await import("./ota");
+      const shell = (await import("node:path")).join(readOtaRecord(id).sources[0].path, "Contents/MacOS/pacer");
+      const record = readOtaRecord(id), { createHash } = await import("node:crypto");
+      const text = Bun.spawnSync(["/usr/bin/strings", "-n", "60", shell], { stdout: "pipe" }).stdout.toString();
+      let key: string | undefined;
+      // The key is embedded without a terminator: take the prefix whose digest the lease recorded.
+      for (const match of text.matchAll(/dW50cnVzdGVkIGNvbW1lbnQ6[A-Za-z0-9+/=]+/g))
+        for (let end = 40; end <= match[0].length && !key; end++)
+          if (createHash("sha256").update(match[0].slice(0, end)).digest("hex") === record.nativeFixture!.updaterKeySha256) key = match[0].slice(0, end);
+      if (!key) throw Error("Updater key not found in the built app");
+      appUpdate.finishAppUpdateBuild(id, key.trim());
+    }
+    else if (action === "serve") console.log(appUpdate.serveFeed(id));
+    else if (action === "launch") { appUpdate.seedOwnedInstall(id); console.log(appUpdate.launchApp(id)); }
+    else if (action === "stop") console.log(JSON.stringify(appUpdate.stopOwned(id)));
+    else if (action === "observe") console.log(await appUpdate.observe(id, positionals[1] ?? "observation"));
+    // The fixture service takes the sandbox's home and inner port: stop the sandbox's own service first.
+    else if (action === "handoff") { const { stopService } = await import("./core"); await stopService(loadSession(id)); }
+    else throw Error("Unsupported app-update action");
     return 0;
   }
   if (command === "upgrade") {

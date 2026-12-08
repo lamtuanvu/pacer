@@ -385,7 +385,7 @@ bun run live down --id my-change --keep
 
 ## Disposable desktop OTA fixtures
 
-The `live ota` modes exercise the previous updater, which stays in the build so versions up to 0.22.0 can update ([ADR 0034](../decisions/0034-desktop-updates-never-blocked.md)). They do not exercise the app's own updater. A fixture build reads that updater's feed from `PACER_UPDATE_FIXTURE_FEED`, set at build time; release builds ignore it.
+The `live ota` modes exercise the previous updater, which stays in the build so versions up to 0.22.0 can update ([ADR 0034](../decisions/0034-desktop-updates-never-blocked.md)). They do not exercise the app's own updater. A fixture build reads that updater's feeds under the loopback base address in `PACER_UPDATE_FIXTURE_FEED`, set at build time; release builds ignore it. See [The app's own updater](#the-apps-own-updater-adr-0034).
 
 OTA preparation is an explicit harness mode. Use two disposable build bundles inside this checkout, such as builds copied under `.work/fixtures/`; never pass an installed app. The harness refuses sources outside the checkout or inside the destination sandbox, equal/overlapping sources, escaping symlinks, default service ports, and unowned or symlinked sandbox resources. Relative framework links whose targets stay inside their bundle are preserved.
 
@@ -424,6 +424,26 @@ The attached scenarios start from an external service instead of the bundled one
 To validate adoption into the Rust/Core pair, use a fresh **unseeded** sandbox and build with `bun run live ota build --id <id> --signer cert --initial-layout paired --fixture-continue-old-service`, then exercise `adopt` or `adopt-failure`. Each case needs its own fresh build. The flag is valid only for a paired OTA build; it records the fixed old-service choice in the private fixture lease so the signed fixture Desktop queues its existing "Continue current work" action when Desktop 0.2.4 meets the external service at 0.2.3. Both paired `adopt` and `adopt-failure` builds need this choice: without it, Desktop waits at the old-service choice and never offers adoption. This fixed preset starts Desktop from the verified paired candidate at 0.2.4 while the standalone external service retains the immutable baseline 0.2.3 bytes. The default `bridge` layout remains unchanged. The paired layout also runs takeover scenarios with the candidate Desktop and helper in `current.app` while the external service retains the baseline. Unsupported scenarios are refused before native effects. It preserves the existing single adoption transaction and fault protocol. Success requires Desktop/service 0.2.4 plus exact Root/Core process, parent, incarnation and certificate evidence; restoration requires Desktop 0.2.4 with the original external service version 0.2.3 and no surviving candidate Root/Core. These checks supplement the native journal; declaring a paired layout or passing an app-only update is not paired adoption evidence. Keep first standard cleanup and the actual report with each case.
 
 For adoption evidence, add `--baseline-process-type Standard --baseline-request-stages` to that build. The harness requires request stages whenever a Standard baseline is combined with `--fixture-continue-old-service`. They overlay a bounded request-stage tracing module on the published baseline source and are recorded in `source-snapshot.json`. The published bridge registers its service with `ProcessType=Standard`, and `pacer update` (v0.4.0 and later) reinstalls a Background registration as Standard, so this matches the registration real installations have (the fixture adds only the bounded request-stage tracing). The default baseline is the legacy `Background` registration. Under sustained disk load from other work on the host, a Background service at launchd darwinbg priority has been observed blocking its main thread in a file-system call for minutes. The desktop then logs `native update authority unavailable … Native update storage failed` (a native handshake timeout) and does not offer adoption until the service recovers, which can take many minutes or not happen during the run. Treat Background-baseline runs as an explicitly labeled legacy scenario, run on a quiet host. Report a stall under contention as UNVERIFIED, with load and `iostat` captured, not as a product failure.
+
+### The app's own updater (ADR 0034)
+
+`live app-update` builds and drives fixtures for the desktop app's own updater. Both versions come from this checkout: A (0.2.3) is installed as the lease's `current.app`, and B (0.2.4) is offered through a loopback feed in the Tauri static format.
+
+```sh
+bun run live up --id app-update-check
+bun run live app-update build --id app-update-check [--cargo-target-dir <dir>]
+bun run live app-update handoff --id app-update-check   # stop the sandbox's own service; the fixture takes its home and port
+bun run live app-update serve --id app-update-check     # loopback feed: <sandbox>/app-update/feed, requests in feed.log
+bun run live app-update launch --id app-update-check    # seeds consent and owner.json (owner desktop), starts A
+bun run live app-update observe --id app-update-check <label>
+bun run live app-update stop --id app-update-check
+```
+
+`build` reserves the same compile lease as `live ota build`, generates a disposable updater key, and compiles both apps with `--features ota-fixture` and `PACER_UPDATE_FIXTURE_FEED=http://127.0.0.1:<port>/`. A fixture build reads `stable-2.json` and, on the nightly channel, `nightly-2.json` under that address. It writes the signed B archive and `stable-2.json` into the feed folder. Scenarios change the feed folder's files (a corrupt archive, a nightly feed) between runs. Temporary files go to `<sandbox>/app-update/tmp`.
+
+A fixture app exits at start unless `HOME` and `PACER_HOME` are the lease's home and `PACER_PORT` is its port. Its relaunch after an update passes those variables to `open`, so the new version starts in the same sandbox. The fixtures use the TypeScript CLI as the bundled `pacer` and ad-hoc code signatures; they do not prove the Rust/core pair, the release certificate or Gatekeeper.
+
+`observe` appends the app and CLI versions, the fixture processes, service health, `launchctl print` of the lease label, the old updater's folders, and the update lines of `desktop.log` and `serve.log` to `<sandbox>/app-update/observations.md`. `scripts/live/app-update-plant.ts plant <home>` plants a stuck old update (a `recovery-failed` record, its admission reservation and a RecoveryFailed journal) with the real store and admission code; `inspect` reports them and whether work can start.
 
 ### Service takeover fixture
 

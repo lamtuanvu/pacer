@@ -3652,6 +3652,12 @@ pub async fn run(app: AppHandle) {
                 if app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
                     continue;
                 }
+                if recovery_probe == logic::HealthProbe::Ready {
+                    desktop_log!(
+                        "pacer lifecycle: the service answers but has refused sign-in for {} s; reinstalling it",
+                        logic::UNUSABLE_SECS
+                    );
+                }
                 if !app.path().app_config_dir().is_ok_and(|config| consent_choice(&config).0) {
                     desktop_log!("pacer lifecycle: waiting for setup consent before service changes");
                     continue;
@@ -3780,6 +3786,10 @@ pub async fn run(app: AppHandle) {
                                     );
                                     if app.state::<Shell>().session.lock().unwrap().is_some() {
                                         lifecycle.ready();
+                                    } else {
+                                        // No session: the next sign-in waits, and an owner whose
+                                        // service keeps refusing reinstalls it (ADR 0034).
+                                        lifecycle.connect_failed(clock.elapsed().as_secs());
                                     }
                                     let page =
                                         update_copy(&app, logic::recovery_page(&error));
@@ -3805,7 +3815,7 @@ pub async fn run(app: AppHandle) {
             }
             logic::RecoveryAction::Protocol => crate::recovery(&app, "protocol"),
             // While backing off, the failed action stays the error on the page.
-            logic::RecoveryAction::Wait if lifecycle.failing() => {}
+            logic::RecoveryAction::Wait if lifecycle.failing() || lifecycle.connect_backoff() => {}
             logic::RecoveryAction::Wait => {
                 app.state::<Shell>().startup.lock().unwrap().failed(std::time::Instant::now(), match probe {
                     logic::HealthProbe::NoAnswer => "The local service accepts connections but is not answering health checks",

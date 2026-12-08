@@ -104,14 +104,19 @@ pub struct State {
 }
 
 /// The feeds a check reads. Nightly installs take the newer of stable and nightly.
-pub fn feeds(channel: Channel) -> Vec<&'static str> {
-    if let Some(feed) = FIXTURE_FEED {
-        return vec![feed];
-    }
-    match channel {
-        Channel::Stable => vec![STABLE_FEED],
-        Channel::Nightly => vec![STABLE_FEED, NIGHTLY_FEED],
-    }
+/// A fixture build reads the same two file names under its loopback base address.
+pub fn feeds(channel: Channel) -> Vec<String> {
+    let files: &[&str] = match channel {
+        Channel::Stable => &[STABLE_FEED],
+        Channel::Nightly => &[STABLE_FEED, NIGHTLY_FEED],
+    };
+    files
+        .iter()
+        .map(|feed| match FIXTURE_FEED {
+            Some(base) => format!("{}/{}", base.trim_end_matches('/'), feed.rsplit('/').next().unwrap_or(feed)),
+            None => (*feed).to_owned(),
+        })
+        .collect()
 }
 
 /// The channel in `pacer config get update_channel --json`.
@@ -366,7 +371,7 @@ async fn check(app: &AppHandle) -> Option<tauri_plugin_updater::Update> {
     updates.change(|state| state.channel = channel);
     let mut results = Vec::new();
     for feed in feeds(channel) {
-        let result = find(app, feed).await;
+        let result = find(app, &feed).await;
         if let Err(failure) = &result {
             desktop_log!("pacer update: feed {feed} failed: {}", failure.message);
         }
@@ -375,6 +380,7 @@ async fn check(app: &AppHandle) -> Option<tauri_plugin_updater::Update> {
     let current = updates.state().current;
     match pick(&current, results, |update| &update.version) {
         Ok(Some(update)) => {
+            desktop_log!("pacer update: {} offered on the {channel:?} channel", update.version);
             emit(app, &updates.change(|state| {
                 state.phase = Phase::Available;
                 state.version = Some(update.version.clone());

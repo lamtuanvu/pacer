@@ -1218,19 +1218,17 @@ fn schedule_relaunch(app: &AppHandle, bundle: &std::path::Path) {
     // All variable data is argv. Wait for exit so the single-instance plugin
     // cannot redirect the new launch back into this obsolete process.
     // `-g`: nobody asked for this relaunch, so it must not take focus.
+    // `open` starts the new process from launchd's environment, not this one: pass on a
+    // custom pacer home and port (and a fixture's whole sandbox scope) explicitly.
     let mut command = std::process::Command::new("/bin/sh");
-    command.args([
-        "-c",
-        "sleep 1; while kill -0 \"$1\" 2>/dev/null; do sleep 1; done; shift; exec /usr/bin/open -n -g \"$@\"",
-        "pacer-relaunch",
-    ])
-        .arg(std::process::id().to_string())
-        .arg(bundle)
-        .arg("--args")
-        .arg(format!("--pacer-relaunch-route={route}"));
-    if hidden {
-        command.arg("--pacer-relaunch-hidden");
-    }
+    command.args(logic::relaunch_argv(
+        std::process::id(),
+        bundle,
+        &route,
+        hidden,
+        logic::relaunch_env_names(cfg!(feature = "ota-fixture")),
+        |name| std::env::var_os(name),
+    ));
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -1305,6 +1303,30 @@ fn forward_to_cli() -> ! {
     std::process::exit(64);
 }
 
+/// A fixture build runs only in its lease's sandbox: the same home for HOME and PACER_HOME,
+/// and the lease's port. Anything else (a Finder launch, a relaunch that lost its
+/// environment) exits before the app touches a home, a log or a service.
+#[cfg(feature = "ota-fixture")]
+fn fixture_scope_guard() {
+    let policy = pacer_desktop::ota::trust::ReleaseTrust::configured()
+        .and_then(|trust| trust.fixture_policy().cloned());
+    let same = |name: &str, expected: &std::path::Path| {
+        std::env::var_os(name)
+            .map(std::path::PathBuf::from)
+            .and_then(|path| path.canonicalize().ok())
+            .is_some_and(|path| path == expected)
+    };
+    let in_scope = policy.as_ref().is_some_and(|policy| {
+        same("HOME", &policy.home)
+            && same("PACER_HOME", &policy.home)
+            && std::env::var("PACER_PORT").ok().and_then(|p| p.parse::<u16>().ok()) == Some(policy.port)
+    });
+    if !in_scope {
+        eprintln!("pacer fixture: refusing to start outside its sandbox home and port");
+        std::process::exit(78);
+    }
+}
+
 fn main() {
     capture::initialize_build_identity();
     // Build smoke checks run before GUI initialization or service discovery.
@@ -1326,6 +1348,8 @@ fn main() {
         Some(first) if logic::cli_invocation(first) => forward_to_cli(),
         _ => {}
     }
+    #[cfg(feature = "ota-fixture")]
+    fixture_scope_guard();
     desktop_log!(
         "pacer lifecycle: desktop starting version {}",
         env!("CARGO_PKG_VERSION")
