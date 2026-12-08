@@ -1,0 +1,95 @@
+//! A `pacer api --stdio` session driven line by line.
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdin, ChildStdout},
+    sync::mpsc,
+    time::Duration,
+};
+
+pub struct Rpc {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: mpsc::Receiver<String>,
+    next_id: u64,
+}
+
+impl Rpc {
+    pub(crate) fn new(mut child: Child) -> Self {
+        let stdin = child.stdin.take();
+        let stdout: ChildStdout = child
+            .stdout
+            .take()
+            .unwrap_or_else(|| panic!("api --stdio has no stdout pipe"));
+        let (tx, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { return };
+                if tx.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            lines,
+            next_id: 1,
+        }
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Writes one raw line (a newline is added).
+    pub fn send_line(&mut self, line: &str) {
+        let stdin = self
+            .stdin
+            .as_mut()
+            .unwrap_or_else(|| panic!("stdin is closed"));
+        writeln!(stdin, "{line}")
+            .and_then(|()| stdin.flush())
+            .unwrap_or_else(|error| panic!("cannot write to api --stdio: {error}"));
+    }
+
+    /// The next stdout line parsed as JSON, or `None` after `timeout`.
+    pub fn read(&mut self, timeout: Duration) -> Option<Value> {
+        let line = self.lines.recv_timeout(timeout).ok()?;
+        Some(
+            serde_json::from_str(&line).unwrap_or_else(|error| {
+                panic!("api --stdio wrote a non-JSON line ({error}): {line}")
+            }),
+        )
+    }
+
+    /// One JSON-RPC request; returns the whole response object (`result` or `error`).
+    /// Lines for other ids (notifications) are skipped.
+    pub fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send_line(
+            &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string(),
+        );
+        loop {
+            let reply = self
+                .read(Duration::from_secs(30))
+                .unwrap_or_else(|| panic!("no reply to {method} within 30 s"));
+            if reply["id"] == json!(id) {
+                return reply;
+            }
+        }
+    }
+
+    /// Closes stdin and waits for the session to end; returns its exit code.
+    pub fn finish(mut self) -> Option<i32> {
+        drop(self.stdin.take());
+        self.child.wait().ok().and_then(|status| status.code())
+    }
+}
+
+impl Drop for Rpc {
+    fn drop(&mut self) {
+        crate::sandbox::kill_group(&mut self.child);
+    }
+}

@@ -660,6 +660,10 @@ jobs:
         run: cargo xtask loc --check
       - name: Crate layers and heavy dependencies (CRATE-2, CRATE-4, CRATE-5, CRATE-6)
         run: cargo xtask deps
+      # The core-off feature set: the front door without the TypeScript core feature must
+      # compile. The scenarios in crates/acceptance run it with PACER_CORE=off.
+      - name: Core-off feature set compiles
+        run: cargo check -p pacer --no-default-features --locked
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
       # The desktop crate is excluded from the root workspace, so the step

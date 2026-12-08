@@ -182,3 +182,6 @@ generated = true
 
 [crates.pacer-session-ops]
 layer = 7
+
+[crates.pacer-acceptance]
+layer = "tool"

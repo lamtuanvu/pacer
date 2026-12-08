@@ -1,0 +1,517 @@
+//! The throwaway world a scenario runs in.
+use crate::{
+    http::{self, HttpReply, SseReader},
+    rpc::Rpc,
+    stub::Recipe,
+};
+use nix::{
+    sys::signal::{Signal, killpg},
+    unistd::Pid,
+};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader},
+    os::unix::{fs::PermissionsExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// `PACER_CORE=off`: no TypeScript core exists. A tripwire guards `PACER_CORE_ARGV`.
+    CoreOff,
+    /// `PACER_CORE_ARGV` names `pacer-fake-core`, which answers every forwarded request.
+    CoreOn,
+}
+
+#[derive(Debug, Clone)]
+pub struct Opts {
+    pub mode: Mode,
+    /// Written to `$PACER_HOME/strategy.yaml` before anything starts.
+    pub strategy_yaml: Option<String>,
+}
+
+impl Opts {
+    pub fn core_off() -> Self {
+        Self {
+            mode: Mode::CoreOff,
+            strategy_yaml: None,
+        }
+    }
+    pub fn core_on() -> Self {
+        Self {
+            mode: Mode::CoreOn,
+            strategy_yaml: None,
+        }
+    }
+}
+
+/// A finished CLI run.
+#[derive(Debug)]
+pub struct Output {
+    /// The exit code; `-1` when a signal ended the process.
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// A running `pacer serve`.
+pub struct Service {
+    pub port: u16,
+    pub token: String,
+    pub pid: u32,
+    child: Child,
+}
+
+impl Service {
+    pub fn child_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        kill_group(&mut self.child);
+    }
+}
+
+pub struct Sandbox {
+    root: tempfile::TempDir,
+    mode: Mode,
+    pacer: PathBuf,
+    fake_core: PathBuf,
+    stub_agent: PathBuf,
+    marker: PathBuf,
+    tripwire: PathBuf,
+    pgids: Arc<Mutex<Vec<i32>>>,
+    extra_env: Vec<(String, String)>,
+}
+
+/// SIGKILLs the child's whole process group, then reaps it.
+pub(crate) fn kill_group(child: &mut Child) {
+    if let Ok(pid) = i32::try_from(child.id()) {
+        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// `<target>/debug`, found from the running test executable (`<target>/debug/deps/<test>`).
+fn debug_dir() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_else(|e| panic!("no current exe: {e}"));
+    exe.parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| panic!("cannot place {} in a target directory", exe.display()))
+}
+
+/// The `pacer` under test: `PACER_ACCEPTANCE_PACER`, else `<target>/debug/pacer`, brought up to
+/// date once per process so a stale binary can never answer for the tree.
+fn locate_pacer() -> PathBuf {
+    static BUILT: std::sync::Once = std::sync::Once::new();
+    if let Some(path) = std::env::var_os("PACER_ACCEPTANCE_PACER") {
+        return PathBuf::from(path);
+    }
+    BUILT.call_once(|| {
+        let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .args(["build", "-p", "pacer"])
+            .status()
+            .unwrap_or_else(|e| panic!("cannot run cargo build -p pacer: {e}"));
+        assert!(status.success(), "cargo build -p pacer failed");
+    });
+    debug_dir().join("pacer")
+}
+
+fn sibling(name: &str) -> PathBuf {
+    let path = debug_dir().join(name);
+    assert!(
+        path.is_file(),
+        "{} is missing; build it with `cargo build -p pacer-acceptance`",
+        path.display()
+    );
+    path
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+        .env("HOME", dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Acceptance")
+        .env("GIT_AUTHOR_EMAIL", "acceptance@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Acceptance")
+        .env("GIT_COMMITTER_EMAIL", "acceptance@example.invalid")
+        .output()
+        .unwrap_or_else(|e| panic!("cannot run git {args:?}: {e}"));
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn write_script(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap_or_else(|e| panic!("cannot write {}: {e}", path.display()));
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("cannot chmod {}: {e}", path.display()));
+}
+
+impl Sandbox {
+    pub fn new(opts: Opts) -> Self {
+        let root = tempfile::tempdir().unwrap_or_else(|e| panic!("cannot make a sandbox: {e}"));
+        let base = root.path();
+        for dir in ["home", "pacer-home", "stubs", "repo", "origin.git"] {
+            std::fs::create_dir_all(base.join(dir))
+                .unwrap_or_else(|e| panic!("cannot create {dir}: {e}"));
+        }
+        let (fake_core, stub_agent) = (sibling("pacer-fake-core"), sibling("pacer-stub-agent"));
+        // A repository with one commit and a bare origin it has pushed to.
+        git(&base.join("origin.git"), &["init", "--bare", "-b", "main"]);
+        let repo = base.join("repo");
+        git(&repo, &["init", "-b", "main"]);
+        std::fs::write(repo.join("README.md"), "acceptance\n")
+            .unwrap_or_else(|e| panic!("cannot write README: {e}"));
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "init"]);
+        let origin = base.join("origin.git");
+        git(
+            &repo,
+            &["remote", "add", "origin", &origin.to_string_lossy()],
+        );
+        git(&repo, &["push", "-u", "origin", "main"]);
+        if let Some(yaml) = &opts.strategy_yaml {
+            std::fs::write(base.join("pacer-home/strategy.yaml"), yaml)
+                .unwrap_or_else(|e| panic!("cannot write strategy.yaml: {e}"));
+        }
+        // The tripwire: running it is the failure. It names the marker it leaves behind.
+        let marker = base.join("core-spawned");
+        let tripwire = base.join("tripwire.sh");
+        write_script(
+            &tripwire,
+            &format!(
+                "#!/bin/sh\necho spawned > '{}'\nexit 99\n",
+                marker.display()
+            ),
+        );
+        Self {
+            root,
+            mode: opts.mode,
+            pacer: locate_pacer(),
+            fake_core,
+            stub_agent,
+            marker,
+            tripwire,
+            pgids: Arc::default(),
+            extra_env: Vec::new(),
+        }
+    }
+
+    /// Adds or replaces one variable for every process started afterwards.
+    pub fn set_env(&mut self, key: &str, value: &str) {
+        self.extra_env.retain(|(k, _)| k != key);
+        self.extra_env.push((key.into(), value.into()));
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+    pub fn home(&self) -> PathBuf {
+        self.root.path().join("home")
+    }
+    pub fn pacer_home(&self) -> PathBuf {
+        self.root.path().join("pacer-home")
+    }
+    pub fn repo(&self) -> PathBuf {
+        self.root.path().join("repo")
+    }
+    pub fn origin(&self) -> PathBuf {
+        self.root.path().join("origin.git")
+    }
+    /// The file the tripwire writes when something starts the TypeScript core.
+    pub fn marker(&self) -> &Path {
+        &self.marker
+    }
+    pub fn marker_present(&self) -> bool {
+        self.marker.exists()
+    }
+
+    /// The cleared environment every child runs with.
+    fn env(&self) -> Vec<(String, String)> {
+        let stubs = self.root.path().join("stubs");
+        let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", stubs.display());
+        let core_argv = match self.mode {
+            Mode::CoreOff => json!([self.tripwire]),
+            Mode::CoreOn => json!([self.fake_core]),
+        };
+        let mut env = vec![
+            ("PATH".into(), path),
+            ("HOME".into(), self.home().to_string_lossy().into_owned()),
+            (
+                "PACER_HOME".into(),
+                self.pacer_home().to_string_lossy().into_owned(),
+            ),
+            ("PACER_CORE_ARGV".into(), core_argv.to_string()),
+            ("PACER_DISCOVERY".into(), "off".into()),
+            ("PACER_NO_SELF_REPAIR".into(), "1".into()),
+            ("PACER_SERVE_ANNOUNCE".into(), "1".into()),
+            ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
+        ];
+        if self.mode == Mode::CoreOff {
+            env.push(("PACER_CORE".into(), "off".into()));
+        }
+        env.extend(self.extra_env.iter().cloned());
+        env
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(&self.pacer);
+        command
+            .args(args)
+            .env_clear()
+            .envs(self.env())
+            .current_dir(self.repo())
+            .process_group(0);
+        command
+    }
+
+    fn track(&self, child: &Child) {
+        if let Ok(pid) = i32::try_from(child.id()) {
+            self.pgids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(pid);
+        }
+    }
+
+    /// Installs `agent` on the sandbox `PATH`, playing `recipe` when run.
+    pub fn stub(&self, agent: &str, recipe: Recipe) {
+        let dir = self.root.path().join("stubs");
+        let script = dir.join(format!("{agent}.recipe.json"));
+        std::fs::write(&script, recipe.to_json().to_string())
+            .unwrap_or_else(|e| panic!("cannot write the recipe: {e}"));
+        write_script(
+            &dir.join(agent),
+            &format!(
+                "#!/bin/sh\nPACER_STUB_SCRIPT='{}' exec '{}' \"$@\"\n",
+                script.display(),
+                self.stub_agent.display()
+            ),
+        );
+    }
+
+    /// `pacer serve --port 0`, started and announced.
+    pub fn serve(&self) -> Service {
+        let mut command = self.command(&["serve", "--port", "0"]);
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start pacer serve: {e}"));
+        self.track(&child);
+        let stdout = child
+            .stdout
+            .take()
+            .unwrap_or_else(|| panic!("serve has no stdout"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            let _ = tx.send(line);
+            // Keep draining so the service never blocks on a full pipe.
+            let mut sink = String::new();
+            while reader.read_line(&mut sink).unwrap_or(0) > 0 {
+                sink.clear();
+            }
+        });
+        let line = rx
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| {
+                kill_group(&mut child);
+                panic!("pacer serve did not announce its port within 60 s")
+            });
+        let port = serde_json::from_str::<Value>(&line)
+            .ok()
+            .and_then(|v| v["port"].as_u64())
+            .and_then(|p| u16::try_from(p).ok())
+            .unwrap_or_else(|| panic!("pacer serve announced {line:?}"));
+        let token_file = self.pacer_home().join("token");
+        assert!(
+            self.wait_until(Duration::from_secs(10), || token_file.exists()),
+            "serve wrote no token"
+        );
+        let token = std::fs::read_to_string(&token_file)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let pid = child.id();
+        Service {
+            port,
+            token,
+            pid,
+            child,
+        }
+    }
+
+    /// `pacer api --stdio`, with its stdin and stdout piped.
+    pub fn stdio(&self) -> Rpc {
+        let mut command = self.command(&["api", "--stdio"]);
+        let child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|e| panic!("cannot start pacer api --stdio: {e}"));
+        self.track(&child);
+        Rpc::new(child)
+    }
+
+    /// `POST /v3/ops/<op>` with `params` against a running service.
+    pub fn http(&self, service: &Service, op: &str, params: Value) -> HttpReply {
+        http::send(
+            "POST",
+            &format!("/v3/ops/{op}"),
+            service.port,
+            &service.token,
+            Some(&params.to_string()),
+        )
+    }
+
+    /// Any authenticated request.
+    pub fn http_raw(&self, service: &Service, method: &str, path: &str) -> HttpReply {
+        http::send(method, path, service.port, &service.token, None)
+    }
+
+    /// Opens `/v3/events`, optionally resuming after `since`.
+    pub fn events(&self, service: &Service, since: Option<&str>) -> SseReader {
+        let path = match since {
+            Some(id) => format!("/v3/events?since={id}"),
+            None => "/v3/events".to_owned(),
+        };
+        SseReader::open(service.port, &service.token, &path)
+    }
+
+    /// Runs one CLI invocation to completion.
+    pub fn cli(&self, args: &[&str]) -> Output {
+        let output = self
+            .command(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run pacer {args:?}: {e}"));
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    /// Runs `program` (found on the sandbox `PATH`, so a stub agent) in the repository.
+    pub fn run_on_path(&self, program: &str, args: &[&str]) -> Output {
+        let output = Command::new(program)
+            .args(args)
+            .env_clear()
+            .envs(self.env())
+            .current_dir(self.repo())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run {program}: {e}"));
+        Output {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    /// The command lines of every live process in process group `pgid` (a service's pid).
+    pub fn group_processes(&self, pgid: u32) -> Vec<String> {
+        let output = Command::new("/bin/ps")
+            .args(["-A", "-o", "pid=,pgid=,command="])
+            .output()
+            .unwrap_or_else(|e| panic!("cannot run ps: {e}"));
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let (_pid, group) = (fields.next()?, fields.next()?);
+                (group.parse::<u32>().ok()? == pgid).then(|| fields.collect::<Vec<_>>().join(" "))
+            })
+            .collect()
+    }
+
+    /// Polls `predicate` every 50 ms; false when `timeout` passes first.
+    pub fn wait_until(&self, timeout: Duration, mut predicate: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + timeout;
+        loop {
+            if predicate() {
+                return true;
+            }
+            if Instant::now() >= end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Fault-injection points. They exist only in a `test-seams` build of the harness.
+#[cfg(feature = "test-seams")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    Serve,
+    Wrapper,
+}
+
+/// Where in an attempt the kill lands. The attempt steps arrive with the process layer (S1.4).
+#[cfg(feature = "test-seams")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Immediately,
+}
+
+#[cfg(feature = "test-seams")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seam {
+    Kill { who: Who, after: Step },
+}
+
+#[cfg(feature = "test-seams")]
+impl Sandbox {
+    /// Applies a seam to a running service. `Wrapper` needs the attempt wrapper, which does not exist yet.
+    pub fn seam(&self, service: &mut Service, seam: Seam) {
+        match seam {
+            Seam::Kill {
+                who: Who::Serve, ..
+            } => kill_group(service.child_mut()),
+            Seam::Kill {
+                who: Who::Wrapper, ..
+            } => panic!("the attempt wrapper does not exist before S1.4"),
+        }
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        // Strays first, so the check below sees the final state of the world.
+        for pgid in self
+            .pgids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+        {
+            let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
+        }
+        if self.mode == Mode::CoreOff && self.marker.exists() && !std::thread::panicking() {
+            panic!(
+                "tripwire: the TypeScript core was started in a core-off run ({})",
+                self.marker.display()
+            );
+        }
+    }
+}

@@ -1452,6 +1452,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-acceptance"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.3",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pacer-account-ops"
 version = "0.0.0"
 dependencies = [

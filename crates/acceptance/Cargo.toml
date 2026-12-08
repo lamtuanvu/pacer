@@ -1,0 +1,28 @@
+[package]
+name = "pacer-acceptance"
+version = "0.0.0"
+description = "Dev-only black-box harness: runs the built pacer binaries in a throwaway sandbox, with the TypeScript core off or on."
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Fault-injection seams (`Sandbox::seam`). Never part of a release build.
+test-seams = []
+
+[dependencies]
+serde_json.workspace = true
+tempfile = "3"
+nix = { version = "0.31", features = ["signal"] }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "pacer-fake-core"
+path = "src/bin/fake_core.rs"
+
+[[bin]]
+name = "pacer-stub-agent"
+path = "src/bin/stub_agent.rs"
