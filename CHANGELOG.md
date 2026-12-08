@@ -12,6 +12,7 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ### Fixed
 
+- The plugin crates changed by protocol 1.13.0 get new versions, so the release can publish them to crates.io: each protocol crate and `pacer-plugin-protocol` move up one minor version, and `pacer-plugin` goes to 0.8.0.
 - The assistant's context list opens upward when there is no room below it, instead of being cut off under the composer of an expanded sheet.
 - A tooltip no longer stays open after a click leaves focus on its button, and Escape with a tooltip shown closes only the tooltip.
 - A list item with code in it (a task id, a setup step) lost its bullet in the assistant and wherever pacer shows formatted text: the item clipped its own overflow, which hides an outside bullet. Long code still scrolls within the line.
