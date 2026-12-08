@@ -46,6 +46,9 @@ describe("terminal Runs list", () => {
     expect(runWaitsOn({ id: "run_1", status: "waiting", waitsOn: "nothing" }, [{ run: { id: "run_1" }, kind: "question", id: "budget_warn:run_1" }])).toBe("orchestrator");
     expect(runWaitsOn({ id: "run_1", status: "running", waitsOn: "executors" }, [])).toBe("executors");
     expect(runPersonNote("run_1", [failed()])).toBe("A failed step waits for you");
+    expect(runPersonNote("run_1", [{
+      run: { id: "run_1" }, kind: "orchestrator_failed", id: "missing_tool:run_1:build#1",
+    }])).toBe("A failed step waits for you");
     expect(runPersonNote("run_1", [{ run: { id: "run_1" }, kind: "orchestrator_failed", id: "orchestrator_failed:run_1" }])).toBe("The planner waits for you");
     expect(runPersonNote("run_1", [{ run: { id: "run_2" }, kind: "orchestrator_failed", id: "step_failed:run_2:a#1" }])).toBe("Nothing waits on you");
     expect(runPersonNote("run_1", [], "you")).toBe("This run waits for you");
@@ -163,5 +166,41 @@ describe("terminal run view r/x match the selected branch", () => {
       action: { params: { step: "rebuild", branch: "a" } },
     });
     expect(JSON.stringify(rebuildRow.keys.r?.effect)).not.toContain('"step":"build"');
+  });
+
+  test("r and x bind a missing-tool step the same way as a failed step", async () => {
+    const { runViewScreen } = await import("../src/dashboard/screens/run");
+    const missing: AttentionItem = {
+      id: "missing_tool:run_1:build#1", kind: "orchestrator_failed", severity: "blocked", repo: null,
+      title: "Step \"build\" is missing desktop", detail: "No executor advertises desktop.",
+      raisedAt: at - 10, since: at - 10, notify: "important",
+      run: { id: "run_1", letter: "A", title: "Ship the frame", priority: "normal" },
+      actions: [
+        { label: "Open run", op: "ui.open", params: { view: "run", id: "run_1" }, style: "primary" },
+        { label: "Retry step", op: "step.retry", params: { id: "run_1", step: "build", expect_rev: 4 }, style: "primary" },
+        { label: "Skip step", op: "step.skip", params: { id: "run_1", step: "build", expect_rev: 4 }, confirm: "Skip step \"build\"?" },
+      ],
+    };
+    const detail = {
+      run: { ...run, status: "waiting", rev: 4 },
+      steps: [{ stepId: "build", attempt: 1, status: "failed", startedAt: at - 20, endedAt: at - 10 }],
+      definition: { entry: "build", edges: [], steps: { build: { type: "agent", prompt: "Build" } } },
+      questions: [], decisions: [], graphs: [],
+    };
+    const state = { ...initialState(), screen: "runs" as const, selected: { ...initialState().selected, runs: "step:build:1:" } };
+    const ctx = ctxOf([missing], {
+      state,
+      data: {
+        details: new Map(), settings: {}, runs: { value: [run as never] },
+        runDetails: new Map([["run_1", { value: detail as never }]]),
+      },
+    });
+    const selected = runViewScreen(ctx, "run_1").items.find(i => i.id === "step:build:1:")!;
+    expect(selected.keys.r?.effect).toMatchObject({
+      type: "action", action: { op: "step.retry", params: { step: "build" } },
+    });
+    expect(selected.keys.x?.effect).toMatchObject({
+      type: "action", action: { op: "step.skip", params: { step: "build" } },
+    });
   });
 });

@@ -246,6 +246,12 @@ The pump, runner exits and API reads drain eligible queued work.
 Use `runner.set` to edit enabled, model, max_tasks or rank; `runner.reorder` takes
 a permutation of all non-planner executor ids. The planner cannot be disabled.
 
+`runners.<id>.tools` lists the evidence tools that executor can drive: `browser`, `desktop` and `tui`.
+A workflow step's `needs` is matched against this list, and this list is the only source for that match.
+The step runs only on an executor whose tools include every need. When no enabled executor does,
+the step is not run on another executor: its prompt tells the agent to report the missing surfaces
+as unverified, and the run shows which tool was missing.
+
 `PACER=off` disables planner pacing enforcement for a session (for example,
 `PACER=off claude`). `pacer pause <duration>` (for example, `pacer pause 1h`) or
 the tray menu's **Pause 1h** pauses new delegation; running tasks continue.
@@ -281,8 +287,11 @@ and compatibility JSON move into
 The month is the task's creation month in UTC.
 
 Default task lists and snapshots exclude archives. `pacer tasks --all` includes
-all archived and current records, and `pacer tasks <id>` still shows the
-record and archive location. `pacer tasks restore <id>` restores the artifacts,
+archived and current ordinary records. Workflow run step tasks stay omitted
+unless `pacer tasks --include-run-steps` is also set. Engine-owned `orchestrate`
+and `workflow-root` tasks stay omitted from lists either way. `pacer tasks <id>`
+still shows any record, including a step, an engine-owned task, and its archive
+location. `pacer tasks restore <id>` restores the artifacts,
 including decompressed logs, and returns the task to default lists. Conflicting
 files are never overwritten. Older binaries omit archived tasks because their
 JSON compatibility files move into the archive; restore before rolling back if

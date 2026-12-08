@@ -99,6 +99,9 @@ pub fn uuid(id: &str) -> bool {
             }
         })
 }
+pub fn worker_token(token: &str) -> bool {
+    token.len() == 64 && token.bytes().all(|c| c.is_ascii_hexdigit())
+}
 pub fn task_id(id: &str) -> bool {
     // Task IDs are t-YYYYMMDD-HHMMSS-<four lowercase hex digits>.
     id.is_ascii()
@@ -470,6 +473,15 @@ fn bundled_pair_manifest() -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Desktop-only hello fields. `desktopServiceOrigin` is the loopback origin this shell
+/// talks to, so the bundled page can frame canvas previews from it (the page itself is
+/// served from the app bundle, not by the service). It always overwrites anything the
+/// service sent under that name.
+fn annotate_hello(hello: &mut Value, origin: &str, manifest: Option<&Value>) {
+    hello["desktopBuildDiagnostic"] = build_diagnostic(hello, manifest);
+    hello["desktopServiceOrigin"] = Value::String(origin.to_owned());
+}
+
 #[tauri::command]
 pub async fn service_hello(
     window: WebviewWindow,
@@ -484,7 +496,7 @@ pub async fn service_hello(
     if response.status == 200 {
         if let Ok(mut hello) = serde_json::from_slice::<Value>(&response.body) {
             if hello.is_object() {
-                hello["desktopBuildDiagnostic"] = build_diagnostic(&hello, bundled_pair_manifest().as_ref());
+                annotate_hello(&mut hello, &session.origin, bundled_pair_manifest().as_ref());
                 if let Ok(body) = serde_json::to_vec(&hello) { response.body = body; }
             }
         }
@@ -781,6 +793,35 @@ pub async fn attachment_upload(
         .header("content-type", mime)
         .body(bytes),
         1024 * 1024,
+    )
+    .await
+}
+/// A page's layout report of a canvas board; the service checks the worker token and the report.
+#[tauri::command]
+pub async fn canvas_report_upload(
+    window: WebviewWindow,
+    app: AppHandle,
+    instance: String,
+    id: String,
+    worker: String,
+    body: String,
+) -> Result<Reply, String> {
+    let session = session(&window, &app, &instance, true)?;
+    require_id(uuid(&id) && worker_token(&worker))?;
+    if body.len() > 2 * 1024 * 1024 {
+        return Err("Report exceeds 2 MiB".into());
+    }
+    reply(
+        request(
+            &session,
+            Method::POST,
+            &format!("/v3/canvas/report/{id}"),
+            &instance,
+        )?
+        .header("x-pacer-client-worker", worker)
+        .header("content-type", "application/json")
+        .body(body),
+        64 * 1024,
     )
     .await
 }
@@ -1255,6 +1296,13 @@ mod tests {
         }
     }
     #[test]
+    fn worker_tokens_are_hex_of_one_length() {
+        assert!(worker_token(&"0a".repeat(32)));
+        for bad in ["", "0a", &"0g".repeat(32), &"0a".repeat(33), &format!("{}\r\n", "0a".repeat(31))] {
+            assert!(!worker_token(bad));
+        }
+    }
+    #[test]
     fn identifiers_cannot_escape_fixed_routes() {        assert!(uuid("12345678-1234-1234-1234-123456789abc"));
         assert!(task_id("t-20261102-090145-e376"));
         assert!(turn_id("turn-12345678-abc"));
@@ -1284,6 +1332,7 @@ mod tests {
             "allow-assistant-turn-stream",
             "allow-task-log-follow",
             "allow-attachment-upload",
+            "allow-canvas-report-upload",
             "allow-attachment-list",
             "allow-attachment-read",
             "allow-attachment-delete",
@@ -1558,6 +1607,13 @@ mod warning_tests {
 #[cfg(test)]
 mod build_diagnostic_tests {
     use super::*;
+    #[test]
+    fn hello_carries_the_service_origin_over_any_service_claim() {
+        let mut hello = json!({"pacer":"1.0.0","desktopServiceOrigin":"http://evil.example"});
+        annotate_hello(&mut hello, "http://127.0.0.1:52835", None);
+        assert_eq!(hello["desktopServiceOrigin"], "http://127.0.0.1:52835");
+        assert_eq!(hello["desktopBuildDiagnostic"]["status"], "unknown");
+    }
     #[test]
     fn compares_claims_without_granting_proof() {
         let core = json!({"schemaVersion":1,"releaseVersion":"1.2.3","buildId":"a","role":"core","targetOs":"darwin","targetArch":"arm64"});

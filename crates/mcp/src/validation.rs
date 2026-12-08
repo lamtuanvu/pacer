@@ -112,6 +112,24 @@ fn parse(
     {
         return default.clone();
     }
+    // A Zod `nullable()` is `anyOf: [inner, {type: null}]`: null passes, and any other value is
+    // checked by the inner schema alone, so its errors are the inner schema's own.
+    if let Some([first, second]) = schema["anyOf"].as_array().map(Vec::as_slice) {
+        let is_null =
+            |s: &Value| s["type"] == "null" && s.as_object().is_some_and(|o| o.len() == 1);
+        if is_null(second) || is_null(first) {
+            if value.is_some_and(Value::is_null) {
+                return Value::Null;
+            }
+            return parse(
+                root,
+                if is_null(second) { first } else { second },
+                value,
+                path,
+                errors,
+            );
+        }
+    }
     if let Some(choices) = schema["anyOf"].as_array() {
         let mut continuable = Vec::new();
         for choice in choices {

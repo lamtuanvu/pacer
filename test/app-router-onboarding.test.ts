@@ -19,3 +19,7 @@ test("onboarded keeps Insights when complete regresses; first run still gates Se
   expect(resolveRoute("#/insights", setupCompleteFrom({ complete: false }))).toEqual({ redirect: "#/setup" });
   expect(resolveRoute("#/insights", false, true)).toEqual({ redirect: "#/setup" });
 });
+
+test("the former Profiles link opens Who can run what with its scope", () => {
+  expect(resolveRoute("#/settings/profiles?repo=one&scope=repo")).toEqual({redirect:"#/settings/rules?repo=one&scope=repo"});
+});

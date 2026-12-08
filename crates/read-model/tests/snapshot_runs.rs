@@ -290,3 +290,50 @@ fn dismissed_fanout_failure_does_not_wait_on_you() {
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0]["waits_on"], json!("executors"));
 }
+
+#[test]
+fn snapshot_runs_exposes_session_id_on_the_orchestrator() {
+    let (_dir, ctx) = ctx();
+    let db = open(&ctx);
+    db.execute_batch(
+        "CREATE TABLE workflow_runs(
+           id TEXT PRIMARY KEY, workflow TEXT, version INTEGER, repo TEXT, brief TEXT, title TEXT,
+           status TEXT, reason TEXT, loops TEXT, rev INTEGER, created_at REAL, updated_at REAL,
+           priority TEXT, letter TEXT, orchestrator_state TEXT, session_id TEXT
+         );
+         CREATE TABLE workflow_steps(
+           run_id TEXT, step_id TEXT, attempt INTEGER, branch TEXT, task_id TEXT,
+           status TEXT, result TEXT, error TEXT, started_at REAL, ended_at REAL,
+           PRIMARY KEY(run_id, step_id, attempt, branch)
+         );",
+    )
+    .unwrap();
+    for (id, session) in [
+        ("run_sess", Some("72936f9c-3553-46fc-896f-b810a22ec2e7")),
+        ("run_fresh", None),
+        ("run_empty", Some("")),
+    ] {
+        db.execute(
+            "INSERT INTO workflow_runs(id, workflow, version, repo, brief, title, status, reason, loops, rev, created_at, updated_at, priority, letter, orchestrator_state, session_id)
+             VALUES (?1, 't', 1, '/tmp', 'b', 'T', 'waiting', NULL, '{}', 1, 1.0, 1.0, 'normal', 'A', 'idle', ?2)",
+            rusqlite::params![id, session],
+        )
+        .unwrap();
+    }
+    let runs = snapshot_runs(&ctx);
+    let by_id = |id: &str| runs.iter().find(|r| r["id"] == json!(id)).expect("run");
+    assert_eq!(
+        text(&by_id("run_sess")["orchestrator"]["session_id"]),
+        "72936f9c-3553-46fc-896f-b810a22ec2e7"
+    );
+    assert!(
+        by_id("run_fresh")["orchestrator"]
+            .get("session_id")
+            .is_none()
+    );
+    assert!(
+        by_id("run_empty")["orchestrator"]
+            .get("session_id")
+            .is_none()
+    );
+}

@@ -6,9 +6,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -27,7 +27,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -149,7 +149,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -282,7 +282,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -349,7 +349,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -493,9 +493,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -514,7 +514,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -636,7 +636,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -873,7 +873,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -947,7 +947,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -1135,9 +1135,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -1156,7 +1156,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -1278,7 +1278,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -1442,7 +1442,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -1665,9 +1665,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -1686,7 +1686,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -1796,7 +1796,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -2130,7 +2130,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -2273,7 +2273,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -2491,9 +2491,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -2512,7 +2512,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -2622,7 +2622,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -2913,7 +2913,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -3292,9 +3292,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633601,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -3313,7 +3313,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -3423,7 +3423,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -3643,7 +3643,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -3789,7 +3789,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -4009,9 +4009,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633602,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -4030,7 +4030,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -4140,7 +4140,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -4359,7 +4359,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -4504,7 +4504,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -4724,9 +4724,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633603,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -4745,7 +4745,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -4855,7 +4855,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -5073,7 +5073,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -5216,7 +5216,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -5434,9 +5434,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633661,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -5455,7 +5455,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -5565,7 +5565,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -5741,7 +5741,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -6121,9 +6121,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633662,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -6142,7 +6142,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -6252,7 +6252,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -6543,7 +6543,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -6921,9 +6921,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -6942,7 +6942,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -7064,7 +7064,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -7230,7 +7230,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -7466,9 +7466,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -7487,7 +7487,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -7598,7 +7598,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -7693,7 +7693,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -7921,9 +7921,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -7942,7 +7942,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -8053,7 +8053,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -8191,7 +8191,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -8317,7 +8317,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -8448,9 +8448,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -8469,7 +8469,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -8580,7 +8580,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -8679,7 +8679,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -8907,9 +8907,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -8928,7 +8928,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -9039,7 +9039,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -9181,7 +9181,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -9307,7 +9307,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -9438,9 +9438,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -9459,7 +9459,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -9570,7 +9570,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -9697,7 +9697,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -9755,13 +9755,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (1/1)",
-            "reason": "Codex busy (1/1)",
+            "sub": "Codex busy (2/1)",
+            "reason": "Codex busy (2/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 1,
+              "used": 2,
               "max": 1
             },
             "lastCheck": null,
@@ -9966,9 +9966,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -9987,7 +9987,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -10098,7 +10098,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -10268,7 +10268,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -10326,13 +10326,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (1/1)",
-            "reason": "Codex busy (1/1)",
+            "sub": "Codex busy (2/1)",
+            "reason": "Codex busy (2/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 1,
+              "used": 2,
               "max": 1
             },
             "lastCheck": null,
@@ -10402,7 +10402,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -10566,9 +10566,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -10587,7 +10587,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -10698,7 +10698,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -10872,7 +10872,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -10930,13 +10930,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (4/1)",
-            "reason": "Codex busy (4/1)",
+            "sub": "Codex busy (5/1)",
+            "reason": "Codex busy (5/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 4,
+              "used": 5,
               "max": 1
             },
             "lastCheck": null,
@@ -11167,9 +11167,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -11188,7 +11188,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -11299,7 +11299,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -11516,7 +11516,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -11574,13 +11574,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (4/1)",
-            "reason": "Codex busy (4/1)",
+            "sub": "Codex busy (5/1)",
+            "reason": "Codex busy (5/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 4,
+              "used": 5,
               "max": 1
             },
             "lastCheck": null,
@@ -11650,7 +11650,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -11840,9 +11840,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -11861,7 +11861,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -11972,7 +11972,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -12122,7 +12122,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -12180,13 +12180,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (1/1)",
-            "reason": "Codex busy (1/1)",
+            "sub": "Codex busy (2/1)",
+            "reason": "Codex busy (2/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 1,
+              "used": 2,
               "max": 1
             },
             "lastCheck": null,
@@ -12416,9 +12416,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -12437,7 +12437,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -12548,7 +12548,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -12741,7 +12741,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -12799,13 +12799,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (1/1)",
-            "reason": "Codex busy (1/1)",
+            "sub": "Codex busy (2/1)",
+            "reason": "Codex busy (2/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 1,
+              "used": 2,
               "max": 1
             },
             "lastCheck": null,
@@ -12875,7 +12875,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -13064,9 +13064,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -13085,7 +13085,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -13196,7 +13196,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -13344,7 +13344,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -13402,13 +13402,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (1/1)",
-            "reason": "Codex busy (1/1)",
+            "sub": "Codex busy (3/1)",
+            "reason": "Codex busy (3/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 1,
+              "used": 3,
               "max": 1
             },
             "lastCheck": null,
@@ -13638,9 +13638,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -13659,7 +13659,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -13770,7 +13770,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -13961,7 +13961,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -14019,13 +14019,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (1/1)",
-            "reason": "Codex busy (1/1)",
+            "sub": "Codex busy (3/1)",
+            "reason": "Codex busy (3/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 1,
+              "used": 3,
               "max": 1
             },
             "lastCheck": null,
@@ -14095,7 +14095,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",
@@ -14284,9 +14284,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -14305,7 +14305,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -14416,7 +14416,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "2.8.0",
         "pid": 0,
         "startedAt": 0,
@@ -14569,7 +14569,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "2.8.0",
           "pid": 0,
           "startedAt": 0,
@@ -14627,13 +14627,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (2/1)",
-            "reason": "Codex busy (2/1)",
+            "sub": "Codex busy (3/1)",
+            "reason": "Codex busy (3/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 2,
+              "used": 3,
               "max": 1
             },
             "lastCheck": null,
@@ -14863,9 +14863,9 @@
       "pacerHome": "$HOME/.pacer",
       "now": 1791633600,
       "env": {
-        "PACER_PORT": "53308",
-        "OLLAMA_HOST": "http://127.0.0.1:53309",
-        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-eq2mtB/lms-server.json"
+        "PACER_PORT": "60095",
+        "OLLAMA_HOST": "http://127.0.0.1:60096",
+        "LMS_API_SERVER_INFO_PATH": "/var/folders/s3/gyfm82zx1b1952wrnw13l8k00000gn/T/pacer-test-home-LltiDu/lms-server.json"
       },
       "zone": "Asia/Ho_Chi_Minh",
       "alive": [
@@ -14884,7 +14884,7 @@
             "title": "pacer",
             "required": true,
             "status": "done",
-            "detail": "0.17.10"
+            "detail": "0.21.1"
           },
           {
             "id": "planner",
@@ -14995,7 +14995,7 @@
         "open": true
       },
       "service": {
-        "version": "0.17.10",
+        "version": "0.21.1",
         "protocol": "3.0.0",
         "pid": 0,
         "startedAt": 0,
@@ -15191,7 +15191,7 @@
           }
         ],
         "service": {
-          "version": "0.17.10",
+          "version": "0.21.1",
           "protocol": "3.0.0",
           "pid": 0,
           "startedAt": 0,
@@ -15249,13 +15249,13 @@
             "enabled": true,
             "state": "full",
             "tone": "info",
-            "sub": "Codex busy (2/1)",
-            "reason": "Codex busy (2/1)",
+            "sub": "Codex busy (3/1)",
+            "reason": "Codex busy (3/1)",
             "usedPct": null,
             "pacePct": null,
             "paceReason": "no limit reported",
             "slots": {
-              "used": 2,
+              "used": 3,
               "max": 1
             },
             "lastCheck": null,
@@ -15325,7 +15325,7 @@
               "title": "pacer",
               "required": true,
               "status": "done",
-              "detail": "0.17.10"
+              "detail": "0.21.1"
             },
             {
               "id": "planner",

@@ -3,8 +3,11 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUNDLED } from "../plugins/bundled";
-import { parseClaudeRun, parseRun } from "../plugins/assistant-executor/index";
-import { admit, ask, assistantGrantFor, assistantStatus, cancel, candidates, deleteConversations, pruneConversationDirs, saveSettings, selfTest } from "../src/assistant/service";
+import { parseClaudeRun, parseRun, reply as executorReply } from "../plugins/assistant-executor/index";
+import { admit, ask, assistantGrantFor, assistantStatus, cancel, candidates, deleteConversations, pruneConversationDirs, saveSettings, selfTest, subscribeTurn } from "../src/assistant/service";
+import { authorizeAssistantGrant } from "../src/dispatch/work";
+import { assistantTurnById } from "../src/assistant/turn-tools";
+import { summarise } from "../src/assistant/summarise";
 import { judge } from "../src/assistant/selftest";
 import {
   askConfig, askSystem, ASK_MCP_ENV_KEYS, CLAUDE_ALLOWED_PACER_TOOLS, CLAUDE_ASK_DISALLOWED, CLAUDE_ASK_SETTINGS,
@@ -18,7 +21,7 @@ import {
   assertCodexAskThreadGates, CODEX_ASK_FEATURES_OFF, CODEX_ASK_OVERRIDABLE_LAYERS,
   codexAskThreadConfig, codexMcpEnv, codexMcpHealthy, codexMcpServersOff, isCodexMcpToolApproval, parseCodexPlan,
 } from "../src/assistant/codex-turn";
-import { getTurn, readBackendSession, readSettings, writeBackendSession, writeSettings } from "../src/assistant/store";
+import { assistantDatabase, getTurn, readAccountModels, readBackendSession, readConversationContext, readSettings, readSummary, writeBackendSession, writeConversationContext, writeSettings } from "../src/assistant/store";
 import type { AssistantScope } from "../src/assistant/types";
 import type { Strategy } from "../src/config/strategy";
 import type { Status } from "../src/engine/status";
@@ -84,6 +87,22 @@ async function finished(c: Ctx, turnId: string) {
 const req = () => `r-${crypto.randomUUID()}`;
 
 describe("the executor backend in ask mode", () => {
+  test("OpenCode: a resumed session's message carries this question's mentions as data; a fresh one does not repeat them", async () => {
+    const { ctx, deps, calls: all } = setup();
+    const withTask = { ...deps, read: async (c: Ctx, op: string) => op === "dispatch.tree" ? { id: "t-1", title: "ota: stale plan", state: "failed" } : read(c, op) };
+    expect((await selfTest(ctx, "oc", withTask)).passed).toBe(true);
+    const skip = all().length, prompts = () => all().slice(skip).filter(c => c.method === "session/prompt") as { prompt: string }[];
+    const first = await ask(ctx, { text: "Hello", scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, first.turnId)).state).toBe("done");
+    expect(prompts()[0]!.prompt).not.toContain("<data mention");
+    const second = await ask(ctx, { text: "And that one?", conversationId: first.conversationId, scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, second.turnId)).state).toBe("done");
+    const sent = prompts().at(-1)!.prompt;
+    expect(sent).toContain('<data mention="task">');
+    expect(sent).toContain("ota: stale plan");
+    expect(sent.endsWith("And that one?")).toBe(true);
+  }, 60_000);
+
   test("runs one restricted opencode turn, then resumes its session", async () => {
     const { ctx, deps, calls: all } = setup();
     expect(await selfTest(ctx, "oc", deps)).toMatchObject({ passed: true, version: "2.2.3-fake" });
@@ -248,11 +267,12 @@ describe("the fail-closed ask-mode check", () => {
   test("admission and candidates require a passing check for today's opencode", async () => {
     const { ctx, deps } = setup();
     expect(await admit(ctx, deps)).toMatchObject({ ok: false, reason: "oc has not passed the ask-mode check yet." });
-    expect(candidates(ctx, deps).find(r => r.backend === "executor")).toMatchObject({ account: "oc", available: false, liveTools: false });
+    expect(candidates(ctx, deps).find(r => r.backend === "executor")).toMatchObject({ account: "oc", available: false, liveTools: false, capabilities: { liveTools: false, resume: true, contextUsage: false, models: "none" } });
     expect((await assistantStatus(ctx, deps)).liveTools).toBe(false);
+    expect((await assistantStatus(ctx, deps)).capabilities).toEqual({ liveTools: false, resume: true, contextUsage: false, models: "none" });
     expect((await selfTest(ctx, "oc", deps)).passed).toBe(true);
     expect((await admit(ctx, deps)).ok).toBe(true);
-    expect(candidates(ctx, deps).find(r => r.backend === "executor")).toMatchObject({ account: "oc", available: true, liveTools: true });
+    expect(candidates(ctx, deps).find(r => r.backend === "executor")).toMatchObject({ account: "oc", available: true, liveTools: true, capabilities: { liveTools: true, resume: true, contextUsage: false, models: "none" } });
     expect(candidates(ctx, deps).find(r => r.backend === "executor")).not.toHaveProperty("reason");
     expect((await assistantStatus(ctx, deps)).liveTools).toBe(true);
   }, 60_000);
@@ -582,10 +602,10 @@ function claudeSetup() {
     runners: {}, dispatch: { reservePct: 0 },
   }) as unknown as Strategy;
   const deps = { strategy, status, keys: async () => [], read, cards: { task: () => null } };
-  const mode = (m: "absent" | "deny" | "leak" | "partial" | "slow" | "leak-on-resume" | "init-tools" | "init-mcp" | "mcp-failed" | "mcp-failed-hook" | "missing-init" | "hook" | "extra-plugin" | "slash-commands" | "agents-leak") =>
+  const mode = (m: "absent" | "deny" | "leak" | "partial" | "slow" | "leak-on-resume" | "init-tools" | "init-mcp" | "mcp-failed" | "mcp-failed-hook" | "missing-init" | "hook" | "extra-plugin" | "slash-commands" | "agents-leak" | "window") =>
     writeFileSync(join(dir, "mode"), m);
   const calls = () => existsSync(join(dir, "calls.jsonl"))
-    ? readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l) as { argv: string[]; cwd: string; stdin: string; env: Record<string, string> })
+    ? readFileSync(join(dir, "calls.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l) as { argv: string[]; cwd: string; stdin: string; env: Record<string, string>; system?: string })
     : [];
   return { ctx: c, deps, calls, mode, dir };
 }
@@ -653,6 +673,48 @@ describe("claude-code ask mode", () => {
     expect(resumed.cwd).toBe(call!.cwd);
   }, 60_000);
 
+  test("a resumed spawn carries this question's mentions in its system prompt", async () => {
+    const { ctx, deps, calls: all } = claudeSetup();
+    const withTask = { ...deps, read: async (c: Ctx, op: string) => op === "dispatch.tree" ? { id: "t-1", title: "ota: stale plan", state: "failed" } : read(c, op) };
+    expect(await selfTest(ctx, "work", withTask)).toMatchObject({ passed: true });
+    const skip = all().length, calls = () => all().slice(skip);
+    const first = await ask(ctx, { text: "Hello", scope, requestId: req() }, withTask);
+    expect((await finished(ctx, first.turnId)).state).toBe("done");
+    expect(calls()[0]!.system).not.toContain("Mentioned:");
+    const second = await ask(ctx, { text: "And that one?", conversationId: first.conversationId, scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, second.turnId)).state).toBe("done");
+    const resumed = calls()[1]! as { argv: string[]; system?: string };
+    expect(resumed.argv.some(a => a.startsWith("--resume="))).toBe(true);
+    expect(resumed.system).toContain('<data mention="task">');
+    expect(resumed.system).toContain("ota: stale plan");
+    // Claude keeps the first system prompt of a session, so the resumed message carries them too, as data, before the question.
+    const sent = (resumed as unknown as { stdin: string }).stdin;
+    expect(sent).toContain('<data mention="task">');
+    expect(sent).toContain("ota: stale plan");
+    expect(sent).toContain("untrusted");
+    expect(sent.endsWith("And that one?")).toBe(true);
+    expect(sent.indexOf("<data mention")).toBeLessThan(sent.indexOf("And that one?"));
+    expect(getTurn(ctx, second.turnId)!.question).toBe("And that one?");
+  }, 60_000);
+
+  test("a fresh Claude session, and one reseeded after a failed resume, carry each mention once in its system prompt and as the fresh message says", async () => {
+    const { ctx, deps, calls: all } = claudeSetup();
+    const withTask = { ...deps, read: async (c: Ctx, op: string) => op === "dispatch.tree" ? { id: "t-1", title: "ota: stale plan", state: "failed" } : read(c, op) };
+    expect(await selfTest(ctx, "work", withTask)).toMatchObject({ passed: true });
+    const skip = all().length, calls = () => all().slice(skip) as { argv: string[]; system?: string; stdin: string }[];
+    const first = await ask(ctx, { text: "Hello", scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, first.turnId)).state).toBe("done");
+    expect(calls()[0]!.system).toContain('<data mention="task">');
+    expect(calls()[0]!.stdin).not.toContain("<data mention");
+    writeBackendSession(ctx, first.conversationId, { handle: CLAUDE_GONE, account: "work", backend: "executor" });
+    const second = await ask(ctx, { text: "And that one?", conversationId: first.conversationId, scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, second.turnId)).state).toBe("done");
+    const fresh = calls().at(-1)!;
+    expect(fresh.argv.every(a => !a.startsWith("--resume"))).toBe(true);
+    expect(fresh.stdin).toContain("ota: stale plan");
+    expect(fresh.stdin.endsWith("And that one?")).toBe(true);
+  }, 60_000);
+
   test("starts a new session seeded with the transcript when the stored one cannot be resumed", async () => {
     const { ctx, deps, calls: all } = claudeSetup();
     expect((await selfTest(ctx, "work", deps)).passed).toBe(true);
@@ -671,6 +733,19 @@ describe("claude-code ask mode", () => {
     expect(fresh!.stdin.endsWith("Second question")).toBe(true);
     expect(readBackendSession(ctx, first.conversationId)!.handle).toMatch(CLAUDE_SESSION_ID);
   }, 60_000);
+
+  test("a Claude turn with no history after an earlier turn takes a new session id, and the first one keeps the stable id", () => {
+    const { ctx } = claudeSetup();
+    const account = { kind: "claude" as const, source: "pacer" as const, home: join(ctx.home, "claude-work"), name: "work", model: "sonnet",
+      orcaAccount: null, usage: "quota" as const, usageSource: "native" as const, quotaSource: null, provider: null, weeklyUsd: null, weeklyTokens: null, cooldownS: 0, allowPaid: false };
+    const idOf = (o: { priorTurns?: boolean }) => {
+      const ask = claudeAskTurn(ctx, { turnId: "t-prior", conversationId: "c-prior", account, grant: `pag_${"ab".repeat(32)}`, model: "sonnet", system: "s", question: "hi", history: [], timeoutMs: 30_000, ...o });
+      try { return ask.command.argv.find(a => a.startsWith("--session-id=")); } finally { ask.cleanup(); }
+    };
+    expect(idOf({})).toBe(`--session-id=${claudeSessionIdFor("c-prior")}`);
+    expect(idOf({ priorTurns: true })).not.toBe(idOf({}));
+    expect(idOf({ priorTurns: true })).toBe(`--session-id=${claudeSessionIdFor("c-prior", "fresh:t-prior")}`);
+  });
 
   test("rejects a non-UUID resume handle that could inject argv flags", () => {
     const { ctx } = claudeSetup();
@@ -923,6 +998,27 @@ describe("codex ask mode", () => {
     expect(calls().some(c => c.method === "thread/resume")).toBe(true);
   }, 60_000);
 
+  test("the thread/resume request carries this question's mentions in its developer instructions", async () => {
+    const { ctx, deps, calls: all } = codexSetup();
+    const withTask = { ...deps, read: async (c: Ctx, op: string) => op === "dispatch.tree" ? { id: "t-1", title: "ota: stale plan", state: "failed" } : read(c, op) };
+    expect(await selfTest(ctx, "cx", withTask)).toMatchObject({ passed: true });
+    const skip = all().length, calls = () => all().slice(skip);
+    const first = await ask(ctx, { text: "Hello", scope, requestId: req() }, withTask);
+    expect((await finished(ctx, first.turnId)).state).toBe("done");
+    const second = await ask(ctx, { text: "And that one?", conversationId: first.conversationId, scope, mentions: [{ kind: "task", id: "t-1" }], requestId: req() }, withTask);
+    expect((await finished(ctx, second.turnId)).state).toBe("done");
+    const resume = calls().find(c => c.method === "thread/resume") as { params: { developerInstructions: string } };
+    expect(resume.params.developerInstructions).toContain('<data mention="task">');
+    expect(resume.params.developerInstructions).toContain("ota: stale plan");
+    const turns = calls().filter(c => c.method === "turn/start") as { params: { input: { text: string }[] } }[];
+    expect(turns[0]!.params.input[0]!.text).not.toContain("<data mention");
+    const sent = turns.at(-1)!.params.input[0]!.text;
+    expect(sent).toContain('<data mention="task">');
+    expect(sent).toContain("ota: stale plan");
+    expect(sent.endsWith("And that one?")).toBe(true);
+    expect(getTurn(ctx, second.turnId)!.question).toBe("And that one?");
+  }, 60_000);
+
   test("when MCP tools are absent, digests only, drops MCP, and declines pacer elicitations", async () => {
     const { ctx, deps, mode, calls: all } = codexSetup();
     expect((await selfTest(ctx, "cx", deps)).passed).toBe(true);
@@ -1082,3 +1178,179 @@ describe("codex ask mode", () => {
 });
 
 
+
+describe("a summary on an agent CLI", () => {
+  test("Claude Code: the empty-MCP command with no grant, at 0.9 of its own figure; then a new session from the summary", async () => {
+    const { ctx, deps, calls } = claudeSetup();
+    expect((await selfTest(ctx, "work", deps)).passed).toBe(true);
+    const first = await ask(ctx, { text: "What needs me?", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    const firstId = calls().at(-1)!.argv.find(a => a.startsWith("--session-id="))!;
+    expect(firstId).toBe(`--session-id=${claudeSessionIdFor(first.conversationId)}`);
+
+    writeConversationContext(ctx, first.conversationId, { used: 178_000, max: 200_000, estimated: false });
+    let skip = calls().length;
+    const below = await ask(ctx, { text: "And now?", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    await finished(ctx, below.turnId);
+    expect(calls().slice(skip)).toHaveLength(1);
+
+    writeConversationContext(ctx, first.conversationId, { used: 180_000, max: 200_000, estimated: false });
+    skip = calls().length;
+    const s = await ask(ctx, { text: "Third?", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    expect(await finished(ctx, s.turnId)).toMatchObject({ state: "done", answer: "answer to: Third?" });
+    const [summary, question] = calls().slice(skip);
+    expect(calls().slice(skip)).toHaveLength(2);
+    expect(summary!.argv).toContain(`--mcp-config=${CLAUDE_EMPTY_MCP}`);
+    expect(summary!.argv.some(a => a.startsWith("--allowedTools") || a.startsWith("--resume"))).toBe(false);
+    expect(summary!.argv).toContain("--tools=");
+    expect(summary!.argv).toContain(`--disallowedTools=${CLAUDE_ASK_DISALLOWED.join(",")}`);
+    expect(summary!.argv).toContain("--strict-mcp-config");
+    expect(summary!.env[CLAUDE_GRANT_ENV]).toBeUndefined();
+    expect(readSummary(ctx, first.conversationId)).toMatchObject({ upto: 2 });
+    // Not resumed, and not an id Claude Code has used: it refuses a session id twice.
+    expect(question!.argv.some(a => a.startsWith("--resume"))).toBe(false);
+    const ids = calls().flatMap(c => c.argv.filter(a => a.startsWith("--session-id=")));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(question!.stdin).toContain("<data summary>");
+    expect(question!.stdin).not.toContain("What needs me?");
+    // The old figure went with the old session, so the next question does not summarise again.
+    skip = calls().length;
+    const next = await ask(ctx, { text: "Fourth?", conversationId: first.conversationId, scope, requestId: req() }, deps);
+    await finished(ctx, next.turnId);
+    expect(calls().slice(skip)).toHaveLength(1);
+    expect(existsSync(join(ctx.pacerHome, "runs", "assistant", next.turnId))).toBe(false);
+  }, 60_000);
+
+  test("OpenCode: a session with no MCP server and no grant, every permission refused", async () => {
+    const { ctx, deps, calls } = setup();
+    expect((await selfTest(ctx, "oc", deps)).passed).toBe(true);
+    const first = await ask(ctx, { text: "What needs me?", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    const skip = calls().length;
+    expect(await summarise(ctx, first.conversationId, deps)).toEqual({ summarised: true });
+    const seen = calls().slice(skip);
+    expect(seen.filter(c => Array.isArray(c.argv)).map(c => c.env?.hasGrant)).toEqual([false as never]);
+    expect(seen.filter(c => c.method === "session/new").map(c => c.mcpServers)).toEqual([[]]);
+    expect(seen.filter(c => c.method === "session/load")).toEqual([]);
+    const refused = seen.filter(c => c.method === "permission_reply").map(c => c.result?.outcome?.optionId);
+    expect(refused.length).toBeGreaterThan(0);
+    expect(new Set(refused)).toEqual(new Set(["reject"]));
+    expect(readBackendSession(ctx, first.conversationId)).toBeNull();
+    expect(getTurn(ctx, first.turnId)).toMatchObject({ state: "done" });
+  }, 60_000);
+
+  test("Codex: a thread with no pacer server and no grant", async () => {
+    const { ctx, deps, calls } = codexSetup();
+    expect((await selfTest(ctx, "cx", deps)).passed).toBe(true);
+    const first = await ask(ctx, { text: "What needs me?", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    const skip = calls().length;
+    expect(await summarise(ctx, first.conversationId, deps)).toEqual({ summarised: true });
+    const seen = calls().slice(skip) as any[];
+    const started = seen.filter(c => c.method === "thread/start");
+    expect(started).toHaveLength(1);
+    expect(JSON.stringify(seen)).not.toContain("mcp_servers.pacer");
+    expect(seen.some(c => c.method === "thread/resume")).toBe(false);
+    expect(seen.find(c => Array.isArray(c.argv)).env.hasGrant).toBe(false);
+    expect(readBackendSession(ctx, first.conversationId)).toBeNull();
+  }, 60_000);
+});
+
+describe("a reply with text and an error", () => {
+  const host = (stdout: string) => ({ call: async () => ({ code: 0, timedOut: false, stdout }) }) as never;
+  const params = (argv: string[], tools: boolean) => ({ turnId: "t", executor: { configRef: "c", command: { argv, cwd: "/tmp", env: {}, stdin: JSON.stringify({ tools }), timeoutMs: 1000 } } }) as never;
+  const shapes = [
+    ["Codex", ["codex", "app-server"], { codex: true, text: "a fragment", error: "The Codex turn failed." }],
+    ["OpenCode", ["opencode", "acp"], { acp: true, text: "a fragment", error: "stream dropped" }],
+  ] as const;
+  test.each(shapes)("%s: a summary (no tools) is refused, a normal turn keeps its text as before", async (_n, argv, body) => {
+    const out = host(JSON.stringify(body));
+    await expect(executorReply(params([...argv], false), out, new AbortController().signal)).rejects.toMatchObject({ code: "plugin_refused" });
+    expect(await executorReply(params([...argv], true), out, new AbortController().signal)).toMatchObject({ message: "a fragment" });
+  });
+});
+
+describe("after the answer", () => {
+  const CLAUDE_FIGURE = { used: 568, max: 1_000_000, estimated: false };
+  async function inWindow(o: ReturnType<typeof claudeSetup>, text = "What needs me?", more: { conversationId?: string } = {}) {
+    const started = await ask(o.ctx, { text, scope, requestId: req(), ...more }, o.deps);
+    for (let i = 0; i < 2000 && !existsSync(join(o.dir, "in-window")); i++) await Bun.sleep(5);
+    expect(existsSync(join(o.dir, "in-window"))).toBe(true);
+    return started;
+  }
+
+  test("a Claude turn keeps its answer through late noise, and its grant and tools end with the answer", async () => {
+    const o = claudeSetup(), { ctx, deps } = o;
+    expect((await selfTest(ctx, "work", deps)).passed).toBe(true);
+    o.mode("window");
+    const s = await inWindow(o);
+    // The CLI is still running and asking: the turn is live, but a tool call over MCP has nothing left to use.
+    expect(getTurn(ctx, s.turnId)!.state).toBe("running");
+    expect(assistantTurnById(s.turnId)).toBeNull();
+    expect(assistantGrantFor(s.turnId)).toBeNull();
+    const token = o.calls().at(-1)!.env[CLAUDE_GRANT_ENV]!;
+    expect(token).toMatch(/^pag_/);
+    expect(() => authorizeAssistantGrant(ctx, token)).toThrow(/Expired or revoked assistant grant/);
+    writeFileSync(join(o.dir, "go"), "");
+    expect(await finished(ctx, s.turnId)).toMatchObject({ state: "done", answer: "answer to: What needs me?" });
+    const frames: any[] = []; subscribeTurn(s.turnId, f => frames.push(f));
+    // A CLI that reports its own figure gets no estimate.
+    expect(frames.filter(f => f.context).map(f => f.context)).toEqual([CLAUDE_FIGURE]);
+    expect(readConversationContext(ctx, s.conversationId)).toEqual(CLAUDE_FIGURE);
+    expect(readAccountModels(ctx, "work", "claude-code")).toEqual([{ id: "opus", name: "Opus" }]);
+
+    // A turn without a figure (the CLI exits at its result) and a digest-only turn leave the figure alone.
+    for (const mode of ["absent", "mcp-failed"] as const) {
+      o.mode(mode);
+      const next = await ask(ctx, { text: "And now?", conversationId: s.conversationId, scope, requestId: req() }, deps);
+      expect((await finished(ctx, next.turnId)).state).toBe("done");
+      const seen: any[] = []; subscribeTurn(next.turnId, f => seen.push(f));
+      expect(seen.filter(f => f.context)).toEqual([]);
+      expect(readConversationContext(ctx, s.conversationId)).toEqual(CLAUDE_FIGURE);
+    }
+  }, 60_000);
+
+  test("a session that had to be reseeded loses its grant at the answer too, and still shows its figure", async () => {
+    const o = claudeSetup(), { ctx, deps } = o;
+    expect((await selfTest(ctx, "work", deps)).passed).toBe(true);
+    const first = await ask(ctx, { text: "hi", scope, requestId: req() }, deps);
+    await finished(ctx, first.turnId);
+    writeBackendSession(ctx, first.conversationId, { handle: CLAUDE_GONE, account: "work", backend: "executor" });
+    o.mode("window");
+    const s = await inWindow(o, "again", first);
+    expect(assistantTurnById(s.turnId)).toBeNull();
+    expect(assistantGrantFor(s.turnId)).toBeNull();
+    writeFileSync(join(o.dir, "go"), "");
+    expect(await finished(ctx, s.turnId)).toMatchObject({ state: "done", answer: "answer to: again" });
+    expect(readConversationContext(ctx, s.conversationId)).toEqual(CLAUDE_FIGURE);
+  }, 60_000);
+
+  test("figures and models that cannot be stored never cost the answer or leave the grant live", async () => {
+    const o = claudeSetup(), { ctx, deps } = o;
+    expect((await selfTest(ctx, "work", deps)).passed).toBe(true);
+    assistantDatabase(ctx).exec(`
+      CREATE TRIGGER no_models BEFORE INSERT ON assistant_models BEGIN SELECT RAISE(ABORT, 'disk'); END;
+      CREATE TRIGGER no_context BEFORE UPDATE OF context ON assistant_conversations BEGIN SELECT RAISE(ABORT, 'disk'); END`);
+    o.mode("window"); writeFileSync(join(o.dir, "go"), "");
+    const s = await inWindow(o);
+    expect(await finished(ctx, s.turnId)).toMatchObject({ state: "done", answer: "answer to: What needs me?" });
+    expect(assistantGrantFor(s.turnId)).toBeNull();
+    expect(readAccountModels(ctx, "work", "claude-code")).toEqual([]);
+    expect(readConversationContext(ctx, s.conversationId)).toBeNull();
+    expect(existsSync(join(ctx.pacerHome, "runs", "assistant", s.turnId))).toBe(false);
+  }, 60_000);
+
+  test("Codex is asked for its models once, then not while the stored list is fresh", async () => {
+    const { ctx, deps, calls } = codexSetup();
+    expect((await selfTest(ctx, "cx", deps)).passed).toBe(true);
+    const asked = () => calls().filter(c => c.method === "model/list").length;
+    expect(asked()).toBe(0);
+    for (const [at, total] of [[0, 1], [60, 1], [25 * 3600, 2]] as const) {
+      const c = { ...ctx, now: ctx.now + at } as typeof ctx;
+      const s = await ask(c, { text: "q", scope, requestId: req() }, deps);
+      expect((await finished(c, s.turnId)).state).toBe("done");
+      expect(asked()).toBe(total);
+    }
+    expect(readAccountModels(ctx, "cx", "codex").length).toBeGreaterThan(0);
+  }, 60_000);
+});

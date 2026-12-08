@@ -141,6 +141,13 @@ export interface TaskResult extends Verification {
   executor: string | null;
   model: string | null;
   report: string;
+  /**
+   * The runner set this from the attempt's own stdout and stderr when a native resume
+   * was refused. Settlement must not infer that from `report`, which can drop stderr.
+   */
+  resumeRejected?: boolean;
+  /** Set when one caller has claimed the same-turn handover for this refusal. */
+  resumeClaim?: string;
   backend: string;
   worktree?: string;
   brokenExecutor?: string;
@@ -301,6 +308,17 @@ export interface TaskRecord {
   requestId?: string;
   /** The host created this task for a workflow step, or as its child or retry: it launches headless. */
   workflowStep?: boolean;
+  /**
+   * Host-only tool route for a workflow step (D9). Set when the step declares `needs`.
+   * `chosen` stays null until a runner that advertises every need is picked.
+   */
+  toolRoute?: {
+    needs: import("../workflow/schema").EvidenceNeed[];
+    qualified: string[];
+    missing: import("../workflow/schema").EvidenceNeed[];
+    chosen: string | null;
+    why: string;
+  };
   repo?: RepoRef;
   client?: string;
   /** Checkpoint for the in-flight attempt, retained when its runner resumes. */
@@ -353,6 +371,11 @@ export interface TaskRecord {
    * when the turn started; `replay` launches fresh with the brief and the thread after a failed resume.
    */
   pendingTurn?: { id: string; executor: string; at: number; session?: NativeAgentSession; replay?: boolean };
+  /**
+   * Set for an orchestrator turn. `resume` asks the planner runner's existing headless
+   * resume path to continue `id`; otherwise the launch assigns `id` as a new session.
+   */
+  orchestratorSession?: { id: string; resume: boolean };
   /** A message turn typed into the live session; `statusAt` is the session status mtime at delivery. */
   liveTurn?: { id: string; at: number; statusAt: number };
   /** Why pending messages are not typed into the live session yet. */
@@ -374,6 +397,8 @@ export interface TaskRecord {
   fromPanel?: boolean;
   /** The diagnostics check this task was started to fix (`doctor.fix.delegate`). */
   diagnosticCheck?: string;
+  /** The canvas comment batch this task was started for. */
+  canvas?: { projectId: string; view: string; batchId: string };
   /** The rerun of `diagnosticCheck` after the task was accepted; passed only if the check passes. */
   diagnosticRecheck?: { at: number; passed: boolean; level: "ok" | "warn" | "fail" | "info" | null; detail: string };
   childPid?: number;

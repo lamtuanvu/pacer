@@ -1508,6 +1508,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pacer-canvas-protocol"
+version = "0.0.0"
+dependencies = [
+ "regress",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pacer-cli"
 version = "0.2.3"
 dependencies = [

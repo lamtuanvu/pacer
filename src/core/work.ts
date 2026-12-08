@@ -28,10 +28,12 @@ import {boundedGitRead} from "./git";
 import { withLock, withLockSync } from "./lock";
 import { isExecutorSession } from "../install/role";
 import { authorizeAssistantGrant, getWork, registerWork, requireWorkScope, authorizeWorkGrant, workOptionsSchema, workTree, workTotals, workWaitTotals, workEvents, pendingChildren, pendingDependencies, syncDependentWaits, beginChildWait, endChildWait, type WorkOptions } from "../dispatch/work";
+import { authorizeEnforcementToken } from "../dispatch/enforcement-token";
 import { appendWorkEvent, dispatchDatabase, boundedJson } from "../dispatch/store";
 import { recordWorkReview } from "../dispatch/learning";
 import { pidAlive } from "../link/store";
-import { authorizeRunGrantOperation } from "../workflow/run-grant";
+import { authorizeRunGrantOperation, callerRunParticipant } from "../workflow/run-grant";
+import { isRunReadOp } from "../workflow/run-read";
 import { STEP_SELF_OPS, questionStaysOnStep, verifiedStepWorker } from "../workflow/step-identity";
 import { isWorkflowExecutorTask } from "../workflow/step-task";
 
@@ -291,6 +293,8 @@ export function restartWorkForTurn(ctx: Ctx, id: string, turn: NonNullable<TaskR
    db.query("DELETE FROM work_reservations WHERE task_id=?").run(id);
    const next = updateTask(ctx, id, t => {
     t.pendingTurn = turn; t.requestedExecutor = turn.executor;
+    // As in startTurnIfIdle: kept, it would settle this turn as needs_input again and hold what arrives meanwhile.
+    if (t.question && t.question.answer === undefined) delete t.question;
     t.worktree = t.worktree ?? t.result?.worktree;
     t.state = "queued"; t.queue = {reason:"waiting_retry",detail:"Message turn requested",since:ctx.now,position:1,nextAt:ctx.now};
     delete t.settledAt; delete t.result; delete t.review; delete t.resolved; delete t.resolutionCheckedAt; delete t.reviewRequest;
@@ -342,6 +346,24 @@ export function authorizeWorkOperation(ctx:Ctx,name:string,params:unknown):void{
  if(ctx.env.PACER_ROLE==="orchestrator"){
   throw new CoreError("not_allowed","PACER_ROLE=orchestrator requires a live PACER_RUN_GRANT");
  }
+ // A presented work grant is checked before any run read. Ambient PACER_TASK_ID
+ // cannot authorize a read, or stand in for an expired or mismatched grant.
+ if(ctx.env.PACER_WORK_GRANT){
+  const caller=authorizeWorkGrant(ctx,ctx.env.PACER_WORK_GRANT);
+  const envId=ctx.env.PACER_TASK_ID;
+  if(typeof envId==="string"&&envId&&envId!==caller.taskId)throw new CoreError("not_allowed","Credential does not match the task identity");
+ }
+ // An enforcement credential is verified before a run read. It is not a bypass
+ // for a stale task id, and it does not widen the step-self operations below.
+ if(isRunReadOp(name)&&ctx.env.PACER_ENFORCEMENT_TOKEN){
+  const enf=authorizeEnforcementToken(ctx,ctx.env.PACER_ENFORCEMENT_TOKEN);
+  const envId=ctx.env.PACER_TASK_ID;
+  if(typeof envId==="string"&&envId&&envId!==enf.taskId)throw new CoreError("not_allowed","Credential does not match the task identity");
+ }
+ // Resolved run participants may read run state even when a work grant would
+ // otherwise refuse the operation. The handler checks the target and redacts.
+ // The principal is the verified credential when one is present (callerRunParticipant).
+ if(isRunReadOp(name)&&callerRunParticipant(ctx))return;
  // A step worker reports on its own step with its attempt credential (ADR 0029 decision 10). Anything
  // that does not verify falls through to the refusals below.
  if(STEP_SELF_OPS.includes(name)){
@@ -359,6 +381,8 @@ export function authorizeWorkOperation(ctx:Ctx,name:string,params:unknown):void{
  if(name==="task.review"&&isExecutorSession(ctx))assertExecutorTaskReview(ctx,params);
  const token=ctx.env.PACER_WORK_GRANT;if(!token){if(ctx.env.PACER_ROLE==="executor"&&name.startsWith("dispatch."))throw new CoreError("not_allowed","A scoped work grant is required");return;}
  if(["msg.send","msg.inbox","msg.wait","msg.log","msg.read","msg.close","msg.policy","tree.status","liveness.status"].includes(name)){authorizeWorkGrant(ctx,token);return;}
+ // Design canvas: the operations limit the caller to its own worktree's projects and views. Never comment.add or comment.send.
+ if(["canvas.project.open","canvas.project.create","canvas.project.get","canvas.board.list","canvas.board.get","canvas.board.set","canvas.board.report","canvas.board.screenshot","canvas.attach","canvas.detach","canvas.comment.list","canvas.comment.reply","canvas.comment.setState","canvas.comment.wait"].includes(name)){authorizeWorkGrant(ctx,token);return;}
  const caller=authorizeWorkGrant(ctx,token);
  const allowed=["dispatch.child","dispatch.tree","dispatch.events","dispatch.wait","dispatch.review","dispatch.retry","dispatch.answer","dispatch.stop","task.get","task.wait","task.log","task.diff","task.review"];
  if(!allowed.includes(name))throw new CoreError("not_allowed","Operation is not allowed by this work grant");

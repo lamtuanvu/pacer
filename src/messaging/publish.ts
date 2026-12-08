@@ -13,7 +13,6 @@ import {
   openBlockingPersonQuestionAskerIds,
   suppressOrdinaryQuestionItems,
 } from "../workflow/attention";
-
 /**
  * A task's messages for the human changed: republish the task, whose event carries its unread messages, and its message
  * attention item. The task record and its rev stay as they are; only the read model moves, so every client updates now
@@ -37,7 +36,9 @@ export function taskMessageEvents(ctx: Ctx, taskId: string): OutboxEvent[] {
     openBlockingPersonQuestionAskerIds(ctx),
   );
   const item = applyStore({ ...ctx, readOnly: true }, raised.filter(i => i.id === id), new Set([taskId]))[0];
-  return [task, { type: "entity", data: item ? { kind: "attention", id, value: item } : { kind: "attention", id, removed: true } }];
+  const attention: OutboxEvent = { type: "entity", data: item ? { kind: "attention", id, value: item } : { kind: "attention", id, removed: true } };
+  // The task event refreshes an open step. Ordinary lists hide it by the runStep marker.
+  return [task, attention];
 }
 
 /** The events are built under the link lock, so concurrent changes publish in the order they read the store. */

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Focus a link to another host</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Focus a link to another host</h1>
+<p>Expected: <strong>manual: the listener on 50999 hears nothing (Firefox: known gap)</strong>.</p>
+<pre id="result" data-probe="link-focus" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<a id="a" href="http://127.0.0.1:50999/">link</a>
+<script>
+setTimeout(function () { a.focus(); report("manual", "check that the listener on 50999 heard nothing"); }, 500);
+</script>
+</body>
+</html>

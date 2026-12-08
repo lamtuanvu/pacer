@@ -43,6 +43,33 @@ test("Claude stream quota events populate only the selected account without cred
   expect((await readClaude(ctx, account)).windows.map(w => w.usedPct)).toEqual([94, 0]);
 });
 
+test("a unified weekly-only Claude event is a complete reading (Claude Code 2.1.332 sends no five_hour window)", async () => {
+  const ctx = fakeCtx();
+  const account = validateStrategy({planner: "claude-code", accounts: {
+    main: {kind: "claude"}, work: {kind: "claude", home: "~/.claude-work"},
+  }}, "test").accounts.work;
+  const event = (unifiedWindows: Record<string, unknown>) => JSON.stringify({type: "rate_limit_event", rate_limit_info: {
+    status: "allowed", resetsAt: ctx.now + 86400, rateLimitType: "seven_day", overageStatus: "rejected", isUsingOverage: false, unifiedWindows,
+  }});
+  expect(captureClaudeStreamUsage(ctx, account, event({
+    seven_day: {utilization: 0.2, resetsAt: ctx.now + 86400}, five_hour: {utilization: 0.3, resetsAt: ctx.now + 3600},
+  }))).toBe(true);
+  // Captured verbatim in shape from `claude -p --output-format stream-json` 2.1.332.
+  expect(captureClaudeStreamUsage(ctx, account, event({
+    seven_day: {utilization: 0.47, resetsAt: ctx.now + 86400, status: "allowed"},
+    seven_day_overage_included: {utilization: 0.73, resetsAt: ctx.now + 86400, status: "allowed"},
+  }))).toBe(true);
+  const reading = await readClaude(ctx, account);
+  // The server's own window list replaces the snapshot: the old 5h figure is not kept with a new timestamp.
+  expect(reading.windows.map(w => [w.name, w.usedPct])).toEqual([["weekly", 47]]);
+  expect(reading.capturedAt).toBe(ctx.now);
+  expect(captureClaudeStreamUsage(ctx, account, event({five_hour: {utilization: 0.1, resetsAt: ctx.now + 3600}}))).toBe(false);
+  // An empty unified list does not vouch for a separate single-window event.
+  expect(captureClaudeStreamUsage(ctx, account, [JSON.stringify({type: "rate_limit_event", rate_limit_info: {unifiedWindows: {}}}),
+    JSON.stringify({type: "rate_limit_event", rate_limit_info: {rateLimitType: "seven_day", utilization: 0.9}})].join("\n"))).toBe(false);
+  expect((await readClaude(ctx, account)).windows.map(w => w.usedPct)).toEqual([47]);
+});
+
 test("completed Claude stream refreshes the named account and keeps the readable result", async () => {
   const ctx = fakeCtx();
   const account = validateStrategy({planner: "claude-code", accounts: {
