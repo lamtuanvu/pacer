@@ -204,7 +204,8 @@ describe("a step worker's credential", () => {
       "msg.close", "msg.inbox", "msg.log", "msg.policy", "msg.read", "msg.send", "msg.wait", "tree.status",
       "task.diff", "task.get", "task.log", "task.wait",
       "canvas.project.open", "canvas.project.create", "canvas.project.get", "canvas.board.list", "canvas.board.get", "canvas.board.set",
-      "canvas.board.report", "canvas.board.screenshot", "canvas.attach", "canvas.detach", "canvas.comment.list", "canvas.comment.reply", "canvas.comment.setState", "canvas.comment.wait",
+      "canvas.board.report", "canvas.board.screenshot", "canvas.finding.list", "canvas.check.run", "canvas.attach", "canvas.detach", "canvas.comment.list", "canvas.comment.reply", "canvas.comment.setState", "canvas.comment.wait",
+      "plugin.tool.list", "plugin.tool.call", "plugin.command.run",
     ].sort());
     const me = worker(ctx, own, credentials(ctx, own, "pwg"));
     for (const op of ["step.skip", "step.retry", "question.answer", "question.escalate", "question.get", "question.list", "run.stop", "run.start", "task.ask"]) {

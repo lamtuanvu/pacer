@@ -1,5 +1,5 @@
 import { editStrategy, type StrategyDoc } from "../config/edit";
-import { EMPTY_PLUGINS, MissingStrategyError, type PluginGrant, type PluginsCfg, strategyPath } from "../config/strategy";
+import { EMPTY_PLUGINS, GRANT_NAME_LISTS, MissingStrategyError, type PluginGrant, type PluginsCfg, strategyPath } from "../config/strategy";
 import { CoreError } from "../core/errors";
 import { withLock } from "../core/lock";
 import type { Ctx } from "../types";
@@ -37,7 +37,7 @@ export function setPluginGrant(ctx: Ctx, id: string, grant: PluginGrant | null):
         capabilities: grant.capabilities,
         ...(grant.surfaces?.length ? { surfaces: grant.surfaces } : {}),
         ...(grant.policy !== undefined ? { policy: grant.policy } : {}),
-        ...(grant.workflows?.length ? { workflows: grant.workflows } : {}),
+        ...Object.fromEntries(GRANT_NAME_LISTS.flatMap(field => grant[field]?.length ? [[field, grant[field]]] : [])),
       });
     }
     else if (Object.hasOwn(current.installed, id)) doc.deleteIn(["plugins", "installed", id]);

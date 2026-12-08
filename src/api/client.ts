@@ -10,6 +10,7 @@ import { callOp, type OpDeps } from "./ops";
 import { helloBody, toApiError, type ApiEvent } from "./protocol";
 import { ApiError, type ApiClient, type Hello } from "./client-types";
 import { HttpClient } from "./http-client";
+import { PLUGIN_CALL_OPS } from "./plugin-call-names";
 import { enforcementParticipantRead } from "../workflow/run-grant";
 export { ApiError, type ApiClient, type ApiErrorCode, type Hello } from "./client-types";
 export { HttpClient } from "./http-client";
@@ -75,7 +76,7 @@ export class InProcessClient implements ApiClient {
 
   async call<T = unknown>(op: string, params?: unknown): Promise<T> {
     try {
-      if (this.o.protocol === 3 && (op === "task.takeover" || /^(client\.control\.|desktop\.|session\.|canvas\.board\.(report|screenshot)$)/.test(op))) {
+      if (this.o.protocol === 3 && (op === "task.takeover" || /^(client\.control\.|desktop\.|session\.|canvas\.(board\.(report|screenshot)|check\.run)$)/.test(op) || PLUGIN_CALL_OPS.includes(op))) {
         throw new ApiError("not_allowed", "This operation requires a running service", "Start pacer serve; use an explicit PACER_PORT to select its authenticated connection.");
       }
       return await (this.o.protocol === 3 ? callOp : callV2Op)(this.liveCtx(), op, params, this.o.opDeps) as T;

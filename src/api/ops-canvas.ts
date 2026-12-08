@@ -36,6 +36,8 @@ import {
 import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
 import { forgetReports, requestReport, type ReportOptions } from "../canvas/report";
+import { dropFindings, FINDINGS_BLOCK, gateBoard, gateRefusal, listFindings, projectCheckers, projectKinds, runChecks } from "../canvas/check";
+import { FINDING_SEVERITIES, forgetKinds, recordOverride, setChecksApply } from "../canvas/findings";
 import { forgetShots, screenshotBoard } from "../canvas/screenshot";
 import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
@@ -128,6 +130,7 @@ const executorRefusal = (ctx: Ctx, name: string): void => {
 /** What only the person does, with the refusal an agent caller gets; null for anything else. */
 function personOnly(name: string, params: Record<string, unknown>): string | null {
   if (name === "canvas.board.set" && params?.status === "approved") return CANVAS_APPROVE_REFUSAL;
+  if (name === "canvas.board.set" && params?.override_findings === true) return CANVAS_OVERRIDE_REFUSAL;
   if (name === "canvas.project.set") return "Canvas project settings are for the person.";
   if (name === "canvas.comment.add") return "Adding a comment to a board is for the person; agents reply on an existing thread.";
   if (name === "canvas.comment.send") return "Sending comments to an agent is for the person.";
@@ -136,6 +139,18 @@ function personOnly(name: string, params: Record<string, unknown>): string | nul
 }
 
 export const CANVAS_APPROVE_REFUSAL = "Setting a board's status to approved is for the person; agent callers cannot approve.";
+/** What to do about blocking findings, said to whoever asked: a person can override; an agent fixes them. */
+function refusalHint(ctx: Ctx, deps: OpDeps, id: string, board: string, n: number, unrendered: boolean): string {
+  let person = false;
+  try { person = callerParticipant(ctx, deps).id === "human"; } catch { /* not a person */ }
+  const fix = `Fix ${n === 1 ? "it" : "them"} (pacer canvas findings ${id} --board ${board})`;
+  const render = unrendered ? " Open this project's canvas in pacer so a page can render the board, then run pacer canvas check " + id + "." : "";
+  return person
+    ? `${fix}, or set the status again with --override-findings (pacer canvas board set ${id} ${board} --status <status> --override-findings); the override holds for this content only.${render}`
+    : `${fix}.${render} Only the person can override the findings.`;
+}
+
+export const CANVAS_OVERRIDE_REFUSAL = "Overriding a board's blocking findings is for the person; agent callers fix them instead.";
 
 /** Caller checks shared by the operations and, before a call is forwarded on the
  *  operator token, by assertCallerCanInvoke: what only the person does, and the executor's worktree scope. */
@@ -166,7 +181,7 @@ export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, 
     }
   }
 }
-const VIEW_READS = new Set(["canvas.board.get", "canvas.board.report", "canvas.board.screenshot"]);
+const VIEW_READS = new Set(["canvas.board.get", "canvas.board.report", "canvas.board.screenshot", "canvas.finding.list", "canvas.check.run"]);
 
 type Place = Pick<ProjectRow, "root" | "repo" | "relPath" | "commonDir">;
 
@@ -556,6 +571,7 @@ const boardSet = z.object({
   viewport: z.enum(["phone", "tablet", "desktop"]).nullable().optional(),
   status: z.enum(BOARD_STATUSES).optional(),
   variant_of: boardId.nullable().optional(),
+  override_findings: z.boolean().optional(),
 });
 
 export const canvasOps: Record<string, OpDef> = {
@@ -584,6 +600,8 @@ export const canvasOps: Record<string, OpDef> = {
       const index = readIndexFile(root);
       if (!index.ok && index.error === "missing") throw new CoreError("not_found", NO_INDEX);
       const project = openRoot(ctx, root);
+      // From the first scan on, a board that no check has looked at is not shown ready (findings.ts).
+      setChecksApply(ctx, project.id, projectCheckers(ctx, project.id).length > 0);
       return settled(ctx, requireProject(ctx, project.id), project.id);
     },
   }),
@@ -617,12 +635,14 @@ export const canvasOps: Record<string, OpDef> = {
     },
   }),
   "canvas.project.set": op({
-    description: "Change a canvas project's settings; only for the person. send_mode batch (the default) keeps comments as drafts until canvas.comment.send; immediate sends each one as the person writes it.",
-    params: z.object({ id: projectId, send_mode: z.enum(SEND_MODES) }),
+    description: "Change a canvas project's settings; only for the person. send_mode batch (the default) keeps comments as drafts until canvas.comment.send; immediate sends each one as the person writes it. forget_check_kinds: pacer remembers every kind canvas.json has named, so that changing or removing `kind` does not switch off a check plugin; this clears them, leaving the kind named now.",
+    params: z.object({ id: projectId, send_mode: z.enum(SEND_MODES).optional(), forget_check_kinds: z.boolean().optional() })
+      .refine(p => p.send_mode !== undefined || p.forget_check_kinds === true, "name send_mode or forget_check_kinds"),
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.project.set", p, deps);
       const access = requireProject(ctx, p.id);
-      setSendMode(ctx, p.id, p.send_mode);
+      if (p.send_mode !== undefined) setSendMode(ctx, p.id, p.send_mode);
+      if (p.forget_check_kinds === true) { forgetKinds(ctx, p.id); projectKinds(ctx, access.project); }
       return settled(ctx, access, p.id);
     },
   }),
@@ -638,6 +658,7 @@ export const canvasOps: Record<string, OpDef> = {
       forgetProjectState(ctx, p.id);
       forgetShots(ctx, p.id);
       forgetReports(ctx, p.id);
+      await dropFindings(ctx, p.id);
       // A project removal implies its boards' removal; both are said, for subscribers that track boards.
       await publish(ctx, [
         ...boards.map(b => ({ type: "entity" as const, data: { kind: "canvas_board" as const, id: `${p.id}/${boardKey(b)}`, removed: true as const } })),
@@ -685,21 +706,28 @@ export const canvasOps: Record<string, OpDef> = {
     handler: (ctx, p) => screenshotBoard(...renderArgs(ctx, p)),
   }),
   "canvas.board.set": op({
-    description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it.",
+    description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it. Status ready or approved is refused with conflict while a check plugin's blocking finding is open for the board's content; the person can pass override_findings (agent callers get not_allowed), which is kept for that content only. The board is checked first when it was not checked since it last changed.",
     params: boardSet,
     handler: async (ctx, p, deps) => {
       const access = requireProjectFiles(ctx, p.id);
       const { project, root } = access;
       assertCanvasCall(ctx, "canvas.board.set", p, deps);
+      const gated = p.status === "ready" || p.status === "approved";
+      if (p.override_findings !== undefined && !gated) throw new CoreError("invalid_input", "override_findings applies when the status is set to ready or approved");
       const index = currentIndex(ctx, project, root, p.expect_rev);
       const entry = { ...findEntry(index, p.board) };
-      // The content the person approves, read before the index is written.
-      let approvedHash: string | null = null;
-      if (p.status === "approved") {
-        let read: ReturnType<typeof readBoardFile>;
-        try { read = readBoardFile(root, entry.file); } catch { throw new CoreError("invalid_input", `${entry.file} cannot be read, so it cannot be approved`); }
-        if ("tooLarge" in read) throw new CoreError("too_large", `${entry.file} is larger than ${BOARD_FILE_LIMIT} bytes and cannot be approved`);
-        approvedHash = read.hash;
+      // The content the person approves, and the content the findings are checked against, read before the index is written.
+      let contentHash: string | null = null;
+      if (gated) {
+        let read: ReturnType<typeof readBoardFile> | null = null;
+        try { read = readBoardFile(root, entry.file); } catch { if (p.status === "approved") throw new CoreError("invalid_input", `${entry.file} cannot be read, so it cannot be approved`); }
+        if (read && "tooLarge" in read && p.status === "approved") throw new CoreError("too_large", `${entry.file} is larger than ${BOARD_FILE_LIMIT} bytes and cannot be approved`);
+        if (read && "hash" in read) contentHash = read.hash;
+      }
+      // Nothing to wait for unless a check plugin applies to this project.
+      const gate = contentHash === null ? null : await gateBoard(ctx, p.id, p.board, access.view, contentHash, { run: deps.inService === true });
+      if (gate && gate.blocks.length && !gate.overridden && p.override_findings !== true) {
+        throw new CoreError("conflict", gateRefusal(p.board, p.status, gate.blocks), refusalHint(ctx, deps, p.id, p.board, gate.blocks.length, gate.unrendered), { reason: FINDINGS_BLOCK });
       }
       if (p.title !== undefined) entry.title = p.title;
       if (p.x !== undefined) entry.x = p.x;
@@ -712,8 +740,9 @@ export const canvasOps: Record<string, OpDef> = {
       if (p.variant_of !== undefined) { if (p.variant_of === null) delete entry.variantOf; else entry.variantOf = p.variant_of; }
       const next = validIndex({ ...index, boards: index.boards.map(b => (b.id === p.board ? entry : b)) });
       writeProjectIndex(ctx, p.id, p.expect_rev, next, root, { base: access.view === BASE_VIEW });
+      if (gate && gate.blocks.length && p.override_findings === true && gate.key !== null) recordOverride(ctx, p.id, access.view, p.board, gate.key);
       if (access.view === BASE_VIEW) {
-        if (approvedHash !== null) recordApproval(ctx, p.id, p.board, approvedHash);
+        if (p.status === "approved" && contentHash !== null) recordApproval(ctx, p.id, p.board, contentHash);
         else if (p.status !== undefined) clearApproval(ctx, p.id, p.board);
       }
       return settled(ctx, access, p.id);
@@ -736,6 +765,37 @@ export const canvasOps: Record<string, OpDef> = {
       writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards }), root, { base: access.view === BASE_VIEW });
       if (access.view === BASE_VIEW) { clearApproval(ctx, p.id, p.board); forgetShots(ctx, p.id, p.board); forgetReports(ctx, p.id, p.board); }
       return settled(ctx, access, p.id);
+    },
+  }),
+  "canvas.finding.list": op({
+    description: "Findings that check plugins (and pacer, for a layout it could not verify) made about the boards' current content: severity block, warn or info, rule, message as plain text, optional element selector, the plugin and the board's content hash. A board that changed since it was checked has none until it is checked again. Optionally one board, one view or one severity. Executors see only their own view and the base view.",
+    params: z.object({ id: projectId, board: boardId.optional(), view: view.optional(), severity: z.enum(FINDING_SEVERITIES).optional() }),
+    handler: (ctx, p) => {
+      const access = requireProject(ctx, p.id);
+      if (p.view !== undefined && !seesView(access, p.view)) throw new CoreError("not_found", `unknown view ${p.view}`);
+      return { findings: listFindings(ctx, p.id, { board: p.board, view: p.view, severity: p.severity }).filter(f => seesView(access, f.view)) };
+    },
+  }),
+  "canvas.check.run": op({
+    description: "Check boards now with the check plugins of the project's kind and return the findings: one board (in the view named, else your own changed copy or base) or, without board, every board you see. A plugin that is slow, fails or answers badly leaves one info finding and never blocks the others. Asks a pacer page that shows the canvas for layout reports first (up to 10 seconds); without one the findings say render.unverified. Needs the running service. Takes up to about 25 seconds per board.",
+    params: z.object({ id: projectId, board: boardId.optional(), view: view.optional() }),
+    handler: async (ctx, p, deps) => {
+      const access = requireProject(ctx, p.id);
+      if (p.view !== undefined && !seesView(access, p.view)) throw new CoreError("not_found", `unknown view ${p.view}`);
+      // Checks need the plugin host and the pages of the service: an executor in its own process never starts them.
+      if (!deps.inService && (ctx.env.PACER_WORK_GRANT || isExecutorSession(ctx))) throw new CoreError("not_allowed", "PACER_ROLE=executor: running the design checks is for the pacer service; ask the person or the planner to run them, and read the findings with canvas findings.");
+      const targets = p.board === undefined
+        ? scoped(access, projectState(ctx, p.id)).boards.filter(b => b.hash !== null && (p.view === undefined || b.view === p.view))
+        : [boardFor(ctx, { id: p.id, board: p.board, view: p.view }).board];
+      const checkers = projectCheckers(ctx, p.id).map(c => c.id);
+      if (checkers.length) {
+        // A few at a time: each waits for a page and for the plugins.
+        for (let i = 0; i < targets.length; i += 3) await Promise.all(targets.slice(i, i + 3).map(b => runChecks(ctx, p.id, b.id, b.view)));
+      } else {
+        await dropFindings(ctx, p.id);
+      }
+      const shown = new Set(targets.map(b => `${b.view}/${b.id}`));
+      return { checked: checkers.length ? targets.length : 0, checkers, findings: listFindings(ctx, p.id).filter(f => shown.has(`${f.view}/${f.board}`)) };
     },
   }),
   "canvas.board.revisions": op({

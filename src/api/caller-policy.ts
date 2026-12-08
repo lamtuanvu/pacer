@@ -5,6 +5,7 @@ import { RUN_GRANT_OPS, callerRunParticipant } from '../workflow/run-grant';
 import { isRunReadOp } from '../workflow/run-read';
 import { ApiError, type ApiErrorCode } from './client-types';
 import { assertCanvasCall } from './ops-canvas';
+import { PLUGIN_CALL_OPS } from './plugin-call-names';
 import { CoreError } from '../core/errors';
 import type { Ctx } from '../types';
 
@@ -62,7 +63,11 @@ export function assertCallerCanInvoke(ctx: Ctx, name: string, params: Record<str
   // so an executor shell (role or task worktree) is refused here, before it is sent.
   if (name === 'step.retry' || name === 'step.skip' || name === 'question.answer') throw new ApiError('not_allowed', 'PACER_ROLE=executor: answering workflow questions and retrying or skipping steps are for the person and the planner.');
   if (name.startsWith('plugin.ui.') || name.startsWith('plugin.settings.')) throw new ApiError('not_allowed', 'PACER_ROLE=executor: plugin UI and settings are for the app and the operator, not executor sessions.');
-  if (name === 'plugin.enable' && params.grant === true) throw new ApiError('not_allowed', 'PACER_ROLE=executor: executor sessions cannot grant plugin access.');
+  // Enabling, with or without a grant, undoes what the person chose: a grant outlives disabling, enabling ends a failing check plugin's hold on a board, and it installs the plugin's skills.
+  if (name === 'plugin.enable') throw new ApiError('not_allowed', 'PACER_ROLE=executor: enabling a plugin, and granting it access, is for the person; a plugin they turned off stays off.');
+  if (name === 'plugin.disable' || name === 'plugin.remove') throw new ApiError('not_allowed', 'PACER_ROLE=executor: turning plugins off or removing them is for the person; a check plugin that is off no longer holds a board back.');
+  if (name === 'plugin.tool.allow') throw new ApiError('not_allowed', 'PACER_ROLE=executor: allowing planner sessions to use plugin tools and commands is for the person.');
+  if (PLUGIN_CALL_OPS.includes(name) && !ctx.env.PACER_WORK_GRANT) throw new ApiError('not_allowed', 'PACER_ROLE=executor: an executor calls plugin tools and commands with its work grant.');
   if (name === 'dispatch.explain') throw new ApiError('not_allowed', 'PACER_ROLE=executor: route explanations are for planners and people; executors do not choose where work goes.');
   if (name === 'files.search') throw new ApiError('not_allowed', 'PACER_ROLE=executor: file search over registered repositories is for planners and people; work in your own worktree.');
   if (name === 'issue.import' || name === 'issue.search') throw new ApiError('not_allowed', 'PACER_ROLE=executor: issue import is for planners and people starting tasks; executors work from their brief.');

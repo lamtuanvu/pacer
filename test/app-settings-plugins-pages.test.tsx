@@ -32,6 +32,33 @@ test('Plugins cards show backed additions, permissions, states and only usable l
   for(const text of ['Install from file','Browse','Updates','Update to']) expect(html).not.toContain(text);
   expect(draw(<PluginsPage initialData={{plugins:[]}} initialSurfaces={{surfaces:[]}}/>)).toContain('No plugins installed.');
 });
+test('a plugin card names the tools, commands and skills it adds for agents',()=>{
+  const html=draw(<PluginsPage initialData={{plugins:[{...pluginFixture,ui:{activity:0,panelTabs:0,settings:0,status:0},contributes:['mcpTools','commands','agentSkill'],capabilities:[]}]}} initialSurfaces={{surfaces:[]}}/>);
+  for(const text of ['Tools for agents','Commands for agents','Skills for agents']) expect(html).toContain(text);
+  expect(html).not.toContain('No additional views');
+});
+test('a plugin card names the design checks of a canvas check plugin, and the grant prompt names them too',()=>{
+  const html=draw(<PluginsPage initialData={{plugins:[{...pluginFixture,ui:{activity:0,panelTabs:0,settings:0,status:0},contributes:['canvasCheck'],capabilities:[]}]}} initialSurfaces={{surfaces:[]}}/>);
+  expect(html).toContain('Design checks for canvas boards');
+  expect(html).not.toContain('No additional views');
+  const { agentCallableConsent } = require('../src/view-model/plugin-consent');
+  expect(agentCallableConsent({ canvasChecks: ['design'] })).toContain('Canvas kinds: design');
+});
+test('a check or skill plugin names its access instead of "No additional access", and a pending one says it in plain words',()=>{
+  const base={...pluginFixture,enabled:true,state:'idle' as const,ui:{activity:0,panelTabs:0,settings:0,status:0},capabilities:[],error:null};
+  const html=draw(<PluginsPage initialData={{plugins:[{...base,id:'fx-check',contributes:['canvasCheck']},{...base,id:'fx-skill',contributes:['agentSkill']}]}} initialSurfaces={{surfaces:[]}}/>);
+  expect(html).toContain('Read canvas boards and their shared files, to check them');
+  expect(html).toContain('Write skills into the folders of connected agents');
+  expect(html).not.toContain('No additional access');
+  const pending=draw(<PluginsPage initialData={{plugins:[{...base,id:'fx-check',enabled:false,state:'needs_grant' as const,contributes:['canvasCheck'],error:'needs a grant for design checks of canvas kind fx-kind'}]}} initialSurfaces={{surfaces:[]}}/>);
+  expect(pending).toContain('Needs your permission before it can run');
+  expect(pending).not.toContain('needs a grant for');
+});
+test("the grant prompt words a capability as the card does",()=>{
+  const { capabilityWord } = require('../app/src/screens/settings/plugin-presentation');
+  expect(capabilityWord('fs.tree')).toBe('Read and change files in folders pacer opens for a call');
+  expect(capabilityWord('some.future')).toBe('some.future');
+});
 test('missing optional native sibling is neutral and excluded from plugin attention',()=>{
   expect(isNativeSiblingMissing(missingNative)).toBe(true);
   expect(attentionState(missingNative)).toBe(false);

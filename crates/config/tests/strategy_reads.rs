@@ -74,7 +74,7 @@ fn plugin_dispatch_and_messaging_sections_normalize_and_reject_unknown_keys() {
     let path = std::path::Path::new("strategy.yaml");
     let base = json!({"planner":"codex","providers":{"codex":{}}});
     let mut raw = base.clone();
-    raw["plugins"] = json!({"policy":{"mode":"closed"},"disabled":["pacer-usage"],"installed":{"acme":{"version":"1.2.0","capabilities":["tasks.read"],"policy":true,"workflows":["demo"],"surfaces":[]}},"config":{"acme":{"region":"eu"}}});
+    raw["plugins"] = json!({"policy":{"mode":"closed"},"disabled":["pacer-usage"],"installed":{"acme":{"version":"1.2.0","capabilities":["tasks.read"],"policy":true,"workflows":["demo"],"mcpTools":["echo"],"commands":[],"agentSkills":["design"],"canvasChecks":["design"],"surfaces":[]}},"config":{"acme":{"region":"eu"}}});
     raw["dispatch"] = json!({});
     raw["messaging"] = json!({"rules":[{"effect":"deny","from_kind":"external"}]});
     let parsed = validate_strategy(&raw, path, "default").unwrap();
@@ -84,6 +84,20 @@ fn plugin_dispatch_and_messaging_sections_normalize_and_reject_unknown_keys() {
         parsed["plugins"]["installed"]["acme"]["workflows"],
         json!(["demo"])
     );
+    let acme = &parsed["plugins"]["installed"]["acme"];
+    assert_eq!(acme["mcpTools"], json!(["echo"]));
+    assert!(acme.get("commands").is_none());
+    assert_eq!(acme["agentSkills"], json!(["design"]));
+    assert_eq!(acme["canvasChecks"], json!(["design"]));
+    let mut unnamed = raw.clone();
+    unnamed["plugins"]["installed"]["acme"]["commands"] = json!([1]);
+    assert!(validate_strategy(&unnamed, path, "default").is_err());
+    let mut skills = raw.clone();
+    skills["plugins"]["installed"]["acme"]["agentSkills"] = json!([1]);
+    assert!(validate_strategy(&skills, path, "default").is_err());
+    let mut checks = raw.clone();
+    checks["plugins"]["installed"]["acme"]["canvasChecks"] = json!([1]);
+    assert!(validate_strategy(&checks, path, "default").is_err());
     assert!(
         parsed["plugins"]["installed"]["acme"]
             .get("surfaces")

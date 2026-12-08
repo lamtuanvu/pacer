@@ -33,10 +33,59 @@ use tokio::{
 /// SIGTERM-to-SIGKILL grace, as the TypeScript transport's `terminate`.
 pub const TERMINATE_GRACE: Duration = Duration::from_secs(2);
 
+/// How much of each end of a dropped line is kept, enough to find a JSON-RPC id.
+const DROPPED_END: usize = 256;
+
+/// The first and last bytes of a line over the limit.
+#[derive(Default)]
+struct DroppedEnds {
+    head: Vec<u8>,
+    tail: VecDeque<u8>,
+}
+
+impl DroppedEnds {
+    fn push(&mut self, byte: u8) {
+        if self.tail.len() == DROPPED_END {
+            self.tail.pop_front();
+        }
+        self.tail.push_back(byte);
+    }
+
+    /// The request this line answered, as the TypeScript host's `droppedReplyId` finds it:
+    /// `{"id":7,"result":...` or `...,"id":7}`. None when it was not a reply, or no id is there.
+    fn reply_id(&self) -> Option<u64> {
+        let head = String::from_utf8_lossy(&self.head);
+        let tail = self.tail.iter().copied().collect::<Vec<_>>();
+        let tail = String::from_utf8_lossy(&tail);
+        let start = ["\"result\"", "\"error\""]
+            .iter()
+            .filter_map(|key| head.find(key))
+            .min()
+            .map(|at| &head[..at])?;
+        if !start.trim_start().starts_with('{') || start.contains("\"method\"") {
+            return None;
+        }
+        id_after(start.rsplit_once("\"id\"").map(|(_, rest)| rest), ',')
+            .or_else(|| id_after(tail.rsplit_once("\"id\"").map(|(_, rest)| rest), '}'))
+    }
+}
+
+/// `: 7` then `end`, and nothing more unless `end` is a comma.
+fn id_after(rest: Option<&str>, end: char) -> Option<u64> {
+    let rest = rest?.trim_start().strip_prefix(':')?.trim_start();
+    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let after = rest[digits..].trim_start().strip_prefix(end)?;
+    (end == ',' || after.trim().is_empty())
+        .then(|| rest[..digits].parse().ok())
+        .flatten()
+}
+
+/// On [`ProcessError::TooLarge`], `dropped` holds the ends of the line that was dropped.
 async fn read_line_bounded(
     stream: &mut (impl AsyncRead + Unpin),
     line: &mut Vec<u8>,
     dropping: &mut bool,
+    dropped: &mut DroppedEnds,
 ) -> Result<Vec<u8>, ProcessError> {
     let mut byte = [0];
     loop {
@@ -62,11 +111,13 @@ async fn read_line_bounded(
             Ok(_) if !*dropping => {
                 line.push(byte[0]);
                 if line.len() > MAX_LINE_BYTES {
-                    line.clear();
+                    dropped.head = line[..DROPPED_END].to_vec();
+                    dropped.tail = line[line.len() - DROPPED_END..].iter().copied().collect();
+                    *line = Vec::new();
                     *dropping = true;
                 }
             }
-            Ok(_) => {}
+            Ok(_) => dropped.push(byte[0]),
             Err(error) => return Err(ProcessError::Unavailable(error.to_string())),
         }
     }
@@ -364,13 +415,19 @@ async fn read_frames(
     log: Option<PluginLog>,
 ) {
     let mut stdout = BufReader::new(stdout);
-    let (mut line, mut dropping) = (Vec::new(), false);
+    let (mut line, mut dropping, mut dropped) = (Vec::new(), false, DroppedEnds::default());
     loop {
-        let bytes = match read_line_bounded(&mut stdout, &mut line, &mut dropping).await {
+        let read = read_line_bounded(&mut stdout, &mut line, &mut dropping, &mut dropped);
+        let bytes = match read.await {
             Ok(bytes) => bytes,
             Err(ProcessError::TooLarge) => {
                 if let Some(log) = &log {
                     log.note_blocking(DROP_NOTE);
+                }
+                // The reply's call fails now, rather than at its deadline.
+                if let Some(id) = dropped.reply_id() {
+                    let error = rpc_error("too_large", "the plugin's reply is over 1 MiB".into());
+                    shared.reply(id, Err(error));
                 }
                 continue;
             }
@@ -865,6 +922,7 @@ fn known_capability(method: &str) -> bool {
         "hosts",
         "orca",
         "assistant.tool",
+        "fs.tree",
     ]
     .iter()
     .any(|capability| name == *capability || name.starts_with(&format!("{capability}.")))

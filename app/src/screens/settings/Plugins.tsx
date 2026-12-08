@@ -10,16 +10,18 @@ import { useDialogs } from "../../ds/useDialogs";
 import { useTaskContext, ErrorMessage } from "../task-shared";
 import { Feedback, useOperation, useResource } from "./shared";
 
-import { pluginPresentation, pluginIcon } from "./plugin-presentation";
+import { agentCallableConsent } from "../../../../src/view-model/plugin-consent";
+import { capabilityWord, pluginPresentation, pluginIcon } from "./plugin-presentation";
 import { usePluginSettingsStyles } from "./plugin-styles";
 
-type EnableResult = { state: string; needs?: string[]; surfaces?: SurfaceKind[] };
+type EnableResult = { state: string; needs?: string[]; surfaces?: SurfaceKind[]; mcpTools?: string[]; commands?: string[]; agentSkills?: string[]; canvasChecks?: string[] };
 const surfaceNames: Record<SurfaceKind, [string, string]> = {
   settings: ["a settings page", "settings pages"], activity: ["an activity-bar view", "activity-bar views"],
   panelTabs: ["a side-panel tab", "side-panel tabs"], status: ["a status-bar item", "status-bar items"],
 };
 const contributionNames: Record<string, string> = {
   diagnostic: "diagnostic checks", agentSession: "live agent sessions", observation: "usage readers", decision: "routing engines",
+  mcpTools: "tools agents can call", commands: "commands agents can call", agentSkill: "skills for connected agents", canvasCheck: "design checks of canvas boards",
 };
 function additions(plugin: PluginInfo): string | null {
   const parts = Object.entries(surfaceNames).flatMap(([kind, names]) => {
@@ -79,7 +81,9 @@ export function usePluginToggle(reload: () => void, loading = false) {
       if (enabled?.state === "needs_grant") {
         action.clear();
         const surfaces = (enabled.surfaces ?? []).map(kind => surfaceNames[kind][1]);
-        if (await dialogs.confirm(`${pluginPresentation(plugin).name} asks for:\n${(enabled.needs ?? []).map(name => `• ${name}`).join("\n") || "No capabilities"}${surfaces.length ? `\nAdds: ${surfaces.join(", ")}.` : ""}\nIt runs as you, with your access, until plugin sandboxing lands. Grant and enable?`, "Enable plugin", "Grant and enable")) {
+        const agents = agentCallableConsent(enabled);
+        const asks = [...(enabled.needs ?? []).map(capabilityWord), ...(agents ? [agents] : [])];
+        if (await dialogs.confirm(`${pluginPresentation(plugin).name} asks for:\n${asks.map(name => `• ${name}`).join("\n") || "No capabilities"}${surfaces.length ? `\nAdds: ${surfaces.join(", ")}.` : ""}\nIt runs as you, with your access, until plugin sandboxing lands. Grant and enable?`, "Enable plugin", "Grant and enable")) {
           await api.call("plugin.enable", { id: plugin.id, grant: true });
         } else return false;
       }

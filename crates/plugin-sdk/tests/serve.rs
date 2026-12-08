@@ -233,3 +233,113 @@ async fn workflow_definitions_is_served_with_the_generated_types() {
     drop(io);
     task.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn tool_command_and_canvas_check_are_served_with_the_generated_types() {
+    use pacer_plugin::types::{
+        CanvasCheckParams, CanvasCheckResult, CommandRunParams, CommandRunResult,
+        McpToolCallParams, McpToolCallResult,
+    };
+    let p = Plugin::new(manifest())
+        .mcp_tool_call(|params: McpToolCallParams, _c| async move {
+            Ok(serde_json::from_value::<McpToolCallResult>(json!({
+                "content": [{"type": "text", "text": format!("tool {}", params.name.as_str())}],
+                "isError": false,
+            }))
+            .unwrap())
+        })
+        .command_run(|params: CommandRunParams, _c| async move {
+            Ok(serde_json::from_value::<CommandRunResult>(json!({
+                "stdout": params.argv.iter().map(|a| a.as_str()).collect::<Vec<_>>().join(","),
+                "stderr": "",
+                "exitCode": 0,
+            }))
+            .unwrap())
+        })
+        .canvas_check(|params: CanvasCheckParams, _c| async move {
+            Ok(serde_json::from_value::<CanvasCheckResult>(json!({
+                "findings": [{
+                    "rule": "demo",
+                    "severity": "info",
+                    "message": params.board.file.as_str(),
+                }],
+            }))
+            .unwrap())
+        });
+    let (mut io, task) = start(p);
+    io.send(hello()).await;
+    io.next().await;
+    io.send(json!({"jsonrpc":"2.0","id":2,"method":"mcpTool.call","params":{"name":"echo","input":{},"caller":{"kind":"planner"}}})).await;
+    assert_eq!(io.next().await["result"]["content"][0]["text"], "tool echo");
+    io.send(json!({"jsonrpc":"2.0","id":3,"method":"command.run","params":{"name":"echo","argv":["a","b"],"caller":{"kind":"user"}}})).await;
+    assert_eq!(io.next().await["result"]["stdout"], "a,b");
+    io.send(
+        json!({"jsonrpc":"2.0","id":4,"method":"canvas.check","params":{
+        "project":{"id":"cnv_abcdefghij","name":"Site"},
+        "board":{"id":"home","file":"home.html"},
+        "hash":"h","projectPath":"/p","boardPath":"/p/home.html","assetsPath":null,"reports":[]}}),
+    )
+    .await;
+    assert_eq!(
+        io.next().await["result"]["findings"][0]["message"],
+        "home.html"
+    );
+    // A request that breaks the schema is refused before the handler runs.
+    io.send(json!({"jsonrpc":"2.0","id":5,"method":"mcpTool.call","params":{"name":"bad_name","input":{},"caller":{"kind":"planner"}}})).await;
+    assert!(io.next().await.get("error").is_some());
+    drop(io);
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_frame_over_one_mebibyte_is_refused_and_never_sent() {
+    let p = Plugin::new(manifest())
+        .handle("usage.read", |_p, _c| async {
+            Ok(json!("x".repeat(1 << 20)))
+        })
+        .handle("diagnostic.ping", |_p, c| async move {
+            c.progress.send(json!("x".repeat(1 << 20)));
+            let sent = c
+                .host
+                .call("capability.log", json!({"message": "x".repeat(1 << 20)}))
+                .await;
+            Ok(json!({"ok": true, "uptimeS": 0, "code": sent.unwrap_err().code}))
+        });
+    let (mut io, task) = start(p);
+    io.send(hello()).await;
+    io.next().await;
+    io.send(json!({"jsonrpc":"2.0","id":2,"method":"usage.read","params":{}}))
+        .await;
+    let reply = io.next().await;
+    assert_eq!(reply["id"], 2);
+    assert_eq!(reply["error"]["data"]["code"], "too_large");
+    // Neither the progress nor the request was sent: the reply is the next frame.
+    io.send(json!({"jsonrpc":"2.0","id":3,"method":"diagnostic.ping","params":{}}))
+        .await;
+    let reply = io.next().await;
+    assert_eq!(reply["id"], 3);
+    assert_eq!(reply["result"]["code"], "too_large");
+    drop(io);
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_frame_of_exactly_one_mebibyte_is_sent() {
+    let p = Plugin::new(manifest()).handle("usage.read", |p: Value, _c| async move {
+        let length = usize::try_from(p["length"].as_u64().unwrap()).unwrap();
+        Ok(json!("x".repeat(length)))
+    });
+    let (mut io, task) = start(p);
+    io.send(hello()).await;
+    io.next().await;
+    // The envelope around the text, and the newline.
+    let room = (1 << 20) - r#"{"id":2,"jsonrpc":"2.0","result":""}"#.len() - 1;
+    io.send(json!({"jsonrpc":"2.0","id":2,"method":"usage.read","params":{"length": room}}))
+        .await;
+    assert_eq!(io.next().await["result"].as_str().unwrap().len(), room);
+    io.send(json!({"jsonrpc":"2.0","id":2,"method":"usage.read","params":{"length": room + 1}}))
+        .await;
+    assert_eq!(io.next().await["error"]["data"]["code"], "too_large");
+    drop(io);
+    task.await.unwrap().unwrap();
+}

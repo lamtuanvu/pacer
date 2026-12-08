@@ -1,3 +1,4 @@
+import { NOT_A_REGULAR_FILE } from "../../packages/plugin-sdk/src/install/plan";
 import { plannerPrivatePath } from "./planner-private-paths";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, resolve, sep } from "node:path";
@@ -61,6 +62,26 @@ function plannerEnvironment(env: Readonly<Record<string, string | undefined>>): 
 }
 
 /** Host-only owner. Peer admission never revokes the retained compensation pins. */
+/**
+ * A plugin skill file (`skills/<name>/SKILL.md`, never pacer's own) where the person has something pacer must not
+ * read or write: a link (the file's or its folder's), a directory, a special file, or a file with several links.
+ * Only the two path parts under `skills/` are looked at; links above that (a dotfile-managed harness folder) are
+ * judged as before. Missing is not blocked.
+ */
+export function notRegularSkillFile(path: string): boolean {
+  if (!/\/skills\/(?!pacer\/)[a-z0-9][a-z0-9-]{1,63}\/SKILL\.md$/.test(path)) return false;
+  const odd = (target: string, want: "dir" | "file"): boolean => {
+    try {
+      const stat = lstatSync(target);
+      return stat.isSymbolicLink() || (want === "dir" ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return false;
+      throw error;
+    }
+  };
+  return odd(dirname(path), "dir") || odd(path, "file");
+}
+
 export class PlannerResources {
   private readonly context: Ctx;
   private readonly settlementDeadline: number;
@@ -352,6 +373,7 @@ export class PlannerResources {
     if (!this.permits(path) || !declaredPath(peer, scopes, path))
       deny("planner source outside selected root or declared scope");
     this.assertFileRoots();
+    if (method === "capability.fs.read" && notRegularSkillFile(path)) return { text: NOT_A_REGULAR_FILE, mode: 0o600 };
     this.captureDirectories(dirname(path));
     let parent = path;
     for (;;) {

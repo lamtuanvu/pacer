@@ -55,3 +55,13 @@ test("doctor shows host requirements only for protocol refusals, without duplica
   expect(refused.out).toContain("needs host ^0");
   expect(refused.out.match(/needs host/g)).toHaveLength(1);
 }, 20000);
+
+test("pacer plugin tools with no on or off, or too many arguments, says what is wrong in one line", async () => {
+  const ctx = home();
+  for (const [args, text] of [[["tools", "fx-good"], "say on or off"], [["tools", "fx-good", "maybe"], "is not on or off"], [["tools", "fx-good", "on", "extra"], "too many arguments"]] as const) {
+    const r = await pluginsCmd([...args], ctx);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain(text);
+    expect(r.err.trim().split("\n")).toHaveLength(1);
+  }
+});

@@ -25,9 +25,15 @@ export interface CanvasIndex {
   boards: BoardEntry[];
   sections?: { id: string; title: string }[];
   assets?: string;
+  /** The canvas kind the project is for (a plugin's `canvasCheck` kind id); only the plugin that names the kind gives it meaning. */
+  kind?: string;
+  /** The design system's linked source and its hash when `system/` was generated from one (written by a plugin's tools). */
+  system?: { source?: string; sourceHash?: string };
 }
 
 const BOARD_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** The grammar of a plugin id, which a kind id shares (`pluginName` in plugins/tools-protocol.ts). */
+const KIND_ID = /^[a-z0-9][a-z0-9-]{1,63}$/;
 
 const boardSchema = z.object({
   id: z.string().regex(BOARD_ID, "board id must match /^[a-z0-9][a-z0-9-]{0,63}$/"),
@@ -52,6 +58,11 @@ export const canvasIndexSchema = z.object({
   boards: z.array(boardSchema),
   sections: z.array(z.object({ id: z.string(), title: z.string() })).optional(),
   assets: z.string().optional(),
+  kind: z.string().regex(KIND_ID, "kind must be 2-64 lowercase letters, digits and hyphens").optional(),
+  system: z.object({
+    source: z.string().min(1).max(1024).refine(s => !s.includes("\0"), "source must not contain NUL").optional(),
+    sourceHash: z.string().min(1).max(128).optional(),
+  }).optional(),
 }).superRefine((value, ctx) => {
   const ids = new Set<string>();
   value.boards.forEach((board, i) => {

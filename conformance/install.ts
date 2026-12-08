@@ -4,12 +4,23 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 
 export const RUST_FIXTURES = ["rust-good", "rust-slow", "rust-crasher", "rust-workflow"] as const;
-export const FIXTURES = [...RUST_FIXTURES, "good", "slow", "crasher", "undeclared", "over-privileged", "old-protocol", "observations", "host-runner", "executor", "serial", "reentrant", "claims", "ui", "identity-sign", "pairing", "bad-manifest", "mismatch", "shadow", "workflow"] as const;
+export const FIXTURES = [...RUST_FIXTURES, "good", "slow", "crasher", "undeclared", "over-privileged", "old-protocol", "observations", "host-runner", "executor", "serial", "reentrant", "claims", "ui", "identity-sign", "pairing", "bad-manifest", "mismatch", "shadow", "workflow", "tools"] as const;
 export type FixtureName = (typeof FIXTURES)[number];
 const FOLDER_IDS: Partial<Record<FixtureName, string>> = { "bad-manifest": "fx-bad", mismatch: "fx-mismatch" };
 let rustBuilt = false;
 const repo = join(import.meta.dir, "..");
 const root = join(import.meta.dir, "fixtures");
+
+export const EXAMPLE_TOOLS = "pacer-example-tools";
+/** Build plugins/examples/pacer-example-tools and place it as its README says. */
+export async function installExampleTools(pluginsDir: string): Promise<void> {
+  const source = join(repo, "plugins/examples", EXAMPLE_TOOLS), dir = join(pluginsDir, EXAMPLE_TOOLS);
+  mkdirSync(join(dir, "dist"), { recursive: true });
+  copyFileSync(join(source, "pacer-plugin.json"), join(dir, "pacer-plugin.json"));
+  const built = await Bun.build({ entrypoints: [join(source, "index.ts")], target: "bun", outdir: join(dir, "dist"), naming: "main.js" });
+  if (!built.success) throw new AggregateError(built.logs, `${EXAMPLE_TOOLS} build failed`);
+  chmodSync(join(dir, "dist", "main.js"), 0o755);
+}
 
 /** Copy a fixture into <pluginsDir>/<id>/ as an installed plugin. Returns the folder. */
 export function installFixture(name: FixtureName, pluginsDir: string, overrides: { manifest?: Record<string, unknown>; fixture?: Record<string, unknown> } = {}): string {

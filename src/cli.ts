@@ -541,7 +541,7 @@ function isParticipantRead(cmd: string, args: string[], ctx: Ctx): boolean {
   if ((orchestrator || ctx.env.PACER_WORK_GRANT) && !ctx.env.PACER_ASSISTANT_GRANT && isUserPlannerHook(cmd, rest))
     return {code:0,out:"",err:""};
   const exempt = isAttemptPlumbing(cmd, rest, ctx) || isPlannerGuard(cmd, rest, ctx);
-  if (ctx.env.PACER_WORK_GRANT && !exempt && !["dispatch", "mcp", "api", "review"].includes(cmd)
+  if (ctx.env.PACER_WORK_GRANT && !exempt && !["dispatch", "mcp", "api", "review", "x"].includes(cmd)
     && !(cmd === "guard" && ctx.env.PACER_ENFORCEMENT_MODE === "strict" && !!ctx.env.PACER_ENFORCEMENT_TOKEN)
     && !(isStepReport(cmd, rest) && verifiedStepWorker(ctx))
     && !isParticipantRead(cmd, rest, ctx))

@@ -394,7 +394,7 @@ fn valid_settings(schema: Option<&Value>) -> bool {
     true
 }
 
-/// Use generated 1.10.0 wire types; preserve the TypeScript schema's defaults.
+/// Use generated 1.13.0 wire types; preserve the TypeScript schema's defaults.
 pub fn parse_manifest(raw: Value) -> Result<ParsedManifest, ManifestError> {
     let mut raw = raw;
     let object = raw
@@ -506,6 +506,11 @@ pub fn parse_manifest(raw: Value) -> Result<ParsedManifest, ManifestError> {
             "assistant.tool requires host >=1.11.0".into(),
         ));
     }
+    if has_capability("fs.tree") && !floor_at_least([1, 13, 0]) {
+        return Err(ManifestError::Invalid(
+            "a manifest with the fs.tree capability sets host to >=1.13.0".into(),
+        ));
+    }
     let assistant_reply = contributes
         .and_then(|points| points.get("assistant"))
         .and_then(|value| value.get("reply"))
@@ -516,6 +521,15 @@ pub fn parse_manifest(raw: Value) -> Result<ParsedManifest, ManifestError> {
             "assistant reply requires host >=1.11.0".into(),
         ));
     }
+    for point in ["mcpTools", "commands", "canvasCheck", "agentSkill"] {
+        if has_point(point) && !floor_at_least([1, 13, 0]) {
+            return Err(ManifestError::Invalid(format!(
+                "a manifest with contributes.{point} sets host to >=1.13.0"
+            )));
+        }
+    }
+    let plugin_id = object.get("id").and_then(Value::as_str).unwrap_or_default();
+    contributions::validate(plugin_id, contributes).map_err(ManifestError::Invalid)?;
     if has_capability("identity.sign") && !floor_at_least([1, 4, 0]) {
         return Err(ManifestError::Invalid(
             "identity.sign requires host >=1.4.0".into(),
@@ -598,5 +612,6 @@ pub fn parse_manifest(raw: Value) -> Result<ParsedManifest, ManifestError> {
     })
 }
 
+mod contributions;
 #[cfg(test)]
 mod tests;

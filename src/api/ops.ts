@@ -55,6 +55,7 @@ import { sessionOps } from "./ops-session";
 import { msgOps } from "./ops-msg";
 import { workflowOps } from "./ops-workflow";
 import { canvasOps } from "./ops-canvas";
+import { pluginToolOps } from "./ops-plugin-tools";
 import { canvasCommentOps } from "./ops-canvas-comments";
 import { terminalOps } from "./ops-terminal";
 import { assistantOps } from "./ops-assistant";
@@ -110,6 +111,8 @@ export interface OpDeps {
    * request fields; the HTTP service sets `human` only for a bearer request that also presents a valid app session.
    */
   participant?: string;
+  /** Set only by the running service for a request it answers. It holds the one plugin host that plugin tools run on. */
+  inService?: true;
   usageRefreshDone?: () => Promise<void>;
   desktopUpdates?: DesktopUpdateRuntime;
   onboardingRoute?: import("../onboarding/try").TryDeps["route"];
@@ -281,7 +284,7 @@ export const OPS: Record<string, OpDef> = {
         description: OPS[p.name].description, params: z.toJSONSchema(OPS[p.name].params) };
     },
   }),
- ...sessionOps, ...msgOps, ...workflowOps, ...canvasOps, ...canvasCommentOps, ...terminalOps, ...desktopOps, ...assistantOps, ...discoveryOps,
+ ...sessionOps, ...msgOps, ...workflowOps, ...canvasOps, ...canvasCommentOps, ...pluginToolOps, ...terminalOps, ...desktopOps, ...assistantOps, ...discoveryOps,
   ...desktopUpdateOps, ...desktopReconciliationOps,
   "project.strategy.list": op({
     description: "List repository executor overrides, including policies for absent checkouts.", params: z.object({}),
@@ -693,7 +696,7 @@ export const OPS: Record<string, OpDef> = {
   "apps.remove": op({ description: "Remove pacer's own integration from a host app. Never touches other plugins. Concurrent removes are arbitrated by Orca; pacer keeps no state of its own for them.", params: z.object({ id: z.string().min(1).max(64) }), handler: (ctx, p) => apps.removeApp(ctx, p.id) }),
 
   "plugin.list": op({ description: "Discovered plugins with state, capabilities, grants and pid; starts nothing.", params: z.object({}), handler: ctx => plugins.list(ctx) }),
-  "plugin.enable": op({ description: "Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow names) until called with grant: true.", params: z.object({ id: pluginId, grant: z.boolean().optional() }), handler: (ctx, p) => mutation(ctx, "plugins", () => plugins.enable(ctx, p.id, p.grant ?? false)) }),
+  "plugin.enable": op({ description: "Enable a plugin. An installed plugin without a matching grant returns needs_grant with its capability set (and any UI surfaces or contributed workflow, tool, command and skill names) until called with grant: true.", params: z.object({ id: pluginId, grant: z.boolean().optional() }), handler: (ctx, p) => mutation(ctx, "plugins", () => plugins.enable(ctx, p.id, p.grant ?? false)) }),
   "plugin.disable": op({ description: "Stop a plugin and record it as disabled.", params: z.object({ id: pluginId }), handler: (ctx, p) => mutation(ctx, "plugins", () => plugins.disable(ctx, p.id)) }),
   "plugin.remove": op({ description: "Disable an installed plugin, delete its folder and forget its grant. Bundled plugins return not_allowed.", params: z.object({ id: pluginId }), handler: (ctx, p) => mutation(ctx, "plugins", () => plugins.remove(ctx, p.id)) }),
   "plugin.doctor": op({ description: "Start enabled plugins if idle and ping each with a 5 s deadline; report protocol versions, served extension points, restarts and errors.", params: z.object({ id: pluginId.optional() }), handler: (ctx, p) => plugins.doctor(ctx, p.id) }),
