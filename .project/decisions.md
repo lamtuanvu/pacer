@@ -104,7 +104,7 @@ Draft-readiness clarification in the same proposed amendment: require current re
 
 ### Rust clean build decisions, 2026-12-08
 
-@lamtuanvu accepted the clean build ("Yes, clean build": build the Rust product on `rust/build`, cut over once, no hybrid releases) and, after the core loop design, made these eight decisions in conversation. Each is a decision of direction; the rule changes that follow from them are proposed in amendment 0.30.0 and take effect only when the maintainer merges that PR.
+@lamtuanvu accepted the clean build ("Yes, clean build": build the Rust product on `rust/build`, cut over once, no hybrid releases) and, after the core loop design, made these decisions in conversation. Each is a decision of direction; the rule changes that follow from them are proposed in amendment 0.30.0 and take effect only when the maintainer merges that PR.
 
 1. **Amendments A1 to A4 accepted in direction (in force only when the amendment PR is merged).** RUST-7 is replaced by design-led ports with explicit FIX and DROP lists (A1); compiled-in first-party adapters are allowed beside P13 and ARCH-12 (A2); a scoped RUST-3 exception covers the gated `posix_spawn` attempt launch (A3); a scoped SEC-5 exception covers the acceptance check authored by the delegating caller (A4). They are proposed together in one governance PR on `rust/build`.
 2. **Agent harnesses are driven over structured protocols, not a terminal.** In the maintainer's words: "use claude sdk, codex server, ACP for interacting with agent harness". Delegated attempts use the Claude Code stream-json control protocol, the Codex app-server and ACP through one `AgentDriver` trait. ADR 2026-10-28 (interactive default launch) is superseded for delegated attempts (A6).
@@ -114,6 +114,7 @@ Draft-readiness clarification in the same proposed amendment: require current re
 6. **No rollback.** In the maintainer's words: "no rollback. go forward". There is no path back to a TypeScript release after cutover. The Rust store imports TypeScript task files once and never writes them again (A5).
 7. **Policy plugins core-off.** With a policy plugin installed and no way to run it, closed mode fails closed (delegate and review return `unavailable`; queued work holds) and open mode warns. The host never supplies a permissive default policy (A2).
 8. **`agy` runners are excluded.** In the maintainer's words: "Exclude agy". The `agy` executor has none of the three structured protocols of decision 2, so it is excluded from the Rust build with a clear message ("agy has no structured agent protocol; not available in this build"). No one-shot exec driver is built. Revisit only if `agy` ships ACP. This resolves OD-18.
+9. **The task store may merge into `rust/build` before amendment 0.30.0 is merged.** In the maintainer's words, asked whether the task store may merge into `rust/build` before the governance PR: "Yes, merge first". Scope: the Rust task store owner, which already implements A5 (no JSON task-file writes) and the `needs_input` settle-time fix. It applies to the `rust/build` integration branch only; nothing reaches `main` or a release under it, and A5 is still in force only when the amendment is merged.
 
 ## Exceptions
 
