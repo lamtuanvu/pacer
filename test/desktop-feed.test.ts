@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpDir } from "./helpers";
-import { buildDesktopFeed, desktopAssetName, desktopDiskImageName, publishDesktopRelease, verifyUpdateSignature, DESKTOP_ARCHES, DESKTOP_FEED_FILE, DESKTOP_FEED_URL, DESKTOP_FEED_URLS, type DesktopChannel, type DesktopReleaseOptions } from "../scripts/release/desktop-feed";
+import { buildDesktopFeed, desktopAssetName, desktopDiskImageName, publishDesktopRelease, verifyUpdateSignature, DESKTOP_ARCHES, DESKTOP_FEED_FILE, DESKTOP_FEED_FILE_2, DESKTOP_FEED_URL, DESKTOP_FEED_URLS, type DesktopChannel, type DesktopReleaseOptions } from "../scripts/release/desktop-feed";
 
 function signingFixture() {
   const keys = generateKeyPairSync("ed25519"), id = Buffer.from("fixture1");
@@ -32,14 +32,16 @@ function fixture(version = "1.2.3") {
     verifyDiskImage: async (_bytes, arch) => ({ schema: 1, version, arch, bundleId: "dev.pacer.desktop.fixture", protocolMajors: [3], admissionProtocol: 1, nativeTransportAbi: 1, rollbackCompatible: true, fixture: true, appTree: "a".repeat(64) }),
   };
   let promotions = 0;
+  const mirrored: string[] = [];
   const assets = new Map<string, Uint8Array>();
   let head = "original", feed: string | null = null;
   const publisher = { mode: "fixture" as const, readAsset: async (name: string) => assets.get(name) ?? null,
     createAsset: async (name: string, bytes: Uint8Array) => { if (assets.has(name)) throw Error("exists"); assets.set(name, bytes); },
     readFeed: async () => ({ head, feed }),
     compareAndSwap: async (expected: string | null, next: string) => { if (expected !== head) throw Error("conflict"); promotions++; head = "promoted"; feed = next; },
+    mirrorFeed: async (next: string) => { mirrored.push(next); },
   };
-  return { dir, signing, options, publisher, assets, promotions: () => promotions };
+  return { dir, signing, options, publisher, assets, promotions: () => promotions, mirrored };
 }
 
 test("version-bound minisign verification rejects tampering and version relabeling", () => {
@@ -256,4 +258,36 @@ test("identical nightly retry is a no-op", async () => {
   await publishDesktopRelease(f.dir, NIGHTLY, f.publisher, f.options, "nightly");
   expect(f.promotions()).toBe(1);
   expect(await f.publisher.readFeed()).toEqual(before);
+});
+
+test("the second-generation feed mirrors every promotion, and a retry completes a missed mirror", async () => {
+  const f = fixture();
+  let failOnce = true;
+  const flaky = { ...f.publisher, mirrorFeed: async (next: string) => { if (failOnce) { failOnce = false; throw Error("mirror lost"); } await f.publisher.mirrorFeed(next); } };
+  await expect(publishDesktopRelease(f.dir, "1.2.3", flaky, f.options)).rejects.toThrow("mirror lost");
+  expect(f.promotions()).toBe(1); expect(f.mirrored).toEqual([]);
+  // The first-generation feed is already promoted; the rerun must still write the mirror.
+  await publishDesktopRelease(f.dir, "1.2.3", flaky, f.options);
+  expect(f.promotions()).toBe(1);
+  expect(f.mirrored).toEqual([(await f.publisher.readFeed()).feed!]);
+  // A refused promotion never reaches the mirror.
+  const g = fixture();
+  await expect(publishDesktopRelease(g.dir, "1.2.3", { ...g.publisher, readFeed: async () => ({ head: "newer", feed: '{"version":"2.0.0"}' }) }, g.options)).rejects.toThrow("downgrade");
+  expect(g.mirrored).toEqual([]);
+});
+
+test("the local publisher writes stable-2.json beside stable.json with the same document", async () => {
+  const { localFixturePublisher } = await import("../scripts/release/desktop-publisher");
+  const f = fixture(), root = tmpDir();
+  try {
+    const publisher = await localFixturePublisher(root, "1.2.3");
+    await publishDesktopRelease(f.dir, "1.2.3", publisher, f.options);
+    const first = feedGit(root, "show", "desktop-updates:stable.json");
+    expect(feedGit(root, "show", `desktop-updates:${DESKTOP_FEED_FILE_2.stable}`)).toBe(first);
+    const document = JSON.parse(first);
+    // The Tauri static format: a version and, per target, a url and a signature.
+    expect(typeof document.version).toBe("string");
+    expect(Object.keys(document.platforms).sort()).toEqual(["darwin-aarch64", "darwin-x86_64"]);
+    for (const target of Object.values(document.platforms) as { url: string; signature: string }[]) { expect(target.url).toStartWith("https://"); expect(target.signature.length).toBeGreaterThan(0); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
