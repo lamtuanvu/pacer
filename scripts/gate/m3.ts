@@ -36,7 +36,7 @@ const LABELS: Record<RowId, string> = {
   selective: "Selective operations in the M2 ledger",
   forward_terms: "HEURISTIC, reported only: router terms that hand an operation to TypeScript (omissions listed below the table)",
   forward_unclassified: "HEURISTIC, reported only: forward and Core-unavailable sites in crates/server outside the two doors",
-  proxy_forward: "proxy::forward call sites in Rust",
+  proxy_forward: "proxy::forward( call sites in Rust, plus callers beyond the first of each fn holding one (closures are not followed)",
   internal_http: "distinct /_internal HTTP routes in src/serve/http.ts",
   internal_stdio: "distinct _internal stdio methods in src/api/stdio.ts",
   stdio_ts_methods: "stdio snapshot and subscribe answered in TypeScript",
@@ -76,7 +76,8 @@ export const FORWARD_TERMS_NOTE =
   + "Function pointers, `pub use` re-exports and functions whose name is defined twice are not followed. "
   + "Both forwarding rows are a name-matched text heuristic, known to undercount on duplicate fn names, glob imports of `proxy` "
   + "and Core writers bound via `.lock()`: they are reported, not ratcheted (`--ratchet-heuristic` ratchets them). "
-  + "The enforced forwarding measures are `selective` and `proxy_forward`.";
+  + "The enforced forwarding measures are `selective` and `proxy_forward`. "
+  + "`proxy_forward` follows wrapper fns by name (callers beyond the first count); closures and the ambiguous route handler `handle` are not followed.";
 
 interface Counted { hits: Hit[]; count: number; absent?: boolean }
 interface Named extends Hit { name: string }
@@ -258,21 +259,65 @@ function proxyIndirections(file: string, masked: string): string | null {
   return null;
 }
 
+interface FnDef { name: string; open: number; close: number }
+
+function fnDefs(masked: string): FnDef[] {
+  const defs: FnDef[] = [];
+  for (const m of masked.matchAll(/\bfn\s+(\w+)/g)) {
+    const block = braceBlock(masked, m.index!);
+    if (block && !masked.slice(m.index!, block[0]).includes(";")) defs.push({ name: m[1]!, open: block[0], close: block[1] });
+  }
+  return defs;
+}
+
+const innermost = (defs: FnDef[], at: number): FnDef | undefined =>
+  defs.filter(d => d.open < at && at < d.close).sort((x, y) => y.open - x.open)[0];
+
+/**
+ * Wrapper names that the real tree defines more than once and calls (the route handler `handle`, whose callers
+ * cannot be told from other `handle` calls). They are neither counted nor an error: a documented residual.
+ */
+const AMBIGUOUS_WRAPPERS = new Set(["handle"]);
+
+/**
+ * Sites are `proxy::forward(` occurrences. A fn (free or method, by name) whose body holds a site and that is called
+ * from c > 1 places adds c - 1: moving the nine forwards of a router behind one wrapper cannot read lower, and a new
+ * caller of an existing wrapper raises the row. A wrapper name defined twice with a caller is an error. Closures are
+ * not followed (documented residual).
+ */
 function proxyForward(root: string): Counted {
   const hits: Hit[] = [];
   const files = rustFiles(root, "crates/**/src/**/*.rs");
+  const scanned: { file: string; masked: string; lines: string[]; defs: FnDef[] }[] = [];
+  const wrappers = new Map<string, { file: string; line: number }>();
   for (const { file, text } of files) {
     const masked = maskRust(text);
     const banned = proxyIndirections(file, masked);
     if (banned) throw new GateError(`proxy_forward: ${banned}`);
     const lines = text.split("\n");
-    const starts: number[] = [0];
-    for (let i = 0; i < masked.length; i++) if (masked[i] === "\n") starts.push(i + 1);
+    const defs = fnDefs(masked);
+    scanned.push({ file, masked, lines, defs });
+    const lineOf = (at: number) => masked.slice(0, at).split("\n").length;
     for (const m of masked.matchAll(/proxy::forward\s*\(/g)) {
-      let line = starts.findIndex((st, i) => st <= m.index! && (starts[i + 1] ?? Infinity) > m.index!);
-      line = line < 0 ? 0 : line;
-      hits.push({ file, line: line + 1, text: (lines[line] ?? "").trim() });
+      const line = lineOf(m.index!);
+      hits.push({ file, line, text: (lines[line - 1] ?? "").trim() });
+      const owner = innermost(defs, m.index!);
+      if (owner && !wrappers.has(owner.name)) wrappers.set(owner.name, { file, line: lineOf(owner.open) });
     }
+  }
+  const defCount = new Map<string, number>();
+  for (const { defs } of scanned) for (const d of defs) defCount.set(d.name, (defCount.get(d.name) ?? 0) + 1);
+  for (const [name, where] of wrappers) {
+    const re = new RegExp(`(?<![\\w])(?<!\\bfn\\s+)${name}\\s*\\(`, "g");
+    let callers = 0;
+    for (const { masked, defs } of scanned) {
+      for (const m of masked.matchAll(re)) if (innermost(defs, m.index!)?.name !== name) callers++;
+    }
+    if (AMBIGUOUS_WRAPPERS.has(name)) continue;
+    if (callers > 0 && (defCount.get(name) ?? 0) > 1) {
+      throw new GateError(`proxy_forward: fn ${name} holds a proxy::forward( site, is defined more than once and has ${callers} caller(s); rename so the gate can count its callers`);
+    }
+    for (let i = 1; i < callers; i++) hits.push({ file: where.file, line: where.line, text: `fn ${name} wraps proxy::forward( and has ${callers} callers` });
   }
   return perFileHit(hits, files.length);
 }

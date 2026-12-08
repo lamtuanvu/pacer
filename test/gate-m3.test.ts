@@ -409,6 +409,27 @@ test("a new forward through an aliased import cannot hide: the row errors and --
   expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
 });
 
+test("proxy_forward follows wrapper fns: nine callers read as nine sites, a new caller raises it, one caller adds nothing", () => {
+  const nine = Array.from({ length: 9 }, (_, i) => `async fn a${i}(r: R){ proxy::forward(r).await }\n`).join("");
+  expect(count(proxyTree(nine), "proxy_forward")).toBe(9);
+  const calls = (n: number) => Array.from({ length: n }, (_, i) => `async fn a${i}(r: R){ forward_core(r).await }\n`).join("");
+  const wrapper = "async fn forward_core(r: R){ proxy::forward(r).await }\n";
+  expect(count(proxyTree(wrapper + calls(9)), "proxy_forward")).toBeGreaterThanOrEqual(9);
+  expect(count(proxyTree(calls(9), { "crates/server/src/serve/core_fwd.rs": wrapper }), "proxy_forward")).toBeGreaterThanOrEqual(9);
+  expect(count(proxyTree(wrapper + calls(2)), "proxy_forward")).toBe(2);
+  expect(count(proxyTree(wrapper + calls(3)), "proxy_forward")).toBe(3);
+  expect(count(proxyTree(wrapper + calls(1)), "proxy_forward")).toBe(1);
+  // Recursion does not count as a caller.
+  expect(count(proxyTree("async fn f(r: R){ proxy::forward(r).await; f(r).await }\n"), "proxy_forward")).toBe(1);
+});
+
+test("proxy_forward is an error for a wrapper whose name is defined twice and called", () => {
+  const wrapper = "async fn forward_core(r: R){ proxy::forward(r).await }\n";
+  const root = proxyTree("async fn a(r: R){ forward_core(r).await }\n" + wrapper, { "crates/server/src/serve/other.rs": "fn forward_core(x: u8) {}\n" });
+  expect(rowOf(root, "proxy_forward").error).toContain("rename so the gate can count its callers");
+  expect(rowOf(proxyTree(wrapper, { "crates/server/src/serve/other.rs": "fn forward_core(x: u8) {}\n" }), "proxy_forward").error).toBeUndefined();
+});
+
 test("core_bridge_sync finds nested files and bundled_ts tolerates async and a line break", () => {
   expect(count(tree({ "crates/core-bridge/src/a_sync.rs": "", "crates/core-bridge/src/x/b_sync.rs": "" }), "core_bridge_sync")).toBe(2);
   expect(count(tree({ "plugins/bundled.ts": 'x({main: async () => import("./a")}, {main: () =>\n  import("./b")}, {main: () => import("./c")})\n' }), "bundled_ts")).toBe(3);

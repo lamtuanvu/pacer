@@ -48,7 +48,7 @@ Reported only, never failing: `forward_terms` and `forward_unclassified` (a name
 known to undercount on duplicate function names, glob imports of `proxy` and Core writers bound via `.lock()`; ratchet
 them with `--ratchet-heuristic`), and the TypeScript rows `src_ts_lines` and `catalog_unregistered` (`--ratchet-ts`).
 
-`proxy_forward` counts the call form `proxy::forward(`; importing `forward`, aliasing or globbing `proxy`, wrapping `forward` in proxy.rs or naming it in a `macro_rules!` is an ERROR, so call it as `proxy::forward(` at each site.
+`proxy_forward` counts the call form `proxy::forward(`; importing `forward`, aliasing or globbing `proxy`, wrapping `forward` in proxy.rs or naming it in a `macro_rules!` is an ERROR, so call it as `proxy::forward(` at each site. A helper fn that holds a `proxy::forward(` site adds one for each caller beyond its first (closures are not followed), and a helper whose name is defined twice and is called is an ERROR: rename it.
 
 If a change must raise an enforced row on purpose, put a trailer in a commit message in the pull request:
 
