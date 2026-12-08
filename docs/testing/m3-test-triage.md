@@ -18,16 +18,16 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
-| `binary-e2e` | 20 | 17 | 3 | 6279 |
-| `src-unit` | 1104 | 1010 | 94 | 182349 |
-| `kept` | 396 | 283 | 113 | 43524 |
-| `parity` | 166 | 153 | 13 | 32853 |
-| `plugin` | 49 | 42 | 7 | 10281 |
-| **Total** | 1735 | 1505 | 230 | 275286 |
+| `binary-e2e` | 20 | 17 | 3 | 6271 |
+| `src-unit` | 1105 | 1010 | 95 | 182400 |
+| `kept` | 397 | 283 | 114 | 43540 |
+| `parity` | 167 | 154 | 13 | 33147 |
+| `plugin` | 49 | 42 | 7 | 10237 |
+| **Total** | 1738 | 1506 | 232 | 275595 |
 
 Data files: 293 in 61 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
-Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
+Code files that reach `src/` transitively: 1428, of which 116 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
 ## Code files
 
@@ -469,6 +469,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/core-lock.test.ts` | test | `src-unit` | src | 100 | 1 | yes | core |
 | `test/core-log-diff.test.ts` | test | `src-unit` | src | 108 | 3 | yes | core |
 | `test/core-opencode-setup.test.ts` | test | `src-unit` | src | 164 | 5 | yes | core |
+| `test/core-ready.ts` | support | `kept` | none | 16 | 0 | no | core |
 | `test/core-runner-models-set-many.test.ts` | test | `src-unit` | src | 138 | 3 | yes | core |
 | `test/core-runners.test.ts` | test | `src-unit` | src | 67 | 5 | yes | core |
 | `test/core-secrets-environ.test.ts` | test | `parity` | parity | 69 | 1 | yes | core |
@@ -707,6 +708,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/fixtures/protocol-v2/capture.ts` | support | `src-unit` | src | 63 | 6 | yes | capture |
 | `test/fixtures/protocol-v2/characterize.ts` | support | `src-unit` | src | 467 | 4 | yes | characterize |
 | `test/fixtures/pump-checkpoint-worker.ts` | support | `src-unit` | src | 22 | 3 | yes | pump |
+| `test/fixtures/remote-direct.ts` | support | `src-unit` | src | 51 | 2 | yes | remote |
 | `test/fixtures/remote-eligibility.ts` | support | `src-unit` | src | 29 | 1 | yes | remote |
 | `test/fixtures/repo-filter-browser.tsx` | support | `src-unit` | src | 31 | 1 | yes | repo |
 | `test/fixtures/runner-check-core.ts` | support | `src-unit` | src | 59 | 6 | yes | runner |
@@ -1004,7 +1006,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/mode-hold.test.ts` | test | `src-unit` | src | 33 | 6 | yes | mode |
 | `test/models-agent-listings.test.ts` | test | `src-unit` | src | 167 | 4 | yes | models |
 | `test/models-available.test.ts` | test | `src-unit` | src | 133 | 2 | yes | models |
-| `test/native-account-list-parity.test.ts` | test | `parity` | parity | 398 | 3 | yes | native |
+| `test/native-account-list-parity.test.ts` | test | `parity` | parity | 399 | 3 | yes | native |
 | `test/native-account-parity.test.ts` | test | `parity` | parity | 197 | 1 | yes | native |
 | `test/native-agent-e2e.test.ts` | test | `parity` | parity | 325 | 0 | no | native |
 | `test/native-agent-limits-parity.test.ts` | test | `parity` | parity | 136 | 6 | yes | native |
@@ -1015,18 +1017,18 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/native-bundled.test.ts` | test | `src-unit` | src | 83 | 2 | yes | native |
 | `test/native-client-ops-parity.test.ts` | test | `parity` | parity | 480 | 2 | yes | native |
 | `test/native-config-ops.test.ts` | test | `src-unit` | src | 394 | 3 | yes | native |
-| `test/native-config-set-parity.test.ts` | test | `parity` | parity | 155 | 0 | yes | native |
-| `test/native-desktop-capture-update-parity.test.ts` | test | `parity` | parity | 239 | 6 | yes | native |
+| `test/native-config-set-parity.test.ts` | test | `parity` | parity | 156 | 0 | yes | native |
+| `test/native-desktop-capture-update-parity.test.ts` | test | `parity` | parity | 240 | 6 | yes | native |
 | `test/native-discovery-desktop-parity.test.ts` | test | `parity` | parity | 155 | 2 | yes | native |
 | `test/native-dispatch-dependencies-parity.test.ts` | test | `parity` | parity | 177 | 4 | yes | native |
 | `test/native-dispatch-enforcement-parity.test.ts` | test | `parity` | parity | 178 | 0 | yes | native |
 | `test/native-dispatch-lifecycle-effects.test.ts` | test | `parity` | parity | 104 | 3 | yes | native |
 | `test/native-dispatch-lifecycle-parity.test.ts` | test | `parity` | parity | 177 | 0 | yes | native |
 | `test/native-dispatch-planning-parity.test.ts` | test | `parity` | parity | 186 | 2 | yes | native |
-| `test/native-dispatch-preview-parity.test.ts` | test | `parity` | parity | 599 | 8 | yes | native |
+| `test/native-dispatch-preview-parity.test.ts` | test | `parity` | parity | 600 | 8 | yes | native |
 | `test/native-dispatch-reads-parity.test.ts` | test | `parity` | parity | 292 | 4 | yes | native |
-| `test/native-dispatch.test.ts` | test | `parity` | parity | 311 | 2 | yes | native |
-| `test/native-executor-models-available-parity.test.ts` | test | `parity` | parity | 296 | 0 | no | native |
+| `test/native-dispatch.test.ts` | test | `parity` | parity | 310 | 2 | yes | native |
+| `test/native-executor-models-available-parity.test.ts` | test | `parity` | parity | 297 | 0 | no | native |
 | `test/native-helper-request-timing.test.ts` | test | `src-unit` | src | 26 | 1 | yes | native |
 | `test/native-host-check-clean-parity.test.ts` | test | `parity` | parity | 536 | 2 | yes | native |
 | `test/native-host-set-parity.test.ts` | test | `parity` | parity | 69 | 0 | no | native |
@@ -1034,45 +1036,45 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/native-install-apply-e2e.test.ts` | test | `parity` | parity | 703 | 2 | yes | native |
 | `test/native-install-apply-parity.test.ts` | test | `parity` | parity | 198 | 5 | yes | native |
 | `test/native-issue-parity.test.ts` | test | `parity` | parity | 156 | 4 | yes | native |
-| `test/native-job-strategy-setup-parity.test.ts` | test | `parity` | parity | 263 | 1 | yes | native |
+| `test/native-job-strategy-setup-parity.test.ts` | test | `parity` | parity | 264 | 1 | yes | native |
 | `test/native-listener-handoff.test.ts` | test | `kept` | none | 103 | 0 | yes | native |
 | `test/native-machine-parity.test.ts` | test | `parity` | parity | 174 | 5 | yes | native |
 | `test/native-managed-attention-parity.test.ts` | test | `parity` | parity | 56 | 4 | yes | native |
 | `test/native-meta-ops-parity.test.ts` | test | `parity` | parity | 92 | 1 | yes | native |
 | `test/native-msg-live-answer-parity.test.ts` | test | `parity` | parity | 127 | 7 | yes | native |
 | `test/native-msg-policy-parity.test.ts` | test | `parity` | parity | 157 | 5 | yes | native |
-| `test/native-msg-reads-parity.test.ts` | test | `parity` | parity | 220 | 5 | yes | native |
-| `test/native-msg-writes-parity.test.ts` | test | `parity` | parity | 255 | 5 | yes | native |
+| `test/native-msg-reads-parity.test.ts` | test | `parity` | parity | 221 | 5 | yes | native |
+| `test/native-msg-writes-parity.test.ts` | test | `parity` | parity | 256 | 5 | yes | native |
 | `test/native-p8-ops-parity.test.ts` | test | `parity` | parity | 57 | 5 | yes | native |
-| `test/native-plugin-crash.test.ts` | test | `parity` | parity | 413 | 3 | yes | native |
-| `test/native-plugin-door.ts` | support | `parity` | parity | 185 | 0 | no | native |
+| `test/native-plugin-crash.test.ts` | test | `parity` | parity | 414 | 3 | yes | native |
+| `test/native-plugin-door.ts` | support | `parity` | parity | 186 | 0 | no | native |
 | `test/native-plugin-ops-homes.test.ts` | test | `parity` | parity | 66 | 0 | yes | native |
 | `test/native-plugin-ops-service.ts` | support | `parity` | parity | 67 | 0 | yes | native |
 | `test/native-plugin-ops-stdio.test.ts` | test | `parity` | parity | 654 | 3 | yes | native |
 | `test/native-plugin-ops.test.ts` | test | `parity` | parity | 633 | 0 | yes | native |
 | `test/native-project-messaging-parity.test.ts` | test | `parity` | parity | 106 | 2 | yes | native |
-| `test/native-project-strategy-parity.test.ts` | test | `parity` | parity | 405 | 0 | no | native |
+| `test/native-project-strategy-parity.test.ts` | test | `parity` | parity | 406 | 0 | no | native |
 | `test/native-repo-add-parity.test.ts` | test | `parity` | parity | 137 | 2 | yes | native |
-| `test/native-repo-front-door.ts` | support | `parity` | parity | 248 | 0 | yes | native |
+| `test/native-repo-front-door.ts` | support | `parity` | parity | 249 | 0 | yes | native |
 | `test/native-repo-registry-parity.test.ts` | test | `parity` | parity | 271 | 3 | yes | native |
-| `test/native-repo-remove-parity.test.ts` | test | `parity` | parity | 312 | 0 | yes | native |
+| `test/native-repo-remove-parity.test.ts` | test | `parity` | parity | 313 | 0 | yes | native |
 | `test/native-retry-options-parity.test.ts` | test | `parity` | parity | 253 | 5 | yes | native |
 | `test/native-routing-residue-parity.test.ts` | test | `parity` | parity | 360 | 5 | yes | native |
-| `test/native-run-grant-parity.test.ts` | test | `parity` | parity | 313 | 9 | yes | native |
-| `test/native-runner-check-forwarding.test.ts` | test | `parity` | parity | 131 | 3 | yes | native |
+| `test/native-run-grant-parity.test.ts` | test | `parity` | parity | 312 | 9 | yes | native |
+| `test/native-runner-check-forwarding.test.ts` | test | `parity` | parity | 132 | 3 | yes | native |
 | `test/native-runner-check-parity.test.ts` | test | `parity` | parity | 63 | 2 | yes | native |
 | `test/native-runner-check-stdio.test.ts` | test | `parity` | parity | 82 | 0 | no | native |
 | `test/native-runner-discovery-attention-parity.test.ts` | test | `parity` | parity | 182 | 8 | yes | native |
-| `test/native-runner-models-ops-parity.test.ts` | test | `parity` | parity | 464 | 0 | no | native |
-| `test/native-runner-models-parity.test.ts` | test | `parity` | parity | 218 | 0 | no | native |
+| `test/native-runner-models-ops-parity.test.ts` | test | `parity` | parity | 465 | 0 | no | native |
+| `test/native-runner-models-parity.test.ts` | test | `parity` | parity | 219 | 0 | no | native |
 | `test/native-scoped-stdio-parity.test.ts` | test | `parity` | parity | 97 | 7 | yes | native |
 | `test/native-service-update-parity.test.ts` | test | `parity` | parity | 200 | 3 | yes | native |
 | `test/native-session-context-parity.test.ts` | test | `parity` | parity | 116 | 3 | yes | native |
-| `test/native-session-lifecycle-parity.test.ts` | test | `parity` | parity | 232 | 1 | yes | native |
-| `test/native-setup-doctor-parity.test.ts` | test | `parity` | parity | 244 | 5 | yes | native |
+| `test/native-session-lifecycle-parity.test.ts` | test | `parity` | parity | 233 | 1 | yes | native |
+| `test/native-setup-doctor-parity.test.ts` | test | `parity` | parity | 245 | 5 | yes | native |
 | `test/native-setup-gate-parity.test.ts` | test | `parity` | parity | 216 | 7 | yes | native |
-| `test/native-setup-parity.test.ts` | test | `parity` | parity | 400 | 2 | yes | native |
-| `test/native-snapshot-get-parity.test.ts` | test | `parity` | parity | 144 | 3 | yes | native |
+| `test/native-setup-parity.test.ts` | test | `parity` | parity | 401 | 2 | yes | native |
+| `test/native-snapshot-get-parity.test.ts` | test | `parity` | parity | 242 | 3 | yes | native |
 | `test/native-stdio-request-id-parity.test.ts` | test | `parity` | parity | 67 | 0 | yes | native |
 | `test/native-task-delegation-parity.test.ts` | test | `parity` | parity | 243 | 5 | yes | native |
 | `test/native-task-get-parity.test.ts` | test | `parity` | parity | 105 | 3 | yes | native |
@@ -1083,7 +1085,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/native-task-stop-parity.test.ts` | test | `parity` | parity | 108 | 5 | yes | native |
 | `test/native-task-wait-parity.test.ts` | test | `parity` | parity | 82 | 3 | yes | native |
 | `test/native-terminal-parity.test.ts` | test | `parity` | parity | 355 | 5 | yes | native |
-| `test/native-workflow-attention-parity.test.ts` | test | `parity` | parity | 278 | 8 | yes | native |
+| `test/native-workflow-attention-parity.test.ts` | test | `parity` | parity | 277 | 8 | yes | native |
 | `test/needs-you-old-questions.test.ts` | test | `src-unit` | src | 67 | 4 | yes | needs |
 | `test/notification-health.test.ts` | test | `src-unit` | src | 194 | 6 | yes | notification |
 | `test/notify-decide.test.ts` | test | `src-unit` | src | 345 | 12 | yes | notify |
@@ -1121,7 +1123,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/plugin-canvas-check-consent.test.ts` | test | `src-unit` | src | 62 | 5 | yes | plugin |
 | `test/plugin-conformance-native-owner-deadlines.test.ts` | test | `kept` | none | 105 | 0 | yes | plugin |
 | `test/plugin-conformance-native-owner-relay.test.ts` | test | `parity` | parity | 153 | 0 | yes | plugin |
-| `test/plugin-conformance-native-owner-support.ts` | support | `parity` | parity | 86 | 0 | yes | plugin |
+| `test/plugin-conformance-native-owner-support.ts` | support | `parity` | parity | 87 | 0 | yes | plugin |
 | `test/plugin-conformance-native-owner.test.ts` | test | `kept` | none | 77 | 0 | yes | plugin |
 | `test/plugin-conformance-overlap.test.ts` | test | `kept` | none | 67 | 0 | yes | plugin |
 | `test/plugin-conformance.test.ts` | test | `kept` | none | 40 | 0 | yes | plugin |
@@ -1234,12 +1236,13 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/plugins-native-owner-assistant-key.test.ts` | test | `parity` | parity | 153 | 0 | yes | plugins |
 | `test/plugins-native-owner-call.test.ts` | test | `src-unit` | src | 1129 | 16 | yes | plugins |
 | `test/plugins-native-owner-detached-grants.test.ts` | test | `plugin` | plugin | 174 | 7 | yes | plugins |
-| `test/plugins-native-owner-detached-stop.test.ts` | test | `parity` | parity | 135 | 3 | yes | plugins |
+| `test/plugins-native-owner-detached-stop.test.ts` | test | `parity` | parity | 136 | 3 | yes | plugins |
 | `test/plugins-native-owner-hello-deadline.test.ts` | test | `parity` | parity | 126 | 4 | yes | plugins |
+| `test/plugins-native-owner-host-runner.test.ts` | test | `parity` | parity | 177 | 15 | yes | plugins |
 | `test/plugins-native-owner-matrix-reconcile.test.ts` | test | `parity` | parity | 87 | 0 | yes | plugins |
 | `test/plugins-native-owner-matrix-runners.test.ts` | test | `parity` | parity | 156 | 3 | yes | plugins |
 | `test/plugins-native-owner-matrix-stdio.test.ts` | test | `parity` | parity | 68 | 0 | yes | plugins |
-| `test/plugins-native-owner-matrix-support.ts` | support | `parity` | parity | 427 | 0 | yes | plugins |
+| `test/plugins-native-owner-matrix-support.ts` | support | `parity` | parity | 428 | 0 | yes | plugins |
 | `test/plugins-native-owner-matrix.test.ts` | test | `parity` | parity | 41 | 0 | yes | plugins |
 | `test/plugins-notifier-adapter.test.ts` | test | `plugin` | plugin | 91 | 0 | no | plugins |
 | `test/plugins-notifier-authority.test.ts` | test | `plugin` | plugin | 151 | 5 | yes | plugins |
@@ -1290,7 +1293,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/plugins-publishers.test.ts` | test | `src-unit` | src | 115 | 2 | yes | plugins |
 | `test/plugins-registry.test.ts` | test | `src-unit` | src | 218 | 7 | yes | plugins |
 | `test/plugins-remote-preflight.test.ts` | test | `src-unit` | src | 101 | 5 | yes | plugins |
-| `test/plugins-remote-prepare-recover.test.ts` | test | `plugin` | plugin | 504 | 16 | yes | plugins |
+| `test/plugins-remote-prepare-recover.test.ts` | test | `plugin` | plugin | 460 | 16 | yes | plugins |
 | `test/plugins-sdk-http.test.ts` | test | `kept` | none | 63 | 0 | no | plugins |
 | `test/plugins-session-stream-transport.test.ts` | test | `src-unit` | src | 148 | 4 | yes | plugins |
 | `test/plugins-spawn-context.test.ts` | test | `src-unit` | src | 189 | 4 | yes | plugins |
@@ -1407,7 +1410,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/serve-certification-tick.test.ts` | test | `src-unit` | src | 39 | 2 | yes | serve |
 | `test/serve-health-isolation.test.ts` | test | `binary-e2e` | e2e | 95 | 0 | no | serve |
 | `test/serve-http-assistant.test.ts` | test | `src-unit` | src | 182 | 11 | yes | serve |
-| `test/serve-internal.test.ts` | test | `binary-e2e` | e2e | 131 | 3 | yes | serve |
+| `test/serve-internal.test.ts` | test | `binary-e2e` | e2e | 123 | 3 | yes | serve |
 | `test/serve-listener-proxy.test.ts` | test | `src-unit` | src | 81 | 1 | yes | serve |
 | `test/serve-no-sync-repo-io.test.ts` | test | `src-unit` | src | 70 | 5 | yes | serve |
 | `test/serve-plugin-native.test.ts` | test | `src-unit` | src | 302 | 2 | yes | serve |
@@ -1441,7 +1444,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/session-conversation.test.ts` | test | `src-unit` | src | 338 | 18 | yes | session |
 | `test/session-create.test.ts` | test | `src-unit` | src | 252 | 5 | yes | session |
 | `test/session-dispatch-parity.test.ts` | test | `parity` | parity | 13 | 0 | no | session |
-| `test/session-door.ts` | support | `parity` | parity | 47 | 1 | yes | session |
+| `test/session-door.ts` | support | `parity` | parity | 48 | 1 | yes | session |
 | `test/session-file-viewer.test.tsx` | test | `kept` | none | 276 | 0 | no | session |
 | `test/session-files.test.ts` | test | `src-unit` | src | 159 | 5 | yes | session |
 | `test/session-host-parity.test.ts` | test | `parity` | parity | 167 | 6 | yes | session |
@@ -1572,7 +1575,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/tokens-extract.test.ts` | test | `src-unit` | src | 91 | 1 | yes | tokens |
 | `test/tokens-rollup.test.ts` | test | `src-unit` | src | 155 | 8 | yes | tokens |
 | `test/tokens-store.test.ts` | test | `src-unit` | src | 112 | 4 | yes | tokens |
-| `test/transport-parity.test.ts` | test | `parity` | parity | 226 | 4 | yes | transport |
+| `test/transport-parity.test.ts` | test | `parity` | parity | 225 | 4 | yes | transport |
 | `test/ui-check.test.ts` | test | `kept` | none | 314 | 0 | no | ui |
 | `test/ui-evidence.test.ts` | test | `kept` | none | 231 | 0 | no | ui |
 | `test/ui-ready.test.ts` | test | `kept` | none | 85 | 0 | no | ui |
@@ -1780,7 +1783,7 @@ Code files that reach `src/` transitively: 1426, of which 116 are `kept` (direct
 | `test/fixtures/app-route-parity.json` | 1 | `parity` |
 | `test/fixtures/assistant-context` | 3 | `kept` |
 | `test/fixtures/assistant-executor` | 1 | `src-unit`, `plugin` |
-| `test/fixtures/bin` | 3 | `binary-e2e`, `src-unit`, `parity`, `plugin` |
+| `test/fixtures/bin` | 3 | `binary-e2e`, `src-unit`, `parity` |
 | `test/fixtures/claude-weekly-limit.txt` | 1 | `binary-e2e`, `src-unit` |
 | `test/fixtures/codex` | 1 | `src-unit`, `parity` |
 | `test/fixtures/codex-app-server.mjs` | 1 | `src-unit`, `plugin` |
