@@ -524,6 +524,16 @@ describe("the answer streams as Claude Code writes it (--include-partial-message
     expect(deltas).toEqual(["Let me ", "check.", " Two tasks need you.", " Start", " with the first."]);
   });
 
+  test("deltas that come after their whole message do not show the text twice", async () => {
+    const deltas: string[] = [];
+    const delta = (id: string, text: string) => ({ type: "stream_event", api_message_id: id, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }, parent_tool_use_id: null });
+    const whole = (id: string, text: string) => ({ type: "assistant", message: { id, role: "assistant", content: [{ type: "text", text }] } });
+    const { child } = replayClaude({ turn: [whole("m1", "Hello world."), delta("m1", "Hello "), delta("m1", "world."), delta("m2", " More"), whole("m2", " More."), result("x")] });
+    const r = await runClaudeControlTurn(child, digest(), { onDelta: d => deltas.push(d) });
+    expect(r.text).toBe("Hello world. More.");
+    expect(deltas.join("")).toBe("Hello world. More.");
+  });
+
   test("thinking and other deltas never reach the answer", async () => {
     const deltas: string[] = [];
     const { child } = replayClaude({ turn: [

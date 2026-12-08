@@ -329,7 +329,7 @@ export function saveSettings(ctx: Ctx, input: Parameters<typeof writeSettings>[1
 
 // ---- Turns -----------------------------------------------------------------------------------------------------
 
-export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] } | { context: ContextFigure };
+export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] } | { context: ContextFigure } | { reset: true };
 interface Live { /** Where the host's facts about this turn (the CLI's context figure, its model list) land; set once the turn knows its account. */ onFact?: (fact: AssistantTurnFact) => void; /** The turn's redactor, applied to streamed text as to the final answer; set once the turn has built it. */ redactor?: Redactor; /** Redacts the answer's deltas together, so a secret cut across two of them is still found. */ streamText?: StreamRedactor; frames: StreamFrame[]; /** The turn's journal items by id; frames carry their current state. */ items: Map<string, JournalItem>; toolCount: number; listeners: Set<(frame: StreamFrame) => void>; closed: boolean; cancelled: boolean; /** The backend streamed text itself, so the final answer must not be replayed as one more delta. */ streamed: boolean; stop: () => void; stopped: Promise<never>; abort: AbortController }
 const live = new Map<string, Live>();
 const inflight = new Map<string, string>();
@@ -371,6 +371,8 @@ setAssistantDeltaSink((turnId, kind, text) => {
   if (!entry || entry.closed) return;
   // Nothing streams before the turn's redactor exists, so no unredacted text reaches the sheet.
   if (!entry.redactor) return;
+  // A run that ended without an answer: what it streamed is not the answer, and the next run starts the text again.
+  if (kind === "reset") { if (entry.streamText) { entry.streamText = undefined; emit(turnId, { reset: true }); } return; }
   if (kind !== "text") { emit(turnId, { status: entry.redactor.text(text) }); return; }
   entry.streamed = true;
   entry.streamText ??= createStreamRedactor(entry.redactor);

@@ -319,6 +319,11 @@ function hostEvents(turnId: string | undefined, deadlineAt: number, onSettled: (
   };
 }
 
+/** A run that ended without an answer (an error, or no result at all) tells its turn to drop the text it streamed. */
+export function endRunText(turnId: string | undefined, result: Pick<HarnessResult, "error" | "text"> | undefined): void {
+  if (turnId && (!result || result.error)) forwardAssistantDelta(turnId, "reset", "");
+}
+
 /** The model list a harness run reported (already validated) goes to the service with the turn's other facts. */
 function reportModels(turnId: string | undefined, result: HarnessResult): void {
   if (turnId && result.models?.length) forwardAssistantFact(turnId, { models: result.models });
@@ -405,6 +410,7 @@ async function runClaudeControl(
     failure ??= error instanceof Error ? error : new CoreError("plugin_unavailable", String(error));
     stop({ interrupt: true });
   }
+  endRunText(plan.turnId, failure ? undefined : result);
   const code = await closedP;
   clearTimeout(timer); if (killTimer) clearTimeout(killTimer); if (pipeTimer) clearTimeout(pipeTimer);
   if (terminationFailure && !exited) { cleanupFailure ??= terminationFailure; failure ??= terminationFailure; }
@@ -495,6 +501,7 @@ async function runJsonRpcAsk(
     failure ??= error instanceof Error ? error : new CoreError("plugin_unavailable", String(error));
     stop();
   }
+  endRunText(plan.turnId, failure ? undefined : result);
   const code = await closedP;
   clearTimeout(timer); if (killTimer) clearTimeout(killTimer); if (pipeTimer) clearTimeout(pipeTimer);
   if (terminationFailure && !exited) { cleanupFailure ??= terminationFailure; failure ??= terminationFailure; }

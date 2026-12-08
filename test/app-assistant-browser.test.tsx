@@ -200,6 +200,101 @@ browserTest("assistant_answer_sent_in_one_burst_is_shown_as_it_was_written_unles
   } finally { await browser.close(); }
 }, 40_000);
 
+/** Answer lengths on every animation frame of the newest turn in `scope`, until nothing in it is still being written. */
+const revealLengths = (page: Page, scope = ".pc-aurora__log", onFrame?: string) => page.evaluate(([at, run]) => new Promise<{ t: number; n: number }[]>(resolve => {
+  const seen: { t: number; n: number }[] = [];
+  const t0 = performance.now();
+  const tick = () => {
+    if (run && seen.length === 3) (window as any)[run]?.();
+    const turns = document.querySelectorAll(`${at} .pc-assistant-turn`);
+    const answer = turns[turns.length - 1]?.querySelector(".pc-assistant-answer");
+    const n = answer?.textContent?.length ?? 0;
+    if (n && n !== seen.at(-1)?.n) seen.push({ t: performance.now() - t0, n });
+    if (seen.length && answer?.getAttribute("data-streaming") !== "true") resolve(seen); else requestAnimationFrame(tick);
+  };
+  tick();
+}), [scope, onFrame ?? ""] as const);
+
+browserTest("assistant_reveal_takes_about_a_second_whatever_the_burst", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?flood");
+    await openSheet(page);
+    await ask(page, "what needs me");
+    const seen = await revealLengths(page);
+    expect(seen.at(-1)!.n).toBeGreaterThan(5000);
+    expect(seen.length).toBeGreaterThanOrEqual(4);
+    // About a second from the first words to the last, even for 5,000 characters.
+    expect(seen.at(-1)!.t - seen[0]!.t).toBeLessThan(1300);
+    await page.close();
+  } finally { await browser.close(); }
+}, 40_000);
+
+browserTest("assistant_still_aurora_turned_on_during_a_reveal_shows_the_rest_at_once", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const still = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(still, built, "?flood");
+    await still.evaluate(() => { (window as any).stillNow = () => { localStorage.setItem("pacer.assistant.preferences", JSON.stringify({ stillAurora: true })); window.dispatchEvent(new StorageEvent("storage", { key: "pacer.assistant.preferences" })); }; });
+    await openSheet(still);
+    await ask(still, "what needs me");
+    const stopped = await revealLengths(still, ".pc-aurora__log", "stillNow");
+    expect(stopped.length).toBeLessThanOrEqual(6);
+    expect(stopped.at(-1)!.t - stopped[2]!.t).toBeLessThan(200);
+    await still.close();
+  } finally { await browser.close(); }
+}, 40_000);
+
+browserTest("assistant_answer_moved_to_the_full_view_mid_answer_keeps_what_was_already_shown", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?stream");
+    await openSheet(page);
+    await ask(page, "what needs me");
+    await page.waitForFunction(() => (document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0) > 20);
+    // Click Full view and read the page's answer on the very first frame it is drawn.
+    const [before, first] = await page.evaluate(() => new Promise<[number, number]>(resolve => {
+      const before = document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0;
+      (document.querySelector('a[href*="assistant"].pc-assistant-pill, a.pc-assistant-pill') as HTMLElement | null)?.click();
+      const tick = () => {
+        const answer = document.querySelector(".pc-assistant-page .pc-assistant-answer");
+        if (answer) resolve([before, answer.textContent?.length ?? 0]); else requestAnimationFrame(tick);
+      };
+      tick();
+    }));
+    expect(before).toBeGreaterThan(20);
+    expect(first).toBeGreaterThanOrEqual(before);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_answer_ending_in_a_list_shows_the_caret_and_still_aurora_stills_it", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const still of [false, true]) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      if (still) await page.addInitScript(() => localStorage.setItem("pacer.assistant.preferences", JSON.stringify({ stillAurora: true })));
+      await open(page, built, "?stream&list");
+      await openSheet(page);
+      await ask(page, "what needs me");
+      await page.waitForFunction(() => !!document.querySelector(".pc-aurora__log .pc-assistant-answer[data-streaming=true] .pc-prose > ul:last-child li"));
+      const caret = await page.evaluate(() => {
+        const items = document.querySelectorAll(".pc-aurora__log .pc-assistant-answer[data-streaming=true] .pc-prose > ul:last-child > li");
+        const after = getComputedStyle(items[items.length - 1]!, "::after");
+        return { drawn: after.content !== "none" && after.content !== "normal", animation: after.animationName };
+      });
+      expect(caret).toEqual({ drawn: true, animation: still ? "none" : "pc-assistant-caret" });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 30_000);
+
 browserTest("assistant_card_is_the_only_primary_control_and_runs_only_after_a_click", async () => {
   const built = await build();
   const browser = await chromium.launch({ executablePath: browserPath!, headless: true });

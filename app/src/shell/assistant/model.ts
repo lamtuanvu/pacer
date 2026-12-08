@@ -18,7 +18,7 @@ export function defaultScope(choices: ScopeChoice[], previous?: string): string 
   return choices.find(c => c.value === "task")?.value ?? choices.find(c => c.value === previous)?.value ?? "dispatch";
 }
 
-export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] } | { context: ContextFigure };
+export type StreamFrame = { delta: string } | { status: string } | { done: { state: TurnView["state"]; error?: string } } | { item: JournalItem } | { snapshot: JournalItem[] } | { context: ContextFigure } | { reset: true };
 
 /** Parses `data:` lines of the per-turn SSE stream. Incomplete trailing text is returned for the next chunk. */
 export function parseFrames(buffer: string): { frames: StreamFrame[]; rest: string } {
@@ -87,6 +87,8 @@ export function reduceItems(items: JournalItem[], frame: StreamFrame, turnId?: s
   const local = (text: string, state: TurnView["state"]): JournalItem => ({ id, turnId: turn, kind: "answer", seq: Number.MAX_SAFE_INTEGER, rev: 0, text, state });
   const put = (item: JournalItem) => (held ? items.map((i, n) => (n === at ? item : i)) : [...items, item]);
   if ("delta" in frame) return put(local((held?.kind === "answer" ? held.text : "") + frame.delta, "running"));
+  // The run that streamed this text failed and another answers: its text goes.
+  if ("reset" in frame) return held ? items.filter((_, n) => n !== at) : items;
   if ("done" in frame) {
     // A delta/status/done client never gets an answer item: settle the local one, and give a failed or cancelled turn a row.
     const text = held?.kind === "answer" ? held.text : "", { state, error } = frame.done;

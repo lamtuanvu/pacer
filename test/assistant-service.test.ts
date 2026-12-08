@@ -254,6 +254,25 @@ describe("a turn", () => {
     expect(frames.at(-1)).toEqual({ done: { state: "done" } });
     expect(subscribeTurn("turn-unknown", () => {})).toBeNull();
   });
+  test("a run that failed after streaming resets the live text before the retried answer streams", async () => {
+    const live: any[] = [];
+    const { ctx, deps } = setup({ reply: async (_c, params) => {
+      const { turnId } = params as { turnId: string };
+      subscribeTurn(turnId, f => live.push(f));
+      // The resumed session streams a fragment, then fails; the retried run answers.
+      forwardAssistantDelta(turnId, "text", "Partial answer from a session that ");
+      forwardAssistantDelta(turnId, "reset", "");
+      forwardAssistantDelta(turnId, "text", "The fresh answer ");
+      forwardAssistantDelta(turnId, "text", "is here.");
+      return { message: "The fresh answer is here.", usage };
+    } });
+    const t = await finished(ctx, (await ask(ctx, { text: "q", scope, requestId: req() }, deps)).turnId);
+    const at = live.findIndex(f => "reset" in f);
+    expect(at).toBeGreaterThan(0);
+    expect(live.slice(0, at).filter(f => "delta" in f).map(f => f.delta).join("")).toBe("Partial answer from a session that ");
+    // After the reset the deltas are the answer alone, with no word of the failed run held over.
+    expect(live.slice(at).filter(f => "delta" in f).map(f => f.delta).join("")).toBe(t.answer!);
+  });
   test("a backend's deltas stream as they come, redacted across their cuts, and the answer is not repeated", async () => {
     const pieces = ["Two tasks ", "need you. The key endpoint-", "key-123456 is ", "set in", " the strategy."];
     let live: any[] = [];

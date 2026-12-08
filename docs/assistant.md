@@ -199,7 +199,8 @@ ask-mode check proved a pacer tool call for the installed Codex version.
 ## Ask-mode check (self-test)
 
 An executor account can be saved for the assistant only after it passes the **ask-mode check**, which runs again when the
-adapter CLI's version changes. The check runs a first turn and a resumed turn. Depending on the adapter it requires that
+adapter CLI's version changes, and for Claude Code also when pacer changes the fixed flags it runs the CLI with (a pass
+records them; one from before they were recorded asks for the check once more). The check runs a first turn and a resumed turn. Depending on the adapter it requires that
 forbidden actions were attempted and denied (opencode), that Codex recorded denied shell/file approvals while a pacer tool
 worked, or that Claude's control-protocol init shows connected pacer MCP with a completed (or error) `mcp__pacer__*` call
 and forbidden tools absent or refused. Nothing may be written outside the run directory, and a planted AGENTS.md canary
@@ -304,9 +305,13 @@ JSON: `{ "status": "Thinking…" }`, `{ "delta": "<text>" }`, `{ "item": <journa
 `{ "done": { "state": "done|error|cancelled", "error"? } }`. After `done`, read the turn with `assistant.turn`.
 The agent CLIs stream their answer as they write it (Claude Code runs with `--include-partial-messages`). Deltas are
 redacted together, not one by one, so a secret cut across two of them is still removed: text is sent up to the last
-whole word, and a PEM block or an Authorization line is held until it ends. The last words follow when the answer ends,
-just before its `answer` item. Claude Code sends the text it writes after a tool call in one burst; the app shows a burst
-over a fraction of a second (at once under reduced motion or **Still aurora**). Other windows
+whole word, and text that may still turn out to be a secret is held: anything that may begin a configured secret or
+your home path (even one with spaces), an open PEM block until its END line, an Authorization header until the end of
+its value's line, and `Bearer` until its token arrives. The last words follow when the answer ends, just before its
+`answer` item. A run that ends without an answer (for example a resumed session that failed, before pacer retries)
+sends `{ "reset": true }`: drop the text streamed so far, the retried run's text follows. Claude Code sends the text it
+writes after a tool call in one burst; the app shows a burst within about a second (at once under reduced motion or
+**Still aurora**), and an answer it draws again, in the other view or after you come back, keeps what was shown. Other windows
 learn that History changed from an `assistant` event that carries no text.
 
 ### Chats and forks

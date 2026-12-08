@@ -31,6 +31,43 @@ describe("streamed text is redacted across deltas", () => {
     expect(shown.filter(Boolean).length).toBeGreaterThan(5);
   });
 
+  /** Push the text in pieces of `size`; returns what was shown after each piece, then after the flush. */
+  const shownAlong = (r: ReturnType<typeof createRedactor>, whole: string, size: number) => {
+    const stream = createStreamRedactor(r);
+    let shown = "";
+    const along: string[] = [];
+    for (let i = 0; i < whole.length; i += size) { shown += stream.push(whole.slice(i, i + size)); along.push(shown); }
+    shown += stream.flush();
+    along.push(shown);
+    return along;
+  };
+
+  for (const size of [1, 2, 3, 4, 6, 9]) test(`no part of a secret or home path with spaces streams, ${size} characters at a time`, () => {
+    const r = createRedactor(["correct horse battery staple"], "/Users/Jane Doe");
+    const whole = "The pass is correct horse battery staple, kept in /Users/Jane Doe/notes. Correct, horses eat hay; Jane said so.";
+    const along = shownAlong(r, whole, size);
+    for (const shown of along.slice(0, -1)) {
+      // Anything shown before the end is a prefix of the redacted whole: no fragment of the secret or the home path.
+      expect(r.text(whole).startsWith(shown)).toBe(true);
+    }
+    expect(along.at(-1)).toBe(r.text(whole));
+    expect(along.at(-1)).not.toContain("horse battery");
+    expect(along.at(-1)).not.toContain("Jane Doe");
+  });
+
+  test("Bearer before a line break, and the word authorization in prose, do not stop the stream", () => {
+    const r = createRedactor([], "/home/alice");
+    for (const whole of [
+      `use Bearer\n${"abcdefghij0123456789"} to call it, then check the rest of the answer here.`,
+      "The authorization step comes first, then the review, then the merge of the whole change.",
+    ]) {
+      const along = shownAlong(r, whole, 3);
+      // Well before the end the stream has moved past the word.
+      expect(along[along.length - 4]!.length).toBeGreaterThan(whole.length - 30);
+      expect(along.at(-1)).toBe(r.text(whole));
+    }
+  });
+
   test("a word is held until it ends, then shown", () => {
     const stream = createStreamRedactor(createRedactor([], "/home/alice"));
     expect(stream.push("Two tasks ne")).toBe("Two tasks ");

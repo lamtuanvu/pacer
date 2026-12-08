@@ -231,6 +231,8 @@ export async function runClaudeControlTurn(
   const textParts: string[] = [];
   /** What onDelta has shown so far: the partial-message deltas, then any whole block that came without them. */
   let streamed = "";
+  /** Per API message: the text of its whole blocks, and of its deltas, so deltas that come after their block are not shown twice. */
+  const wholeText = new Map<string, string>(), deltaText = new Map<string, string>();
   const stream = (text: string) => {
     streamed += text;
     deltas.push(text);
@@ -416,7 +418,14 @@ export async function runClaudeControlTurn(
     if (msg.type === "stream_event") {
       const event = isRecord(msg.event) ? msg.event : null;
       const delta = event?.type === "content_block_delta" && isRecord(event.delta) ? event.delta : null;
-      if (delta?.type === "text_delta" && typeof delta.text === "string" && delta.text && !msg.parent_tool_use_id) stream(delta.text);
+      if (delta?.type !== "text_delta" || typeof delta.text !== "string" || !delta.text || msg.parent_tool_use_id) return;
+      // A delta of text whose whole message was already shown (deltas sent late) is not shown again.
+      const id = typeof msg.api_message_id === "string" ? msg.api_message_id : "";
+      const sent = (deltaText.get(id) ?? "") + delta.text;
+      deltaText.set(id, sent);
+      const whole = wholeText.get(id) ?? "";
+      if (sent.length <= whole.length && whole.startsWith(sent)) return;
+      stream(delta.text);
       return;
     }
 
@@ -429,6 +438,8 @@ export async function runClaudeControlTurn(
           if (block.type === "text" && typeof block.text === "string") {
             // The whole block is the answer's record; it streams only what its deltas did not already show.
             textParts.push(block.text);
+            const id = typeof (message as { id?: unknown } | undefined)?.id === "string" ? (message as { id: string }).id : "";
+            wholeText.set(id, (wholeText.get(id) ?? "") + block.text);
             const answer = textParts.join("");
             if (answer.length > streamed.length && answer.startsWith(streamed)) stream(answer.slice(streamed.length));
           } else if (block.type === "tool_use") {

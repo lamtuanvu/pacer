@@ -47,10 +47,10 @@ const journal = (id: string, question: string, answer: string | null, tools: unk
 const bigOutput = Array.from({ length: 40 }, (_, n) => `line ${n}: Fix updater banner failed twice on a removed worktree`).join("\n").slice(0, 2048);
 const finishedTools = (id: string) => mode("bigtool") ? [tool(id, 2, { output: bigOutput, truncated: true })] : mode("tools") ? [tool(id, 2), tool(id, 3, { verb: "Checked", target: "Claude weekly usage", category: "usage", ms: 200, output: "21% used" })] : mode("drop") ? [tool(id, 2)] : [];
 /** `?burst`: one long answer, sent whole on the stream and stored as the turn's answer. */
-const BURST = Array.from({ length: 24 }, (_, n) => `Sentence ${n + 1} of the answer.`).join(" ");
+const BURST = Array.from({ length: mode("flood") ? 200 : 24 }, (_, n) => `Sentence ${n + 1} of the answer.`).join(" ");
 const turn = (text: string, id = "turn-1") => {
   const settled = w.turnStates?.[id] ?? "done";
-  const full = mode("burst") ? BURST : /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
+  const full = mode("burst") || mode("flood") ? BURST : /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
   const answer = settled === "cancelled" ? null : full;
   return { id, conversationId: w.convOf?.[id] ?? "conv-1", at: 1, question: text, answer, state: settled, error: null, account: places ? w.assistantStatus.account : "localmodel", usage: null, cards: /retry/i.test(text) ? (mode("two") ? [card, card2] : [mode("facts") ? { ...card, ...drawn } : card]) : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: settled === "cancelled" ? [...journal(id, text, null), { id: `${id}:a`, turnId: id, seq: 90, rev: 1, kind: "answer", text: "", state: "cancelled" }] : journal(id, text, answer, finishedTools(id)) };
 };
@@ -273,9 +273,10 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     } else if (mode("stream")) {
       // `?stream`: a while of thinking, then the answer written a few words at a time, as Claude Code streams it.
       send({ status: "Thinking…" });
-      for (let n = 1; n <= 8; n++) setTimeout(() => send({ delta: n === 4 ? "word four,\n\n" : `word ${n} ` }), 700 + n * 180);
+      // `?stream&list`: the answer ends in a list while it is written.
+      for (let n = 1; n <= 8; n++) setTimeout(() => send({ delta: n === 4 ? (mode("list") ? "word four:\n\n- " : "word four,\n\n") : mode("list") && n > 4 ? `word ${n}\n- ` : `word ${n} ` }), 700 + n * 180);
       end(700 + 9 * 180 + 400);
-    } else if (mode("burst")) {
+    } else if (mode("burst") || mode("flood")) {
       // `?burst`: the whole answer in one delta, as Claude Code sends the text it writes after a tool call, then the end.
       send({ status: "Thinking…" });
       setTimeout(() => send({ delta: BURST }), 500);

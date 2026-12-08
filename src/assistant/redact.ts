@@ -22,7 +22,11 @@ function entropy(text: string): number {
   return h;
 }
 
-export interface Redactor { text(value: string): string; json<T>(value: T): T }
+export interface Redactor {
+  text(value: string): string; json<T>(value: T): T;
+  /** The exact strings it replaces (configured secrets and the home path): a stream holds back any text that may begin one. */
+  literals?: readonly string[];
+}
 
 /** Replaces exact secret values, key-shaped strings, PEM blocks and the home path. Idempotent. */
 export function createRedactor(secrets: readonly string[] = [], home: string = homedir()): Redactor {
@@ -42,7 +46,7 @@ export function createRedactor(secrets: readonly string[] = [], home: string = h
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, json(v)])) as T;
     return value;
   };
-  return { text, json };
+  return { text, json, literals: [...exact, ...(home.length > 1 ? [home] : [])] };
 }
 
 /** Redacts text that arrives in pieces, as an answer streams: what it returns, joined, is the redacted whole. */
@@ -55,14 +59,18 @@ export interface StreamRedactor {
 
 /**
  * A secret can be cut across two deltas, so a piece is never redacted alone. The text received so far is redacted up to
- * its last whitespace (a key, token or path is one word, so the cut never splits one) and only what that adds to what
- * was shown goes out. Two redactions start before their secret: a PEM block from its BEGIN line and an Authorization
- * header from its name. Text from an open one is held until it ends (the END line, the end of the line). Should a
- * redaction still disagree with what was shown, nothing more is shown until it agrees again or the text ends; the
- * turn's final answer, redacted whole, stands either way.
+ * a safe cut and only what that adds to what was shown goes out. The cut is the last whitespace (a key, token or path is
+ * one word), moved back to hold:
+ * - any tail that may still become one of the redactor's exact strings (a configured secret or the home path, which can
+ *   contain spaces), so no part of one is ever shown;
+ * - an open PEM block, from its BEGIN line until its END line;
+ * - an Authorization header from its name until the end of its value's line, and `Bearer` until its token arrives.
+ * Should a redaction still disagree with what was shown, nothing more is shown until it agrees again or the text ends;
+ * the turn's final answer, redacted whole, stands either way.
  */
 export function createStreamRedactor(redactor: Redactor): StreamRedactor {
   let raw = "", shown = "";
+  const literals = (redactor.literals ?? []).filter(l => l.length > 1);
   const show = (upto: number): string => {
     const clean = redactor.text(raw.slice(0, upto));
     if (clean.length <= shown.length || !clean.startsWith(shown)) return "";
@@ -70,19 +78,38 @@ export function createStreamRedactor(redactor: Redactor): StreamRedactor {
     shown = clean;
     return next;
   };
-  /** Where the text that may still be redacted from an earlier word starts. */
+  /** Where the text that may still be redacted, from an earlier word on, starts. */
   const open = (): number => {
     let at = raw.length;
+    for (const literal of literals) {
+      // The earliest tail of the text that the literal begins with.
+      for (let i = Math.max(0, raw.length - literal.length + 1); i < at; i++) {
+        if (literal.startsWith(raw.slice(i))) { at = i; break; }
+      }
+    }
     const pem = raw.lastIndexOf("-----BEGIN");
-    if (pem >= 0 && !/-----END [A-Z0-9 ]*-----/.test(raw.slice(pem))) at = pem;
-    const auth = raw.toLowerCase().lastIndexOf("authorization");
-    if (auth >= 0 && !raw.includes("\n", auth)) at = Math.min(at, auth);
+    if (pem >= 0 && !/-----END [A-Z0-9 ]*-----/.test(raw.slice(pem))) at = Math.min(at, pem);
+    // A header name that has, or may still get, a value on its line; the word in a sentence is not held.
+    for (const m of raw.matchAll(/\bauthorization/gi)) {
+      if (/^authorization(?:\s*|\s*[:=]\s*[^\r\n]*)$/i.test(raw.slice(m.index))) { at = Math.min(at, m.index); break; }
+    }
+    const bearer = /\bBearer\s*\S*$/i.exec(raw);
+    if (bearer) at = Math.min(at, bearer.index);
     return at;
   };
   return {
     push(text) {
       raw += text;
-      const cut = Math.min(Math.max(raw.lastIndexOf(" "), raw.lastIndexOf("\n"), raw.lastIndexOf("\t")) + 1, open());
+      let cut = Math.min(Math.max(raw.lastIndexOf(" "), raw.lastIndexOf("\n"), raw.lastIndexOf("\t")) + 1, open());
+      // A cut inside a whole exact string (one with a space in it) moves to its start.
+      for (let moved = true; moved && cut > 0;) {
+        moved = false;
+        for (const literal of literals) {
+          for (let j = raw.indexOf(literal); j >= 0 && j < cut; j = raw.indexOf(literal, j + 1)) {
+            if (j + literal.length > cut) { cut = j; moved = true; break; }
+          }
+        }
+      }
       return cut > 0 ? show(cut) : "";
     },
     flush: () => show(raw.length),

@@ -63,7 +63,7 @@ const TurnGroup = memo(function TurnGroup({ rows: mine, turn, live, status, stil
 
 /** A turn's answer. While it is written, a caret at its end shows that it is still being written (AssistantSheet2 board). */
 function Answer({ item, error, live, still }: { item: Extract<Row, { kind: "answer" }>["item"]; error: string | null | undefined; live: boolean; still: boolean }) {
-  const text = useReveal(item.text, live, still);
+  const text = useReveal(item.id, item.text, live, still);
   const line = stateLine(item.state, error ?? item.text);
   const writing = live && item.state === "running" || text.length < item.text.length;
   return <div className="pc-assistant-answer" data-streaming={writing ? "true" : undefined}>

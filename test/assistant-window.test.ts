@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { runClaudeControlTurn, type ClaudeControlPlan } from "../src/assistant/claude-control-turn";
 import { runCodexTurn, type CodexPlan } from "../src/assistant/codex-turn";
 import { createCallAuthority, type CallAuthority } from "../src/plugins/authority";
-import { answerSpawn, CODEX_LIVE_ARGV, prepareSpawnAuthority } from "../src/plugins/capability-spawn";
+import { answerSpawn, CODEX_LIVE_ARGV, prepareSpawnAuthority, endRunText } from "../src/plugins/capability-spawn";
+import { setAssistantDeltaSink } from "../src/assistant/delta";
 import { replayClaude, replayCodex } from "./assistant-replay";
 import { fakeCtx } from "./helpers";
 
@@ -169,4 +170,16 @@ describe("a turn that finishes just before its command's time limit", () => {
     expect(ms).toBeLessThan(TIMEOUT + 2000);
     if (existsSync(join(home, "in-window"))) expect(() => process.kill(Number(readFileSync(join(home, "in-window"), "utf8")), 0)).toThrow();
   }, 30_000);
+});
+
+describe("a run that ends without an answer", () => {
+  test("tells the turn to drop the text it streamed, so a retried run does not follow a fragment", () => {
+    const seen: [string, string][] = [];
+    setAssistantDeltaSink((turnId, kind) => seen.push([turnId, kind]));
+    endRunText("turn-1", { error: "resume failed", text: "" });
+    endRunText("turn-1", undefined);
+    endRunText("turn-1", { error: null, text: "An answer." });
+    endRunText(undefined, { error: "x", text: "" });
+    expect(seen).toEqual([["turn-1", "reset"], ["turn-1", "reset"]]);
+  });
 });

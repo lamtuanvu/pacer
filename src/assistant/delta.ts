@@ -1,7 +1,10 @@
 import type { AssistantModel } from "./reported";
 
-/** The kind of one `assistant.delta`: answer text, or an activity line such as "Reading tasks…". */
-export type AssistantDeltaKind = "text" | "activity";
+/**
+ * The kind of one `assistant.delta`: answer text, or an activity line such as "Reading tasks…". `reset` comes only from the
+ * host: a run ended without an answer (a failed resume), so the text it streamed is dropped before a retried run streams.
+ */
+export type AssistantDeltaKind = "text" | "activity" | "reset";
 /** Where a forwarded delta goes: the turn's ephemeral stream, the frames `subscribeTurn` delivers. */
 export type AssistantDeltaSink = (turnId: string, kind: AssistantDeltaKind, text: string) => void;
 
