@@ -633,6 +633,7 @@ const ledgerTree = (slices: Record<string, string>, ops: { name: string; status:
   "crates/server/src/op_slices.json": JSON.stringify(slices),
   "docs/testing/m2-ledger/area.json": JSON.stringify({ area: "x", operations: ops }),
 });
+const zero = (slice: string) => ({ slice, forwarded: 0, selective: 0, ops: [] as string[] });
 
 test("sliceForwards counts forwarded and selective operations per delivery slice", () => {
   const root = ledgerTree(
@@ -641,9 +642,18 @@ test("sliceForwards counts forwarded and selective operations per delivery slice
   );
   expect(sliceForwards(root)).toEqual([
     { slice: "S1", forwarded: 0, selective: 1, ops: ["a.set"] },
-    { slice: "S5", forwarded: 0, selective: 0, ops: [] },
+    zero("S2"), zero("S3"), zero("S4"), zero("S5"),
     { slice: "S6", forwarded: 1, selective: 0, ops: ["b.run"] },
-  ]);
+    zero("S7"), zero("meta"),
+  ].sort((a, b) => a.slice.localeCompare(b.slice)));
+});
+
+test("an operation with no ledger row counts as forwarded", () => {
+  const root = ledgerTree({ "a.get": "S1", "n.ack": "S1" }, [{ name: "a.get", status: "native" }]);
+  const s1 = sliceForwards(root).find(c => c.slice === "S1")!;
+  expect(s1.forwarded).toBe(1);
+  expect(s1.ops).toEqual(["n.ack (no ledger row)"]);
+  expect(main(["--slices", "--slice", "S1", "--root", root])).toBe(1);
 });
 
 test("--slices --slice S1 fails while an S1 operation still reaches the core and passes once none does", () => {
@@ -654,13 +664,27 @@ test("--slices --slice S1 fails while an S1 operation still reaches the core and
   expect(main(["--slices", "--root", dirty])).toBe(0);
 });
 
+test("--slice rejects a name outside S1..S7", () => {
+  const clean = ledgerTree({ "a.set": "S1" }, [{ name: "a.set", status: "native" }]);
+  for (const name of ["S9", "s1", "S0", "meta", ""]) expect(main(["--slices", "--slice", name, "--root", clean])).toBe(2);
+});
+
+test("a table entry naming an unknown slice is a gate error", () => {
+  const root = ledgerTree({ "a.set": "unplaced" }, [{ name: "a.set", status: "native" }]);
+  expect(() => sliceForwards(root)).toThrow(/not one of meta, S1/);
+  expect(main(["--slices", "--root", root])).toBe(1);
+});
+
 test("an operation with no slice is a gate error", () => {
   const root = ledgerTree({}, [{ name: "a.set", status: "native" }]);
   expect(() => sliceForwards(root)).toThrow(/no entry in crates\/server\/src\/op_slices.json/);
   expect(main(["--slices", "--root", root])).toBe(1);
 });
 
-test("the checked-in slice table places every ledger operation", () => {
+test("the checked-in slice table covers every catalog operation, placed in a real slice", () => {
   const counts = sliceForwards(REPO);
-  expect(counts.length).toBeGreaterThan(0);
+  const table = JSON.parse(readFileSync(join(REPO, "crates/server/src/op_slices.json"), "utf8")) as Record<string, string>;
+  const catalog = JSON.parse(readFileSync(join(REPO, "crates/server/src/op_catalog.json"), "utf8")) as Record<string, unknown>;
+  expect(Object.keys(table).sort()).toEqual(Object.keys(catalog).sort());
+  expect(counts.map(c => c.slice)).toEqual(["meta", "S1", "S2", "S3", "S4", "S5", "S6", "S7"]);
 });

@@ -760,34 +760,39 @@ function ratchetAgainst(root: string, ref: string, rows: Row[], options: Ratchet
   }
 }
 
-/** Operations that still reach the TypeScript core, by delivery slice (S1..S7; `meta` and `unplaced` are buckets). */
+/** Operations that still reach the TypeScript core, by delivery slice (S1..S7; `meta` is a bucket for the registry ops). */
 export interface SliceCount { slice: string; forwarded: number; selective: number; ops: string[] }
 
 const SLICE_TABLE = "crates/server/src/op_slices.json";
+export const SLICE_NAMES = ["S1", "S2", "S3", "S4", "S5", "S6", "S7"];
 
 /**
- * Ledger operations with status `forwarded` or `selective`, grouped by the slice in `op_slices.json`.
- * An operation missing from the table is a gate error: a new op must be placed in a slice.
+ * Walks every operation in `op_slices.json` (the catalog) and reads its status from the ledger: `forwarded` and
+ * `selective` count against the slice. An operation with no ledger row is counted as forwarded, because nothing
+ * says it is native. A slice name outside S1..S7 and `meta`, or a ledger operation missing from the table, is a gate error.
  */
 export function sliceForwards(root: string): SliceCount[] {
   const table = readText(root, SLICE_TABLE);
-  if (table === null || !hasLedgerDir(root)) return [];
+  if (table === null) return [];
   const slices = JSON.parse(table) as Record<string, string>;
-  const out = new Map<string, SliceCount>();
-  const bucket = (slice: string) => {
-    if (!out.has(slice)) out.set(slice, { slice, forwarded: 0, selective: 0, ops: [] });
-    return out.get(slice)!;
-  };
-  for (const name of readdirSync(join(root, LEDGER_DIR)).filter(f => f.endsWith(".json")).sort()) {
-    const doc = JSON.parse(readFileSync(join(root, LEDGER_DIR, name), "utf8")) as { operations: { name: string; status: string }[] };
-    for (const op of doc.operations) {
-      const slice = slices[op.name];
-      if (slice === undefined) throw new GateError(`slices: ${op.name} (${LEDGER_DIR}/${name}) has no entry in ${SLICE_TABLE}`);
-      const entry = bucket(slice);
-      if (op.status !== "forwarded" && op.status !== "selective") continue;
-      entry[op.status] += 1;
-      entry.ops.push(op.name);
+  const out = new Map<string, SliceCount>(["meta", ...SLICE_NAMES].map(slice => [slice, { slice, forwarded: 0, selective: 0, ops: [] }]));
+  const status = new Map<string, string>();
+  if (hasLedgerDir(root)) {
+    for (const name of readdirSync(join(root, LEDGER_DIR)).filter(f => f.endsWith(".json")).sort()) {
+      const doc = JSON.parse(readFileSync(join(root, LEDGER_DIR, name), "utf8")) as { operations: { name: string; status: string }[] };
+      for (const op of doc.operations) {
+        if (slices[op.name] === undefined) throw new GateError(`slices: ${op.name} (${LEDGER_DIR}/${name}) has no entry in ${SLICE_TABLE}`);
+        status.set(op.name, op.status);
+      }
     }
+  }
+  for (const [op, slice] of Object.entries(slices).sort(([a], [b]) => a.localeCompare(b))) {
+    const entry = out.get(slice);
+    if (entry === undefined) throw new GateError(`slices: ${op} is in "${slice}" in ${SLICE_TABLE}, which is not one of meta, ${SLICE_NAMES.join(", ")}`);
+    const state = status.get(op) ?? "forwarded";
+    if (state !== "forwarded" && state !== "selective") continue;
+    entry[state] += 1;
+    entry.ops.push(status.has(op) ? op : `${op} (no ledger row)`);
   }
   return [...out.values()].sort((a, b) => a.slice.localeCompare(b.slice));
 }
@@ -832,6 +837,10 @@ export function main(argv: string[]): number {
   }
 
   const rootDir = root.value !== null ? resolve(root.value) : REPO_ROOT;
+  if (sliceFlag.value !== null && !SLICE_NAMES.includes(sliceFlag.value)) {
+    console.error(`gate:m3: unknown slice ${JSON.stringify(sliceFlag.value)}; expected one of ${SLICE_NAMES.join(", ")}`);
+    return 2;
+  }
   if (mode === "--slices" || sliceFlag.value !== null) {
     // The per-slice exit gate: `--slices --slice S1` exits 1 while any S1 operation still reaches the core.
     let counts: SliceCount[];

@@ -47,7 +47,10 @@ fn core_off_native_op_answers_over_http_and_stdio() {
 
 #[test]
 fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
-    let sb = off();
+    let mut sb = off();
+    sb.allow_core_reach("workflow.list");
+    sb.allow_core_reach("host.list");
+    sb.allow_core_reach("_internal.host-read.parts");
     let service = sb.serve();
     let reply = sb.http(&service, "workflow.list", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
@@ -63,9 +66,10 @@ fn core_off_forwarded_op_is_unavailable_and_names_its_slice() {
     let reply = rpc.call("workflow.list", json!({}));
     assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
     assert_eq!(reply["error"]["data"]["slice"], "S6", "{reply}");
-    // A native op whose bridge to the absent core fails answers unavailable too (stdio names no slice for it).
+    // A native op whose bridge to the absent core fails answers unavailable too, naming its slice.
     let reply = rpc.call("host.list", json!({}));
     assert_eq!(reply["error"]["data"]["code"], "unavailable", "{reply}");
+    assert_eq!(reply["error"]["data"]["slice"], "S5", "{reply}");
     // Over HTTP the same op names its slice.
     let reply = sb.http(&service, "host.list", json!({}));
     assert_eq!(reply.status, 503, "{}", reply.body);
@@ -186,12 +190,76 @@ fn the_sandbox_has_a_repository_and_a_bare_origin() {
     let sb = off();
     assert!(sb.repo().join("README.md").is_file());
     assert!(sb.origin().join("HEAD").is_file());
-    assert!(
-        sb.home()
-            .starts_with(std::env::temp_dir().canonicalize().unwrap_or_default())
-            || sb.home().is_absolute()
-    );
+    let temp = std::env::temp_dir().canonicalize().unwrap_or_default();
+    let home = sb.home().canonicalize().unwrap_or_default();
+    assert!(home.starts_with(&temp), "{home:?} is not under {temp:?}");
     assert_ne!(sb.pacer_home(), sb.home().join(".pacer"));
+    // Never the developer's real home.
+    assert_ne!(Some(sb.home().into_os_string()), std::env::var_os("HOME"));
+}
+
+/// The reviewer's case: a message to the human commits natively, but its notify effect needs the core.
+#[test]
+fn core_off_msg_send_does_not_pass_silently_when_a_core_effect_is_skipped() {
+    let mut sb = off();
+    let service = sb.serve();
+    let reply = sb.http(&service, "msg.send", json!({"to": "human", "body": "hi"}));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    // The write stands, and the result says which Core effect did not run.
+    assert_eq!(
+        reply.json()["result"]["coreEffectsSkipped"],
+        json!(["notify"]),
+        "{}",
+        reply.body
+    );
+    assert!(
+        sb.wait_until(Duration::from_secs(5), || {
+            sb.core_skips()
+                .iter()
+                .any(|what| what.contains("msg bridge notify"))
+        }),
+        "no skip line: {:?}",
+        sb.core_skips()
+    );
+    sb.allow_core_reach("msg bridge notify");
+}
+
+#[test]
+fn an_unallowed_core_reach_fails_the_sandbox_on_drop() {
+    let sb = off();
+    let service = sb.serve();
+    let reply = sb.http(&service, "msg.send", json!({"to": "human", "body": "hi"}));
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(sb.wait_until(Duration::from_secs(5), || !sb.core_skips().is_empty()));
+    drop(service);
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(sb)));
+    assert!(
+        dropped.is_err(),
+        "the Drop check did not see the skipped effect"
+    );
+}
+
+#[test]
+fn core_off_stdio_msg_send_reports_the_skipped_effect_too() {
+    let mut sb = off();
+    let mut rpc = sb.stdio();
+    rpc.call("hello", json!({"protocol": 3}));
+    let reply = rpc.call("msg.send", json!({"to": "human", "body": "hi"}));
+    assert_eq!(
+        reply["result"]["coreEffectsSkipped"],
+        json!(["notify"]),
+        "{reply}"
+    );
+    drop(rpc);
+    sb.allow_core_reach("msg bridge notify");
+    sb.allow_core_reach("_internal");
+}
+
+#[test]
+fn core_off_self_repair_is_refused() {
+    let sb = off();
+    let output = sb.cli(&["self-repair"]);
+    assert_eq!(output.code, 69, "{}", output.stderr);
 }
 
 #[cfg(feature = "test-seams")]

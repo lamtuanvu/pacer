@@ -40,10 +40,23 @@ fn natively_answered_id(id: &Value) -> bool {
     }
 }
 
+/// The JSON-RPC error object. `rpc()` omits operation data; core-off answers keep `data.slice`
+/// beside the code, and name the slice of the op they answer even when a bridge failed inside it.
+fn error_rpc(id: &Value, error: CoreError) -> Value {
+    let error = stdio_off::enrich(id, error);
+    let mut rpc = error.rpc();
+    if pacer_foundation::core_off::is_off()
+        && let Some(slice) = error.data.as_ref().and_then(|d| d.get("slice"))
+    {
+        rpc["data"]["slice"] = slice.clone();
+    }
+    rpc
+}
+
 fn rpc_line(id: &Value, result: Result<Value, CoreError>) -> io::Result<Vec<u8>> {
     let response = match result {
         Ok(value) => json!({"jsonrpc":"2.0", "id":id, "result":value}),
-        Err(error) => json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()}),
+        Err(error) => json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)}),
     };
     let mut bytes = serde_json::to_vec(&response)?;
     bytes.push(b'\n');
@@ -176,6 +189,9 @@ async fn forward_input<
                 && r.get("id")
                     .is_none_or(|id| id.is_null() || id.is_string() || id.is_number())
         });
+        if let (Some(id), Some(method)) = (request.as_ref().and_then(|r| r.get("id")), method) {
+            stdio_off::remember(id, method);
+        }
         let native_id = request
             .as_ref()
             .and_then(|r| r.get("id"))
@@ -607,7 +623,8 @@ async fn forward_input<
                                 Code::InvalidInput,
                                 "id: Invalid input: expected string, received undefined",
                             );
-                            let response = json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()});
+                            let response =
+                                json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
                             let mut bytes = serde_json::to_vec(&response)?;
                             bytes.push(b'\n');
                             write_line(out, &bytes).await?;
@@ -630,7 +647,7 @@ async fn forward_input<
                         Err(error) => {
                             if let Some(id) = request.get("id") {
                                 let response =
-                                    json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()});
+                                    json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
                                 let mut bytes = serde_json::to_vec(&response)?;
                                 bytes.push(b'\n');
                                 write_line(out, &bytes).await?;
@@ -651,7 +668,8 @@ async fn forward_input<
                                 Code::InvalidInput,
                                 "id: Invalid input: expected string, received undefined",
                             );
-                            let response = json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()});
+                            let response =
+                                json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
                             let mut bytes = serde_json::to_vec(&response)?;
                             bytes.push(b'\n');
                             write_line(out, &bytes).await?;
@@ -724,7 +742,7 @@ async fn forward_input<
                                         json!({"jsonrpc":"2.0", "id":id, "result":value})
                                     }
                                     Err(error) => {
-                                        json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()})
+                                        json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)})
                                     }
                                 };
                                 let mut bytes = serde_json::to_vec(&response)?;
@@ -736,7 +754,7 @@ async fn forward_input<
                         Err(error) => {
                             if let Some(id) = request.get("id") {
                                 let response =
-                                    json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()});
+                                    json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
                                 let mut bytes = serde_json::to_vec(&response)?;
                                 bytes.push(b'\n');
                                 write_line(out, &bytes).await?;
@@ -757,7 +775,8 @@ async fn forward_input<
                                 Code::InvalidInput,
                                 "id: Invalid input: expected string, received undefined",
                             );
-                            let response = json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()});
+                            let response =
+                                json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
                             let mut bytes = serde_json::to_vec(&response)?;
                             bytes.push(b'\n');
                             write_line(out, &bytes).await?;
@@ -817,7 +836,7 @@ async fn forward_input<
                                         json!({"jsonrpc":"2.0", "id":id, "result":value})
                                     }
                                     Err(error) => {
-                                        json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()})
+                                        json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)})
                                     }
                                 };
                                 let mut bytes = serde_json::to_vec(&response)?;
@@ -829,7 +848,7 @@ async fn forward_input<
                         Err(error) => {
                             if let Some(id) = request.get("id") {
                                 let response =
-                                    json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()});
+                                    json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)});
                                 let mut bytes = serde_json::to_vec(&response)?;
                                 bytes.push(b'\n');
                                 write_line(out, &bytes).await?;
@@ -1156,7 +1175,9 @@ async fn forward_input<
                 if let Some(id) = request.get("id") {
                     let response = match result {
                         Ok(value) => json!({"jsonrpc":"2.0", "id":id, "result":value}),
-                        Err(error) => json!({"jsonrpc":"2.0", "id":id, "error":error.rpc()}),
+                        Err(error) => {
+                            json!({"jsonrpc":"2.0", "id":id, "error":error_rpc(id, error)})
+                        }
                     };
                     let mut bytes = serde_json::to_vec(&response)?;
                     bytes.push(b'\n');
@@ -1278,6 +1299,7 @@ async fn proxy(core: Option<Vec<String>>, env: HashMap<String, String>) -> io::R
             .iter()
             .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
     let core_off = core.is_none();
+    pacer_foundation::core_off::set_off(core_off);
     let forward = env
         .get("PACER_FORWARD_OPS")
         .map(String::as_str)

@@ -666,6 +666,9 @@ jobs:
         run: cargo check -p pacer --no-default-features --locked
       - name: Test
         run: cargo test --workspace --locked --no-fail-fast
+      # The fault and clock seams exist only in a test-seams build of the harness (design §5).
+      - name: Acceptance scenarios with test seams
+        run: cargo test -p pacer-acceptance --features test-seams --locked
       # The desktop crate is excluded from the root workspace, so the step
       # above never builds it. Run its tests here so desktop-only
       # terminal-bridge bugs (e.g. #838, #915) fail CI instead of only in

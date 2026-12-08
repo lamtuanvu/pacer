@@ -158,6 +158,7 @@ async fn core_off_answer(path: &str, response: Response) -> Response {
                 format!("{path} is not available in this build yet"),
             ),
         };
+        pacer_foundation::core_off::note_skipped(op.unwrap_or(path));
         let mut answer = native_error(error);
         answer
             .headers_mut()
@@ -174,14 +175,21 @@ async fn core_off_answer(path: &str, response: Response) -> Response {
     };
     let (parts, body) = response.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, 64 * 1024).await else {
+        let mut parts = parts;
+        parts.headers.remove("content-length");
         return Response::from_parts(parts, Body::empty());
     };
     if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes)
         && value["error"]["code"] == "unavailable"
         && value["error"]["data"]["slice"].is_null()
-        && value["error"].is_object()
+        && (value["error"]["data"].is_null() || value["error"]["data"].is_object())
     {
-        value["error"]["data"] = serde_json::json!({"slice": slice});
+        // Add the slice beside whatever data the handler already gave; never replace it.
+        if value["error"]["data"].is_null() {
+            value["error"]["data"] = serde_json::json!({});
+        }
+        value["error"]["data"]["slice"] = serde_json::json!(slice);
+        pacer_foundation::core_off::note_skipped(op.unwrap_or(path));
         let mut answer = json_headers((parts.status, axum::Json(value)).into_response());
         for (name, header) in &parts.headers {
             if name != "content-type" && name != "content-length" {
@@ -1169,6 +1177,7 @@ pub async fn run_serve(
     let mut ctx = Ctx::from_env();
     let scoped_work = env.contains_key("PACER_WORK_GRANT");
     let core_off = core.is_none();
+    pacer_foundation::core_off::set_off(core_off);
     let forward = env
         .get("PACER_FORWARD_OPS")
         .map(String::as_str)
@@ -1291,7 +1300,7 @@ pub async fn run_serve(
         core.clone(),
         discovery::RadioOptions {
             poll: std::time::Duration::from_secs(5),
-            disabled: std::env::var("PACER_DISCOVERY").as_deref() == Ok("off"),
+            disabled: core_off || std::env::var("PACER_DISCOVERY").as_deref() == Ok("off"),
         },
     );
     let state = Arc::new(Listener {

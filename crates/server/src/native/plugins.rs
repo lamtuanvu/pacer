@@ -220,7 +220,10 @@ pub(crate) async fn deliver_door_requests<F, Fut>(
 
 /// The serve door's link to its current Core child.
 pub(crate) async fn http_link(core: &CoreChild) -> Option<CoreLink> {
-    let (port, token) = core.target().await?;
+    let Some((port, token)) = core.target().await else {
+        pacer_foundation::core_off::note_skipped("plugin core link");
+        return None;
+    };
     let ipc: Arc<dyn CoreIpc> = Arc::new(HttpIpc {
         port,
         token: token.clone(),

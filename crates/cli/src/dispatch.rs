@@ -53,6 +53,16 @@ pub fn main(argv: Vec<String>) -> i32 {
     {
         return dispatch_session(cmd, &args[1..], &env, version);
     }
+    let mode = match core_mode(&env) {
+        Ok(mode) => mode,
+        Err(error) => {
+            eprintln!("pacer: {error}");
+            return 2;
+        }
+    };
+    if mode == CoreMode::Off {
+        return run_core_off(args, &env, &exe, version);
+    }
     if args.first().is_some_and(|arg| arg == "self-repair") {
         let base = match args {
             [_] => env
@@ -75,16 +85,6 @@ pub fn main(argv: Vec<String>) -> i32 {
                 1
             }
         };
-    }
-    let mode = match core_mode(&env) {
-        Ok(mode) => mode,
-        Err(error) => {
-            eprintln!("pacer: {error}");
-            return 2;
-        }
-    };
-    if mode == CoreMode::Off {
-        return run_core_off(args, &env, &exe, version);
     }
     if !env.contains_key("PACER_CORE_ARGV")
         && !crate::core_exec::is_bundled_executable(&exe)

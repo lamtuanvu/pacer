@@ -47,13 +47,20 @@ pub(crate) fn unavailable_rpc(op: &str) -> Value {
 mod tests {
     use super::*;
 
+    const SLICES: [&str; 7] = ["S1", "S2", "S3", "S4", "S5", "S6", "S7"];
+
     #[test]
     fn every_catalog_op_has_a_slice() {
         let catalog: serde_json::Map<String, Value> =
             serde_json::from_str(include_str!("../op_catalog.json")).unwrap_or_default();
         assert!(!catalog.is_empty());
         for name in catalog.keys() {
-            assert!(slice_of(name).is_some(), "{name} has no slice");
+            let slice = slice_of(name);
+            assert!(slice.is_some(), "{name} has no slice");
+            assert!(
+                slice.is_some_and(|s| s == "meta" || SLICES.contains(&s)),
+                "{name} is in `{slice:?}`, which is not a delivery slice"
+            );
         }
         assert_eq!(slices().len(), catalog.len());
     }

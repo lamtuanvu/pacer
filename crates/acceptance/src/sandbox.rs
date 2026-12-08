@@ -1,5 +1,6 @@
 //! The throwaway world a scenario runs in.
 use crate::{
+    guard,
     http::{self, HttpReply, SseReader},
     rpc::Rpc,
     stub::Recipe,
@@ -8,6 +9,7 @@ use nix::{
     sys::signal::{Signal, killpg},
     unistd::Pid,
 };
+use pacer_foundation::core_off::SKIP_PREFIX;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -86,12 +88,42 @@ pub struct Sandbox {
     marker: PathBuf,
     tripwire: PathBuf,
     pgids: Arc<Mutex<Vec<i32>>>,
+    logs: Arc<Mutex<Vec<PathBuf>>>,
+    allowed_skips: Vec<String>,
     extra_env: Vec<(String, String)>,
 }
 
-/// SIGKILLs the child's whole process group, then reaps it.
-pub(crate) fn kill_group(child: &mut Child) {
+/// Process groups this harness created whose leader it has not reaped yet. A group is only
+/// signalled while it is listed here: once the leader is reaped its pid can be reused, and a
+/// signal to that group would hit somebody else.
+static OWNED_GROUPS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
+fn owned_groups() -> std::sync::MutexGuard<'static, Vec<i32>> {
+    OWNED_GROUPS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn register_group(child: &Child) {
     if let Ok(pid) = i32::try_from(child.id()) {
+        owned_groups().push(pid);
+    }
+}
+
+/// Stops owning `pid`'s group; true when it was still owned.
+pub(crate) fn release_group(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    let mut groups = owned_groups();
+    let before = groups.len();
+    groups.retain(|group| *group != pid);
+    groups.len() != before
+}
+
+/// SIGKILLs the child's whole process group while the harness still owns it, then reaps it.
+pub(crate) fn kill_group(child: &mut Child) {
+    if release_group(child.id())
+        && let Ok(pid) = i32::try_from(child.id())
+    {
         let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
     }
     let _ = child.kill();
@@ -112,16 +144,40 @@ fn debug_dir() -> PathBuf {
 fn locate_pacer() -> PathBuf {
     static BUILT: std::sync::Once = std::sync::Once::new();
     if let Some(path) = std::env::var_os("PACER_ACCEPTANCE_PACER") {
-        return PathBuf::from(path);
+        return guarded(Path::new(&path));
     }
     BUILT.call_once(|| {
-        let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        let mut build = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        // The developer's own PACER_* settings must not steer the build under test.
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("PACER_") {
+                build.env_remove(key);
+            }
+        }
+        let status = build
             .args(["build", "-p", "pacer"])
             .status()
             .unwrap_or_else(|e| panic!("cannot run cargo build -p pacer: {e}"));
         assert!(status.success(), "cargo build -p pacer failed");
     });
-    debug_dir().join("pacer")
+    guarded(&debug_dir().join("pacer"))
+}
+
+/// Refuses a binary override that resolves into the real install or outside this build tree.
+fn guarded(path: &Path) -> PathBuf {
+    #[allow(deprecated)]
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .or_else(std::env::home_dir)
+        .unwrap_or_default();
+    let target = debug_dir()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let allow_real = std::env::var("PACER_ALLOW_REAL_INSTALL").as_deref() == Ok("1");
+    guard::check_binary(path, &home, &[target, workspace], allow_real)
+        .unwrap_or_else(|error| panic!("real-install guard: {error}"))
 }
 
 fn sibling(name: &str) -> PathBuf {
@@ -131,7 +187,7 @@ fn sibling(name: &str) -> PathBuf {
         "{} is missing; build it with `cargo build -p pacer-acceptance`",
         path.display()
     );
-    path
+    guarded(&path)
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -208,6 +264,8 @@ impl Sandbox {
             marker,
             tripwire,
             pgids: Arc::default(),
+            logs: Arc::default(),
+            allowed_skips: Vec::new(),
             extra_env: Vec::new(),
         }
     }
@@ -280,7 +338,40 @@ impl Sandbox {
         command
     }
 
+    /// A fresh stderr log for a long-running child; `Drop` scans it for the core-off skip line.
+    fn stderr_log(&self, what: &str) -> Stdio {
+        let mut logs = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        let path = self
+            .root
+            .path()
+            .join(format!("stderr-{what}-{}.log", logs.len()));
+        let file = std::fs::File::create(&path)
+            .unwrap_or_else(|e| panic!("cannot create {}: {e}", path.display()));
+        logs.push(path);
+        Stdio::from(file)
+    }
+
+    /// Declares that this scenario expects the core-off attempt `what` (an op, an effect or a
+    /// route): the skip line for it no longer fails the sandbox on drop.
+    pub fn allow_core_reach(&mut self, what: &str) {
+        self.allowed_skips.push(what.to_owned());
+    }
+
+    /// The core-off skip lines the sandbox's long-running children have written so far.
+    pub fn core_skips(&self) -> Vec<String> {
+        let logs = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        logs.iter()
+            .filter_map(|path| std::fs::read_to_string(path).ok())
+            .flat_map(|text| {
+                text.lines()
+                    .filter_map(|line| line.strip_prefix(SKIP_PREFIX).map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     fn track(&self, child: &Child) {
+        register_group(child);
         if let Ok(pid) = i32::try_from(child.id()) {
             self.pgids
                 .lock()
@@ -311,7 +402,7 @@ impl Sandbox {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(self.stderr_log("serve"))
             .spawn()
             .unwrap_or_else(|e| panic!("cannot start pacer serve: {e}"));
         self.track(&child);
@@ -366,7 +457,7 @@ impl Sandbox {
         let child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(self.stderr_log("stdio"))
             .spawn()
             .unwrap_or_else(|e| panic!("cannot start pacer api --stdio: {e}"));
         self.track(&child);
@@ -498,20 +589,41 @@ impl Sandbox {
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
-        // Strays first, so the check below sees the final state of the world.
+        // Strays first, so the checks below see the final state of the world. Only groups whose
+        // leader is still unreaped are signalled (see `OWNED_GROUPS`).
         for pgid in self
             .pgids
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .drain(..)
         {
-            let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
+            if release_group(u32::try_from(pgid).unwrap_or(0)) {
+                let _ = killpg(Pid::from_raw(pgid), Signal::SIGKILL);
+            }
         }
-        if self.mode == Mode::CoreOff && self.marker.exists() && !std::thread::panicking() {
+        if self.mode != Mode::CoreOff || std::thread::panicking() {
+            return;
+        }
+        if self.marker.exists() {
             panic!(
                 "tripwire: the TypeScript core was started in a core-off run ({})",
                 self.marker.display()
             );
         }
+        let unexpected: Vec<String> = self
+            .core_skips()
+            .into_iter()
+            .filter(|what| {
+                !self
+                    .allowed_skips
+                    .iter()
+                    .any(|ok| what.contains(ok.as_str()))
+            })
+            .collect();
+        assert!(
+            unexpected.is_empty(),
+            "core-off run tried to reach the TypeScript core and the scenario did not allow it \
+             (`allow_core_reach`): {unexpected:?}"
+        );
     }
 }

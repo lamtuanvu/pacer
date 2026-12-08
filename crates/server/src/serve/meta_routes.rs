@@ -164,7 +164,14 @@ async fn fetch_core_snapshot(core: &super::core_child::CoreChild, version: u8) -
         client::legacy::{Client, connect::HttpConnector},
         rt::TokioExecutor,
     };
-    let (port, token) = core.target().await?;
+    let Some((port, token)) = core.target().await else {
+        pacer_foundation::core_off::note_skipped(if version == 3 {
+            "snapshot (core parts)"
+        } else {
+            "snapshot v2 (core parts)"
+        });
+        return None;
+    };
     let path = if version == 3 {
         "/v3/snapshot"
     } else {

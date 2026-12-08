@@ -13,6 +13,7 @@ test-seams = []
 
 [dependencies]
 serde_json.workspace = true
+pacer-foundation = { path = "../foundation" }
 tempfile = "3"
 nix = { version = "0.31", features = ["signal"] }
 

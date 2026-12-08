@@ -45,8 +45,55 @@ pub fn bridge_stub(_: &Ctx, _: Value) -> OpFuture<'_> {
     Box::pin(async { Err(unavailable()) })
 }
 
+/// Remembers which Core effects failed, so a core-off write can say what it skipped.
+struct Tracking<'a> {
+    inner: &'a mut dyn Bridge,
+    failed: Vec<String>,
+}
+
+impl Bridge for Tracking<'_> {
+    fn call(&mut self, request: Value) -> OpFuture<'_> {
+        let kind = request["kind"].as_str().unwrap_or_default().to_owned();
+        let inner = self.inner.call(request);
+        let failed = &mut self.failed;
+        Box::pin(async move {
+            let result = inner.await;
+            if result.is_err() {
+                pacer_foundation::core_off::note_skipped(&format!("msg bridge {kind}"));
+                failed.push(kind);
+            }
+            result
+        })
+    }
+}
+
 /// Runs one message write. TypeScript clocks read `Date.now() / 1000`, so `now` is in milliseconds.
+///
+/// With the core off, a committed write whose best-effort Core effect could not run is not
+/// plain success: the result lists the skipped effects under `coreEffectsSkipped`.
 pub async fn call(
+    ctx: &Ctx,
+    name: &str,
+    params: Value,
+    bridge: &mut dyn Bridge,
+) -> Result<Value, CoreError> {
+    let mut tracking = Tracking {
+        inner: bridge,
+        failed: Vec::new(),
+    };
+    let result = dispatch(ctx, name, params, &mut tracking).await;
+    match result {
+        Ok(Value::Object(mut map))
+            if pacer_foundation::core_off::is_off() && !tracking.failed.is_empty() =>
+        {
+            map.insert("coreEffectsSkipped".into(), json!(tracking.failed));
+            Ok(Value::Object(map))
+        }
+        other => other,
+    }
+}
+
+async fn dispatch(
     ctx: &Ctx,
     name: &str,
     params: Value,

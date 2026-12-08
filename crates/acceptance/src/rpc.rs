@@ -84,7 +84,10 @@ impl Rpc {
     /// Closes stdin and waits for the session to end; returns its exit code.
     pub fn finish(mut self) -> Option<i32> {
         drop(self.stdin.take());
-        self.child.wait().ok().and_then(|status| status.code())
+        let code = self.child.wait().ok().and_then(|status| status.code());
+        // The leader is reaped: its pid may be reused, so the group is no longer ours to signal.
+        crate::sandbox::release_group(self.child.id());
+        code
     }
 }
 

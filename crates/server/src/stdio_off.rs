@@ -3,8 +3,10 @@
 //! typed `unavailable` error naming its slice; a bridge request (`_internal.*`)
 //! gets an error reply on the sync channel, so its native caller fails fast
 //! instead of waiting for a core that does not exist.
+use pacer_foundation::api::{Code, CoreError};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     io,
     pin::Pin,
     sync::Arc,
@@ -15,6 +17,54 @@ use tokio::{
     sync::{Mutex, mpsc},
     task::JoinHandle,
 };
+
+static METHODS: std::sync::Mutex<Option<HashMap<String, String>>> = std::sync::Mutex::new(None);
+
+fn key(id: &Value) -> String {
+    id.to_string()
+}
+
+/// Core-off: remembers which method a request id asked for, so a native answer that fails
+/// because a bridge found no core can still name the slice.
+pub(crate) fn remember(id: &Value, method: &str) {
+    if !pacer_foundation::core_off::is_off() {
+        return;
+    }
+    let mut methods = METHODS.lock().unwrap_or_else(|e| e.into_inner());
+    methods
+        .get_or_insert_with(HashMap::new)
+        .insert(key(id), method.to_owned());
+}
+
+/// Core-off: an `unavailable` answer with no data gets `data.slice` of the op it answers,
+/// as the HTTP door does; every other answer passes unchanged.
+pub(crate) fn enrich(id: &Value, error: CoreError) -> CoreError {
+    if !pacer_foundation::core_off::is_off() {
+        return error;
+    }
+    let method = METHODS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .and_then(|methods| methods.remove(&key(id)));
+    match method {
+        Some(method)
+            if error.code == Code::Unavailable
+                && error.data.as_ref().is_none_or(|d| !d.contains_key("slice")) =>
+        {
+            pacer_foundation::core_off::note_skipped(&method);
+            let mut enriched = error;
+            if let Some(slice) = crate::native::op_slice::slice_of(&method) {
+                // Beside whatever data the handler gave; never in place of it.
+                let mut data = enriched.data.take().unwrap_or_default();
+                data.insert("slice".into(), Value::String(slice.into()));
+                enriched = enriched.data(data);
+            }
+            enriched
+        }
+        _ => error,
+    }
+}
 
 /// The write half the stdio door sees in place of the core child's stdin.
 pub(crate) struct OffCore {
@@ -73,6 +123,7 @@ fn reply_for(line: &[u8], sync_id: &str) -> Reply {
     ) else {
         return Reply::None;
     };
+    pacer_foundation::core_off::note_skipped(method);
     if method.starts_with("_internal.") {
         let bridge = id
             .as_str()

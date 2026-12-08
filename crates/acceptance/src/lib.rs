@@ -9,6 +9,7 @@
 //! Core-off scenarios set `PACER_CORE=off` and plant a tripwire in
 //! `PACER_CORE_ARGV`; dropping the sandbox fails the test if the tripwire ran.
 //! No Bun is involved, so the harness outlives the TypeScript core.
+mod guard;
 mod http;
 mod rpc;
 mod sandbox;
