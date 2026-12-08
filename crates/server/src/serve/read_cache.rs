@@ -55,7 +55,10 @@ impl ReadCache {
         let mut inner = self.inner.lock().await;
         if let Some(value) = inner.value.clone() {
             let stale = inner.built_at.is_none_or(|at| at.elapsed() >= MAX_AGE);
-            if stale && inner.pending.is_none() {
+            // A finished handle is no rebuild in flight: a task that panicked or
+            // was aborted never cleared `pending`, which would freeze the cache.
+            let idle = inner.pending.as_ref().is_none_or(|task| task.is_finished());
+            if stale && idle {
                 inner.generation = inner.generation.wrapping_add(1);
                 let generation = inner.generation;
                 inner.pending = Some(self.spawn_refresh(build, generation));
@@ -119,5 +122,122 @@ impl ReadCache {
             // A failed rebuild must not freeze the cache or discard a good value.
             guard.pending = None;
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn counting(calls: &Arc<AtomicUsize>, delay_ms: u64) -> SnapshotBuild {
+        let calls = calls.clone();
+        Box::new(move || {
+            let calls = calls.clone();
+            Box::pin(async move {
+                let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                Some(serde_json::json!({ "n": n }))
+            })
+        })
+    }
+
+    async fn expire(cache: &ReadCache) {
+        cache.inner.lock().await.built_at = Some(Instant::now() - MAX_AGE * 5);
+    }
+
+    async fn settle(cache: &ReadCache) {
+        let pending = cache.inner.lock().await.pending.take();
+        if let Some(pending) = pending {
+            let _ = pending.await;
+        }
+    }
+
+    #[tokio::test]
+    async fn every_stale_read_schedules_a_rebuild() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let cache = ReadCache::new();
+        assert_eq!(cache.get(counting(&calls, 0)).await.unwrap()["n"], 1);
+        for round in 2..=4 {
+            expire(&cache).await;
+            // Served stale; the rebuild lands afterwards, with no mode op.
+            assert_eq!(
+                cache.get(counting(&calls, 0)).await.unwrap()["n"],
+                round - 1
+            );
+            // Do not take `pending`: the task itself must clear it.
+            for _ in 0..200 {
+                if cache.inner.lock().await.pending.is_none() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(cache.inner.lock().await.pending.is_none(), "pending stuck");
+            assert_eq!(calls.load(Ordering::SeqCst), round);
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_stale_readers_share_one_rebuild() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let cache = ReadCache::new();
+        cache.get(counting(&calls, 0)).await.unwrap();
+        expire(&cache).await;
+        let readers: Vec<_> = (0..8)
+            .map(|_| {
+                let cache = cache.clone();
+                let build = counting(&calls, 100);
+                tokio::spawn(async move { cache.get(build).await })
+            })
+            .collect();
+        for reader in readers {
+            assert_eq!(reader.await.unwrap().unwrap()["n"], 1);
+        }
+        settle(&cache).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_rebuild_does_not_freeze_the_cache() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let cache = ReadCache::new();
+        cache.get(counting(&calls, 0)).await.unwrap();
+        expire(&cache).await;
+        let boom: SnapshotBuild = Box::new(|| Box::pin(async { panic!("builder panic") }));
+        assert_eq!(cache.get(boom).await.unwrap()["n"], 1);
+        let handle = cache.inner.lock().await.pending.take().unwrap();
+        assert!(handle.await.is_err());
+        // Put the dead handle back as a crashed task would have left it.
+        let dead = tokio::spawn(async { panic!("dead") });
+        let _ = tokio::time::timeout(Duration::from_secs(1), async {
+            while !dead.is_finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        cache.inner.lock().await.pending = Some(dead);
+        assert_eq!(cache.get(counting(&calls, 0)).await.unwrap()["n"], 1);
+        settle(&cache).await;
+        assert_eq!(cache.get(counting(&calls, 0)).await.unwrap()["n"], 2);
+    }
+
+    #[tokio::test]
+    async fn a_failed_rebuild_keeps_the_value_and_retries() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let cache = ReadCache::new();
+        cache.get(counting(&calls, 0)).await.unwrap();
+        expire(&cache).await;
+        let fail: SnapshotBuild = Box::new(|| Box::pin(async { None }));
+        assert_eq!(cache.get(fail).await.unwrap()["n"], 1);
+        for _ in 0..200 {
+            if cache.inner.lock().await.pending.is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(cache.inner.lock().await.pending.is_none());
+        assert_eq!(cache.get(counting(&calls, 0)).await.unwrap()["n"], 1);
+        settle(&cache).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }
