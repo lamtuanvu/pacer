@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Button } from "../../ds/Button";
 import { Pill } from "../../ds/Pill";
 import { SegmentedControl, SelectableRow } from "../../ds/Patterns";
-import { groupFindings, type Finding, type FindingRow } from "../../../../src/canvas/findings";
+import { groupFindings, type Finding, type FindingRow } from "../../../../src/canvas/finding-rows";
 import type { BoardState } from "../../../../src/canvas/scan";
 import { BOARD_STATUSES, type BoardStatus } from "../../../../src/canvas/schema";
 import { STATUS_WORDS } from "./BoardFrame";

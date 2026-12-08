@@ -8,7 +8,7 @@ import type { Batch } from "../../../src/canvas/deliver";
 import type { BoardState, ProjectState } from "../../../src/canvas/scan";
 import type { BoardStatus } from "../../../src/canvas/schema";
 import type { RevisionRow, SendMode } from "../../../src/canvas/store";
-import type { Finding } from "../../../src/canvas/findings";
+import type { Finding } from "../../../src/canvas/finding-rows";
 import type { KindInfo, KindPreview } from "../../../src/canvas/kinds";
 import type { Attempt, Compared } from "../screens/canvas/verify-model";
 

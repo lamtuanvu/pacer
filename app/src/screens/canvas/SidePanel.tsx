@@ -4,7 +4,7 @@ import { useEffect, useState } from "preact/hooks";
 import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
 import { Checkbox } from "../../ds/Controls";
-import type { Finding } from "../../../../src/canvas/findings";
+import type { Finding } from "../../../../src/canvas/finding-rows";
 import type { SystemView } from "../../data/canvas";
 import { PanelTabs } from "../../ds/PanelTabs";
 import { SelectableRow } from "../../ds/Patterns";
