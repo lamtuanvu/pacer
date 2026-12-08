@@ -286,6 +286,8 @@ export async function callNativeOwner(socketPath: string, call: NativeOwnerCall,
   // failed after the owner already sent its result (an abort or a deadline), the
   // result's `hello`.
   let hello: NativeOwnerReply["hello"] = null;
+  // The serving child's pid from the same final reply, for a call that failed (a timeout, say) while that child lived on.
+  let pid: number | undefined;
   try {
     // The reply callback is always passed, even without `onFailedLogs`: an aborted
     // call then waits up to DRAIN_MS for the owner's final reply, which is what
@@ -293,6 +295,8 @@ export async function callNativeOwner(socketPath: string, call: NativeOwnerCall,
     const result = await exchange(socketPath, HOST_PLUGIN_CALL, call, signal, onRequest, revoked, reply => {
       const carried = nativeOwnerReply.shape.hello.safeParse(reply.error ? reply.error.data?.hello : (reply.result as { hello?: unknown } | null)?.hello);
       if (carried.success && carried.data) hello = carried.data;
+      const carriedPid = nativeOwnerReply.shape.pid.safeParse(reply.error ? reply.error.data?.pid : (reply.result as { pid?: unknown } | null)?.pid);
+      if (carriedPid.success && carriedPid.data) pid = carriedPid.data;
       if (!onFailedLogs) return;
       const logs = nativeOwnerReply.shape.logs.safeParse(reply.error ? reply.error.data?.logs : (reply.result as { logs?: unknown } | null)?.logs);
       if (logs.success && logs.data.length) onFailedLogs(logs.data);
@@ -306,8 +310,8 @@ export async function callNativeOwner(socketPath: string, call: NativeOwnerCall,
     // A failed call's reply still carries the `hello` summary when the child
     // answered it, so Core can restore readiness even though it gave up on the
     // call that ran the hello.
-    if (hello && error instanceof CoreError)
-      throw new CoreError(error.code, error.message, error.hint, { ...error.data, hello });
+    if ((hello || pid) && error instanceof CoreError)
+      throw new CoreError(error.code, error.message, error.hint, { ...error.data, ...(hello ? { hello } : {}), ...(pid ? { pid } : {}) });
     throw error;
   }
 }

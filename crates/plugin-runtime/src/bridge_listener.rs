@@ -681,7 +681,7 @@ async fn dispatch_call(
             {
                 Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
                 Err(failed) => {
-                    let (failure, hello, logs) = *failed;
+                    let (failure, hello, logs, pid) = *failed;
                     let mut data = json!({"code": failure.code});
                     if let Some(hint) = failure.hint {
                         data["hint"] = Value::String(hint);
@@ -693,6 +693,11 @@ async fn dispatch_call(
                     // readiness even when it gave up on the call that ran it.
                     if hello.is_object() {
                         data["hello"] = hello;
+                    }
+                    // The serving child's pid, so Core can report the process a
+                    // timed-out call left running (reporting only, no authority).
+                    if let Some(pid) = pid {
+                        data["pid"] = json!(pid);
                     }
                     let mut reply = json!({
                         "jsonrpc": "2.0",

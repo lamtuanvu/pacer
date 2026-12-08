@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, lutimesSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, lutimesSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -503,8 +503,11 @@ test.skipIf(!front)("flag-on stdio replies match flag-on HTTP, owning and attach
     } finally { await service.stop(); }
     expect(owning.map(r => bytes(own, r))).toEqual(http.map(r => bytes(shared, r)));
     expect(attached.map(r => bytes(shared, r))).toEqual(again.map(r => bytes(shared, r)));
-    // Core's snapshot does not know an owner-supervised child's pid, on either door.
-    for (const doctor of [owning[3], http[3], attached[0]]) expect(doctor.json.result.reports[0].pid).toBeNull();
+    // The owner's reply names the serving child, so doctor reports its live pid on every door.
+    for (const doctor of [owning[3], http[3], attached[0]]) {
+      const pid = doctor.json.result.reports[0].pid;
+      expect(Number.isInteger(pid) && pid > 0).toBe(true);
+    }
     expect(semantic(owning[5])).toMatchObject({ code: "conflict" });
   } finally { own.done(); shared.done(); }
 }, 120000);
@@ -645,7 +648,8 @@ async function deepHomeBinds(h: Home, dir: string) {
     expect(log).toContain(`native plugin owner own ${socket}`);
     expect(existsSync(socket)).toBe(false);
     expect(connectionSockets(h)).toHaveLength(0);
-    rmdirSync(dir);
+    // The last owner out removes the now-empty private directory (bridge shutdown); nothing is left to clean up here.
+    expect(existsSync(dir)).toBe(false);
   }
 }
 

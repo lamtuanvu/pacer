@@ -170,8 +170,10 @@ to serve's Core.
   and the call fails with `plugin_unavailable` once its child exits. On EOF the connection
   first lets its in-flight plugin operations answer, as it does for every request. A child
   that closes its output while still running gets the same SIGTERM, then SIGKILL.
-- With the native host on, `plugin.doctor` reports `pid: null` for owner-supervised children on
-  both front doors, because Core's snapshot does not know the owner's process IDs.
+- With the native host on, `plugin.doctor` and `plugin.list` report an owner-supervised child's
+  pid once a call has reached it: the owner's reply (success or failure, a timeout included)
+  names the serving child and Core records it. Before the first call, or after a stop or crash,
+  the pid is `null`.
 - A deep home keeps native stdio ownership, but its connection sockets live outside the home,
   where `pacer doctor` does not look yet. A temporary-file cleaner that removes a long-lived
   connection's socket makes that connection's Core plugin calls fail until it reconnects.

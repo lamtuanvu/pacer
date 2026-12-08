@@ -1820,7 +1820,7 @@ export class PluginRegistry {
     const cfg = pluginsConfig(ctx);
     return [...this.entries.values()].map(e => ({
       id: e.id, manifest: e.manifest, bundled: e.bundled, state: e.state, grant: cfg.installed[e.id] ?? null,
-      error: e.error, pid: e.process?.pid ?? null, served: e.served,
+      error: e.error, pid: e.process?.pid ?? e.nativePid ?? null, served: e.served,
       protocol: e.pluginProtocol, restarts: e.crashes.length,
       epoch: `${e.nativeIdentity}:${e.nativeUiRevision}`,
       surfaceEpochs: Object.fromEntries(e.nativeSurfaceRevisions),
@@ -2099,7 +2099,7 @@ export class PluginRegistry {
       ui: this.counts(e), surfaces: surfaceKinds(e.manifest),
       id: e.id, version: e.manifest?.version ?? "", publisher: e.manifest?.publisher ?? "", tier: e.manifest?.tier ?? "free", bundled: e.bundled,
       enabled: ENABLED.has(e.state) || e.state === "failing", state: e.state, contributes: Object.keys(e.manifest?.contributes ?? {}),
-      capabilities: e.manifest?.capabilities ?? [], grant: cfg.installed[e.id] ?? null, error: e.error, pid: e.process?.pid ?? null,
+      capabilities: e.manifest?.capabilities ?? [], grant: cfg.installed[e.id] ?? null, error: e.error, pid: e.process?.pid ?? e.nativePid ?? null,
     }));
   }
 
@@ -2848,6 +2848,15 @@ export class PluginRegistry {
               // The hello rides the wire only to restore readiness; flag-off errors
               // never carry it, so it must not reach the caller. An error whose data
               // held nothing else loses `data` entirely, as flag-off has none.
+              // The serving child's pid rides the same way, so a call that timed out
+              // still reports the process it left running; it never reaches the caller.
+              const failedPid = error.data?.pid;
+              if (typeof failedPid === "number" && Number.isSafeInteger(failedPid) && failedPid > 0) e.nativePid = failedPid;
+              if (error.data && Object.hasOwn(error.data, "pid")) {
+                delete error.data.pid;
+                if (!Object.keys(error.data).length)
+                  (error as unknown as { data?: Record<string, unknown> }).data = undefined;
+              }
               if (error.data && Object.hasOwn(error.data, "hello")) {
                 delete error.data.hello;
                 if (!Object.keys(error.data).length)
@@ -2988,10 +2997,10 @@ export class PluginRegistry {
       if (!ENABLED.has(e.state)) return { ...base, ok: false, state: e.state, pid: null, restarts: e.crashes.length, error: e.error };
       try {
         await this.call(ctx, e.id, "diagnostic.ping", {});
-        return { ...base, ok: true, state: e.state, served: e.served, protocol: { host: PLUGIN_PROTOCOL_VERSION, plugin: e.pluginProtocol }, pid: e.process?.pid ?? null, restarts: e.crashes.length, error: null };
+        return { ...base, ok: true, state: e.state, served: e.served, protocol: { host: PLUGIN_PROTOCOL_VERSION, plugin: e.pluginProtocol }, pid: e.process?.pid ?? e.nativePid ?? null, restarts: e.crashes.length, error: null };
       } catch (err) {
         const code = err instanceof CoreError ? err.code : "internal";
-        return { ...base, ok: false, state: e.state, pid: e.process?.pid ?? null, restarts: e.crashes.length, error: `${code}: ${err instanceof Error ? err.message : String(err)}` };
+        return { ...base, ok: false, state: e.state, pid: e.process?.pid ?? e.nativePid ?? null, restarts: e.crashes.length, error: `${code}: ${err instanceof Error ? err.message : String(err)}` };
       }
     }));
   }

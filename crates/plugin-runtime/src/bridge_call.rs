@@ -364,8 +364,8 @@ pub(crate) fn log_line(mut message: String) -> String {
 /// recorded when this child answered `plugin.hello`, so Core can restore
 /// readiness even when it gave up on the call that ran the hello; each log is
 /// `{level, message}`; `pid` is the serving child's pid (`null` when unknown).
-/// A failed call returns its logs and the hello (when this
-/// child answered it) with the failure, since flag-off writes each line as it
+/// A failed call returns its logs, the hello (when this
+/// child answered it) and the serving child's pid with the failure, since flag-off writes each line as it
 /// arrives and still learns the hello a failed call carried back. `until` is the
 /// caller's absolute deadline and covers the owner and lane waits and the hello.
 /// The owner lock is held only to start the child and find its lane. `core`
@@ -380,7 +380,7 @@ pub(crate) async fn call_sealed(
     cancel: &watch::Receiver<bool>,
     sealed: SealedCall,
     core: Option<CoreForward>,
-) -> Result<Value, Box<(CallFailure, Value, Vec<Value>)>> {
+) -> Result<Value, Box<(CallFailure, Value, Vec<Value>, Option<u32>)>> {
     let outcome = run_sealed(owner, id, method, params, until, cancel, sealed, core).await;
     let logs = outcome
         .logs
@@ -391,7 +391,7 @@ pub(crate) async fn call_sealed(
     let pid = outcome.pid;
     let value = match outcome.value {
         Ok(value) => value,
-        Err(failure) => return Err(Box::new((failure, hello, logs))),
+        Err(failure) => return Err(Box::new((failure, hello, logs, pid))),
     };
     Ok(json!({"value": value, "hello": hello, "logs": logs, "pid": pid}))
 }
