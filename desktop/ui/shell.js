@@ -205,10 +205,10 @@ function renderUpdateSection() {
     || (phase === 'failed' && state.failure?.kind === 'permission')));
   const installLatest = document.querySelector('#install-latest');
   installLatest.hidden = !install;
-  // One primary per page (UI-14). Beside "Try again", the install is it; elsewhere it takes over
-  // from the page's own action once a newer version is known.
+  // One primary per page (UI-14): the install takes over from the page's own action only once
+  // a newer version is known, or to retry an update that failed.
   const installPrimary = install && !section.hidden && shownPage !== 'incomplete'
-    && (shownPage === 'stuck' || phase === 'available');
+    && (phase === 'available' || phase === 'failed');
   installLatest.className = installPrimary ? 'button primary' : 'button';
   for (const id of ['#retry-service', '#continue-old-service', '#report-issue']) {
     document.querySelector(id).className = installPrimary ? 'button' : 'button primary';

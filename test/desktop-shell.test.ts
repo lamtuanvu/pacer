@@ -650,7 +650,7 @@ test("native service guidance has an independent fixed bundled window", () => {
   expect(source).toContain('WebviewUrl::App("service-guidance.html".into())');
   expect(source).toContain('.on_navigation(|_| false)');
   expect(source).toContain('window.set_focus()');
-  expect(fallback).toContain('Finish active tasks and terminal sessions');
+  expect(fallback).toContain("doesn't wait for running tasks or terminal sessions");
   expect(fallback).not.toMatch(/<script|action\/|<form|<button|<a\s/i);
 });
 
@@ -790,7 +790,7 @@ test("each service page has exactly one primary action in view", () => {
   for (const phase of ["idle", "available", "upToDate", "failed"]) {
     const page = shell("?state=stuck");
     page.send("renderAppUpdate", state({ phase, version: "1.2.0" }));
-    expect(primaries(page)).toEqual(["install-latest"]);
+    expect(primaries(page)).toEqual([phase === "available" || phase === "failed" ? "install-latest" : "retry-service"]);
   }
   const blocked = shell("?state=stuck");
   blocked.send("renderAppUpdate", state({ phase: "downloading", version: "1.2.0" }));
