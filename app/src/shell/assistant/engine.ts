@@ -16,6 +16,7 @@ import { assistantPreferences, watchAssistantPreferences } from "../assistant-pr
 import type { QueueHold } from "./QueueCard";
 import { QUEUE_FULL, QUEUE_LIMIT, enqueue, list as listQueue, mark as markQueued, remove as removeQueued, toHead, type QueuedFollowUp } from "./queue";
 import { cardLabel, type ScopeChoice, defaultScope, reduceItems, requestId, rowsFor, scopeChoices, stateLine, type Row } from "./model";
+import { forgetReveal } from "./reveal";
 import { useChats } from "./chats";
 import { addPills, parsePills, toMention, type Pill } from "./menus";
 import { followTurn } from "./follow";
@@ -390,6 +391,7 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
         if (!own()) return;
         if ("context" in frame) { measured = true; setContextFigure(frame.context); return; }
         if ("status" in frame) setPending(p => p && { ...p, status: frame.status });
+        if ("reset" in frame) forgetReveal(`${turnId}:a`);
         setLive(items => reduceItems(items, frame, turnId));
       } });
       if (!own() || !outcome) return;

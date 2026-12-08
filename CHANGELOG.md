@@ -12,6 +12,8 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 - The assistant's context list opens upward when there is no room below it, instead of being cut off under the composer of an expanded sheet.
 - A tooltip no longer stays open after a click leaves focus on its button, and Escape with a tooltip shown closes only the tooltip.
+- A list item with code in it (a task id, a setup step) lost its bullet in the assistant and wherever pacer shows formatted text: the item clipped its own overflow, which hides an outside bullet. Long code still scrolls within the line.
+- The assistant's answer on a Claude Code account now streams as Claude Code writes it: pacer starts it with `--include-partial-messages` and sends each piece of text as it comes, instead of the whole answer at the end. Text Claude Code sends in one burst, as it does after a tool call, is shown within about a second. Because the Claude Code command changed, a Claude Code account asks for the ask-mode check once more. Streamed text is redacted across pieces, so a secret cut in two is still removed. A running turn also shows that it is working: a turning spinner while it thinks and a blinking caret while it writes, both still under reduced motion and with **Still aurora**.
 
 ## [0.22.0] - 2026-12-08
 

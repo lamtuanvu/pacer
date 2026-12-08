@@ -109,6 +109,219 @@ browserTest("assistant_aurora_has_board_ambient_motion_and_never_moves_under_red
   } finally { await browser.close(); }
 }, 30_000);
 
+/** What the running turn shows: the working indicator's motion, and the streaming answer's text and caret. */
+const runningState = (page: Page) => page.evaluate(() => {
+  const turns = document.querySelectorAll(".pc-aurora__log .pc-assistant-turn");
+  const turn = turns[turns.length - 1];
+  const spinner = turn?.querySelector(".pc-aurora-thinking__spinner");
+  const answer = turn?.querySelector(".pc-assistant-answer");
+  const blocks = answer?.querySelectorAll(".pc-prose > *");
+  const last = blocks?.[blocks.length - 1];
+  const caret = last ? getComputedStyle(last, "::after") : null;
+  return {
+    thinking: !!turn?.querySelector(".pc-aurora-thinking"),
+    spinner: spinner ? { shown: getComputedStyle(spinner).display !== "none", animation: getComputedStyle(spinner).animationName } : null,
+    spark: !!turn?.querySelector(".pc-aurora-thinking svg") && getComputedStyle(turn!.querySelector(".pc-aurora-thinking svg")!).display !== "none",
+    text: answer?.textContent ?? "",
+    caret: caret && caret.content !== "none" && caret.content !== "normal" ? caret.animationName : null,
+  };
+});
+
+browserTest("assistant_running_turn_moves_while_it_thinks_and_the_answer_grows_as_it_streams", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const motion of ["no-preference", "reduce", "still"] as const) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: motion === "reduce" ? "reduce" : "no-preference" });
+      if (motion === "still") await page.addInitScript(() => localStorage.setItem("pacer.assistant.preferences", JSON.stringify({ stillAurora: true })));
+      await open(page, built, "?stream");
+      await openSheet(page);
+      await ask(page, "what needs me");
+      await page.locator(".pc-aurora__log .pc-aurora-thinking").waitFor();
+      const thinking = await runningState(page);
+      expect(thinking.spinner?.shown).toBe(motion === "no-preference");
+      // The board's spinner turns while the turn thinks; reduced motion and Still aurora keep the still spark instead.
+      if (motion === "no-preference") expect(thinking.spinner!.animation).toBe("pc-icon-spin");
+      else expect(thinking.spark).toBe(true);
+      // The answer grows while it streams, a few words at a time, with a caret at its end.
+      const seen: string[] = [];
+      const carets = new Set<string | null>();
+      for (let i = 0; i < 60 && !seen.at(-1)?.includes("word 8"); i++) {
+        const now = await runningState(page);
+        if (now.text && now.text !== seen.at(-1)) { seen.push(now.text); carets.add(now.caret); }
+        await page.waitForTimeout(60);
+      }
+      expect(seen.length).toBeGreaterThanOrEqual(4);
+      for (let i = 1; i < seen.length; i++) expect(seen[i]!.startsWith(seen[i - 1]!.trim().slice(0, 6))).toBe(true);
+      expect(seen.at(-1)).toContain("word 8");
+      expect([...carets]).toEqual([motion === "no-preference" ? "pc-assistant-caret" : "none"]);
+      // Once the answer ends, nothing is shown as still writing.
+      await page.waitForFunction(() => !document.querySelector(".pc-aurora__log .pc-assistant-answer[data-streaming=true]"));
+      expect((await runningState(page)).caret).toBeNull();
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 40_000);
+
+browserTest("assistant_answer_sent_in_one_burst_is_shown_as_it_was_written_unless_motion_is_reduced", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const motion of ["no-preference", "reduce", "still"] as const) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: motion === "reduce" ? "reduce" : "no-preference" });
+      if (motion === "still") await page.addInitScript(() => localStorage.setItem("pacer.assistant.preferences", JSON.stringify({ stillAurora: true })));
+      await open(page, built, "?burst");
+      await openSheet(page);
+      await ask(page, "what needs me");
+      await page.locator(".pc-aurora__log .pc-aurora-thinking").waitFor();
+      // Sample every animation frame until the whole answer shows.
+      const lengths: number[] = await page.evaluate(() => new Promise(resolve => {
+        const seen: number[] = [];
+        const tick = () => {
+          const turns = document.querySelectorAll(".pc-aurora__log .pc-assistant-turn");
+          const answer = turns[turns.length - 1]?.querySelector(".pc-assistant-answer");
+          const text = answer?.textContent ?? "";
+          if (text.startsWith("Sentence 1 ") && text.length !== seen.at(-1)) seen.push(text.length);
+          if (seen.length && answer?.getAttribute("data-streaming") !== "true") resolve(seen); else requestAnimationFrame(tick);
+        };
+        tick();
+      }));
+      const full = lengths.at(-1)!;
+      expect(full).toBeGreaterThan(600);
+      if (motion === "no-preference") {
+        // It grows over several frames, never shrinks, and ends whole.
+        expect(lengths.length).toBeGreaterThanOrEqual(4);
+        expect(lengths[0]!).toBeLessThan(full / 2);
+        for (let i = 1; i < lengths.length; i++) expect(lengths[i]!).toBeGreaterThan(lengths[i - 1]!);
+      } else expect(lengths).toEqual([full]);
+      await page.waitForFunction(() => !document.querySelector(".pc-aurora__log .pc-assistant-answer[data-streaming=true]"));
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 40_000);
+
+/** Answer lengths on every animation frame of the newest turn in `scope`, until nothing in it is still being written. */
+const revealLengths = (page: Page, scope = ".pc-aurora__log", onFrame?: string) => page.evaluate(([at, run]) => new Promise<{ t: number; n: number }[]>(resolve => {
+  const seen: { t: number; n: number }[] = [];
+  const t0 = performance.now();
+  const tick = () => {
+    if (run && seen.length === 3) (window as any)[run]?.();
+    const turns = document.querySelectorAll(`${at} .pc-assistant-turn`);
+    const answer = turns[turns.length - 1]?.querySelector(".pc-assistant-answer");
+    const n = answer?.textContent?.length ?? 0;
+    if (n && n !== seen.at(-1)?.n) seen.push({ t: performance.now() - t0, n });
+    if (seen.length && answer?.getAttribute("data-streaming") !== "true") resolve(seen); else requestAnimationFrame(tick);
+  };
+  tick();
+}), [scope, onFrame ?? ""] as const);
+
+browserTest("assistant_reveal_takes_about_a_second_whatever_the_burst", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?flood");
+    await openSheet(page);
+    await ask(page, "what needs me");
+    const seen = await revealLengths(page);
+    expect(seen.at(-1)!.n).toBeGreaterThan(5000);
+    expect(seen.length).toBeGreaterThanOrEqual(4);
+    // About a second from the first words to the last, even for 5,000 characters.
+    expect(seen.at(-1)!.t - seen[0]!.t).toBeLessThan(1300);
+    await page.close();
+  } finally { await browser.close(); }
+}, 40_000);
+
+browserTest("assistant_still_aurora_turned_on_during_a_reveal_shows_the_rest_at_once", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const still = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(still, built, "?flood");
+    await still.evaluate(() => { (window as any).stillNow = () => { localStorage.setItem("pacer.assistant.preferences", JSON.stringify({ stillAurora: true })); window.dispatchEvent(new StorageEvent("storage", { key: "pacer.assistant.preferences" })); }; });
+    await openSheet(still);
+    await ask(still, "what needs me");
+    const stopped = await revealLengths(still, ".pc-aurora__log", "stillNow");
+    expect(stopped.length).toBeLessThanOrEqual(6);
+    expect(stopped.at(-1)!.t - stopped[2]!.t).toBeLessThan(200);
+    await still.close();
+  } finally { await browser.close(); }
+}, 40_000);
+
+browserTest("assistant_answer_moved_to_the_full_view_mid_answer_keeps_what_was_already_shown", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?stream");
+    await openSheet(page);
+    await ask(page, "what needs me");
+    await page.waitForFunction(() => (document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0) > 20);
+    // Click Full view and read the page's answer on the very first frame it is drawn.
+    const [before, first] = await page.evaluate(() => new Promise<[number, number]>(resolve => {
+      const before = document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0;
+      (document.querySelector('a[href*="assistant"].pc-assistant-pill, a.pc-assistant-pill') as HTMLElement | null)?.click();
+      const tick = () => {
+        const answer = document.querySelector(".pc-assistant-page .pc-assistant-answer");
+        if (answer) resolve([before, answer.textContent?.length ?? 0]); else requestAnimationFrame(tick);
+      };
+      tick();
+    }));
+    expect(before).toBeGreaterThan(20);
+    expect(first).toBeGreaterThanOrEqual(before);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_answer_ending_in_a_list_shows_the_caret_and_still_aurora_stills_it", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const still of [false, true]) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      if (still) await page.addInitScript(() => localStorage.setItem("pacer.assistant.preferences", JSON.stringify({ stillAurora: true })));
+      await open(page, built, "?stream&list");
+      await openSheet(page);
+      await ask(page, "what needs me");
+      await page.waitForFunction(() => !!document.querySelector(".pc-aurora__log .pc-assistant-answer[data-streaming=true] .pc-prose > ul:last-child li"));
+      const caret = await page.evaluate(() => {
+        const items = document.querySelectorAll(".pc-aurora__log .pc-assistant-answer[data-streaming=true] .pc-prose > ul:last-child > li");
+        const after = getComputedStyle(items[items.length - 1]!, "::after");
+        return { drawn: after.content !== "none" && after.content !== "normal", animation: after.animationName };
+      });
+      expect(caret).toEqual({ drawn: true, animation: still ? "none" : "pc-assistant-caret" });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 30_000);
+
+browserTest("assistant_answer_after_a_reset_is_revealed_from_its_start", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?reset");
+    await openSheet(page);
+    await ask(page, "what needs me");
+    // The failed run's fragment is shown in full first.
+    await page.waitForFunction(() => (document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent ?? "").startsWith("A fragment") && document.querySelector(".pc-aurora__log .pc-assistant-answer")?.getAttribute("data-streaming") === "true");
+    await page.waitForFunction(() => (document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0) > 300);
+    // Then the retried answer: the reveal starts again from its start, not from where the fragment had got to.
+    const lengths: number[] = await page.evaluate(() => new Promise(resolve => {
+      const seen: number[] = [];
+      const tick = () => {
+        const text = document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent ?? "";
+        if (text.startsWith("Sentence 1 ") && text.length !== seen.at(-1)) seen.push(text.length);
+        if (seen.length && document.querySelector(".pc-aurora__log .pc-assistant-answer")?.getAttribute("data-streaming") !== "true") resolve(seen); else requestAnimationFrame(tick);
+      };
+      tick();
+    }));
+    expect(lengths[0]!).toBeLessThan(150);
+    expect(lengths.at(-1)!).toBeGreaterThan(600);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
 browserTest("assistant_card_is_the_only_primary_control_and_runs_only_after_a_click", async () => {
   const built = await build();
   const browser = await chromium.launch({ executablePath: browserPath!, headless: true });

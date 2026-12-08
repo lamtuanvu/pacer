@@ -157,5 +157,5 @@ export function AuroraTitle({ title }: { title: string }) { return <h2 className
 /** The assistant's mark: a decorative radial swatch from the aurora tokens. */
 export function AuroraAvatar({ size = "md" }: { size?: "sm" | "md" }) { return <span className={classes("pc-aurora-avatar", size === "sm" && "pc-aurora-avatar--sm")} aria-hidden="true" />; }
 
-/** Static activity indicator for reduced motion and screen readers' sighted counterparts. */
-export function Thinking({ label = "Thinking…" }: { label?: string }) { return <span className="pc-aurora-thinking"><Icon name="spark" />{label}</span>; }
+/** The assistant is working: a turning spinner (AssistantSheet2 board), or the still spark under reduced motion. The state is also in words. */
+export function Thinking({ label = "Thinking…" }: { label?: string }) { return <span className="pc-aurora-thinking"><span className="pc-aurora-thinking__spinner" aria-hidden="true" /><Icon name="spark" />{label}</span>; }

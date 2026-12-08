@@ -10,7 +10,7 @@ import { assistantTurnById } from "../src/assistant/turn-tools";
 import { summarise } from "../src/assistant/summarise";
 import { judge } from "../src/assistant/selftest";
 import {
-  askConfig, askSystem, ASK_MCP_ENV_KEYS, CLAUDE_ALLOWED_PACER_TOOLS, CLAUDE_ASK_DISALLOWED, CLAUDE_ASK_SETTINGS,
+  askArgvFingerprint, askConfig, askSystem, ASK_MCP_ENV_KEYS, CLAUDE_ALLOWED_PACER_TOOLS, CLAUDE_ASK_DISALLOWED, CLAUDE_ASK_SETTINGS,
   CLAUDE_EMPTY_MCP, CLAUDE_EXPECT_TOOLS_ENV, CLAUDE_EXPECT_VERSION_ENV, CLAUDE_GRANT_ENV,
   CLAUDE_PERMISSION_MODE, CLAUDE_SESSION_ID, claudeAskTurn, claudePacerToolNames, claudeResumeSession,
   claudeSessionIdFor, claudeVersionSemver, seededPrompt, STDIN_CAP,
@@ -625,6 +625,8 @@ describe("claude-code ask mode", () => {
     expect(call!.argv).toContain("--input-format=stream-json");
     expect(call!.argv).toContain("--output-format=stream-json");
     expect(call!.argv).toContain("--include-hook-events");
+    // The answer streams as Claude Code writes it.
+    expect(call!.argv).toContain("--include-partial-messages");
     expect(call!.argv).toContain("--tools=");
     expect(call!.argv).toContain(`--allowedTools=${CLAUDE_ALLOWED_PACER_TOOLS}`);
     expect(call!.argv).toContain(`--disallowedTools=${CLAUDE_ASK_DISALLOWED.join(",")}`);
@@ -866,7 +868,7 @@ describe("claude-code ask mode", () => {
     writeSettings(ctx, { runner: null, account: "work", backend: "executor", expect_rev: readSettings(ctx).rev });
     // Mark self-test passed so ask is admitted.
     const { recordSelfTest } = await import("../src/assistant/selftest");
-    recordSelfTest(ctx, { account: "work", version: "2.1.281", passed: true, at: ctx.now });
+    recordSelfTest(ctx, { account: "work", version: "2.1.281", argv: askArgvFingerprint("claude-code")!, passed: true, at: ctx.now });
     const skip = all().length;
     const first = await ask(ctx, { text: "Hello?", scope, requestId: req() }, deps);
     const turn = await finished(ctx, first.turnId);
@@ -885,12 +887,25 @@ describe("claude-code ask mode", () => {
     mode("mcp-failed-hook");
     writeSettings(ctx, { runner: null, account: "work", backend: "executor", expect_rev: readSettings(ctx).rev });
     const { recordSelfTest } = await import("../src/assistant/selftest");
-    recordSelfTest(ctx, { account: "work", version: "2.1.281", passed: true, at: ctx.now });
+    recordSelfTest(ctx, { account: "work", version: "2.1.281", argv: askArgvFingerprint("claude-code")!, passed: true, at: ctx.now });
     const first = await ask(ctx, { text: "Hello?", scope, requestId: req() }, deps);
     const turn = await finished(ctx, first.turnId);
     expect(turn.state).toBe("error");
     expect(turn.error ?? turn.answer ?? "").toMatch(/hook/i);
   }, 60_000);
+
+  test("a pass recorded with an older Claude command asks for the ask-mode check again, once", async () => {
+    const { ctx } = claudeSetup();
+    const { recordSelfTest, selfTestStatus } = await import("../src/assistant/selftest");
+
+    // A pass from before the command changed (no fingerprint, or another one) is not enough, even for the same CLI version.
+    recordSelfTest(ctx, { account: "work", version: "2.1.281", passed: true, at: ctx.now });
+    expect(selfTestStatus(ctx, "work", "claude-code")).toMatchObject({ ok: false, reason: expect.stringMatching(/check/i) });
+    recordSelfTest(ctx, { account: "work", version: "2.1.281", argv: "older", passed: true, at: ctx.now });
+    expect(selfTestStatus(ctx, "work", "claude-code").ok).toBe(false);
+    recordSelfTest(ctx, { account: "work", version: "2.1.281", argv: askArgvFingerprint("claude-code")!, passed: true, at: ctx.now });
+    expect(selfTestStatus(ctx, "work", "claude-code").ok).toBe(true);
+  });
 
   test("claudeAskTurn keeps the grant out of plain command env", () => {
     const { ctx } = claudeSetup();

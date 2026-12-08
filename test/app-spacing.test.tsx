@@ -112,3 +112,39 @@ test.skipIf(!browserPath)('layout gaps own spacing without added text/header mar
     await browser.close();
   }
 });
+
+test.skipIf(!browserPath)('every prose list item keeps its bullet, including items with code or bold that follow a paragraph', async () => {
+  const css = (await Promise.all(['app/src/ds/tokens.css', 'app/src/ds/components.css', 'app/src/styles.css'].map(file => Bun.file(file).text()))).join('\n');
+  const long = `t-20261028-101010-ab12-${'x'.repeat(160)}`;
+  const text = [
+    '- **Fix updater banner** failed twice on Cursor.',
+    '- **Add usage export** waits for your answer.',
+    '',
+    'text',
+    '- **Mode:** relaxed',
+    '',
+    'Blocked tasks:',
+    '- **Background service** (`setup:service`, problem): open settings to finish.',
+    `- **Found pacer** (\`${long}\`): choose Pair or Later.`,
+  ].join('\n');
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 600, height: 800 } });
+    await page.setContent(`<style>${css}</style><div style="width:400px">${renderToString(<Prose text={text} />)}</div>`);
+    const items = await page.locator('.pc-prose li').evaluateAll(nodes => nodes.map(li => ({
+      text: li.textContent!.slice(0, 12),
+      // A list item that clips its overflow loses its outside marker: it must stay visible.
+      overflow: getComputedStyle(li).overflowX,
+      marker: getComputedStyle(li).listStyleType,
+      display: getComputedStyle(li).display,
+    })));
+    expect(items.map(i => i.text)).toEqual(['Fix updater ', 'Add usage ex', 'Mode: relaxe', 'Background s', 'Found pacer ']);
+    for (const item of items) expect(item).toMatchObject({ overflow: 'visible', marker: 'disc', display: 'list-item' });
+    // A long id still scrolls inside its item instead of widening the list (UI-11).
+    const scroll = await page.locator('.pc-prose li').last().evaluate(li => {
+      const scrolling = [li.querySelector('code')].some(el => !!el && el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === 'auto');
+      return { scrolls: scrolling, fits: li.getBoundingClientRect().right <= 400 + 8 };
+    });
+    expect(scroll).toEqual({ scrolls: true, fits: true });
+  } finally { await browser.close(); }
+});
