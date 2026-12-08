@@ -1,6 +1,6 @@
 # pacer context index
 
-Updated: 2026-11-22. The entry point for agents and contributors. Load this file and [constitution.md](constitution.md), then only the rules and reviewers that match the paths your change touches.
+Updated: 2026-12-04. The entry point for agents and contributors. Load this file and [constitution.md](constitution.md), then only the rules and reviewers that match the paths your change touches.
 
 ## Purpose
 
@@ -24,7 +24,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `plugins/` | Bundled reference plugins (`plugins/bundled.ts`), compiled into the binary |
 | `packages/plugin-sdk/` | `@pacer/plugin`, the plugin-side runtime (bun workspace) |
 | `conformance/` | Host-neutral plugin conformance suite and fixture plugins; run by `test/plugin-conformance.test.ts` |
-| `src/link/`, `src/console/` | Remnants of the transport retired in 3.0 (see open decisions) |
+| `src/link/` | Outbox, pump and event publication; ported in M3 B1 and deleted with `src/` in M3 D3 |
 | `app/` | Preact web UI and tray popover served at `/app/`, with its design system in `app/src/ds/`. The bundle is embedded in `src/app/assets.generated.ts`. |
 | `app/src/screens/canvas/` | The canvas screen (proposed, ADR 0033): live boards, pinned comments, findings and revisions. First-party app code. |
 | `desktop/` | Tauri v2 macOS shell that loads the service's `/app/` |

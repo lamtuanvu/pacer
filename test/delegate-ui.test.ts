@@ -97,3 +97,31 @@ test("delegating an absolute subfolder keeps its working directory",async()=>{
  const result=await callOp(ctx,"task.delegate",{goal:"g",repo:sub},{spawnRunner}) as any;
  expect(readTask(ctx,result.task_id)!.brief.repo).toBe(realpathSync(sub));
 });
+
+// Ported from the retired test/api-cmd.test.ts (M3 A5): these call live ops directly, so the cmd wrapper is not needed.
+test("ui delegation sets fromPanel so panel completion notifications stay eligible", async () => {
+  const ctx = await setup();
+  const result = await callOp(ctx, "task.delegate", { goal: "fix", repo: ctx.home, source: "ui" }, { spawnRunner: () => {} }) as { task_id: string };
+  expect(readTask(ctx, result.task_id)).toMatchObject({ source: "ui", fromPanel: true });
+});
+
+test("task.retry_all retries two tasks and skips an active retry", async () => {
+  const ctx = await setup();
+  const tasks = Array.from({ length: 3 }, () => createTask(ctx, { brief: { goal: "g", repo: ctx.home }, kind: null, requestedExecutor: null, timeoutS: 60 }));
+  await callOp(ctx, "task.retry", { id: tasks[1].id }, { spawnRunner: () => {} });
+  const result = await callOp(ctx, "task.retry_all", { ids: tasks.map(t => t.id) }, { spawnRunner: () => {} }) as any;
+  expect(result.retried.map((r: any) => r.of.task_id)).toEqual([tasks[0].id, tasks[2].id]);
+  expect(result.skipped).toEqual([{ id: tasks[1].id, reason: "retry already running" }]);
+});
+
+test("interactive settings ops open the settings terminal through the terminal opener", async () => {
+  const ctx = await setup();
+  const opened: unknown[] = [];
+  const openTerminal = async (_ctx: unknown, options: unknown) => { opened.push(options); return { opened: true, target: "orca", command: "safe" }; };
+  for (const command of ["account-add", "account-add-orca", "init"] as const) {
+    expect(await callOp(ctx, "account.signin", { interactive: command, worktree: "id:wt-1" }, { openTerminal } as any)).toMatchObject({ opened: true });
+  }
+  expect(await callOp(ctx, "runner.add", { interactive: "runner-add", worktree: "id:wt-1" }, { openTerminal } as any)).toMatchObject({ opened: true });
+  expect(opened).toHaveLength(4);
+  for (const options of opened) expect(options).toMatchObject({ worktree: "id:wt-1", title: "pacer settings" });
+});
