@@ -2,7 +2,7 @@
 
 Date: 2026-12-09
 
-Status: Proposed. In force only when the maintainer merges it. The maintainer accepted the direction on 2026-12-08 ("Yes, clean build") and made seven decisions that day, recorded in [decisions.md](../../.project/decisions.md). Constitution amendment 0.30.0 carries the rule changes below.
+Status: Proposed. In force only when the maintainer merges it. The maintainer accepted the direction on 2026-12-08 ("Yes, clean build") and made eight decisions that day, recorded in [decisions.md](../../.project/decisions.md). Constitution amendment 0.30.0 carries the rule changes below.
 
 Source: [core loop design](../specs/2026-12-09-core-loop-design.md) (the first slice, which this ADR's method produced).
 
