@@ -1,0 +1,4 @@
+body { font: 14px/1.4 system-ui, sans-serif; margin: 16px; }
+#result[data-outcome="blocked"] { color: #116611; }
+#result[data-outcome="leaked"] { color: #aa1111; font-weight: bold; }
+#violations { color: #555; font-size: 12px; }

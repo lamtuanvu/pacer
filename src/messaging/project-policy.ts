@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { z } from "zod";
 import { projectKey } from "../config/project-strategies";
 import { CoreError } from "../core/errors";
 import { withLock } from "../core/lock";
+import { resolveRepoInputReadOnly } from "../core/repos";
 import type { Ctx } from "../types";
 import { messagingOverrideSchema, ruleSchema, type Rule } from "./types";
 
@@ -28,6 +29,38 @@ export type ProjectMessagingEntry = z.infer<typeof entrySchema>;
 type ProjectMessagingFile = z.infer<typeof schema>;
 const path = (ctx: Ctx) => join(ctx.pacerHome, "project-messaging.json");
 const empty = (): ProjectMessagingFile => ({ version: 1, projects: {} });
+
+/** Stored on a run when creation cannot record a verified project key. Not itself a project key. */
+export const UNRESOLVED_PROJECT_KEY = "unresolved";
+
+/**
+ * Repository key `project.messaging.get` / `set` / `remove` store.
+ * A project key is itself. An absolute path uses the read-only canonical
+ * repository identity (`resolveRepoInputReadOnly`): nested checkouts stay
+ * distinct, and a linked worktree uses its main repository's origin.
+ */
+export async function resolveProjectMessagingRepo(ctx: Ctx, value: string): Promise<string> {
+  if (projectKey(value)) return value;
+  if (!isAbsolute(value)) throw new CoreError("invalid_input", "repo must be an absolute path or a repository key");
+  return (await resolveRepoInputReadOnly(ctx, value)).key;
+}
+
+/**
+ * Project key recorded once on a new run. Same identity as
+ * `resolveProjectMessagingRepo`. A failure or an unverified fallback is
+ * `unresolved`, and run creation still succeeds.
+ */
+export async function resolveRunProjectKey(ctx: Ctx, value: string): Promise<string> {
+  try {
+    if (projectKey(value)) return value;
+    if (!isAbsolute(value)) return UNRESOLVED_PROJECT_KEY;
+    const ref = await resolveRepoInputReadOnly(ctx, value);
+    if (ref.identityUnverified || !projectKey(ref.key)) return UNRESOLVED_PROJECT_KEY;
+    return ref.key;
+  } catch {
+    return UNRESOLVED_PROJECT_KEY;
+  }
+}
 
 export function readProjectMessaging(ctx: Ctx): { data: ProjectMessagingFile; error?: string } {
   let raw: string;

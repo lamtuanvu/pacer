@@ -85,9 +85,13 @@ export function validateEvidenceResult(ctx: Ctx, runId: string, result: unknown)
   return errors;
 }
 
-/** Prompt note when no enabled runner advertises a needed tool. */
-export function missingNeedsPrompt(needs: EvidenceNeed[], available: ReadonlySet<EvidenceNeed>): string {
-  const missing = needs.filter(n => !available.has(n));
+/** Prompt sentence when the named tools are not on any one executor. */
+export function unverifiedToolsPrompt(missing: readonly string[]): string {
   if (missing.length === 0) return "";
   return `No executor advertises ${missing.join(", ")}; report those surfaces as unverified.`;
+}
+
+/** Prompt note when no enabled runner advertises a needed tool. */
+export function missingNeedsPrompt(needs: EvidenceNeed[], available: ReadonlySet<EvidenceNeed>): string {
+  return unverifiedToolsPrompt(needs.filter(n => !available.has(n)));
 }

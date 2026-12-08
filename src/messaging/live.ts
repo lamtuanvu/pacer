@@ -165,7 +165,7 @@ export function finishLiveTurn(ctx: Ctx, t: TaskRecord, spawn?: SpawnRunner): vo
   const body = transcriptReport(t.run.dir) || "The agent ended its turn without a reply.";
   const reported = store.sentSince(ctx, `task:${id}`, live.at).some(m => m.to === parent && agentReport(m));
   if (parent && !reported) report(ctx, id, parent, "", body, `report:${live.id}`, spawn);
-  const others = new Set(store.claimedMessages(ctx, live.id).filter(m => m.from !== parent && m.from !== `task:${id}` && m.kind !== "report").map(m => m.from));
+  const others = new Set(store.claimedMessages(ctx, live.id).filter(m => m.from !== parent && m.from !== `task:${id}` && m.from !== "broker" && m.kind !== "report").map(m => m.from));
   for (const to of others) report(ctx, id, to, "", body, `report:${live.id}:${to}`, spawn);
   store.endTurn(ctx, live.id, "turn-ended", ctx.now);
   updateTask(ctx, id, x => { if (x.liveTurn?.id === live.id) delete x.liveTurn; });

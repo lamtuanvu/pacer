@@ -1,10 +1,10 @@
 //! Native assistant settings and history ops (`src/api/ops-assistant.ts`) over the
-//! assistant tables in `state/tasks.db`. `assistant.ask` and `assistant.cancel`
+//! assistant tables in `state/tasks.db`. `assistant.ask`, `assistant.cancel` and `assistant.summarise`
 //! are decided here and run over the Core bridge in [`turn`]: the turn itself, its
 //! plugin call and its stream live in the TypeScript process. Inputs only
 //! TypeScript reproduces stay forwarded: work grants, Orca
 //! worktree callers, stored settings that fail the Zod schemas, strategies the
-//! Rust loader cannot read, and a configured `assistant.status` whose admission
+//! Rust loader cannot read, saving an account on the executor backend or a model, and a configured `assistant.status` whose admission
 //! needs the cached usage status.
 #![allow(clippy::result_large_err)]
 use chrono::{Duration, LocalResult, TimeZone};
@@ -17,7 +17,7 @@ use pacer_messaging_ops::msg_ops::{current_dir, orca_worktree, own_worktree};
 use pacer_read_model::js::{stringify, truth};
 use pacer_store::{
     StoreError, TaskStore,
-    assistant::{self, CardUpdate, Connection, Settings, SettingsWrite},
+    assistant::{self, CardUpdate, Connection, Settings, SettingsChange, SettingsWrite},
 };
 use serde_json::{Map, Value, json};
 
@@ -97,50 +97,23 @@ pub fn assistant_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
     match op {
         "assistant.settings.get" | "assistant.conversations" => !usable(),
         "assistant.settings.set" => {
-            let account = params
-                .get("account")
-                .and_then(Value::as_str)
-                .is_some_and(|a| !a.is_empty());
-            !usable() || (account && strategy(ctx).is_none())
+            let Ok(Params::Settings(change)) = parse(op, params.clone()) else {
+                return false;
+            };
+            let Ok(Ok(stored)) = with_db(ctx, |db| Ok(settings(db))) else {
+                return true;
+            };
+            // Which models an account offers is the core's to say, and which accounts an agent CLI
+            // can drive (opencode, Claude Code, Codex).
+            change.model.as_ref().is_some_and(Option::is_some)
+                || account_to_check(&change, &stored)
+                    .is_some_and(|(_, backend, _)| backend == "executor" || strategy(ctx).is_none())
         }
         // An executor backend's admission needs its ask-mode check, which the core keeps.
         "assistant.status" => executor_backend(ctx) || !matches!(status(ctx), Ok(Some(_))),
-        "assistant.card.refresh" => {
-            refresh_task(ctx, params).is_ok_and(|task| task.is_some_and(|t| !titled(&t)))
-        }
+        // The rows and question a refreshed card shows are drawn from the task by the core's own wording.
+        "assistant.card.refresh" => true,
         _ => false,
-    }
-}
-
-/// `taskTitle` (run by the card lookup) throws unless the record has a title or a goal.
-fn titled(task: &Value) -> bool {
-    match task.get("title") {
-        Some(Value::String(title)) if !pacer_read_model::js::trim(title).is_empty() => true,
-        None | Some(Value::Null | Value::String(_)) => task["brief"]["goal"].is_string(),
-        Some(_) => false,
-    }
-}
-
-/// The task an action card's `params.id` names, as `refreshCard` reads it.
-fn refresh_task(ctx: &Ctx, params: &Value) -> Result<Option<Value>, CoreError> {
-    let (Some(turn_id), Some(card_id)) = (
-        params.get("turnId").and_then(Value::as_str),
-        params.get("cardId").and_then(Value::as_str),
-    ) else {
-        return Ok(None);
-    };
-    let mut store = TaskStore::open(&ctx.pacer_home).map_err(store_error)?;
-    let db = assistant::database(&mut store).map_err(store_error)?;
-    let id = assistant::turn(db, turn_id)
-        .map_err(store_error)?
-        .and_then(|turn| {
-            let cards = turn["cards"].as_array()?;
-            let card = cards.iter().find(|c| c["id"] == card_id)?;
-            card["params"]["id"].as_str().map(str::to_owned)
-        });
-    match id {
-        Some(id) => store.read(&id).map_err(store_error),
-        None => Ok(None),
     }
 }
 
@@ -160,6 +133,18 @@ fn settings(db: &Connection) -> Result<Settings, CoreError> {
     assistant::read_settings(db)
         .map_err(store_error)?
         .ok_or_else(|| unavailable("stored assistant settings require the TypeScript schema"))
+}
+
+/// The account, backend and runner a save must be able to answer on (`saveSettings`); `None` when it says nothing of
+/// where the assistant runs, or turns it off.
+fn account_to_check(
+    change: &SettingsChange,
+    stored: &Settings,
+) -> Option<(String, String, Option<String>)> {
+    let named = change.account.is_some() || change.runner.is_some() || change.backend.is_some();
+    let (account, backend, runner) = change.place(stored);
+    let account = account.filter(|a| named && !a.is_empty())?;
+    Some((account, backend, runner))
 }
 
 fn array_index(key: &str) -> bool {
@@ -183,16 +168,11 @@ fn nullish(value: Option<&Value>) -> bool {
     value.is_none_or(Value::is_null)
 }
 
-/// `endpointFor(...) !== null`.
-fn endpoint_ok(strategy: &Value, account: &str, runner: Option<&str>, executor: bool) -> bool {
+/// `endpointFor(...) !== null` for pacer's own agent.
+fn endpoint_ok(strategy: &Value, account: &str, runner: Option<&str>) -> bool {
     let Some(entry) = strategy["accounts"].get(account) else {
         return false;
     };
-    // The executor backend runs the account through its agent CLI, which holds the connection and
-    // picks the model, so any endpoint account qualifies (`endpointFor` in TypeScript).
-    if executor {
-        return entry.get("kind").and_then(Value::as_str) == Some("endpoint");
-    }
     if entry.get("kind").and_then(Value::as_str) != Some("endpoint")
         || !entry.get("connection").is_some_and(truth)
     {
@@ -219,6 +199,11 @@ fn put(out: &mut Map<String, Value>, key: &str, value: Option<&Value>) {
     if let Some(value) = value {
         out.insert(key.into(), value.clone());
     }
+}
+
+/// What the pacer backend declares (the TypeScript `harnessFor("pacer")`).
+fn pacer_capabilities(live_tools: bool) -> Value {
+    json!({"liveTools":live_tools,"resume":false,"contextUsage":false,"models":"configured"})
 }
 
 /// `candidates`: endpoint accounts with their models and runners.
@@ -258,7 +243,7 @@ fn candidates(strategy: &Value) -> Vec<Value> {
             let planner = strategy.pointer("/planner/account").and_then(Value::as_str);
             // Every pacer-backend row needs the native reply plugin; the core's plugin registry is
             // the authority on whether it is present, so the native rows are only a fallback shape.
-            json!({"account":name,"backend":"pacer","available":false,"liveTools":false,"reason":NATIVE_UNAVAILABLE,"models":models,"runners":runners,"isPlanner":planner == Some(name)})
+            json!({"account":name,"backend":"pacer","available":false,"liveTools":false,"capabilities":pacer_capabilities(false),"reason":NATIVE_UNAVAILABLE,"models":models,"runners":runners,"isPlanner":planner == Some(name)})
         })
         .collect()
 }
@@ -330,8 +315,16 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
             let Some(strategy) = strategy(ctx) else {
                 return Ok(None);
             };
-            let pacer_ok = endpoint_ok(&strategy, account, settings.runner.as_deref(), false);
+            let pacer_ok = endpoint_ok(&strategy, account, settings.runner.as_deref());
             live_tools = pacer_ok;
+            let has_row = strategy["accounts"].get(account).is_some_and(|e| {
+                e.get("kind").and_then(Value::as_str) == Some("endpoint")
+                    && e.get("connection").is_some_and(truth)
+            });
+            if !pacer_ok && has_row {
+                // Whether the native reply plugin serves this account is the core's to say.
+                return Ok(None);
+            }
             if !pacer_ok {
                 (
                     "The account chosen for the assistant is no longer available.".to_owned(),
@@ -364,7 +357,20 @@ fn status(ctx: &Ctx) -> Result<Option<Value>, CoreError> {
         "runner",
         settings.runner.as_ref().map(|r| json!(r)).as_ref(),
     );
-    // Match TypeScript key order: liveTools after account/runner.
+    if account.is_some() {
+        out.insert("backend".into(), json!(settings.backend));
+    }
+    put(
+        &mut out,
+        "model",
+        settings
+            .model
+            .as_ref()
+            .filter(|m| !m.is_empty())
+            .map(|m| json!(m))
+            .as_ref(),
+    );
+    // Match TypeScript key order: liveTools after where it runs.
     out.insert("liveTools".into(), json!(live_tools));
     out.insert("reason".into(), json!(refusal.0));
     out.insert("hint".into(), json!(refusal.1));
@@ -410,13 +416,20 @@ pub fn assistant_settings_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         let Params::Settings(p) = parse("assistant.settings.set", params)? else {
             unreachable!("settings params")
         };
-        if let Some(account) = p.account.as_deref() {
+        if p.model.as_ref().is_some_and(Option::is_some) {
+            return Err(unavailable("a model choice requires the TypeScript core"));
+        }
+        let stored = with_db(ctx, |db| Ok(settings(db)))??;
+        if let Some((account, backend, runner)) = account_to_check(&p, &stored) {
             let strategy = strategy(ctx)
                 .ok_or_else(|| unavailable("the strategy requires the TypeScript loader"))?;
-            let stored = with_db(ctx, |db| Ok(settings(db)))??;
             // The backend being saved decides the check; absent keeps the stored one.
-            let executor = p.backend.as_deref().unwrap_or(stored.backend.as_str()) == "executor";
-            if !endpoint_ok(&strategy, account, p.runner.as_deref(), executor) {
+            if backend == "executor" {
+                return Err(unavailable(
+                    "agent CLI accounts require the TypeScript core",
+                ));
+            }
+            if !endpoint_ok(&strategy, &account, runner.as_deref()) {
                 return Err(CoreError::new(
                     Code::InvalidInput,
                     "Choose an endpoint account with a model.",
@@ -424,17 +437,7 @@ pub fn assistant_settings_set(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 .hint("Add one in Settings › Accounts."));
             }
         }
-        let write = with_db(ctx, |db| {
-            assistant::write_settings(
-                db,
-                p.runner,
-                p.account,
-                p.backend,
-                p.limits,
-                p.retention,
-                p.expect_rev,
-            )
-        })?;
+        let write = with_db(ctx, |db| assistant::write_settings(db, p))?;
         match write {
             SettingsWrite::Saved(settings) => Ok(settings.to_json()),
             SettingsWrite::Conflict(rev) => {
@@ -499,9 +502,17 @@ pub fn assistant_conversation(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             unreachable!("id params")
         };
         let id = id.unwrap_or_default();
-        let turns = with_db(ctx, |db| assistant::conversation_turns(db, &id))?
-            .ok_or_else(|| not_found("Unknown conversation."))?;
-        Ok(json!({"id":id,"turns":turns}))
+        with_db(ctx, |db| {
+            Ok(match assistant::conversation_turns(db, &id)? {
+                Some(turns) => {
+                    let context = assistant::conversation_context(db, &id)?;
+                    let summarised = assistant::conversation_summarised(db, &id)?;
+                    Some(json!({"id":id,"turns":turns,"context":context,"summarised":summarised}))
+                }
+                None => None,
+            })
+        })?
+        .ok_or_else(|| not_found("Unknown conversation."))
     })
 }
 
@@ -534,6 +545,23 @@ pub fn assistant_delete(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
+pub fn assistant_fork(ctx: &Ctx, params: Value) -> OpFuture<'_> {
+    Box::pin(async move {
+        refuse(ctx)?;
+        let Params::Fork { id, upto } = parse("assistant.fork", params)? else {
+            unreachable!("fork params")
+        };
+        let now = ctx.now;
+        match with_db(ctx, |db| {
+            assistant::fork_conversation(db, &id, upto.as_deref(), now, stringify)
+        })? {
+            assistant::Fork::UnknownConversation => Err(not_found("Unknown conversation.")),
+            assistant::Fork::UnknownTurn => Err(not_found("Unknown turn.")),
+            assistant::Fork::Forked(conversation) => Ok(json!({"conversationId":conversation})),
+        }
+    })
+}
+
 fn card_result(update: CardUpdate) -> Result<Value, CoreError> {
     match update {
         CardUpdate::Updated(card) => Ok(card),
@@ -554,6 +582,7 @@ pub fn assistant_card_record(ctx: &Ctx, params: Value) -> OpFuture<'_> {
         else {
             unreachable!("card params")
         };
+        let now = ctx.now;
         let update = with_db(ctx, |db| {
             assistant::update_card(
                 db,
@@ -564,6 +593,12 @@ pub fn assistant_card_record(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                     if let Some(result) = result {
                         card.insert("result".into(), json!(result));
                     }
+                    // When the user settled the card, in whole seconds; a stale card is still open.
+                    if state == "stale" {
+                        card.shift_remove("decidedAt");
+                    } else {
+                        card.insert("decidedAt".into(), json!(now.floor() as i64));
+                    }
                 },
                 stringify,
             )
@@ -572,54 +607,12 @@ pub fn assistant_card_record(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     })
 }
 
+/// Refreshing a card redraws its rows and question from the task, in the core's words, so the core answers it.
 pub fn assistant_card_refresh(ctx: &Ctx, params: Value) -> OpFuture<'_> {
     Box::pin(async move {
         refuse(ctx)?;
-        let Params::Card {
-            turn_id, card_id, ..
-        } = parse("assistant.card.refresh", params)?
-        else {
-            unreachable!("card params")
-        };
-        let mut store = TaskStore::open(&ctx.pacer_home).map_err(store_error)?;
-        let db = assistant::database(&mut store).map_err(store_error)?;
-        let card = assistant::turn(db, &turn_id)
-            .map_err(store_error)?
-            .and_then(|turn| {
-                turn["cards"]
-                    .as_array()?
-                    .iter()
-                    .find(|c| c["id"] == card_id.as_str())
-                    .cloned()
-            })
-            .ok_or_else(|| not_found("Unknown action card."))?;
-        let task = match card["params"]["id"].as_str() {
-            Some(id) => store.read(id).map_err(store_error)?,
-            None => None,
-        };
-        let task = task.ok_or_else(|| not_found("That task no longer exists."))?;
-        if !titled(&task) {
-            return Err(unavailable(
-                "the task record requires the TypeScript title reader",
-            ));
-        }
-        let rev = task["rev"].clone();
-        let mut next = card["params"].as_object().cloned().unwrap_or_default();
-        next.insert("expect_rev".into(), rev);
-        let db = assistant::database(&mut store).map_err(store_error)?;
-        let update = assistant::update_card(
-            db,
-            &turn_id,
-            &card_id,
-            |card| {
-                card.insert("state".into(), json!("pending"));
-                card.shift_remove("result");
-                card.insert("params".into(), Value::Object(next));
-            },
-            stringify,
-        )
-        .map_err(store_error)?;
-        card_result(update)
+        parse("assistant.card.refresh", params)?;
+        Err(unavailable("a card refresh requires the TypeScript core"))
     })
 }
 

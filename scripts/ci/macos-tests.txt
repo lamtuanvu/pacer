@@ -21,6 +21,7 @@ only test/native-listener-handoff.test.ts
 mixed test/desktop-disk-image.test.ts
 mixed test/desktop-native-paired-bootstrap.test.ts
 mixed test/desktop-update-native.test.ts
+mixed test/desktop-update-survivors.test.ts
 mixed test/identity-per-home.test.ts
 mixed test/live-control-browser.test.ts
 mixed test/live-harness.test.ts
@@ -36,6 +37,8 @@ linux test/api-read-model-summary.test.ts
 linux test/app-immediate-save-browser.test.tsx
 linux test/app-pacing-browser.test.ts
 linux test/app-terminal-browser.test.ts
+linux test/canvas-guard-browser.test.ts
+linux test/canvas-report-browser.test.ts
 mixed test/commands-account-wizard.test.ts
 linux test/install-ownership-handback.test.ts
 linux test/native-dispatch.test.ts

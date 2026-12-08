@@ -130,3 +130,8 @@ test("folder stalls show a non-blocking notice while volume waits do not", () =>
   expect(render("volume")).not.toContain("pacer is waiting to read");
   expect(render(undefined)).not.toContain("pacer is waiting to read");
 });
+
+test("the canvas fills the main area: Layout marks it so the launcher does not reserve space under it", () => {
+  expect(withService("#/canvas")).toContain('class="pc-main pc-main--canvas pc-main--fill"');
+  expect(withService("#/")).not.toContain("pc-main--fill");
+});

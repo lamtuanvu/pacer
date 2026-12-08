@@ -125,6 +125,32 @@ test("Needs you shows three urgent cards, one board action and an All in Needs y
   expect(answer).toContain(">Answer<");
 });
 
+test("Live dispatch keeps run steps and the engine root out of the ledger and its counts", () => {
+  const ordinary = { ...snap.tasks[0]!, id: "ordinary-live", title: "ordinary", state: "running", updatedAt: 10, runStep: undefined };
+  const step = { ...ordinary, id: "plain-step", title: "legacy plain step", updatedAt: 30, runStep: true as const };
+  const question = { ...snap.attention![0]!, id: "question:plain-step", kind: "question" as const, taskId: "plain-step", title: "legacy plain step" };
+  const board = { ...snap, tasks: [ordinary, step], attention: [question] };
+  const workRows: WorkRow[] = [
+    { id: ordinary.id, parentId: null, rootId: ordinary.id, depth: 0, title: ordinary.title, state: "running", executor: ordinary.executor, rev: 1 },
+    { id: "engine-root", parentId: null, rootId: "engine-root", depth: 0, title: "workflow engine root", state: "queued", executor: null, rev: 1, engineOwned: true },
+    { id: step.id, parentId: null, rootId: step.id, depth: 0, title: step.title, state: "running", executor: "codex", rev: 1, runStep: true },
+  ];
+  const desktop = view(null, board, { workRows });
+  const ledger = section(desktop, "live-dispatch");
+  expect(strip(ledger)).toContain("ordinary");
+  expect(strip(ledger)).not.toContain("legacy plain step");
+  expect(strip(ledger)).not.toContain("workflow engine root");
+  expect(strip(ledger)).toContain("1 running");
+  expect(strip(ledger)).not.toContain("2 running");
+  expect(section(desktop, "needs-you")).toContain("question:plain-step");
+  if (!ordinary.repo) throw new Error("fixture task has no repo");
+  const narrow = renderToString(<DispatchView snapshot={board} query={{ repo: ordinary.repo.key, scope: `repo:${ordinary.repo.key}` }} now={snap.at} runner={runner} routing={routing} insights={measured} onPeriod={() => {}} connected workRows={workRows} />);
+  const running = section(narrow, "running-title");
+  expect(strip(running)).toContain("ordinary");
+  expect(strip(running)).not.toContain("legacy plain step");
+  expect(strip(running)).not.toContain("workflow engine root");
+});
+
 test("Live dispatch is a six-row decision ledger with seven columns and workspace links", () => {
   const html = section(view(), "live-dispatch");
   expect(strip(html)).toContain("Live dispatch 2 running 1 queued Kind · routed to · why · tokens");
@@ -456,7 +482,7 @@ test.skipIf(!process.env.PACER_TEST_BROWSER)("DispatchHome gates explain, aligns
       // Allow all effects to run, including a query that would incorrectly be gated off.
       await page.waitForTimeout(100);
       const calls = await page.evaluate(() => (window as any).calls as { op: string; params: unknown }[]);
-      expect(calls).toContainEqual({ op: "dispatch.list", params: { relation: "all", limit: 100, ...(item.repo ? { repo: item.repo } : {}) } });
+      expect(calls).toContainEqual({ op: "dispatch.list", params: { relation: "all", limit: 100, exclude_run_steps: true, ...(item.repo ? { repo: item.repo } : {}) } });
       expect(calls.filter(call => call.op === "dispatch.explain")).toEqual(item.expected ? [{ op: "dispatch.explain", params: { repo: item.expected, goal: "New task" } }] : []);
       if (item.expected) expect(calls).toContainEqual({ op: "routing.route", params: { repo: item.expected } });
     }
@@ -485,7 +511,7 @@ test.skipIf(!process.env.PACER_TEST_BROWSER)("DispatchHome gates explain, aligns
     await page.waitForFunction(() => document.querySelector(".pc-dispatch-decision__tokens")?.textContent === "12k");
     expect(await page.locator(".pc-dispatch-decision").count()).toBe(1);
     expect(await page.locator(".pc-dispatch-decision__repo").textContent()).toContain("· 2 subtasks");
-    expect(await page.evaluate(() => (window as any).calls.some((call: any) => call.op === "dispatch.list" && call.params.before === "older" && call.params.repo === "repo"))).toBe(true);
+    expect(await page.evaluate(() => (window as any).calls.some((call: any) => call.op === "dispatch.list" && call.params.before === "older" && call.params.repo === "repo" && call.params.exclude_run_steps === true))).toBe(true);
     expect(errors).toEqual([]);
   } finally { await browser.close(); }
 }, 30000);

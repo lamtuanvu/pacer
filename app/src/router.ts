@@ -4,31 +4,33 @@ import { settingsPageTitle } from "./settings-pages";
 export interface RouteQuery { repo: string | null; scope: string | null }
 type RouteBase =
   | { name: "plugin"; plugin: string; id: string }
-  | { name: "new-task" | "dispatch" | "loading" | "setup" | "insights" }
+  | { name: "new-task" | "dispatch" | "loading" | "setup" | "insights" | "assistant" }
   | { name: "add-executor"; host?: string }
   | { name: "task-failure" | "task-review"; id: string }
   | { name: "review" | "sessions" | "terminal"; id?: string; view?: "trace"; panel?: string }
   | { name: "runs"; id?: string }
   | { name: "live"; id?: string; view?: "journey" }
+  | { name: "canvas"; id?: string; board?: string }
   | { name: "settings"; section?: string; agent?: string; account?: string }
   | { name: "hosts"; alias?: string }
   ;
 export type Route = RouteBase & { query: RouteQuery };
 export type RouteName = Route["name"];
-export type PrimaryRoute = "insights" | "dispatch" | "review" | "sessions" | "runs" | "settings" | null;
+export type PrimaryRoute = "insights" | "dispatch" | "review" | "sessions" | "runs" | "canvas" | "settings" | null;
 type TargetQuery = Partial<RouteQuery>;
 export type RouteTarget =
   | { name: "task-failure" | "task-review"; id: string; query?: TargetQuery }
   | { name: "plugin"; plugin: string; id: string; query?: TargetQuery }
-  | { name: "new-task" | "dispatch" | "review" | "setup" | "insights"; query?: TargetQuery }
+  | { name: "new-task" | "dispatch" | "review" | "setup" | "insights" | "assistant"; query?: TargetQuery }
   | { name: "runs"; id?: string; query?: TargetQuery }
   | { name: "live"; id?: string; view?: "journey"; query?: TargetQuery }
+  | { name: "canvas"; id?: string; board?: string; query?: TargetQuery }
   | { name: "sessions"; id?: string; view?: "trace"; query?: TargetQuery }
   | { name: "terminal"; id: string; panel?: string; query?: TargetQuery }
   | { name: "settings"; section?: string; agent?: string; account?: string; query?: TargetQuery }
   | { name: "hosts"; alias?: string; query?: TargetQuery }
   | { name: "add-executor"; host?: string; query?: TargetQuery };
-export const SETTINGS_SECTIONS = ["plugins", "apps", "planner", "machine", "dispatcher", "agents", "rules", "profiles", "app", "updates", "notifications", "appearance", "assistant", "diagnostics", "pairing"] as const;
+export const SETTINGS_SECTIONS = ["plugins", "apps", "planner", "machine", "dispatcher", "agents", "rules", "app", "updates", "notifications", "appearance", "assistant", "diagnostics", "pairing"] as const;
 /** Retired Settings pages whose behavior moved to Dispatcher › Agents; their links redirect there. */
 export const AGENTS_ALIASES = ["executors", "accounts", "models"] as const;
 const EMPTY_QUERY: RouteQuery = { repo: null, scope: null };
@@ -37,6 +39,7 @@ export const routes = {
   workspace: (id: string, panel?: string) => ({ name: "terminal", id, panel } as const),
   failure: (id: string, query?: TargetQuery) => withTargetQuery({ name: "task-failure", id } as const, query),
   reviewTask: (id: string, query?: TargetQuery) => withTargetQuery({ name: "task-review", id } as const, query),
+  assistant: (query?: TargetQuery) => withTargetQuery({ name: "assistant" } as const, query),
   insights: (query?: TargetQuery) => withTargetQuery({ name: "insights" } as const, query),
   plugin: (plugin: string, id: string, query?: TargetQuery) => withTargetQuery({ name: "plugin", plugin, id } as const, query),
   dispatch: (query?: TargetQuery) => withTargetQuery({ name: "dispatch" } as const, query),
@@ -45,6 +48,8 @@ export const routes = {
     ? withTargetQuery({ name: "runs", id } as const, query)
     : withTargetQuery({ name: "runs" } as const, id),
   live: (id?: string, view?: "journey", query?: TargetQuery) => withTargetQuery({ name: "live", ...(id ? { id } : {}), ...(id && view ? { view } : {}) } as const, query),
+  /** The design canvas, optionally with a project open and one of its boards selected (a board needs a project). */
+  canvas: (id?: string, board?: string, query?: TargetQuery) => withTargetQuery({ name: "canvas", ...(id ? { id } : {}), ...(id && board ? { board } : {}) } as const, query),
   newTask: (query?: TargetQuery) => withTargetQuery({ name: "new-task" } as const, query),
   tasks: (query?: TargetQuery) => withTargetQuery({ name: "sessions" } as const, query),
   trace: (id: string, query?: TargetQuery) => withTargetQuery({ name: "sessions", id, view: "trace" } as const, query),
@@ -72,11 +77,13 @@ export function hrefFor(target: RouteTarget, current: RouteQuery = EMPTY_QUERY):
     case "task-failure": href = `#/tasks/${encodeURIComponent(target.id)}`; break;
     case "task-review": href = `#/tasks/${encodeURIComponent(target.id)}`; break;
     case "insights": href = "#/insights"; break;
+    case "assistant": href = "#/assistant"; break;
     case "plugin": href = `#/plugins/${encodeURIComponent(target.plugin)}/${encodeURIComponent(target.id)}`; break;
     case "dispatch": href = "#/"; break;
     case "review": href = "#/needs-you"; break;
     case "runs": href = target.id ? `#/runs/${encodeURIComponent(target.id)}` : "#/runs"; break;
     case "live": href = target.id ? `#/live/${encodeURIComponent(target.id)}${target.view === "journey" ? "/journey" : ""}` : "#/live"; break;
+    case "canvas": href = target.id ? `#/canvas/${encodeURIComponent(target.id)}${target.board ? `/${encodeURIComponent(target.board)}` : ""}` : "#/canvas"; break;
     case "new-task": href = "#/tasks/new"; break;
     case "sessions": href = target.id ? `#/tasks/${encodeURIComponent(target.id)}` : "#/tasks"; break;
     case "terminal": href = `#/workspace?task=${encodeURIComponent(target.id)}${target.panel ? `&panel=${encodeURIComponent(target.panel)}` : ""}`; break;
@@ -104,8 +111,8 @@ export function parentFor(route: Route): RouteTarget | null {
   if (route.name === "add-executor") return routes.agents(undefined, route.query);
   return null;
 }
-/** Insights, Runs and the Live boards carry their own in-page h1, so the top bar omits its title there (UI-9). */
-export function pageOwnsTitle(route: Route): boolean { return route.name === "insights" || route.name === "runs" || route.name === "live" || route.name === "task-failure" || route.name === "task-review" || (route.name === "sessions" && !!route.id); }
+/** Insights, the assistant, Runs and the Live boards carry their own in-page h1, so the top bar omits its title there (UI-9). */
+export function pageOwnsTitle(route: Route): boolean { return route.name === "insights" || route.name === "assistant" || route.name === "runs" || route.name === "live" || route.name === "canvas" || route.name === "task-failure" || route.name === "task-review" || (route.name === "sessions" && !!route.id); }
 export function titleFor(route: Route, pluginTitle = "Plugin view"): string {
   if (route.name === "task-failure") return "Inspect failures";
   if (route.name === "task-review") return "Review result";
@@ -114,6 +121,8 @@ export function titleFor(route: Route, pluginTitle = "Plugin view"): string {
   if (route.name === "terminal") return "Workspace";
   if (route.name === "hosts" && route.alias) return "Host";
   if (route.name === "insights") return "Insights";
+  if (route.name === "canvas") return "Canvas";
+  if (route.name === "assistant") return "Assistant";
   if (route.name === "live") return route.view === "journey" ? "Journey replay" : route.id ? "Live board" : "Several runs";
   if (route.name === "plugin") return pluginTitle;
   if (route.name === "settings") return route.section?.startsWith("plugins/") ? "Plugin settings" : settingsPageTitle(route.section);
@@ -124,12 +133,14 @@ export function primaryFor(route: Route): PrimaryRoute {
   if (route.name === "new-task" || route.name === "terminal") return "sessions";
   if (route.name === "insights") return "insights";
   if (route.name === "runs" || route.name === "live") return "runs";
+  if (route.name === "canvas") return "canvas";
   return route.name === "dispatch" || route.name === "review" || route.name === "sessions" ? route.name : route.name === "settings" || route.name === "hosts" || route.name === "add-executor" ? "settings" : null;
 }
 
 /** Map service settings sections to Settings; setup item ids open the Dispatch home. */
 export function settingsPath(section: unknown): string {
   if (typeof section !== "string") return "/settings";
+  if (section === "profiles") return "/settings/rules";
   if (section === "routing" || section === "strategies") return "/settings/dispatcher";
   if ((AGENTS_ALIASES as readonly string[]).includes(section)) return "/settings/agents";
   return (SETTINGS_SECTIONS as readonly string[]).includes(section) ? `/settings/${section}` : "/";
@@ -154,6 +165,7 @@ export function resolveRoute(hash: string, setupComplete: boolean | null = true,
   const [path = "/", search = ""] = raw.split("?");
   const params = new URLSearchParams(search);
   const query: RouteQuery = { repo: params.get("repo"), scope: params.get("scope") };
+  if (path === "/settings/profiles") return { redirect: withQuery("#/settings/rules", query) };
   if (path === "/settings/routing" || path === "/settings/strategies") return {redirect:withQuery("#/settings/dispatcher",query)};
   // Agents, Accounts and the Model matrix are now Dispatcher › Agents; old links keep their selected agent.
   if ((AGENTS_ALIASES as readonly string[]).some(name => path === `/settings/${name}`)) {
@@ -196,6 +208,7 @@ function match(path: string): RouteBase {
   const plugin = /^\/plugins\/([^/]+)\/([^/]+)$/.exec(path);
   if (plugin) { const owner = decode(plugin[1]!), id = decode(plugin[2]!); return owner && id ? { name: "plugin", plugin: owner, id } : { name: "dispatch" }; }
   if (path === "/insights") return { name: "insights" };
+  if (path === "/assistant") return { name: "assistant" };
   if (path === "/setup") return { name: "setup" };
   if (path === "/") return { name: "dispatch" };
   if (path === "/settings") return { name: "settings" };
@@ -204,6 +217,12 @@ function match(path: string): RouteBase {
   if (path === "/needs-you") return {name:"review"};
   if (path === "/runs") return { name: "runs" };
   if (path === "/live") return { name: "live" };
+  if (path === "/canvas") return { name: "canvas" };
+  const canvas = /^\/canvas\/([^/]+)(?:\/([^/]+))?$/.exec(path);
+  if (canvas) {
+    const id = decode(canvas[1]!), board = canvas[2] === undefined ? undefined : decode(canvas[2]);
+    return id === null || board === null ? { name: "dispatch" } : { name: "canvas", id, ...(board ? { board } : {}) };
+  }
   const liveBoard = /^\/live\/([^/]+)(\/journey)?$/.exec(path);
   if (liveBoard) { const id = decode(liveBoard[1]!); return id === null ? { name: "dispatch" } : { name: "live", id, ...(liveBoard[2] ? { view: "journey" as const } : {}) }; }
   const runView = /^\/runs\/([^/]+)$/.exec(path);

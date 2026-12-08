@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { makeCtx } from "../src/ctx";
 import {
   beginWorkSync, claimWorkSync, attachRunEvidenceSync, finishWorkSync, maintenanceReserved, markRunSurvivorsSync,
-  markSurvivorSync, releaseReservation, reserveIdle, survivorSupport, SURVIVOR_LEASES_SINCE,
+  markSurvivorSync, releaseReservation, reserveIdle, startedBefore, survivorSupport, SURVIVOR_LEASES_SINCE,
 } from "../src/update/desktop/admission";
 import { CoreError } from "../src/core/errors";
 
@@ -161,4 +161,28 @@ test("a session host survives only within the target's support window", async ()
   // A survivor reservation without a target never admits survivors.
   await releaseReservation(ctx, "tx-g");
   expect((await reserveIdle(ctx, "tx-h", { survivors: true })).reserved).toBe(false);
+});
+
+// Process births are wall-clock `seconds:micros` only on macOS (Linux reports boot ticks).
+test.skipIf(process.platform !== "darwin")("a survivor started before the installed bundle changed is no survivor: the helper cannot verify it", async () => {
+  const ctx = context();
+  const runner = claimed(ctx, { kind: "task", id: "t-old", label: "Task started on the previous bundle" });
+  markSurvivorSync(ctx, runner);
+  const birth = Number(String(row(ctx).leases[0].process.birth).split(":")[0]);
+  // The bundle was replaced after this process started: its code on disk no longer matches.
+  const demoted = await reserveIdle(ctx, "tx-old", { survivors: true, target: "0.18.7", installedSince: birth + 60 });
+  expect(demoted.reserved).toBe(false);
+  expect(demoted.blockers.map(b => b.label)).toEqual(["Task started on the previous bundle"]);
+  // Started after the install: still a survivor.
+  expect(await reserveIdle(ctx, "tx-old", { survivors: true, target: "0.18.7", installedSince: birth - 60 })).toEqual({ reserved: true, blockers: [] });
+  await releaseReservation(ctx, "tx-old");
+  finishWorkSync(ctx, runner);
+});
+
+test("only a macOS birth strictly before the install time counts as started before it", () => {
+  expect(startedBefore("1000:5", 1001)).toBe(true);
+  expect(startedBefore("1001:0", 1001)).toBe(false); // same second as the install: kept
+  expect(startedBefore("1002:0", 1001)).toBe(false);
+  expect(startedBefore("123456", 1001)).toBe(false); // Linux boot ticks: unknown, kept
+  expect(startedBefore("", 1001)).toBe(false);
 });

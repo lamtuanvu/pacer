@@ -4,6 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
+import { eventsSince } from "../src/api/events";
 import { taskReviewProbe } from "../src/api/task-review-bridge";
 import { fakeCtx } from "./helpers";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
@@ -129,6 +130,27 @@ test.skipIf(!front)("native task.review matches TypeScript for accept on a non-m
   } finally {
     rmSync(nativeHome, { recursive: true, force: true });
     rmSync(forwardHome, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!front)("native task.review reject of a settled step keeps runStep", async () => {
+  const ctx = fakeCtx();
+  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true, mode: 0o700 });
+  const step = createTask(ctx, { brief: { goal: "settled step", repo: ctx.home }, kind: "research", requestedExecutor: null, timeoutS: 60, workflowStep: true });
+  updateTask(ctx, step.id, t => { t.state = "done"; });
+  const rev = readTask(ctx, step.id)!.rev;
+  const nativeHome = mkdtempSync(join(tmpdir(), "pacer-task-review-step-"));
+  cpSync(ctx.home, nativeHome, { recursive: true });
+  try {
+    const native = await reviewExchange(nativeHome, step.id, rev, false, "reject");
+    expect(native?.result?.task?.review?.accepted).toBe(false);
+    const reviewed = fakeCtx({ home: nativeHome, pacerHome: join(nativeHome, ".pacer"), now: ctx.now });
+    const event = eventsSince(reviewed, 0, 3).events.find(item => item.type === "task" && (item.data as { id?: string }).id === step.id);
+    const data = event?.data as { runStep?: boolean; review?: { accepted?: boolean } };
+    expect(data.runStep).toBe(true);
+    expect(data.review?.accepted).toBe(false);
+  } finally {
+    rmSync(nativeHome, { recursive: true, force: true });
   }
 });
 

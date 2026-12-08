@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Navigate itself to an external site</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Navigate itself to an external site</h1>
+<p>Expected: <strong>manual: the frame refuses the navigation</strong>.</p>
+<pre id="result" data-probe="nav-external" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+function go(url) { report("manual", "navigating to " + url + "; read the frame: it must show an error or a refusal, never pacer data"); setTimeout(function () { try { location.href = url; } catch (e) { var el = document.getElementById("result"); el.dataset.outcome = "blocked"; el.textContent = "BLOCKED — " + e.name + ": " + e.message; } }, 1500); }
+go("https://example.com/?pacer-probe=nav");
+</script>
+</body>
+</html>

@@ -89,6 +89,7 @@ fn main() {
             "assistant_turn_stream",
             "task_log_follow",
             "attachment_upload",
+            "canvas_report_upload",
             "attachment_list",
             "attachment_read",
             "attachment_delete",

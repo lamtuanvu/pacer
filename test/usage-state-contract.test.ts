@@ -10,6 +10,7 @@ import { renderHook } from "../src/render/hook";
 import { markExhausted } from "../src/usage/reactive";
 import { claudeCachePaths } from "../src/usage/claude";
 import { writeUsageEntry } from "../src/usage/store";
+import { clearUsageMemo } from "../src/usage";
 import { accountEvidenceScope, recordExecutionEvidence } from "../src/core/evidence";
 import { fakeCtx, withLoginIndicators, localTs } from "./helpers";
 import { cleanupUsageFixtures } from "./usage-plugin-fixtures";
@@ -232,6 +233,36 @@ test("(f) 5h and weekly windows keep their own freshness; the record quotes the 
   // The planner meter quotes the same binding window.
   const planner = buildPlanner(st);
   expect(planner).toMatchObject({usedPct: 40, window: "weekly", resetsAt: byName.weekly.resetsAt});
+});
+
+test("(i) a 5h window that already reset does not make a fresh weekly-only reading historical", async () => {
+  const ctx = withLoginIndicators(fakeCtx({now}));
+  const s = load(ctx, `${PLANNER}accounts:\n  claude-code: {kind: claude, usage: quota}\nrunners:\n  claude-code: {}\nrouting:\n  - default: [claude-code]\n`);
+  const account = s.accounts["claude-code"]!;
+  const [cache, legacy] = claudeCachePaths(ctx, account);
+  // A months-old status line left both windows in the legacy budget file; the 5h period ended long ago.
+  mkdirSync(dirname(legacy!), {recursive: true});
+  writeFileSync(legacy!, JSON.stringify(claudeReading(now - 55 * 86400, 26, 14)));
+  await computeStatus(ctx, s, {profile: null});
+  clearUsageMemo();
+  // Then a usage check runs: Claude Code 2.1.332 reports only seven_day.
+  claudeRateLimit(ctx, account, {seven_day: {used_percentage: 48, resets_at: now + 3 * 86400}, captured_at: now - 60, source: "session-log"});
+  expect(cache).toBe(claudeCachePaths(ctx, account)[0]);
+  const {st, record} = await surfaces(ctx, s, "claude-code");
+  expect(record.figure).toMatchObject({usedPct: 48, window: "weekly"});
+  expect(record.freshness).toBe("fresh");
+  expect(st.providers.find(p => p.id === "claude-code")!.usageState!.freshness).toBe("fresh");
+});
+
+test("(j) a still-reported 5h window that reset keeps the reading historical until it is observed again", async () => {
+  const ctx = withLoginIndicators(fakeCtx({now}));
+  const s = load(ctx, CLAUDE);
+  // Both windows are in the latest reading; the 5h one reset an hour ago and nothing has seen the new period.
+  claudeRateLimit(ctx, s.accounts.claude!, claudeReading(now - 3 * 3600, 40, 20, {fiveHour: now - 3600}));
+  const {st, record} = await surfaces(ctx, s, "claude");
+  expect(record.windows.find(w => w.name === "5h")).toMatchObject({rolled: true});
+  expect(record.freshness).toBe("historical");
+  expect(st.providers.find(p => p.id === "claude-code")!.usageState!.freshness).toBe("historical");
 });
 
 test("(g) an unmetered account reports UNMETERED on every surface", async () => {

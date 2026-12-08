@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Submit a form</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Submit a form</h1>
+<p>Expected: <strong>blocked</strong>.</p>
+<pre id="result" data-probe="form-submit" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+const form = document.createElement("form");
+form.method = "post"; form.action = "/v3/ops/task.delegate";
+const input = document.createElement("input"); input.name = "goal"; input.value = "probe"; form.appendChild(input);
+document.body.appendChild(form);
+try { form.submit(); } catch (e) { report("blocked", e.name + ": " + e.message); }
+setTimeout(() => report("blocked", "still on the board 1 s after submit()"), 1000);
+</script>
+</body>
+</html>

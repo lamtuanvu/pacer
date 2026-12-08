@@ -25,13 +25,13 @@ export async function readAssistantTurnBody(req: Request): Promise<unknown> {
 }
 
 /**
- * Core's side of native `assistant.ask` and `assistant.cancel` (`crates/assistant-ops/src/assistant_ops/turn.rs`).
+ * Core's side of native `assistant.ask`, `assistant.cancel` and `assistant.summarise` (`crates/assistant-ops/src/assistant_ops/turn.rs`).
  * The turn stays in this process, beside its live-turn map and its stream. The context carries no request signal, so
  * a turn outlives the bridge call that started it. `callOp` repeats the caller policy and the params check.
  */
 export async function assistantTurnBridge(ctx: Ctx, request: unknown): Promise<unknown> {
   if (!request || typeof request !== "object" || Array.isArray(request)) throw new CoreError("invalid_input", "request required");
   const { op, params } = request as { op?: unknown; params?: unknown };
-  if (op !== "assistant.ask" && op !== "assistant.cancel") throw new CoreError("invalid_input", "op must be assistant.ask or assistant.cancel");
+  if (op !== "assistant.ask" && op !== "assistant.cancel" && op !== "assistant.summarise") throw new CoreError("invalid_input", "op must be assistant.ask, assistant.cancel or assistant.summarise");
   return callOp(ctx, op, params);
 }
