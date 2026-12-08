@@ -76,6 +76,10 @@ describe("pump drain uses service selfCommand for queued fanout branches", () =>
     expect(existsSync(join(import.meta.dir, "../src/serve/background-worker.ts"))).toBe(false);
     const src = readFileSync(join(import.meta.dir, "../src/serve/http.ts"), "utf8");
     expect(src).toContain("advanceRuns(getCtx(), opts.opDeps?.spawnRunner)");
+    // The Rust service owns the link pump: no TypeScript timer may run it as well.
+    const server = readFileSync(join(import.meta.dir, "../crates/server/src/serve/mod.rs"), "utf8");
+    expect(server).toContain("pacer_service::Pump::new");
+    expect(src).not.toContain("pumpOnce(");
   });
 
   test("selfCommand under service argv is the cli _run entry", () => {

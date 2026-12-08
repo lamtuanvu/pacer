@@ -1048,9 +1048,13 @@ pub async fn run_serve(
             },
         ))),
     ];
-    // Observations follow the pump cadence: with polling disabled the loop is
-    // not scheduled, exactly as `pumpMs > 0` gated it in background-worker.ts.
+    // The link pump and observations share one switch: with polling disabled
+    // neither is scheduled, exactly as `pumpMs > 0` gated both in
+    // background-worker.ts. No TypeScript timer runs the pump any more.
     if ctx.env.get("PACER_PUMP_MS").map(String::as_str) != Some("0") {
+        service_loops.push(Arc::new(pacer_service::Pump::new(Arc::new(
+            CoreChildEffects { core: core.clone() },
+        ))));
         service_loops.push(Arc::new(pacer_service::Observations {
             effects: Arc::new(CoreChildEffects { core: core.clone() }),
         }));

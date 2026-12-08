@@ -846,8 +846,9 @@ prefix row until every op under it is accounted for.
 | certification | first 2 s, then 600 s | **Rust `pacer-service`** (B1.4) | Scheduling moved out of the TypeScript background worker; the `tick` body runs in Core through `certification.tick` until B2 ports it natively. |
 | usage | first 3 s, then 900 s | **Rust `pacer-service`** (B1.4) | `Usage` owns the per-account 15-minute `automaticAt` throttle; `refreshAccountUsage` still runs in Core through `usage.refresh` until B8 ports the full `limits.refresh`. |
 | observations | first 1 s, then 60 s | **Rust `pacer-service`** (B1.4) | Only scheduled when pump polling is on. `refreshObservations` still runs in Core through `observations.refresh` until B2 ports the full `dispatch.refresh`. |
-| pump + queue drain | 500 ms / pump cadence | TypeScript (B1.2 not on this stack) | The pump is unchanged here; it keeps its in-process timer in `src/serve/http.ts`. |
+| pump + queue drain | first 250 ms, then `min(pumpMs, 500) ms` | **Rust `pacer-service`** (B1.2) | `pumpOnce`'s publication core (task entity diff, budget/mode events, pause and mode-hold expiry, status-error alerts, agent-sessions revision, full reconcile) is ported to `Pump::tick`. Queue drain uses `pacer_lifecycle::AdmissionState::drain_checked` natively when no policy plugin or classifier is installed; otherwise it sends `drain.core` to Core. Plugin steps (notifications, host probes, Orca terminal liveness) go through `/_internal/loop-effects`. The background worker's `pump` loop, its `MANAGED_LOOPS` entry and serve's in-process `tick`/`pumpTimer` are deleted. Remaining `pumpOnce(` callers are tests only (parity and src unit suites), deleted with `src/` in D3. Parity: `test/native-pump-parity.test.ts`, `test/native-drain-parity.test.ts`, `crates/service/tests/{pump,drain}.rs`. |
 | workflow advance | 1 s | TypeScript (request thread) | The worker's `workflow` tick moved to a single-flight timer in `src/serve/http.ts`; `recoverOrphanTurns` still runs once at start-up. |
+| canvas comment delivery; canvas board watcher | first 1.5 s, then 15 s; file watch | TypeScript (request thread) | Added to the background worker on `main` after B1.4 was cut. With the worker retired they run as a single-flight timer and a watcher in `src/serve/http.ts`; no Rust loop schedules them. |
 | snapshot / status / console terminals; desktop updates | 2 s / 60 s / 10 s; runtime tick | TypeScript (B7/B9 pending) | Unconditional request-thread timers in `src/serve/http.ts`; the desktop update runtime stays with B7. |
 | background worker | — | **Retired (B1.4)** | `src/serve/background-worker.ts`, `src/serve/worker-location.ts`, their `startServer` options, the worker health writer and the `doctor` reader branch are deleted. One scheduler per home; health is `state/service-loops.json`. |
 
@@ -866,9 +867,21 @@ that deletes it (B0c, B3, B5); the route and client go with the last kind.
 | `certification.tick` `{}` | B1.4 | `tick` from `certification-schedule.ts` | B2 (native certification tick) |
 | `usage.refresh` `{account}` | B1.4 | `refreshAccountUsage` (the 15-minute throttle lives in Rust) | B8 (full `limits.refresh`) |
 | `observations.refresh` `{}` | B1.4 | `refreshObservations` | B2 (full `dispatch.refresh`) |
+| `drain.core` `{}` | B1.2 | `drainQueue` when a policy plugin or an enabled classifier decides | B0c (Rust issues plugin calls) |
+| `pump.notify` `{items}` | B1.2 | `dispatchNotifications` (notifier delivery and `state/notified.json`) | B0c |
+| `pump.host-probes` `{}` | B1.2 | `probeHosts` | B0c / C11 |
+| `pump.orca-terminals` `{handles}` | B1.2 | `isLiveTerminal(orca.terminalShow)` per handle | B3 |
 
 **Gate delta (B1.1):** service loops in TS −1 (supervision worker and its
 in-process fallback); `_internal` HTTP routes +1 (`/_internal/loop-effects`);
 core-bridge files +1 (`loop_effects_sync.rs`). CT-11: real delegation, kill the
 `_run` runner and confirm relaunch within ~12 s, then stop and confirm
 settlement; real SSH remains UNVERIFIED (SEC-6).
+
+**Gate delta (B1.2):** service loops in TS −1 (pump Worker loop and the
+in-process `pumpTimer`); `_internal` HTTP routes ±0 (four kinds added to the
+existing `/_internal/loop-effects` route); core-bridge files ±0. The Rust SSE
+(`/v3/events`) reads the outbox the pump publishes; the wake within 1 s of a
+Rust publish is covered by `crates/server/src/serve/tests/events_sse.rs`. CT-11
+surfaces that need a live session (web/tray updates, a queued task draining when
+a slot frees, notifier delivery, pause expiry) remain UNVERIFIED in this slice.

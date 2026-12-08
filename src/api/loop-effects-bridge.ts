@@ -10,6 +10,12 @@ import { refreshObservations } from "../dispatch/refresh";
 import { refreshAccountUsage } from "../usage/refresh";
 import { computeStatus } from "../engine/status";
 import { loadStrategy } from "../config/strategy";
+import { drainQueue } from "../tasks/drain";
+import { probeHosts } from "../remote/eligibility";
+import { isLiveTerminal, OrcaClient } from "../exec/orca/client";
+import { dispatchNotifications } from "../notify/decide";
+import { publish } from "../link/publish";
+import type { AttentionItem } from "../attention/types";
 import type { Ctx } from "../types";
 
 /** Private effects the Rust service loops still ask Core to perform.
@@ -82,6 +88,37 @@ export async function loopEffectsBridge(ctx: Ctx, request: unknown, deps: LoopEf
     }
     case "observations.refresh":
       return await refreshObservations(ctx);
+    case "drain.core": {
+      if (ctx.readOnly) return { spawned: [] };
+      const spawned = await drainQueue(ctx, deps.spawnRunner ?? spawnRunner);
+      return { spawned };
+    }
+    case "pump.notify": {
+      const items = (request as { items?: unknown }).items;
+      if (!Array.isArray(items)) throw new CoreError("invalid_input", "items required");
+      const events = await dispatchNotifications(ctx, items as AttentionItem[], { publish });
+      return { events };
+    }
+    case "pump.host-probes": {
+      if (!ctx.readOnly) await probeHosts(ctx, { strategy: () => loadStrategy(ctx) });
+      return { ok: true };
+    }
+    case "pump.orca-terminals": {
+      const handles = (request as { handles?: unknown }).handles;
+      if (!Array.isArray(handles) || handles.some(h => typeof h !== "string")) {
+        throw new CoreError("invalid_input", "handles required");
+      }
+      const client = new OrcaClient(ctx.run, ctx.env);
+      const live: Record<string, boolean> = {};
+      for (const handle of handles as string[]) {
+        try {
+          live[handle] = isLiveTerminal(await client.terminalShow(handle));
+        } catch {
+          live[handle] = false;
+        }
+      }
+      return { live };
+    }
     default:
       throw new CoreError("invalid_input", "unknown loop effect");
   }

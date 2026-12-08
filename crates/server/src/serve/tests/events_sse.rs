@@ -6,7 +6,7 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
 };
-use pacer_store::append_outbox;
+use pacer_store::{append_outbox, publish};
 use serde_json::json;
 use std::time::Duration;
 
@@ -100,6 +100,35 @@ async fn native_events_stream_without_core_and_honors_forward_escape() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     server.abort();
+}
+
+#[tokio::test]
+async fn a_rust_pump_publish_wakes_the_v3_event_stream_within_a_second() {
+    let home = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(home.path().into(), home.path().into(), Default::default(), 1000.0);
+    let (port, server) = listener(home.path(), false).await;
+    let response = client()
+        .request(request(port, "/v3/events?since=0", Method::GET, true))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    assert_eq!(
+        body.frame().await.unwrap().unwrap().into_data().unwrap(),
+        ": connected\n\n"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The same publisher the Rust pump uses; no Core process is involved.
+    let report = publish(
+        &ctx,
+        &[json!({"type":"config","data":{"area":"agent-sessions","at":1000.0}})],
+    );
+    assert!(report.transports.contains(&"outbox"));
+    let frame = tokio::time::timeout(Duration::from_secs(1), body.frame()).await;
+    server.abort();
+    let frame = frame.expect("Rust publish did not wake /v3/events within 1 s");
+    let frame = frame.unwrap().unwrap().into_data().unwrap();
+    assert!(String::from_utf8(frame.to_vec()).unwrap().contains("event: config"));
 }
 
 #[tokio::test]

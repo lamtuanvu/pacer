@@ -42,7 +42,6 @@ import { loadStrategy } from "../config/strategy";
 import { computeStatus, type Status } from "../engine/status";
 import type { Ctx } from "../types";
 import { currentSnapshot, invalidateConsoleCache, refreshConsoleTerminals } from "../link/store";
-import { defaultPumpDeps, pumpOnce } from "../link/pump";
 
 import { DEFAULT_PORT } from "./constants";
 import { sweepAtomicWriteTmps } from "../fsutil";
@@ -123,7 +122,6 @@ export function startServer(
   let statusPending: Promise<void> | null = null;
   let stopped = false;
   let listener: ReturnType<typeof startHealthListener> | undefined;
-  let pumpTimer: ReturnType<typeof setInterval> | undefined;
   let workflowTimer: ReturnType<typeof setInterval> | undefined;
   let canvasStart: ReturnType<typeof setTimeout> | undefined;
   let canvasTimer: ReturnType<typeof setInterval> | undefined;
@@ -826,25 +824,6 @@ export function startServer(
   void desktopUpdates.start().catch(() => { console.error("pacer: desktop update startup requires recovery"); });
   const unregisterJobs = registerJobDaemon(initialCtx);
   refreshSnapshot();
-  let busy = false;
-  const tick = () => {
-    if (busy || stopped) return;
-    busy = true;
-    void Promise.resolve().then(async () => {
-      if(stopped)return;
-      const ctx = getCtx();
-      await refreshConsoleTerminals(ctx);
-      if(!cachedStatus){refreshStatus(); await statusPending;}
-      if(stopped)return;
-      return pumpOnce(ctx,{
-        ...defaultPumpDeps,status,
-        // A tick can still be awaiting repo or setup probes when stop() runs.
-        publish:(c,envs)=>stopped
-          ? Promise.resolve({seq:0,transports:[],errors:["service stopped"]})
-          : defaultPumpDeps.publish(c,envs),
-      });
-    }).catch(() => []).finally(() => { busy = false; refreshSnapshot(); });
-  };
   // The auto-clean sweep is owned by the Rust service loop (M3 B1.3). It starts
   // after the Core child and stops before Core shutdown; this process only
   // answers the private loop effects the loop still needs from Core.
@@ -885,8 +864,6 @@ export function startServer(
   const snapshotTimer=setInterval(refreshSnapshot,2000);
   const statusTimer=setInterval(refreshStatus,60000);
   const terminalTimer=setInterval(()=>{if(!stopped)void Promise.resolve().then(()=>refreshConsoleTerminals(getCtx())).catch(()=>{});},10000);
-  // B1.2 has not landed on this stack: the link pump still runs here.
-  if (pumpMs > 0) pumpTimer = setInterval(tick, pumpMs);
   let stopPromise: Promise<void> | undefined;
   return { port: publicPort, token, stop: () => {
     if (stopPromise) return stopPromise;
@@ -897,7 +874,6 @@ export function startServer(
     readCache.stop();
     unregisterJobs();
     stopped = true;
-    clearInterval(pumpTimer);
     clearInterval(workflowTimer);
     clearTimeout(canvasStart);
     clearInterval(canvasTimer);
