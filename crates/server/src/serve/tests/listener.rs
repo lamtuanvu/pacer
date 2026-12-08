@@ -28,6 +28,7 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         .unwrap();
     let port = socket.local_addr().unwrap().port();
     let session = sessions::create(&ctx.at_now()).unwrap();
+    let code = app_codes::create(&ctx.at_now()).unwrap();
     let state = Arc::new(Listener {
         core: core.clone(),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
@@ -39,6 +40,10 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         plugins: crate::native::plugins::Service::default(),
         forward_log_follow: false,
         forward_events: false,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(
@@ -61,10 +66,11 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         ("HEAD", "/app/app.js", bearer, "200"),
         ("GET", "/app/app.js", bearer, "200"),
         ("GET", "/v3/hello", "", "401"),
-        ("GET", "/app/auth", bearer, "502"),
-        ("GET", "/app/missing.js", bearer, "502"),
-        ("GET", "/app/missing.js/", bearer, "502"),
-        ("GET", "/v3/attachments", bearer, "502"),
+        ("GET", "/app/auth", bearer, "403"),
+        ("GET", "/app/missing.js", bearer, "404"),
+        ("GET", "/app/missing.js/", bearer, "404"),
+        ("GET", "/v3/attachments", bearer, "404"),
+        ("GET", "/v2/tasks", bearer, "502"),
         (
             "GET",
             "/v3/tasks/one/session",
@@ -86,6 +92,22 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
             );
         }
     }
+    // A one-time sign-in code redeems natively and sets the session cookie; a replay
+    // cannot mint a second session. Neither reaches Core.
+    let sign_in = format!("/app/auth?code={code}");
+    let response = request(port, "GET", &sign_in, bearer).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response
+            .to_ascii_lowercase()
+            .contains("set-cookie: pacer_session="),
+        "{response}"
+    );
+    assert!(!response.contains("core:"), "{response}");
+    let replay = request(port, "GET", &sign_in, bearer).await;
+    assert!(replay.starts_with("HTTP/1.1 403"), "{replay}");
+    assert!(!replay.contains("core:"), "{replay}");
+
     let first = request(port, "GET", "/app/app.js", bearer).await;
     let etag = first
         .lines()
@@ -151,6 +173,10 @@ async fn host_effects_bridge_to_core_over_http() {
         plugins: crate::native::plugins::Service::default(),
         forward_log_follow: false,
         forward_events: false,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(
@@ -249,6 +275,10 @@ async fn public_listener_forwards_to_available_core() {
         plugins: crate::native::plugins::Service::default(),
         forward_log_follow: false,
         forward_events: false,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(
@@ -258,11 +288,8 @@ async fn public_listener_forwards_to_available_core() {
         .await
         .unwrap();
     });
-    for (path, status) in [
-        ("/app/auth", "200"),
-        ("/app/missing.js/", "404"),
-        ("/v3/attachments", "200"),
-    ] {
+    for (path, status) in [("/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa", "200")] {
+        // Run artifacts have no native handler yet, so they still reach Core.
         let response = request(port, "GET", path, "Authorization: Bearer token\r\n").await;
         assert!(
             response.starts_with(&format!("HTTP/1.1 {status}")),
@@ -273,6 +300,25 @@ async fn public_listener_forwards_to_available_core() {
             "{path}: {response}"
         );
     }
+    // The sign-in hop and app error pages are native even while Core is available.
+    for (path, status) in [("/app/auth", "403"), ("/app/missing.js/", "404")] {
+        let response = request(port, "GET", path, "Authorization: Bearer token\r\n").await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status}")),
+            "{path}: {response}"
+        );
+        assert!(!response.contains("core:"), "{path}: {response}");
+    }
+    // Attachments used to fall through to Core; the front door owns them now.
+    let attachments = request(
+        port,
+        "GET",
+        "/v3/attachments",
+        "Authorization: Bearer token\r\n",
+    )
+    .await;
+    assert!(attachments.starts_with("HTTP/1.1 404"), "{attachments}");
+    assert!(!attachments.contains("core:"), "{attachments}");
     for (path, expected) in [
         ("/v3/tasks/one/session", 404),
         (
@@ -334,6 +380,10 @@ async fn v2_responses_carry_deprecation_headers_and_v3_does_not() {
         plugins: crate::native::plugins::Service::default(),
         forward_log_follow: false,
         forward_events: false,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
     });
     let server = tokio::spawn(async move {
         axum::serve(
@@ -369,5 +419,218 @@ async fn v2_responses_carry_deprecation_headers_and_v3_does_not() {
         .await
         .to_lowercase();
     assert!(!v3.contains("deprecation:"), "{v3}");
+    server.abort();
+}
+
+async fn request_with_body(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &str,
+    body: &str,
+) -> String {
+    let mut stream = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .unwrap();
+    stream
+        .write_all(
+            format!(
+                "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).await.unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+
+#[tokio::test]
+async fn attachments_upload_list_download_and_delete_with_the_core_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().into(),
+        dir.path().join("pacer"),
+        Default::default(),
+        1_800_000_000.0,
+    );
+    let draft = {
+        let mut store = pacer_store::TaskStore::open(&ctx.pacer_home).unwrap();
+        pacer_store::attachments::create_draft(&mut store, ctx.now).unwrap()
+    };
+    let session = sessions::create(&ctx.at_now()).unwrap();
+    // No Core argv: every non-native path reports 502, so a successful
+    // attachment flow proves the front door owns these routes.
+    let core = Arc::new(core_child::CoreChild::spawn(vec![], HashMap::new(), None));
+    let socket = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let state = Arc::new(Listener {
+        core: core.clone(),
+        heartbeat: Arc::new(heartbeat::Heartbeat::new()),
+        ctx,
+        port,
+        token: "token".into(),
+        registry: service_registry(""),
+        scoped_work: false,
+        plugins: crate::native::plugins::Service::default(),
+        forward_log_follow: false,
+        forward_events: false,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
+    });
+    let server = tokio::spawn(async move {
+        axum::serve(
+            socket,
+            Router::new().fallback(any(handle)).with_state(state),
+        )
+        .await
+        .unwrap();
+    });
+    let bearer = "Authorization: Bearer token\r\n";
+    let upload_path = format!("/v3/attachments?draft={draft}&batch=one");
+    let unauthenticated = request(port, "GET", &upload_path, "").await;
+    assert!(
+        unauthenticated.starts_with("HTTP/1.1 401"),
+        "{unauthenticated}"
+    );
+    let foreign_origin = request_with_body(
+        port,
+        "POST",
+        &upload_path,
+        &format!(
+            "Cookie: pacer_session={session}\r\nOrigin: https://foreign.invalid\r\nX-Pacer-Client: app\r\n"
+        ),
+        "hello",
+    )
+    .await;
+    assert!(
+        foreign_origin.starts_with("HTTP/1.1 403"),
+        "{foreign_origin}"
+    );
+    let headers = format!("{bearer}X-Pacer-Filename: hello%2Etxt\r\nContent-Type: text/plain\r\n");
+    let created = request_with_body(port, "POST", &upload_path, &headers, "hello").await;
+    assert!(created.starts_with("HTTP/1.1 201"), "{created}");
+    let id = created
+        .lines()
+        .last()
+        .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .and_then(|value| value["id"].as_str().map(str::to_owned))
+        .unwrap();
+    assert!(created.contains("\"name\":\"hello.txt\""), "{created}");
+
+    let listing = request(
+        port,
+        "GET",
+        &format!("/v3/attachments?draft={draft}"),
+        bearer,
+    )
+    .await;
+    assert!(listing.starts_with("HTTP/1.1 200"), "{listing}");
+    assert!(listing.contains(&id), "{listing}");
+
+    let downloaded = request(
+        port,
+        "GET",
+        &format!("/v3/attachments/{id}?draft={draft}"),
+        bearer,
+    )
+    .await;
+    assert!(downloaded.starts_with("HTTP/1.1 200"), "{downloaded}");
+    assert!(
+        downloaded
+            .to_ascii_lowercase()
+            .contains("x-content-type-options: nosniff"),
+        "{downloaded}"
+    );
+    assert!(downloaded.ends_with("hello"), "{downloaded}");
+
+    let deleted = request(
+        port,
+        "DELETE",
+        &format!("/v3/attachments/{id}?draft={draft}"),
+        bearer,
+    )
+    .await;
+    assert!(deleted.starts_with("HTTP/1.1 204"), "{deleted}");
+
+    let listing = request(
+        port,
+        "GET",
+        &format!("/v3/attachments?draft={draft}"),
+        bearer,
+    )
+    .await;
+    assert!(listing.ends_with("[]"), "{listing}");
+    core.shutdown().await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn work_grant_scoped_serve_never_answers_meta_routes_natively() {
+    // Core refuses every non-op route with 403 not_allowed in a work-grant scoped
+    // serve (src/api/http.ts handleV2), so the native hello, snapshot and session
+    // exchange must not answer there; with Core down they reach the final hop.
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().into(),
+        dir.path().join("pacer"),
+        Default::default(),
+        1_800_000_000.0,
+    );
+    let core = Arc::new(core_child::CoreChild::spawn(vec![], HashMap::new(), None));
+    let socket = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let state = Arc::new(Listener {
+        core: core.clone(),
+        heartbeat: Arc::new(heartbeat::Heartbeat::new()),
+        ctx,
+        port,
+        token: "token".into(),
+        registry: service_registry("*"),
+        scoped_work: true,
+        plugins: crate::native::plugins::Service::default(),
+        forward_log_follow: false,
+        forward_events: false,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
+    });
+    let server = tokio::spawn(async move {
+        axum::serve(
+            socket,
+            Router::new().fallback(any(handle)).with_state(state),
+        )
+        .await
+        .unwrap();
+    });
+    let bearer = "Authorization: Bearer token\r\nContent-Length: 0\r\n";
+    for (method, path) in [
+        ("POST", "/v3/session/exchange"),
+        ("POST", "/v2/session/exchange"),
+        ("GET", "/v3/snapshot"),
+        ("GET", "/v2/snapshot"),
+        ("GET", "/v3/hello"),
+        ("GET", "/v2/hello"),
+    ] {
+        let response = request(port, method, path, bearer).await;
+        assert!(
+            response.starts_with("HTTP/1.1 502"),
+            "{method} {path}: {response}"
+        );
+        assert!(
+            !response.to_ascii_lowercase().contains("set-cookie"),
+            "{method} {path}: {response}"
+        );
+    }
+    core.shutdown().await;
     server.abort();
 }

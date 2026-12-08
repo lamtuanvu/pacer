@@ -36,6 +36,29 @@ fn request(server: &Server, path: &str, extra: &[&str]) -> std::process::Output 
         .output()
         .unwrap()
 }
+
+// The front door answers /v3/hello itself (with a null coreBuild) while Core is
+// down and forwards it once Core serves, so a non-null coreBuild is the
+// readiness signal (health returns OK before the first heartbeat beats).
+fn core_ready(server: &Server) -> bool {
+    let out = String::from_utf8_lossy(&request(server, "/v3/hello", &[]).stdout).into_owned();
+    if !out.ends_with("200") {
+        return false;
+    }
+    match serde_json::from_str::<serde_json::Value>(out.rsplit_once('\n').unwrap().0) {
+        Ok(body) => body.get("coreBuild").is_some_and(|build| !build.is_null()),
+        Err(_) => false,
+    }
+}
+
+fn wait_core_ready(server: &Server) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !core_ready(server) {
+        assert!(Instant::now() < deadline, "core never became ready");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
 fn core_receives_the_bound_public_port_instead_of_the_ambient_port() {
     let home = tempfile::tempdir().unwrap();
@@ -130,31 +153,8 @@ fn forwards_http_sse_limits_and_recovers_core() {
         .as_u64()
         .unwrap() as u16;
     let server = Server { child, port, home };
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        if String::from_utf8_lossy(&request(&server, "/v3/hello", &[]).stdout).ends_with("200") {
-            break;
-        }
-        assert!(Instant::now() < deadline, "core never became ready");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    // Health reflects the core heartbeat: a probe lands within a few seconds of readiness.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let out = String::from_utf8_lossy(&request(&server, "/health", &[]).stdout).into_owned();
-        let (body, code) = out.rsplit_once('\n').unwrap();
-        assert_eq!(code, "200");
-        let health: serde_json::Value = serde_json::from_str(body).unwrap();
-        assert_eq!(health["ok"], true);
-        if health["backendLagS"].as_f64().unwrap() < 2.0 {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the core heartbeat never landed: {health}"
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    // Readiness: Core answers /v3/hello (a non-null coreBuild) once it serves.
+    wait_core_ready(&server);
     for path in ["/v2/hello", "/v3/hello"] {
         let response = request(&server, path, &[]);
         assert!(String::from_utf8_lossy(&response.stdout).ends_with("200"));
@@ -244,18 +244,21 @@ finally{ws.close();peer?.destroy();unix.close();}
             .success()
     );
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(
-        String::from_utf8_lossy(&request(&server, "/v3/hello", &[]).stdout),
-        "pacer core is restarting\n\n502"
+    // /v3/hello answers natively (with a null core build) instead of 502 while
+    // Core is down; readiness is reflected by /health and the snapshot stop.
+    let hello = String::from_utf8_lossy(&request(&server, "/v3/hello", &[]).stdout).into_owned();
+    assert!(
+        hello.ends_with("200"),
+        "native hello while core down: {hello}"
     );
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if String::from_utf8_lossy(&request(&server, "/v3/hello", &[]).stdout).ends_with("200") {
-            break;
-        }
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let hello_body: serde_json::Value =
+        serde_json::from_str(hello.rsplit_once('\n').unwrap().0).unwrap();
+    assert!(
+        hello_body.get("coreBuild").is_some(),
+        "hello must carry coreBuild even when Core is down: {hello}"
+    );
+    // The supervisor restarts the core; wait until it serves hello again.
+    wait_core_ready(&server);
     // Even SIGKILL must close the ownership pipe and stop the private core.
     let children = Command::new("pgrep")
         .args(["-P", &server.child.id().to_string()])

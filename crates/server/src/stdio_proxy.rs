@@ -1,106 +1,20 @@
 use crate::core_secrets::{self, CoreSecrets};
 use crate::native::{call_native, service_registry};
+use crate::serve::meta_routes::{CoreBuild, hello_body, hello_version};
+use crate::stdio_events::{StdioEvents, snapshot as native_snapshot};
 use crate::stdio_plugins::{self, Done, Line, Ownership, PluginLink};
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, Registry},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, io, process::Stdio};
+use std::{collections::HashMap, io, process::Stdio, sync::Arc};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     process::Command,
     signal::unix::{SignalKind, signal},
     sync::Mutex,
 };
-
-/// Generated from the TypeScript hello bodies; the parity test catches drift.
-/// Two fields are never in the generated file. `pacer` changes with every
-/// release, so it is package.json's version, which the TypeScript hello reports
-/// too (`pkg.version`), even when the build was given another one. The v3
-/// body's `coreBuild` describes the running core, so it comes from the core
-/// itself, once per connection.
-fn hello_body(version: u8, core_build: Option<&Value>) -> io::Result<Value> {
-    let bodies: Value = serde_json::from_str(include_str!("stdio_hello.json"))?;
-    let Value::Object(fields) = &bodies[if version == 3 { "v3" } else { "v2" }] else {
-        return Err(io::Error::other("stdio_hello.json has no hello body"));
-    };
-    let mut ordered = serde_json::Map::new();
-    if let (3, Some(build)) = (version, core_build) {
-        ordered.insert("coreBuild".into(), build.clone());
-    }
-    for (key, value) in fields {
-        ordered.insert(key.clone(), value.clone());
-        // TypeScript sends `pacer` right after the protocol versions.
-        if key
-            == if version == 3 {
-                "previousRemovedIn"
-            } else {
-                "protocol"
-            }
-        {
-            ordered.insert("pacer".into(), env!("PACER_PACKAGE_VERSION").into());
-        }
-    }
-    Ok(Value::Object(ordered))
-}
-
-/// The core's build descriptor, read with `--pacer-component-descriptor` on first use.
-struct CoreBuild<'a> {
-    /// The core answers hello itself (scoped work or a forwarding override).
-    forward_hello: bool,
-    program: &'a str,
-    prefix: &'a [String],
-    env: &'a HashMap<String, String>,
-    value: tokio::sync::OnceCell<Option<Value>>,
-}
-impl CoreBuild<'_> {
-    async fn get(&self) -> Option<&Value> {
-        self.value
-            .get_or_init(|| async {
-                // A hung core must not hold hello and every request behind it.
-                let output = tokio::time::timeout(
-                    std::time::Duration::from_secs(2),
-                    Command::new(self.program)
-                        .args(self.prefix)
-                        .arg("--pacer-component-descriptor")
-                        .envs(self.env)
-                        .env_remove(core_secrets::ANNOUNCE_ENV)
-                        .stdin(Stdio::null())
-                        .stderr(Stdio::inherit())
-                        .kill_on_drop(true)
-                        .output(),
-                )
-                .await;
-                match output {
-                    Ok(Ok(output)) if output.status.success() => {
-                        serde_json::from_slice::<Value>(&output.stdout).ok()
-                    }
-                    _ => {
-                        eprintln!("pacer: core build descriptor unavailable");
-                        None
-                    }
-                }
-            })
-            .await
-            .as_ref()
-    }
-}
-
-fn hello_version(params: Option<&Value>) -> Result<u8, &'static str> {
-    let params = params.filter(|value| !value.is_null());
-    let protocol = match params {
-        None => None,
-        Some(Value::Object(map)) => map.get("protocol").filter(|value| !value.is_null()),
-        _ => return Err("hello params must be an object"),
-    };
-    match protocol {
-        None => Ok(2),
-        Some(Value::Number(number)) if number.as_f64() == Some(2.0) => Ok(2),
-        Some(Value::Number(number)) if number.as_f64() == Some(3.0) => Ok(3),
-        _ => Err("protocol must be 2 or 3"),
-    }
-}
 
 async fn write_line<W: AsyncWrite + Unpin>(out: &Mutex<W>, line: &[u8]) -> io::Result<()> {
     let mut out = out.lock().await;
@@ -199,6 +113,8 @@ async fn forward_input<
     sync: (&str, &str, &mut tokio::sync::mpsc::UnboundedReceiver<Value>),
     core_build: &CoreBuild<'_>,
     plugins: &mut Plugins,
+    events: &StdioEvents,
+    scoped_work: bool,
 ) -> io::Result<()> {
     let mut line = Vec::new();
     let mut protocol = 2;
@@ -242,6 +158,8 @@ async fn forward_input<
                     else => break,
                 }
             }
+            // As in TypeScript, EOF clears the event timer before requests drain.
+            events.clear();
             return core.shutdown().await;
         }
         let request = serde_json::from_slice::<Value>(&line).ok();
@@ -264,6 +182,9 @@ async fn forward_input<
         {
             if core_build.forward_hello || !native_id {
                 if let Ok(version) = hello_version(request.get("params")) {
+                    if protocol != version {
+                        events.clear();
+                    }
                     protocol = version;
                 }
                 core.write_all(&line).await?;
@@ -279,6 +200,9 @@ async fn forward_input<
                     bytes.push(b'\n');
                     core.write_all(&bytes).await?;
                     core.flush().await?;
+                    if protocol != version {
+                        events.clear();
+                    }
                     protocol = version;
                     if let Some(id) = request.get("id") {
                         if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
@@ -1225,6 +1149,40 @@ async fn forward_input<
                 continue;
             }
         }
+        // `snapshot` and `subscribe` are not operations, so they never reach the
+        // registry. Answer them in the front door instead of mirroring them to
+        // Core (which would make it emit a second stream of event notifications).
+        if !scoped_work
+            && valid
+            && native_id
+            && let Some(request) = request.as_ref()
+            && let Some(method) = method
+        {
+            let id = request.get("id");
+            match method {
+                "snapshot" => {
+                    let result = native_snapshot(
+                        &mut core,
+                        &ctx.at_now(),
+                        protocol,
+                        (sync.0, sync.1, &mut *sync.2),
+                    )
+                    .await;
+                    if let Some(id) = id {
+                        write_line(out, &rpc_line(id, result)?).await?;
+                    }
+                    continue;
+                }
+                "subscribe" => {
+                    let result = events.subscribe(ctx, protocol, request.get("params"));
+                    if let Some(id) = id {
+                        write_line(out, &rpc_line(id, result)?).await?;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
         core.write_all(&line).await?;
         core.flush().await?;
     }
@@ -1363,6 +1321,9 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
         owner_key: host_socket.owner_key(),
         native_config_sync_key: Some(sync_key.clone()),
     };
+    // One stdout lock serializes request replies, forwarded lines and notifications.
+    let out = Arc::new(Mutex::new(tokio::io::stdout()));
+    let events = StdioEvents::start(Arc::clone(&out), ctx.clone());
     let session = async {
         let mut command = Command::new(program);
         host_socket
@@ -1382,7 +1343,6 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("missing core stdout"))?;
-        let out = Mutex::new(tokio::io::stdout());
         let link = std::sync::Arc::clone(&plugins.link);
         let incoming = forward_input(
             BufReader::new(tokio::io::stdin()),
@@ -1393,6 +1353,8 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
             (&sync_id, &sync_key, &mut sync_rx),
             &core_build,
             &mut plugins,
+            &events,
+            scoped_work,
         );
         let outgoing = forward_output(BufReader::new(output), &out, &sync_id, sync_tx, &link);
         tokio::pin!(incoming, outgoing);
@@ -1428,6 +1390,7 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
     } else {
         session.await
     };
+    events.stop().await;
     ownership.finish().await;
     code
 }

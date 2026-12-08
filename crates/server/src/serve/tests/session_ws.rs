@@ -93,6 +93,10 @@ async fn listener(home: &std::path::Path, env: HashMap<String, String>) -> (u16,
         plugins: crate::native::plugins::Service::default(),
         forward_log_follow: false,
         forward_events: false,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
     });
     let app = Router::new().fallback(any(handle)).with_state(state);
     let server = tokio::spawn(async move {

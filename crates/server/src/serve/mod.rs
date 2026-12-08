@@ -1,5 +1,11 @@
 //! Public listener authentication. Listener and core forwarding are wired separately.
 pub mod app_assets;
+pub mod app_codes;
+pub mod app_pages;
+#[cfg(test)]
+#[path = "tests/app_pages.rs"]
+mod app_pages_tests;
+pub mod attachment_routes;
 pub mod auth;
 pub mod core_child;
 pub mod deprecation;
@@ -11,6 +17,9 @@ mod events_sse;
 #[cfg(test)]
 #[path = "tests/events_sse.rs"]
 mod events_sse_tests;
+#[cfg(test)]
+#[path = "tests/fallthrough.rs"]
+mod fallthrough_tests;
 pub mod heartbeat;
 mod js_trim;
 #[cfg(test)]
@@ -20,6 +29,10 @@ mod log_sse;
 #[cfg(test)]
 #[path = "tests/log_sse.rs"]
 mod log_sse_tests;
+pub(crate) mod meta_routes;
+#[cfg(test)]
+#[path = "tests/meta_routes.rs"]
+mod meta_routes_tests;
 #[cfg(target_os = "macos")]
 mod native_bootstrap;
 #[cfg(target_os = "macos")]
@@ -36,6 +49,7 @@ pub mod native_listener;
 #[cfg(target_os = "macos")]
 pub mod native_trust;
 pub mod proxy;
+pub(crate) mod read_cache;
 mod session_ws;
 #[cfg(test)]
 #[path = "tests/session_ws.rs"]
@@ -88,6 +102,11 @@ struct Listener {
     plugins: crate::native::plugins::Service,
     forward_log_follow: bool,
     forward_events: bool,
+    /// Shared snapshot read cache for `/v3/snapshot` (stale-while-revalidate).
+    snapshot: read_cache::ReadCache,
+    forward_hello: bool,
+    forward_snapshot: bool,
+    forward_session_exchange: bool,
 }
 async fn forward_plugin_read(
     state: &Listener,
@@ -117,24 +136,37 @@ async fn respond(State(state): State<Arc<Listener>>, req: Request<Body>) -> Resp
         auth::Decision::Health => return state.heartbeat.response(),
         auth::Decision::Reject(response) => {
             if let Some(page) = response.extensions().get::<auth::AppPage>() {
-                let Some(target) = state.core.target().await else {
-                    return proxy::unavailable(true);
-                };
-                let message: String = page.message.bytes().map(|b| format!("%{b:02X}")).collect();
-                let request = Request::builder()
-                    .uri(format!(
-                        "/_internal/app-page?status={}&message={message}",
-                        response.status().as_u16()
-                    ))
-                    .body(Body::empty());
-                return match request {
-                    Ok(request) => proxy::forward(request, target, auth::AuthKind::Bearer).await,
-                    Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-                };
+                return app_pages::app_page(page.message, page.status);
             }
             return response;
         }
-        auth::Decision::AppAuth => auth::AuthKind::Bearer,
+        auth::Decision::AppAuth => {
+            // `/app/auth` is the sign-in hop: redeem the one-time code and set a
+            // session cookie from a same-origin page (src/serve/app-routes.ts:51-57).
+            if req.method() != axum::http::Method::GET {
+                return app_pages::app_page("Method not allowed.", StatusCode::METHOD_NOT_ALLOWED);
+            }
+            let code = req
+                .uri()
+                .query()
+                .and_then(|query| {
+                    form_urlencoded::parse(query.as_bytes())
+                        .find(|(key, _)| key == "code")
+                        .map(|(_, value)| value.into_owned())
+                })
+                .unwrap_or_default();
+            return match app_codes::redeem(&ctx, &code) {
+                Ok(true) => match sessions::create(&ctx) {
+                    Ok(session) => app_pages::hop_page(&session),
+                    Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                },
+                Ok(false) => app_pages::app_page(
+                    "This link has expired. Run `pacer open` again.",
+                    StatusCode::FORBIDDEN,
+                ),
+                Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            };
+        }
         auth::Decision::Forward { auth } => auth,
     };
     // A board preview goes straight to the core, which owns the token check.
@@ -143,6 +175,14 @@ async fn respond(State(state): State<Arc<Listener>>, req: Request<Body>) -> Resp
             return proxy::unavailable(false);
         };
         return proxy::forward(req, target, auth).await;
+    }
+    // Attachments are answered by the front door: the rows and files are shared
+    // with the TypeScript store, so no Core generation is needed.
+    if attachment_routes::is_attachment_path(req.uri().path()) {
+        if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
+            eprintln!("native http.attachments");
+        }
+        return attachment_routes::handle(req, &ctx).await;
     }
     // The core remains authoritative for task grants and scoped work sessions.
     if !state.scoped_work
@@ -844,6 +884,59 @@ async fn respond(State(state): State<Arc<Listener>>, req: Request<Body>) -> Resp
         )
         .await;
     }
+    match path {
+        "/v2/hello" | "/v3/hello"
+            if !state.scoped_work && !state.forward_hello && auth != auth::AuthKind::Task =>
+        {
+            if req.method() != axum::http::Method::GET {
+                return native_json(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    CoreError::new(Code::InvalidInput, "method not allowed").body(),
+                );
+            }
+            let version = if path == "/v2/hello" { 2 } else { 3 };
+            if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
+                eprintln!("native http.hello");
+            }
+            return meta_routes::hello_route(&state, req, auth, version).await;
+        }
+        // Only v3 is cached natively. TypeScript derives the v2 body from its
+        // v3 cache, so `/v2/snapshot` keeps the /v2 forward path rather than
+        // sharing (and mixing) one cache between the two shapes.
+        "/v3/snapshot"
+            if !state.scoped_work && !state.forward_snapshot && auth != auth::AuthKind::Task =>
+        {
+            if req.method() != axum::http::Method::GET {
+                return native_json(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    CoreError::new(Code::InvalidInput, "method not allowed").body(),
+                );
+            }
+            if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
+                eprintln!("native http.snapshot");
+            }
+            return meta_routes::snapshot_route(&state, &ctx, 3).await;
+        }
+        // A work-grant scoped serve refuses everything but ops in Core
+        // (src/api/http.ts handleV2), so these native routes stand down.
+        "/v2/session/exchange" | "/v3/session/exchange"
+            if !state.scoped_work
+                && !state.forward_session_exchange
+                && auth != auth::AuthKind::Task =>
+        {
+            if req.method() != axum::http::Method::POST {
+                return native_json(
+                    StatusCode::METHOD_NOT_ALLOWED,
+                    CoreError::new(Code::InvalidInput, "method not allowed").body(),
+                );
+            }
+            if std::env::var("PACER_DEBUG_NATIVE").as_deref() == Ok("1") {
+                eprintln!("native http.session_exchange");
+            }
+            return meta_routes::session_exchange(&ctx);
+        }
+        _ => {}
+    }
     if let Some(response) = app_assets::route(&req) {
         return response;
     }
@@ -851,10 +944,124 @@ async fn respond(State(state): State<Arc<Listener>>, req: Request<Body>) -> Resp
     if let Some(route) = session_ws::route(&route_path) {
         return session_ws::upgrade(ctx, req, auth, route).await;
     }
-    let Some(target) = state.core.target().await else {
-        return proxy::unavailable(path.starts_with("/app/"));
-    };
-    proxy::forward(req, target, auth).await
+    // The front door answers every remaining path natively. The /v2
+    // compatibility family, the routes Core still owns (`still_core_route`),
+    // Core-owned task/scoped grants and the documented PACER_FORWARD_OPS
+    // escape hatches still reach Core. The escape-hatch decisions stay with
+    // the native handlers above; this is only their final hop.
+    if path.starts_with("/v2/")
+        || still_core_route(path)
+        || auth == auth::AuthKind::Task
+        || state.scoped_work
+        || forward_escape(&state, &req, path)
+    {
+        let Some(target) = state.core.target().await else {
+            return proxy::unavailable(path.starts_with("/app/"));
+        };
+        return proxy::forward(req, target, auth).await;
+    }
+    if path.starts_with("/v3/") {
+        // src/api/http.ts:94 answers a non-GET that reached no op route with
+        // 405 invalid_input before the GET-only routes and the final 404.
+        if req.method() != axum::http::Method::GET {
+            let mut response = native_json(
+                StatusCode::METHOD_NOT_ALLOWED,
+                serde_json::json!({"error":{"code":"invalid_input","message":"method not allowed"}}),
+            );
+            response
+                .headers_mut()
+                .insert("x-pacer", axum::http::HeaderValue::from_static("1"));
+            return response;
+        }
+        // src/api/http.ts final branch: errorResponse({ code: "unknown_op",
+        // message: "not found" }); src/serve/http.ts sets X-Pacer on every
+        // versioned reply, including its errors.
+        let mut response = native_json(
+            StatusCode::NOT_FOUND,
+            serde_json::json!({"error":{"code":"unknown_op","message":"not found"}}),
+        );
+        response
+            .headers_mut()
+            .insert("x-pacer", axum::http::HeaderValue::from_static("1"));
+        return response;
+    }
+    // src/serve/http.ts final fallback for paths outside the versioned families.
+    if path == "/state" || path.starts_with("/console/") {
+        return (StatusCode::NOT_FOUND, "not found\n").into_response();
+    }
+    if req.method() != axum::http::Method::GET {
+        return (StatusCode::METHOD_NOT_ALLOWED, "method not allowed\n").into_response();
+    }
+    (StatusCode::NOT_FOUND, "not found\n").into_response()
+}
+/// Protocol 3 routes that have no native handler yet. Until each one is ported
+/// its requests keep the forwarding hop, so answering "not found" here would
+/// break them: operations the registry does not answer (not native, or named in
+/// PACER_FORWARD_OPS), the assistant stream, run artifacts
+/// (src/serve/artifact-routes.ts), desktop capture images
+/// (src/serve/desktop-capture.ts) and canvas layout reports
+/// (src/serve/canvas-report.ts). A prefix is enough: Core answers a path that
+/// matches none of its routes with the same `unknown_op` 404.
+fn still_core_route(path: &str) -> bool {
+    is_assistant_stream(path)
+        || path.starts_with("/v3/ops/")
+        || path.starts_with("/v3/runs/")
+        || path.starts_with("/v3/desktop/capture/")
+        || path.starts_with("/v3/canvas/report/")
+}
+/// `/v2/assistant/turns/<id>/stream` (and its /v3 spelling) reaches Core until
+/// B4 ports the in-memory turn stream. This mirrors the TS regex after its
+/// `/v3/` → `/v2/` rewrite: `[A-Za-z0-9_-]{1,128}` for the turn id.
+fn is_assistant_stream(path: &str) -> bool {
+    let rest = path
+        .strip_prefix("/v3/assistant/turns/")
+        .or_else(|| path.strip_prefix("/v2/assistant/turns/"));
+    rest.is_some_and(|rest| {
+        let Some((id, suffix)) = rest.split_once("/stream") else {
+            return false;
+        };
+        suffix.is_empty()
+            && (1..=128).contains(&id.len())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+/// The `PACER_FORWARD_OPS=http.events` and `http.task_log_follow` escapes skip
+/// their native handlers above; keep their final hop to Core intact.
+fn forward_escape(state: &Listener, req: &Request<Body>, path: &str) -> bool {
+    if state.forward_events && (path == "/v3/events" || path == "/v2/events") {
+        return true;
+    }
+    if (state.forward_hello && path == "/v3/hello")
+        || (state.forward_snapshot && path == "/v3/snapshot")
+        || (state.forward_session_exchange && path == "/v3/session/exchange")
+    {
+        return true;
+    }
+    state.forward_log_follow
+        && (path.starts_with("/v3/tasks/") || path.starts_with("/v2/tasks/"))
+        && path.ends_with("/log")
+        && req.uri().query().is_some_and(|query| {
+            form_urlencoded::parse(query.as_bytes())
+                .any(|(key, value)| key == "follow" && value == "1")
+        })
+}
+
+/// A hold or release must be visible to the next snapshot read, so a mode
+/// change rebuilds the shared snapshot cache once the op has taken effect
+/// (mirrors `http.ts:798-800`). Runs for both native and core-forwarded
+/// mode ops.
+async fn refresh_after_mode(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
+    let post = req.method() == axum::http::Method::POST;
+    let response = handle(State(Arc::clone(&state)), req).await;
+    // As TypeScript: only a successful POST refreshes, and the reply waits for
+    // the rebuild so the very next snapshot read already shows the change.
+    if post && response.status().is_success() {
+        let build = meta_routes::snapshot_build(Arc::clone(&state.core), 3);
+        let _ = state.snapshot.refresh_after_pending(build).await;
+    }
+    response
 }
 fn native_error(error: CoreError) -> Response {
     let status =
@@ -908,6 +1115,15 @@ pub async fn run_serve(
     let forward_events = forward
         .split(',')
         .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.events");
+    let forward_hello = forward
+        .split(',')
+        .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.hello");
+    let forward_snapshot = forward
+        .split(',')
+        .any(|name| js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.snapshot");
+    let forward_session_exchange = forward.split(',').any(|name| {
+        js_trim::js_trim(name) == "*" || js_trim::js_trim(name) == "http.session_exchange"
+    });
     let token = auth::ensure_token(&ctx)?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
@@ -979,8 +1195,16 @@ pub async fn run_serve(
         plugins,
         forward_log_follow,
         forward_events,
+        snapshot: read_cache::ReadCache::new(),
+        forward_hello,
+        forward_snapshot,
+        forward_session_exchange,
     });
     let app = Router::new()
+        .route("/v3/ops/mode.hold", any(refresh_after_mode))
+        .route("/v3/ops/mode.release", any(refresh_after_mode))
+        .route("/v2/ops/mode.hold", any(refresh_after_mode))
+        .route("/v2/ops/mode.release", any(refresh_after_mode))
         .fallback(any(handle))
         .with_state(state.clone());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();

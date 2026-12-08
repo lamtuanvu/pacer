@@ -18,6 +18,7 @@ import type { WorkflowDef } from "../src/workflow/schema";
 import { addDefinition, getRun, insertRun, insertStep, setPublishOptIn, updateRun } from "../src/workflow/store";
 import { insertTurn } from "../src/workflow/wakeups";
 import type { Ctx } from "../src/types";
+import { coreReady } from "./core-ready";
 
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const cli = resolve(import.meta.dir, "../src/cli.ts");
@@ -176,9 +177,7 @@ async function exercise(binary: string[], label: string, root: string) {
     for (let n = 0; n < 1000 && !up; n++) {
       try {
         const token = readFileSync(join(env.PACER_HOME, "token"), "utf8").trim();
-        const response = await fetch(`${url}/v3/hello`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1000) });
-        await response.arrayBuffer();
-        up = response.ok;
+        up = await coreReady(url, token, 1000);
       } catch {}
       if (!up) await Bun.sleep(20);
     }

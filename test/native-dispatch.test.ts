@@ -9,6 +9,7 @@ import { pinnedEnv } from "./pinned-port";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { addDefinition, insertRun, setRunConflict, workflowDatabase } from "../src/workflow/store";
 import { fakeCtx } from "./helpers";
+import { coreReady } from "./core-ready";
 
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const productionFront = process.env.PACER_TEST_FRONT_DOOR;
@@ -115,8 +116,7 @@ test.skipIf(!front)("HTTP native route enforces auth, version, body limit and fo
     let token = "";
     for (let n = 0; n < 500; n++) {
       try { token = readFileSync(join(fixture.env.PACER_HOME, "token"), "utf8").trim();
-        const response = await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) });
-        if (response.ok) break;
+        if (await coreReady(base, token, 500)) break;
       } catch {}
       await Bun.sleep(20);
     }
@@ -170,8 +170,7 @@ test.skipIf(!front)("PACER_FORWARD_OPS forces HTTP echo back to TypeScript", asy
     let ready = false;
     for (let n = 0; n < 500; n++) {
       try { token = readFileSync(join(fixture.env.PACER_HOME, "token"), "utf8").trim();
-        const response = await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) });
-        if (response.ok) { ready = true; break; }
+        if (await coreReady(base, token, 500)) { ready = true; break; }
       } catch {}
       await Bun.sleep(20);
     }
@@ -208,7 +207,7 @@ test.skipIf(!productionFront)("HTTP config environment matches the forwarded cor
         for (let attempt=0; attempt<500; attempt++) {
           try {
             token = readFileSync(join(fixture.env.PACER_HOME, "token"), "utf8").trim();
-            if ((await fetch(base+"/v3/hello", {headers:{Authorization:`Bearer ${token}`}, signal:AbortSignal.timeout(500)})).ok) {ready=true; break;}
+            if (await coreReady(base, token, 500)) {ready=true; break;}
           } catch {}
           await Bun.sleep(20);
         }
@@ -285,7 +284,7 @@ test.skipIf(!front)("HTTP leaves dismiss and archive of a held task to Core, whi
     let token = "", ready = false;
     for (let n = 0; n < 500 && !ready; n++) {
       try { token = readFileSync(join(fixture.env.PACER_HOME!, "token"), "utf8").trim();
-        ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+        ready = await coreReady(base, token, 500);
       } catch {}
       if (!ready) await Bun.sleep(20);
     }

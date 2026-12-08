@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closedPort, isolatedEnv } from "./isolated-port";
+import { coreReady } from "./core-ready";
 
 // runner.set with a string model from the native front door against the same
 // requests forced through PACER_FORWARD_OPS=runner.set, over stdio and HTTP.
@@ -143,7 +144,7 @@ async function http(dir: string, forward: boolean) {
     for (let n = 0; n < 500 && !token; n++) {
       try {
         const candidate = readFileSync(join(dir, ".pacer", "token"), "utf8").trim();
-        if ((await fetch(`${base}/v3/hello`, { headers: { Authorization: `Bearer ${candidate}` }, signal: AbortSignal.timeout(500) })).ok) token = candidate;
+        if (await coreReady(base, candidate, 500)) token = candidate;
       } catch {}
       if (!token) await Bun.sleep(20);
     }

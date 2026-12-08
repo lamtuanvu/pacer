@@ -10,6 +10,7 @@ import { insertMessage } from "../src/messaging/store";
 import { getWork } from "../src/dispatch/work";
 import { createSession } from "../src/serve/app-auth";
 import type { TaskRecord } from "../src/tasks/types";
+import { coreReady } from "./core-ready";
 
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const core = JSON.stringify([process.execPath, join(import.meta.dir, "../src/cli.ts")]);
@@ -191,7 +192,7 @@ async function serve(home: string, forward: boolean) {
   for (let n = 0; n < 1000 && !ready; n++) {
     try {
       token = readFileSync(join(home, ".pacer/token"), "utf8").trim();
-      ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+      ready = await coreReady(base, token, 500);
     } catch {}
     if (!ready) await Bun.sleep(20);
   }

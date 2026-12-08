@@ -15,6 +15,7 @@ import type { Ctx } from "../src/types";
 import { fakeCtx, withLoginIndicators } from "./helpers";
 import { git } from "./native-repo-front-door";
 import { closedPort, spawnPinned } from "./port-isolation";
+import { coreReady } from "./core-ready";
 
 // Parity for the native `dispatch.preview` and `dispatch.explain` with the ladder engine. The driver
 // receives the usage-broker parts and the dispatch parts (`_internal.dispatch.parts`) TypeScript computes
@@ -403,7 +404,7 @@ async function serve(dir: string, forward: boolean, cwd = dir) {
   for (let n = 0; n < 1000 && !up; n++) {
     try {
       token = readFileSync(join(dir, ".pacer/token"), "utf8").trim();
-      up = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+      up = await coreReady(base, token, 500);
     } catch {}
     if (!up) await Bun.sleep(20);
   }

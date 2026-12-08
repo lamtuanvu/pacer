@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closedPort, isolatedEnv } from "./isolated-port";
+import { coreReady } from "./core-ready";
 
 // Native executor.models.available (and runner.set's OpenCode discovery) against the same requests
 // forced through PACER_FORWARD_OPS to the TypeScript core, over stdio and HTTP, on twin homes. The
@@ -170,7 +171,7 @@ async function http(home: string, forward: boolean): Promise<Door> {
   for (let n = 0; n < 1500 && !ready; n++) {
     try {
       token = readFileSync(join(home, ".pacer/token"), "utf8").trim();
-      ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+      ready = await coreReady(base, token, 500);
     } catch {}
     if (!ready) await Bun.sleep(20);
   }

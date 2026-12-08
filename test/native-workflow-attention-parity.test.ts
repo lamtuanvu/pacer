@@ -14,6 +14,7 @@ import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { WorkflowDef } from "../src/workflow/schema";
 import { REVIEW_GATE_STAYS } from "../src/view-model/run-gate";
 import type { Ctx } from "../src/types";
+import { coreReady } from "./core-ready";
 
 const front = process.env.PACER_TEST_NATIVE_FRONT_DOOR;
 const core = JSON.stringify([process.execPath, join(import.meta.dir, "../src/cli.ts")]);
@@ -204,9 +205,7 @@ async function http(home: string, forward: string, requests: Call[]) {
     for (let i = 0; ; i++) {
       try {
         token = readFileSync(join(home, ".pacer", "token"), "utf8").trim();
-        const hello = await fetch(`${base}/v3/hello`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2000) });
-        await hello.arrayBuffer();
-        if (hello.ok) break;
+        if (await coreReady(base, token, 2000)) break;
       } catch { /* not listening yet */ }
       if (child.exitCode !== null || i > 600) throw new Error(`service did not start: ${await stderr}`);
       await Bun.sleep(100);

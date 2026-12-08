@@ -6,6 +6,7 @@ import { hostSocketCheck } from "../src/install/host-socket-check";
 import { pluginNativeRequest } from "../src/serve/plugin-native";
 import { fakeCtx, waitPid } from "./helpers";
 import { alive, front, makeHome, normalize, ownerOn, semantic, serve, spawnServe, stdio, tsOwner, type Home, type Reply } from "./native-plugin-door";
+import { coreReady } from "./core-ready";
 
 // Crash reporting, restart backoff, stop escalation and one serve per home (ADR 0027, OD-7)
 // on the native front door, against the TypeScript owner as the golden.
@@ -363,7 +364,7 @@ async function up(h: Home, port: number, child: { exitCode: number | null }) {
   for (let i = 0; i < 500 && child.exitCode === null; i++) {
     try {
       const token = readFileSync(join(h.state, "token"), "utf8").trim();
-      if ((await fetch(`http://127.0.0.1:${port}/v3/hello`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok) return true;
+      if (await coreReady(`http://127.0.0.1:${port}`, token, 500)) return true;
     } catch { /* not yet */ }
     await Bun.sleep(20);
   }

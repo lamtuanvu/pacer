@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Ctx } from "../src/types";
 import { tmpDir, withLoginIndicators } from "./helpers";
 import { closedPort, spawnPinned } from "./port-isolation";
+import { coreReady } from "./core-ready";
 
 // Native job.*, strategy.preview and executor.setup.{models,connect} against
 // the same requests forced through PACER_FORWARD_OPS to the TypeScript core.
@@ -180,7 +181,7 @@ async function serve(dir: string, forward: boolean) {
   for (let n = 0; n < 1000 && !ready; n++) {
     try {
       token = readFileSync(join(dir, ".pacer/token"), "utf8").trim();
-      ready = (await fetch(`${base}/v3/hello`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+      ready = await coreReady(base, token, 500);
     } catch {}
     if (!ready) await Bun.sleep(20);
   }

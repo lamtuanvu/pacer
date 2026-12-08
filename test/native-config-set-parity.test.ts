@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpDir } from "./helpers";
 import { closedPort, pinnedEnv, spawnPinned } from "./pinned-port";
 import golden from "./fixtures/config-writes-goldens.json";
+import { coreReady } from "./core-ready";
 
 // Native planner and task backend config.set against the same requests forced through
 // PACER_FORWARD_OPS to the TypeScript core, over stdio and HTTP.
@@ -90,7 +91,7 @@ async function http(cases: (Case | { body: string })[], env: Record<string, stri
     for (let n = 0; n < 1000 && !ready; n++) {
       try {
         token = readFileSync(join(dir, ".pacer/token"), "utf8").trim();
-        ready = (await fetch(`${base}/v3/hello`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+        ready = await coreReady(base, token, 500);
       } catch {}
       if (!ready) await Bun.sleep(20);
     }

@@ -8,6 +8,7 @@ import { TERMINAL_STATES } from "../src/tasks/types";
 import { fakeCtx, gitRepo, readPid, waitPid } from "./helpers";
 import { alive, front, frontEnv, freePort, makeHome, type Home, type Reply, spawnServe } from "./native-plugin-door";
 import { closedPort } from "./pinned-port";
+import { coreReady } from "./core-ready";
 
 // Serve's supervision stops an orphaned direct-executor attempt (its `_run` runner gone, its executor still
 // running) with a one-use detached stop grant. With the native owner (PACER_NATIVE_PLUGIN_HOST=1) Core keeps
@@ -49,7 +50,7 @@ async function door(h: Home & { bin: string }, nativeHost: "0" | "1") {
   for (let i = 0; ; i++) {
     try {
       token = readFileSync(join(h.state, "token"), "utf8").trim();
-      if ((await fetch(`${base}/v3/hello`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok) break;
+      if (await coreReady(base, token, 500)) break;
     } catch { /* Wait for this child only. */ }
     if (child.exitCode !== null || i > 750) { child.kill("SIGKILL"); throw Error(`serve did not start:\n${await logs}`); }
     await Bun.sleep(20);
