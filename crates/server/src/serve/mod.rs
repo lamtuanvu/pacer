@@ -978,6 +978,18 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         return proxy::forward(req, target, auth).await;
     }
     if path.starts_with("/v3/") {
+        // src/api/http.ts:94 answers a non-GET that reached no op route with
+        // 405 invalid_input before the GET-only routes and the final 404.
+        if req.method() != axum::http::Method::GET {
+            let mut response = native_json(
+                StatusCode::METHOD_NOT_ALLOWED,
+                serde_json::json!({"error":{"code":"invalid_input","message":"method not allowed"}}),
+            );
+            response
+                .headers_mut()
+                .insert("x-pacer", axum::http::HeaderValue::from_static("1"));
+            return response;
+        }
         // src/api/http.ts final branch: errorResponse({ code: "unknown_op",
         // message: "not found" }); src/serve/http.ts sets X-Pacer on every
         // versioned reply, including its errors.

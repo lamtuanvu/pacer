@@ -86,6 +86,27 @@ async fn unknown_v3_paths_get_a_native_json_404() {
 }
 
 #[tokio::test]
+async fn non_get_to_an_unknown_v3_path_is_405_invalid_input() {
+    let (port, server, core, dir) = front_door_without_core().await;
+    for method in ["POST", "PUT", "DELETE"] {
+        let response = request(port, method, "/v3/nope", BEARER).await;
+        assert!(response.starts_with("HTTP/1.1 405"), "{method}: {response}");
+        assert!(
+            response.to_ascii_lowercase().contains("x-pacer: 1"),
+            "missing X-Pacer header: {method}: {response}"
+        );
+        assert!(
+            response
+                .contains(r#"{"error":{"code":"invalid_input","message":"method not allowed"}}"#),
+            "wrong body: {method}: {response}"
+        );
+    }
+    core.shutdown().await;
+    server.abort();
+    drop(dir);
+}
+
+#[tokio::test]
 async fn state_and_console_paths_get_a_plain_404() {
     let (port, server, core, dir) = front_door_without_core().await;
     for (method, path) in [
