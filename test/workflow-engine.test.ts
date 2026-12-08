@@ -215,6 +215,12 @@ test("recordStepResult validates the declared schema", async () => {
   }
   try { recordStepResult(ctx, review.taskId!, "nope"); throw new Error("no throw"); }
   catch (e) { expect((e as CoreError).message).toContain("result must be a JSON object"); }
+  // A required key reported as null is missing: a design step that made no project cannot pass with `project: null`.
+  try { recordStepResult(ctx, review.taskId!, { verdict: null }); throw new Error("no throw"); }
+  catch (e) {
+    expect((e as CoreError).code).toBe("invalid_input");
+    expect((e as CoreError).message).toContain("required key 'verdict' is null");
+  }
   recordStepResult(ctx, review.taskId!, { verdict: "revise" });
 });
 

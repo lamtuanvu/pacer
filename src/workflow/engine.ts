@@ -1668,7 +1668,9 @@ function resultErrors(result: unknown, schema: StepResultSchema | undefined, ctx
   if (schema === "evidence") return validateEvidenceResult(ctx, runId, result);
   if (!isPlainObject(result)) return ["result must be a JSON object"];
   const lite = schema as JsonSchemaLite | undefined;
-  return (lite?.required ?? []).filter(key => !Object.hasOwn(result, key)).map(key => `missing required key '${key}'`);
+  // A required key must carry a value: `null` is how an agent reports what it could not make (a project, say).
+  return (lite?.required ?? []).flatMap(key => !Object.hasOwn(result, key) ? [`missing required key '${key}'`]
+    : (result as Record<string, unknown>)[key] === null ? [`required key '${key}' is null`] : []);
 }
 
 function runnerToolSources(ctx: Ctx) {
@@ -1947,6 +1949,13 @@ async function settleReview(ctx: Ctx, run: RunRow, def: WorkflowDef, row: StepRo
       closeHeldBranch(ctx, claimed);
       return;
     }
+    // Under `join: settled` the person's reject settles the branch: nothing is owed,
+    // and the join decides with the branches that are left.
+    if (stepDef?.type === "fanout" && settlesOnReject(stepDef, claimed)) {
+      closeHeldBranch(ctx, claimed);
+      await joinFanout(ctx, getRun(ctx, run.id)!, def, claimed, stepDef, e);
+      return;
+    }
     await handleStepFailure(ctx, getRun(ctx, run.id)!, claimed, e.deps);
     return;
   }
@@ -1995,8 +2004,9 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
     if (!row) { branchless.push(branch); continue; }
     if (row.status === "done") done.push(row);
     // A branch the review rejected still owes a retry or a skip: it neither
-    // satisfies nor fails the join.
-    else if (isHeldBranch(row)) running.push(row);
+    // satisfies nor fails the join. Under `settled` the person's reject is that
+    // decision (P3-R33): the branch is settled as failed.
+    else if (isHeldBranch(row)) (settlesOnReject(stepDef, row) ? failed : running).push(row);
     else if (row.status === "failed") failed.push(row);
     else if (row.status === "running" || row.status === "waiting") running.push(row);
     // stopped rows are already out of the attempt (a concurrent failRun stopped them)
@@ -2071,6 +2081,11 @@ export async function joinFanout(ctx: Ctx, run: RunRow, def: WorkflowDef, settle
     return;
   }
   await advanceFrom(ctx, run.id, def, joinRow, result, e);
+}
+
+/** A branch the person rejected under `join: settled`: settled as failed, owing no retry or skip (P3-R33). */
+function settlesOnReject(stepDef: FanoutStep, row: StepRow): boolean {
+  return stepDef.join === "settled" && row.branch !== undefined && row.status === "failed" && row.error === REVIEW_REJECTED;
 }
 
 function closeHeldBranch(ctx: Ctx, row: StepRow): void {

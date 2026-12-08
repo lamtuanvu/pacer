@@ -16,3 +16,4 @@ The design brief:
 4. Do not draw any board. Do not attach to the project and do not wait for comments.
 
 Finish with a result that has `project` (the project id) and `system` (a short text: where the system came from, its token groups and its components).
+If the project could not be opened or created, report no result (pacer refuses `project: null`): end the step and say what refused it, so the run stops here.

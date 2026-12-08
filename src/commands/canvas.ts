@@ -82,6 +82,12 @@ async function call(ctx: Ctx, op: string, params: Record<string, unknown>, deps:
 async function local(ctx: Ctx, op: string, params: Record<string, unknown>, deps: CanvasDeps): Promise<any> {
   deps.onCall?.(op, params);
   assertCallerCanInvoke(ctx, op, params);
+  // A work grant names its holder to the service, as the MCP canvas tools send it: a strict step (grant and enforcement
+  // credential) is refused these operations in this process, and the service answers them for the grant's own task.
+  if (ctx.env.PACER_WORK_GRANT && ctx.env.PACER_API !== "inprocess") {
+    const client = await connectClient(ctx, { protocol: 3, opDeps: deps });
+    try { return await client.call(op, params); } finally { client.close(); }
+  }
   return callOp(ctx, op, params, { spawnRunner, ...deps, participant: params.lease !== undefined ? undefined : localHuman(ctx, deps.isTTY ?? !!process.stdin.isTTY) });
 }
 
