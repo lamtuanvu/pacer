@@ -22,6 +22,7 @@ struct Inner {
     value: Option<Value>,
     built_at: Option<Instant>,
     pending: Option<tokio::task::JoinHandle<()>>,
+    generation: u64,
 }
 
 #[derive(Clone)]
@@ -42,6 +43,7 @@ impl ReadCache {
                 value: None,
                 built_at: None,
                 pending: None,
+                generation: 0,
             })),
         }
     }
@@ -54,7 +56,9 @@ impl ReadCache {
         if let Some(value) = inner.value.clone() {
             let stale = inner.built_at.is_none_or(|at| at.elapsed() >= MAX_AGE);
             if stale && inner.pending.is_none() {
-                inner.pending = Some(self.spawn_refresh(build));
+                inner.generation = inner.generation.wrapping_add(1);
+                let generation = inner.generation;
+                inner.pending = Some(self.spawn_refresh(build, generation));
             }
             return Some(value);
         }
@@ -68,7 +72,12 @@ impl ReadCache {
     /// Wait out any in-flight rebuild, then build again immediately. Used to
     /// make a `mode.hold` visible to the next snapshot read.
     pub(crate) async fn refresh_after_pending(&self, build: SnapshotBuild) -> Option<Value> {
-        let pending = self.inner.lock().await.pending.take();
+        let pending = {
+            let mut inner = self.inner.lock().await;
+            // Supersede any in-flight rebuild so it cannot clobber this result.
+            inner.generation = inner.generation.wrapping_add(1);
+            inner.pending.take()
+        };
         if let Some(pending) = pending {
             let _ = pending.await;
         }
@@ -78,27 +87,37 @@ impl ReadCache {
             inner.value = Some(value.clone());
             inner.built_at = Some(Instant::now());
         }
-        inner.pending = None;
         value
     }
 
     /// Drop a pending rebuild on shutdown.
     #[allow(dead_code)]
     pub(crate) async fn stop(&self) {
-        let pending = self.inner.lock().await.pending.take();
+        let pending = {
+            let mut inner = self.inner.lock().await;
+            inner.generation = inner.generation.wrapping_add(1);
+            inner.pending.take()
+        };
         if let Some(pending) = pending {
             pending.abort();
         }
     }
 
-    fn spawn_refresh(&self, build: SnapshotBuild) -> tokio::task::JoinHandle<()> {
+    fn spawn_refresh(&self, build: SnapshotBuild, generation: u64) -> tokio::task::JoinHandle<()> {
         let inner = self.inner.clone();
         tokio::task::spawn(async move {
-            if let Some(value) = build().await {
-                let mut guard = inner.lock().await;
+            let value = build().await;
+            let mut guard = inner.lock().await;
+            if guard.generation != generation {
+                return;
+            }
+            if let Some(value) = value {
                 guard.value = Some(value);
                 guard.built_at = Some(Instant::now());
             }
+            // Clear pending so the next stale read can schedule another rebuild.
+            // A failed rebuild must not freeze the cache or discard a good value.
+            guard.pending = None;
         })
     }
 }
