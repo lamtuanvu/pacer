@@ -24,13 +24,15 @@ test.skipIf(!enabled)("Rust and Bun child admission contend on one descendant bu
  const child=listTasksWhere(ctx).find(t=>t.id!==root.id)!;expect(getWork(ctx,child.id)?.rootId).toBe(root.id);
  expect(await rust("work",ctx.pacerHome,child.id)).toEqual(getWork(ctx,child.id));
 });
-test.skipIf(!enabled)("competing Rust drains reserve a single slot, TS observes JSON write-through, reads never drain",async()=>{
+// The Rust store never writes task JSON (design 3.3, A5): the copies TS wrote stay byte-for-byte.
+test.skipIf(!enabled)("competing Rust drains reserve a single slot, never rewrite task JSON, reads never drain",async()=>{
  const ctx=fixture();for(let i=0;i<4;i++){const t=createTask(ctx,{brief:{goal:"queued",repo:ctx.home},kind:null,requestedExecutor:null,timeoutS:60});updateTask(ctx,t.id,t=>{t.queue={reason:"no_slot",since:1,position:1};});}
- const tasks=listTasksWhere(ctx);for(const t of tasks){expect((await rust("read",ctx.pacerHome,t.id)).state).toBe("queued");}
+ const tasks=listTasksWhere(ctx);const before=new Map(tasks.map(t=>[t.id,readFileSync(join(ctx.pacerHome,"tasks",`${t.id}.json`),"utf8")]));
+ for(const t of tasks){expect((await rust("read",ctx.pacerHome,t.id)).state).toBe("queued");}
  const results=await Promise.all([rust("drain",ctx.pacerHome),rust("drain",ctx.pacerHome)]);expect(results.flat()).toHaveLength(1);
  expect(listTasksWhere(ctx).filter(t=>t.state==="running")).toHaveLength(1);
  for(const t of listTasksWhere(ctx)){
-  expect(JSON.parse(readFileSync(join(ctx.pacerHome,"tasks",`${t.id}.json`),"utf8"))).toEqual(readTask(ctx,t.id));
+  expect(readFileSync(join(ctx.pacerHome,"tasks",`${t.id}.json`),"utf8")).toBe(before.get(t.id)!);
   expect(statSync(join(ctx.pacerHome,"tasks",`${t.id}.json`)).mode&0o777).toBe(0o600);
  }
 });

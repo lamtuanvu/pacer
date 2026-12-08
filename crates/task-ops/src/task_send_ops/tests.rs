@@ -343,7 +343,7 @@ async fn enforcement_identities_are_refused_before_the_params_are_read() {
 async fn record_refusals_are_decided_under_the_shared_task_lock() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(&dir, &[]);
-    seed(&ctx, json!({"state": "done"}));
+    seed(&ctx, json!({"state": "stopped"}));
     let (locked_tx, locked_rx) = std::sync::mpsc::channel();
     let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
     let home = ctx.pacer_home.clone();

@@ -675,21 +675,7 @@ async fn route_request(State(state): State<Arc<Listener>>, req: Request<Body>) -
                 None
             };
             let session_sync = None;
-            let task_read_sync = if crate::native::needs_task_read_bridge(op.name) {
-                let id = params
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                state.core.target().await.map(|target| {
-                    let id = id.clone();
-                    Box::pin(
-                        async move { crate::native::task_read_sync::http(Some(target), &id).await },
-                    ) as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
+            let task_read_sync = None;
             let config_host_sync = if crate::native::needs_config_host_bridge(op.name) {
                 state.core.target().await.map(|target| {
                     Box::pin(crate::native::config_host_sync::http(Some(target)))
@@ -1214,6 +1200,24 @@ pub async fn run_serve(
     let token = auth::ensure_token(&ctx)?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let port = listener.local_addr()?.port();
+    // Core-off, this process owns tasks.db (design §3.3): the writer, the
+    // readers and the one-time JSON import run here, before any request.
+    let _task_store = if core_off {
+        let home = ctx.pacer_home.clone();
+        match tokio::task::spawn_blocking(move || pacer_store::StoreOwner::install(home)).await {
+            Ok(Ok(owner)) => Some(owner),
+            Ok(Err(error)) => {
+                eprintln!("pacer: task store: {error}");
+                None
+            }
+            Err(error) => {
+                eprintln!("pacer: task store: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     // The internal HTTP listener binds independently. Its desktop integration
     // still needs the actual public port, including explicit/ephemeral binds.
     env.insert("PACER_PORT".into(), port.to_string());

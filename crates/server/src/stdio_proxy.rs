@@ -891,36 +891,6 @@ async fn forward_input<
                     )
                     .await
                     .unwrap_or_else(pump_failed)
-                } else if crate::native::needs_task_read_bridge(op.name) {
-                    let task_id = params
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    call_native(
-                        &request_ctx,
-                        op,
-                        params,
-                        request.get("id"),
-                        None,
-                        None,
-                        None,
-                        Some(Box::pin(crate::native::task_read_sync::stdio(
-                            &mut core, sync.0, sync.1, &task_id, sync.2,
-                        ))
-                            as pacer_foundation::api::OpFuture<'_>),
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                        None,
-                    )
-                    .await
                 } else if crate::native::needs_task_clean_bridge(op.name) {
                     match crate::native::task_dismiss_ops::ids_from_params(&params) {
                         Ok(ids) => {

@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use pacer_store::TaskStore;
 use std::{collections::HashMap, fs};
 
 #[test]

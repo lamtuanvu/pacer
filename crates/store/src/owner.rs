@@ -231,6 +231,19 @@ pub fn read_task(home: &Path, id: &str) -> Result<Option<Value>> {
     }
 }
 
+/// Runs a write on the installed owner's writer thread, or on a short-lived
+/// store when no owner is installed in this process. Blocking: call it from a
+/// blocking context.
+pub fn write<T: Send + 'static>(
+    home: &Path,
+    write: impl FnOnce(&mut TaskStore) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    match StoreOwner::installed(home) {
+        Some(owner) => owner.write(write),
+        None => write(&mut TaskStore::open(home)?),
+    }
+}
+
 fn closed() -> StoreError {
     StoreError::Io(std::io::Error::other("task store writer stopped"))
 }

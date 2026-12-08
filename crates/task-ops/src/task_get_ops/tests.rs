@@ -2,22 +2,29 @@
 use super::*;
 use serde_json::json;
 
-#[test]
-fn merge_enrichment_overlays_git_and_tokens() {
-    let mut detail = json!({"id": "t-1", "files": []})
-        .as_object()
-        .unwrap()
-        .clone();
-    merge_enrichment(
-        &mut detail,
-        &json!({
-            "files": [{"path": "a.ts", "status": "modified"}],
-            "tokens": {"total": 1},
-            "omitResultAcceptance": true,
-        }),
+#[tokio::test(flavor = "current_thread")]
+async fn task_get_is_native_store_only_detail() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Ctx::with(
+        dir.path().to_path_buf(),
+        dir.path().to_path_buf(),
+        Default::default(),
+        100.,
     );
-    assert_eq!(detail["files"].as_array().unwrap().len(), 1);
-    assert_eq!(detail["tokens"]["total"], 1);
+    let id = "t-20260101-000001-aaab";
+    TaskStore::open(dir.path()).unwrap().insert(&json!({"id":id,"rev":1,"state":"done","createdAt":1,"brief":{"repo":"/repo"},"attempts":[{"startedAt":10,"endedAt":20}]}),1.).unwrap();
+    let detail = task_get(&ctx, json!({"id": id})).await.unwrap();
+    assert_eq!(detail["id"], id);
+    assert_eq!(detail["derived"]["retryOptions"], "cached");
+    assert!(detail.get("current_attempt").is_none());
+    let missing = task_get(&ctx, json!({"id": "t-20260101-000001-ffff"}))
+        .await
+        .unwrap_err();
+    assert_eq!(missing.code, Code::NotFound);
+    assert_eq!(
+        task_get(&ctx, json!({})).await.unwrap_err().code,
+        Code::InvalidInput
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -59,8 +66,6 @@ async fn cold_task_get_does_not_block_runtime_timers() {
                 active: Default::default(),
                 alive_pids: Default::default(),
             },
-            Value::Null,
-            false,
         )
         .await
     });

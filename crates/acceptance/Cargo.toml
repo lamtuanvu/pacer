@@ -17,6 +17,10 @@ pacer-foundation = { path = "../foundation" }
 tempfile = "3"
 nix = { version = "0.31", features = ["signal"] }
 
+[dev-dependencies]
+# Builds a tasks.db as a TypeScript release leaves it (F1).
+pacer-store = { path = "../store" }
+
 [lints]
 workspace = true
 

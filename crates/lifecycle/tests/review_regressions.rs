@@ -33,10 +33,13 @@ fn project_and_mutation_numeric_goldens_use_real_admission_boundaries() {
             let mut state = AdmissionState::open(dir.path()).unwrap();
             let id = "t-20261102-000000-0001";
             state.create(&queued(id), None, None, 1.0).unwrap();
-            state
-                .tasks
-                .update(id, 1, 1.0, |t| t["state"] = json!("done"))
-                .unwrap();
+            // Named transitions only: queued -> running (reserve) -> done (settle).
+            for (rev, to) in [(1, "running"), (2, "done")] {
+                state
+                    .tasks
+                    .update(id, rev, 1.0, |t| t["state"] = json!(to))
+                    .unwrap();
+            }
             let result = state.mutate(id, input["expect_rev"].as_f64().unwrap(), 2.0, |_, _| {
                 panic!("must refuse before effects")
             });

@@ -225,9 +225,9 @@ mod tests {
             .insert(
                 &json!({
                     "id": id,
-                    "rev": 1,
+                    "rev": if state == "queued" { 1 } else { 2 },
                     "brief": {"goal": "Stop me", "repo": "/repo"},
-                    "state": "queued",
+                    "state": state,
                     "createdAt": now,
                     "attempts": [],
                     "timeoutS": 60,
@@ -236,11 +236,6 @@ mod tests {
                 now,
             )
             .unwrap();
-        if state != "queued" {
-            store
-                .update(id, 1, now, |t| t["state"] = json!(state))
-                .unwrap();
-        }
         (dir, store, id.into())
     }
 

@@ -4,7 +4,7 @@ use pacer_foundation::{
     Ctx,
     api::{Code, CoreError, OpFuture},
 };
-use pacer_store::{StoreError, TaskStore};
+use pacer_store::StoreError;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -386,12 +386,13 @@ pub fn task_log(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 "id: Invalid input: expected string, received undefined",
             ));
         };
-        let mut store = TaskStore::open(&ctx.pacer_home)
-            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?;
-        let task = store
-            .read(id)
-            .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
-            .ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))?;
+        let task = blocking({
+            let (home, id) = (ctx.pacer_home.clone(), id.to_owned());
+            move || pacer_store::owner::read_task(&home, &id)
+        })
+        .await?
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))?
+        .ok_or_else(|| CoreError::new(Code::UnknownTask, format!("unknown task {id}")))?;
         let run_dir = task.pointer("/run/dir").and_then(Value::as_str);
         let last_log = task
             .get("attempts")
@@ -430,6 +431,15 @@ pub fn task_log(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             json!({"stdout":stdout,"stderr":stderr,"next":{"stdout":stdout_next,"stderr":stderr_next},"done":done,"source":source}),
         )
     })
+}
+
+/// Store work runs off the async runtime (SQLite blocks on busy writers).
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, CoreError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| CoreError::new(Code::Internal, error.to_string()))
 }
 
 fn optional_bool(
@@ -608,10 +618,13 @@ pub fn task_prune(ctx: &Ctx, params: Value) -> OpFuture<'_> {
             return Err(invalid(issues.join("; ")));
         }
         let days = retention_days(ctx)?;
-        let mut store = TaskStore::open(&ctx.pacer_home).map_err(store_error)?;
-        let result = store
-            .prune(days, dry_run.unwrap_or(false), ctx.now)
-            .map_err(store_error)?;
+        let (home, now, dry_run) = (ctx.pacer_home.clone(), ctx.now, dry_run.unwrap_or(false));
+        let result = blocking(move || {
+            let writer = home.clone();
+            pacer_store::owner::write(&writer, move |store| store.prune(days, dry_run, now))
+        })
+        .await?
+        .map_err(store_error)?;
         Ok(prune_result_json(result))
     })
 }
@@ -633,8 +646,13 @@ pub fn task_restore(ctx: &Ctx, params: Value) -> OpFuture<'_> {
                 "id: Invalid input: expected string, received undefined",
             ));
         };
-        let mut store = TaskStore::open(&ctx.pacer_home).map_err(store_error)?;
-        let task = store.restore(id, ctx.now).map_err(store_error)?;
+        let (home, id, now) = (ctx.pacer_home.clone(), id.to_owned(), ctx.now);
+        let task = blocking(move || {
+            let writer = home.clone();
+            pacer_store::owner::write(&writer, move |store| store.restore(&id, now))
+        })
+        .await?
+        .map_err(store_error)?;
         Ok(summarize_api_task(&task))
     })
 }

@@ -933,8 +933,7 @@ fn sqlite_only_home_supports_held_open_and_session_hook() {
         )
         .unwrap();
     drop(store);
-    // Remove legacy JSON tasks/ directory so only state/tasks.db exists.
-    fs::remove_dir_all(pacer_home.join("tasks")).unwrap();
+    // The store writes no task JSON (A5): only state/tasks.db exists.
     assert!(!pacer_home.join("tasks").exists());
     assert!(pacer_home.join("state/tasks.db").is_file());
 
