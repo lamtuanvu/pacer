@@ -34,6 +34,15 @@ impl DrainRoute {
         }
     }
 }
+/// What the repository step of `drainQueue` decided for one task.
+pub enum RepoCheck {
+    /// The task already carries its verified repository.
+    Verified,
+    /// The brief's repository was resolved; it is written onto the task.
+    Resolved(Value),
+    /// The task ends with this result.
+    Failed(Value),
+}
 fn refreshable(queue: &Value) -> bool {
     ["no_slot", "machine_memory_pressure", "machine_load"]
         .iter()
@@ -98,7 +107,7 @@ impl AdmissionState {
         self.drain_checked(
             now,
             options,
-            |_| Ok(None),
+            |_| Ok(RepoCheck::Verified),
             |_| Ok(None),
             &mut authorize,
             &mut launch,
@@ -111,7 +120,7 @@ impl AdmissionState {
         &mut self,
         now: f64,
         options: DrainOptions,
-        mut repo_preflight: impl FnMut(&Value) -> Result<Option<Value>, AdmissionError>,
+        mut repo_preflight: impl FnMut(&Value) -> Result<RepoCheck, AdmissionError>,
         mut preflight: impl FnMut(&Value) -> Result<Option<Value>, AdmissionError>,
         mut authorize: impl FnMut(&Value) -> Result<RouteAdmission<'a>, AdmissionError>,
         mut launch: impl FnMut(&Value) -> Result<Option<u32>, AdmissionError>,
@@ -147,7 +156,13 @@ impl AdmissionState {
             Ok(None) => return Ok(false),
             Ok(Some(result)) => result,
             Err(error) if error.is_conflict() => return Ok(true),
-            Err(error) => failed_result(None, error.to_string()),
+            Err(error) if error.is_abort() => {
+                return Err(AdmissionError(
+                    error.0["abort:".len()..].trim_start().into(),
+                ));
+            }
+            // `String(error)` of a `CoreError`.
+            Err(error) => failed_result(None, format!("CoreError: {error}")),
         };
         let id = task["id"].as_str().unwrap_or("");
         let rev = task["rev"].as_i64().unwrap_or(1);
@@ -202,7 +217,7 @@ impl AdmissionState {
             let id = task["id"]
                 .as_str()
                 .ok_or_else(|| AdmissionError("Invalid task id".into()))?;
-            let rev = task["rev"].as_i64().unwrap_or(1);
+            let mut rev = task["rev"].as_i64().unwrap_or(1);
             if self.work(id)?.is_some_and(|w| {
                 w["options"]["expiresAt"]
                     .as_f64()
@@ -216,7 +231,30 @@ impl AdmissionState {
             {
                 continue;
             }
-            if self.fail_queued(&task, now, (checks.repo)(&task))? {
+            let repo = match (checks.repo)(&task) {
+                Ok(RepoCheck::Verified) => Ok(None),
+                Ok(RepoCheck::Resolved(repo)) => {
+                    // `updateTask(… t.repo = repo)`: the stored repository changes only
+                    // when its key does, and the task's revision moves with it.
+                    if task["repo"]["key"] != repo["key"] {
+                        match self.tasks.update_current(id, now, |current| {
+                            if current["state"] != "queued" || current.get("queue").is_none() {
+                                return Err(StoreError::Unchanged);
+                            }
+                            current["repo"] = repo;
+                            Ok(())
+                        }) {
+                            Ok(updated) => rev = updated["rev"].as_i64().unwrap_or(rev),
+                            Err(StoreError::Unchanged | StoreError::Conflict) => continue,
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                    Ok(None)
+                }
+                Ok(RepoCheck::Failed(result)) => Ok(Some(result)),
+                Err(error) => Err(error),
+            };
+            if self.fail_queued(&task, now, repo)? {
                 continue;
             }
             if options.paused || read_pause(ctx) {
@@ -469,7 +507,7 @@ type Preflight<'p> = &'p mut dyn FnMut(&Value) -> Result<Option<Value>, Admissio
 
 /// The two pre-policy stages of `drainQueue`, either side of the pause check.
 struct Preflights<'p> {
-    repo: Preflight<'p>,
+    repo: &'p mut dyn FnMut(&Value) -> Result<RepoCheck, AdmissionError>,
     project: Preflight<'p>,
 }
 

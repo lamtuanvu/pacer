@@ -10,17 +10,16 @@ use pacer_config::strategy::load_strategy;
 use pacer_foundation::{
     Ctx,
     api::{Code, CoreError},
-    fsutil,
     lock::{LockOptions, with_lock},
 };
 use pacer_lifecycle::{
-    AdmissionError, AdmissionState, DrainOptions, DrainRoute, RouteAdmission, SlotLimits,
-    queue_preflight, resolve_runner, validate_project_strategies,
+    AdmissionError, AdmissionState, DrainOptions, DrainRoute, RepoCheck, RouteAdmission,
+    SlotLimits, queue_preflight, read_project_strategies, resolve_runner,
 };
 use pacer_plugin_host::{Blocker, BlockerKind, begin_blocker};
 use pacer_store::{TaskFilter, TaskStore};
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct DrainOutcome {
@@ -147,43 +146,53 @@ fn failed_before_policy(report: String) -> Value {
 }
 
 /// The repository step of `drainQueue`: a task keeps a verified `repo`, else the
-/// brief's repository is resolved (`resolvePolicyRepo`). A failure terminates
-/// the task with `String(error)`; it runs before the pause check, as in TypeScript.
-/// The resolved repository is kept for the later project checks.
+/// brief's repository is resolved (`resolvePolicyRepo`). Only a failure TypeScript
+/// turns into `String(error)` on the task terminates it; it runs before the pause
+/// check, as in TypeScript. A lock timeout, a registry conflict or any other
+/// infrastructure error skips the task for this tick and leaves it queued.
+/// The resolved repository is kept for the later project checks and written onto
+/// the task by the drain.
 fn repo_preflight(
     ctx: &Ctx,
     strict: &Result<bool, AdmissionError>,
     repos: &RefCell<HashMap<String, Value>>,
     task: &Value,
-) -> Result<Option<Value>, AdmissionError> {
+) -> Result<RepoCheck, AdmissionError> {
     let id = task["id"].as_str().unwrap_or("").to_owned();
     if let Some(repo) = task
         .get("repo")
         .filter(|repo| repo.is_object() && repo["identityUnverified"] != true)
     {
         repos.borrow_mut().insert(id, repo.clone());
-        return Ok(None);
+        return Ok(RepoCheck::Verified);
     }
+    let failed = |report: String| Ok(RepoCheck::Failed(failed_before_policy(report)));
     let strict = match strict {
         Ok(strict) => *strict,
-        Err(error) => {
-            return Ok(Some(failed_before_policy(format!(
-                "CoreError: {}",
-                error.0
-            ))));
-        }
+        Err(error) => return failed(format!("CoreError: {}", error.0)),
     };
     match resolve_policy_repo(ctx, task["brief"]["repo"].as_str().unwrap_or(""), strict) {
         Ok(repo) => {
-            repos.borrow_mut().insert(id, repo);
-            Ok(None)
+            repos.borrow_mut().insert(id, repo.clone());
+            Ok(RepoCheck::Resolved(repo))
         }
-        Err(error) => Ok(Some(failed_before_policy(format!(
-            "CoreError: {}",
-            error.message
-        )))),
+        Err(error) if transient(&error) => Err(AdmissionError::conflict(error.message)),
+        Err(error) => failed(format!("CoreError: {}", error.message)),
     }
 }
+
+/// Errors that say nothing about the task: infrastructure (a held lock, a registry
+/// another writer changed) rather than the repository the brief names.
+fn transient(error: &CoreError) -> bool {
+    matches!(
+        error.code,
+        Code::Conflict | Code::Internal | Code::Unavailable | Code::RateLimited
+    )
+}
+
+/// How long a tick waits for the `repos` lock: the loop runs every 500 ms, and the
+/// task is simply tried again next tick.
+const REPOS_LOCK_WAIT: Duration = Duration::from_millis(250);
 
 /// `resolvePolicyRepo`: an absolute checkout registers, strictly when a project
 /// policy names executors; any other value names a registered repository.
@@ -200,10 +209,14 @@ fn resolve_policy_repo(ctx: &Ctx, value: &str, strict: bool) -> Result<Value, Co
                 )
             });
     }
-    let mut repo = with_lock(ctx, "repos", LockOptions::default(), || {
+    let options = LockOptions {
+        timeout: REPOS_LOCK_WAIT,
+        ..Default::default()
+    };
+    let mut repo = with_lock(ctx, "repos", options, || {
         pacer_repos::register_repo(ctx, value, strict)
     })
-    .map_err(|e| CoreError::new(Code::Internal, e.to_string()))??;
+    .map_err(|e| CoreError::new(Code::Unavailable, e.to_string()))??;
     repo["path"] = json!(pacer_repos::canonical(value)?);
     if repo["identityUnverified"] == true && strict {
         return Err(CoreError::new(
@@ -269,10 +282,15 @@ async fn drain_inner(
             .collect::<Vec<_>>();
         return Ok(DrainOutcome { spawned });
     }
-    let projects =
-        fsutil::read_json::<Value>(&ctx.pacer_home.join("state/project-strategies.json"))
-            .unwrap_or_else(|| json!({"version":1,"projects":{}}));
-    let strict = validate_project_strategies(&projects).map(|p| policy_is_strict(&p));
+    // The one reader every crate shares: `$PACER_HOME/project-strategies.json`, where
+    // only a missing file inherits global routing. An unreadable or invalid file
+    // fails a task that still needs its repository resolved (`resolvePolicyRepo`)
+    // and throws out of the drain for one that has it (`admitRoute`).
+    let projects = read_project_strategies(&ctx.pacer_home);
+    let strict = projects
+        .as_ref()
+        .map(policy_is_strict)
+        .map_err(|error| AdmissionError(error.0.clone()));
     let repos: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
     let mut machine_guard = s["execution"]["machine_guard"].clone();
     if machine_guard.is_null() {
@@ -308,7 +326,10 @@ async fn drain_inner(
                     .get(task["id"].as_str().unwrap_or(""))
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                queue_preflight(&s, &projects, &repo, task)
+                match &projects {
+                    Ok(projects) => queue_preflight(&s, projects, &repo, task),
+                    Err(error) => Err(AdmissionError::abort(&error.0)),
+                }
             },
             |task| {
                 Ok(RouteAdmission::unrestricted(routes(

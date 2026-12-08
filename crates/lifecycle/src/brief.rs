@@ -22,6 +22,14 @@ impl AdmissionError {
     pub fn is_conflict(&self) -> bool {
         self.0.starts_with("conflict:")
     }
+    /// A preflight error that ends the whole pass instead of failing the task:
+    /// `drainQueue` throws it out of the drain and leaves the queue as it was.
+    pub fn abort(message: impl AsRef<str>) -> Self {
+        Self(format!("abort: {}", message.as_ref()))
+    }
+    pub fn is_abort(&self) -> bool {
+        self.0.starts_with("abort:")
+    }
 }
 
 fn string_field<'a>(

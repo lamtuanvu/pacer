@@ -266,7 +266,7 @@ async fn an_unverifiable_repository_fails_under_a_strict_project_policy() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = fixture(dir.path(), strategy());
     std::fs::write(
-        ctx.pacer_home.join("state/project-strategies.json"),
+        ctx.pacer_home.join("project-strategies.json"),
         json!({"version":1,"projects":{"local:abcdef123456":{"rev":1,"executors":["codex#old@local"]}}})
             .to_string(),
     )
@@ -284,4 +284,177 @@ async fn an_unverifiable_repository_fails_under_a_strict_project_policy() {
         task["result"]["report"],
         "CoreError: Cannot establish repository identity for project routing"
     );
+}
+
+const KEY: &str = "local:abcdef123456";
+
+fn read_task(ctx: &Ctx, id: &str) -> Value {
+    TaskStore::open(&ctx.pacer_home)
+        .unwrap()
+        .read(id)
+        .unwrap()
+        .unwrap()
+}
+
+/// Gives both queued tasks the verified repository a drained task normally carries.
+fn with_repo(ctx: &Ctx) {
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    for id in ["t-20260101-000000-aaaa", "t-20260101-000000-bbbb"] {
+        let rev = store.read(id).unwrap().unwrap()["rev"].as_i64().unwrap();
+        store
+            .update(id, rev, ctx.now, |t| {
+                t["repo"] = json!({"key": KEY, "path": "/repo"});
+            })
+            .unwrap();
+    }
+}
+
+fn pause(ctx: &Ctx) {
+    std::fs::write(
+        ctx.pacer_home.join("state/pause.json"),
+        json!({"until": ctx.now + 3600.0, "reason": null, "by": null}).to_string(),
+    )
+    .unwrap();
+}
+
+fn forbid_codex(ctx: &Ctx) {
+    std::fs::write(
+        ctx.pacer_home.join("project-strategies.json"),
+        json!({"version":1,"projects":{KEY:{"rev":1,"executors":["claude-code#claude-code@local"]}}})
+            .to_string(),
+    )
+    .unwrap();
+}
+
+/// `requireProjectExecutor` runs after the pause check and fails the task with
+/// `String(error)`; the policy is read where TypeScript reads it.
+#[tokio::test]
+async fn a_forbidden_requested_executor_fails_only_when_not_paused() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = fixture(dir.path(), strategy());
+    with_repo(&ctx);
+    forbid_codex(&ctx);
+    pause(&ctx);
+    drain_once(&ctx).await.unwrap();
+    assert_eq!(states(&ctx), vec!["queued", "queued"]);
+    std::fs::remove_file(ctx.pacer_home.join("state/pause.json")).unwrap();
+    drain_once(&ctx).await.unwrap();
+    assert_eq!(states(&ctx), vec!["failed", "failed"]);
+    assert_eq!(
+        read_task(&ctx, "t-20260101-000000-aaaa")["result"]["report"],
+        format!("CoreError: codex is forbidden by project policy for {KEY}")
+    );
+}
+
+/// A task that already has its repository meets an invalid policy file in
+/// `admitRoute`, which throws out of the drain: the tick fails, nothing is failed.
+#[tokio::test]
+async fn an_invalid_project_policy_fails_the_tick_for_a_task_with_a_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = fixture(dir.path(), strategy());
+    with_repo(&ctx);
+    std::fs::write(
+        ctx.pacer_home.join("project-strategies.json"),
+        json!({"version":1,"projects":{"x":{"executors":["codex"]}}}).to_string(),
+    )
+    .unwrap();
+    let error = drain_once(&ctx).await.unwrap_err();
+    assert!(
+        error.to_string().contains("Invalid project strategies"),
+        "{error}"
+    );
+    assert_eq!(states(&ctx), vec!["queued", "queued"]);
+    assert!(read_task(&ctx, "t-20260101-000000-aaaa")["result"].is_null());
+    // The pause check comes first, so a paused delegation never reads it.
+    pause(&ctx);
+    drain_once(&ctx).await.unwrap();
+    assert_eq!(states(&ctx), vec!["queued", "queued"]);
+}
+
+/// A task that still needs its repository resolved reads the policy inside
+/// `resolvePolicyRepo`, whose error is the task's failure.
+#[tokio::test]
+async fn an_invalid_project_policy_fails_a_task_that_needs_its_repository_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = fixture(dir.path(), strategy());
+    std::fs::write(ctx.pacer_home.join("project-strategies.json"), "{ not json").unwrap();
+    drain_once(&ctx).await.unwrap();
+    assert_eq!(states(&ctx), vec!["failed", "failed"]);
+    assert_eq!(
+        read_task(&ctx, "t-20260101-000000-aaaa")["result"]["report"],
+        "CoreError: Invalid project strategies"
+    );
+}
+
+/// `registerRepo` takes no lock in TypeScript and never fails a task for one. A
+/// held `repos` lock skips the task for this tick, promptly; once released the
+/// next tick carries on.
+#[tokio::test]
+async fn a_held_repos_lock_leaves_the_task_queued_and_the_tick_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = fixture(dir.path(), strategy());
+    std::fs::create_dir_all(ctx.pacer_home.join("orca")).unwrap();
+    let lock = ctx.pacer_home.join("orca/repos.lock");
+    std::fs::write(&lock, "").unwrap();
+    let started = std::time::Instant::now();
+    assert!(drain_once(&ctx).await.unwrap().is_empty());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(states(&ctx), vec!["queued", "queued"]);
+    assert!(read_task(&ctx, "t-20260101-000000-aaaa")["result"].is_null());
+    std::fs::remove_file(&lock).unwrap();
+    assert_eq!(
+        drain_once(&ctx).await.unwrap(),
+        vec!["t-20260101-000000-aaaa"]
+    );
+}
+
+/// `drainQueue` stores the resolved repository on the task (`t.repo = repo`), so
+/// later ticks skip the git work and `$.repo.key` queries see it.
+#[tokio::test]
+async fn the_resolved_repository_is_written_back_onto_the_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = fixture(dir.path(), strategy());
+    let checkout = dir.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&checkout)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let path = checkout.to_string_lossy().into_owned();
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    for id in ["t-20260101-000000-aaaa", "t-20260101-000000-bbbb"] {
+        let rev = store.read(id).unwrap().unwrap()["rev"].as_i64().unwrap();
+        store
+            .update(id, rev, ctx.now, |t| t["brief"]["repo"] = json!(path))
+            .unwrap();
+    }
+    assert!(read_task(&ctx, "t-20260101-000000-aaaa")["repo"].is_null());
+    assert_eq!(drain_once(&ctx).await.unwrap().len(), 1);
+    for id in ["t-20260101-000000-aaaa", "t-20260101-000000-bbbb"] {
+        let repo = &read_task(&ctx, id)["repo"];
+        assert!(
+            repo["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("local:")),
+            "{id}: {repo}"
+        );
+        assert!(repo["path"].is_string(), "{id}: {repo}");
+    }
+    let key = read_task(&ctx, "t-20260101-000000-aaaa")["repo"]["key"].clone();
+    let rev = read_task(&ctx, "t-20260101-000000-bbbb")["rev"].clone();
+    // A second tick has nothing left to resolve, so the stored repository is final.
+    drain_once(&ctx).await.unwrap();
+    assert_eq!(
+        read_task(&ctx, "t-20260101-000000-aaaa")["repo"]["key"],
+        key
+    );
+    assert_eq!(read_task(&ctx, "t-20260101-000000-bbbb")["rev"], rev);
 }

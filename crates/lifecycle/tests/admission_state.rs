@@ -495,7 +495,7 @@ fn receipt_context_tracks_js_serialization_order_and_number_equivalence() {
 
 #[test]
 fn queue_project_and_removed_runner_checks_follow_pause_and_precede_policy() {
-    use pacer_lifecycle::{DrainOptions, queue_preflight};
+    use pacer_lifecycle::{DrainOptions, RepoCheck, queue_preflight};
     let dir = tempfile::tempdir().unwrap();
     let mut state = AdmissionState::open(dir.path()).unwrap();
     let id = "t-20261102-000000-0001";
@@ -515,7 +515,7 @@ fn queue_project_and_removed_runner_checks_follow_pause_and_precede_policy() {
                 paused: true,
                 ..Default::default()
             },
-            |_| Ok(None),
+            |_| Ok(RepoCheck::Verified),
             |task| queue_preflight(&s, &projects, &repo, task),
             |_| panic!("paused policy"),
             |_| panic!("paused launch"),
@@ -526,7 +526,7 @@ fn queue_project_and_removed_runner_checks_follow_pause_and_precede_policy() {
         .drain_checked(
             3.0,
             DrainOptions::default(),
-            |_| Ok(None),
+            |_| Ok(RepoCheck::Verified),
             |task| queue_preflight(&s, &projects, &repo, task),
             |_| panic!("removed runner policy"),
             |_| panic!("removed runner launch"),

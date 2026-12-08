@@ -80,7 +80,7 @@ pub use delegate_admission::{
     DelegateAdmissionSnapshot, PolicyAmendment, admission_context_same, map_policy_amendment,
     prepare_delegate_admission,
 };
-pub use drain::{DrainOptions, DrainRoute, RouteAdmission, queue_preflight};
+pub use drain::{DrainOptions, DrainRoute, RepoCheck, RouteAdmission, queue_preflight};
 pub use prepared::{AdmissionLifetime, PreparedAdmission};
 pub use state::{AdmissionState, work_node_exists};
 mod strategy;
