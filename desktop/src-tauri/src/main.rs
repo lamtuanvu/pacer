@@ -23,6 +23,7 @@ mod notifications;
 mod owner;
 mod permission_setup;
 mod profile;
+mod service_sync;
 mod tray_model;
 mod update_journal;
 

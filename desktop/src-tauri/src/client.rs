@@ -748,7 +748,8 @@ async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
     };
     desktop_log!("pacer lifecycle: restarting older owned service onto app {}", env!("CARGO_PKG_VERSION"));
     match restart_cli
-        .run_timeout(&["service", "restart"], Duration::from_secs(150))
+        // `install` also loads a job that is not loaded; `restart` fails on one.
+        .run_timeout(&["service", "install"], Duration::from_secs(150))
         .await
     {
         Ok(_) => {
@@ -1640,6 +1641,60 @@ fn record_native_update_error(shell: &Shell, error: pacer_desktop::ota::OtaError
     }
 }
 
+/// This bundle's CLI when the app owns the installation (ADR 0021), else `None`.
+fn owned_cli(cli: Option<&Cli>) -> Option<Cli> {
+    let cli = cli?;
+    let bundled = bundled_binary()?;
+    crate::service_sync::owns(&cli.pacer_home, &bundled).then(|| Cli {
+        binary: bundled,
+        path: cli.path.clone(),
+        pacer_home: cli.pacer_home.clone(),
+    })
+}
+
+/// Unloads the old updater's recovery jobs and deletes its transaction folders and
+/// records. Their contents are never read: old state must not decide anything.
+pub(crate) async fn clear_old_updater_leftovers(pacer_home: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn getuid() -> u32;
+        }
+        let uid = unsafe { getuid() };
+        // A fixture build may only touch the one recovery label its lease reserves.
+        #[cfg(feature = "ota-fixture")]
+        let fixture_label = pacer_desktop::ota::trust::ReleaseTrust::configured()
+            .and_then(|trust| trust.fixture_policy().map(|policy| policy.recovery_label.clone()));
+        #[cfg(feature = "ota-fixture")]
+        let prefixes: Vec<&str> = fixture_label.iter().map(String::as_str).collect();
+        #[cfg(not(feature = "ota-fixture"))]
+        let prefixes: Vec<&str> = crate::service_sync::RECOVERY_PREFIXES.to_vec();
+        if let Ok(output) = manager_output("/bin/launchctl", &["list".into()]).await {
+            let listing = String::from_utf8_lossy(&output.stdout);
+            for label in crate::service_sync::recovery_labels(&listing, &prefixes) {
+                let target = format!("gui/{uid}/{label}");
+                let gone = manager_output("/bin/launchctl", &["bootout".into(), target]).await;
+                desktop_log!(
+                    "pacer lifecycle: removed old update recovery job {label}: {}",
+                    gone.is_ok_and(|output| output.status.success())
+                );
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let agents = PathBuf::from(home).join("Library/LaunchAgents");
+            for path in crate::service_sync::recovery_plists(&agents, &prefixes) {
+                let _ = crate::service_sync::remove(&path);
+            }
+        }
+    }
+    for path in crate::service_sync::leftover_paths(pacer_home) {
+        match crate::service_sync::remove(&path) {
+            Ok(()) => desktop_log!("pacer lifecycle: removed old update state {}", path.display()),
+            Err(error) => desktop_log!("pacer lifecycle: could not remove old update state: {error}"),
+        }
+    }
+}
+
 /// The service job runs this bundle's CLI and no update or maintenance journal is in flight
 /// on disk. macOS only: elsewhere the desktop cannot prove it owns the service unit.
 #[cfg(target_os = "macos")]
@@ -1650,6 +1705,10 @@ async fn owned_service_restartable(pacer_home: &Path) -> bool {
     let Ok(home) = required_home(std::env::var_os("HOME").as_deref()) else {
         return false;
     };
+    // The owning app restarts its own job whatever an old updater left on disk (ADR 0034).
+    if bundled_binary().is_some_and(|bundled| crate::service_sync::owns(pacer_home, &bundled)) {
+        return owned_service_job(pacer_home).await;
+    }
     owned_service_job(pacer_home).await
         && pacer_desktop::ota::control::owned_service_restart_clear(&home, pacer_home, service_port(), &trust)
 }
@@ -3371,6 +3430,12 @@ pub async fn run(app: AppHandle) {
         crate::diagnostic_recovery(&app, &detail);
         return;
     }
+    // An old helper that launched this process is still finishing; leave its files alone.
+    if !app.state::<Shell>().maintenance.load(Ordering::SeqCst)
+        && bundled_binary().is_some_and(|bundled| crate::service_sync::owns(&pacer_home(), &bundled))
+    {
+        clear_old_updater_leftovers(&pacer_home()).await;
+    }
     let mut path = Cli::login_path().await;
     let probe_client = Client::builder()
         .no_proxy()
@@ -4916,15 +4981,9 @@ fn update_copy(app: &AppHandle, page: &'static str, answering: bool) -> &'static
         ),
         _ => false,
     };
-    let journal = if answering {
-        None
-    } else {
-        installation
-            .as_ref()
-            .and_then(crate::update_journal::latest)
-            .and_then(|latest| latest.copy(std::time::SystemTime::now()))
-    };
-    let selected = logic::update_page(page, maintenance, restoring, journal);
+    // ADR 0034: an old update journal never selects a page. Only a launch by an old
+    // version's helper (a ticket) still shows its update copy.
+    let selected = logic::update_page(page, maintenance, restoring, None);
     if selected != page && shell.recovery.lock().unwrap().as_str() != selected {
         desktop_log!("pacer lifecycle: showing bundled update page {selected}");
     }
@@ -5104,6 +5163,16 @@ async fn service_action(
     action: &str,
     job: logic::JobState,
 ) -> Result<(), ServiceActionError> {
+    // ADR 0034: the owning app registers and restarts its service with the bundled CLI.
+    // No update journal, reservation or identity handshake is consulted.
+    if let Some(owned) = owned_cli(cli) {
+        clear_old_updater_leftovers(&owned.pacer_home).await;
+        return owned
+            .run_timeout(&["service", "install"], Duration::from_secs(150))
+            .await
+            .map(|_| ())
+            .map_err(ServiceActionError::from);
+    }
     #[cfg(target_os = "macos")]
     if let Some(trust) = pacer_desktop::ota::trust::ReleaseTrust::configured() {
         let cli = cli.ok_or("No located or bundled pacer CLI")?;
