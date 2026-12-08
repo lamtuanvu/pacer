@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
+use pacer_foundation::api::Code;
 use std::collections::HashMap;
 
 fn ctx(env: &[(&str, &str)]) -> (tempfile::TempDir, Ctx) {
@@ -163,7 +164,9 @@ fn record_refusals_need_a_task() {
         (Code::UnknownTask, "Session not found")
     );
     assert_eq!(
-        admit(&ctx, "task.session", &json!({"id": "not-a-task"})).unwrap(),
-        Admission::Core
+        admit(&ctx, "task.session", &json!({"id": "not-a-task"}))
+            .unwrap_err()
+            .code,
+        Code::UnknownTask
     );
 }

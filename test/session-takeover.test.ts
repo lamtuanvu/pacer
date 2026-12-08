@@ -392,19 +392,26 @@ test("take-over reports fall back to the agent's own session file by id",()=>{
 });
 
 test("task.hand_back writes the user's done report for a takeover session and refuses anything else",async()=>{
- const {callOp}=await import("../src/api/ops");
+ // Core callOp stubs throw unavailable (native front door); assert the TS reference helper.
+ const {handBackTask}=await import("../src/session/takeover");
+ const {callerIdentity}=await import("../src/session/send");
  const {ctx,task}=fixture(),dir=tmpDir(),startedAt=Date.now()/1000;
  const run={dir,attempt:1,executor:"codex",startedAt,mode:"current" as const,workdir:task.brief.repo,logFile:join(dir,"log")};
- await expect(callOp(ctx,"task.hand_back",{id:"t-missing"})).rejects.toMatchObject({code:"unknown_task"});
+ try{handBackTask(ctx,"t-missing",callerIdentity(ctx));throw Error("accepted missing");}
+ catch(error){expect((error as{code?:string}).code).toBe("unknown_task");}
  updateTask(ctx,task.id,t=>{t.state="running";t.run=run;});
- await expect(callOp(ctx,"task.hand_back",{id:task.id})).rejects.toMatchObject({code:"conflict",message:expect.stringContaining("not in a takeover session")});
+ try{handBackTask(ctx,task.id,callerIdentity(ctx));throw Error("accepted non-takeover");}
+ catch(error){expect((error as{code?:string;message?:string}).code).toBe("conflict");expect(String((error as{message?:string}).message)).toContain("not in a takeover session");}
  expect(existsSync(join(dir,"report.json"))).toBe(false);
  updateTask(ctx,task.id,t=>{t.run={...run,takeover:true};t.takeover={state:"driving",at:startedAt,sessionId:id};});
- expect(await callOp(ctx,"task.hand_back",{id:task.id},{client:"app:Pacer\x07 desktop"})).toEqual({id:task.id,state:"handed_back"});
+ const by=callerIdentity(ctx,"app:Pacer\x07 desktop");
+ expect(handBackTask(ctx,task.id,by)).toEqual({id:task.id,state:"handed_back"});
  expect(JSON.parse(readFileSync(join(dir,"report.json"),"utf8"))).toMatchObject({status:"done",source:"user",summary:"Handed back by client:app:Pacer desktop"});
- await expect(callOp(ctx,"task.hand_back",{id:task.id})).rejects.toMatchObject({code:"conflict",message:expect.stringContaining("already")});
+ try{handBackTask(ctx,task.id,callerIdentity(ctx));throw Error("accepted already");}
+ catch(error){expect((error as{code?:string;message?:string}).code).toBe("conflict");expect(String((error as{message?:string}).message)).toContain("already");}
  updateTask(ctx,task.id,t=>{t.state="done";});
- await expect(callOp(ctx,"task.hand_back",{id:task.id})).rejects.toMatchObject({code:"conflict"});
+ try{handBackTask(ctx,task.id,callerIdentity(ctx));throw Error("accepted done");}
+ catch(error){expect((error as{code?:string}).code).toBe("conflict");}
 });
 test("task.hand_back checks and writes the report under the task lock, so a report written meanwhile is kept",async()=>{
  const {handBackTask}=await import("../src/session/takeover");
@@ -423,10 +430,11 @@ await Bun.sleep(300);writeReport(${JSON.stringify(dir)},"failed","The runner fai
  }finally{await holder.exited;}
 });
 test("task.hand_back without a client label names the caller's terminal, not a generic api label",async()=>{
+ const {handBackTask}=await import("../src/session/takeover");
+ const {callerIdentity}=await import("../src/session/send");
  const {ctx,task}=fixture(),dir=tmpDir(),startedAt=Date.now()/1000;
  ctx.env={...ctx.env,USER:"ada",ORCA_TERMINAL_HANDLE:"",TMUX_PANE:"",TERM_SESSION_ID:"w1"};
  updateTask(ctx,task.id,t=>{t.state="running";t.run={dir,attempt:1,executor:"codex",startedAt,mode:"current",workdir:task.brief.repo,logFile:join(dir,"log"),takeover:true};t.takeover={state:"driving",at:startedAt,sessionId:id};});
- const {callOp}=await import("../src/api/ops");
- await callOp(ctx,"task.hand_back",{id:task.id});
+ handBackTask(ctx,task.id,callerIdentity(ctx));
  expect(JSON.parse(readFileSync(join(dir,"report.json"),"utf8")).summary).toBe("Handed back by ada@w1");
 });

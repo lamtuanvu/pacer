@@ -9,7 +9,7 @@ import { idleStopOutcome, retryLoopOutcome, runOwnedDirectCurrent } from "../src
 import { startRunMonitor } from "../src/plugins/executor-run-monitor";
 import { FrameType, wire } from "../src/session/framing";
 import { Recording } from "../src/session/recording";
-import { ViewerHub } from "../src/session/viewers";
+import { ViewerHub } from "./fixtures/session/viewer-hub";
 import { readRun, startRun, stopRun } from "../src/supervisor/run";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { RunRef } from "../src/tasks/types";

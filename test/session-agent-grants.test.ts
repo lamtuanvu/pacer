@@ -11,6 +11,13 @@ import { createTask, updateTask } from "../src/tasks/store";
 import { fakeCtx, tmpDir } from "./helpers";
 
 const cli = join(import.meta.dir, "..", "src", "cli.ts");
+const nativeSession = (argv: string[], env: Record<string, string | undefined>, input?: string) => {
+  const host = process.env.PACER_SESSION_HOST!;
+  const cleanEnv: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...env, PACER_NO_SELF_REPAIR: "1" })) if (v !== undefined) cleanEnv[k] = v;
+  const r = spawnSync(host, argv, { encoding: "utf8", timeout: 15_000, env: cleanEnv, ...(input !== undefined ? { input } : {}) });
+  return { code: r.status ?? 1, out: r.stdout ?? "", err: r.stderr ?? "" };
+};
 const GRANTS: Record<string, Record<string, string>> = {
   "planner turn": { PACER_ROLE: "orchestrator", PACER_RUN_GRANT: "prg_fixture", PACER_RUN_ID: "run_fixture", PACER_TURN_ID: "turn_fixture" },
   "step worker": { PACER_WORK_GRANT: "pwg_fixture", PACER_ENFORCEMENT_MODE: "strict", PACER_ENFORCEMENT_TOKEN: "pet_fixture" },
@@ -56,8 +63,9 @@ for (const [holder, grant] of Object.entries(GRANTS)) {
     const { ctx, task, dir } = runningTask("interactive");
     const out = join(tmpDir(), "agent.log");
     const pacer = `"${process.execPath}" "${cli}"`;
+    const host = `"${process.env.PACER_SESSION_HOST!}"`;
     const script = [
-      `echo '{"hook_event_name":"PreToolUse","tool_name":"Bash"}' | ${pacer} _session-hook "$PACER_RUN_DIR" >> "$OUT" 2>&1; echo "hook $?" >> "$OUT"`,
+      `echo '{"hook_event_name":"PreToolUse","tool_name":"Bash"}' | ${host} _session-hook "$PACER_RUN_DIR" >> "$OUT" 2>&1; echo "hook $?" >> "$OUT"`,
       `${pacer} report --task ${task.id} --outcome done --summary finished >> "$OUT" 2>&1; echo "report $?" >> "$OUT"`,
       "sleep 20",
     ].join("\n");
@@ -88,7 +96,9 @@ for (const [holder, grant] of Object.entries(GRANTS)) {
       [["_session-hook", dir], { PACER_RUN_DIR: dir }],
       [["_session-hook", dir], { PACER_REPORT_TOKEN: "token" }],
     ] as [string[], Record<string, string>][]) {
-      const result = await main(argv, { ...holding, env: { ...holding.env, ...env } });
+      const result = argv[0] === "report"
+        ? await main(argv, { ...holding, env: { ...holding.env, ...env } })
+        : nativeSession(argv, { ...holding.env, ...env });
       expect({ argv, code: result.code, err: result.err }).toEqual({ argv, code: 2, err: expect.stringContaining(refused) });
     }
     expect(readReport(dir)).toBeNull();
@@ -121,13 +131,15 @@ for (const [holder, grant] of Object.entries(GRANTS)) {
       [["_session-hook", otherDir], {}, "invalid hook destination"],
       [["_session-hook", otherDir], { PACER_RUN_DIR: otherDir }, "PACER_REPORT_TOKEN mismatch"],
     ] as [string[], Record<string, string>, string][]) {
-      const result = await main(argv, { ...agent, env: { ...agent.env, ...env } });
+      const result = argv[0] === "report"
+        ? await main(argv, { ...agent, env: { ...agent.env, ...env } })
+        : nativeSession(argv, { ...agent.env, ...env });
       expect({ argv, code: result.code, err: result.err }).toEqual({ argv, code: 2, err: expect.stringContaining(reason) });
     }
     expect([readReport(dir), readReport(otherDir)]).toEqual([null, null]);
     // A made-up admission pair passes the gate and fails on the lease claim, before any run file is written.
-    const forged = spawnSync(process.execPath, [cli, "_session", dir], { encoding: "utf8", timeout: 15_000,
-      env: { PATH: process.env.PATH, HOME: ctx.home, PACER_HOME: ctx.pacerHome, ...grant,
+    const forged = spawnSync(process.env.PACER_SESSION_HOST!, ["_session", dir], { encoding: "utf8", timeout: 15_000,
+      env: { PATH: process.env.PATH, HOME: ctx.home, PACER_HOME: ctx.pacerHome, PACER_NO_SELF_REPAIR: "1", ...grant,
         PACER_ADMISSION_DIR: dir, PACER_ADMISSION_SESSION: "made-up" } });
     expect(forged.status).toBe(2);
     expect(forged.stderr).toContain("lease");

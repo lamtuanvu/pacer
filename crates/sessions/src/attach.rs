@@ -13,6 +13,8 @@ pub struct AttachKeys {
     requested: bool,
     confirming: bool,
     takeover: bool,
+    shared: bool,
+    read_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -31,7 +33,24 @@ impl AttachKeys {
             ..Self::default()
         }
     }
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+    }
+
+    /// Negotiated session 1.2: viewers share the PTY unless read-only.
+    pub fn shared_host(&mut self, read_only: bool) {
+        self.shared = true;
+        self.read_only = read_only;
+        self.requested = false;
+        self.confirming = false;
+        self.controlling = !read_only;
+        self.escaped = false;
+    }
+
     pub fn take(&mut self, force: bool, out: &mut Vec<Action>) {
+        if self.read_only || self.shared {
+            return;
+        }
         self.requested = true;
         out.push(Action::Frame(
             8,
@@ -49,6 +68,9 @@ impl AttachKeys {
         reason: Option<&str>,
         out: &mut Vec<Action>,
     ) {
+        if self.shared {
+            return;
+        }
         if self.controlling != you {
             self.escaped = false;
         }

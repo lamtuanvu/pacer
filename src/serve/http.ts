@@ -262,17 +262,6 @@ export function startServer(
             return Response.json({ error: body }, { status: httpStatus(body.code) });
           }
         }
-        if (pathname === "/_internal/terminal-parts" && req.method === "POST") {
-          if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
-          try {
-            const { terminalPartsFor } = await import("../api/terminal-parts-bridge");
-            return Response.json({ result: await terminalPartsFor(getCtx(), await req.json().catch(() => null)) });
-          } catch (error) {
-            const { toApiError, httpStatus } = await import("../api/errors");
-            const body = toApiError(error);
-            return Response.json({ error: body }, { status: httpStatus(body.code) });
-          }
-        }
         if (pathname === "/_internal/dispatch-parts" && req.method === "POST") {
           if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
           try {
@@ -293,17 +282,6 @@ export function startServer(
             let params: unknown;
             try { params = JSON.parse(text); } catch { throw new CoreError("invalid_input", "params: invalid JSON"); }
             return Response.json({ result: await dispatchPartsFor(getCtx(), params) });
-          } catch (error) {
-            const { toApiError, httpStatus } = await import("../api/errors");
-            const body = toApiError(error);
-            return Response.json({ error: body }, { status: httpStatus(body.code) });
-          }
-        }
-        if (pathname === "/_internal/session-probe-parts" && req.method === "POST") {
-          if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
-          try {
-            const { sessionProbeParts } = await import("../api/session-probe-bridge");
-            return Response.json({ result: sessionProbeParts(getCtx()) });
           } catch (error) {
             const { toApiError, httpStatus } = await import("../api/errors");
             const body = toApiError(error);

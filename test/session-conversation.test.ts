@@ -7,7 +7,6 @@ import { writeFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from "n
 import { folderKeys } from "../src/exec/claude-trust";
 import { join } from "node:path";
 import { localRunIO, startRun, stopRun } from "../src/supervisor/run";
-import { launchTaskId } from "../src/session/host";
 import { fakeCtx } from "./helpers";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import { progressPoller } from "../src/exec/direct";
@@ -202,10 +201,6 @@ test("a session launch carries its owning task id regardless of the run director
   try {
     const launch = JSON.parse(readFileSync(join(dir, "session.json"), "utf8"));
     expect(launch.taskId).toBe(task.id);
-    expect(launchTaskId(dir, launch)).toBe(task.id);
-    // An older launch without the field still resolves runs/<task>/<attempt>, but nothing else.
-    expect(launchTaskId(join(ctx.pacerHome, "runs", task.id, "1"), { argv: [], cwd: dir })).toBe(task.id);
-    expect(launchTaskId(dir, { argv: [], cwd: dir })).toBeUndefined();
   } finally { await stopRun(dir, { graceMs: 500 }); }
 });
 

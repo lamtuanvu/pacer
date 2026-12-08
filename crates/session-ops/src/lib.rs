@@ -1,0 +1,10 @@
+//! Native session and terminal operations.
+pub mod agents_ops;
+pub mod files;
+pub mod info;
+pub mod lifecycle;
+pub mod open_session;
+pub mod opener;
+pub mod takeover;
+pub mod terminal_ops;
+pub mod terminals;

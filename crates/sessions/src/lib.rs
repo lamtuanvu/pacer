@@ -1,4 +1,5 @@
 //! Persisted local-session byte contracts. No operation or runtime caller is registered.
+pub mod agents;
 pub mod attach;
 
 pub mod control;
@@ -21,4 +22,5 @@ pub mod session_args;
 pub mod takeover;
 pub mod targets;
 pub mod version;
+pub mod viewer;
 pub mod viewer_admission;

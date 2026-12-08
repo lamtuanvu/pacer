@@ -7,7 +7,7 @@ import { companionFile, hostTarget } from "../src/update/manifest";
 import { fakeCtx } from "./helpers";
 import { keychainStubPath } from "./keychain-stub";
 import { createTask } from "../src/tasks/store";
-import { socketPath } from "../src/session/host";
+import { socketPath } from "../src/session/socket-path";
 import { FrameType, WireDecoder, wire } from "../src/session/framing";
 
 async function readFirstSseFrame(reader: ReadableStreamDefaultReader<Uint8Array>, timeoutMs = 10000): Promise<string> {

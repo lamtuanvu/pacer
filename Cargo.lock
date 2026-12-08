@@ -1524,6 +1524,7 @@ dependencies = [
  "jiff",
  "pacer-foundation",
  "pacer-server",
+ "pacer-session-host",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
@@ -2142,6 +2143,7 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
+ "pacer-session-ops",
  "pacer-sessions",
  "pacer-store",
  "pacer-task-ops",
@@ -2168,8 +2170,10 @@ dependencies = [
  "hex",
  "nix 0.31.3",
  "pacer-config",
+ "pacer-foundation",
  "pacer-plugin-host",
  "pacer-sessions",
+ "pacer-store",
  "portable-pty",
  "serde",
  "serde_json",
@@ -2177,6 +2181,30 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "pacer-session-ops"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.3",
+ "pacer-config",
+ "pacer-foundation",
+ "pacer-js-json",
+ "pacer-lifecycle",
+ "pacer-plugin-capabilities",
+ "pacer-plugin-host",
+ "pacer-session-host",
+ "pacer-sessions",
+ "pacer-store",
+ "rand 0.9.5",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -2200,6 +2228,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2235,6 +2264,7 @@ name = "pacer-task-ops"
 version = "0.0.0"
 dependencies = [
  "chrono-tz",
+ "nix 0.31.3",
  "pacer-config",
  "pacer-config-ops",
  "pacer-dispatch-ops",
@@ -2244,6 +2274,7 @@ dependencies = [
  "pacer-lifecycle",
  "pacer-read-model",
  "pacer-repos",
+ "pacer-session-ops",
  "pacer-sessions",
  "pacer-store",
  "rand 0.9.5",

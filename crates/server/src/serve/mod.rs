@@ -220,7 +220,6 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             || crate::native::dispatch_enforcement_stays_forwarded(&ctx, op.name, &params)
             || crate::native::session_lifecycle_stays_forwarded(&ctx, op.name, &params)
             || crate::native::client_stays_forwarded(&ctx, op.name)
-            || crate::native::terminal_stays_forwarded(&ctx, op.name, &params)
         {
             let Some(target) = state.core.target().await else {
                 return proxy::unavailable(false);
@@ -293,9 +292,19 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             };
         }
         if crate::native::session_lifecycle_ops::uses_admission(op.name) {
-            use crate::native::session_lifecycle_ops::{Admission, admit, bridge_request};
+            use crate::native::session_lifecycle_ops::{
+                Admission, AdmitExtras, admit_with, bridge_request,
+            };
             crate::native::msg_write_sync::trace(op.name, None);
-            let result = match admit(&ctx, op.name, &params) {
+            let hand_back_by = (op.name == "task.hand_back").then(|| {
+                crate::native::task_send_ops::caller_identity(
+                    &ctx,
+                    header_value(&parts.headers, "x-pacer-client").as_deref(),
+                    header_value(&parts.headers, "x-pacer-client-instance").as_deref(),
+                )
+            });
+            let extras = AdmitExtras { hand_back_by };
+            let result = match admit_with(&ctx, op.name, &params, &extras) {
                 Ok(Admission::Native(reply)) => Ok(reply),
                 Ok(Admission::Core) => {
                     let request = bridge_request(
@@ -374,17 +383,6 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
                     &mut bridge,
                 ),
             };
-            return match result.await {
-                Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
-                Err(error) => native_error(error),
-            };
-        }
-        if crate::native::terminal_ops::uses_bridge(op.name) {
-            crate::native::msg_write_sync::trace(op.name, None);
-            let mut bridge = crate::native::terminal_sync::HttpBridge {
-                target: state.core.target().await,
-            };
-            let result = crate::native::terminal_ops::call(&ctx, op.name, params, &mut bridge);
             return match result.await {
                 Ok(result) => native_json(StatusCode::OK, serde_json::json!({"result":result})),
                 Err(error) => native_error(error),
@@ -577,14 +575,7 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
             } else {
                 None
             };
-            let session_sync = if crate::native::needs_session_probe(op.name) {
-                state.core.target().await.map(|target| {
-                    Box::pin(crate::native::session_sync::http(Some(target)))
-                        as pacer_foundation::api::OpFuture<'_>
-                })
-            } else {
-                None
-            };
+            let session_sync = None;
             let task_read_sync = if crate::native::needs_task_read_bridge(op.name) {
                 let id = params
                     .get("id")

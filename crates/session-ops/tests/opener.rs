@@ -1,0 +1,220 @@
+//! Native terminal opener contracts from B5-6.
+#![allow(clippy::unwrap_used, clippy::type_complexity)]
+
+use pacer_config::host::shell_quote;
+use pacer_foundation::Ctx;
+use pacer_foundation::api::Code;
+use pacer_session_ops::opener::{
+    NativeTerminalOpener, OpenTarget, TerminalDeps, TerminalOpener, TerminalRequest,
+    launch_script_contents, open_in_terminal,
+};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+fn ctx(dir: &tempfile::TempDir) -> Ctx {
+    let pacer_home = dir.path().join(".pacer");
+    std::fs::create_dir_all(&pacer_home).unwrap();
+    Ctx::with(
+        dir.path().into(),
+        pacer_home,
+        HashMap::new(),
+        1_800_000_000.0,
+    )
+}
+
+fn headless_deps() -> TerminalDeps {
+    let noop_run = Arc::new(
+        |_argv: Vec<String>, _timeout: u64, _env: BTreeMap<String, String>| {
+            Box::pin(async {
+                pacer_session_ops::opener::RunOutcome {
+                    code: 1,
+                    stdout: String::new(),
+                }
+            })
+                as std::pin::Pin<
+                    Box<
+                        dyn std::future::Future<Output = pacer_session_ops::opener::RunOutcome>
+                            + Send,
+                    >,
+                >
+        },
+    );
+    TerminalDeps::for_test(
+        "linux",
+        BTreeMap::new(),
+        Arc::new(|_| None),
+        noop_run,
+        Arc::new(|| Box::pin(async { false })),
+    )
+}
+
+#[tokio::test]
+async fn empty_argv_is_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = TerminalRequest {
+        argv: vec![],
+        env: BTreeMap::new(),
+        title: "t".into(),
+        target: OpenTarget::Auto,
+        worktree: None,
+        request_id: None,
+    };
+    let out = NativeTerminalOpener.open(&ctx(&dir), request).await;
+    assert!(out.is_err());
+    let err = out.unwrap_err();
+    assert_eq!(err.code, Code::InvalidInput);
+    assert_eq!(err.message, "terminal command is empty");
+}
+
+#[tokio::test]
+async fn invalid_env_name_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut env = BTreeMap::new();
+    env.insert("1BAD".into(), "x".into());
+    let request = TerminalRequest {
+        argv: vec!["echo".into(), "hi".into()],
+        env,
+        title: "t".into(),
+        target: OpenTarget::Auto,
+        worktree: None,
+        request_id: None,
+    };
+    let out = open_in_terminal(&ctx(&dir), request, &headless_deps()).await;
+    assert!(out.is_err());
+    let err = out.unwrap_err();
+    assert_eq!(err.code, Code::InvalidInput);
+    assert_eq!(err.message, "invalid environment variable name");
+}
+
+#[tokio::test]
+async fn headless_auto_reports_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = TerminalRequest {
+        argv: vec!["echo".into(), "hi".into()],
+        env: BTreeMap::new(),
+        title: "t".into(),
+        target: OpenTarget::Auto,
+        worktree: None,
+        request_id: None,
+    };
+    let opened = open_in_terminal(&ctx(&dir), request, &headless_deps())
+        .await
+        .unwrap();
+    assert!(!opened.opened);
+    assert_eq!(opened.target, "none");
+    assert_eq!(opened.command, "echo hi");
+    assert!(opened.terminal_id.is_none());
+}
+
+#[tokio::test]
+async fn builtin_requests_action_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = TerminalRequest {
+        argv: vec!["echo".into(), "hello".into()],
+        env: BTreeMap::new(),
+        title: "Action".into(),
+        target: OpenTarget::Builtin,
+        worktree: Some(PathBuf::from("/tmp")),
+        request_id: Some("req-1".into()),
+    };
+    let opened = NativeTerminalOpener
+        .open(&ctx(&dir), request)
+        .await
+        .unwrap();
+    assert!(opened.opened);
+    assert_eq!(opened.target, "builtin");
+    assert_eq!(opened.command, "echo hello");
+    assert!(opened.terminal_id.is_some());
+}
+
+#[test]
+fn launch_script_golden_matches_typescript_template() {
+    let command = "CODEX_HOME='/tmp/a b' codex login";
+    let receipt = "/tmp/.pacer/desktop-updates/terminal-lease-id";
+    let lease = "11111111-2222-4333-8444-555555555555";
+    let script = launch_script_contents(command, receipt, lease);
+    let expected = format!(
+        "#!/bin/sh\n\
+         umask 077\n\
+         unset PACER_ADMISSION_LEASE PACER_ADMISSION_TASK PACER_ADMISSION_SESSION PACER_ADMISSION_DIR PACER_COMPLETION_NONCE\n\
+         unset pacer_receipt_dir pacer_receipt_nonce\n\
+         pacer_receipt_dir={}\n\
+         pacer_receipt_nonce={}\n\
+         if ! /bin/mkdir \"$pacer_receipt_dir/claimed\"; then exit 125; fi\n\
+         {command}\n\
+         pacer_exit=$?\n\
+         printf '%s\\n' \"$pacer_exit\" > \"$pacer_receipt_dir/exit.tmp\" && /bin/mv \"$pacer_receipt_dir/exit.tmp\" \"$pacer_receipt_dir/exit\"\n\
+         printf '%s\\n' \"$pacer_receipt_nonce\" > \"$pacer_receipt_dir/admission.complete.tmp\" && /bin/mv \"$pacer_receipt_dir/admission.complete.tmp\" \"$pacer_receipt_dir/admission.complete\"\n\
+         exit \"$pacer_exit\"\n",
+        shell_quote(receipt),
+        shell_quote(lease),
+    );
+    assert_eq!(script, expected);
+}
+
+#[tokio::test]
+async fn darwin_open_writes_launch_script_without_gui() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let scripts_run = scripts.clone();
+    let run: Arc<
+        dyn Fn(
+                Vec<String>,
+                u64,
+                BTreeMap<String, String>,
+            ) -> std::pin::Pin<
+                Box<
+                    dyn std::future::Future<Output = pacer_session_ops::opener::RunOutcome>
+                        + Send
+                        + 'static,
+                >,
+            > + Send
+            + Sync,
+    > = Arc::new(move |argv, _timeout, _env| {
+        let scripts = scripts_run.clone();
+        Box::pin(async move {
+            if argv.first().map(String::as_str) == Some("open") {
+                if let Some(path) = argv.get(3) {
+                    scripts.lock().unwrap().push(path.clone());
+                }
+                return pacer_session_ops::opener::RunOutcome {
+                    code: 0,
+                    stdout: String::new(),
+                };
+            }
+            pacer_session_ops::opener::RunOutcome {
+                code: 1,
+                stdout: String::new(),
+            }
+        })
+    });
+    let deps = TerminalDeps::for_test(
+        "darwin",
+        BTreeMap::from([("TERM_PROGRAM".into(), "Apple_Terminal".into())]),
+        Arc::new(|name| (name == "open").then(|| "/usr/bin/open".into())),
+        run,
+        Arc::new(|| Box::pin(async { false })),
+    );
+    let request = TerminalRequest {
+        argv: vec!["codex".into(), "login".into()],
+        env: BTreeMap::from([("CODEX_HOME".into(), "/tmp/a b".into())]),
+        title: "Sign in".into(),
+        target: OpenTarget::Terminal,
+        worktree: None,
+        request_id: None,
+    };
+    let opened = open_in_terminal(&ctx(&dir), request, &deps).await.unwrap();
+    assert!(opened.opened);
+    assert_eq!(opened.target, "terminal");
+    let path = scripts.lock().unwrap().pop().unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let body = String::from_utf8(bytes).unwrap();
+    assert!(body.contains("CODEX_HOME='/tmp/a b' codex login"));
+    assert!(body.contains("unset PACER_ADMISSION_LEASE"));
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}

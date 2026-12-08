@@ -20,7 +20,10 @@ pub(crate) fn forwards_undecodable_body(op: &str) -> bool {
         || pacer_task_ops::session_lifecycle_ops::uses_admission(op)
         || pacer_task_ops::task_delegation_ops::is_delegation_op(op)
         || crate::native::client_ops::is_client_op(op)
-        || crate::native::terminal_ops::uses_bridge(op)
+        || matches!(
+            op,
+            "terminal.list" | "terminal.create" | "terminal.rename" | "terminal.close"
+        )
 }
 
 #[cfg(test)]
@@ -74,11 +77,7 @@ mod tests {
         {
             assert!(forwards_undecodable_body(op));
         }
-        assert!(
-            TERMINAL
-                .iter()
-                .all(|op| crate::native::terminal_ops::uses_bridge(op))
-        );
+        assert!(TERMINAL.iter().all(|op| forwards_undecodable_body(op)));
         assert!(!forwards_undecodable_body("dispatch.tree"));
         assert!(!forwards_undecodable_body("task.wait"));
     }

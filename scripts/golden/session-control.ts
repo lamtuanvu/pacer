@@ -13,8 +13,7 @@ import {
 import { assertCallerCanInvoke } from "../../src/api/caller-policy";
 import { WireDecoder, FrameType, wire, socketFrameMessage, viewerMessageFrames } from "../../src/session/framing";
 import { renderSessionFrame } from "../../src/session/attach";
-import { stripQueryReplies } from "../../src/session/queries";
-import { pendingAfter } from "../../src/session/viewers";
+import { pendingAfter, stripQueryReplies } from "../../test/fixtures/session/viewer-hub";
 import { fakeCtx } from "../../test/helpers";
 const attempt = (f: () => unknown) => {
   try {

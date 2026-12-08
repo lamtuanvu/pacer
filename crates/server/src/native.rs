@@ -70,7 +70,6 @@ use pacer_config_ops::repo_ops;
 use pacer_config_ops::runner_check_ops;
 use pacer_config_ops::runner_models_ops;
 use pacer_config_ops::runner_ops;
-pub(crate) use pacer_core_bridge::session_sync;
 pub(crate) use pacer_core_bridge::setup_effects_sync;
 pub(crate) use pacer_task_ops::session_ops;
 pub(crate) mod setup_doctor_sync;
@@ -91,12 +90,11 @@ use pacer_task_ops::task_review_ops;
 pub(crate) use pacer_task_ops::task_send_ops;
 pub(crate) mod assistant_turn_sync;
 pub(crate) mod task_send_sync;
-pub(crate) mod terminal_sync;
 pub(crate) use pacer_core_bridge::task_stop_sync;
 pub(crate) use pacer_core_bridge::task_wait_sync;
+pub(crate) use pacer_session_ops::terminal_ops;
 use pacer_task_ops::task_stop_ops;
 use pacer_task_ops::task_wait_ops;
-pub(crate) use pacer_task_ops::terminal_ops;
 use pacer_update::apply;
 
 pub use assistant_ops::assistant_stays_forwarded;
@@ -122,11 +120,6 @@ pub use pacer_discovery_ops::network::set_probe_outputs_for_tests;
 pub use planning_ops::planning_stays_forwarded;
 pub(crate) use project_messaging_ops::project_messaging_stays_forwarded;
 pub(crate) use repo_ops::repo_remove_stays_forwarded;
-
-/// `terminal.*` inputs whose registry files only TypeScript reads faithfully.
-pub fn terminal_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
-    terminal_ops::stays_forwarded(ctx, op, params)
-}
 
 /// `repo.list`, `repo.add`, `issue.*` and `project.strategy.*` inputs that only the TypeScript repository reader handles.
 pub fn repo_registry_stays_forwarded(ctx: &Ctx, op: &str, params: &Value) -> bool {
@@ -291,19 +284,19 @@ static OPS: &[NativeOp] = &[
     },
     NativeOp {
         name: "terminal.list",
-        call: terminal_ops::terminal_stub,
+        call: terminal_ops::terminal_list,
     },
     NativeOp {
         name: "terminal.create",
-        call: terminal_ops::terminal_stub,
+        call: terminal_ops::terminal_create,
     },
     NativeOp {
         name: "terminal.rename",
-        call: terminal_ops::terminal_stub,
+        call: terminal_ops::terminal_rename,
     },
     NativeOp {
         name: "terminal.close",
-        call: terminal_ops::terminal_stub,
+        call: terminal_ops::terminal_close,
     },
     NativeOp {
         name: "strategy.list",
@@ -1293,13 +1286,8 @@ pub async fn call_native(
             _ => unreachable!("needs_snapshot_bridge"),
         }
     } else if needs_session_probe(op.name) {
-        let parts = session_sync.ok_or_else(|| {
-            CoreError::new(
-                pacer_foundation::api::Code::Unavailable,
-                "session probe bridge unavailable",
-            )
-        })?;
-        let probe = session_ops::parse_probe_parts(parts.await?)?;
+        let _ = session_sync;
+        let probe = session_ops::native_session_probe_parts(ctx)?;
         match op.name {
             "task.list" => session_ops::task_list(ctx, params, probe).await?,
             _ => unreachable!("needs_session_probe"),
