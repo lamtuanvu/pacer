@@ -76,7 +76,11 @@ export function stripModel(input: StripInput): StripModel {
       for (const r of failed) failedBranches.push({ branch: r.branch!, ...(r.taskId ? { taskId: r.taskId } : {}) });
       survivors.set(id, reported.map(r => r.branch!));
       const failNote = failed.length ? ` · ${failed.length} failed` : "";
+      // Every branch has reported and some wait for the person's accept or reject before the fan-out joins.
+      const toReview = branchRows.filter(r => stepAwaitsReview(r));
+      const joined = rows.some(r => r.branch === undefined);
       if (active.length || branchRows.length < total) chips.push(chipOf(id, "running", `${reported.length} of ${total} done${failNote}`));
+      else if (toReview.length && !joined) chips.push(chipOf(id, "needs-you", `${toReview.length} to review`));
       else if (failed.length === total && total > 0) chips.push(chipOf(id, "failed", `${failed.length} of ${total} failed`));
       else if (failed.length) chips.push(chipOf(id, "settled", `${failed.length} failed`));
       else chips.push(chipOf(id, "done"));
@@ -92,7 +96,9 @@ export function stripModel(input: StripInput): StripModel {
         continue;
       }
     }
-    chips.push(chipOf(id, row.status === "running" ? "running" : row.status === "waiting" ? (stepAwaitsReview(row) ? "done" : "waiting") : row.status === "done" ? "done"
+    // A step that reported and waits for the person to accept its work is the person's turn, not done.
+    if (stepAwaitsReview(row)) { chips.push(chipOf(id, "needs-you", "accept its work")); continue; }
+    chips.push(chipOf(id, row.status === "running" ? "running" : row.status === "waiting" ? "waiting" : row.status === "done" ? "done"
       : row.status === "failed" ? "failed" : row.status === "stopped" ? "stopped" : "not-started"));
   }
   // A step with no row is skipped when the run went past it, ended, or stopped on a failure; otherwise it has not started.
@@ -104,7 +110,8 @@ export function stripModel(input: StripInput): StripModel {
   const live = chips.filter(c => ["running", "needs-you", "waiting"].includes(c.state)).sort((a, b) => (startedAt.get(b.id) ?? 0) - (startedAt.get(a.id) ?? 0))[0];
   const failedNow = chips.filter(c => c.state === "failed").at(-1);
   const started = chips.filter(c => startedAt.has(c.id));
-  const now = live ?? failedNow ?? (terminal ? started.at(-1) : undefined) ?? null;
+  // Between steps (the next one has no row yet) the run is at the last step that started: never "not started" beside a Done.
+  const now = live ?? failedNow ?? started.at(-1) ?? null;
   if (now) now.now = true;
   // A settled fan-out reads as a problem only while the step after it runs; later it is history (a check, no tint).
   chips.forEach((c, i) => { if (c.state === "settled" && !(now && now.state === "running" && chips.indexOf(now) > i)) Object.assign(c, { glyph: "check", tone: "neutral" }); });
@@ -116,6 +123,8 @@ export function stripModel(input: StripInput): StripModel {
   return { chips, now, status, failedBranches, sentence: sentence({ chips, now, index, total, input, failedBranches, survivors, status }) };
 }
 
+const terminalRun = (input: StripInput): boolean => ["done", "failed", "stopped"].includes(input.runStatus);
+
 function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number; total: number; input: StripInput; failedBranches: StripModel["failedBranches"]; survivors: Map<string, string[]>; status: StripModel["status"] }): string {
   const { chips, now, index, total, input } = c;
   if (input.paused) return "Paused: steps already running finish; nothing new starts until the run resumes. Open the run to resume it.";
@@ -125,6 +134,8 @@ function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number;
   if (now.id === "open_pr" && now.state === "done" || input.runStatus === "done") return "Done. The pull request is open; the boards are in the base view after the merge.";
   if (now.id === "review" && now.state === "needs-you") return "Waiting on you: approve these designs, or ask for a revise. Comment on the boards, then answer in the run.";
   if (now.id === "approve_publish" && now.state === "needs-you") return "Waiting on you: approve publishing this run (push and open a pull request).";
+  if (now.state === "needs-you" && now.detail === "accept its work") return `Step ${index + 1} of ${total}, ${now.label}: waiting on you to accept its work. Open the run to review it.`;
+  if (now.id === "variants" && now.state === "needs-you") return `Step ${index + 1} of ${total}, ${now.label}: waiting on you to accept the variant you choose and reject the others. Open the run to review them.`;
   if (now.id === "revise" && now.state === "running") return "Revision in progress. The boards stay as they are until you accept the revision; your comments went to the revising task.";
   const settled = chips.find(x => x.state === "settled");
   if (settled && now.state === "running" && index > chips.indexOf(settled)) {
@@ -140,5 +151,6 @@ function sentence(c: { chips: StripChip[]; now: StripChip | null; index: number;
     return `${where}: ${/^\d+ of \d+/.exec(now.detail ?? "")?.[0] ?? ""} branches done.${busy.length ? ` Branch${busy.length > 1 ? "es" : ""} ${busy.join(", ")} ${busy.length > 1 ? "are" : "is"} still drawing.` : ""}`;
   }
   if (now.state === "failed") return `${where} failed. Open the run to see why, then retry the step or stop the run.`;
+  if (!terminalRun(input) && (now.state === "done" || now.state === "answered" || now.state === "settled" || now.state === "skipped")) return `${where}: done. The next step has not started yet.`;
   return `${where}: ${now.state === "needs-you" ? "waiting on you" : now.state === "running" ? "running" : now.word.toLowerCase()}.`;
 }

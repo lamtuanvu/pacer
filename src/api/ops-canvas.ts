@@ -43,7 +43,7 @@ import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 import { reviewContext, runOfProject, type ReviewContext } from "../canvas/run-link";
-import { getRun } from "../workflow/store";
+import { getDefinition, getRun } from "../workflow/store";
 import { disableKind, enableKind, listKinds, previewKind } from "../canvas/kinds";
 import { planStart, releaseFolder } from "../canvas/start";
 import { startRunForCaller } from "./ops-workflow";
@@ -865,6 +865,13 @@ export const canvasOps: Record<string, OpDef> = {
     handler: async (ctx, p, deps) => {
       assertCanvasCall(ctx, "canvas.kind.start", p, deps);
       const plan = planStart(ctx, p);
+      // The kind may have been turned on in another process (`pacer canvas enable` in a terminal), whose sync of the
+      // plugin's workflows ended with it: the service syncs them before it starts the run.
+      if (!getDefinition(ctx, plan.workflow)) {
+        const { syncPluginWorkflows } = await import("../workflow/plugin-sync");
+        try { await syncPluginWorkflows(ctx, plan.kind.plugin); }
+        catch (error) { releaseFolder(plan.repo, plan.folder); throw error; }
+      }
       let run;
       try { run = await startRunForCaller(ctx, { workflow: plan.workflow, repo: plan.repo, brief: plan.brief, ...(p.title ? { title: p.title } : {}) }, deps); }
       finally { releaseFolder(plan.repo, plan.folder); }

@@ -117,6 +117,26 @@ test("the strip's wording: a settled step is history once the run is past it, a 
   expect(chip(past, "variants")).toMatchObject({ state: "settled", tone: "neutral", glyph: "check" });
 });
 
+test("the strip never says Done next to 'has not started a step yet': a step waiting for the person's accept, and the gap before the next step", () => {
+  // The system step reported and waits for the person to accept its work (a code step of a run with a branch).
+  const parked = read([row("system", "waiting", { taskId: "t-1", result: { project: "cnv_x", system: "s" } })]);
+  expect(chip(parked, "system")).toMatchObject({ state: "needs-you", word: "Needs you", detail: "accept its work", now: true });
+  expect(parked.sentence).toBe("Step 1 of 7, Design system: waiting on you to accept its work. Open the run to review it.");
+  expect(parked.status).toEqual({ label: "Needs you", tone: "warn" });
+  // Both variants reported and wait for the person's choice; the join has not run.
+  const choosing = read([row("system", "done"), row("variants", "waiting", { branch: "a", taskId: "t-a", result: { boards: ["x-a"] } }), row("variants", "waiting", { branch: "b", taskId: "t-b", result: { boards: ["x-b"] } })]);
+  expect(chip(choosing, "variants")).toMatchObject({ state: "needs-you", detail: "2 to review", now: true });
+  expect(choosing.sentence).toBe("Step 2 of 7, Variants: waiting on you to accept the variant you choose and reject the others. Open the run to review them.");
+  // The system step is done and the next one has no row yet (pacing, or a pause between steps).
+  const gap = read([row("system", "done")]);
+  expect(chip(gap, "system").word).toBe("Done");
+  expect(gap.now?.id).toBe("system");
+  expect(gap.sentence).toBe("Step 1 of 7, Design system: done. The next step has not started yet.");
+  expect(gap.sentence).not.toContain("has not started a step");
+  // Before any step has a row, the sentence still says so.
+  expect(read([]).sentence).toBe("The run has not started a step yet.");
+});
+
 test("the folder preview follows the name or the brief's first line, and says when a name is taken", () => {
   expect(slugPreview("Sign-up  flow!")).toBe("sign-up-flow");
   expect(folderPreview("design", { brief: "", title: "" }, []).folder).toBeNull();
@@ -174,6 +194,17 @@ test("New design is in the toolbar only where the service offers canvas.kind.sta
   await unmount(dom!); dom!.restore(); dom = null;
   const without = await open({}, { ops: OPS.filter(o => o !== "canvas.kind.start") });
   expect(hasButton(without.root, /^New design$/)).toBe(false);
+});
+
+test("with no project open (the canvas list, a new person's only state), New design is offered and opens the dialog", async () => {
+  dom = installDom();
+  const fake = fakeClient({ "canvas.project.list": () => ({ projects: [] }), "canvas.kind.list": () => ({ kinds: [kind(true)] }) });
+  await mount(dom, <TaskContext.Provider value={{ state: stateWith(), api: fake.client as never }}><CanvasPage query={{ repo: null, scope: null }} /></TaskContext.Provider>);
+  const root = dom.container as unknown;
+  await until(() => text(root).includes("No canvas project open"), 3000);
+  await until(() => hasButton(root, /^New design$/), 3000);
+  await fire(button(root, /^New design$/), "click");
+  expect(all(root).some(n => n.tagName === "textarea")).toBe(true);
 });
 
 test("Start is off with an empty brief, the field says why after it is left, and a brief turns Start on", async () => {

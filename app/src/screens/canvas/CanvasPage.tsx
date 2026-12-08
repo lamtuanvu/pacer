@@ -132,7 +132,8 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     setLoadError(null);
     applied.current = Math.max(0, ...(app.canvas ?? []).map(e => e.seq));
     void store.list();
-    if (!projectId) { setLoaded(true); return; }
+    // New design is offered with no project open too (the list and empty state), so the kinds are read here as well.
+    if (!projectId) { setLoaded(true); if (checkable) void store.readKinds(); return; }
     store.open(projectId).then(() => { if (active) setLoaded(true); if (commentable) void store.refreshThreads(); if (checkable) { void store.readKinds(); void store.readFindings(); } }, (e: unknown) => {
       if (active) { setLoadError(e instanceof Error ? e.message : String(e)); setLoaded(true); }
     });

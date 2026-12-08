@@ -10,7 +10,7 @@ import { openProject, recordRevision } from "../src/canvas/store";
 import { installPlanner } from "../src/install";
 import { shutdownPlugins } from "../src/plugins";
 import { syncPluginWorkflows } from "../src/workflow/plugin-sync";
-import { getRun, stepsOfRun } from "../src/workflow/store";
+import { getDefinition, getRun, stepsOfRun, workflowDatabase } from "../src/workflow/store";
 import { createTask, readTask, updateTask } from "../src/tasks/store";
 import type { DelegateInput } from "../src/tasks/api";
 import type { Ctx } from "../src/types";
@@ -84,6 +84,17 @@ test("a start names the kind's workflow and a folder, and the same title twice g
   const long = await callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "x", title: "A".repeat(100) }, deps) as any;
   expect(long.project_path).toBe(`design/${"a".repeat(48)}/`);
   expect((await callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "x", title: "***" }, deps) as any).project_path).toBe("design/design/");
+});
+
+test("Design turned on in another process: the service's start syncs the kind's workflows before it starts the run", async () => {
+  const { ctx, repo } = await designOn();
+  // What the service holds when the CLI process turned Design on and exited before its own sync finished: no definitions.
+  const db = workflowDatabase(ctx);
+  db.query("DELETE FROM workflow_defs WHERE id LIKE 'pacer-design/%'").run();
+  expect(getDefinition(ctx, "pacer-design/design")).toBeNull();
+  const started = await callOp(ctx, "canvas.kind.start", { kind: "design", repo, brief: "A pricing page" }, fakes()) as any;
+  expect(started.workflow).toBe("pacer-design/design");
+  expect(getRun(ctx, started.run_id)!.workflow).toBe("pacer-design/design");
 });
 
 test("the variant count picks the definition, and anything outside 1 to 3 fails the input validation", async () => {
