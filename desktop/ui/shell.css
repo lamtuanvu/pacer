@@ -85,7 +85,7 @@
   --terminal-bright-magenta: #e2c5ff;
   --terminal-bright-cyan: #b3f0ff;
   --terminal-bright-white: #ffffff;
-  --assistant-glass: color-mix(in srgb, var(--surface-card) 84%, transparent);
+  --assistant-glass: color-mix(in srgb, var(--surface-card) 90%, transparent);
   --assistant-glass-line: color-mix(in srgb, var(--line) 70%, transparent);
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -577,7 +577,7 @@
   --terminal-bright-magenta: #e2c5ff;
   --terminal-bright-cyan: #b3f0ff;
   --terminal-bright-white: #ffffff;
-  --assistant-glass: color-mix(in srgb, var(--surface-card) 84%, transparent);
+  --assistant-glass: color-mix(in srgb, var(--surface-card) 90%, transparent);
   --assistant-glass-line: color-mix(in srgb, var(--line) 70%, transparent);
 }
 /* Bundled copy of app/src/ds/tokens.css above; keep in sync with the pacer tokens. */
