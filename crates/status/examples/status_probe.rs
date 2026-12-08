@@ -226,8 +226,8 @@ async fn run(input: &Value) -> Result<Value, String> {
                     entries,
                     readings: readings.clone(),
                 }),
-                login: Arc::new(pacer_status::compute::LoginPaths::default()),
-                activity: Arc::new(pacer_status::compute::ActivityRebuilds),
+                login: pacer_status::login_path::LoginPaths::new(),
+                activity: pacer_status::activity::ActivityRebuilds::new(),
             };
             let mut opts = options(args);
             opts.readings = Some(&readings);

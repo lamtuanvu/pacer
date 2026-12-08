@@ -1013,6 +1013,9 @@ pub async fn run_serve(
         ));
     }
     let status = crate::native::status_runtime::serve_runtime(core.clone());
+    // `pacer serve` reads the login environment at start-up (src/cli.ts:931) so
+    // status can use the login PATH without waiting on a shell.
+    crate::native::status_runtime::warm_login(&status, &ctx);
     // One service-owned status cache: its timer refreshes status every 60 s,
     // and the snapshot read cache takes status from it rather than from Core.
     let status_cache = crate::native::status_runtime::status_cache(&status);

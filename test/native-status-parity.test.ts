@@ -193,11 +193,15 @@ function probe(home: string, args: unknown, fn = "compute_status", env: Record<s
   return JSON.parse(out.trim().split("\n").at(-1) ?? "{}") as RustReply;
 }
 
-async function parity(spec: Spec, useProfile: boolean) {
-  const home = join(tmpdir(), `m3-status-${spec.name.replace(/[^a-z0-9]+/gi, "-")}-${useProfile ? "p" : "n"}`);
+/** `useProfile` "file": no explicit profile on either side; both load `$PACER_HOME/activity.json`. */
+async function parity(base: Spec, useProfile: boolean | "file") {
+  const spec: Spec = useProfile === "file"
+    ? { ...base, files: { ...base.files, ".pacer/activity.json": { ...PROFILE, builtAt: NOW - 3600 } } }
+    : base;
+  const home = join(tmpdir(), `m3-status-${spec.name.replace(/[^a-z0-9]+/gi, "-")}-${useProfile === "file" ? "f" : useProfile ? "p" : "n"}`);
   rmSync(home, { recursive: true, force: true });
   const readings = spec.readings ?? defaultReadings();
-  const profile = useProfile ? PROFILE : null;
+  const profile = useProfile === "file" ? undefined : useProfile ? PROFILE : null;
 
   // Copy A: TypeScript.
   const a = build(spec, home);
@@ -473,6 +477,13 @@ for (const spec of cases) {
       await parity(spec, useProfile);
     });
   }
+}
+
+// Through the runtime's own loader (no explicit profile): the file is read, validated, and not rewritten.
+for (const name of ["quota-accounts", "planner-reserve"]) {
+  test(`computeStatus parity: ${name} (profile loaded from activity.json)`, async () => {
+    await parity(cases.find(c => c.name === name)!, "file");
+  });
 }
 
 test("the profile fixture carries a seven-day activity profile", () => {

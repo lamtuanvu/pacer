@@ -9,8 +9,10 @@ use pacer_foundation::{
 };
 use pacer_plugin_ops::{extension::EntriesFuture, public::Entry};
 use pacer_status::{
+    activity::ActivityRebuilds,
     cache::{STATUS_WARMUP_WAIT_MS, StatusCache},
-    compute::{ActivityRebuilds, LoginPaths, StatusRuntime},
+    compute::StatusRuntime,
+    login_path::LoginPaths,
     usage::{NativeUsage, PluginDoor},
 };
 use serde_json::{Value, json};
@@ -146,8 +148,8 @@ impl Harness {
         Arc::new(StatusRuntime {
             usage: NativeUsage::new(door.clone()),
             door,
-            login: Arc::new(LoginPaths::default()),
-            activity: Arc::new(ActivityRebuilds),
+            login: LoginPaths::new(),
+            activity: ActivityRebuilds::new(),
         })
     }
 }

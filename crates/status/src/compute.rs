@@ -10,12 +10,14 @@
 //! compare `JSON.stringify` byte-for-byte.
 
 use crate::{
+    activity::{ActivityRebuilds, load_activity},
     endpoint::endpoint_cell,
     evidence::{
         account_scope, applies_to, current_evidence, evidence_deadline, evidence_fact,
         merge_evidence, reading_evidence,
     },
     freshness::{AUTH_LIFETIME_S, LIMIT_WINDOW_LENGTH_S, mark_freshness},
+    login_path::{LoginPaths, on_path},
     marks::{active_limit_observations, auth_observation, read_blocked, read_broken},
     signin::account_sign_in,
     trace::StatusTimer,
@@ -25,7 +27,6 @@ use futures::future::join_all;
 use pacer_foundation::{Ctx, api::CoreError};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Readings keyed both by account name and by the model-inventory key
@@ -35,32 +36,6 @@ pub type Readings = Mutex<HashMap<String, Value>>;
 
 /// Endpoint rows the computation probed, reused by `account.list`.
 pub type Endpoints = Mutex<HashMap<String, Value>>;
-
-/// The process's login-PATH cache: `cachedLoginPath` (status.ts:263). Empty
-/// (`None`) means no login PATH has been read, so `installed` uses the
-/// service `PATH` (`status.ts:264`).
-#[derive(Default)]
-pub struct LoginPaths {
-    cached: Option<PathBuf>,
-}
-
-impl LoginPaths {
-    /// `cachedLoginPath` (install/login.ts): the shell profile's PATH once read
-    /// during install, or `None` when it was never recorded (the service PATH).
-    pub fn cached(&self, _env: &HashMap<String, String>, _home: &Path) -> Option<PathBuf> {
-        self.cached.clone()
-    }
-}
-
-/// Activity rebuild trigger; the native first cut only records that a rebuild
-/// happened (the activity profile is loaded by `compute_status` itself).
-pub struct ActivityRebuilds;
-
-impl Default for ActivityRebuilds {
-    fn default() -> Self {
-        ActivityRebuilds
-    }
-}
 
 /// One per door process: what `computeStatus` needs from its process.
 pub struct StatusRuntime {
@@ -430,19 +405,10 @@ fn is_calendar(profile: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// `onPath` (status.ts:264): whether `bin` resolves inside `path` (a PATH).
-fn on_path(path: &str, bin: &str) -> bool {
-    path.split(':')
-        .map(PathBuf::from)
-        .any(|dir| dir.join(bin).is_file())
-}
-
-/// `ctx.which(bin)` (`status.ts:264`): whether `bin` is on the service PATH.
+/// `ctx.which(bin)` (`status.ts:264`): whether `bin` is an executable on the service PATH.
 fn which(env: &HashMap<String, String>, bin: &str) -> bool {
-    match env.get("PATH") {
-        Some(path) => on_path(path, bin),
-        None => false,
-    }
+    env.get("PATH")
+        .is_some_and(|path| on_path(path, bin).is_some())
 }
 
 /// `resolveRunner(s, id)?.id ?? id` (status.ts:171-172): the canonical runner
@@ -489,10 +455,16 @@ fn zone_from_env(env: &HashMap<String, String>) -> chrono_tz::Tz {
 }
 
 /// The activity profile: `loadActivity(ctx).catch(() => null)` (status.ts:176).
-/// On any read or parse error the profile is `null` (i.e. calendar, like TS).
-fn activity_profile(ctx: &Ctx) -> Value {
-    let path = ctx.pacer_home.join("state").join("activity.json");
-    pacer_foundation::fsutil::read_json::<Value>(&path).unwrap_or(Value::Null)
+/// Loads, validates, builds when missing and rebuilds a stale one in the
+/// background, as `src/pace/activity.ts`; any failure is `null` (calendar).
+/// `read_only` (TypeScript `ctx.readOnly`) suppresses the cache write and the
+/// background rebuild.
+async fn activity_profile(ctx: &Ctx, read_only: bool, rt: &StatusRuntime) -> Value {
+    load_activity(ctx, read_only, &rt.activity)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Null)
 }
 
 /// `computeStatus` (status.ts:163-385).
@@ -535,7 +507,7 @@ pub async fn compute_status(
     // Active limit marks, keyed by the exhausted.json key they were recorded under.
     let marks = Arc::new(active_limit_observations(ctx));
     let profile = match &opts.profile {
-        None => activity_profile(ctx),
+        None => activity_profile(ctx, opts.read_only, rt).await,
         Some(Some(p)) => p.clone(),
         Some(None) => Value::Null,
     };
@@ -590,10 +562,7 @@ pub async fn compute_status(
     };
     let installed = |bin: &str| -> bool {
         match &login_path {
-            Some(path) => {
-                let path_os = path.to_string_lossy().to_string();
-                on_path(&path_os, bin)
-            }
+            Some(path) => on_path(path, bin).is_some(),
             None => which(&ctx.env, bin),
         }
     };

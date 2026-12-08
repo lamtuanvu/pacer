@@ -10,8 +10,7 @@ use pacer_foundation::{
     api::{Code, CoreError, OpFuture},
 };
 use pacer_status::{
-    cache::StatusCache,
-    compute::{ActivityRebuilds, LoginPaths, StatusRuntime},
+    activity::ActivityRebuilds, cache::StatusCache, compute::StatusRuntime, login_path::LoginPaths,
 };
 use serde_json::{Value, json};
 use std::{future::Future, io, pin::pin, sync::Arc};
@@ -81,12 +80,22 @@ pub(crate) fn with_native_status<'a>(
     })
 }
 
+/// Reads the login PATH in the background, once, as `void terminalEnv(ctx.env,
+/// {cwd: ctx.home})` at serve start-up does. Status requests never wait on it:
+/// until it finishes, and whenever it fails or is disabled, they use the
+/// service PATH.
+pub(crate) fn warm_login(rt: &Arc<StatusRuntime>, ctx: &Ctx) {
+    let login = Arc::clone(&rt.login);
+    let (env, home) = (ctx.env.clone(), ctx.home.clone());
+    tokio::spawn(async move { login.warm(&env, &home).await });
+}
+
 fn build(door: Arc<DoorPlugins>) -> Arc<StatusRuntime> {
     Arc::new(StatusRuntime {
         usage: pacer_status::usage::NativeUsage::new(door.clone()),
         door,
-        login: Arc::new(LoginPaths::default()),
-        activity: Arc::new(ActivityRebuilds),
+        login: LoginPaths::new(),
+        activity: ActivityRebuilds::new(),
     })
 }
 

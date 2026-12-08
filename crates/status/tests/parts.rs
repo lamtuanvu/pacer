@@ -5,7 +5,9 @@
 use pacer_foundation::{Ctx, api::Code};
 use pacer_plugin_ops::{extension::EntriesFuture, public::Entry};
 use pacer_status::{
-    compute::{ActivityRebuilds, LoginPaths, StatusRuntime},
+    activity::ActivityRebuilds,
+    compute::StatusRuntime,
+    login_path::LoginPaths,
     parts::testing::{broker_parts, parse_params, type_name},
     usage::{NativeUsage, PluginDoor},
 };
@@ -119,8 +121,8 @@ fn harness() -> Harness {
     let rt = StatusRuntime {
         usage: NativeUsage::new(door.clone()),
         door,
-        login: Arc::new(LoginPaths::default()),
-        activity: Arc::new(ActivityRebuilds),
+        login: LoginPaths::new(),
+        activity: ActivityRebuilds::new(),
     };
     Harness {
         rt,

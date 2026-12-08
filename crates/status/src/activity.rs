@@ -576,7 +576,7 @@ fn is_valid_profile(value: &Value) -> bool {
         value.get("bins").and_then(Value::as_array),
         value.get("active").and_then(Value::as_array),
     ) {
-        (Some(bins), Some(active)) => bins.len() == BIN_COUNT && !active.is_empty(),
+        (Some(bins), Some(_)) => bins.len() == BIN_COUNT,
         _ => false,
     }
 }
