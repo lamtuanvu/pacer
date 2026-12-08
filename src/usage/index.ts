@@ -11,6 +11,8 @@ import { cachedRemoteUsage } from "../remote/usage";
 import { raisedByPacer } from "../core/errors";
 import { USAGE_MEMO_S, markFreshness } from "./freshness";
 import { readUsageEntry, writeUsageEntry } from "./store";
+import { writeLedger } from "./ledger";
+import { accountOwners } from "./owner";
 
 async function base(ctx: Ctx, cfg: ProviderCfg, account?: AccountCfg, refresh = false): Promise<UsageReading> {
   return readPluginUsage(ctx, cfg, account, refresh);
@@ -80,8 +82,30 @@ async function cachedBase(ctx:Ctx,cfg:ProviderCfg,account?:AccountCfg, refresh =
   return entry.pending;
 }
 
+/**
+ * File a successful provider reading in the usage ledger under the account's local owner.
+ * Claude readings are written where they are captured (status line, stream), not here.
+ */
+function recordInLedger(ctx: Ctx, account: AccountCfg, reading: UsageReading): void {
+  if (account.kind === "claude" || reading.error || reading.stale || reading.capturedAt === null || reading.remoteHost) return;
+  if (reading.source === "reactive" || reading.source === "unmetered") return;
+  const own = accountOwners(ctx, account).find(candidate => candidate.host === null);
+  if (!own) return;
+  // The ledger is a record of what the provider said; failing to save it never fails the read.
+  try {
+    writeLedger(ctx, own.agent, own.owner, { capturedAt: reading.capturedAt, source: reading.source ?? "provider-cli",
+      windows: reading.windows.filter(w => w.name !== "limit"), spendUsd: reading.spendUsd ?? null });
+  } catch { /* next read retries */ }
+}
+
 /** Read one budget per account, aggregating metered model usage exactly once. */
 export async function readAccountUsage(ctx: Ctx, account: AccountCfg, runners: RunnerCfg[], refresh = false, cacheOnly = false, hosts?: Record<string, import("../config/hosts").HostCfg>): Promise<UsageReading> {
+  const reading = await readAccountUsageUnrecorded(ctx, account, runners, refresh, cacheOnly, hosts);
+  if (!cacheOnly) recordInLedger(ctx, account, reading.remoteHost ? (reading.alternatives ?? []).find(r => !r.remoteHost) ?? reading : reading);
+  return reading;
+}
+
+async function readAccountUsageUnrecorded(ctx: Ctx, account: AccountCfg, runners: RunnerCfg[], refresh = false, cacheOnly = false, hosts?: Record<string, import("../config/hosts").HostCfg>): Promise<UsageReading> {
   const model = runners[0]?.model ?? account.model;
   const cfg: ProviderCfg = {
     id: account.kind === "claude" ? "claude-code" : account.kind === "endpoint" ? account.name : account.kind,

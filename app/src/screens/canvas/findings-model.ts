@@ -1,6 +1,6 @@
 /** What the canvas says about findings, in words: counts per board, severity names, and the groups a panel lists. */
 import type { BoardState } from "../../../../src/canvas/scan";
-import type { Finding, FindingSeverity } from "../../../../src/canvas/findings";
+import { groupFindings, type Finding, type FindingRow, type FindingSeverity } from "../../../../src/canvas/findings";
 
 /** The rule pacer itself raises for a board no page could render; the message is exactly `Not verified: no renderer`. */
 export const UNVERIFIED_RULE = "render.unverified";
@@ -19,11 +19,14 @@ export const SEVERITY_WORDS: Record<FindingSeverity, { label: string; tone: "bad
 export function findingsOf(all: readonly Finding[], board: Pick<BoardState, "view" | "id" | "hash">): Finding[] {
   return all.filter(f => f.view === board.view && f.board === board.id && f.hash === board.hash);
 }
-/** `block` counts every blocking finding; `open` those the person has not overridden for this content. */
+/**
+ * `block` counts blocking rows; `open` those the person has not overridden for this content. A row is one rule on one
+ * element: when it fires in both themes it is still one (the CLI counts the same way).
+ */
 export interface Counts { block: number; warn: number; info: number; open: number }
 export function countsOf(list: readonly Finding[]): Counts {
   const counts = { block: 0, warn: 0, info: 0, open: 0 };
-  for (const f of list) { counts[f.severity]++; if (f.severity === "block" && !f.overridden) counts.open++; }
+  for (const f of groupFindings(list)) { counts[f.severity]++; if (f.severity === "block" && !f.overridden) counts.open++; }
   return counts;
 }
 export const isUnverified = (list: readonly Finding[]): boolean => list.some(f => f.rule === UNVERIFIED_RULE);
@@ -50,12 +53,15 @@ export const CHECKING: HeaderCount = { text: "Checking", short: "…", tone: "ne
 /** "4 block, 1 warn, 1 info": the groups that are not empty. */
 export const countsWords = (c: Counts): string => SEVERITIES.filter(s => c[s]).map(s => `${c[s]} ${s}`).join(", ");
 
-/** The viewport and theme a finding was made at ("phone · dark"), or null when it names neither. */
-export const where = (f: Finding): string | null => [f.viewport, f.theme].filter(Boolean).join(" · ") || null;
+/** The viewport and themes a finding was made at ("phone · light, dark"), or null when it names neither. */
+export const where = (f: Finding | FindingRow): string | null => {
+  const themes = "themes" in f ? f.themes : f.theme ? [f.theme] : [];
+  return [f.viewport, themes.join(", ")].filter(Boolean).join(" · ") || null;
+};
 
 /** What a finding row is called by assistive technology: severity, rule, message, element, and whether it is highlighted. */
-export function findingLabel(f: Finding, highlighted: boolean): string {
-  return `${SEVERITY_WORDS[f.severity].label} finding, ${f.rule}. ${f.message}${f.selector ? ` Element ${f.selector}.` : ""}${where(f) ? ` In ${where(f)!.replace(" · ", ", ")}${f.theme ? " theme" : ""}.` : ""}${f.overridden ? " Overridden." : ""}${highlighted ? " Highlighted on the board." : ""}`;
+export function findingLabel(f: Finding | FindingRow, highlighted: boolean): string {
+  return `${SEVERITY_WORDS[f.severity].label} finding, ${f.rule}. ${f.message}${f.selector ? ` Element ${f.selector}.` : ""}${where(f) ? ` In ${where(f)!.replace(" · ", ", ")}${("themes" in f ? f.themes.length : f.theme ? 1 : 0) ? " theme" : ""}${"themes" in f && f.themes.length > 1 ? "s" : ""}.` : ""}${f.overridden ? " Overridden." : ""}${highlighted ? " Highlighted on the board." : ""}`;
 }
 
 /** Why Ready is held, and what the person's override does, for `n` open block findings. */

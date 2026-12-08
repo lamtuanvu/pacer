@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 import { callOp } from "../src/api/ops";
 import type { ProjectState } from "../src/canvas/scan";
 import { findCommand } from "../src/commands";
-import { replaceFindings, withIds } from "../src/canvas/findings";
+import { replaceFindings, storedFindings, readGate, withIds } from "../src/canvas/findings";
+import { gateRefusal } from "../src/canvas/check";
 import { canvasCmd } from "../src/commands/canvas";
 import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
@@ -423,14 +424,35 @@ test("screenshot: the service takes it, --out gets a copy, and bad flags are ref
   } finally { server.stop(true); }
 });
 
+test("acceptance2 bug 3: a rule and element that fires in both themes is one row that lists both, and every count counts rows", async () => {
+  const { ctx, id } = await fixture();
+  const state = (await callOp(ctx, "canvas.project.get", { id }, HUMAN)) as ProjectState;
+  const hash = state.boards.find(b => b.id === "a")!.hash!;
+  const both = (rule: string, selector: string) => (["light", "dark"] as const).map(theme => ({ plugin: "fx", rule, severity: "block" as const, message: `${rule} fails`, selector, viewport: "desktop" as const, theme }));
+  replaceFindings(ctx, id, "base", "a", withIds(id, "base", "a", hash, [...both("a11y.contrast", "#a"), ...both("a11y.name", "#b"),
+    { plugin: "fx", rule: "a11y.contrast", severity: "block", message: "a11y.contrast fails", selector: "#a", viewport: "desktop", theme: "dark" }]));
+  const out = (await canvasCmd(["findings", id, "--board", "a"], ctx)).out.split("\n");
+  // A notice, two rows (not four findings), and the count says rows.
+  expect(out.length).toBe(4);
+  expect(out[1]).toContain("desktop light, dark");
+  expect(out[2]).toContain("desktop light, dark");
+  expect(out[3]).toBe("2 findings (2 blocking, 0 warn, 0 info; a finding in both themes counts once)");
+  // The board's status note and the gate count the same rows.
+  const blocks = storedFindings(ctx, id, { board: "a" }).filter(f => f.severity === "block");
+  expect(blocks.length).toBe(5 - 1); // four stored: the stray dark duplicate of #a is the same finding
+  expect(gateRefusal("a", "ready", blocks)).toContain("has 2 blocking findings open");
+  expect(readGate(ctx, id, () => "k").open("base", "a", "a.html", hash)).toBe(2);
+});
+
 test("findings: lists them one line each with control sequences removed; check needs the service; the override flag needs a status", async () => {
   const { ctx, id } = await fixture();
   expect(await canvasCmd(["findings", id], ctx)).toMatchObject({ code: 0, out: "no findings" });
   const hash = ((await callOp(ctx, "canvas.project.get", { id }, HUMAN)) as ProjectState).boards.find(b => b.id === "a")!.hash!;
   replaceFindings(ctx, id, "base", "a", withIds(id, "base", "a", hash, [{ plugin: "fx", rule: "r1", severity: "block", message: "bad \u001b[2Jcolour\nsecond line", selector: "#x" }]));
   const out = (await canvasCmd(["findings", id, "--board", "a"], ctx)).out;
-  // One line per finding, after the line that says a plugin wrote them.
-  expect(out.split("\n").length).toBe(2);
+  // One line per finding, after the line that says a plugin wrote them, and a count of rows at the end.
+  expect(out.split("\n").length).toBe(3);
+  expect(out.split("\n")[2]).toBe("1 finding (1 blocking, 0 warn, 0 info; a finding in both themes counts once)");
   expect(out.split("\n")[0]).toContain("plugin fx, not from pacer or the user");
   expect(out).toContain("block");
   expect(out).toContain("fx:r1");

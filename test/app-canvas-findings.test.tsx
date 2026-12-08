@@ -331,3 +331,16 @@ test("rows that differ only by viewport or theme say so", async () => {
   expect(rows.map(r => ["phone · dark", "desktop"].find(w => text(r).includes(w)) ?? "")).toEqual(["phone · dark", "desktop", ""]);
   expect(label(rows[0]!)).toContain("phone, dark theme");
 });
+
+test("acceptance2 bug 3: a rule and element that fires in both themes is one row listing both, and the counts count rows", async () => {
+  const dark = { ...NAME, id: "f_dark", theme: "dark" as const }, light = { ...NAME, id: "f_light", theme: "light" as const };
+  const { root } = await open([light, dark, CONTRAST]);
+  expect(text(boardEl(root, "base/sign-in-a"))).toContain("2 blocking");
+  await fire(tab(root, /Findings/), "click");
+  const rows = all(root).filter(n => n.tagName === "button" && /Block finding/.test(label(n)));
+  expect(rows).toHaveLength(2);
+  const named = rows.find(r => /a11y\.name/.test(label(r)))!;
+  expect(text(named)).toContain("light, dark");
+  expect(label(named)).toContain("light, dark themes");
+  expect(text(root)).toContain("2 findings on");
+});

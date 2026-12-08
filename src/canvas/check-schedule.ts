@@ -24,24 +24,21 @@ export interface CheckScheduler {
   settled(): Promise<void>;
 }
 
-/** Whether anything of an earlier check is stored: findings, records of what was checked, overrides. */
+/** Whether findings or records of an earlier check are stored (overrides stay and are not a reason to look). */
 const hasCheckState = (ctx: Ctx, projectId: string): boolean => {
   const db = canvasDatabase(ctx);
-  return ["canvas_findings", "canvas_checks", "canvas_finding_overrides"].some(t => db.query(`SELECT 1 FROM ${t} WHERE project_id = ? LIMIT 1`).get(projectId) !== null);
+  return ["canvas_findings", "canvas_checks"].some(t => db.query(`SELECT 1 FROM ${t} WHERE project_id = ? LIMIT 1`).get(projectId) !== null);
 };
 
 /**
- * Boards that were checked while no page could render them are checked again once a page that shows the project is
- * connected: once per content (the record's key) and connection, so a page that cannot render does not make a loop.
+ * Boards that were checked while no page could render them are checked again while a page that shows the project is
+ * connected, at most once per content every `RETRY_MIN_S`. A retry that fails too (the page was busy, reloading after the
+ * edit, or slow) is tried again at the next interval, so the board never stays unverified until someone checks by hand.
  */
-const retried = new Map<string, Set<string>>();
-const retriedKey = (ctx: Ctx, projectId: string) => `${ctx.pacerHome}\0${projectId}`;
-/**
- * A tab that keeps dropping and enrolling again forgets the set above each time; this is when a content was last retried,
- * and it is kept across connections, so such a tab cannot make a recheck more often than every `RETRY_MIN_S`.
- */
+/** When a content was last retried, kept across connections, so a tab that keeps dropping and enrolling again cannot make a recheck more often than every `RETRY_MIN_S`. */
 export const RETRY_MIN_S = 60;
 const retriedAt = new Map<string, number>();
+const retriedKey = (ctx: Ctx, projectId: string) => `${ctx.pacerHome}\0${projectId}`;
 const nowS = (ctx: Ctx): number => (ctx.clock ?? (() => Math.floor(Date.now() / 1000)))();
 
 /** Checks the boards of one project that were not checked for their current content and the current plugins. One scan serves the whole pass. */
@@ -50,10 +47,10 @@ export async function checkProject(ctx: Ctx, projectId: string, stopped: () => b
   if (!project?.token) return 0;
   const checkers = projectCheckers(ctx, projectId);
   if (!checkers.length) {
-    // Nothing checks this project: what plugins found earlier goes, records included, so no board waits for a check that
+    // Nothing checks this project: what plugins found earlier goes, records included (a person's overrides stay: they hold again for the same content), so no board waits for a check that
     // will not come (a plugin was disabled, removed or refused). The remembered kinds stay: the plugin back checks again.
     setChecksApply(ctx, projectId, false);
-    if (hasCheckState(ctx, projectId)) await dropFindings(ctx, projectId);
+    if (hasCheckState(ctx, projectId)) await dropFindings(ctx, projectId, undefined, undefined, { keepOverrides: true });
     return 0;
   }
   setChecksApply(ctx, projectId, true);
@@ -63,8 +60,7 @@ export async function checkProject(ctx: Ctx, projectId: string, stopped: () => b
   const present = new Set(state.boards.map(b => `${b.view}/${b.id}`));
   // A board that is gone from a view takes what was stored for it in that view along, and nothing in another view.
   for (const f of storedBoards(ctx, projectId).filter(f => !present.has(`${f.view}/${f.board}`))) await dropFindings(ctx, projectId, f.board, f.view);
-  const unrendered = unrenderedBoards(ctx, projectId), pages = connectedPages(ctx, projectId), tried = retried.get(retriedKey(ctx, projectId)) ?? new Set<string>();
-  if (!pages) retried.delete(retriedKey(ctx, projectId));
+  const unrendered = unrenderedBoards(ctx, projectId), pages = connectedPages(ctx, projectId);
   let ran = 0;
   for (const board of state.boards) {
     if (stopped()) break;
@@ -74,12 +70,10 @@ export async function checkProject(ctx: Ctx, projectId: string, stopped: () => b
     const record = records.get(JSON.stringify([board.view, board.id]));
     if (record?.key === key && record.signature === signature) {
       const stamp = `${retriedKey(ctx, projectId)}\0${key}`, now = nowS(ctx);
-      const again = pages > 0 && unrendered.has(JSON.stringify([board.view, board.id])) && !tried.has(key) && now - (retriedAt.get(stamp) ?? -Infinity) >= RETRY_MIN_S;
+      const again = pages > 0 && unrendered.has(JSON.stringify([board.view, board.id])) && now - (retriedAt.get(stamp) ?? -Infinity) >= RETRY_MIN_S;
       if (!again) continue;
       if (retriedAt.size > 256) for (const [k, at] of retriedAt) if (now - at >= RETRY_MIN_S) retriedAt.delete(k);
       retriedAt.set(stamp, now);
-      tried.add(key);
-      retried.set(retriedKey(ctx, projectId), tried);
     }
     try { await runChecks(ctx, projectId, board.id, board.view); ran++; } catch { /* a board that cannot be read has no findings to make */ }
   }

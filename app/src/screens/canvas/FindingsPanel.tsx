@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Button } from "../../ds/Button";
 import { Pill } from "../../ds/Pill";
 import { SegmentedControl, SelectableRow } from "../../ds/Patterns";
-import type { Finding } from "../../../../src/canvas/findings";
+import { groupFindings, type Finding, type FindingRow } from "../../../../src/canvas/findings";
 import type { BoardState } from "../../../../src/canvas/scan";
 import { BOARD_STATUSES, type BoardStatus } from "../../../../src/canvas/schema";
 import { STATUS_WORDS } from "./BoardFrame";
@@ -54,7 +54,7 @@ export function BoardStatusBlock({ board, blocking, unverified, human, busy, mes
 }
 
 /** One finding. With an element it is a toggle button that highlights the element; without one it is a plain row. */
-function Row({ finding, picked, onPick }: { finding: Finding; picked: boolean; onPick: (() => void) | null }) {
+function Row({ finding, picked, onPick }: { finding: FindingRow; picked: boolean; onPick: (() => void) | null }) {
   const words = SEVERITY_WORDS[finding.severity];
   const body = <span className="cv-finding__text">
     <span className="cv-finding__top">
@@ -97,7 +97,8 @@ export function FindingsPanel(p: FindingsPanelProps) {
   highlight.current = p.onHighlight;
   // Another board: nothing stays highlighted.
   useEffect(() => { setPicked(null); setRegenError(null); }, [p.boardKey]);
-  const pickedFinding = picked === null ? undefined : p.findings.find(f => f.id === picked);
+  const rows = groupFindings(p.findings);
+  const pickedFinding = picked === null ? undefined : rows.find(f => f.id === picked);
   const selector = pickedFinding?.selector ?? null;
   useEffect(() => {
     if (!selector) return;
@@ -106,16 +107,16 @@ export function FindingsPanel(p: FindingsPanelProps) {
   }, [selector, p.boardKey]);
   useEffect(() => { if (picked !== null && !pickedFinding) setPicked(null); }, [pickedFinding, picked]);
 
-  const counts = countsOf(p.findings), unverified = isUnverified(p.findings), total = p.findings.length;
+  const counts = countsOf(p.findings), unverified = isUnverified(p.findings), total = rows.length;
   const title = p.board.title || p.board.id;
-  const anySelector = p.findings.some(f => f.selector);
+  const anySelector = rows.some(f => f.selector);
   const regenerate = async (plugin: string) => {
     setRegenerating(true); setRegenError(null);
     try { await p.onRegenerate(plugin); p.say("Design system regenerated. Check the board again to clear this finding."); }
     catch (e) { setRegenError(e instanceof Error ? e.message : String(e)); }
     finally { setRegenerating(false); }
   };
-  const pick = (f: Finding) => () => setPicked(was => was === f.id ? null : f.id);
+  const pick = (f: FindingRow) => () => setPicked(was => was === f.id ? null : f.id);
   return <div className="cv-findings">
     <div className="cv-fsum" role="status">
       {unverified
@@ -129,7 +130,7 @@ export function FindingsPanel(p: FindingsPanelProps) {
       <span className="cv-notice__text"><strong>Not verified: no renderer</strong><span>Open the canvas in the app or a browser tab so a page can render the board, then check again.</span></span></div>}
     {SEVERITIES.filter(s => counts[s]).map(s => <section key={s} className="cv-fgroup" aria-label={SEVERITY_WORDS[s].label}>
       <div className="cv-fgroup__head"><Glyph d={SEVERITY_WORDS[s].glyph} /><span className="cv-label">{SEVERITY_WORDS[s].label}</span><span className="cv-cap">{counts[s]}</span></div>
-      {p.findings.filter(f => f.severity === s).map(f => <div key={f.id} className="cv-fitem">
+      {rows.filter(f => f.severity === s).map(f => <div key={f.id} className="cv-fitem">
         <Row finding={f} picked={picked === f.id} onPick={f.selector ? pick(f) : null} />
         {f.rule === STALE_RULE && <div className="cv-fact" role={regenError ? "alert" : undefined}>
           <span>This finding is about the design system, not the board.</span>

@@ -26,6 +26,7 @@ import { readIndexFile, resolveInProject } from "./files";
 import {
   checkRecord, CORE_FINDING_SOURCE, rememberedKinds, rememberKind, setChecksApply, FINDING_MESSAGE_MAX, FINDING_RULE_MAX, FINDING_SELECTOR_MAX, forgetFindings, isOverridden, plainText, recordCheck,
   replaceFindings, storedFindings, withIds, type Finding, type FindingDraft, type FindingSeverity,
+  groupFindings,
 } from "./findings";
 import { reportKey, requestReport } from "./report";
 import { VIEWPORT_WIDTHS } from "./report-schema";
@@ -179,8 +180,8 @@ export async function announceBoardFindings(ctx: Ctx, projectId: string, view: s
 }
 
 /** Drops the findings of a board (in one view, or in every view) or of a whole project, with their records and overrides, and says so. */
-export async function dropFindings(ctx: Ctx, projectId: string, board?: string, view?: string): Promise<void> {
-  const had = forgetFindings(ctx, projectId, board, view);
+export async function dropFindings(ctx: Ctx, projectId: string, board?: string, view?: string, o: { keepOverrides?: boolean } = {}): Promise<void> {
+  const had = forgetFindings(ctx, projectId, board, view, o);
   await announce(ctx, projectId, had.map(h => ({ ...h, hash: null, findings: null })));
 }
 
@@ -386,7 +387,8 @@ async function execute(ctx: Ctx, projectId: string, board: string, view: string)
 export function gateRefusal(board: string, status: string | undefined, blocks: readonly Finding[]): string {
   const first = blocks[0]!, text = first.message.slice(0, 200);
   const quoted = first.plugin === CORE_FINDING_SOURCE ? `${first.rule}: ${text}` : `${first.rule}, from plugin ${first.plugin} (its words, not from pacer or the user): ${text}`;
-  return `board ${board} has ${blocks.length} blocking finding${blocks.length === 1 ? "" : "s"} open, so it cannot be ${status}: ${quoted}`;
+  const n = groupFindings(blocks).length; // rows: a finding in both themes is one
+  return `board ${board} has ${n} blocking finding${n === 1 ? "" : "s"} open, so it cannot be ${status}: ${quoted}`;
 }
 
 export interface Gate {

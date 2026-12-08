@@ -825,7 +825,7 @@ export const canvasOps: Record<string, OpDef> = {
         // A few at a time: each waits for a page and for the plugins.
         for (let i = 0; i < targets.length; i += 3) await Promise.all(targets.slice(i, i + 3).map(b => runChecks(ctx, p.id, b.id, b.view)));
       } else {
-        await dropFindings(ctx, p.id);
+        await dropFindings(ctx, p.id, undefined, undefined, { keepOverrides: true });
       }
       const shown = new Set(targets.map(b => `${b.view}/${b.id}`));
       return { checked: checkers.length ? targets.length : 0, checkers, findings: markOverridden(ctx, p.id, listFindings(ctx, p.id).filter(f => shown.has(`${f.view}/${f.board}`))) };
