@@ -28,7 +28,6 @@ use std::{
 
 const CHANGED: &str = "Executor settings changed. Reload saved settings.";
 const SETTINGS_CONFLICT: &str = "Your settings changed while they were being updated. Try again.";
-const MIGRATION_FAILED: &str = "Your settings file could not be updated to the current format. Check the settings and backup file, then try again.";
 const FORWARDED: &str = "runner.models.set model check requires the forwarded operation";
 
 /// One executor's requested default and declarations, Zod-parsed.
@@ -216,7 +215,7 @@ fn read_models(ctx: &Ctx, p: &Params) -> Result<Value, CoreError> {
 
 /// `ensureAccounts`: migrate a legacy strategy (with its backup), then refuse
 /// any other change since the revision was read.
-fn prepare(ctx: &Ctx, path: &Path, text: &str, legacy: bool) -> Result<String, CoreError> {
+fn prepare(ctx: &Ctx, path: &Path, text: &str) -> Result<String, CoreError> {
     let migrated = match ensure_migrated(&ctx.pacer_home) {
         Ok(migrated) => migrated.is_some(),
         Err(error) => {
@@ -228,8 +227,6 @@ fn prepare(ctx: &Ctx, path: &Path, text: &str, legacy: bool) -> Result<String, C
                     || message.contains("changed during migration")
                 {
                     conflict(SETTINGS_CONFLICT)
-                } else if legacy {
-                    invalid(MIGRATION_FAILED)
                 } else {
                     internal(message)
                 },
@@ -350,7 +347,7 @@ async fn save_models(ctx: &Ctx, p: Params) -> Result<Value, CoreError> {
         let provider = provider_name(&s, &s["runners"][&runner]);
         let models = validate_runner_models(provider, &list, &default, &models, &mut warnings)
             .map_err(refused)?;
-        let source = prepare(ctx, &path, &text, s["legacy"] == true)?;
+        let source = prepare(ctx, &path, &text)?;
         let planned = [Entry {
             id: runner,
             default,
@@ -398,7 +395,7 @@ async fn save_many(ctx: &Ctx, p: Params) -> Result<Value, CoreError> {
             let id = editable(&s, &entry.id)?;
             planned.push(Entry { id, ..entry });
         }
-        let source = prepare(ctx, &path, &text, s["legacy"] == true)?;
+        let source = prepare(ctx, &path, &text)?;
         write(ctx, &source, &planned)?;
         reset_endpoint_states(ctx, &s, &planned);
         let (revision, runners) = saved(ctx, &path, &planned, &mut warnings)?;

@@ -72,3 +72,28 @@ fn held_key_refuses_a_second_edit_of_the_same_setting() {
     let other = json!({"key": "pacing.order", "value": ["codex"]});
     assert!(config_set(&plain, &other).is_ok());
 }
+
+#[test]
+fn orca_backend_with_the_core_off_warns_that_tasks_run_directly() {
+    let (_dir, plain) = ctx(&[]);
+    pacer_foundation::core_off::set_off(true);
+    let result = config_set(
+        &plain,
+        &json!({"key": "execution.backend", "value": "orca"}),
+    );
+    pacer_foundation::core_off::set_off(false);
+    let result = result.unwrap();
+    assert_eq!(result["value"], "orca");
+    assert!(
+        result["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("tasks run directly")
+    );
+    let direct = config_set(
+        &plain,
+        &json!({"key": "execution.backend", "value": "direct"}),
+    )
+    .unwrap();
+    assert!(direct.get("warnings").is_none());
+}

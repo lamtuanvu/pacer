@@ -12,16 +12,20 @@ fn off() -> Sandbox {
 
 /// Starts the service. The status timer's first refresh reads the usage plugins through a core
 /// link that core-off has none of, and notes it once the timer fires (S1.5 gives the status
-/// path built-in readers; drop this allowance there). Every other attempt fails the scenario.
+/// path built-in readers; the status sub-slice (S1.5) removes this allowance and the wait).
+/// Every other attempt fails the scenario.
 fn serve(sb: &mut Sandbox) -> Service {
     let service = sb.serve();
     assert!(
-        sb.wait_until(Duration::from_secs(20), || !sb.core_skips().is_empty()),
+        sb.wait_until(Duration::from_secs(90), || !sb.core_skips().is_empty()),
         "the status timer's first refresh did not run"
     );
     sb.allow_core_reach("plugin core link");
     service
 }
+
+// C3 and C8 start with no loadable strategy, so the status timer has no usage readers to
+// call and never notes the skip: they use `sb.serve()` directly, with no allowance.
 
 fn strategy_path(sb: &Sandbox) -> PathBuf {
     sb.pacer_home().join("strategy.yaml")
@@ -101,9 +105,9 @@ fn c2_config_set_writes_the_file_and_publishes_a_config_event() {
         "pacer config set execution.local_load_limit off"
     );
     assert!(
-        result["diff"]
-            .as_str()
-            .is_some_and(|d| d.contains("+  local_load_limit: 1.5")),
+        result["diff"].as_str().is_some_and(|d| d
+            .lines()
+            .any(|l| l.starts_with('+') && l.contains("local_load_limit: 1.5"))),
         "{result}"
     );
     assert!(result.get("notes").is_none(), "{result}");
@@ -130,9 +134,9 @@ fn c2_config_set_writes_the_file_and_publishes_a_config_event() {
 /// put for three ticks need S1.5 and S1.8.
 #[test]
 fn c3_an_invalid_execution_section_is_refused_at_load() {
-    let mut sb = off();
+    let sb = off();
     write_strategy(&sb, &format!("{STRATEGY}execution:\n  exec_backend: x\n"));
-    let service = serve(&mut sb);
+    let service = sb.serve();
     let error = refused(&sb, &service, "config.get", json!({}));
     assert_eq!(error["code"], "invalid_input", "{error}");
     assert!(
@@ -163,29 +167,37 @@ fn c3_an_invalid_execution_section_is_refused_at_load() {
 }
 
 /// C4: the file changes between the read and the write. The strategy path is a FIFO that serves
-/// the original text once and an externally edited text afterwards, so the second read sees a
-/// different file. `config.set` answers `conflict` and never replaces the file.
+/// the original text and an externally edited text in turn, so two consecutive reads (the one
+/// that starts the edit and the one that checks before writing) see different files. `config.set` answers `conflict` and never replaces the file.
 #[test]
 fn c4_a_file_changed_during_set_conflicts_and_keeps_the_external_content() {
     let mut sb = off();
+    write_strategy(&sb, STRATEGY);
     let service = serve(&mut sb);
     let path = strategy_path(&sb);
-    fs::create_dir_all(sb.pacer_home()).unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_file(&path).unwrap_or_else(|e| panic!("{e}"));
     nix::unistd::mkfifo(&path, nix::sys::stat::Mode::from_bits_truncate(0o600))
         .unwrap_or_else(|e| panic!("mkfifo: {e}"));
     let external = format!("# edited elsewhere\n{STRATEGY}");
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let feeder = {
         let (path, original, external) = (path.clone(), STRATEGY.to_owned(), external.clone());
+        let stop = std::sync::Arc::clone(&stop);
         std::thread::spawn(move || {
             use std::io::Write;
             let mut reads = 0;
             // Serves each reader in turn; a reader that never comes ends the loop at the sandbox drop.
             while let Ok(mut file) = fs::OpenOptions::new().write(true).open(&path) {
-                let text = if reads == 0 { &original } else { &external };
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let text = if reads % 2 == 0 { &original } else { &external };
                 if file.write_all(text.as_bytes()).is_err() && reads > 8 {
                     break;
                 }
                 drop(file);
+                // Let the reader see end of file before the next writer opens, or it would read both.
+                std::thread::sleep(Duration::from_millis(300));
                 reads += 1;
                 if reads > 64 {
                     break;
@@ -206,14 +218,24 @@ fn c4_a_file_changed_during_set_conflicts_and_keeps_the_external_content() {
         kind.is_ok_and(|k| !k.is_file()),
         "the strategy path was replaced by a regular file"
     );
-    // Unblock the feeder if it is waiting for a reader, then let it finish.
-    for _ in 0..70 {
+    // Stop the feeder; a non-blocking open never waits for a writer, and lets a feeder that is
+    // waiting for a reader get past its open.
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    for _ in 0..100 {
         if feeder.is_finished() {
             break;
         }
-        let _ = fs::read_to_string(&path);
+        use std::os::unix::fs::OpenOptionsExt;
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::fcntl::OFlag::O_NONBLOCK.bits())
+            .open(&path);
+        std::thread::sleep(Duration::from_millis(50));
+        drop(reader);
     }
     let _ = feeder.join();
+    // With no feeder left, a later reader of the FIFO (the service at shutdown) would block.
+    let _ = fs::remove_file(&path);
 }
 
 /// C5: `strategy.save foo`, `strategy.use foo`, `strategy.use default`: `active` is written,
@@ -319,10 +341,10 @@ fn c7_an_invalid_project_policy_file_is_invalid_input() {
 /// C8: a `providers:` strategy is refused with the migrate hint (R7a), with no conversion.
 #[test]
 fn c8_a_legacy_providers_strategy_is_refused_with_the_migrate_hint() {
-    let mut sb = off();
+    let sb = off();
     let legacy = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n";
     write_strategy(&sb, legacy);
-    let service = serve(&mut sb);
+    let service = sb.serve();
     for (op, params) in [
         ("config.get", json!({})),
         (

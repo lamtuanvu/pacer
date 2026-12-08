@@ -117,20 +117,23 @@ pub fn syncs_endpoints(op: &str) -> bool {
     )
 }
 
-/// Whether `op` must reach the endpoint plugin bridge to complete. The S1 config ops sync it
-/// when a core is attached and otherwise have nothing to sync.
+/// Whether `op` must reach the endpoint plugin bridge to complete. The S1 config ops have
+/// nothing to sync only when the core is switched off (there is no endpoint plugin to inform;
+/// the next core start reads the strategy). With a core expected and unreachable they still fail
+/// as `unavailable`, so no write leaves an endpoint out of sync unannounced.
 pub fn endpoint_sync_required(op: &str) -> bool {
     syncs_endpoints(op)
-        && !matches!(
-            op,
-            "runner.set"
-                | "runner.reorder"
-                | "runner.remove"
-                | "routing.set"
-                | "runner.models.set"
-                | "runner.models.set_many"
-                | "dispatch.tierTargets.set"
-        )
+        && !(pacer_foundation::core_off::is_off()
+            && matches!(
+                op,
+                "runner.set"
+                    | "runner.reorder"
+                    | "runner.remove"
+                    | "routing.set"
+                    | "runner.models.set"
+                    | "runner.models.set_many"
+                    | "dispatch.tierTargets.set"
+            ))
 }
 
 #[allow(clippy::result_large_err)]

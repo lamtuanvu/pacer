@@ -175,3 +175,13 @@ fn named_reads_keep_yaml_and_isolate_invalid_entries() {
     );
     assert_eq!(list[2]["description"], "A work plan");
 }
+
+#[test]
+fn the_shipped_example_strategy_loads() {
+    let text = include_str!("../../../examples/strategy.yaml");
+    let strategy =
+        pacer_config::Strategy::parse(text, std::path::Path::new("strategy.yaml"), "default")
+            .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(strategy.planner.agent, "claude-code");
+    assert_eq!(strategy.routed(None).len(), 5);
+}

@@ -1,13 +1,13 @@
 # pacer starter strategy. Copy to ~/.pacer/strategy.yaml and edit.
 planner: claude-code
 
-providers:
-  claude-code: { usage: quota }
-  codex:       { usage: quota, allow_paid: false }   # never spend Codex credits
-  cursor:      { usage: reactive, cooldown: 6h, model: auto }   # Cursor Free plan only allows the Auto model
-  agy:         { usage: reactive, cooldown: 6h }
-  byteplus:    { via: opencode, model: coding-plan/dola-seed-2.0-code, usage: quota, quota_source: arkcli }
-  local:       { via: opencode, model: lmstudio/qwen3.6-35b-a3b, usage: unmetered }
+accounts:
+  claude-code: { kind: claude, usage: quota }
+  codex:       { kind: codex, usage: quota, allow_paid: false }   # never spend Codex credits
+  cursor:      { kind: cursor, usage: reactive, cooldown: 6h, model: auto }   # Cursor Free plan only allows the Auto model
+  agy:         { kind: agy, usage: reactive, cooldown: 6h }
+  byteplus:    { kind: endpoint, model: coding-plan/dola-seed-2.0-code, usage: quota, quota_source: arkcli }
+  local:       { kind: endpoint, model: lmstudio/qwen3.6-35b-a3b, usage: unmetered }
 
 pacing:
   policy: priority
@@ -15,4 +15,4 @@ pacing:
   planner_reserve: 15
 
 routing:
-  - default: [codex, cursor, agy, byteplus, local]
+  - default: [codex, cursor, agy, opencode#byteplus, opencode#local]
