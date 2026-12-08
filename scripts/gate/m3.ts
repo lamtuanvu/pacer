@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Glob } from "bun";
-import { forwardTerms, GateError, unclassifiedSinks } from "./forward-terms";
+import { forwardTerms, GateError, maskRust, unclassifiedSinks } from "./forward-terms";
 
 export type RowId =
   | "selective" | "forward_terms" | "forward_unclassified" | "proxy_forward" | "internal_http" | "internal_stdio"
@@ -216,13 +216,63 @@ function forwardUnclassified(root: string): Counted {
   return perHit(unclassifiedSinks(root, rustNonTest).map(({ file, line, text }) => ({ file, line, text })));
 }
 
+/** Body offsets `[open, close]` of the `{ }` block starting at the first `{` at or after `from`, in masked text. */
+function braceBlock(text: string, from: number): [number, number] | null {
+  const open = text.indexOf("{", from);
+  if (open < 0) return null;
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}" && --depth === 0) return [open, i];
+  }
+  return null;
+}
+
+/**
+ * The count is the `proxy::forward(` call form, so indirections that would hide a forward are errors, not counts:
+ * importing `forward` or `proxy::*` or aliasing `proxy`, a wrapper of `forward` inside proxy.rs, and a
+ * `macro_rules!` body naming `proxy::forward`. `masked` is the file with comments, strings and test items blanked.
+ */
+function proxyIndirections(file: string, masked: string): string | null {
+  for (const m of masked.matchAll(/\buse\s+([^;]+);/g)) {
+    const use = m[1]!.replace(/\s+/g, " ");
+    if (/\bproxy\s*::\s*(?:\*|forward\b|\{[^;]*\b(?:forward|self\s+as)\b)/.test(use) || /\bproxy\s+as\b/.test(use)) {
+      return `${file}: \`use ${use}\` imports forward from proxy or aliases the module; call it as \`proxy::forward(\` so the gate can count it`;
+    }
+  }
+  for (const m of masked.matchAll(/\bmacro_rules!\s+\w+/g)) {
+    const block = braceBlock(masked, m.index! + m[0].length);
+    if (block && /\bproxy\s*::\s*forward\b/.test(masked.slice(block[0], block[1]))) {
+      return `${file}: a macro_rules! body names proxy::forward; call it as \`proxy::forward(\` outside macros so the gate can count it`;
+    }
+  }
+  if (/(^|\/)proxy\.rs$/.test(file)) {
+    for (const m of masked.matchAll(/\bfn\s+(\w+)/g)) {
+      if (m[1] === "forward") continue;
+      const block = braceBlock(masked, m.index!);
+      if (block && !masked.slice(m.index!, block[0]).includes(";") && /(?<![\w:.])forward\s*\(/.test(masked.slice(block[0], block[1]))) {
+        return `${file}: fn ${m[1]} wraps forward; call proxy::forward( at each site so the gate can count it`;
+      }
+    }
+  }
+  return null;
+}
+
 function proxyForward(root: string): Counted {
   const hits: Hit[] = [];
   const files = rustFiles(root, "crates/**/src/**/*.rs");
   for (const { file, text } of files) {
-    eachLine(text, (line, n) => {
-      for (const _ of line.matchAll(/proxy::forward\(/g)) hits.push({ file, line: n, text: line.trim() });
-    });
+    const masked = maskRust(text);
+    const banned = proxyIndirections(file, masked);
+    if (banned) throw new GateError(`proxy_forward: ${banned}`);
+    const lines = text.split("\n");
+    const starts: number[] = [0];
+    for (let i = 0; i < masked.length; i++) if (masked[i] === "\n") starts.push(i + 1);
+    for (const m of masked.matchAll(/proxy::forward\s*\(/g)) {
+      let line = starts.findIndex((st, i) => st <= m.index! && (starts[i + 1] ?? Infinity) > m.index!);
+      line = line < 0 ? 0 : line;
+      hits.push({ file, line: line + 1, text: (lines[line] ?? "").trim() });
+    }
   }
   return perFileHit(hits, files.length);
 }
@@ -266,7 +316,7 @@ function stdioTsMethods(root: string): Counted {
 
 function coreBridgeSync(root: string): Counted {
   if (!existsSync(join(root, "crates/core-bridge/src"))) return absent();
-  const hits = listFiles(root, ["crates/core-bridge/src/*_sync.rs"]).map(file => ({ file, line: 1, text: file.split("/").pop()! }));
+  const hits = listFiles(root, ["crates/core-bridge/src/**/*_sync.rs"]).map(file => ({ file, line: 1, text: file.split("/").pop()! }));
   return perHit(hits);
 }
 
@@ -333,10 +383,12 @@ function bundledTs(root: string): Counted {
   const file = "plugins/bundled.ts";
   const source = readText(root, file);
   if (source === null) return absent();
+  const lines = source.split("\n");
   const hits: Hit[] = [];
-  eachLine(source, (line, n) => {
-    for (const _ of line.matchAll(/main:\s*\(\)\s*=>\s*import\(/g)) hits.push({ file, line: n, text: line.trim() });
-  });
+  for (const m of source.matchAll(/main:\s*(?:async\s*)?\(\)\s*=>\s*(?:await\s+)?import\(/g)) {
+    const line = source.slice(0, m.index!).split("\n").length;
+    hits.push({ file, line, text: (lines[line - 1] ?? "").trim() });
+  }
   return perHit(hits);
 }
 

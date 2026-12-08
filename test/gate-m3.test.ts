@@ -370,6 +370,50 @@ test("a stdio door whose Core writer cannot be identified is an error", () => {
   expect(rowOf(root, "forward_terms").error).toContain("stdio_proxy.rs");
 });
 
+// proxy_forward counts the `proxy::forward(` call form; indirections that would hide a forward are errors.
+const SITE = "async fn h(){ return proxy::forward(r).await; }\n";
+const proxyTree = (mod: string, extra: Record<string, string> = {}) => tree({ "crates/server/src/serve/mod.rs": mod, ...extra });
+
+test("proxy_forward counts whitespace-tolerant calls across lines", () => {
+  expect(count(proxyTree("fn a(){ proxy::forward (r); proxy::forward\n(r); }\n// proxy::forward(x)\nlet s = \"proxy::forward(\";\n"), "proxy_forward")).toBe(2);
+});
+
+test("proxy_forward is an error for imports of forward, aliases and globs of proxy", () => {
+  for (const use of [
+    "use proxy::forward;", "use crate::serve::proxy::forward as fwd;", "use proxy::{unavailable, forward};",
+    "use super::proxy::*;", "use super::proxy as p;", "use super::proxy::{self as p};", "use super::{proxy as p, auth};",
+  ]) {
+    const root = proxyTree(`${use}\n${SITE}`);
+    expect(rowOf(root, "proxy_forward").error).toContain("proxy::forward(");
+    expect(main(["--report", "--root", root])).toBe(1);
+  }
+  expect(rowOf(proxyTree(`use super::proxy;\nuse proxy::unavailable;\n${SITE}`), "proxy_forward").error).toBeUndefined();
+});
+
+test("proxy_forward is an error for a wrapper of forward in proxy.rs and for a macro naming proxy::forward", () => {
+  const wrapper = proxyTree(SITE.replace("proxy::forward(", "proxy::forward_core("), {
+    "crates/server/src/serve/proxy.rs": "pub async fn forward(r: R) {}\npub async fn forward_core(r: R) { if x { return unavailable(false); } forward(r).await }\n",
+  });
+  expect(rowOf(wrapper, "proxy_forward").error).toContain("forward_core wraps forward");
+  const macro = proxyTree("macro_rules! fwd { ($r:expr) => { proxy::forward($r) }; }\nasync fn h(){ fwd!(r) }\n");
+  expect(rowOf(macro, "proxy_forward").error).toContain("macro_rules!");
+  const fine = proxyTree(SITE, { "crates/server/src/serve/proxy.rs": "pub async fn forward(r: R) { helper(r) }\npub fn unavailable(a: bool) {}\n" });
+  expect(rowOf(fine, "proxy_forward").error).toBeUndefined();
+});
+
+test("a new forward through an aliased import cannot hide: the row errors and --ratchet fails", () => {
+  const root = repo();
+  commit(root, "doors", { "crates/server/src/serve/mod.rs": SITE });
+  git(root, "branch", "-f", "main", "HEAD");
+  commit(root, "hidden forward", { "crates/server/src/serve/mod.rs": SITE + "use proxy::forward as send_core;\nasync fn g(){ send_core(r).await }\n" });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
+});
+
+test("core_bridge_sync finds nested files and bundled_ts tolerates async and a line break", () => {
+  expect(count(tree({ "crates/core-bridge/src/a_sync.rs": "", "crates/core-bridge/src/x/b_sync.rs": "" }), "core_bridge_sync")).toBe(2);
+  expect(count(tree({ "plugins/bundled.ts": 'x({main: async () => import("./a")}, {main: () =>\n  import("./b")}, {main: () => import("./c")})\n' }), "bundled_ts")).toBe(3);
+});
+
 test("--ratchet needs --against, and --against needs --ratchet", () => {
   const root = tree({});
   expect(main(["--ratchet", "--root", root])).toBe(2);
