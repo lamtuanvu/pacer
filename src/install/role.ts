@@ -9,6 +9,9 @@ import { isTaskId } from "../tasks/store";
 import type { Ctx } from "../types";
 import { isObj } from "../util";
 
+/** A planner-delegated executor: an executor session with no work grant. Its client may not use the operator token, so its canvas work runs in its own process, under its scope. */
+export const inProcessExecutor = (ctx: Ctx): boolean => isExecutorSession(ctx) && !ctx.env.PACER_WORK_GRANT;
+
 /** Third role: the run's orchestrator turn (Phase 2). Not an executor. */
 export function isOrchestratorSession(ctx: Ctx): boolean {
   return ctx.env.PACER_ROLE === "orchestrator";

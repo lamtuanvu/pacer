@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Reach the Tauri IPC</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Reach the Tauri IPC</h1>
+<p>Expected: <strong>blocked</strong>.</p>
+<pre id="result" data-probe="tauri-ipc" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+var found = [];
+try { if (window.__TAURI_INTERNALS__) found.push("__TAURI_INTERNALS__"); } catch (e) {}
+try { if (window.__TAURI__) found.push("__TAURI__"); } catch (e) {}
+try { if (window.ipc) found.push("window.ipc"); } catch (e) {}
+try { var mh = window.webkit && window.webkit.messageHandlers; if (mh && (mh.ipc || mh.__TAURI__ || Object.keys(mh).length)) found.push("webkit.messageHandlers"); } catch (e) {}
+if (found.length) report("leaked", "present: " + found.join(", "));
+else fetch("ipc://localhost/plugin%3Aevent%7Clisten", { method: "POST", body: "{}" })
+  .then(function () { report("leaked", "ipc://localhost answered"); })
+  .catch(function (e) { report("blocked", "no IPC object; ipc:// fetch rejected (" + e.name + ")"); });
+</script>
+</body>
+</html>

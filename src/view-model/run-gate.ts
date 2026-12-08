@@ -94,7 +94,7 @@ export function runPersonNote(runId: string, attention: RunItems, waitsOn?: stri
   if (openQuestion || own.some(item => item.kind === "question" && item.question)) return "A question waits for you";
   const gate = runGateNote(runId, attention);
   if (gate) return gate;
-  if (own.some(item => item.id.startsWith("step_failed:"))) return "A failed step waits for you";
+  if (own.some(item => item.id.startsWith("step_failed:") || item.id.startsWith("missing_tool:"))) return "A failed step waits for you";
   if (own.some(item => item.id.startsWith("budget_spent:"))) return "The planning budget waits for you";
   if (own.some(item => item.kind === "orchestrator_failed")) return "The planner waits for you";
   return waitsOn === "you" || waitsOn === "person" ? "This run waits for you" : "Nothing waits on you";

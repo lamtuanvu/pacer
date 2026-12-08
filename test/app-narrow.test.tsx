@@ -16,12 +16,13 @@ const repo = "github.com/acme/api";
 const state = { ...initialState(), snapshot, connected: true, features: { ...initialState().features, readModel: true } };
 const runner = createActionRunner({ call: async <T,>() => ({} as T), waitFor: async () => true, refetch: () => {}, navigate: () => {} });
 const route = (hash: string) => resolveRoute(hash) as Route;
+const ROOMY_MEDIA = "(min-width: 1100px)";
 function atWidth<T>(width: number, run: () => T): T {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
-  // The shell asks only for its narrow breakpoint and the side-panel width.
+  // The shell asks only for its narrow breakpoint, the side-panel width and the width with room for a chat between both panels.
   Object.defineProperty(globalThis, "window", { configurable: true, value: { matchMedia: (query: string) => {
-    expect([NARROW_MEDIA, PANEL_MEDIA]).toContain(query);
-    return { matches: query === NARROW_MEDIA ? width <= 560 : width >= 768 };
+    expect([NARROW_MEDIA, PANEL_MEDIA, ROOMY_MEDIA]).toContain(query);
+    return { matches: query === NARROW_MEDIA ? width <= 560 : width >= (query === ROOMY_MEDIA ? 1100 : 768) };
   } } });
   try { return run(); } finally {
     if (previous) Object.defineProperty(globalThis, "window", previous);

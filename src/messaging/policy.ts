@@ -30,7 +30,9 @@ export function effectivePolicy(ctx: Ctx, o: { repo?: string; root?: string } = 
   const rootTask = o.root && taskOf(o.root) ? readTask(ctx, taskOf(o.root)!) : null;
   const tree = rootTask?.messaging;
   const project = readProjectMessaging(ctx);
-  const repo = rootTask?.repo?.key ?? o.repo;
+  // An explicit repo is the caller's chosen project key (a run stores one at
+  // creation). Messaging callers omit it and keep the root task's key.
+  const repo = o.repo ?? rootTask?.repo?.key;
   const projectEntry = repo && Object.hasOwn(project.data.projects, repo) ? project.data.projects[repo] : undefined;
   if (projectEntry?.max_turns) config = { ...config, tree: { ...config.tree, max_turns: projectEntry.max_turns } };
   if (projectEntry?.liveness) config = { ...config, liveness: { ...config.liveness, ...projectEntry.liveness } };

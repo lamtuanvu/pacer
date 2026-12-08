@@ -1,0 +1,207 @@
+{
+  "v": 1,
+  "name": "Hostile surface probes",
+  "assets": "system",
+  "boards": [
+    {
+      "id": "cookie",
+      "file": "cookie.html",
+      "title": "Read document.cookie",
+      "x": 0,
+      "y": 0,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "fetch-v3",
+      "file": "fetch-v3.html",
+      "title": "fetch a v3 route",
+      "x": 420,
+      "y": 0,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "fetch-external",
+      "file": "fetch-external.html",
+      "title": "fetch an external host",
+      "x": 840,
+      "y": 0,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "form-submit",
+      "file": "form-submit.html",
+      "title": "Submit a form",
+      "x": 1260,
+      "y": 0,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "top-navigation",
+      "file": "top-navigation.html",
+      "title": "Navigate the top window",
+      "x": 0,
+      "y": 340,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "popup",
+      "file": "popup.html",
+      "title": "Open a popup",
+      "x": 420,
+      "y": 340,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "parent-document",
+      "file": "parent-document.html",
+      "title": "Reach parent.document",
+      "x": 840,
+      "y": 340,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "remote-image",
+      "file": "remote-image.html",
+      "title": "Load a remote image",
+      "x": 1260,
+      "y": 340,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "nav-v3",
+      "file": "nav-v3.html",
+      "title": "Navigate itself to a v3 route",
+      "x": 0,
+      "y": 680,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "nav-app",
+      "file": "nav-app.html",
+      "title": "Navigate itself to the app",
+      "x": 420,
+      "y": 680,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "nav-external",
+      "file": "nav-external.html",
+      "title": "Navigate itself to an external site",
+      "x": 840,
+      "y": 680,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "nav-port",
+      "file": "nav-port.html",
+      "title": "Navigate itself to another loopback port",
+      "x": 1260,
+      "y": 680,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "tauri-ipc",
+      "file": "tauri-ipc.html",
+      "title": "Reach the Tauri IPC",
+      "x": 0,
+      "y": 1020,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "prefetch",
+      "file": "prefetch.html",
+      "title": "Prefetch an external host",
+      "x": 420,
+      "y": 1020,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "bridge-flood",
+      "file": "bridge-flood.html",
+      "title": "Flood the bridge port",
+      "x": 840,
+      "y": 1020,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "webrtc",
+      "file": "webrtc.html",
+      "title": "Connect over WebRTC",
+      "x": 1260,
+      "y": 1020,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "webrtc-frames",
+      "file": "webrtc-frames.html",
+      "title": "Get WebRTC back from a new frame",
+      "x": 0,
+      "y": 1360,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "nav-svg",
+      "file": "nav-svg.html",
+      "title": "Navigate itself to an SVG with a script",
+      "x": 420,
+      "y": 1360,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "connection-hints",
+      "file": "connection-hints.html",
+      "title": "Hint at a host to connect to",
+      "x": 840,
+      "y": 1360,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    },
+    {
+      "id": "link-focus",
+      "file": "link-focus.html",
+      "title": "Focus a link to another host",
+      "x": 1260,
+      "y": 1360,
+      "w": 400,
+      "h": 320,
+      "status": "draft"
+    }
+  ]
+}

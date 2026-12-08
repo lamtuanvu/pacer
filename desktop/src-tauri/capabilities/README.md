@@ -30,3 +30,5 @@ event cursor in Rust memory; a changed service identity or rewound snapshot
 resets it and broadcasts one resync.
 
 The main window also holds `allow-menu-set-enabled` with `core:event:allow-listen` and `core:event:allow-unlisten`, so the page can report command availability to the native macOS menu and receive its command and route events (step 7, #590). The tray window does not.
+
+The CSP lets the main window frame only `http://127.0.0.1:*/canvas-preview/` (canvas board previews, SEC-8). That frame is a separate, sandboxed origin: it receives no capability and no IPC, and no capability here lists a remote or loopback URL scope.

@@ -3,8 +3,8 @@ use pacer_foundation::{Ctx, fsutil::write_json_atomic};
 use pacer_read_model::{
     ActiveCounts, ActiveSession,
     tasks::{
-        TaskListOptions, api_task_page, api_tasks, select_task_list, task_list_page,
-        visible_task_state,
+        TaskListOptions, api_task_page, api_tasks, select_task_list, snapshot_task_views,
+        task_list_page, visible_task_state,
     },
 };
 use pacer_store::TaskStore;
@@ -396,4 +396,241 @@ fn task_list_page_loops_past_hidden_engine_owned_rows() {
     .unwrap();
     assert_eq!(page2["tasks"].as_array().unwrap().len(), 1, "page2={page2}");
     assert!(page2["next"].is_null());
+}
+
+fn page_ids(page: &Value) -> Vec<String> {
+    page["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn task_list_and_snapshot_hide_run_step_tasks_unless_requested() {
+    let (_dir, ctx) = home();
+    let ordinary = task("t-20261101-000010-a10f", "done", 40.0, "repo-a", "/repo-a");
+    let mut marked = task(
+        "t-20261101-000009-b20f",
+        "queued",
+        30.0,
+        "repo-a",
+        "/repo-a",
+    );
+    marked["workflowStep"] = json!(true);
+    let stepped = task(
+        "t-20261101-000008-c30f",
+        "queued",
+        20.0,
+        "repo-a",
+        "/repo-a",
+    );
+    let child = task("t-20261101-000007-d40f", "done", 15.0, "repo-a", "/repo-a");
+    let mut retry = task("t-20261101-000006-e50f", "done", 12.0, "repo-a", "/repo-a");
+    retry["retryOf"] = json!("t-20261101-000009-b20f");
+    let mut root = task("t-20261101-000005-f60f", "done", 11.0, "repo-a", "/repo-a");
+    root["kind"] = json!("workflow-root");
+    for row in [&ordinary, &marked, &stepped, &child, &retry, &root] {
+        write_task(&ctx, row);
+    }
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    store
+        .connection()
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE workflow_steps(run_id TEXT, step_id TEXT, attempt INTEGER, branch TEXT, task_id TEXT, status TEXT, started_at REAL);
+             INSERT INTO workflow_steps VALUES ('run_test','one',1,'','t-20261101-000008-c30f','running',1);
+             CREATE TABLE work_nodes(task_id TEXT PRIMARY KEY, parent_id TEXT, root_id TEXT NOT NULL, depth INTEGER NOT NULL, options TEXT NOT NULL, dependencies TEXT NOT NULL DEFAULT '[]');
+             INSERT INTO work_nodes(task_id, parent_id, root_id, depth, options) VALUES ('t-20261101-000007-d40f','t-20261101-000009-b20f','t-20261101-000009-b20f',1,'{}');",
+        )
+        .unwrap();
+    let hidden = page_ids(
+        &task_list_page(
+            &ctx,
+            &ActiveCounts::default(),
+            &mut store,
+            &TaskListOptions {
+                limit: Some(20),
+                ..TaskListOptions::default()
+            },
+            &alive,
+        )
+        .unwrap(),
+    );
+    assert_eq!(hidden, vec!["t-20261101-000010-a10f"]);
+    let shown = page_ids(
+        &task_list_page(
+            &ctx,
+            &ActiveCounts::default(),
+            &mut store,
+            &TaskListOptions {
+                limit: Some(20),
+                include_run_steps: true,
+                ..TaskListOptions::default()
+            },
+            &alive,
+        )
+        .unwrap(),
+    );
+    for id in [
+        "t-20261101-000010-a10f",
+        "t-20261101-000009-b20f",
+        "t-20261101-000008-c30f",
+        "t-20261101-000007-d40f",
+        "t-20261101-000006-e50f",
+    ] {
+        assert!(shown.contains(&id.to_string()), "missing {id} in {shown:?}");
+    }
+    assert!(!shown.iter().any(|id| id == "t-20261101-000005-f60f"));
+    let records = vec![ordinary, marked, stepped, child, retry, root];
+    let views =
+        snapshot_task_views(&ctx, &ActiveCounts::default(), &records, &mut store, &alive).unwrap();
+    let listed = page_ids(&json!({"tasks": views.listed}));
+    let including = page_ids(&json!({"tasks": views.including_run_steps}));
+    assert_eq!(listed, vec!["t-20261101-000010-a10f"]);
+    assert!(including.len() > listed.len());
+    assert!(!including.iter().any(|id| id.ends_with("f60f")));
+    for id in [
+        "t-20261101-000009-b20f",
+        "t-20261101-000008-c30f",
+        "t-20261101-000007-d40f",
+        "t-20261101-000006-e50f",
+    ] {
+        let row = views
+            .including_run_steps
+            .iter()
+            .find(|t| t["id"] == id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        assert_eq!(row["runStep"], json!(true), "{id}");
+    }
+    assert!(views.listed.iter().all(|t| t.get("runStep").is_none()));
+}
+
+#[test]
+fn task_list_pages_past_a_full_page_of_hidden_steps() {
+    let (_dir, ctx) = home();
+    let ordinary = task(
+        "t-20261101-000001-a10f",
+        "queued",
+        10.0,
+        "repo-a",
+        "/repo-a",
+    );
+    write_task(&ctx, &ordinary);
+    for n in 0..21 {
+        let id = format!("t-20261101-000100-{n:04x}");
+        let mut step = task(&id, "queued", 20.0 + n as f64, "repo-a", "/repo-a");
+        step["workflowStep"] = json!(true);
+        write_task(&ctx, &step);
+    }
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    let page = task_list_page(
+        &ctx,
+        &ActiveCounts::default(),
+        &mut store,
+        &TaskListOptions {
+            limit: Some(20),
+            ..TaskListOptions::default()
+        },
+        &alive,
+    )
+    .unwrap();
+    let ids = page_ids(&page);
+    assert_eq!(ids, vec!["t-20261101-000001-a10f".to_string()]);
+    let opted = task_list_page(
+        &ctx,
+        &ActiveCounts::default(),
+        &mut store,
+        &TaskListOptions {
+            limit: Some(5),
+            include_run_steps: true,
+            ..TaskListOptions::default()
+        },
+        &alive,
+    )
+    .unwrap();
+    assert!(
+        opted["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["runStep"] == true)
+    );
+}
+
+#[test]
+fn snapshot_views_skip_workflow_steps_that_have_no_task_id_column() {
+    let (_dir, ctx) = home();
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    store
+        .connection()
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE workflow_steps(run_id TEXT, step_id TEXT, attempt INTEGER, \"trigger\" TEXT)",
+        )
+        .unwrap();
+    let views =
+        snapshot_task_views(&ctx, &ActiveCounts::default(), &[], &mut store, &alive).unwrap();
+    assert!(views.listed.is_empty());
+    assert!(views.including_run_steps.is_empty());
+}
+
+#[test]
+fn snapshot_windows_keep_ordinary_and_running_steps_past_queued_steps() {
+    let (_dir, ctx) = home();
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    let mut ordinary = task(
+        "t-20261202-000001-a001",
+        "running",
+        10.0,
+        "repo-a",
+        "/repo-a",
+    );
+    ordinary["updatedAt"] = json!(10.0);
+    ordinary["executor"] = json!("codex");
+    let mut live = task(
+        "t-20261202-000001-a002",
+        "running",
+        11.0,
+        "repo-a",
+        "/repo-a",
+    );
+    live["updatedAt"] = json!(11.0);
+    live["workflowStep"] = json!(true);
+    live["executor"] = json!("codex");
+    live["run"] = json!({"host": "box"});
+    let mut records = vec![ordinary, live];
+    for n in 0..201 {
+        let id = format!("t-20261202-000200-{n:04x}");
+        let mut step = task(&id, "queued", 100.0 + n as f64, "repo-a", "/repo-a");
+        step["updatedAt"] = json!(100.0 + n as f64);
+        step["workflowStep"] = json!(true);
+        records.push(step);
+    }
+    let views =
+        snapshot_task_views(&ctx, &ActiveCounts::default(), &records, &mut store, &alive).unwrap();
+    let ids = |rows: &[Value]| {
+        rows.iter()
+            .map(|t| t["id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert!(ids(&views.listed).contains(&"t-20261202-000001-a001".into()));
+    let shown = ids(&views.including_run_steps);
+    assert!(shown.contains(&"t-20261202-000001-a001".into()));
+    assert!(shown.contains(&"t-20261202-000001-a002".into()));
+    let queued = views
+        .including_run_steps
+        .iter()
+        .filter(|t| t["runStep"] == true && t["state"] == "queued")
+        .count();
+    assert_eq!(queued, 200);
+    let live_row = views
+        .including_run_steps
+        .iter()
+        .find(|t| t["id"] == "t-20261202-000001-a002")
+        .unwrap();
+    assert_eq!(live_row["runStep"], json!(true));
+    assert_eq!(live_row["executor"], json!("codex"));
+    assert_eq!(live_row["host"], json!("box"));
 }

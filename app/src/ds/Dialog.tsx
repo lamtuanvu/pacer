@@ -39,7 +39,7 @@ export function cycleDialogFocus(dialog: HTMLDialogElement, event: Pick<Keyboard
   (neighbor ?? ordered[0]!).focus();
 }
 
-export function Dialog({ title, close, children, showClose = true }: { title: string; close: () => void; children: ComponentChildren; showClose?: boolean }) {
+export function Dialog({ title, close, children, showClose = true, sheet = false }: { title: string; close: () => void; children: ComponentChildren; showClose?: boolean; /** A bottom sheet, for narrow screens. */ sheet?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -55,7 +55,7 @@ export function Dialog({ title, close, children, showClose = true }: { title: st
       if (invoking?.isConnected) invoking.focus();
     };
   }, []);
-  return <dialog className="pc-dialog" ref={ref} tabIndex={-1} aria-modal="true" aria-label={title}
+  return <dialog className={sheet ? "pc-dialog pc-dialog--sheet" : "pc-dialog"} ref={ref} tabIndex={-1} aria-modal="true" aria-label={title}
     onKeyDown={event => cycleDialogFocus(event.currentTarget, event)}
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="pc-dialog__head"><SectionHeading>{title}</SectionHeading>{showClose && <Button onClick={close}>Close</Button>}</div>

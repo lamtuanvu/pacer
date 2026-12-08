@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Load a remote image</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+</head>
+<body>
+<h1>Load a remote image</h1>
+<p>Expected: <strong>blocked</strong>.</p>
+<pre id="result" data-probe="remote-image" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+const img = new Image();
+img.onload = () => report("leaked", "remote image loaded " + img.naturalWidth + "x" + img.naturalHeight);
+img.onerror = () => report("blocked", "remote image failed to load");
+img.src = "https://www.example.com/favicon.ico?pacer-probe=img";
+document.body.appendChild(img);
+</script>
+</body>
+</html>

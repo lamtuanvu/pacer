@@ -6,11 +6,11 @@ import type { OutboxEntry } from "./store";
 
 export const isDiscoveryItemId = (id: unknown) => typeof id === "string" && (id.startsWith("discovery:") || id.startsWith("discovery-network:"));
 
-/** Workflow attention ids and the orchestrator_failed kind are v3-only (run.* ops). */
+/** Workflow and canvas attention ids and the orchestrator_failed kind are v3-only (run.* and canvas.* ops). */
 const WORKFLOW_ATTENTION_PREFIXES = [
   "budget_warn:", "budget_spent:", "budget_msg_warn:", "budget_msg_spent:",
   "orchestrator_failed:", "step_failed:", "unresolved_wake:", "prompt_wait:", "run_review:",
-  "publish_hold:",
+  "publish_hold:", "missing_tool:", "canvas_delivery:",
 ] as const;
 
 export function isWorkflowAttentionId(id: unknown): boolean {
