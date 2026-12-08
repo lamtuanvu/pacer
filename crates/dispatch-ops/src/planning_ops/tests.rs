@@ -79,7 +79,7 @@ fn ctx_with_token(home: &std::path::Path) -> Ctx {
 async fn refresh_answers_backoff_and_forwards_a_due_refresh() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(dir.path(), &[]);
-    seed(&ctx, "planner: codex\nproviders: {codex: {}}\n", &[]);
+    seed(&ctx, "planner: codex\naccounts: {codex: {kind: codex}}\n", &[]);
     assert!(planning_stays_forwarded(
         &ctx,
         "dispatch.refresh",

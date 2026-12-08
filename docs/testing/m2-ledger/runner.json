@@ -27,21 +27,21 @@
     },
     {
       "name": "runner.models.get",
-      "status": "selective",
+      "status": "native",
       "slice": "M2",
-      "reason": "`pacer-config-ops::runner_models_ops` reads the executor's default and allowed tiered models with the strategy-file sha256 revision, re-reading once to refuse a strategy that changed between reads (`src/core/runner-models.ts`). A missing, unparsable or schema-invalid strategy forwards. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
     },
     {
       "name": "runner.models.set",
-      "status": "selective",
+      "status": "native",
       "slice": "M2",
-      "reason": "`pacer-config-ops::runner_models_ops` validates declarations with Zod issue text (`pacer-models::declarations`) and ids against the listing (`pacer-models::validate`), then edits under the shared `executor-settings` lock with the revision check, legacy migration through `ensure_migrated` and its backup, endpoint sync and `runners` publication. An OpenCode runner without a fresh listing cache is discovered natively before the lock, as `executor.models.available` does. Forwards before the lock when the strategy is unloadable, a legacy layout's migration bytes may differ, or the runner's listing has an unsupported cache or catalog or the door recorded no Core working directory. Residual: clearing a block `models` list followed by an indented comment writes valid YAML natively (the comment stays), where TypeScript refuses with `invalid_input` \"All mapping items must start at the same column…\" and writes nothing, because its `yaml` editor moves the next key's indentation. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
     },
     {
       "name": "runner.models.set_many",
-      "status": "selective",
+      "status": "native",
       "slice": "M2",
-      "reason": "Validates every executor as `runner.models.set` does, then commits all defaults and tiered models in one revision-checked edit; any failure writes nothing. The whole request forwards before the lock when any listed runner would forward `runner.models.set`. Same residual as `runner.models.set` for a cleared block `models` list followed by an indented comment. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
     },
     {
       "name": "runner.remove",
@@ -57,9 +57,9 @@
     },
     {
       "name": "runner.set",
-      "status": "selective",
+      "status": "native",
       "slice": "P2-C",
-      "reason": "Native document effects retain the private TypeScript endpoint-plugin synchronization bridge before publishing config changes. A string `model` is checked natively by `pacer-models` (`src/models/available.ts`) after the unknown-runner, planner and rank refusals: connection accounts list their declared `pacer-<account>/<id>` models, a fresh, well-shaped OpenCode listing cache (`cache/available-models/<sha256(runner)>.json`, under 600 s old) is served for any runner, an OpenCode runner without one is discovered natively (`opencode models` with the Core child's environment and working directory, 90 s timeout that kills the process group, catalog facts, cache written as TypeScript writes it), and runners with no listing accept the model. An unoffered model is refused with the UTF-16 closest-model `Available:` hint, and an unlisted one gets the `<model> could not be checked: <note>` warning after the routing warnings. Residual: a cache with odd shapes TypeScript would throw on (non-object items, non-string ids or notes, lone surrogates, nesting past 512), a catalog entry TypeScript's fact lookup throws on, a front door that recorded no Core working directory, a legacy strategy that TypeScript migrates first, or an unloadable strategy forward to TypeScript. Invalid params fail natively with the same error."
+      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
     },
     {
       "name": "runner.settings.get",
