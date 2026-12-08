@@ -173,13 +173,25 @@ describe("a turn that finishes just before its command's time limit", () => {
 });
 
 describe("a run that ends without an answer", () => {
+  // The process's own delta sink, as this file found it: a stub put in for one test must not outlive it.
+  const atLoad = setAssistantDeltaSink(null);
+  setAssistantDeltaSink(atLoad);
+
   test("tells the turn to drop the text it streamed, so a retried run does not follow a fragment", () => {
     const seen: [string, string][] = [];
-    setAssistantDeltaSink((turnId, kind) => seen.push([turnId, kind]));
-    endRunText("turn-1", { error: "resume failed", text: "" });
-    endRunText("turn-1", undefined);
-    endRunText("turn-1", { error: null, text: "An answer." });
-    endRunText(undefined, { error: "x", text: "" });
-    expect(seen).toEqual([["turn-1", "reset"], ["turn-1", "reset"]]);
+    const previous = setAssistantDeltaSink((turnId, kind) => seen.push([turnId, kind]));
+    try {
+      endRunText("turn-1", { error: "resume failed", text: "" });
+      endRunText("turn-1", undefined);
+      endRunText("turn-1", { error: null, text: "An answer." });
+      // A run that answers with an error beside it (Claude Code's digest-only turn) keeps what it streamed.
+      endRunText("turn-1", { error: "pacer MCP tools were not confirmed via mcp_status; answering from the digest only", text: "An answer." });
+      endRunText(undefined, { error: "x", text: "" });
+      expect(seen).toEqual([["turn-1", "reset"], ["turn-1", "reset"]]);
+    } finally { setAssistantDeltaSink(previous); }
+  });
+
+  test("leaves the process's delta sink as it found it", () => {
+    expect(setAssistantDeltaSink(atLoad)).toBe(atLoad);
   });
 });

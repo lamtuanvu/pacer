@@ -50,7 +50,7 @@ const finishedTools = (id: string) => mode("bigtool") ? [tool(id, 2, { output: b
 const BURST = Array.from({ length: mode("flood") ? 200 : 24 }, (_, n) => `Sentence ${n + 1} of the answer.`).join(" ");
 const turn = (text: string, id = "turn-1") => {
   const settled = w.turnStates?.[id] ?? "done";
-  const full = mode("burst") || mode("flood") ? BURST : /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
+  const full = mode("burst") || mode("flood") || mode("reset") ? BURST : /retry/i.test(text) ? "I suggest a retry." : "Three tasks need you.\n- t-20261028-101010-ab12 failed";
   const answer = settled === "cancelled" ? null : full;
   return { id, conversationId: w.convOf?.[id] ?? "conv-1", at: 1, question: text, answer, state: settled, error: null, account: places ? w.assistantStatus.account : "localmodel", usage: null, cards: /retry/i.test(text) ? (mode("two") ? [card, card2] : [mode("facts") ? { ...card, ...drawn } : card]) : [], citations: [{ label: "t-20261028-101010-ab12", href: "#/tasks/t-20261028-101010-ab12" }], scope: { kind: "dispatch", days: 7 }, items: settled === "cancelled" ? [...journal(id, text, null), { id: `${id}:a`, turnId: id, seq: 90, rev: 1, kind: "answer", text: "", state: "cancelled" }] : journal(id, text, answer, finishedTools(id)) };
 };
@@ -276,6 +276,13 @@ window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       // `?stream&list`: the answer ends in a list while it is written.
       for (let n = 1; n <= 8; n++) setTimeout(() => send({ delta: n === 4 ? (mode("list") ? "word four:\n\n- " : "word four,\n\n") : mode("list") && n > 4 ? `word ${n}\n- ` : `word ${n} ` }), 700 + n * 180);
       end(700 + 9 * 180 + 400);
+    } else if (mode("reset")) {
+      // `?reset`: a resumed run streams a fragment and fails; the retried run sends its answer in one burst.
+      send({ status: "Thinking…" });
+      setTimeout(() => send({ delta: `${"A fragment from the failed run ".repeat(12)}` }), 300);
+      setTimeout(() => send({ reset: true }), 1500);
+      setTimeout(() => send({ delta: BURST }), 1800);
+      end(1860);
     } else if (mode("burst") || mode("flood")) {
       // `?burst`: the whole answer in one delta, as Claude Code sends the text it writes after a tool call, then the end.
       send({ status: "Thinking…" });

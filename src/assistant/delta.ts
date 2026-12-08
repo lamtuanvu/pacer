@@ -10,9 +10,11 @@ export type AssistantDeltaSink = (turnId: string, kind: AssistantDeltaKind, text
 
 let sink: AssistantDeltaSink | null = null;
 
-/** The assistant service registers its stream once, so the plugin registry never imports the service. */
-export function setAssistantDeltaSink(next: AssistantDeltaSink): void {
+/** The assistant service registers its stream once, so the plugin registry never imports the service. Returns the sink it replaced. */
+export function setAssistantDeltaSink(next: AssistantDeltaSink | null): AssistantDeltaSink | null {
+  const previous = sink;
   sink = next;
+  return previous;
 }
 
 /**

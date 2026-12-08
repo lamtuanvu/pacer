@@ -319,9 +319,12 @@ function hostEvents(turnId: string | undefined, deadlineAt: number, onSettled: (
   };
 }
 
-/** A run that ended without an answer (an error, or no result at all) tells its turn to drop the text it streamed. */
+/**
+ * A run that ended without an answer (no result, or no text) tells its turn to drop the text it streamed. A run that
+ * answers with an error beside it (Claude Code's digest-only turn) keeps it: that text is the answer.
+ */
 export function endRunText(turnId: string | undefined, result: Pick<HarnessResult, "error" | "text"> | undefined): void {
-  if (turnId && (!result || result.error)) forwardAssistantDelta(turnId, "reset", "");
+  if (turnId && (!result || !result.text)) forwardAssistantDelta(turnId, "reset", "");
 }
 
 /** The model list a harness run reported (already validated) goes to the service with the turn's other facts. */

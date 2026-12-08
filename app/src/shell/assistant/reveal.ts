@@ -12,6 +12,10 @@ const reduced = () => typeof window !== "undefined" && !!window.matchMedia?.("(p
  * from empty. Only the newest few are kept.
  */
 const revealed = new Map<string, number>();
+/** A reset dropped this answer's text: the answer that follows is revealed from its start. */
+export function forgetReveal(id: string): void {
+  revealed.delete(id);
+}
 function remember(id: string, length: number): void {
   revealed.delete(id);
   revealed.set(id, length);
@@ -21,8 +25,10 @@ function remember(id: string, length: number): void {
 /**
  * The part of a live answer to show now. An agent can send its answer in bursts (Claude Code sends the text it writes after
  * a tool call all at once), so text that arrives faster than it can be read is shown over at most about a second, the
- * way it was written. An answer that was already there when it was first drawn, reduced motion and the still preference
- * show everything at once, and turning the still preference on mid-way shows the rest at once.
+ * way it was written. An answer that was finished when it was first drawn, reduced motion and the still preference show
+ * everything at once, and turning the still preference on mid-way shows the rest at once. A live answer drawn again on
+ * this page continues from what was shown; one this page has not shown yet (after a reload, or in a new window) is
+ * revealed from its start, within the same second.
  */
 export function useReveal(id: string, text: string, live: boolean, still: boolean): string {
   const [, redraw] = useState(0);

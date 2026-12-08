@@ -295,6 +295,33 @@ browserTest("assistant_answer_ending_in_a_list_shows_the_caret_and_still_aurora_
   } finally { await browser.close(); }
 }, 30_000);
 
+browserTest("assistant_answer_after_a_reset_is_revealed_from_its_start", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await open(page, built, "?reset");
+    await openSheet(page);
+    await ask(page, "what needs me");
+    // The failed run's fragment is shown in full first.
+    await page.waitForFunction(() => (document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent ?? "").startsWith("A fragment") && document.querySelector(".pc-aurora__log .pc-assistant-answer")?.getAttribute("data-streaming") === "true");
+    await page.waitForFunction(() => (document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent?.length ?? 0) > 300);
+    // Then the retried answer: the reveal starts again from its start, not from where the fragment had got to.
+    const lengths: number[] = await page.evaluate(() => new Promise(resolve => {
+      const seen: number[] = [];
+      const tick = () => {
+        const text = document.querySelector(".pc-aurora__log .pc-assistant-answer")?.textContent ?? "";
+        if (text.startsWith("Sentence 1 ") && text.length !== seen.at(-1)) seen.push(text.length);
+        if (seen.length && document.querySelector(".pc-aurora__log .pc-assistant-answer")?.getAttribute("data-streaming") !== "true") resolve(seen); else requestAnimationFrame(tick);
+      };
+      tick();
+    }));
+    expect(lengths[0]!).toBeLessThan(150);
+    expect(lengths.at(-1)!).toBeGreaterThan(600);
+    await page.close();
+  } finally { await browser.close(); }
+}, 30_000);
+
 browserTest("assistant_card_is_the_only_primary_control_and_runs_only_after_a_click", async () => {
   const built = await build();
   const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
