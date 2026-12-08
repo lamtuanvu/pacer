@@ -7,12 +7,15 @@
 //! committed is `user_version` set to 1 and `state/json-import.json` written, so
 //! a crash mid-import leaves version 0 and the next open imports again; the
 //! revision guard makes that idempotent. The version lives in the database
-//! itself, so a database moved aside (the ADR's rebuild procedure) is rebuilt
-//! from the JSON copies, while a second open of the same database never reads
-//! JSON again.
+//! itself, so a second open of the same database never reads JSON again, and a
+//! database moved aside is re-imported from whatever JSON copies exist.
 //!
 //! JSON is only read: it is never written, renamed or deleted. Corrupt or
-//! invalid copies are reported on stderr and in the marker, and left in place.
+//! invalid copies are reported on stderr and in the marker, and left in place;
+//! an I/O error fails the open and leaves the import to the next one.
+//!
+//! Rebuilding from JSON recovers only the state from before the cutover: tasks
+//! created or changed by the Rust store afterwards exist only in `tasks.db`.
 use super::*;
 
 /// Records that the one-time import finished.
@@ -73,7 +76,7 @@ pub(crate) fn run(db: &mut Connection, home: &Path) -> Result<ImportReport> {
     for chunk in files.chunks(BATCH) {
         let mut rows = Vec::with_capacity(chunk.len());
         for (id, path) in chunk {
-            match candidate(id, path) {
+            match candidate(id, path)? {
                 Ok(Some(row)) => rows.push(row),
                 Ok(None) => (),
                 Err(reason) => {
@@ -156,27 +159,33 @@ fn read_dir_if_present(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
     }
 }
 
-/// A parsed, validated copy with its mtime; Ok(None) when it vanished; Err with
-/// the reason when it is corrupt or not a task record for its file name.
-fn candidate(id: &str, path: &Path) -> std::result::Result<Option<(Value, f64)>, String> {
+type Parsed = std::result::Result<Option<(Value, f64)>, String>;
+
+/// A parsed, validated copy with its mtime; Ok(None) when it vanished; an inner
+/// Err with the reason when it is corrupt or not a task record for its file
+/// name. An I/O error (permission, EIO, too many files) fails the whole pass,
+/// so `user_version` stays 0 and the next open retries instead of dropping the
+/// task for good.
+fn candidate(id: &str, path: &Path) -> io::Result<Parsed> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(m) => m,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Ok(None)),
+        Err(e) => return Err(e),
     };
     if !metadata.is_file() {
-        return Err("not a regular file".into());
+        return Ok(Err("not a regular file".into()));
     }
-    let mtime = metadata
-        .modified()
-        .map(system_time_ms)
-        .map_err(|e| e.to_string())?;
+    let mtime = system_time_ms(metadata.modified()?);
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.to_string()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Ok(None)),
+        Err(e) => return Err(e),
     };
-    let mut task: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    Ok(parse(id, &bytes, mtime))
+}
+
+fn parse(id: &str, bytes: &[u8], mtime: f64) -> Parsed {
+    let mut task: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if !task.is_object() {
         return Err("not an object".into());
     }

@@ -1035,3 +1035,39 @@ fn change_log_trigger_accepts_rows_with_missing_columns() {
         .unwrap();
     assert_eq!(at, 5.0);
 }
+
+#[test]
+fn a_typescript_archive_restored_natively_prunes_again_and_keeps_its_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = TaskStore::open(dir.path()).unwrap();
+    let mut settled = task();
+    settled["state"] = json!("done");
+    settled["settledAt"] = json!(1100.0);
+    settled["review"] = json!({"at":1100.0});
+    store.insert(&settled, 1100.0).unwrap();
+    fs::create_dir_all(dir.path().join("tasks")).unwrap();
+    let log = dir.path().join(format!("tasks/{ID}.log"));
+    fs::write(&log, b"log text\n").unwrap();
+    let archive = store.prune(1, false, 100_000.0).unwrap().tasks[0]
+        .archive_path
+        .clone();
+    // TypeScript archived a JSON copy next to the artifacts.
+    let json_copy = archive.join(format!("{ID}.json"));
+    fs::write(&json_copy, b"{\"id\":\"ts copy\"}").unwrap();
+    store.restore(ID, 100_001.0).unwrap();
+    assert!(log.exists());
+    assert_eq!(fs::read(&json_copy).unwrap(), b"{\"id\":\"ts copy\"}");
+    // Still eligible: the next prune archives into the same directory.
+    let again = store.prune(1, false, 100_002.0).unwrap();
+    assert_eq!(again.tasks.len(), 1);
+    assert_eq!(again.tasks[0].archive_path, archive);
+    assert!(!log.exists());
+    assert!(archive.join(format!("{ID}.log.gz")).exists());
+    assert_eq!(fs::read(&json_copy).unwrap(), b"{\"id\":\"ts copy\"}");
+    assert_eq!(store.read(ID).unwrap().unwrap()["archived"], true);
+    // A foreign file in the way is still a conflict.
+    store.restore(ID, 100_003.0).unwrap();
+    fs::write(archive.join("other"), b"x").unwrap();
+    assert!(store.prune(1, false, 100_004.0).is_err());
+    assert!(log.exists());
+}

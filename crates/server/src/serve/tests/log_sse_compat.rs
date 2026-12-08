@@ -389,9 +389,9 @@ async fn connected_compatibility_read_keeps_native_byte_offsets() {
 }
 
 #[tokio::test]
-async fn legacy_negative_mtime_and_non_numeric_mtime_column_use_ts_read_path() {
+async fn a_non_numeric_legacy_json_mtime_column_reads_like_typescript() {
     // A5: JSON mtimes no longer matter; only the legacy json_mtime column shape remains.
-    for old_timestamp in [false] {
+    {
         let home = tempfile::tempdir().unwrap();
         let run = home.path().join("run");
         task(home.path(), &run, "done");
@@ -414,7 +414,7 @@ async fn legacy_negative_mtime_and_non_numeric_mtime_column_use_ts_read_path() {
         let (port, server) = compatibility_listener(home.path()).await;
         let native = body(port, ID, 3).await;
         let reference = body(port, ID, 2).await;
-        assert_eq!(native, reference, "old_timestamp={old_timestamp}");
+        assert_eq!(native, reference);
         assert_eq!(native.0, StatusCode::OK);
         server.abort();
     }

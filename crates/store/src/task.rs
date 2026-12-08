@@ -598,9 +598,19 @@ impl TaskStore {
     }
     /// The `create` transition (∅ → queued), committed with `synchronous=FULL`.
     pub fn create(&mut self, task: &Value, now: f64) -> Result<()> {
+        self.create_with(task, now, |_| Ok(()))
+    }
+    /// The named `create` row with admission rows in the same transaction:
+    /// the production create path. `insert`/`insert_with` stay unchecked seeds.
+    pub fn create_with(
+        &mut self,
+        task: &Value,
+        now: f64,
+        admit: impl FnOnce(&Connection) -> Result<()>,
+    ) -> Result<()> {
         let state = field(task, "state").ok_or(StoreError::InvalidRecord)?;
         Transition::Create.check(None, state)?;
-        self.insert_with(task, now, |_| Ok(()))
+        self.insert_with(task, now, admit)
     }
     /// Admit related domain rows under the task insert's IMMEDIATE transaction.
     /// A rejected admission rolls the insert back. No JSON copy is written (A5).

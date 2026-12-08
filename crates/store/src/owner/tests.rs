@@ -107,3 +107,22 @@ fn install_returns_the_same_owner_until_it_is_dropped() {
             .is_none()
     );
 }
+
+#[test]
+fn a_panicking_job_or_read_leaves_the_owner_serving() {
+    let home = tempfile::tempdir().unwrap();
+    let owner = StoreOwner::open(home.path()).unwrap();
+    let error = owner
+        .write(|_| -> Result<()> { panic!("job panics") })
+        .unwrap_err();
+    assert!(error.to_string().contains("writer stopped"), "{error}");
+    owner
+        .write(|store| store.create(&task(3, "queued"), 1000.0))
+        .unwrap();
+    for _ in 0..=READERS {
+        let owner = owner.clone();
+        let _ = std::thread::spawn(move || owner.read(|_| -> Result<()> { panic!("read panics") }))
+            .join();
+    }
+    assert!(owner.read_task("t-20261102-101125-0003").unwrap().is_some());
+}

@@ -90,6 +90,14 @@ fn signature(path: &Path) -> Result<(u64, u64, i64, i64)> {
     Ok((0, m.len(), 0, 0))
 }
 
+/// Whether `dir` holds exactly the task's archived JSON copy and nothing else.
+fn holds_only_task_json(dir: &Path, id: &str) -> Result<bool> {
+    let names = fs::read_dir(dir)?
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    Ok(names.len() == 1 && names[0].to_string_lossy() == format!("{id}.json"))
+}
+
 fn exists(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -325,14 +333,30 @@ impl TaskStore {
                     if dry_run {
                         return Ok(true);
                     }
+                    let staged = stage_dir.as_ref().ok_or(StoreError::InvalidRecord)?;
                     if exists(&archive)? {
-                        return Err(StoreError::Conflict);
+                        // A task TypeScript archived and that was restored since
+                        // keeps its archived `<id>.json` (JSON is never removed,
+                        // A5); prune again into that directory. Anything else in
+                        // the way is a conflict.
+                        if !holds_only_task_json(&archive, &id)? {
+                            return Err(StoreError::Conflict);
+                        }
+                        let moved = fs::read_dir(staged)?
+                            .map(|entry| entry.map(|e| e.file_name()))
+                            .collect::<std::io::Result<Vec<_>>>()?;
+                        for name in &moved {
+                            if exists(&archive.join(name))? {
+                                return Err(StoreError::Conflict);
+                            }
+                        }
+                        for name in &moved {
+                            fs::rename(staged.join(name), archive.join(name))?;
+                        }
+                    } else {
+                        fs::rename(staged, &archive)?;
+                        stage_dir = None;
                     }
-                    fs::rename(
-                        stage_dir.as_ref().ok_or(StoreError::InvalidRecord)?,
-                        &archive,
-                    )?;
-                    stage_dir = None;
                     let path = archive.to_string_lossy().into_owned();
                     self.update_locked(
                         &id,

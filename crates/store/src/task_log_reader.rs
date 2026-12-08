@@ -1,6 +1,6 @@
 //! Native reads never write state: no schema setup and no JSON import. A home
-//! whose one-time JSON import has not run yet (task JSON on disk, no
-//! `state/json-import.json`) answers CompatibilityRequired until a writer
+//! whose one-time JSON import has not run yet (task JSON on disk and the
+//! database's `user_version` still 0) answers CompatibilityRequired until a writer
 //! opens the store; a fresh home with no database and no task JSON simply has
 //! no tasks.
 use super::*;

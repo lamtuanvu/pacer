@@ -76,6 +76,24 @@ struct Pool {
     returned: Condvar,
 }
 
+struct Lease<'a> {
+    pool: &'a Pool,
+    db: Option<Connection>,
+}
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        if let Some(db) = self.db.take() {
+            self.pool
+                .idle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(db);
+        }
+        self.pool.returned.notify_one();
+    }
+}
+
 pub struct StoreOwner {
     home: PathBuf,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
@@ -115,7 +133,10 @@ impl StoreOwner {
             .spawn(move || {
                 while let Ok(job) = inbox.recv() {
                     let before = changes(&mut store);
-                    job(&mut store);
+                    // A panicking job drops its reply (the caller sees the
+                    // writer error) but must not stop the writer.
+                    let _ =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&mut store)));
                     if changes(&mut store) != before {
                         writer_notifier.bump();
                     }
@@ -171,20 +192,24 @@ impl StoreOwner {
     /// Runs `read` on one of the pooled `query_only` connections.
     pub fn read<T>(&self, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let db = {
-            let mut idle = self.pool.idle.lock().map_err(|_| poisoned())?;
+            let mut idle = self.pool.idle.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 if let Some(db) = idle.pop() {
                     break db;
                 }
-                idle = self.pool.returned.wait(idle).map_err(|_| poisoned())?;
+                idle = self
+                    .pool
+                    .returned
+                    .wait(idle)
+                    .unwrap_or_else(|e| e.into_inner());
             }
         };
-        let result = read(&db);
-        if let Ok(mut idle) = self.pool.idle.lock() {
-            idle.push(db);
-        }
-        self.pool.returned.notify_one();
-        result
+        // The guard returns the connection even when `read` panics.
+        let lease = Lease {
+            pool: &self.pool,
+            db: Some(db),
+        };
+        read(lease.db.as_ref().ok_or_else(poisoned)?)
     }
 
     /// One task record, read from the pool.

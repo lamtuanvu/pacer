@@ -84,7 +84,7 @@ impl AdmissionState {
                 |input, guard| {
                     let task = task(input)?;
                     let parent = input["workParent"].as_str();
-                    self.tasks.insert_with(&task, now, |db| {
+                    self.tasks.create_with(&task, now, |db| {
                         guard().map_err(|e| StoreError::Admission(e.0))?;
                         if let Some(options) = options.as_ref() {
                             crate::state::register(db, &task, options, parent, now)
