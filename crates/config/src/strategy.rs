@@ -92,6 +92,51 @@ pub fn parse_strategy(text: &str, path: &Path, name: &str) -> Result<Value, Stra
     validate_yaml_strategy(&raw, path, name)
 }
 
+/// R1: a strategy name is `^[a-z0-9][a-z0-9-]{0,39}$`, so it can never name a path outside the
+/// strategies directory.
+pub fn valid_strategy_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 40
+        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// The file of a named strategy (`default` is `strategy.yaml`). The name must satisfy R1.
+pub fn named_strategy_path(home: &Path, name: &str) -> Result<PathBuf, StrategyError> {
+    if name == "default" {
+        return Ok(home.join("strategy.yaml"));
+    }
+    let path = home.join("strategies").join(format!("{name}.yaml"));
+    if !valid_strategy_name(name) {
+        return Err(invalid(
+            &path,
+            vec![format!(
+                "strategy name \"{name}\" must match ^[a-z0-9][a-z0-9-]{{0,39}}$"
+            )],
+        ));
+    }
+    Ok(path)
+}
+
+/// Refuse a named strategy file that is a symlink: a link could point out of the strategies
+/// directory. `strategy.yaml` itself may be a link, as it always could.
+pub(crate) fn refuse_symlinked_named(path: &Path, name: &str) -> Result<(), StrategyError> {
+    if name != "default"
+        && fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Err(invalid(
+            path,
+            vec![format!(
+                "strategy \"{name}\" is a symbolic link; strategy files must be regular files"
+            )],
+        ));
+    }
+    Ok(())
+}
+
 pub fn strategy_path(home: &Path) -> Result<(PathBuf, String), StrategyError> {
     let active = home.join("active");
     let name = if active.exists() {
@@ -99,10 +144,12 @@ pub fn strategy_path(home: &Path) -> Result<(PathBuf, String), StrategyError> {
     } else {
         String::new()
     };
-    if name.is_empty() {
+    if name.is_empty() || name == "default" {
         Ok((home.join("strategy.yaml"), "default".into()))
     } else {
-        Ok((home.join("strategies").join(format!("{name}.yaml")), name))
+        let path = named_strategy_path(home, &name)?;
+        refuse_symlinked_named(&path, &name)?;
+        Ok((path, name))
     }
 }
 pub fn load_strategy(home: &Path) -> Result<Value, StrategyError> {
@@ -213,11 +260,8 @@ pub fn show_strategy(home: &Path, name: &str) -> Result<Value, StrategyError> {
     if !list_strategies(home)?.iter().any(|n| n == name) {
         return Err(StrategyError::Other(format!("unknown strategy \"{name}\"")));
     }
-    let path = if name == "default" {
-        home.join("strategy.yaml")
-    } else {
-        home.join("strategies").join(format!("{name}.yaml"))
-    };
+    let path = named_strategy_path(home, name)?;
+    refuse_symlinked_named(&path, name)?;
     let yaml = fs::read_to_string(&path)?;
     let raw = parse_yaml_value(&yaml)
         .map_err(|e| invalid(&path, vec![format!("YAML syntax error: {e}")]))?;

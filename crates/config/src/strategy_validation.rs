@@ -940,7 +940,8 @@ fn semver(s: &str) -> bool {
             .all(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit()))
 }
 
-/// The keys a strategy file may hold. An unknown key is an error at load (FIX1); a legacy
+/// The keys a strategy file may hold, plus `x-` keys for anchors to reuse. An unknown key is an
+/// error at load (FIX1); a legacy
 /// `providers:` file is refused before any key is read (R7a).
 pub(crate) const TOP_LEVEL_KEYS: &[&str] = &[
     "planner",
@@ -976,7 +977,7 @@ pub(crate) fn validate_strategy(
     let mut p = Vec::new();
     for key in root
         .keys()
-        .filter(|k| !TOP_LEVEL_KEYS.contains(&k.as_str()))
+        .filter(|k| !TOP_LEVEL_KEYS.contains(&k.as_str()) && !k.starts_with("x-"))
     {
         p.push(format!(
             "unknown key \"{key}\" (allowed: {})",

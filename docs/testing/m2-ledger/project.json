@@ -23,25 +23,25 @@
       "name": "project.strategy.get",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native; reads the project policy file and the active strategy, core-off included. An unreadable or non-regular policy file is invalid_input. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "project.strategy.list",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native; reads the project policy file and the active strategy, core-off included. An unreadable or non-regular policy file is invalid_input. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "project.strategy.remove",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native; revision-checked policy removal, core-off included. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "project.strategy.set",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native; revision-checked policy write, core-off included. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     }
   ]
 }

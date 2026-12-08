@@ -15,9 +15,9 @@ use pacer_foundation::{
 use pacer_lifecycle::files_search::executor_session;
 use serde_json::Value;
 
-/// What a user sees after choosing the Orca backend with the core off.
-const ORCA_CORE_OFF: &str =
-    "Orca-backed runners are not available while the core is off; tasks run directly.";
+/// What a user sees after choosing the Orca backend in a build with no Orca support: the setting
+/// is saved, and Orca-backed runners are excluded (never silently run directly).
+const ORCA_CORE_OFF: &str = "orca backend not available in this build; the setting is saved, but Orca-backed runners are excluded";
 
 /// Per-process edits in flight, keyed like TypeScript `pendingEdits`.
 static PENDING_EDITS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -95,14 +95,14 @@ pub(crate) fn config_set(ctx: &Ctx, p: &Value) -> Result<Value, CoreError> {
     if let Some(obj) = result.as_object_mut() {
         obj.remove("notes");
     }
-    // No native Orca readiness probe exists, and with the core off Orca-backed runners are not
-    // supported: say so instead of leaving the user to find out at launch.
+    // Orca-backed runners are excluded in this build (decision 5): say so instead of leaving the
+    // user to find out at launch. `warning` is a string, as the TypeScript result carried it.
     if p["key"] == "execution.backend"
         && p["value"] == "orca"
         && backend_env(ctx).is_none()
         && pacer_foundation::core_off::is_off()
     {
-        result["warnings"] = serde_json::json!([ORCA_CORE_OFF]);
+        result["warning"] = serde_json::json!(ORCA_CORE_OFF);
     }
     super::config_writes::publish(ctx, "config")?;
     Ok(result)

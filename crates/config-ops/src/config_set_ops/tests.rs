@@ -74,7 +74,7 @@ fn held_key_refuses_a_second_edit_of_the_same_setting() {
 }
 
 #[test]
-fn orca_backend_with_the_core_off_warns_that_tasks_run_directly() {
+fn orca_backend_with_the_core_off_warns_that_orca_runners_are_excluded() {
     let (_dir, plain) = ctx(&[]);
     pacer_foundation::core_off::set_off(true);
     let result = config_set(
@@ -84,16 +84,14 @@ fn orca_backend_with_the_core_off_warns_that_tasks_run_directly() {
     pacer_foundation::core_off::set_off(false);
     let result = result.unwrap();
     assert_eq!(result["value"], "orca");
-    assert!(
-        result["warnings"][0]
-            .as_str()
-            .unwrap()
-            .contains("tasks run directly")
-    );
+    let warning = result["warning"].as_str().unwrap();
+    assert!(warning.contains("orca backend not available in this build"));
+    assert!(!warning.contains("run directly"));
+    assert!(result.get("warnings").is_none());
     let direct = config_set(
         &plain,
         &json!({"key": "execution.backend", "value": "direct"}),
     )
     .unwrap();
-    assert!(direct.get("warnings").is_none());
+    assert!(direct.get("warning").is_none());
 }

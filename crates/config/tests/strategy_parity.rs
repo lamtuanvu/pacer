@@ -84,11 +84,24 @@ fn isolated_named_reads_match_typescript_results_and_yaml() {
             show
         }
     );
-    // The loaded strategy is the active one; its runners differ from the legacy golden (R7a).
+    // The loaded strategy is the active one. Its runners and accounts differ from the legacy
+    // golden (R7a), so the whole typed model is compared with a Rust-owned golden.
     let load = pacer_config::strategy::load_strategy(dir.path()).unwrap();
     assert_eq!(load["name"], fixture["expected"]["load"]["name"]);
     assert_eq!(load["pacing"], fixture["expected"]["load"]["pacing"]);
     assert!(load.get("legacy").is_none());
+    let golden =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/named-load.json");
+    let mut text = serde_json::to_string_pretty(&load).unwrap();
+    text.push('\n');
+    if std::env::var_os("PACER_UPDATE_GOLDEN").is_some() {
+        std::fs::write(&golden, &text).unwrap();
+    }
+    let expected: Value = serde_json::from_str(&std::fs::read_to_string(&golden).unwrap()).unwrap();
+    assert_eq!(
+        load, expected,
+        "the typed model changed; review, then PACER_UPDATE_GOLDEN=1"
+    );
 }
 
 #[test]

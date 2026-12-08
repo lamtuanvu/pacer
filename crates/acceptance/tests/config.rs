@@ -375,3 +375,361 @@ fn c8_a_legacy_providers_strategy_is_refused_with_the_migrate_hint() {
         "no migration backup"
     );
 }
+
+// ---- Both doors: every mutating S1.2 op, result and file together ----------------------
+
+const TWO_RUNNERS: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\nrouting:\n  - default: [claude-code, codex]\n";
+
+/// One door onto a core-off service: HTTP `/v3/ops` or `api --stdio`.
+enum Door {
+    Http(Service),
+    Stdio(pacer_acceptance::Rpc),
+}
+
+impl Door {
+    /// `Ok(result)` or `Err(error object)`.
+    fn call(&mut self, sb: &Sandbox, op: &str, params: Value) -> Result<Value, Value> {
+        match self {
+            Door::Http(service) => {
+                let reply = sb.http(service, op, params);
+                let body = reply.json();
+                if reply.status < 400 {
+                    Ok(body["result"].clone())
+                } else {
+                    Err(body["error"].clone())
+                }
+            }
+            Door::Stdio(rpc) => {
+                let reply = rpc.call(op, params);
+                if reply.get("error").is_some() {
+                    // The stdio error object carries the code at `data.code`.
+                    let error = &reply["error"];
+                    Err(json!({
+                        "code": error["data"]["code"],
+                        "message": error["message"],
+                        "data": error["data"],
+                    }))
+                } else {
+                    Ok(reply["result"].clone())
+                }
+            }
+        }
+    }
+}
+
+fn door(sb: &mut Sandbox, name: &str) -> Door {
+    open_door(sb, name, true)
+}
+
+/// A door for a strategy that does not load: the status timer has no usage readers to call, so
+/// there is no skip to wait for.
+fn door_without_strategy(sb: &mut Sandbox, name: &str) -> Door {
+    open_door(sb, name, false)
+}
+
+fn open_door(sb: &mut Sandbox, name: &str, loadable: bool) -> Door {
+    if name == "http" {
+        Door::Http(if loadable { serve(sb) } else { sb.serve() })
+    } else {
+        let mut rpc = sb.stdio();
+        rpc.call("hello", json!({"protocol": 3}));
+        Door::Stdio(rpc)
+    }
+}
+
+/// The error object of a call that must have failed.
+fn refusal(result: Result<Value, Value>, why: &str) -> Value {
+    match result {
+        Err(error) => error,
+        Ok(value) => panic!("{why}, but it answered {value}"),
+    }
+}
+
+fn file(sb: &Sandbox) -> String {
+    fs::read_to_string(strategy_path(sb)).unwrap_or_default()
+}
+
+/// Calls a mutating op: it must answer ok and change the file (result and file together).
+fn step(sb: &Sandbox, door: &mut Door, name: &str, op: &str, params: Value, changes: &str) {
+    let before = file(sb);
+    door.call(sb, op, params.clone())
+        .unwrap_or_else(|e| panic!("[{name}] {op} {params} failed (was the file written?): {e}"));
+    let after = file(sb);
+    assert_ne!(before, after, "[{name}] {op} left the file unchanged");
+    assert!(after.contains(changes), "[{name}] {op}: {after}");
+}
+
+fn revision_of(sb: &Sandbox, door: &mut Door, name: &str, op: &str, params: Value) -> Value {
+    door.call(sb, op, params)
+        .unwrap_or_else(|e| panic!("[{name}] {op}: {e}"))["revision"]
+        .clone()
+}
+
+/// C9: no mutating op reports failure after committing its write, on either door.
+#[test]
+fn c9_every_mutating_s1_2_op_answers_ok_and_writes_on_both_doors() {
+    for name in ["http", "stdio"] {
+        let mut sb = off();
+        write_strategy(&sb, TWO_RUNNERS);
+        let mut door = door(&mut sb, name);
+        let door = &mut door;
+        step(
+            &sb,
+            door,
+            name,
+            "config.set",
+            json!({"key": "execution.auto_clean", "value": "false"}),
+            "auto_clean: false",
+        );
+        // The project policy lives beside the strategy, not in it.
+        let repo = sb.repo();
+        let set = door
+            .call(
+                &sb,
+                "project.strategy.set",
+                json!({"repo": repo, "executors": ["codex"], "expect_rev": 0}),
+            )
+            .unwrap_or_else(|e| panic!("[{name}] project.strategy.set: {e}"));
+        assert!(set.is_object(), "[{name}] {set}");
+        let removed = door
+            .call(
+                &sb,
+                "project.strategy.remove",
+                json!({"repo": repo, "expect_rev": 1}),
+            )
+            .unwrap_or_else(|e| panic!("[{name}] project.strategy.remove: {e}"));
+        assert!(removed.is_object(), "[{name}] {removed}");
+        step(
+            &sb,
+            door,
+            name,
+            "runner.set",
+            json!({"id": "codex", "enabled": false}),
+            "enabled: false",
+        );
+        step(
+            &sb,
+            door,
+            name,
+            "routing.set",
+            json!({"rules": [{"kinds": ["tests"], "executors": ["codex"]}, {"executors": ["claude-code", "codex"]}]}),
+            "tests",
+        );
+        let rev = revision_of(&sb, door, name, "runner.models.get", json!({"id": "codex"}));
+        step(
+            &sb,
+            door,
+            name,
+            "runner.models.set",
+            json!({"id": "codex", "expectedRevision": rev, "default": "gpt-5", "models": []}),
+            "gpt-5",
+        );
+        let rev = revision_of(&sb, door, name, "runner.models.get", json!({"id": "codex"}));
+        step(
+            &sb,
+            door,
+            name,
+            "runner.models.set_many",
+            json!({"expectedRevision": rev, "runners": [{"id": "codex", "default": "gpt-6", "models": []}]}),
+            "gpt-6",
+        );
+        let got = door
+            .call(&sb, "dispatch.tierTargets.get", json!({}))
+            .unwrap_or_else(|e| panic!("[{name}] {e}"));
+        step(
+            &sb,
+            door,
+            name,
+            "dispatch.tierTargets.set",
+            json!({"expectedRevision": got["revision"], "targets": got["targets"]}),
+            "dispatch",
+        );
+        step(
+            &sb,
+            door,
+            name,
+            "runner.remove",
+            json!({"id": "codex"}),
+            "claude-code",
+        );
+    }
+}
+
+const OPENCODE: &str = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\n  oc: {kind: endpoint, source: opencode, provider: acme, usage: metered}\nrunners:\n  claude-code: {}\n  codex: {}\n  \"opencode#oc\": {model: acme/one}\nrouting:\n  - default: [claude-code, codex]\n";
+
+/// The `unavailable` answer both doors give, naming the owning slice.
+fn assert_unavailable(name: &str, op: &str, error: &Value, slice: &str) {
+    assert_eq!(error["code"], "unavailable", "[{name}] {op}: {error}");
+    assert_eq!(error["data"]["slice"], slice, "[{name}] {op}: {error}");
+}
+
+/// C10: `strategy.preview` and `runner.list` need usage readings (S1.5); core-off they answer
+/// `unavailable` with `data.slice` at once on both doors: no 500, no wait.
+#[test]
+fn c10_preview_and_runner_list_answer_unavailable_promptly_on_both_doors() {
+    for name in ["http", "stdio"] {
+        let mut sb = off();
+        write_strategy(&sb, TWO_RUNNERS);
+        let before = file(&sb);
+        let mut door = door(&mut sb, name);
+        for (op, params) in [
+            ("runner.list", json!({})),
+            ("strategy.preview", json!({"draft": {"routing": []}})),
+            ("strategy.preview", json!({})),
+        ] {
+            let started = std::time::Instant::now();
+            let error = refusal(
+                door.call(&sb, op, params),
+                "needs usage readings from the status slice",
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "[{name}] {op} took {:?}",
+                started.elapsed()
+            );
+            assert_unavailable(name, op, &error, "S1");
+            assert!(
+                error["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("usage readings")),
+                "[{name}] {op}: {error}"
+            );
+        }
+        assert_eq!(file(&sb), before, "[{name}] nothing may be written");
+    }
+}
+
+/// C11: the model check of an OpenCode-sourced runner needs discovery from the core process
+/// (S2). Core-off the listing is unknown, so the save goes through with a warning that the model
+/// could not be checked, on both doors.
+#[test]
+fn c11_opencode_model_checks_save_with_a_could_not_be_checked_warning() {
+    for name in ["http", "stdio"] {
+        let mut sb = off();
+        write_strategy(&sb, OPENCODE);
+        let mut door = door(&mut sb, name);
+        let door = &mut door;
+        let rev = revision_of(
+            &sb,
+            door,
+            name,
+            "runner.models.get",
+            json!({"id": "opencode#oc"}),
+        );
+        let before = file(&sb);
+        let set = door
+            .call(
+                &sb,
+                "runner.models.set",
+                json!({"id": "opencode#oc", "expectedRevision": rev, "default": "acme/two", "models": []}),
+            )
+            .unwrap_or_else(|e| panic!("[{name}] runner.models.set: {e}"));
+        assert!(
+            set["warnings"][0]
+                .as_str()
+                .is_some_and(|w| w.contains("could not be checked")),
+            "[{name}] {set}"
+        );
+        assert_ne!(file(&sb), before, "[{name}] the save must be written");
+        assert!(file(&sb).contains("acme/two"), "[{name}]");
+        let set = door
+            .call(
+                &sb,
+                "runner.set",
+                json!({"id": "opencode#oc", "model": "acme/three"}),
+            )
+            .unwrap_or_else(|e| panic!("[{name}] runner.set: {e}"));
+        assert!(file(&sb).contains("acme/three"), "[{name}] {set}");
+    }
+}
+
+/// C12: the legacy refusal fires at every strategy entry point, on both doors, and converts
+/// nothing.
+#[test]
+fn c12_the_legacy_refusal_fires_at_every_entry_point_on_both_doors() {
+    let legacy = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n";
+    for name in ["http", "stdio"] {
+        let mut sb = off();
+        write_strategy(&sb, legacy);
+        let mut door = door_without_strategy(&mut sb, name);
+        let repo = sb.repo();
+        for (op, params) in [
+            ("config.get", json!({})),
+            (
+                "config.set",
+                json!({"key": "execution.auto_clean", "value": "false"}),
+            ),
+            ("strategy.preview", json!({"draft": {"routing": []}})),
+            ("runner.list", json!({})),
+            ("routing.get", json!({})),
+            ("strategy.show", json!({"name": "default"})),
+            (
+                "project.strategy.set",
+                json!({"repo": repo, "executors": ["codex"], "expect_rev": 0}),
+            ),
+            ("project.strategy.get", json!({"repo": repo})),
+        ] {
+            let error = refusal(
+                door.call(&sb, op, params),
+                "a legacy strategy must be refused",
+            );
+            assert_eq!(error["code"], "invalid_input", "[{name}] {op}: {error}");
+            let text = error.to_string();
+            assert!(
+                text.contains("pacer config migrate") && text.contains("last TypeScript release"),
+                "[{name}] {op}: {error}"
+            );
+        }
+        assert_eq!(
+            file(&sb),
+            legacy,
+            "[{name}] the strategy must not be converted"
+        );
+    }
+}
+
+/// C13: an `active` name that is not a strategy name never escapes `PACER_HOME`.
+#[test]
+fn c13_an_active_name_outside_the_strategies_directory_is_invalid_input() {
+    let sb = off();
+    write_strategy(&sb, TWO_RUNNERS);
+    let outside = sb.pacer_home().join("..").join("outside-strategy");
+    fs::create_dir_all(&outside).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(outside.join("evil.yaml"), TWO_RUNNERS).unwrap_or_else(|e| panic!("{e}"));
+    let evil = outside.join("evil");
+    for name in [
+        evil.to_string_lossy().into_owned(),
+        "../outside-strategy/evil".into(),
+        "a/b".into(),
+    ] {
+        fs::write(sb.pacer_home().join("active"), format!("{name}\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut rpc = sb.stdio();
+        rpc.call("hello", json!({"protocol": 3}));
+        for (op, params) in [
+            ("config.get", json!({})),
+            (
+                "config.set",
+                json!({"key": "execution.auto_clean", "value": "false"}),
+            ),
+        ] {
+            let reply = rpc.call(op, params);
+            assert_eq!(
+                reply["error"]["data"]["code"], "invalid_input",
+                "{name} {op}: {reply}"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(outside.join("evil.yaml")).unwrap_or_default(),
+            TWO_RUNNERS,
+            "{name}: the outside file must not be rewritten"
+        );
+        let mode = fs::metadata(&outside)
+            .map(|m| m.permissions().mode() & 0o777)
+            .unwrap_or(0);
+        assert_ne!(
+            mode, 0o700,
+            "{name}: the outside directory must not be chmodded"
+        );
+    }
+}

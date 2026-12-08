@@ -17,7 +17,7 @@
       "name": "strategy.preview",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: validates and serializes the draft natively, but ranking needs usage readings, which arrive with the status slice (S1.5). Core-off it answers `unavailable` with `data.slice` S1 at once on both doors (a missing, legacy or invalid strategy is invalid_input first). Fully native after S1.5. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "strategy.remove",

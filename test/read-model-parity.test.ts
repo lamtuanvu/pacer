@@ -253,7 +253,7 @@ test("TS full read-model and event/cursor golden over isolated fixture homes", a
   const populatedCtx = fakeCtx({ which: () => null, readOnly: true });
   const fixture = capacityFixture();
   writeJsonAtomic(join(populatedCtx.pacerHome, "fixture.json"), {});
-  writeFileSync(join(populatedCtx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\n", { mode: 0o600 });
+  writeFileSync(join(populatedCtx.pacerHome, "strategy.yaml"), "planner: claude-code\naccounts:\n  claude-code: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\nhosts:\n  devbox:\n    ssh: build-host\n    max_tasks: 2\n", { mode: 0o600 });
   const populatedIds: string[] = [];
   for (const [index, state] of (["running", "done", "failed"] as const).entries()) {
     const itemCtx = { ...populatedCtx, now: populatedCtx.now - index };
@@ -331,7 +331,7 @@ const sessionStatus = () => ({ generatedAt: 1, strategy: "default", planner: "cl
 const sessionSetup = () => {
   const ctx = fakeCtx({ which: () => null });
   mkdirSync(ctx.pacerHome, { recursive: true });
-  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n");
+  writeFileSync(join(ctx.pacerHome, "strategy.yaml"), "planner: claude-code\naccounts:\n  claude-code: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\n");
   listAgentSessions(ctx); // install session registry and durable generation triggers
   const db = taskDatabase(ctx);
   const insert = (session: { id: string; task_id: string; executor: string; state: StoredAgentSession["state"]; exited?: boolean }) => {

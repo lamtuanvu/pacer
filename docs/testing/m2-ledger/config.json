@@ -5,13 +5,13 @@
       "name": "config.get",
       "status": "native",
       "slice": "P2",
-      "reason": "Pure keys/sources via `pacer_config::settings::get_settings`; Core supplies filtered terminal choices, machine guard/slots and planner candidates through `/_internal/config-host-parts` (serve) or `_internal.config-host.parts` (stdio, sealed by the door's config-sync key). TypeScript still owns terminal detection, slot sampling and planner discovery. `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.2: native on both doors, core-off included. Keys and sources come from `pacer_config::settings`; terminal choices (.app roots or PATH), machine signals (sysctl), load per core, running-task slots and the planner list are computed in `pacer-config-ops::config_host_ops`. No Core call remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "config.set",
       "status": "native",
       "slice": "P2-E",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native on both doors; writes the strategy and publishes `config`. Planner installs are `unavailable` until S2. `execution.backend orca` is saved with the warning \"orca backend not available in this build\" (Orca-backed runners are excluded, never run directly). A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     }
   ]
 }

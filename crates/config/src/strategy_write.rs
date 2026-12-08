@@ -38,11 +38,9 @@ fn path_for(home: &Path, name: &str) -> Result<PathBuf, StrategyError> {
     if !list_strategies(home)?.iter().any(|known| known == name) {
         return Err(StrategyError::Other(format!("unknown strategy \"{name}\"")));
     }
-    Ok(if name == "default" {
-        home.join("strategy.yaml")
-    } else {
-        home.join("strategies").join(format!("{name}.yaml"))
-    })
+    let path = crate::strategy::named_strategy_path(home, name)?;
+    crate::strategy::refuse_symlinked_named(&path, name)?;
+    Ok(path)
 }
 
 fn write_active(home: &Path, name: &str) -> io::Result<()> {
@@ -99,7 +97,7 @@ pub fn use_strategy(home: &Path, name: &str) -> Result<Value, StrategyError> {
         }
         home.join("strategy.yaml")
     } else {
-        let path = home.join("strategies").join(format!("{name}.yaml"));
+        let path = crate::strategy::named_strategy_path(home, name)?;
         write_active(home, name)?;
         path
     };
@@ -342,7 +340,8 @@ pub fn save_strategy(
         crate::doc::parse_yaml_value(&before).map_err(|e| StrategyError::Other(e.to_string()))?;
     let raw = apply_draft(raw, draft)?;
     let strategy = crate::strategy_validation::validate_strategy(&raw, Path::new("draft"), source)?;
-    let path = home.join("strategies").join(format!("{name}.yaml"));
+    let path = crate::strategy::named_strategy_path(home, name)?;
+    crate::strategy::refuse_symlinked_named(&path, name)?;
     if path.exists() && !options.overwrite {
         return Err(StrategyError::Other(format!(
             "strategy \"{name}\" already exists; use overwrite:true to replace it"

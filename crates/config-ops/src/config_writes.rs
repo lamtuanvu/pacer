@@ -136,6 +136,18 @@ pub fn endpoint_sync_required(op: &str) -> bool {
             ))
 }
 
+/// A model check that needs model discovery from the core process, which arrives with the
+/// executors slice (S2). Answered promptly, with `data.slice`, and nothing written.
+pub fn models_unavailable(op: &str) -> CoreError {
+    let mut data = serde_json::Map::new();
+    data.insert("slice".into(), json!("S2"));
+    CoreError::new(
+        Code::Unavailable,
+        format!("{op} needs model discovery for this runner, which arrives with the executors slice (S2)"),
+    )
+    .data(data)
+}
+
 #[allow(clippy::result_large_err)]
 pub fn finish(ctx: &Ctx, op: &str, result: &Value) -> Result<(), CoreError> {
     if op == "strategy.use" {
@@ -212,10 +224,7 @@ async fn set_runner(ctx: &Ctx, id: &str, p: &Value) -> Result<Value, CoreError> 
                 });
             }
             Validation::NeedsCore => {
-                return Err(CoreError::new(
-                    Code::Unavailable,
-                    "runner.set model check requires the forwarded operation",
-                ));
+                return Err(models_unavailable("runner.set"));
             }
         }
     }

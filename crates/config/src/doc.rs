@@ -374,10 +374,41 @@ fn duplicate_key_error(text: &str, key: &Node) -> EditError {
     ))
 }
 
+/// Largest strategy document read or edited, in bytes.
+const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+/// Nodes alias expansion may add to a document, in total. A real strategy uses a handful.
+const MAX_ALIAS_NODES: usize = 100_000;
+/// Deepest nesting a document may reach, aliases included.
+const MAX_DEPTH: usize = 64;
+
+/// Nodes in a tree, and its depth (a scalar is depth 1).
+fn measure(node: &Node) -> (usize, usize) {
+    match &node.kind {
+        Kind::Scalar(_) => (1, 1),
+        Kind::Seq(items, _) => items.iter().map(measure).fold((1, 1), |(n, d), (cn, cd)| {
+            (n.saturating_add(cn), d.max(cd + 1))
+        }),
+        Kind::Map(items, _) => items
+            .iter()
+            .flat_map(|(k, v)| [measure(k), measure(v)])
+            .fold((1, 1), |(n, d), (cn, cd)| {
+                (n.saturating_add(cn), d.max(cd + 1))
+            }),
+    }
+}
+
 fn parse(text: &str, unique_keys: bool) -> Result<Node> {
+    if text.len() > MAX_DOCUMENT_BYTES {
+        return Err(EditError(format!(
+            "strategy document too large: {} bytes (limit {MAX_DOCUMENT_BYTES})",
+            text.len()
+        )));
+    }
     let mut stack: Vec<Frame> = Vec::new();
     let mut root = None;
-    let mut anchors = std::collections::HashMap::<usize, Node>::new();
+    // Each anchored node with its size and depth, measured once.
+    let mut anchors = std::collections::HashMap::<usize, (Node, usize, usize)>::new();
+    let mut alias_nodes = 0usize;
     let offsets: Vec<usize> = if text.is_ascii() {
         Vec::new()
     } else {
@@ -405,18 +436,44 @@ fn parse(text: &str, unique_keys: bool) -> Result<Node> {
         let end = byte_index(text, &offsets, span.end.index());
         let node = match event {
             Event::Scalar(content, style, anchor, tag) => {
+                if content == "<<"
+                    && matches!(style, ScalarStyle::Plain)
+                    && tag.is_none()
+                    && stack
+                        .last()
+                        .is_some_and(|frame| frame.mapping && frame.children.len() % 2 == 0)
+                {
+                    return Err(EditError(
+                        "YAML merge keys (<<) are not supported; write the merged keys out".into(),
+                    ));
+                }
                 let node = scalar(text, start..end, &content, style, tag.as_deref());
                 if anchor != 0 {
-                    anchors.insert(anchor, node.clone());
+                    anchors.insert(anchor, (node.clone(), 1, 1));
                 }
                 Some(node)
             }
-            Event::Alias(anchor) => anchors.get(&anchor).cloned().map(|mut node| {
-                node.span = start..end;
-                node.core_end = end;
-                node.scalar_key = None;
-                node
-            }),
+            Event::Alias(anchor) => match anchors.get(&anchor) {
+                None => None,
+                Some((node, size, depth)) => {
+                    alias_nodes = alias_nodes.saturating_add(*size);
+                    if alias_nodes > MAX_ALIAS_NODES {
+                        return Err(EditError(format!(
+                            "too many YAML aliases: expansion exceeds {MAX_ALIAS_NODES} nodes"
+                        )));
+                    }
+                    if depth + stack.len() > MAX_DEPTH {
+                        return Err(EditError(format!(
+                            "YAML nesting too deep: aliases expand past {MAX_DEPTH} levels"
+                        )));
+                    }
+                    let mut node = node.clone();
+                    node.span = start..end;
+                    node.core_end = end;
+                    node.scalar_key = None;
+                    Some(node)
+                }
+            },
             Event::MappingStart(anchor, _) | Event::SequenceStart(anchor, _) => {
                 stack.push(Frame {
                     start,
@@ -480,7 +537,8 @@ fn parse(text: &str, unique_keys: bool) -> Result<Node> {
                     scalar_key: None,
                 };
                 if frame.anchor != 0 {
-                    anchors.insert(frame.anchor, node.clone());
+                    let (size, depth) = measure(&node);
+                    anchors.insert(frame.anchor, (node.clone(), size, depth));
                 }
                 Some(node)
             }

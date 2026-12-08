@@ -28,7 +28,6 @@ use std::{
 
 const CHANGED: &str = "Executor settings changed. Reload saved settings.";
 const SETTINGS_CONFLICT: &str = "Your settings changed while they were being updated. Try again.";
-const FORWARDED: &str = "runner.models.set model check requires the forwarded operation";
 
 /// One executor's requested default and declarations, Zod-parsed.
 struct Entry {
@@ -196,7 +195,9 @@ fn editable(strategy: &Value, reference: &str) -> Result<String, CoreError> {
 async fn list(ctx: &Ctx, strategy: &Value, id: &str) -> Result<AvailableModels, CoreError> {
     match listing(&ctx.pacer_home, ctx.now, strategy, id).await {
         Listing::Known(list) => Ok(list),
-        _ => Err(CoreError::new(Code::Unavailable, FORWARDED)),
+        _ => Err(crate::config_writes::models_unavailable(
+            "runner.models.set",
+        )),
     }
 }
 

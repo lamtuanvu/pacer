@@ -23,31 +23,31 @@
       "name": "runner.list",
       "status": "native",
       "slice": "M2",
-      "reason": "`pacer-config-ops::runner_ops` owns `blocked.json` (manual blocks, JS-stringified bytes through the private writer) and composes `runner.list` rows from blocks, `broken.json` and the provider eligibility status parts from `pacer-status` (native `computeStatus`) supply, as `listRunners` does (`src/core/runners.ts`, `src/executors/blocked.ts`, `src/exec/broken.ts`). `PACER_FORWARD_OPS` remains the escape hatch."
+      "reason": "S1.2: composes rows natively from blocks, broken state and provider eligibility, but eligibility needs usage readings from the status slice (S1.5). Core-off it answers `unavailable` with `data.slice` S1 at once on both doors (a missing, legacy or invalid strategy is invalid_input first). Fully native after S1.5. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "runner.models.get",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native; reads the runner's default and declared models with the strategy revision, core-off included. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "runner.models.set",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native on both doors; core-off the endpoint-plugin sync is waived. For an OpenCode-sourced runner the model check needs listing from the core process (S2): the save goes through with a \"could not be checked\" warning, and a check that cannot be answered at all is `unavailable` with `data.slice` S2. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "runner.models.set_many",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native on both doors; core-off the endpoint-plugin sync is waived. OpenCode-sourced model checks need core listing (S2): saved with a \"could not be checked\" warning, or `unavailable` with `data.slice` S2. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "runner.remove",
       "status": "native",
       "slice": "P2-C",
-      "reason": "Native document effects retain the private TypeScript endpoint-plugin synchronization bridge before publishing config changes. Host YAML mutations share the same bridge."
+      "reason": "Native document effects. The private endpoint-plugin synchronization runs after the write when a core is expected; core-off it is waived (nothing to sync), so a committed write never answers failure. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "runner.reorder",
@@ -59,7 +59,7 @@
       "name": "runner.set",
       "status": "native",
       "slice": "P2-C",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native on both doors; core-off the endpoint-plugin sync is waived. An OpenCode model check needs core listing (S2): saved with a \"could not be checked\" warning, or `unavailable` with `data.slice` S2. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "runner.settings.get",

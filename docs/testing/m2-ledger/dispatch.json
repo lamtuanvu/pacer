@@ -137,13 +137,13 @@
       "name": "dispatch.tierTargets.get",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native; reads the active strategy's tier targets with its revision, core-off included. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "dispatch.tierTargets.set",
       "status": "native",
       "slice": "M2",
-      "reason": "S1.2: answered natively with the core off; no forward predicate remains. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted."
+      "reason": "S1.2: native; revision-checked write of the active strategy. Core-off the endpoint-plugin synchronization is waived (no endpoint plugin is running; the next core start reads the strategy), so a committed write never answers failure. With a core expected and unreachable it is `unavailable`. A strategy that does not load (including the legacy providers schema) is invalid_input, never converted; strategy names follow R1 and a symlinked named strategy is not followed."
     },
     {
       "name": "dispatch.tree",
