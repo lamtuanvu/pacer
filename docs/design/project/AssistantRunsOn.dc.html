@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Where this chat runs</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/pacer/tokens.css">
+<link rel="stylesheet" href="ds/pacer/components/bundle.css">
+<script src="ds/pacer/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--surface-page)}
+button:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 820px; height: 680px; box-sizing: border-box; padding: 28px 50px; display: flex; flex-direction: column; gap: 16px; background: var(--surface-page); color: var(--ink); font-family: var(--font-sans); font-size: 13px; line-height: 19px; font-variant-numeric: tabular-nums;">
+
+<div style="display: flex; flex-direction: column; gap: 4px;">
+<h1 style="margin: 0; font-size: 16px; line-height: 22px; font-weight: 650; letter-spacing: -0.01em;">Where this chat runs</h1>
+<p style="margin: 0; color: var(--ink-secondary);">Every agent gets the same chat. What differs is listed on its row. A chat stays on the agent it started with; switching starts a new chat with a summary of this one.</p>
+</div>
+
+<ul style="margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px;">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="4">
+<li style="display: flex; align-items: center; gap: 12px; padding: 12px; border-bottom: 1px solid var(--surface-lane);">
+<dc-import name="AgentMark" mono="{{r.mono}}" size="28" hint-size="28px,28px"></dc-import>
+<div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
+<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+<span style="font-weight: 600;">{{r.name}}</span>
+<x-import component-from-global-scope="Pacer.Pill" tone="{{r.tone}}">{{r.status}}</x-import>
+</div>
+<span style="font-size: 12px; line-height: 16px; color: var(--ink-secondary);">{{r.account}}</span>
+<span style="font-size: 12px; line-height: 16px; color: var(--ink-secondary);">{{r.can}}</span>
+</div>
+<sc-if value="{{r.use}}" hint-placeholder-val="{{ true }}">
+<x-import component-from-global-scope="Pacer.Button" size="sm">{{r.action}}</x-import>
+</sc-if>
+</li>
+</sc-for>
+</ul>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;">
+<label style="display: flex; flex-direction: column; gap: 4px;">
+<span style="font-weight: 600;">Model</span>
+<select style="height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-page); color: var(--ink); font: inherit;">
+<option>Sonnet 5.5 (what Claude Code reports)</option>
+<option>Haiku 5.5</option>
+<option>Opus 5.5</option>
+</select>
+<span style="font-size: 12px; line-height: 16px; color: var(--ink-secondary);">The list comes from the installed CLI, not from pacer.</span>
+</label>
+<label style="display: flex; flex-direction: column; gap: 4px;">
+<span style="font-weight: 600;">Thinking</span>
+<select style="height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-page); color: var(--ink); font: inherit;">
+<option>Low: quick answers</option>
+<option>Medium</option>
+<option>High</option>
+</select>
+<span style="font-size: 12px; line-height: 16px; color: var(--ink-secondary);">Changes apply from the next message.</span>
+</label>
+</div>
+
+<p style="margin: auto 0 0; font-size: 12px; line-height: 16px; color: var(--ink-secondary);">“Ready” means the ask-mode check passed for this version of the CLI: it read pacer through live tools and was refused everything else.</p>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":820,"height":680}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      rows: [
+        { mono: 'Cl', name: 'Claude Code', tone: 'info', status: 'This chat', account: 'Your Claude sign-in · 21% of week used · on pace', can: 'Live tools · resumes after a restart', use: false, action: '' },
+        { mono: 'Lo', name: 'pacer agent · LM Studio', tone: 'good', status: 'Ready', account: 'On this Mac · unmetered', can: 'Live tools · fastest to start', use: true, action: 'New chat here' },
+        { mono: 'OC', name: 'OpenCode', tone: 'warn', status: 'Check needed', account: 'Tse · OpenCode updated to 2.4.0 since the last check', can: 'Live tools after the check · resumes after a restart', use: true, action: 'Run check' },
+        { mono: 'Cx', name: 'Codex', tone: 'bad', status: 'Out of quota · back Thu 14:00', account: 'Your ChatGPT sign-in · 100% of week used', can: 'Live tools · resumes after a restart', use: false, action: '' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

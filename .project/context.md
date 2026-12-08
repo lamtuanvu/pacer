@@ -19,12 +19,14 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `src/exec/`, `src/supervisor/`, `src/remote/`, `src/session/` | Execution backends (direct, Orca), supervised runs and worktrees, SSH remote hosts, PTY live sessions |
 | `src/endpoints/`, `src/install/`, `src/mcp/`, `src/update/` | Endpoint account/key/state adapters (vendor behavior lives in `plugins/pacer-endpoints/`), planner hook installers, MCP server, self-update |
 | `src/dashboard/`, `src/render/`, `src/view-model/` | TUI, status line and tables, shared view vocabulary |
+| `src/canvas/` | Canvas frame (proposed, [ADR 0033](../docs/decisions/0033-canvas-frame.md)): projects, boards, revisions, isolated preview, comment threads and `canvas.*` operations. Design knowledge lives in the `pacer-design` plugin, not here. |
 | `src/plugins/` | Plugin host: protocol schemas, manifest, registry and lifecycle, stdio subprocess transport, capability broker, `pacer plugin run` |
 | `plugins/` | Bundled reference plugins (`plugins/bundled.ts`), compiled into the binary |
 | `packages/plugin-sdk/` | `@pacer/plugin`, the plugin-side runtime (bun workspace) |
 | `conformance/` | Host-neutral plugin conformance suite and fixture plugins; run by `test/plugin-conformance.test.ts` |
 | `src/link/` | Outbox, pump and event publication; ported in M3 B1 and deleted with `src/` in M3 D3 |
 | `app/` | Preact web UI and tray popover served at `/app/`, with its design system in `app/src/ds/`. The bundle is embedded in `src/app/assets.generated.ts`. |
+| `app/src/screens/canvas/` | The canvas screen (proposed, ADR 0033): live boards, pinned comments, findings and revisions. First-party app code. |
 | `desktop/` | Tauri v2 macOS shell that loads the service's `/app/` |
 | `npm/launcher/` | npm launcher that picks the platform package |
 | `scripts/` | Release, protocol-doc, e2e, QA, brand and design-system sync scripts |

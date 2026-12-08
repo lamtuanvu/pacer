@@ -127,6 +127,13 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         auth::Decision::AppAuth => auth::AuthKind::Bearer,
         auth::Decision::Forward { auth } => auth,
     };
+    // A board preview goes straight to the core, which owns the token check.
+    if auth == auth::AuthKind::Preview {
+        let Some(target) = state.core.target().await else {
+            return proxy::unavailable(false);
+        };
+        return proxy::forward(req, target, auth).await;
+    }
     // The core remains authoritative for task grants and scoped work sessions.
     if !state.scoped_work
         && auth != auth::AuthKind::Task

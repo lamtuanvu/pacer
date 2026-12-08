@@ -25,13 +25,13 @@ test('the pool offers only agents that are not already in the list', () => {
  const html=render(<SetupEditor view={view} eligibility={{kind:'global',rules:[{kinds:['tests'],executors:['codex']},{executors:['codex']}],available:['codex','cursor']}} onSaved={()=>{}} onDirtyChange={()=>{}}/>);
  expect(html).toContain('Add Cursor');
  expect(html).not.toContain('Add Codex');
- expect(html).toContain('List 1 task kinds');
+ expect(html).toContain('Edit list for tests');
 });
 test('Dispatcher owns saved setups and executor eligibility', () => {
  expect(render(<SettingsGeneral section="dispatcher" initialData={settings}/>)).not.toContain('Loading dispatcher');
  const html=render(<SavedSetups initialData={settings.strategies}/>);
- expect(html).toContain('Saved profiles');
- expect(html).toContain('id="saved-profiles"');
+ expect(html).toContain('Switch profile · 2 saved');
+ expect(html).toContain('id="profiles-list-h"');
 });
 test('rail quick access has one Dispatcher settings link',()=>{
  const html=render(<StrategyQuickAccessPopup route={{name:"settings",section:"dispatcher",query:{repo:null,scope:null}}} close={()=>{}}/>);
@@ -249,7 +249,7 @@ test('board pages render their headline and other editors retain shell titles', 
   expect(html).toContain('pc-settings-board__header');
  }
  // Every Dispatcher tab, including the retired Agents/Accounts sections, shares the one Dispatcher heading and tab strip.
- for (const section of ['dispatcher', 'agents', 'rules', 'profiles', 'executors', 'accounts', 'models']) {
+ for (const section of ['dispatcher', 'agents', 'rules', 'executors', 'accounts', 'models']) {
   const html = render(<SettingsGeneral section={section} initialData={settings}/>);
   expect(html.match(/<h1>/g)).toHaveLength(1);
   expect(html).toContain('<h1>Dispatcher</h1>');

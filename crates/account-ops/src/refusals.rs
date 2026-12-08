@@ -36,6 +36,8 @@ fn usage_refusal(ctx: &Ctx, params: &Value) -> Option<CoreError> {
             return None;
         }
         "This usage check consumes account quota. Confirm Run usage check to continue."
+    } else if crate::account_list_ops::metered_without_model(&s, &name, account) {
+        crate::account_list_ops::METERED_WITHOUT_MODEL
     } else if refresh_capability(account) != "unavailable" {
         return None;
     } else {

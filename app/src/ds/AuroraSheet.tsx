@@ -22,9 +22,7 @@ export function AuroraSheet({ label, open, generating = false, narrow = false, o
   /** The region a maximized sheet covers; it is made inert so nothing hidden behind the sheet takes focus or clicks. */ covers?: () => HTMLElement | null | undefined;
   messages: ComponentChildren; suggestions?: ComponentChildren; composer: ComponentChildren; logLabel?: string;
 }) {
-  const root = useRef<HTMLElement>(null), log = useRef<HTMLDivElement>(null), opener = useRef<HTMLElement | null>(null), was = useRef(false);
-  /** Whether the log sits at its newest message. Scrolling up to read releases it; returning to the bottom pins it again. */
-  const pinned = useRef(true), lastTop = useRef(0);
+  const root = useRef<HTMLElement>(null), opener = useRef<HTMLElement | null>(null), was = useRef(false);
   useEffect(() => {
     if (open === was.current) return;
     was.current = open;
@@ -71,15 +69,6 @@ export function AuroraSheet({ label, open, generating = false, narrow = false, o
     region.inert = true;
     return () => { region.inert = false; };
   }, [open, narrow, maximized]);
-  // Keep the newest message in view as the conversation grows, but only while the reader is already there:
-  // the page behind the sheet re-renders on every poll, and that must not pull them away from an older message.
-  useEffect(() => {
-    pinned.current = autoScroll;
-    // A status card is read from its top, once, when it replaces the conversation.
-    if (!autoScroll && log.current) { log.current.scrollTop = 0; lastTop.current = 0; }
-  }, [followKey, autoScroll]);
-  // Record where our own scroll lands, so the next scroll event compares the reader's move against it, not a stale value.
-  useEffect(() => { const el = log.current; if (el && pinned.current) { el.scrollTop = el.scrollHeight; lastTop.current = el.scrollTop; } });
   return <section ref={root} aria-label={label} className={classes("pc-aurora", narrow && "pc-aurora--narrow", maximized && !narrow && "pc-aurora--max")} data-state={open ? "open" : "closed"} data-generating={generating ? "true" : "false"} inert={!open} onKeyDown={event => {
     // Own Escape inside the sheet before the shell's settings-navigation shortcut.
     // Menus inside the sheet may consume it first. An open dialog closes before the sheet.
@@ -91,19 +80,39 @@ export function AuroraSheet({ label, open, generating = false, narrow = false, o
     <div className="pc-aurora__glow" aria-hidden="true"><div className="pc-aurora__gradient" /><div className="pc-aurora__blobs"><span /><span /><span /></div></div>
     <div className="pc-aurora__column">
       {header && <div className="pc-aurora__bar">{header}</div>}
-      <div ref={log} role="log" aria-label={logLabel} aria-live="polite" aria-relevant="additions" tabIndex={0} className="pc-aurora__log" data-expanded={expanded ? "true" : "false"} onScroll={event => {
-        const el = event.currentTarget, up = el.scrollTop < lastTop.current - 1;
-        lastTop.current = el.scrollTop;
-        if (!autoScroll) return;
-        // The sheet only ever scrolls itself down, so only an upward scroll is the reader leaving the newest message.
-        // Content that grows before our own scroll event lands must not release the pin.
-        if (el.scrollHeight - el.scrollTop - el.clientHeight <= PIN_SLACK) pinned.current = true;
-        else if (up) pinned.current = false;
-      }}>{messages}</div>
+      <ConversationLog label={logLabel} className="pc-aurora__log" expanded={expanded} autoScroll={autoScroll} followKey={followKey}>{messages}</ConversationLog>
       {suggestions && <div className="pc-aurora__chips">{suggestions}</div>}
       {composer}
     </div>
   </section>;
+}
+
+/**
+ * The conversation as a scrolling `log`, in the sheet and in the full view. It follows new messages only while the reader
+ * is at the bottom; a change of `followKey` returns it to the newest one.
+ */
+export function ConversationLog({ label = "Conversation", className, expanded = false, autoScroll = true, followKey, children }: { label?: string; className?: string; expanded?: boolean; autoScroll?: boolean; followKey?: unknown; children: ComponentChildren }) {
+  const log = useRef<HTMLDivElement>(null);
+  /** Whether the log sits at its newest message. Scrolling up to read releases it; returning to the bottom pins it again. */
+  const pinned = useRef(true), lastTop = useRef(0);
+  // Keep the newest message in view as the conversation grows, but only while the reader is already there:
+  // the page behind the sheet re-renders on every poll, and that must not pull them away from an older message.
+  useEffect(() => {
+    pinned.current = autoScroll;
+    // A status card is read from its top, once, when it replaces the conversation.
+    if (!autoScroll && log.current) { log.current.scrollTop = 0; lastTop.current = 0; }
+  }, [followKey, autoScroll]);
+  // Record where our own scroll lands, so the next scroll event compares the reader's move against it, not a stale value.
+  useEffect(() => { const el = log.current; if (el && pinned.current) { el.scrollTop = el.scrollHeight; lastTop.current = el.scrollTop; } });
+  return <div ref={log} role="log" aria-label={label} aria-live="polite" aria-relevant="additions" tabIndex={0} className={className} data-expanded={expanded ? "true" : "false"} onScroll={event => {
+    const el = event.currentTarget, up = el.scrollTop < lastTop.current - 1;
+    lastTop.current = el.scrollTop;
+    if (!autoScroll) return;
+    // The sheet only ever scrolls itself down, so only an upward scroll is the reader leaving the newest message.
+    // Content that grows before our own scroll event lands must not release the pin.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight <= PIN_SLACK) pinned.current = true;
+    else if (up) pinned.current = false;
+  }}>{children}</div>;
 }
 
 /** Pixels from the bottom that still count as reading the newest message (sub-pixel rounding, a stray wheel tick). */

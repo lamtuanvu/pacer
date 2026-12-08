@@ -278,6 +278,7 @@ async function exercise(binary: string[], label: string, root: string) {
       .replace(/\b(q|art)_[0-9a-z]+\b/g, "<$1>")
       .replace(/\bpacer\/run-[0-9a-z]+/g, "pacer/<branch>")
       .replace(/\b[0-9a-f]{40}\b/g, "<sha>")
+      .replace(/"projectKey":"local:[0-9a-f]+"/g, '"projectKey":"<project>"')
       .replace(/\b1[6-9]\d{8}(\.\d+)?\b/g, "<time>");
     return {
       own: own.map(reply => ({ label: reply.label, status: reply.status })),

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assistantPreferences, setAssistantPreferences } from "../app/src/shell/assistant-entry";
+import { assistantPreferences, setAssistantPreferences } from "../app/src/shell/assistant-preferences";
 
 test("assistant preferences tolerate blocked storage reads and writes", () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");

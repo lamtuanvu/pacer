@@ -4,7 +4,10 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
+import { eventsSince } from "../src/api/events";
 import { taskStopProbe } from "../src/api/task-stop-bridge";
+import { tasksScreenTree } from "../src/view-model/task-tree";
+import { reduceStore, initialState } from "../app/src/data/store";
 import { fakeCtx } from "./helpers";
 import { createTask, readTask } from "../src/tasks/store";
 
@@ -71,5 +74,35 @@ test.skipIf(!front)("native task.stop matches TypeScript for a non-managed task"
   } finally {
     rmSync(nativeHome, { recursive: true, force: true });
     rmSync(forwardHome, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!front)("native task.stop of a marked step keeps runStep and leaves the ordinary Tasks tree", async () => {
+  const ctx = fakeCtx();
+  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true, mode: 0o700 });
+  const ordinary = createTask(ctx, { brief: { goal: "ordinary", repo: ctx.home }, kind: "research", requestedExecutor: null, timeoutS: 60 });
+  const step = createTask(ctx, { brief: { goal: "marked step", repo: ctx.home }, kind: "research", requestedExecutor: null, timeoutS: 60, workflowStep: true });
+  const rev = readTask(ctx, step.id)!.rev;
+  const nativeHome = mkdtempSync(join(tmpdir(), "pacer-task-stop-step-"));
+  cpSync(ctx.home, nativeHome, { recursive: true });
+  try {
+    const native = await stopExchange(nativeHome, step.id, rev, false);
+    expect(native?.result?.state).toBe("stopped");
+    const stopped = fakeCtx({ home: nativeHome, pacerHome: join(nativeHome, ".pacer"), now: ctx.now });
+    const event = eventsSince(stopped, 0, 3).events.find(item => item.type === "task" && (item.data as { id?: string }).id === step.id);
+    expect((event?.data as { runStep?: boolean; state?: string }).runStep).toBe(true);
+    expect((event?.data as { state?: string }).state).toBe("stopped");
+    let state = reduceStore(initialState(), { type: "hello", hello: { protocol: "3.0.0", pacer: "0", ops: [], events: ["attention", "task"] } as never });
+    state = reduceStore(state, { type: "snapshot", snapshot: { tasks: [
+      { id: ordinary.id, state: "running", goal: "ordinary", executor: null, backend: null, worktree: null, updatedAt: 1 },
+      { id: step.id, state: "queued", runStep: true, goal: "marked step", executor: null, backend: null, worktree: null, updatedAt: 1 },
+    ], seq: 1, at: 1 } as never });
+    state = reduceStore(state, { type: "event", event: event! });
+    const ids = tasksScreenTree(state.snapshot as never, [], [], { repo: null }, ctx.now).map(node => node.id);
+    expect(ids).toContain(ordinary.id);
+    expect(ids).not.toContain(step.id);
+    expect(state.snapshot!.tasks.find(task => task.id === step.id)?.runStep).toBe(true);
+  } finally {
+    rmSync(nativeHome, { recursive: true, force: true });
   }
 });

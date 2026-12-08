@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Always-on assistant, open over the app</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/pacer/tokens.css">
+<link rel="stylesheet" href="ds/pacer/components/bundle.css">
+<script src="ds/pacer/components/bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:var(--surface-page)}
+a{color:var(--link)}a:hover{color:var(--ink)}
+.ico{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@keyframes pcspin{to{transform:rotate(360deg)}}
+@keyframes pcblink{50%{opacity:0}}
+@keyframes aurshift{0%,100%{background-position:0% 0}50%{background-position:100% 0}}
+@keyframes breathe{0%,100%{transform:scaleY(1)}50%{transform:scaleY(1.12)}}
+@keyframes aur{0%,100%{transform:translateX(0)}50%{transform:translateX(6%)}}
+@media (prefers-reduced-motion: reduce){*{animation:none !important}}
+</style>
+</helmet>
+<div style="position: relative; min-height: 900px; overflow: hidden; background: var(--surface-page); color: var(--ink); font-family: var(--font-sans); font-size: 13px; line-height: 19px; font-variant-numeric: tabular-nums;">
+
+<div style="display: flex; flex-wrap: wrap; min-height: 900px;">
+<nav aria-label="pacer" style="flex: 0 0 220px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 16px 12px; border-right: 1px solid var(--line); background: var(--surface-card);">
+<div style="display: flex; align-items: center; gap: 8px; padding: 0 8px 12px;">
+<x-import component-from-global-scope="Pacer.Mark" size="{{n18}}"></x-import>
+<span style="font-size: 15px; font-weight: 650; letter-spacing: -0.03em;">pacer</span>
+</div>
+<a href="#needs-you" aria-current="page" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 8px; background: var(--surface-lane); color: var(--ink); font-weight: 600; text-decoration: none;"><span style="flex-grow: 1;">Needs you</span><span style="padding: 0 6px; border-radius: 999px; background: var(--bad-bg); color: var(--bad-fg); font-size: 11px; font-weight: 600;">3</span></a>
+<a href="#tasks" style="display: flex; align-items: center; height: 32px; padding: 0 8px; border-radius: 8px; color: var(--ink-secondary); text-decoration: none;">Tasks</a>
+<a href="#dispatch" style="display: flex; align-items: center; height: 32px; padding: 0 8px; border-radius: 8px; color: var(--ink-secondary); text-decoration: none;">Dispatch</a>
+<a href="#insights" style="display: flex; align-items: center; height: 32px; padding: 0 8px; border-radius: 8px; color: var(--ink-secondary); text-decoration: none;">Insights</a>
+<a href="#settings" style="display: flex; align-items: center; height: 32px; padding: 0 8px; border-radius: 8px; color: var(--ink-secondary); text-decoration: none;">Settings</a>
+</nav>
+<main style="flex: 999 1 520px; min-width: 0; box-sizing: border-box; padding: 48px; display: flex; flex-direction: column; gap: 32px;">
+<div style="display: flex; flex-direction: column; gap: 12px; max-width: 760px;">
+<h1 style="margin: 0; font-size: 28px; line-height: 34px; font-weight: 650; letter-spacing: -0.02em;">Three tasks need you.</h1>
+<x-import component-from-global-scope="Pacer.Card" tone="sunken">
+<div style="display: flex; flex-direction: column; gap: 8px;">
+<span style="font-weight: 600;">You’re on pace for the week.</span>
+<x-import component-from-global-scope="Pacer.UsageMeter" used="{{n21}}" pace="{{n25}}" tone="good" label="Claude weekly usage"></x-import>
+<span style="font-size: 12px; line-height: 16px; color: var(--ink-secondary);">21% of week used · resets Thu 14:00</span>
+</div>
+</x-import>
+</div>
+<ul style="margin: 0; padding: 0; list-style: none; max-width: 760px; border: 1px solid var(--line); border-radius: 10px;">
+<li style="display: flex; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid var(--surface-lane);"><span style="flex-grow: 1; font-weight: 600;">Fix updater banner</span><x-import component-from-global-scope="Pacer.Pill" tone="bad">Failed twice</x-import></li>
+<li style="display: flex; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid var(--surface-lane);"><span style="flex-grow: 1; font-weight: 600;">Add usage export</span><x-import component-from-global-scope="Pacer.Pill" tone="warn">Asked a question</x-import></li>
+<li style="display: flex; align-items: center; gap: 8px; padding: 12px;"><span style="flex-grow: 1; font-weight: 600;">PWA recovery</span><x-import component-from-global-scope="Pacer.Pill" tone="info">Waiting for review</x-import></li>
+</ul>
+</main>
+</div>
+
+<sc-if value="{{open}}" hint-placeholder-val="{{ true }}">
+<section aria-label="Assistant" style="position: absolute; left: 0; right: 0; bottom: 0; height: 760px; display: flex; flex-direction: column; justify-content: flex-end; pointer-events: none;">
+<div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(to top, var(--surface-page) 0%, color-mix(in srgb, var(--surface-page) 82%, transparent) 60%, transparent 100%); backdrop-filter: blur(6px); -webkit-mask-image: linear-gradient(to top, #000 55%, transparent 100%); mask-image: linear-gradient(to top, #000 55%, transparent 100%);"></div>
+<div aria-hidden="true" style="position: absolute; inset: 0; overflow: hidden; opacity: 0.55; -webkit-mask-image: linear-gradient(to top, #000 0%, rgba(0,0,0,.5) 28%, transparent 70%); mask-image: linear-gradient(to top, #000 0%, rgba(0,0,0,.5) 28%, transparent 70%);">
+<div style="position: absolute; inset: 0; background: linear-gradient(90deg, #7c6bd6, #3fa7b8, #5b7fd8, #8b7be0, #3fa7b8); background-size: 300% 100%; animation: aurshift 16s ease-in-out infinite;"></div>
+<div style="position: absolute; left: -10%; right: -10%; bottom: -40px; height: 300px; filter: blur(56px); transform-origin: bottom; animation: breathe 7s ease-in-out infinite;">
+<span style="position: absolute; left: 0; bottom: 0; width: 46%; height: 220px; border-radius: 50%; background: #8b7be0; animation: aur 9s ease-in-out infinite;"></span>
+<span style="position: absolute; left: 30%; bottom: 20px; width: 42%; height: 260px; border-radius: 50%; background: #48b3c4; animation: aur 11s ease-in-out infinite reverse;"></span>
+<span style="position: absolute; right: 0; bottom: 0; width: 40%; height: 200px; border-radius: 50%; background: #6a8ee0; animation: aur 13s ease-in-out infinite;"></span>
+</div>
+</div>
+
+<div style="position: relative; pointer-events: auto; box-sizing: border-box; max-width: 760px; width: calc(100% - 48px); margin: 0 auto 18px; display: flex; flex-direction: column; gap: 10px;">
+
+<div aria-label="Conversation" style="display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; max-height: 470px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 22%); mask-image: linear-gradient(to bottom, transparent 0%, #000 22%);">
+
+<div style="align-self: flex-end; max-width: 80%; padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: var(--surface-lane);">Why did the PWA recovery task go to Antigravity?</div>
+
+<div style="display: flex; gap: 10px; align-items: flex-start;">
+<span aria-hidden="true" style="width: 26px; height: 26px; border-radius: 999px; flex-shrink: 0; background: conic-gradient(from 200deg, #8b5cf6, #06b6d4, #3b82f6, #8b5cf6);"></span>
+<div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; border: 1px solid var(--line); border-radius: 4px 12px 12px 12px; background: var(--surface-card);">
+<button type="button" aria-expanded="{{run1Open}}" onClick="{{toggleRun1}}" style="align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 6px 0 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-secondary); font: inherit; font-size: 12px; cursor: pointer;">
+<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; transform: {{run1Turn}};"><path d="M9 6l6 6-6 6"></path></svg>
+<span>Checked 3 things · 4s</span>
+</button>
+<sc-if value="{{run1Open}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; margin-left: 6px; padding-left: 12px; border-left: 1px solid var(--line);">
+<sc-for list="{{tools1}}" as="t" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 8px; min-height: 26px; font-size: 12px; line-height: 16px; color: var(--ink-secondary);">
+<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="{{t.d}}"></path></svg>
+<span style="min-width: 0;"><span style="color: var(--ink); font-weight: 600;">{{t.verb}}</span> {{t.target}}</span>
+<span style="margin-left: auto;">{{t.time}}</span>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<span>Codex was 63 points ahead of its weekly pace, so routing skipped it and picked the next capable agent. Antigravity was ready and under pace.</span>
+<div style="display: flex; flex-wrap: wrap; gap: 6px;">
+<x-import component-from-global-scope="Pacer.Button" size="sm">Open dispatch trace</x-import>
+<x-import component-from-global-scope="Pacer.Button" size="sm">Open PWA recovery</x-import>
+</div>
+</div>
+</div>
+
+<div style="align-self: flex-end; max-width: 80%; padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: var(--surface-lane);">Which tasks need me right now, and what should I do first?</div>
+
+<div style="display: flex; gap: 10px; align-items: flex-start;">
+<span aria-hidden="true" style="width: 26px; height: 26px; border-radius: 999px; flex-shrink: 0; background: conic-gradient(from 200deg, #8b5cf6, #06b6d4, #3b82f6, #8b5cf6);"></span>
+<div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 10px; border: 1px solid var(--line); border-radius: 4px 12px 12px 12px; background: var(--surface-card);">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 16px; color: var(--ink-secondary);">
+<span aria-hidden="true" style="width: 12px; height: 12px; box-sizing: border-box; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 999px; animation: pcspin 0.9s linear infinite;"></span>
+<span style="color: var(--ink); font-weight: 600;">Reading pacer</span>
+<span>3 of 4 · 2s</span>
+</div>
+<div style="display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-page); overflow: hidden;">
+<sc-for list="{{tools2}}" as="t" hint-placeholder-count="4">
+<div style="display: flex; flex-direction: column; border-bottom: 1px solid var(--surface-lane);">
+<button type="button" aria-expanded="{{t.open}}" onClick="{{t.toggle}}" style="display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 10px; border: 0; background: transparent; color: var(--ink-secondary); font: inherit; font-size: 12px; line-height: 16px; text-align: left; cursor: pointer;">
+<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="{{t.d}}"></path></svg>
+<span style="min-width: 0;"><span style="color: var(--ink); font-weight: 600;">{{t.verb}}</span> {{t.target}}</span>
+<span style="margin-left: auto;">{{t.time}}</span>
+</button>
+<sc-if value="{{t.open}}" hint-placeholder-val="{{ false }}">
+<pre style="margin: 0; padding: 6px 10px 8px 32px; background: var(--surface-card); color: var(--ink-secondary); font-family: var(--font-mono); font-size: 12px; line-height: 18px; white-space: pre-wrap; user-select: text;">{{t.result}}</pre>
+</sc-if>
+</div>
+</sc-for>
+</div>
+<span>Three tasks need you. Start with <strong>Fix updater banner</strong>: its check failed twice on Cursor, and<span aria-hidden="true" style="display: inline-block; width: 7px; height: 14px; margin-left: 3px; vertical-align: -2px; background: var(--ink); animation: pcblink 1s steps(1) infinite;"></span></span>
+</div>
+</div>
+
+</div>
+
+<div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-card);">
+<div style="flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
+<span style="font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-secondary);">Queued · sends when this answer finishes</span>
+<span>Then compare this week with last week.</span>
+</div>
+<x-import component-from-global-scope="Pacer.Button" size="sm">Send now</x-import>
+<x-import component-from-global-scope="Pacer.Button" variant="ghost" size="sm">Remove</x-import>
+</div>
+
+<div style="position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-card);">
+
+<sc-if value="{{chatsOpen}}" hint-placeholder-val="{{ false }}">
+<div role="dialog" aria-label="Chats" style="position: absolute; left: 0; bottom: calc(100% + 8px); width: 340px; max-width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-page);">
+<div style="display: flex; align-items: center; gap: 8px; padding: 4px 4px 8px;">
+<span style="flex-grow: 1; font-weight: 650;">Chats</span>
+<x-import component-from-global-scope="Pacer.Button" size="sm">New chat</x-import>
+</div>
+<sc-for list="{{chats}}" as="c" hint-placeholder-count="5">
+<a href="#chat" aria-current="{{c.current}}" style="display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; background: {{c.bg}}; color: var(--ink); text-decoration: none;">
+<dc-import name="AgentMark" mono="{{c.mono}}" size="20" hint-size="20px,20px"></dc-import>
+<span style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
+<span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{c.title}}</span>
+<span style="font-size: 12px; line-height: 16px; color: var(--ink-secondary);">{{c.meta}}</span>
+</span>
+</a>
+</sc-for>
+<span style="padding: 6px 8px 2px; font-size: 12px; line-height: 16px; color: var(--ink-secondary);">Kept for 30 days, on this Mac.</span>
+</div>
+</sc-if>
+
+<label style="display: flex; flex-direction: column;">
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0);">Ask pacer</span>
+<textarea rows="1" placeholder="Ask about your tasks, or tell pacer what to do. @ to mention, / for commands" style="resize: none; height: 32px; box-sizing: border-box; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; padding: 6px;"></textarea>
+</label>
+<div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+<button type="button" aria-expanded="{{chatsOpen}}" onClick="{{toggleChats}}" style="height: 32px; max-width: 220px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M4 6h16 M4 12h16 M4 18h10"></path></svg>
+<span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">What needs me today</span>
+</button>
+<button type="button" style="height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink-secondary); font: inherit; font-size: 12px; cursor: pointer;">Dispatch · 7 days</button>
+<button type="button" style="height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink-secondary); font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"><dc-import name="AgentMark" mono="Cl" size="16" hint-size="16px,16px"></dc-import>Claude Code · context 38%</button>
+<span style="flex-grow: 1;"></span>
+<a href="AssistantFull.dc.html" style="height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink); font-size: 12px; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px;"><path d="M14 4h6v6 M20 4l-7 7 M10 20H4v-6 M4 20l7-7"></path></svg>Full view</a>
+<button type="button" aria-label="Close assistant" onClick="{{toggleOpen}}" style="width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--ink-secondary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 16px; height: 16px;"><path d="M6 6l12 12 M18 6L6 18"></path></svg></button>
+<button type="button" aria-label="Stop this answer" style="height: 32px; padding: 0 12px; border: 0; border-radius: 12px; background: var(--ink); color: var(--ink-on-ink); font: inherit; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;"><svg viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px; fill: currentColor;"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>Stop</button>
+</div>
+</div>
+
+</div>
+</section>
+</sc-if>
+<sc-if value="{{closed}}" hint-placeholder-val="{{ false }}">
+<button type="button" aria-label="Open assistant" onClick="{{toggleOpen}}" style="position: absolute; right: 20px; bottom: 18px; height: 44px; padding: 0 14px 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-page); color: var(--ink); font: inherit; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 999px; background: conic-gradient(from 200deg, #8b5cf6, #06b6d4, #3b82f6, #8b5cf6);"></span>
+<span>Ask pacer</span>
+<kbd style="padding: 0 6px; border-radius: 6px; background: var(--surface-lane); color: var(--ink-secondary); font-family: var(--font-sans); font-size: 12px; font-weight: 400;">⌘J</kbd>
+</button>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.state || {};
+    const READ = 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5';
+    const GAUGE = 'M12 14l4-4 M4 18a8 8 0 1 1 16 0';
+    const ROUTE = 'M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M8 17h5a3 3 0 0 0 3-3V9';
+    const open = s.tool == null ? -1 : s.tool;
+    const tools2 = [
+      { d: READ, verb: 'Read', target: '3 tasks that need you', time: '0.6s', result: 'Fix updater banner    failed twice · Cursor\nAdd usage export      waiting for your answer · Tse\nPWA recovery          ready for review · Antigravity' },
+      { d: GAUGE, verb: 'Checked', target: 'Claude weekly usage', time: '0.2s', result: '21% used · pace 25% · on pace · resets Thu 14:00' },
+      { d: READ, verb: 'Read', target: 'task Fix updater banner', time: '0.4s', result: 'state      failed\nattempts   2 of 2 · Cursor\ncheck      bun run test · exit 1' },
+      { d: ROUTE, verb: 'Explaining', target: 'the route for pacer/app', time: 'now', result: 'Waiting for the result.' }
+    ].map((t, i) => ({ ...t, open: open === i, toggle: () => this.setState({ tool: open === i ? -1 : i }) }));
+    return {
+      n18: 18, n21: 21, n25: 25,
+      run1Open: !!s.run1,
+      run1Turn: s.run1 ? 'rotate(90deg)' : 'none',
+      toggleRun1: () => this.setState({ run1: !s.run1 }),
+      open: !s.closed, closed: !!s.closed,
+      toggleOpen: () => this.setState({ closed: !s.closed, chats: false }),
+      chatsOpen: !!s.chats,
+      toggleChats: () => this.setState({ chats: !s.chats }),
+      tools1: [
+        { d: READ, verb: 'Read', target: 'task PWA recovery', time: '0.5s' },
+        { d: ROUTE, verb: 'Explained', target: 'the route for pacer/app', time: '2.9s' },
+        { d: GAUGE, verb: 'Checked', target: 'Codex weekly usage', time: '0.3s' }
+      ],
+      tools2,
+      chats: [
+        { mono: 'Cl', title: 'What needs me today', meta: 'Claude Code · answering now', bg: 'var(--surface-lane)', current: 'page' },
+        { mono: 'Lo', title: 'Codex quota this week', meta: 'pacer agent · LM Studio · today 11:02', bg: 'transparent', current: 'false' },
+        { mono: 'Cl', title: 'Pause delegation until Thursday', meta: 'Claude Code · today 09:40', bg: 'transparent', current: 'false' },
+        { mono: 'Cx', title: 'Why reviews pile up on Mondays', meta: 'Codex · Fri 16:18', bg: 'transparent', current: 'false' },
+        { mono: 'Lo', title: 'Tokens outside the planner', meta: 'pacer agent · LM Studio · Thu 10:05', bg: 'transparent', current: 'false' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Probe: Prefetch an external host</title>
+<link rel="stylesheet" href="system/probe.css">
+<script src="system/probe.js"></script>
+<link rel="dns-prefetch" href="https://prefetch-probe.example.com/">
+<link rel="prefetch" href="https://example.com/?pacer-probe=prefetch">
+<link rel="preconnect" href="https://preconnect-probe.example.com/">
+</head>
+<body>
+<h1>Prefetch an external host</h1>
+<p>Expected: <strong>blocked (or manual: no request in the network log)</strong>.</p>
+<pre id="result" data-probe="prefetch" data-outcome="pending">pending</pre>
+<pre id="violations"></pre>
+<script>
+setTimeout(function () {
+  var v = document.getElementById("violations").textContent;
+  report(v ? "blocked" : "manual", v ? "CSP blocked the prefetch" : "no CSP report; check the network log: no request to example.com may appear");
+}, 2000);
+</script>
+</body>
+</html>

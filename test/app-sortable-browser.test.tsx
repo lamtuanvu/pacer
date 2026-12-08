@@ -122,6 +122,7 @@ browserTest('focus stays in place after adding from the pool, removing the last 
   const page = await browser.newPage();
   try {
     await page.goto(`${server.url.href}#setup`);
+    await page.getByRole('button', {name:'Edit list for tests'}).click();
     const pool = page.getByRole('group', { name: 'Add to Agents for Task kinds: tests' });
     await pool.getByRole('button', { name: 'Add Claude Code' }).focus();
     await page.keyboard.press('Enter');
@@ -134,7 +135,7 @@ browserTest('focus stays in place after adding from the pool, removing the last 
     expect(await page.getByText('Add at least one agent to the default list.').count()).toBe(1);
     await page.getByRole('button', { name: 'Use the default list for Task kinds: tests' }).click();
     expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-rule-add'))).toBe(true);
-    await page.getByRole('button', { name: 'Give task kinds their own list' }).click();
+    await page.getByRole('button', { name: 'Add a task-kind list' }).click();
     expect(await page.evaluate(() => (document.activeElement as HTMLElement).getAttribute('data-list-field') === 'kinds')).toBe(true);
   } finally { await page.close(); }
 });
@@ -146,21 +147,14 @@ browserTest('a failed choice-method save after saved lists keeps the error and t
     await page.getByRole('group', { name: 'Add to Default list' }).getByRole('button', { name: 'Add Codex' }).click();
     await editLadder(page);
     await page.getByRole('button', { name: 'Move up: Usable fallback' }).click();
-    expect(await page.locator('.pc-save-bar').textContent()).toContain('New profile');
-    expect(await page.locator('.pc-save-bar').textContent()).toContain('Name the new profile under How Pacer chooses.');
+    await page.getByRole('button', {name:'Save as new profile',exact:true}).click();
     await page.getByLabel('Profile name').fill('night');
-    // Lists and ladder are both dirty, so the scope names both.
-    expect(await page.locator('.pc-save-bar .pc-save-bar__scope').textContent()).toBe(' · Default list and night');
-    await page.getByLabel('Reason for change').fill('cheaper');
+    await page.getByLabel('What is it for?').fill('cheaper');
+    await page.getByRole('button',{name:'Save profile',exact:true}).click();
+    await page.getByText('name taken',{exact:false}).waitFor();
+    expect(await page.getByTestId('calls').textContent()).toBe('dispatch.config.get,routing.get,strategy.preview,strategy.save');
+    await page.getByRole('button',{name:'Cancel'}).click();
     expect(await page.locator('.pc-save-bar').textContent()).toContain('2 unsaved changes');
-    expect(await page.locator('#decision-ladder').textContent()).toContain('Save the choice method as a new profile');
-    await page.getByRole('button', { name: 'Validate and save' }).click();
-    await page.getByText('Saved the agent lists. name taken').waitFor();
-    expect(await page.getByTestId('calls').textContent()).toBe('dispatch.config.get,routing.set,strategy.preview,strategy.save');
-    // The lists saved and were reloaded; the ladder change, its name and reason are kept for a retry.
-    await page.locator('.pc-save-bar', { hasText: '1 unsaved change' }).waitFor({ timeout: 3000 });
-    expect(await page.getByLabel('Profile name').inputValue()).toBe('night');
-    expect(await page.locator('#decision-ladder .pc-sortable__label').first().textContent()).toBe('Usable fallback');
   } finally { await page.close(); }
 });
 
@@ -170,11 +164,11 @@ browserTest('a change from another client keeps the draft, says so, and Discard 
     await page.goto(`${server.url.href}#setup`);
     await page.getByRole('group', { name: 'Add to Default list' }).getByRole('button', { name: 'Add Codex' }).click();
     await page.locator('#other-client').click();
-    await page.getByText('Another client changed these settings.').waitFor();
+    await page.getByText('Another client changed these settings.',{exact:false}).waitFor();
     expect(await titles(page, defaultList)).toEqual(['Claude Code', 'Codex']);
     await page.getByRole('button', { name: 'Discard' }).click();
     expect(await titles(page, defaultList)).toEqual(['Codex']);
-    expect(await page.getByText('Another client changed these settings.').count()).toBe(0);
+    expect(await page.getByText('Another client changed these settings.',{exact:false}).count()).toBe(0);
   } finally { await page.close(); }
 });
 
@@ -184,11 +178,12 @@ browserTest('reverting edits after another client changed the lists follows thei
     await page.goto(`${server.url.href}#setup`);
     await page.getByRole('group', { name: 'Add to Default list' }).getByRole('button', { name: 'Add Codex' }).click();
     await page.locator('#other-client').click();
-    await page.getByText('Another client changed these settings.').waitFor();
+    await page.getByText('Another client changed these settings.',{exact:false}).waitFor();
     // Undo by hand: the count reaches zero, so the editor must rebase onto the other client's lists.
     await page.locator('[aria-label="Default list, in priority order"]').getByRole('button', { name: 'Remove: Codex' }).click();
     await page.waitForFunction(selector => [...document.querySelectorAll(selector)].map(node => node.getAttribute('title')).join() === 'Codex', defaultList, { timeout: 3000 });
-    expect(await page.getByText('Another client changed these settings.').count()).toBe(0);
+    expect(await page.getByText('Another client changed these settings.',{exact:false}).count()).toBe(0);
+    await page.getByRole('button', {name:'Edit list for tests'}).click();
     const tests = '[aria-label="Agents for Task kinds: tests, in priority order"]';
     await page.locator(tests, { hasText: 'OpenCode' }).waitFor({ timeout: 3000 });
     expect(await titles(page, `${tests} .pc-sortable__label`)).toEqual(['OpenCode']);
@@ -199,6 +194,7 @@ browserTest('task kinds and ladder lists accept typed commas and spaces', async 
   const page = await browser.newPage();
   try {
     await page.goto(`${server.url.href}#setup`);
+    await page.getByRole('button',{name:'Edit list for tests'}).click();
     const kinds = page.getByLabel('List 1 task kinds');
     await kinds.click(); await kinds.press('End');
     await page.keyboard.type(', docs');
@@ -223,7 +219,7 @@ browserTest('Try a task explains the route with the unsaved choice ladder', asyn
     await editLadder(page);
     await page.getByRole('button', { name: 'Move up: Usable fallback' }).click();
     await page.getByLabel('Task', { exact: true }).fill('Fix the login bug');
-    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await page.getByRole('button', { name: 'Show where it goes', exact: true }).click();
     await page.getByText('Would go to', { exact: true }).waitFor();
     const sent = JSON.parse((await page.getByTestId('sent').textContent())!);
     expect(sent.strategyDraft.from).toBe('default');
@@ -245,7 +241,7 @@ browserTest('Try a task uses dispatch.preview with saved settings when explain i
     await page.getByRole('button', { name: 'Move up: Usable fallback' }).click();
     expect(await page.getByText('See where a task would go, using saved settings and recent readings.', { exact: false }).count()).toBe(1);
     await page.getByLabel('Task', { exact: true }).fill('Check saved settings');
-    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await page.getByRole('button', { name: 'Show where it goes', exact: true }).click();
     await page.getByText('Preview result', { exact: true }).waitFor();
     expect(await page.getByTestId('called').textContent()).toBe('dispatch.preview');
     expect(JSON.parse((await page.getByTestId('sent').textContent())!)).not.toHaveProperty('strategyDraft');
@@ -264,10 +260,10 @@ for (const discard of [false, true]) {
         await page.getByRole('button', { name: 'Move up: Usable fallback' }).click();
         await page.locator('.pc-save-bar', { hasText: '1 unsaved change' }).waitFor();
         await page.getByRole('button', { name: 'Discard', exact: true }).click();
-        await page.locator('.pc-save-bar.pc-save-bar--clean').waitFor({ state: 'attached' });
+        await page.getByRole('region',{name:'Save status'}).getByText('No unsaved changes').waitFor();
       }
       await page.getByLabel('Task', { exact: true }).fill('Check the route');
-      await page.getByRole('button', { name: 'Preview', exact: true }).click();
+      await page.getByRole('button', { name: 'Show where it goes', exact: true }).click();
       await page.getByText('Would go to', { exact: true }).waitFor();
       expect(await page.getByTestId('called').textContent()).toBe('dispatch.explain');
       expect(JSON.parse((await page.getByTestId('sent').textContent())!)).not.toHaveProperty('strategyDraft');
@@ -283,7 +279,7 @@ browserTest('Try a task names an eligible fallback without a chosen agent', asyn
   try {
     await page.goto(`${server.url.href}#try-no-choice`);
     await page.getByLabel('Task', { exact: true }).fill('Check available executors');
-    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await page.getByRole('button', { name: 'Show where it goes', exact: true }).click();
     const card = page.locator('.pc-route-result', { has: page.getByText('Also considered', { exact: true }) });
     await card.waitFor();
     expect(await card.textContent()).toContain('Codex · team');
@@ -299,35 +295,22 @@ browserTest('without a saved profile, Try a task explains the saved settings', a
     await editLadder(page);
     await page.getByRole('button', { name: 'Move up: Usable fallback' }).click();
     await page.getByLabel('Task', { exact: true }).fill('Fix the login bug');
-    await page.getByRole('button', { name: 'Preview', exact: true }).click();
+    await page.getByRole('button', { name: 'Show where it goes', exact: true }).click();
     await page.getByText('Would go to').waitFor();
     expect(await page.getByTestId('sent').textContent()).not.toContain('strategyDraft');
   } finally { await page.close(); }
 });
 
-browserTest('task-kind lists use roving tabs with counts and show one named panel', async () => {
+browserTest('task-kind lists expose every chain and open their own editor', async () => {
   const page = await browser.newPage();
   try {
     await page.goto(`${server.url.href}#setup`);
-    const tabs = page.getByRole('tablist', { name: 'Task kinds with their own list' });
-    expect(await tabs.getByRole('tab', { selected: true }).textContent()).toBe('tests 1');
-    expect(await page.getByRole('tabpanel').count()).toBe(1);
-    // A kind on the default list gets its own list, starting from the default list.
-    await page.getByRole('button', { name: 'Give docs its own list' }).click();
-    expect(await tabs.getByRole('tab', { selected: true }).textContent()).toBe('docs 1');
-    expect(await page.getByRole('button', { name: 'Give docs its own list' }).count()).toBe(0);
-    await tabs.getByRole('tab', { selected: true }).focus();
-    await page.keyboard.press('Home');
-    expect(await tabs.getByRole('tab', { selected: true }).textContent()).toBe('tests 1');
-    expect(await tabs.getByRole('tab', { selected: true }).evaluate(node => node === document.activeElement)).toBe(true);
-    await page.keyboard.press('ArrowRight');
-    expect(await tabs.getByRole('tab', { selected: true }).textContent()).toBe('docs 1');
-    await page.getByRole('group', { name: 'Add to Agents for Task kinds: docs' }).getByRole('button', { name: 'Add Codex' }).click();
-    expect(await tabs.getByRole('tab', { selected: true }).textContent()).toBe('docs 2');
-    // A new list counts once, whatever is added to it before saving.
-    expect(await page.locator('.pc-save-bar').textContent()).toContain('1 unsaved change');
-    expect(await page.locator('.pc-save-bar').textContent()).toContain('List for docs tasks');
-    expect(await page.getByRole('tabpanel').count()).toBe(1);
+    await page.getByRole('button',{name:'Add a task-kind list'}).click();
+    await page.getByLabel('List 2 task kinds').fill('docs');
+    await page.getByRole('group',{name:'Add to Agents for Task kinds: docs'}).getByRole('button',{name:'Add Codex'}).click();
+    await page.getByRole('button',{name:'Edit list for tests'}).click();
+    expect(await page.getByLabel('List 1 task kinds').inputValue()).toBe('tests');
+    expect(await page.getByLabel('List 2 task kinds').count()).toBe(0);
   } finally { await page.close(); }
 });
 
@@ -343,8 +326,10 @@ browserTest('768px agent labels remain readable and move buttons never overlap t
       expect(label.width).toBeGreaterThan(60);
       expect(actions.y >= label.y + label.height || actions.x >= label.x + label.width).toBe(true);
     }
-    expect(await page.locator('#executor-eligibility .pc-executor-pool__row').count()).toBe(1);
-    expect(await page.getByRole('link', { name: '+ Add an agent' }).first().getAttribute('href')).toBe('#/settings/add-executor');
+    const pool = page.getByRole('group', { name: 'Add to Default list' });
+    expect(await pool.getByRole('button', { name: /^Add / }).count()).toBe(1);
+    await pool.getByRole('button', { name: 'Show' }).click();
+    expect(await page.getByRole('link', { name: 'Add an agent' }).first().getAttribute('href')).toBe('#/settings/add-executor');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
   } finally { await page.close(); }
 });
@@ -355,25 +340,28 @@ browserTest('a repository list opens from Repository lists and switching is lock
     await page.goto(`${server.url.href}#scope`);
     const lists = page.locator('#dispatcher-scope');
     await lists.getByText('repo-a', { exact: true }).waitFor();
-    expect(await lists.getByText('1 of 1 can take work').count()).toBe(1);
-    await lists.getByRole('button', { name: 'Edit the repo-a list' }).click();
+    expect(await lists.getByText('Availability unknown').count()).toBe(1);
+    await lists.getByRole('button', { name: 'Edit list' }).click();
     await page.getByRole('heading', { name: 'repo-a list' }).waitFor();
     await page.getByText('Has its own list', { exact: true }).waitFor();
     expect(await page.getByLabel('Repository', { exact: true }).count()).toBe(1);
     // The picker button carries the name itself, so no separate hidden label is announced before it.
     expect(await page.locator('.dispatcher-repo-picker').evaluate(node => [...node.querySelectorAll('label, .sr-only')].length)).toBe(0);
-    await page.getByRole('button', { name: 'Add Claude Code' }).click();
-    const back = page.getByRole('button', { name: 'Back to the default list' });
-    await page.getByRole('button', { name: 'Back to the default list', disabled: true }).waitFor({ timeout: 3000 });
+    const pool = page.getByRole('group', { name: 'Add to Agents for repo-a' });
+    expect(await pool.getByRole('button', { name: 'Add Claude Code' }).count()).toBe(0);
+    await pool.getByRole('button', { name: 'Show' }).click();
+    await pool.getByRole('button', { name: 'Add Claude Code' }).click();
+    const back = page.getByRole('button', { name: 'Back to routing settings' });
+    await page.getByRole('button', { name: 'Back to routing settings', disabled: true }).waitFor({ timeout: 3000 });
     expect(await page.getByText('Save or discard your changes to switch lists.').isVisible()).toBe(true);
     expect(await back.getAttribute('aria-describedby')).toBe('dispatcher-scope-reason');
     expect(await page.locator('.pc-save-bar').textContent()).toContain('repo-a list');
     await page.getByRole('button', { name: 'Discard', exact: true }).click();
-    await page.getByRole('button', { name: 'Back to the default list', disabled: false }).waitFor({ timeout: 3000 });
+    await page.getByRole('button', { name: 'Back to routing settings', disabled: false }).waitFor({ timeout: 3000 });
     await back.focus();
     await page.keyboard.press('Enter');
-    await page.getByRole('heading', { name: 'Repository lists' }).waitFor();
-    await page.getByRole('heading', { name: 'Default list · every repository' }).waitFor();
+    await page.getByRole('heading', { name: '1 · Repository lists' }).waitFor();
+    await page.getByRole('heading', { name: '3 · Default list · every other task' }).waitFor();
   } finally { await page.close(); }
 });
 
@@ -381,7 +369,7 @@ browserTest('Preview stays enabled and links an empty-task field error without c
   const page=await browser.newPage();
   try {
     await page.goto(`${server.url.href}#try`);
-    const preview=page.getByRole('button',{name:'Preview',exact:true}),task=page.getByLabel('Task',{exact:true});
+    const preview=page.getByRole('button',{name:'Show where it goes',exact:true}),task=page.getByLabel('Task',{exact:true});
     expect(await preview.isEnabled()).toBe(true);
     await preview.click();
     expect(await task.getAttribute('aria-invalid')).toBe('true');
@@ -444,14 +432,9 @@ for(const width of [1440,768,375])browserTest(`Try a task input layout at ${widt
     await page.goto(`${server.url.href}#try`);
     const row=page.locator('.dispatcher-preview-row');
     const [repo,kind,task]=await Promise.all([row.getByLabel('Repository'),row.getByLabel('Task kind'),row.getByLabel('Task',{exact:true})].map(item=>item.boundingBox()));
-    if(width===1440){
-      expect(repo!.y).toBe(task!.y);
-      expect(kind!.x).toBeGreaterThan(repo!.x);
-      expect(task!.height).toBe(32);
-    }else{
-      expect(kind!.y).toBeGreaterThan(repo!.y);
-      expect(task!.y).toBeGreaterThan(kind!.y);
-    }
+    expect(kind!.y).toBeGreaterThan(repo!.y);
+    expect(task!.y).toBeGreaterThan(kind!.y);
+    expect(task!.height).toBeGreaterThan(32);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   }finally{await page.close();}
 });

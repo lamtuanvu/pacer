@@ -9,10 +9,12 @@ use rusqlite::{
 };
 use serde_json::{Map, Value, json};
 
+mod tool_lines;
+
 type Result<T> = std::result::Result<T, StoreError>;
 
 const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS assistant_settings(id INTEGER PRIMARY KEY CHECK(id=1), runner TEXT, account TEXT, backend TEXT, limits TEXT NOT NULL, retention TEXT NOT NULL, rev INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS assistant_settings(id INTEGER PRIMARY KEY CHECK(id=1), runner TEXT, account TEXT, backend TEXT, limits TEXT NOT NULL, retention TEXT NOT NULL, rev INTEGER NOT NULL, model TEXT);
     CREATE TABLE IF NOT EXISTS assistant_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
     CREATE INDEX IF NOT EXISTS assistant_conversations_updated ON assistant_conversations(updated_at);
     CREATE TABLE IF NOT EXISTS assistant_turns(id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE, seq INTEGER NOT NULL, at REAL NOT NULL,
@@ -21,6 +23,9 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS assistant_usage(turn_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, at REAL NOT NULL, account TEXT, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
       cache_read INTEGER, cache_write INTEGER, coverage TEXT NOT NULL DEFAULT 'unknown' CHECK(coverage IN ('measured','partial','unknown')));
     CREATE INDEX IF NOT EXISTS assistant_usage_at ON assistant_usage(at);
+    CREATE TABLE IF NOT EXISTS assistant_items(id TEXT PRIMARY KEY, turn_id TEXT NOT NULL REFERENCES assistant_turns(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS assistant_items_turn ON assistant_items(turn_id, seq);
+    CREATE TABLE IF NOT EXISTS assistant_models(account TEXT PRIMARY KEY, models TEXT NOT NULL, at REAL NOT NULL, adapter TEXT);
   ";
 
 /// One integer setting: `z.number().int().min(min).max(max).default(default)`.
@@ -58,6 +63,8 @@ pub struct Settings {
     pub account: Option<String>,
     /// `pacer` unless the stored row names `executor`; a row written before the column exists reads as `pacer`.
     pub backend: String,
+    /// The model chosen for this account; `None` leaves it to the account.
+    pub model: Option<String>,
     pub limits: Vec<i64>,
     pub retention: Vec<i64>,
     pub rev: i64,
@@ -68,6 +75,7 @@ impl Settings {
             runner: None,
             account: None,
             backend: "pacer".to_owned(),
+            model: None,
             limits: LIMITS.iter().map(|f| f.default).collect(),
             retention: RETENTION.iter().map(|f| f.default).collect(),
             rev: 1,
@@ -93,7 +101,7 @@ impl Settings {
     }
     /// `AssistantSettings` as `readSettings` returns it.
     pub fn to_json(&self) -> Value {
-        json!({"runner":self.runner,"account":self.account,"backend":self.backend,"limits":self.limits_json(),"retention":self.retention_json(),"rev":self.rev})
+        json!({"runner":self.runner,"account":self.account,"backend":self.backend,"model":self.model,"limits":self.limits_json(),"retention":self.retention_json(),"rev":self.rev})
     }
 }
 
@@ -181,6 +189,9 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
     if !columns.iter().any(|column| column == "backend") {
         db.execute_batch("ALTER TABLE assistant_settings ADD COLUMN backend TEXT")?;
     }
+    if !columns.iter().any(|column| column == "model") {
+        db.execute_batch("ALTER TABLE assistant_settings ADD COLUMN model TEXT")?;
+    }
     // The backend's resume handle per conversation (spec §6), added the same way TypeScript adds it.
     let mut probe = db.prepare("PRAGMA table_info(assistant_conversations)")?;
     let columns = probe
@@ -188,6 +199,33 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if !columns.iter().any(|column| column == "backend_session") {
         db.execute_batch("ALTER TABLE assistant_conversations ADD COLUMN backend_session TEXT")?;
+    }
+    // The last context figure of a conversation, added the same way TypeScript adds it.
+    if !columns.iter().any(|column| column == "context") {
+        db.execute_batch("ALTER TABLE assistant_conversations ADD COLUMN context TEXT")?;
+    }
+    // The summary that stands in for a conversation's turns up to `summary_upto`, added the same way TypeScript adds it.
+    if !columns.iter().any(|column| column == "summary") {
+        db.execute_batch("ALTER TABLE assistant_conversations ADD COLUMN summary TEXT")?;
+    }
+    if !columns.iter().any(|column| column == "summary_upto") {
+        db.execute_batch("ALTER TABLE assistant_conversations ADD COLUMN summary_upto INTEGER")?;
+    }
+    // Where a conversation runs, recorded when it starts; added the same way TypeScript adds it.
+    for column in ["account", "backend"] {
+        if !columns.iter().any(|c| c == column) {
+            db.execute_batch(&format!(
+                "ALTER TABLE assistant_conversations ADD COLUMN {column} TEXT"
+            ))?;
+        }
+    }
+    // Which CLI reported an account's models, added the same way TypeScript adds it.
+    let mut probe = db.prepare("PRAGMA table_info(assistant_models)")?;
+    let columns = probe
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|column| column == "adapter") {
+        db.execute_batch("ALTER TABLE assistant_models ADD COLUMN adapter TEXT")?;
     }
     db.execute_batch("PRAGMA foreign_keys = ON")?;
     Ok(db)
@@ -197,7 +235,7 @@ pub fn database(store: &mut TaskStore) -> Result<&Connection> {
 pub fn read_settings(db: &Connection) -> Result<Option<Settings>> {
     let row = db
         .query_row(
-            "SELECT runner,account,backend,limits,retention,rev FROM assistant_settings WHERE id=1",
+            "SELECT runner,account,backend,limits,retention,rev,model FROM assistant_settings WHERE id=1",
             [],
             |r| {
                 Ok((
@@ -207,11 +245,12 @@ pub fn read_settings(db: &Connection) -> Result<Option<Settings>> {
                     r.get::<_, SqlValue>(3)?,
                     r.get::<_, SqlValue>(4)?,
                     r.get::<_, SqlValue>(5)?,
+                    r.get::<_, SqlValue>(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((runner, account, backend, limits, retention, rev)) = row else {
+    let Some((runner, account, backend, limits, retention, rev, model)) = row else {
         return Ok(Some(Settings::defaults()));
     };
     let text = |v: SqlValue| match v {
@@ -232,6 +271,7 @@ pub fn read_settings(db: &Connection) -> Result<Option<Settings>> {
             runner: text(runner)?,
             account: text(account)?,
             backend: backend_name(backend),
+            model: text(model)?,
             limits: fields(limits, &LIMITS)?,
             retention: fields(retention, &RETENTION)?,
             rev: rev?,
@@ -253,35 +293,79 @@ pub enum SettingsWrite {
     Unusable,
 }
 
-/// `writeSettings`. A present `limits` or `retention` is already a full,
-/// default-filled object (`schema.partial()` applies field defaults). An absent `backend`
-/// keeps the stored choice, so an older client's save never moves a turn to another backend.
-pub fn write_settings(
-    db: &Connection,
-    runner: Option<String>,
-    account: Option<String>,
-    backend: Option<String>,
-    limits: Option<Vec<i64>>,
-    retention: Option<Vec<i64>>,
-    expect_rev: i64,
-) -> Result<SettingsWrite> {
+/// What `writeSettings` is given.
+#[derive(Default)]
+pub struct SettingsChange {
+    /// Absent keeps the runner while the account stays; `Some(None)` clears it.
+    pub runner: Option<Option<String>>,
+    /// Absent keeps the account; `Some(None)` turns the assistant off.
+    pub account: Option<Option<String>>,
+    /// Absent keeps the stored choice, so an older client's save never moves a turn to another backend.
+    pub backend: Option<String>,
+    /// Absent keeps the model while the account, backend and runner stay; `Some(None)` clears it.
+    pub model: Option<Option<String>>,
+    /// In `LIMITS` order; an absent field keeps its value.
+    pub limits: Option<Vec<Option<i64>>>,
+    /// In `RETENTION` order; an absent field keeps its value.
+    pub retention: Option<Vec<Option<i64>>>,
+    pub expect_rev: i64,
+}
+
+impl SettingsChange {
+    /// `savedPlace`: the account, backend and runner after this change.
+    pub fn place(&self, current: &Settings) -> (Option<String>, String, Option<String>) {
+        let account = self
+            .account
+            .clone()
+            .unwrap_or_else(|| current.account.clone());
+        let kept = || {
+            current
+                .runner
+                .clone()
+                .filter(|_| account == current.account)
+        };
+        let runner = self.runner.clone().unwrap_or_else(kept);
+        let backend = self.backend.as_ref().unwrap_or(&current.backend).clone();
+        (account, backend, runner)
+    }
+}
+
+/// `{ ...stored, ...patch }` over one list of fields.
+fn patched(stored: Vec<i64>, patch: Option<Vec<Option<i64>>>) -> Vec<i64> {
+    let patch = patch.unwrap_or_default();
+    stored
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| patch.get(i).copied().flatten().unwrap_or(value))
+        .collect()
+}
+
+/// `writeSettings`.
+pub fn write_settings(db: &Connection, change: SettingsChange) -> Result<SettingsWrite> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     let Some(current) = read_settings(&tx)? else {
         return Ok(SettingsWrite::Unusable);
     };
-    if current.rev != expect_rev {
+    if current.rev != change.expect_rev {
         return Ok(SettingsWrite::Conflict(current.rev));
     }
+    let (account, backend, runner) = change.place(&current);
+    let moved =
+        account != current.account || backend != current.backend || runner != current.runner;
     let next = Settings {
         runner,
         account,
-        backend: backend.unwrap_or(current.backend),
-        limits: limits.unwrap_or(current.limits),
-        retention: retention.unwrap_or(current.retention),
+        backend,
+        // A model belongs to where it was chosen.
+        model: change
+            .model
+            .unwrap_or(if moved { None } else { current.model }),
+        limits: patched(current.limits, change.limits),
+        retention: patched(current.retention, change.retention),
         rev: current.rev + 1,
     };
-    tx.execute("INSERT INTO assistant_settings(id,runner,account,backend,limits,retention,rev) VALUES(1,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET runner=excluded.runner,account=excluded.account,backend=excluded.backend,limits=excluded.limits,retention=excluded.retention,rev=excluded.rev",
-        params![next.runner, next.account, next.backend, next.limits_json().to_string(), next.retention_json().to_string(), next.rev])?;
+    tx.execute("INSERT INTO assistant_settings(id,runner,account,backend,limits,retention,rev,model) VALUES(1,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET runner=excluded.runner,account=excluded.account,backend=excluded.backend,limits=excluded.limits,retention=excluded.retention,rev=excluded.rev,model=excluded.model",
+        params![next.runner, next.account, next.backend, next.limits_json().to_string(), next.retention_json().to_string(), next.rev, next.model])?;
     tx.commit()?;
     Ok(SettingsWrite::Saved(next))
 }
@@ -326,18 +410,25 @@ pub fn checkpoint(db: &Connection) {
     let _ = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
 }
 
-/// `listConversations`: newest first, before an `updated_at` bound.
+/// `listConversations`: newest first, before an `updated_at` bound, with the account and backend it runs on
+/// (the newest turn's account, on an unknown backend, when that was not recorded) and whether a turn is running.
 pub fn conversations(db: &Connection, before: f64, limit: i64) -> Result<Vec<Value>> {
-    let mut stmt = db.prepare("SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM assistant_turns t WHERE t.conversation_id=c.id) AS turns FROM assistant_conversations c WHERE c.updated_at<? ORDER BY c.updated_at DESC LIMIT ?")?;
+    let mut stmt = db.prepare("SELECT c.id,c.title,c.updated_at,(SELECT COUNT(*) FROM assistant_turns t WHERE t.conversation_id=c.id) AS turns,
+      COALESCE(c.account,(SELECT t.account FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1)) AS account,
+      (SELECT t.state FROM assistant_turns t WHERE t.conversation_id=c.id ORDER BY t.seq DESC LIMIT 1) AS state, c.backend
+     FROM assistant_conversations c WHERE c.updated_at<? ORDER BY c.updated_at DESC LIMIT ?")?;
     let rows = stmt
         .query_map(params![js_bound(before), limit], |r| {
-            Ok(json!({"id":sql_json(r.get(0)?),"title":sql_json(r.get(1)?),"updatedAt":sql_json(r.get(2)?),"turns":sql_json(r.get(3)?)}))
+            let state: Option<String> = r.get(5)?;
+            let backend: Option<String> = r.get(6)?;
+            let backend = backend.filter(|b| b == "pacer" || b == "executor");
+            Ok(json!({"id":sql_json(r.get(0)?),"title":sql_json(r.get(1)?),"updatedAt":sql_json(r.get(2)?),"turns":sql_json(r.get(3)?),"account":sql_json(r.get(4)?),"backend":backend,"running":state.as_deref()==Some("running")}))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-const TURN: &str = "SELECT id,conversation_id,at,question,answer,state,error,account,scope,cards,citations FROM assistant_turns";
+const TURN: &str = "SELECT id,conversation_id,at,question,answer,state,error,account,scope,cards,citations,tool_calls FROM assistant_turns";
 
 fn usage(db: &Connection, id: &Value) -> Result<Value> {
     let Some(id) = id.as_str() else {
@@ -366,9 +457,48 @@ fn usage(db: &Connection, id: &Value) -> Result<Value> {
 }
 
 fn raw_turn(r: &Row<'_>) -> rusqlite::Result<Vec<Value>> {
-    (0..11)
+    (0..12)
         .map(|i| r.get::<_, SqlValue>(i).map(sql_json))
         .collect()
+}
+
+/// `itemsOf`: the stored journal items in `seq` order, or, for a turn stored before items
+/// existed, a question, one done tool line per named `tool_calls` entry, and an answer
+/// unless the turn is still running.
+fn items(db: &Connection, row: &[Value]) -> Result<Value> {
+    let id = row[0].as_str().unwrap_or("");
+    let mut stmt = db.prepare("SELECT body FROM assistant_items WHERE turn_id=? ORDER BY seq")?;
+    let bodies = stmt
+        .query_map([id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !bodies.is_empty() {
+        return bodies
+            .iter()
+            .map(|body| js_parse(body))
+            .collect::<Result<Vec<_>>>()
+            .map(Value::Array);
+    }
+    let mut out = vec![
+        json!({"id":format!("{id}:q"),"turnId":id,"seq":1,"rev":1,"kind":"question","text":row[3]}),
+    ];
+    let calls = js_parse(row[11].as_str().unwrap_or("[]")).unwrap_or(Value::Null);
+    for call in calls.as_array().into_iter().flatten() {
+        let Some(name) = call.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let n = out.len();
+        let (category, verb, target) = tool_lines::tool_line(name);
+        out.push(json!({"id":format!("{id}:t{n}"),"turnId":id,"seq":n+1,"rev":1,"kind":"tool","name":name,"category":category,"verb":verb,"target":target,"state":"done","ms":null,"output":null,"truncated":false}));
+    }
+    if row[5].as_str() != Some("running") {
+        let answer = if row[4].is_null() {
+            json!("")
+        } else {
+            row[4].clone()
+        };
+        out.push(json!({"id":format!("{id}:a"),"turnId":id,"seq":out.len()+1,"rev":1,"kind":"answer","text":answer,"state":row[5]}));
+    }
+    Ok(Value::Array(out))
 }
 
 /// `toView`: the turn, its usage and its parsed cards, citations and scope.
@@ -394,6 +524,7 @@ fn turn_view(db: &Connection, row: Vec<Value>) -> Result<Value> {
     out.insert("cards".into(), parse(&row[9])?);
     out.insert("citations".into(), parse(&row[10])?);
     out.insert("scope".into(), parse(&row[8])?);
+    out.insert("items".into(), items(db, &row)?);
     Ok(Value::Object(out))
 }
 
@@ -431,6 +562,56 @@ pub fn conversation_turns(db: &Connection, id: &str) -> Result<Option<Vec<Value>
         .map(Some)
 }
 
+/// `!!readSummary`.
+pub fn conversation_summarised(db: &Connection, id: &str) -> Result<bool> {
+    let found = db
+        .query_row(
+            "SELECT COALESCE(summary,'')<>'' FROM assistant_conversations WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(found.unwrap_or(false))
+}
+
+/// The largest window a stored figure may name (`MAX_TOKENS` in `src/assistant/reported.ts`).
+const MAX_CONTEXT_TOKENS: f64 = 100_000_000.0;
+
+/// `readConversationContext`: the last `{used,max,estimated}` figure of a conversation, or null when none
+/// was stored or the stored one does not validate (finite, `used >= 0`, `0 < max <= 1e8` once rounded; `used` capped at `max`).
+pub fn conversation_context(db: &Connection, id: &str) -> Result<Value> {
+    let stored = db
+        .query_row(
+            "SELECT context FROM assistant_conversations WHERE id=?",
+            [id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(Ok(figure)) = stored.map(|text| serde_json::from_str::<Value>(&text)) else {
+        return Ok(Value::Null);
+    };
+    let (Some(used), Some(max)) = (figure["used"].as_f64(), figure["max"].as_f64()) else {
+        return Ok(Value::Null);
+    };
+    // JavaScript's `Math.round` rounds halves up; the window is checked after rounding, as TypeScript checks it.
+    let round = |n: f64| (n + 0.5).floor();
+    let window = round(max);
+    if !used.is_finite()
+        || !max.is_finite()
+        || used < 0.0
+        || window <= 0.0
+        || window > MAX_CONTEXT_TOKENS
+    {
+        return Ok(Value::Null);
+    }
+    Ok(json!({
+        "used": round(used).min(window) as i64,
+        "max": window as i64,
+        "estimated": figure["estimated"] == Value::Bool(true),
+    }))
+}
+
 /// `deleteConversations`: text only, usage rows stay; `None` for an unknown conversation.
 pub fn delete_conversations(db: &Connection, id: Option<&str>) -> Result<Option<usize>> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
@@ -449,6 +630,161 @@ pub fn delete_conversations(db: &Connection, id: Option<&str>) -> Result<Option<
     };
     tx.commit()?;
     Ok(Some(deleted))
+}
+
+/// What `fork_conversation` did.
+pub enum Fork {
+    UnknownConversation,
+    UnknownTurn,
+    Forked(String),
+}
+
+/// `randomUUID().slice(0, 12)`: eight hex digits, a hyphen and three more.
+fn short_id() -> String {
+    format!(
+        "{:08x}-{:03x}",
+        rand::random::<u32>(),
+        rand::random::<u16>() & 0xfff
+    )
+}
+
+/// `forkConversation`: copy a conversation, up to and including `upto`, into a new one titled
+/// "<title> (copy)". Turns and journal items get new ids; there is no backend session, no usage, no
+/// running turn, no context figure and no proposal still waiting for an answer (pending or stale), with its
+/// item. The summary comes along only when every turn it stands in for does.
+pub fn fork_conversation(
+    db: &Connection,
+    id: &str,
+    upto: Option<&str>,
+    now: f64,
+    stringify: impl Fn(&Value) -> String,
+) -> Result<Fork> {
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+    let Some((title, account, backend, summary, summary_upto)) = tx
+        .query_row(
+            "SELECT title,account,backend,summary,summary_upto FROM assistant_conversations WHERE id=?",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(Fork::UnknownConversation);
+    };
+    let mut last = i64::MAX;
+    if let Some(turn) = upto {
+        match tx
+            .query_row(
+                "SELECT seq FROM assistant_turns WHERE id=? AND conversation_id=?",
+                [turn, id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+        {
+            Some(seq) => last = seq,
+            None => return Ok(Fork::UnknownTurn),
+        }
+    }
+    let conversation = format!("conv-{}", short_id());
+    let summary = summary.filter(|s| !s.is_empty() && summary_upto.unwrap_or(0) <= last);
+    tx.execute(
+        "INSERT INTO assistant_conversations(id,title,created_at,updated_at,account,backend,summary,summary_upto) VALUES(?,?,?,?,?,?,?,?)",
+        params![
+            conversation,
+            format!("{title} (copy)"),
+            js_bound(now),
+            js_bound(now),
+            account,
+            backend,
+            summary,
+            summary_upto.filter(|_| summary.is_some())
+        ],
+    )?;
+    let mut stmt = tx.prepare("SELECT id,seq,at,question,answer,state,error,account,scope,tool_calls,cards,citations FROM assistant_turns WHERE conversation_id=? AND seq<=? AND state!='running' ORDER BY seq")?;
+    let turns = stmt
+        .query_map(params![id, last], |r| {
+            (0..12)
+                .map(|i| r.get::<_, SqlValue>(i))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for row in turns {
+        let SqlValue::Text(old) = &row[0] else {
+            continue;
+        };
+        let turn = format!("turn-{}", short_id());
+        let mut cards = js_parse(match &row[10] {
+            SqlValue::Text(text) => text,
+            _ => "[]",
+        })?;
+        if let Some(list) = cards.as_array_mut() {
+            list.retain(|card| {
+                // A link card runs nothing, so it is not a proposal.
+                card.get("op").and_then(Value::as_str) == Some("navigate")
+                    || !matches!(
+                        card.get("state").and_then(Value::as_str),
+                        Some("pending" | "stale")
+                    )
+            });
+        }
+        let kept: Vec<String> = cards
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|card| card.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        let mut values = row.clone();
+        values[0] = SqlValue::Text(turn.clone());
+        values[10] = SqlValue::Text(stringify(&cards));
+        // id, conversation, then the stored columns after `id`.
+        let mut args = vec![values[0].clone(), SqlValue::Text(conversation.clone())];
+        args.extend(values[1..].iter().cloned());
+        tx.execute(
+            "INSERT INTO assistant_turns(id,conversation_id,seq,at,question,answer,state,error,account,scope,tool_calls,cards,citations) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rusqlite::params_from_iter(args),
+        )?;
+        let mut items =
+            tx.prepare("SELECT seq,body FROM assistant_items WHERE turn_id=? ORDER BY seq")?;
+        let bodies = items
+            .query_map([old], |r| {
+                Ok((r.get::<_, SqlValue>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (seq, body) in bodies {
+            let mut item = js_parse(&body)?;
+            if item.get("kind").and_then(Value::as_str) == Some("proposal")
+                && !item
+                    .get("cardId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|card| kept.iter().any(|k| k == card))
+            {
+                continue;
+            }
+            let item_id = item.get("id").and_then(Value::as_str).unwrap_or("");
+            let item_id = match item_id.strip_prefix(&format!("{old}:")) {
+                Some(rest) => format!("{turn}:{rest}"),
+                None => format!("{turn}:{item_id}"),
+            };
+            if let Some(map) = item.as_object_mut() {
+                map.insert("id".into(), json!(item_id));
+                map.insert("turnId".into(), json!(turn));
+            }
+            tx.execute(
+                "INSERT INTO assistant_items(id,turn_id,seq,body) VALUES(?,?,?,?)",
+                params![item_id, turn, seq, stringify(&item)],
+            )?;
+        }
+    }
+    drop(stmt);
+    tx.commit()?;
+    Ok(Fork::Forked(conversation))
 }
 
 pub enum CardUpdate {

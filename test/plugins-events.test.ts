@@ -48,3 +48,20 @@ test('an active near-limit delivery still leaves bounded space for a reset',asyn
  rows=Array.from({length:200},(_,n)=>({seq:n+2,at:1,type:'task',data:{}}));cursor=201;await sub.pump();
  expect(sub.pending.count).toBeLessThanOrEqual(128);expect(sub.pending.bytes).toBeLessThanOrEqual(256*1024);sub.retire();finish();
 });
+test('plugins get no comment text: canvas_comment carries only its id, project, state, delivery and rev',async()=>{
+ const ctx=fakeCtx(),owner=new ReadOwner(ctx,manifest,['events.subscribe'],()=>true),received:any[]=[];let rows:any[]=[];
+ const thread={id:'cth_aaaaaaaaaa',projectId:'cnv_aaaaaaaaaa',state:'open',delivery:'queued',rev:3,anchor:{text:'secret'},comments:[{text:'secret'}],sentTo:'secret'};
+ const sub=new EventSubscription(owner,['canvas_comment'],{read:()=>({events:rows,last:rows.length,reset:false}),deliver:async event=>{received.push(event);}});
+ rows=[{seq:1,at:1,type:'canvas_comment',data:thread}];await sub.pump();await tick();sub.retire();
+ expect(received).toEqual([{seq:1,at:1,type:'canvas_comment',data:{id:'cth_aaaaaaaaaa',projectId:'cnv_aaaaaaaaaa',state:'open',delivery:'queued',rev:3}}]);
+});
+
+test('plugins get no comment text: a message that carries comments to an agent has no body',async()=>{
+ const ctx=fakeCtx(),owner=new ReadOwner(ctx,manifest,['events.subscribe'],()=>true),received:any[]=[];
+ const message=(id:string,requestId:string|null,from='human')=>({id,taskId:null,from,to:'task:t-1',kind:'message',body:'secret',requestId});
+ const rows=[message('m-1','canvas:cbt_aaaaaaaaaa'),message('m-2','other'),message('m-3',null),message('m-4','canvas:x','task:t-9')].map((data,n)=>({seq:n+1,at:1,type:'message',data}));
+ const sub=new EventSubscription(owner,['message'],{read:()=>({events:rows as any,last:rows.length,reset:false}),deliver:async event=>{received.push(event);}});
+ await sub.pump();for(let i=0;i<5;i++)await tick();sub.retire();
+ const {body:_,...first}=message('m-1','canvas:cbt_aaaaaaaaaa');
+ expect(received.map(e=>e.data)).toEqual([first,...rows.slice(1).map(r=>r.data)]); // an agent cannot hide its own message by naming it like one
+});

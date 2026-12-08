@@ -29,7 +29,12 @@ const TASK_KINDS: &[&str] = &[
 fn workflow_kind(kind: &str) -> bool {
     matches!(
         kind,
-        "run_review" | "orchestrator_failed" | "step_failed" | "unresolved_wake" | "publish_hold"
+        "run_review"
+            | "orchestrator_failed"
+            | "step_failed"
+            | "unresolved_wake"
+            | "publish_hold"
+            | "missing_tool"
     ) || kind.starts_with("budget_")
 }
 

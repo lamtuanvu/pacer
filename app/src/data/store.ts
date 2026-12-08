@@ -1,3 +1,4 @@
+import { keptInClientSnapshot, ordinaryVisibility } from "../../../src/workflow/ordinary-visibility";
 import { restartingUpdate } from "../model/update-job";
 import { platform } from "../platform";
 import { parseEnvelope, reduce, type LinkSnapshot } from "../../../src/link/envelope";
@@ -20,17 +21,53 @@ export interface StoreState {
   snapshot: SnapshotV2 | null; connectionRevision: number; connected: boolean; sessionEnded: boolean; needsSnapshot: boolean;
   invalidations: Record<string, number>; version: string | null;
   desktopBuildDiagnostic: 'unverified' | 'mismatch' | 'legacy' | 'unknown';
+  /** The loopback service origin the desktop shell talks to (it adds this to hello); null in the browser or an older shell. */
+  desktopServiceOrigin?: string | null;
   features: Features; jobs: Record<string, Job>; activity: ActivityEntry[];
   pluginStates: Record<string, { state: string; error: string | null }>;
+  /** Recent canvas_* events, newest last, for the Canvas screen to apply by seq. */
+  canvas?: ApiEvent[];
 }
 type EventType = ApiEvent["type"] | EntityEventType;
 export type StoreAction = { type: "waiting"; waiting: NonNullable<SnapshotV2["service"]>["waiting"] } | { type: "snapshot"; snapshot: LinkSnapshot | SnapshotV2 } | { type: "event"; event: Omit<ApiEvent, "type"> & { type: EventType } } | { type: "disconnected" | "connected" | "reconnected" | "session-ended" } | { type: "hello"; hello: Hello };
 const V1_EVENTS = ["budget", "task", "mode", "alert", "config", "reset"] as const;
-const TASK_CAP = 200, ACTIVITY_CAP = 200;
+const TASK_CAP = 200, ACTIVITY_CAP = 200, CANVAS_CAP = 200;
+type WindowTask = {
+  id?: string; updatedAt?: number; runStep?: boolean; engineOwned?: boolean; kind?: string | null;
+  state?: string; activeAgentSessions?: number; question?: { answer?: unknown } | null; retriedBy?: unknown; dismissed?: boolean;
+};
+/** Same pin as `awaitsAnswer`, plus a running row or an open agent session. */
+function pinnedTask(task: WindowTask): boolean {
+  return task.state === "running" || !!task.activeAgentSessions || (task.state === "needs_input" && !!task.question && task.question.answer === undefined && !task.retriedBy && !task.dismissed);
+}
+/**
+ * Newest 200 including pins, then any pin outside that 200.
+ * Ordinary rows and run steps each get their own window, matching the service.
+ */
+function capWindow<T extends WindowTask>(items: T[]): Set<T> {
+  const sorted = [...items].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || String(b.id ?? "").localeCompare(String(a.id ?? "")));
+  const kept = new Set(sorted.slice(0, TASK_CAP));
+  for (const task of sorted) if (pinnedTask(task)) kept.add(task);
+  return kept;
+}
+/** Keeps the incoming order; only which rows stay is decided by the windows. */
+function retainTasks<T extends WindowTask>(items: T[]): T[] {
+  const ordinary: T[] = [], steps: T[] = [];
+  for (const item of items) {
+    const visibility = ordinaryVisibility(item);
+    if (visibility === "engine-owned") continue;
+    if (visibility === "run-step") steps.push(item);
+    else ordinary.push(item);
+  }
+  const kept = new Set<T>([...capWindow(ordinary), ...capWindow(steps)]);
+  return items.filter(item => kept.has(item));
+}
 export function initialState(): StoreState {
-  return { snapshot: null, connectionRevision: 0, connected: false, sessionEnded: false, needsSnapshot: true, invalidations: {}, version: null, desktopBuildDiagnostic: 'unknown', features: { readModel: false, terminalEvents: false, ops: new Set() }, jobs: {}, activity: [], pluginStates: {} };
+  return { snapshot: null, connectionRevision: 0, connected: false, sessionEnded: false, needsSnapshot: true, invalidations: {}, version: null, desktopBuildDiagnostic: 'unknown', desktopServiceOrigin: null, features: { readModel: false, terminalEvents: false, ops: new Set() }, jobs: {}, activity: [], pluginStates: {} };
 }
 /** The 2.1 read model is on when the service says protocol >= 2.1 and announces attention events. */
+/** The only origin the desktop shell connects to: loopback by address, never "localhost". */
+export const LOOPBACK_ORIGIN = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
 export function featuresOf(hello: Hello): Features {
   const [major = 0, minor = 0] = hello.protocol.split(".").map(Number);
   return { readModel: (major > 2 || (major === 2 && minor >= 1)) && hello.events.includes("attention"), terminalEvents: hello.events.includes("terminal"), ops: new Set(hello.ops) };
@@ -44,7 +81,11 @@ function upsert<T>(list: T[] | undefined, data: Keyed, key: string, place: "end"
   if (typeof id !== "string") return null;
   const at = items.findIndex(item => (item as Keyed)[key] === id);
   if (data.removed === true) return at < 0 ? null : items.filter((_, i) => i !== at);
-  if (at >= 0) return items.map((item, i) => i === at ? data as T : item);
+  if (at >= 0) {
+    const replaced = items.map((item, i) => i === at ? data as T : item);
+    // Updates settle a pin in place; the window has to be applied again or the row stays past the cap.
+    return typeof place === "function" ? place(replaced) : replaced;
+  }
   if (place === "end") return [...items, data as T];
   if (place === "start") return [data as T, ...items];
   return place([...items, data as T]);
@@ -57,7 +98,19 @@ function reduceReadModel(state: StoreState, snapshot: SnapshotV2, type: EventTyp
     return next ? patch({ [field]: next } as Partial<SnapshotV2>) : state;
   };
   switch (type) {
-    case "task": return list("tasks", "id", items => [items.at(-1)!, ...items.slice(0, -1)].slice(0, TASK_CAP));
+    case "task": {
+      if (data.removed !== true && !keptInClientSnapshot(data as WindowTask)) {
+        const id = data.id;
+        if (typeof id !== "string") return state;
+        const tasks = (snapshot.tasks ?? []).filter(task => task.id !== id);
+        return tasks.length === (snapshot.tasks ?? []).length ? patch({}) : patch({ tasks });
+      }
+      // A new row goes first; an update keeps its place. Both then apply the windows.
+      const known = (snapshot.tasks ?? []).some(task => task.id === data.id);
+      return list("tasks", "id", known
+        ? items => retainTasks(items as SnapshotV2["tasks"])
+        : items => retainTasks([items.at(-1)!, ...items.slice(0, -1)] as SnapshotV2["tasks"]));
+    }
     case "attention": {
       // Re-sort on update too: a changed severity or raisedAt moves the item.
       const next = upsert(snapshot.attention, data, "id", "end");
@@ -117,7 +170,9 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
     case "hello": {
       const d = action.hello.desktopBuildDiagnostic;
       const diagnostic = isObj(d) && d.proof === "unverified" && (d.status === "mismatch" || d.status === "unverified" || d.status === "legacy") ? d.status : "unknown";
-      return { ...state, version: action.hello.pacer, desktopBuildDiagnostic: diagnostic, features: featuresOf(action.hello) };
+      const origin = action.hello.desktopServiceOrigin;
+      const desktopServiceOrigin = typeof origin === "string" && LOOPBACK_ORIGIN.test(origin) ? origin : null;
+      return { ...state, version: action.hello.pacer, desktopBuildDiagnostic: diagnostic, desktopServiceOrigin, features: featuresOf(action.hello) };
     }
     case "event": {
       const event = action.event;
@@ -146,7 +201,12 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
       if (event.type === "discovery.found") return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, invalidations: { ...state.invalidations, discovery: (state.invalidations.discovery ?? 0) + 1 } };
       // A terminal tab changed (create, rename, close or shell exit); the Terminal screen
       // refetches terminal.list on this counter instead of polling.
-      if (event.type === "terminal") return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, invalidations: { ...state.invalidations, terminal: (state.invalidations.terminal ?? 0) + 1 } };
+      // A request for a canvas page: CanvasPage looks for it at once.
+      if (event.type === "terminal" || event.type === "control") return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, invalidations: { ...state.invalidations, [event.type]: (state.invalidations[event.type] ?? 0) + 1 } };
+      // Canvas entities are not in the snapshot; the Canvas screen applies them to its own project state.
+      if (event.type.startsWith("canvas_")) {
+        return { ...state, snapshot: { ...state.snapshot, seq: event.seq, at: event.at }, canvas: [...(state.canvas ?? []), event as ApiEvent].slice(-CANVAS_CAP) };
+      }
       // 2.1 entities carry fields the v1 envelope parser would strip, so they skip it.
       if (state.features.readModel && (event.type === "task" || READ_MODEL_EVENTS.includes(event.type))) return reduceReadModel(state, state.snapshot, event.type, event.data, event.seq, event.at);
       // Workflow entities: bump runs invalidation so the Runs store refetches; keep seq fresh.
@@ -161,8 +221,10 @@ export function reduceStore(state: StoreState, action: StoreAction): StoreState 
       if (event.type === "attention" || event.type === "counts") return { ...state, needsSnapshot: true };
       const envelope = parseEnvelope({ v: 1, type: event.type, data: event.data });
       if (!envelope) return state;
+      // An assistant event says only that its chats changed.
+      const area = envelope.type === "config" ? envelope.data.area : envelope.type === "assistant" ? "assistant" : null;
       const snapshot = { ...state.snapshot, ...reduce(state.snapshot as LinkSnapshot, envelope, event.at), seq: event.seq } as SnapshotV2;
-      return { ...state, snapshot, needsSnapshot: state.needsSnapshot, invalidations: envelope.type === "config" ? { ...state.invalidations, [envelope.data.area]: (state.invalidations[envelope.data.area] ?? 0) + 1 } : state.invalidations };
+      return { ...state, snapshot, needsSnapshot: state.needsSnapshot, invalidations: area ? { ...state.invalidations, [area]: (state.invalidations[area] ?? 0) + 1 } : state.invalidations };
     }
   }
 }

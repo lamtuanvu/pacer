@@ -3,7 +3,7 @@ import { callOp } from "../src/api/ops";
 import { handleV2 } from "../src/api/http";
 import { helloBody } from "../src/api/protocol";
 import { v2Hello } from "../src/api/v2-compat";
-import { ask, cancel, refreshCard, runAssistantTool, type AssistantDeps } from "../src/assistant/service";
+import { ask, cancel, refreshCard, runAssistantTool, subscribeTurn, type AssistantDeps } from "../src/assistant/service";
 import { getTurn, readSettings, writeSettings } from "../src/assistant/store";
 import { askCommand, equivalentCommand } from "../src/commands/ask";
 import type { Strategy } from "../src/config/strategy";
@@ -34,6 +34,24 @@ const proposeRetry = (): AssistantDeps["reply"] => { let n = 0; return async (c,
   if (n++ === 0) await invoke(c, o, "propose_action", { op: "dispatch.retry", params: { id: ID }, why: "w" });
   return { message: n === 1 ? "" : "Suggested.", usage };
 }; };
+
+describe("assistant.tool op (executor path)", () => {
+  test("streams a running then a done tool item for the call", async () => {
+    const frames: any[] = [];
+    let out: any;
+    const { ctx, deps } = setup({ reply: async (c, p) => {
+      const turnId = (p as { turnId: string }).turnId;
+      subscribeTurn(turnId, f => frames.push(f));
+      out = await callOp(c, "assistant.tool", { turnId, name: "snapshot", params: {} });
+      return { message: "ok", usage };
+    } });
+    const s = await ask(ctx, { text: "q", scope, requestId: rid() }, deps);
+    await settle(ctx, s.turnId);
+    expect(out).toMatchObject({ name: "snapshot", ok: true });
+    const items = frames.filter(f => f.item?.kind === "tool").map(f => `${f.item.state}:${f.item.rev}`);
+    expect(items).toEqual(["running:1", "done:2"]);
+  });
+});
 
 describe("limits", () => {
   test("the input cap holds before every call: old tool results are dropped first", async () => {
@@ -100,9 +118,40 @@ describe("cards over the ops", () => {
     await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "stale", result: "changed" });
     expect(getTurn(ctx, t.id)!.cards[0]).toMatchObject({ state: "stale", result: "changed" });
     bump();
-    const fresh = refreshCard(ctx, t.id, card.id, deps);
+    const fresh = await refreshCard(ctx, t.id, card.id, deps);
     expect(fresh).toMatchObject({ state: "pending", params: { id: ID, expect_rev: 4 } });
     await expect(callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: "nope", state: "done" })).rejects.toMatchObject({ code: "not_found" });
+  });
+  test("recording a decision stamps when it was made, and a stale card has no decision", async () => {
+    const { ctx, deps } = setup({ reply: proposeRetry() });
+    const t = await settle(ctx, (await ask(ctx, { text: "retry it", scope, requestId: rid() }, deps)).turnId);
+    const card = t.cards[0]!;
+    expect(card.facts?.[0]?.label).toBe("Task");
+    expect(card.decidedAt).toBeUndefined();
+    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "failed", result: "no" });
+    expect(getTurn(ctx, t.id)!.cards[0]!.decidedAt).toBe(Math.floor(ctx.now));
+    // A failed card can be answered again: it is recorded done, and the later decision replaces the time.
+    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "done", result: "Done." });
+    expect(getTurn(ctx, t.id)!.cards[0]).toMatchObject({ state: "done", result: "Done.", decidedAt: Math.floor(ctx.now) });
+    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "stale" });
+    expect(getTurn(ctx, t.id)!.cards[0]!.decidedAt).toBeUndefined();
+  });
+  test("a refresh redraws the rows and question from the task as it is now, so the user confirms with the current facts", async () => {
+    let task = { rev: 3, title: "ota: stale plan", state: "failed", executor: "opencode#x" };
+    const { ctx, deps } = setup({ reply: proposeRetry(), cards: { task: () => task, managed: () => true } });
+    const t = await settle(ctx, (await ask(ctx, { text: "retry it", scope, requestId: rid() }, deps)).turnId);
+    const card = t.cards[0]!;
+    expect(card.facts?.[0]?.value).toContain("Failed");
+    await callOp(ctx, "assistant.card.record", { turnId: t.id, cardId: card.id, state: "stale", result: "changed" });
+    task = { rev: 5, title: "ota: new plan", state: "running", executor: "opencode#x" };
+    const fresh = await refreshCard(ctx, t.id, card.id, deps);
+    expect(fresh.decidedAt).toBeUndefined();
+    expect(fresh.subject).toBe("ota: new plan");
+    expect(fresh.question).toBe("Retry ota: new plan?");
+    expect(fresh.facts?.[0]).toEqual({ label: "Task", value: expect.stringContaining("ota: new plan") });
+    expect(fresh.facts?.[0]?.value).not.toContain("Failed");
+    expect(fresh.facts?.map(f => f.label)).toContain("Changes");
+    expect(getTurn(ctx, t.id)!.cards[0]).toEqual(fresh);
   });
 });
 
@@ -159,5 +208,17 @@ describe("pacer ask", () => {
     expect((await askCommand([], ctx)).code).toBe(2);
     expect((await askCommand(["a", "b"], ctx)).code).toBe(2);
     expect(await askCommand(["q", "--scope", "task:t-1"], ctx)).toMatchObject({ code: 2, err: "The assistant is not set up." });
+  });
+});
+
+describe("mentions over the op", () => {
+  test("six mentions and unknown kinds are invalid input; none or an empty list is fine", async () => {
+    const { ctx } = setup();
+    const base = { text: "q", scope, requestId: rid() };
+    const task = { kind: "task", id: ID };
+    await expect(callOp(ctx, "assistant.ask", { ...base, mentions: Array.from({ length: 6 }, () => task) })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(callOp(ctx, "assistant.ask", { ...base, mentions: [{ kind: "nope", id: "x" }] })).rejects.toMatchObject({ code: "invalid_input" });
+    for (const mentions of [undefined, [], Array.from({ length: 5 }, () => task)])
+      await expect(callOp(ctx, "assistant.ask", { ...base, requestId: rid(), ...(mentions ? { mentions } : {}) })).rejects.not.toMatchObject({ code: "invalid_input" });
   });
 });

@@ -20,8 +20,9 @@ import { delegate as delegateTask, stop as stopTaskCore } from "../core/tasks";
 import { stopWork } from "../core/work";
 import { getWork } from "../dispatch/work";
 import { createTask, readTask, updateTask } from "../tasks/store";
-import type { TaskState } from "../tasks/types";
+import type { TaskRecord, TaskState } from "../tasks/types";
 import { CoreError } from "../core/errors";
+import { resolveRunProjectKey } from "../messaging/project-policy";
 import { publish } from "../link/publish";
 import { appendActivity } from "../activity/log";
 import { backEdgeIndexes } from "./validate";
@@ -59,7 +60,8 @@ import { budgetForDefinition, serializeBudget, serializeSpent } from "./budget";
 import { canAutoDecide, orchestratorMayApprove } from "./auto";
 import { sanitizeAnswerNote } from "./question-schema";
 import { questionEntityValue, raiseHumanStepQuestion, resolveHumanStepQuestion } from "./questions";
-import { settleOrchestratorTaskForEndedRun, settleTurn, stopLiveTurnsForRun } from "./orchestrator";
+import { recoverRejectedResumes, settleOrchestratorTaskForEndedRun, settleTurn, stopLiveTurnsForRun } from "./orchestrator";
+import { rejectedResumeOwed } from "./planner-session";
 import { ensureRootWorkNode, isWorkNodeRun, startStepTask } from "./worknode";
 import { installGeneratedDefinition } from "./generate";
 import { adoptGeneratedBranches, ensureRunBranch, mergeTaskOnAccept, taskWorkMerged } from "./branch";
@@ -70,7 +72,8 @@ import {
 import { branchReportFor, settleRunGitOnTerminal } from "./cleanup";
 import { isCodeStep, isPlainObject, type AgentStep, type ChooseWorkflowStep, type FanoutStep, type GenerateStep, type HumanStep, type JsonSchemaLite, type StepResultSchema, type WorkflowDef } from "./schema";
 import { loadStrategy, StrategyError, workflowRouterId } from "../config/strategy";
-import { missingNeedsPrompt, validateEvidenceResult, type EvidenceNeed } from "./evidence";
+import { validateEvidenceResult } from "./evidence";
+import { goalForToolDecision, routeByRunnerTools } from "./tool-route";
 import { assertNoOpenBlockingAsk, heldByQuestion, liveTurn } from "./wakeups";
 import { MAX_STEP_RETRIES, stepRetriesSpent } from "./retries";
 
@@ -873,10 +876,8 @@ async function delegateAgentRow(ctx: Ctx, run: RunRow, row: StepRow, stepDef: Ag
     branch: row.branch,
     run: { id: run.id, stepId: row.stepId },
   });
-  if (stepDef.needs && stepDef.needs.length > 0) {
-    const note = missingNeedsPrompt(stepDef.needs, advertisedEvidenceTools(ctx));
-    if (note) prompt = `${prompt}\n\n${note}`;
-  }
+  const routed = applyToolRoute(ctx, prompt, stepDef.needs);
+  prompt = routed.prompt;
   const key = keyOf(row);
   const requestId = stepRequestId(run.id, row.stepId, row.attempt, row.branch);
   const live = getRun(ctx, run.id) ?? run;
@@ -893,6 +894,7 @@ async function delegateAgentRow(ctx: Ctx, run: RunRow, row: StepRow, stepDef: Ag
       requestId,
       priority,
       ...placement,
+      ...(routed.toolRoute ? { toolRoute: routed.toolRoute } : {}),
     }, e.deps.delegate, e.spawn)
     : e.deps.delegate(ctx, {
       brief,
@@ -903,6 +905,7 @@ async function delegateAgentRow(ctx: Ctx, run: RunRow, row: StepRow, stepDef: Ag
       interactive: false,
       workflowStep: true,
       ...(dispatch ? { dispatch } : {}),
+      ...(routed.toolRoute ? { toolRoute: routed.toolRoute } : {}),
       ...placement,
     }, e.spawn));
   // Re-read after the await: the run may have gone terminal while the delegation was
@@ -950,12 +953,14 @@ async function startAgentStep(ctx: Ctx, run: RunRow, def: WorkflowDef, stepId: s
  *  delegateAgentRow for the insert-first-then-delegate rationale). */
 async function delegateFanoutBranch(ctx: Ctx, run: RunRow, row: StepRow, stepDef: FanoutStep, e: EngineOptions): Promise<StepRow> {
   const branch = row.branch!;
-  const prompt = renderPrompt(resolveWorkflowPrompt(ctx, run.workflow, run.version, stepDef.each.prompt), {
+  let prompt = renderPrompt(resolveWorkflowPrompt(ctx, run.workflow, run.version, stepDef.each.prompt), {
     brief: run.brief,
     steps: stepResults(ctx, run.id),
     branch,
     run: { id: run.id, stepId: row.stepId },
   });
+  const routed = applyToolRoute(ctx, prompt, stepDef.each.needs);
+  prompt = routed.prompt;
   const key = keyOf(row);
   const live = getRun(ctx, run.id) ?? run;
   const requestId = stepRequestId(run.id, row.stepId, row.attempt, branch);
@@ -972,6 +977,7 @@ async function delegateFanoutBranch(ctx: Ctx, run: RunRow, row: StepRow, stepDef
       requestId,
       priority,
       ...placement,
+      ...(routed.toolRoute ? { toolRoute: routed.toolRoute } : {}),
     }, e.deps.delegate, e.spawn)
     : e.deps.delegate(ctx, {
       brief,
@@ -982,6 +988,7 @@ async function delegateFanoutBranch(ctx: Ctx, run: RunRow, row: StepRow, stepDef
       interactive: false,
       workflowStep: true,
       ...(dispatch ? { dispatch } : {}),
+      ...(routed.toolRoute ? { toolRoute: routed.toolRoute } : {}),
       ...placement,
     }, e.spawn));
   if (isTerminal(getRun(ctx, run.id))) {
@@ -1446,6 +1453,7 @@ export async function startRun(
   }
   if (typeof input.brief !== "string" || !input.brief.trim()) throw new CoreError("invalid_input", "brief is required");
   if (typeof input.repo !== "string" || !input.repo) throw new CoreError("invalid_input", "repo is required");
+  const projectKey = await resolveRunProjectKey(ctx, input.repo);
   if (input.publish !== undefined && input.publish !== "draft") {
     throw new CoreError("invalid_input", "publish must be 'draft' when set");
   }
@@ -1472,6 +1480,7 @@ export async function startRun(
     workflow: def.id,
     version: def.version,
     repo: input.repo,
+    projectKey,
     brief: input.brief,
     title: input.title,
     priority,
@@ -1667,21 +1676,30 @@ function resultErrors(result: unknown, schema: StepResultSchema | undefined, ctx
   return (lite?.required ?? []).filter(key => !Object.hasOwn(result, key)).map(key => `missing required key '${key}'`);
 }
 
-/** Collect runner-advertised evidence tools (D9). Missing config → empty set. */
-function advertisedEvidenceTools(ctx: Ctx): ReadonlySet<EvidenceNeed> {
+function runnerToolSources(ctx: Ctx) {
   try {
-    const strategy = loadStrategy(ctx);
-    const out = new Set<EvidenceNeed>();
-    for (const runner of Object.values(strategy.runners ?? {})) {
-      if (runner.enabled === false) continue;
-      for (const tool of runner.tools ?? []) {
-        if (tool === "browser" || tool === "desktop" || tool === "tui") out.add(tool);
-      }
-    }
-    return out;
+    return Object.values(loadStrategy(ctx).runners ?? {}).map(runner => ({
+      id: runner.id,
+      enabled: runner.enabled,
+      tools: runner.tools,
+    }));
   } catch {
-    return new Set();
+    return [];
   }
+}
+
+/** Attach a step's tool route and, when nobody qualifies, the unverified prompt note. */
+function applyToolRoute(ctx: Ctx, prompt: string, needs: AgentStep["needs"]): { prompt: string; toolRoute?: TaskRecord["toolRoute"] } {
+  if (!needs?.length) return { prompt };
+  const decision = routeByRunnerTools(needs, runnerToolSources(ctx));
+  const toolRoute: TaskRecord["toolRoute"] = {
+    needs: [...needs],
+    qualified: decision.qualified,
+    missing: decision.missing,
+    chosen: null,
+    why: decision.why,
+  };
+  return { prompt: goalForToolDecision(prompt, decision), toolRoute };
 }
 
 /** Records an agent step's structured result before settlement. Validated at once
@@ -1733,6 +1751,13 @@ export async function onTaskSettled(ctx: Ctx, taskId: string, spawn?: SpawnRunne
   }
   if (!SETTLE_STATES.includes(task.state)) return;
   if (step.status !== "running") return;
+  // A refused resume can land after the tick's recovery scan and before this
+  // settlement. Failing the step here drops the claimed work; replace the attempt
+  // and leave the step running so the handover can still report it.
+  if (rejectedResumeOwed(task)) {
+    await recoverRejectedResumes(ctx, spawn ? { spawn } : {});
+    return;
+  }
   // One yield before the claim: a concurrent settlement (the request thread's
   // attach path and the tick, say) can then read the row as still running too, and
   // it is the claim below — not the luck of synchronous execution — that makes the
@@ -1780,7 +1805,10 @@ export async function onTaskSettled(ctx: Ctx, taskId: string, spawn?: SpawnRunne
       return;
     }
   }
-  const error = done ? undefined : task.state === "done" ? "no step result" : task.state;
+  const toolMiss = task.toolRoute && task.toolRoute.missing.length > 0 && !task.toolRoute.chosen
+    ? task.toolRoute.why
+    : undefined;
+  const error = done ? undefined : task.state === "done" ? "no step result" : (toolMiss || task.state);
   // A finished code step waits for the verdict that merges it (B8).
   const review = done && !isTerminal(getRun(ctx, run.id)) && needsReview(ctx, def, step);
   const claimed = claimStepSettlement(ctx, keyOf(step), review
