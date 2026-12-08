@@ -4,7 +4,7 @@ import type { AccountCfg } from "../config/accounts";
 import type { HostCfg } from "../config/hosts";
 import { defaultAccountFolder } from "../exec/account-folder";
 import { readJson } from "../fsutil";
-import { accountFolder } from "../install/role";
+import { orcaAccountHome } from "../orca/accounts";
 import type { Ctx, UsageReading } from "../types";
 import { readLedger, type LedgerAgent, type LedgerOwner } from "./ledger";
 
@@ -13,12 +13,13 @@ const expand = (ctx: Pick<Ctx, "home">, path: string): string => resolve(path.re
 
 /**
  * The login signed in to a Claude Code config folder. Claude Code records who is signed in
- * in `.claude.json`: beside the home default folder, inside any other folder. Only the two
- * id fields are read; no token, email or name. The owner id is an opaque hash of them.
+ * in `.claude.json`: inside the folder when `CLAUDE_CONFIG_DIR` names it (`named`), beside
+ * the home default folder when the variable is unset. Only the two id fields are read; no
+ * token, email or name. The owner id is an opaque hash of them.
  */
-export function claudeLoginOwner(ctx: Pick<Ctx, "home">, folder: string): LedgerOwner | null {
+export function claudeLoginOwner(ctx: Pick<Ctx, "home">, folder: string, named = false): LedgerOwner | null {
   const dir = expand(ctx, folder);
-  const file = dir === resolve(ctx.home, ".claude") ? join(ctx.home, ".claude.json") : join(dir, ".claude.json");
+  const file = !named && dir === resolve(ctx.home, ".claude") ? join(ctx.home, ".claude.json") : join(dir, ".claude.json");
   const account = readJson<{ oauthAccount?: { accountUuid?: unknown; organizationUuid?: unknown } }>(file)?.oauthAccount;
   if (!account || typeof account !== "object") return null;
   const { accountUuid, organizationUuid } = account;
@@ -31,16 +32,32 @@ export function claudeLoginOwner(ctx: Pick<Ctx, "home">, folder: string): Ledger
  * folder itself when Claude Code recorded no login there (a token-only setup). A folder
  * owner is never shared, so a reading still cannot reach an account in another folder.
  */
-export function claudeOwner(ctx: Pick<Ctx, "home">, folder: string): LedgerOwner {
-  return claudeLoginOwner(ctx, folder) ?? { kind: "folder", id: ownerId(["claude-folder", expand(ctx, folder)]) };
+export function claudeOwner(ctx: Pick<Ctx, "home">, folder: string, named = false): LedgerOwner {
+  return claudeLoginOwner(ctx, folder, named) ?? { kind: "folder", id: ownerId(["claude-folder", expand(ctx, folder)]) };
+}
+
+/** Environment variables that make Claude Code use a login other than the one its folder records. */
+const TOKEN_OVERRIDES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"];
+
+/**
+ * The owner of the Claude Code session this process runs inside. A session started with a
+ * token in its environment is signed in as whoever that token belongs to, which the folder
+ * does not say, so it owns its reading alone and no account shares it.
+ */
+export function claudeSessionOwner(ctx: Pick<Ctx, "home" | "env">): LedgerOwner {
+  const named = ctx.env.CLAUDE_CONFIG_DIR;
+  const folder = named ? resolve(named) : resolve(ctx.home, ".claude");
+  if (TOKEN_OVERRIDES.some(key => ctx.env[key])) return { kind: "folder", id: ownerId(["claude-token-session", folder]) };
+  return claudeOwner(ctx, folder, !!named);
 }
 
 /** The folder a Claude or Codex account's own program uses on this machine. */
 export function localAccountFolder(ctx: Ctx, account: AccountCfg): string | null {
   if (account.kind !== "claude" && account.kind !== "codex") return null;
   if (account.source === "default") return resolve(defaultAccountFolder(ctx, account.kind));
-  const folder = accountFolder(ctx, account);
-  return folder ? expand(ctx, folder) : null;
+  // Config folders are resolved without inspecting any credentials.
+  if (account.source === "orca") return orcaAccountHome(ctx, account.kind, account.orcaAccount ?? "");
+  return account.home ? expand(ctx, account.home) : null;
 }
 
 /** The account's Codex folder on a host as configured there; Codex's own default when none is declared. */

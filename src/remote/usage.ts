@@ -51,8 +51,10 @@ export async function probeCodexUsage(ctx: Ctx, host: HostCfg, account: AccountC
         sourceIdentity: origin(host, account), reading, at: ctx.now });
     }
     // The same reading, filed in the usage ledger under this host's folder.
-    writeLedger(ctx, "codex", codexFolderOwner(host.alias, remoteCodexFolder(host, account)),
-      { capturedAt: reading.capturedAt!, source: reading.source ?? "session-log", windows: reading.windows.filter(w => w.name !== "limit") });
+    try {
+      writeLedger(ctx, "codex", codexFolderOwner(host.alias, remoteCodexFolder(host, account)),
+        { capturedAt: reading.capturedAt!, source: reading.source ?? "session-log", windows: reading.windows.filter(w => w.name !== "limit") });
+    } catch { /* filing must not fail a probe that succeeded */ }
     return reading;
   } catch { return null; }
 }

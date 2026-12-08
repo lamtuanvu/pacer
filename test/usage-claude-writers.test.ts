@@ -137,3 +137,21 @@ test("the ledger and the current read path report the same Claude reading", asyn
     }
   } finally { await cleanupUsageFixtures(); }
 });
+
+test("a token session and a ledger that cannot be written never touch another account", async () => {
+  const ctx = fakeCtx({ now: NOW });
+  const { main, work } = await twoAccounts(ctx);
+  const token = { ...session(ctx, null), env: { ...ctx.env, CLAUDE_CODE_OAUTH_TOKEN: "synthetic-token" } };
+  expect(captureClaudeRateLimits(token, limits(77))).toBe(true);
+  expect(pct(ctx, main)).toBeNull();
+  expect(pct(ctx, work)).toBeNull();
+  expect(existsSync(join(ctx.pacerHome, "cache"))).toBe(false);
+  // A ledger folder that cannot be created does not undo the capture the current readers use.
+  const blocked = fakeCtx({ now: NOW });
+  await twoAccounts(blocked);
+  writeFileSync(join(blocked.pacerHome, "usage"), "not a directory");
+  expect(captureClaudeRateLimits(session(blocked, null), limits(31))).toBe(true);
+  expect((await Bun.file(oldCache(blocked)).json()).seven_day.used_percentage).toBe(31);
+  const event = JSON.stringify({ type: "rate_limit_event", rate_limit_info: { unifiedWindows: { seven_day: { utilization: 0.42, resetsAt: NOW + 86400 } } } });
+  expect(captureClaudeStreamUsage(blocked, main, event)).toBe(true);
+});

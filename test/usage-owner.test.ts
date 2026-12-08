@@ -6,7 +6,7 @@ import type { AccountCfg } from "../src/config/accounts";
 import type { HostCfg } from "../src/config/hosts";
 import type { Ctx } from "../src/types";
 import { writeLedger } from "../src/usage/ledger";
-import { accountOwners, claudeLoginOwner, claudeOwner, codexFolderOwner, readAccountLedger } from "../src/usage/owner";
+import { accountOwners, claudeLoginOwner, claudeOwner, claudeSessionOwner, codexFolderOwner, readAccountLedger } from "../src/usage/owner";
 
 const NOW = 1_800_000_000;
 const account = (over: Partial<AccountCfg> = {}): AccountCfg => ({
@@ -137,4 +137,30 @@ test("endpoints own their reading by account; reactive and unmetered accounts ha
   expect(readAccountLedger(ctx, cursor)).toEqual({ windows: [], capturedAt: null, stale: false, source: "reactive" });
   const local = account({ name: "local", kind: "endpoint", usage: "unmetered", usageSource: "unmetered" });
   expect(readAccountLedger(ctx, local)).toEqual({ windows: [], capturedAt: null, stale: false, source: "unmetered" });
+});
+
+test("a session that names the home default folder reads the login recorded inside it", () => {
+  const ctx = fakeCtx({ now: NOW });
+  const base = join(ctx.home, ".claude");
+  signIn(ctx, base, LOGIN_A); // beside the folder: what Claude Code reads when the variable is unset
+  writeFileSync(join(base, ".claude.json"), JSON.stringify({ oauthAccount: LOGIN_B })); // inside: what it reads when the variable names the folder
+  const unset = claudeSessionOwner({ ...ctx, env: { ...ctx.env, CLAUDE_CONFIG_DIR: undefined } });
+  const named = claudeSessionOwner({ ...ctx, env: { ...ctx.env, CLAUDE_CONFIG_DIR: base } });
+  expect(unset).toEqual(claudeLoginOwner(ctx, base)!);
+  expect(named).toEqual(claudeLoginOwner(ctx, base, true)!);
+  expect(named.id).not.toBe(unset.id);
+});
+
+test("a session started with a token in its environment owns its reading alone", () => {
+  const ctx = fakeCtx({ now: NOW });
+  const base = join(ctx.home, ".claude");
+  signIn(ctx, base, LOGIN_A);
+  for (const key of ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"]) {
+    const owner = claudeSessionOwner({ ...ctx, env: { ...ctx.env, [key]: "synthetic-token" } });
+    expect(owner.kind).toBe("folder");
+    expect(owner.id).not.toBe(claudeLoginOwner(ctx, base)!.id);
+    expect(owner.id).not.toBe(claudeOwner({ home: join(ctx.home, "nobody") }, base).id);
+    expect(accountOwners(ctx, account()).map(o => o.owner.id)).not.toContain(owner.id);
+    expect(owner.id).not.toContain("synthetic");
+  }
 });

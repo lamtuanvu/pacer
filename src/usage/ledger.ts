@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Ctx, UsageSource, UsageWindow } from "../types";
@@ -11,7 +11,7 @@ import type { Ctx, UsageSource, UsageWindow } from "../types";
 export type LedgerAgent = "claude" | "codex" | "endpoint";
 export interface LedgerOwner { kind: "login" | "folder" | "account"; id: string }
 export interface LedgerReading { capturedAt: number; source: UsageSource; windows: UsageWindow[]; spendUsd?: number | null }
-export type LedgerWrite = "written" | "older" | "unchanged" | "rejected";
+export type LedgerWrite = "written" | "older" | "unchanged" | "rejected" | "skipped";
 
 const SCHEMA = 1;
 /** An unchanged reading is rewritten at most this often, so a busy status line does not churn the disk. */
@@ -86,11 +86,12 @@ export function writeLedger(ctx: Pick<Ctx, "pacerHome" | "now" | "readOnly">, ag
   const path = ledgerPath(ctx, agent, owner.id);
   const stored = load(path);
   if (stored.state === "unreadable" && newerSchema(path)) return "rejected";
+  // A writer's clock is its start time, so a slow process must never treat a newer stored capture as replaceable.
   if (stored.state === "ok") {
     if (next.capturedAt <= stored.reading.capturedAt) return "older";
     if (shape(next) === shape(stored.reading) && next.capturedAt - stored.reading.capturedAt < REWRITE_AFTER_S) return "unchanged";
   }
-  if (ctx.readOnly) return "unchanged";
+  if (ctx.readOnly) return "skipped";
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dirname(dir), 0o700);
@@ -124,8 +125,8 @@ export function deleteLedger(ctx: Pick<Ctx, "pacerHome" | "readOnly">, agent: Le
   rmSync(ledgerPath(ctx, agent, ownerId), { force: true });
 }
 
-/** Remove temp files a killed writer left behind. Returns how many were removed. */
-export function sweepLedgerTmps(ctx: Pick<Ctx, "pacerHome">): number {
+/** Remove hour-old temp files a killed writer left behind; a younger one may belong to a writer about to rename it. */
+export function sweepLedgerTmps(ctx: Pick<Ctx, "pacerHome">, now = Date.now()): number {
   let removed = 0;
   for (const agent of ["claude", "codex", "endpoint"] as const) {
     const dir = join(ctx.pacerHome, "usage", agent);
@@ -133,7 +134,11 @@ export function sweepLedgerTmps(ctx: Pick<Ctx, "pacerHome">): number {
     try { names = readdirSync(dir); } catch { continue; }
     for (const name of names) {
       if (!name.endsWith(".tmp")) continue;
-      try { rmSync(join(dir, name), { force: true }); removed++; } catch { /* vanished */ }
+      try {
+        const entry = lstatSync(join(dir, name));
+        if (!entry.isFile() || now - entry.mtimeMs <= 60 * 60 * 1000) continue;
+        rmSync(join(dir, name), { force: true }); removed++;
+      } catch { /* vanished */ }
     }
   }
   return removed;

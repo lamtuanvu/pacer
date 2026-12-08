@@ -4,7 +4,7 @@ import type { AccountCfg } from "../config/accounts";
 import { defaultAccountFolder } from "../exec/account-folder";
 import { claudeCacheFile, claudeWindows } from "../usage/claude";
 import { writeLedger, type LedgerOwner } from "../usage/ledger";
-import { claudeOwner, localAccountFolder } from "../usage/owner";
+import { claudeOwner, claudeSessionOwner, localAccountFolder } from "../usage/owner";
 import { loadStrategy } from "../config/strategy";
 import { writeJsonAtomic } from "../fsutil";
 import { renderLine } from "../render/line";
@@ -48,13 +48,16 @@ export function captureClaudeRateLimits(ctx: Ctx, stdin: string): boolean {
   if (!isObj(input) || !isObj(input.rate_limits) || !isObj(input.rate_limits.seven_day)) {
     return false;
   }
-  const owner = claudeOwner(ctx, sessionFolder(ctx));
-  const windows = claudeWindows(input.rate_limits);
-  if (windows.length) writeLedger(ctx, "claude", owner, { capturedAt: ctx.now, source: "status-line", windows });
+  const owner = claudeSessionOwner(ctx);
   // The pre-ledger cache file, read until the readers switch to the ledger.
   for (const account of accountsOwnedBy(ctx, owner)) {
     writeJsonAtomic(claudeCacheFile(ctx, account), { ...input.rate_limits, captured_at: ctx.now });
   }
+  // Filing in the ledger must not undo the capture the current readers use.
+  try {
+    const windows = claudeWindows(input.rate_limits);
+    if (windows.length) writeLedger(ctx, "claude", owner, { capturedAt: ctx.now, source: "status-line", windows });
+  } catch { /* the next refresh retries */ }
   return true;
 }
 

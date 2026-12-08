@@ -59,8 +59,11 @@ export function captureClaudeStreamUsage(ctx: Ctx, account: AccountCfg, stdout: 
     try { unlinkSync(temp); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
   // The same reading, filed in the ledger under whoever is signed in to the account's folder.
-  const folder = localAccountFolder(ctx, account);
-  if (folder) writeLedger(ctx, "claude", claudeOwner(ctx, folder), { capturedAt: ctx.now, source: "session-log", windows: claudeWindows(windows) });
+  // Filing it must not fail a capture that succeeded.
+  try {
+    const folder = localAccountFolder(ctx, account);
+    if (folder) writeLedger(ctx, "claude", claudeOwner(ctx, folder), { capturedAt: ctx.now, source: "session-log", windows: claudeWindows(windows) });
+  } catch { /* the next capture retries */ }
   return true;
 }
 
