@@ -1522,8 +1522,10 @@ version = "0.2.3"
 dependencies = [
  "flate2",
  "jiff",
+ "pacer-core-bridge",
  "pacer-foundation",
  "pacer-server",
+ "pacer-service",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
@@ -2142,6 +2144,7 @@ dependencies = [
  "pacer-plugin-ops",
  "pacer-plugin-runtime",
  "pacer-read-model",
+ "pacer-service",
  "pacer-sessions",
  "pacer-store",
  "pacer-task-ops",
@@ -2158,6 +2161,22 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite",
+]
+
+[[package]]
+name = "pacer-service"
+version = "0.0.0"
+dependencies = [
+ "nix 0.31.3",
+ "pacer-foundation",
+ "pacer-lifecycle",
+ "pacer-plugin-host",
+ "pacer-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

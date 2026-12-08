@@ -110,6 +110,8 @@ layer = 8
 [crates.pacer-core-bridge]
 layer = 8
 heavy = ["axum", "hyper"]
+[crates.pacer-service]
+layer = 8
 [crates.pacer-server]
 layer = 9
 heavy = ["axum", "hyper"]

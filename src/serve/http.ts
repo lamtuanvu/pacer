@@ -21,9 +21,8 @@ import { configuredNativeServices } from "../update/desktop/native-provider";
 import type { PairedNativeBootstrap } from "../update/desktop/native-paired-bootstrap";
 import { bindDesktopUpdateRuntime, createDesktopUpdateRuntime } from "../update/desktop/service";
 import { reconcileAdmissionSync } from "../update/desktop/admission";
-import { selfCommand, superviseTasks } from "../tasks/api";
+import { selfCommand } from "../tasks/api";
 import type { SpawnRunner } from "../tasks/api";
-import { reconcileTaskJson } from "../tasks/store";
 import { startHealthListener } from "./health-listener";
 import { createReadCache } from "./read-cache";
 import { liveSnapshot } from "../api/events";
@@ -54,7 +53,7 @@ import { DEFAULT_PORT } from "./constants";
 import { writeJsonAtomic, sweepAtomicWriteTmps } from "../fsutil";
 import { sweepUsageState } from "../plugins/usage-state";
 import { pruneOrphanUsageStores } from "../usage/store";
-import { backgroundWorkerEntryURL, supervisionWorkerEntryURL } from "./worker-location";
+import { backgroundWorkerEntryURL } from "./worker-location";
 export { DEFAULT_PORT } from "./constants";
 /** How long a request waits for the first status before the snapshot answers as starting. */
 export const STATUS_WARMUP_WAIT_MS = 300;
@@ -77,7 +76,7 @@ export function ensureToken(ctx: Ctx): string {
 
 /** Localhost-only, token-protected API for versioned client protocols. */
 export function startServer(
-  getCtx: () => Ctx, opts: { internal?: { token: string }; pairedNative?: PairedNativeBootstrap; port?: number; supervisionWorker?: boolean; backgroundWorker?: boolean; listener?: false; sseIntervalMs?: number; tailMs?: number; pumpMs?: number; opDeps?: OpDeps; bgMonitorMs?: number; bgSilenceTicks?: number; bgStopGraceMs?: number; bgHeartbeatMs?: number; bgUsageMs?: number } = {},
+  getCtx: () => Ctx, opts: { internal?: { token: string }; pairedNative?: PairedNativeBootstrap; port?: number; backgroundWorker?: boolean; listener?: false; sseIntervalMs?: number; tailMs?: number; pumpMs?: number; opDeps?: OpDeps; bgMonitorMs?: number; bgSilenceTicks?: number; bgStopGraceMs?: number; bgHeartbeatMs?: number; bgUsageMs?: number } = {},
 ): { port: number; token: string; backgroundWorker: () => Worker | undefined; stop: () => Promise<void> } {
   const initialCtx = getCtx();
   const bg = !!opts.backgroundWorker;
@@ -496,6 +495,19 @@ export function startServer(
             return Response.json({ error: body }, { status: httpStatus(body.code) });
           }
         }
+        if (pathname === "/_internal/loop-effects" && req.method === "POST") {
+          if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
+          try {
+            const body = await req.json().catch(() => null);
+            const request = body && typeof body === "object" && !Array.isArray(body) ? (body as { request?: unknown }).request : undefined;
+            const { loopEffectsBridge } = await import("../api/loop-effects-bridge");
+            return Response.json({ result: await loopEffectsBridge(getCtx(), request, { spawnRunner: opts.opDeps?.spawnRunner }) });
+          } catch (error) {
+            const { toApiError, httpStatus } = await import("../api/errors");
+            const body = toApiError(error);
+            return Response.json({ error: body }, { status: httpStatus(body.code) });
+          }
+        }
         if (pathname === "/_internal/msg-effects" && req.method === "POST") {
           if (authKind !== "bearer") return new Response("forbidden\n", { status: 403 });
           try {
@@ -874,66 +886,9 @@ export function startServer(
     cleanStart = setTimeout(sweep, 0);
     cleanTimer = setInterval(sweep, 60 * 60_000);
   }
-  let supervising = false;
-  // One supervisor at a time: while the worker owns supervision this loop stands by,
-  // and it resumes if the worker fails (its guards are per isolate, not shared).
-  let workerSupervises = false, workerHeartbeat = 0;
-  const WORKER_SILENCE_MS = 60_000;
-  const resumeInProcess = (reason: string) => {
-    if (!workerSupervises) return;
-    if (!stopped) console.error(`pacer: supervision worker ${reason}; supervising in process`);
-    workerSupervises = false;
-    worker?.terminate();
-    worker = undefined;
-  };
-  // Bounds the JSON reconcile to at most once per 60s, off the request path, matching
-  // the supervision Worker's own cadence (src/tasks/supervision-worker.ts).
-  let lastReconcileAt = 0;
-  const RECONCILE_INTERVAL_MS = 60_000;
-  const supervise = () => {
-    // A worker that exits or idles without an error event must not stop supervision.
-    if (workerSupervises && Date.now() - workerHeartbeat > WORKER_SILENCE_MS) resumeInProcess("went silent");
-    if (stopped || supervising || workerSupervises) return;
-    if (Date.now() - lastReconcileAt >= RECONCILE_INTERVAL_MS) {
-      lastReconcileAt = Date.now();
-      try { reconcileTaskJson(getCtx()); }
-      catch (error) { if (!stopped) console.error(`pacer: in-process task reconcile failed: ${String(error)}`); }
-    }
-    supervising = true;
-    void superviseTasks(getCtx(), opts.opDeps?.spawnRunner, () => stopped)
-      .catch(error => { if (!stopped) console.error(`pacer: task supervision failed: ${String(error)}`); })
-      .finally(() => { supervising = false; });
-  };
-  const supervisorTimer = setInterval(supervise, 5000);
-  let worker: Worker | undefined;
-  const startSupervisionWorker = () => {
-    // Only the pacer serve command opts in: the worker builds its own context and
-    // spawns real runners, so tests and embeddings keep the in-process supervisor.
-    if (worker || stopped || !opts.supervisionWorker || opts.opDeps?.spawnRunner) return;
-    try {
-      worker = new Worker(supervisionWorkerEntryURL(import.meta.url), { type: "module" });
-      worker.postMessage({
-        type: "init",
-        pacerHome: initialCtx.pacerHome,
-        env: initialCtx.env,
-        selfCommand: selfCommand(),
-        ...(heldOwnerKey() ? { ownerKey: heldOwnerKey() } : {}),
-      });
-      workerSupervises = true;
-      workerHeartbeat = Date.now();
-      worker.onmessage = (event: MessageEvent<{ type?: string; reason?: string }>) => {
-        if (event.data?.type === "heartbeat") workerHeartbeat = Date.now();
-        else if (event.data?.type === "failed") resumeInProcess(`failed to start: ${event.data.reason}`);
-      };
-      worker.onerror = (err) => resumeInProcess(`error: ${err.message}`);
-      worker.onmessageerror = (err) => resumeInProcess(`message error: ${String(err)}`);
-      worker.addEventListener("close", () => resumeInProcess("exited"));
-    } catch (error) {
-      if (!stopped) console.error(`pacer: failed to start supervision worker: ${String(error)}`);
-      worker = undefined;
-    }
-  };
-  startSupervisionWorker();
+  // Supervision is owned by the Rust service loop (M3 B1.1). It starts after
+  // the Core child and stops before Core shutdown; this process only answers
+  // the private loop effects the loop still needs from Core.
   // Background periodic worker (spec §5): the pump, broker, clean sweep, certification,
   // usage and observations run off the request thread in one Worker with its own SQLite
   // connection. Health is mirrored to state/background-worker.json (written only on
@@ -1105,7 +1060,6 @@ export function startServer(
     stopped = true;
     clearTimeout(cleanStart);
     clearInterval(cleanTimer);
-    clearInterval(supervisorTimer);
     clearInterval(certificationTimer);
     clearInterval(brokerTimer);
     clearTimeout(usageStart);
@@ -1116,7 +1070,6 @@ export function startServer(
     clearInterval(observationTimer);
     clearInterval(terminalTimer);
     clearTimeout(scheduled);
-    worker?.terminate();
     clearTimeout(bgRestartTimer);
     if (bgMonitorTimer) clearInterval(bgMonitorTimer);
     if (bgGraceTimer) clearTimeout(bgGraceTimer);

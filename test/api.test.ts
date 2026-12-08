@@ -60,16 +60,6 @@ test("runnerProcess keeps the caller's environment except the door's native owne
   expect(env.PACER_HOST_SOCKET).toBe(join(ctx.pacerHome, "run", "host.sock"));
 });
 
-test("the supervision worker refuses to start without the service's self command", async () => {
-  // In a worker, argv[1] is the worker module in source and compiled modes alike.
-  const worker = new Worker(new URL("../src/tasks/supervision-worker.ts", import.meta.url), {type: "module"});
-  try {
-    const reply = new Promise<{type: string; reason?: string}>(resolve => { worker.onmessage = event => resolve(event.data); });
-    worker.postMessage({type: "init", pacerHome: tmpDir(), env: {}});
-    expect(await reply).toEqual({type: "failed", reason: "Error: missing service self command"});
-  } finally { worker.terminate(); }
-});
-
 test("taskWait returns at a terminal state or at the timeout", async () => {
   const ctx = fakeCtx();
   const t = (await delegate(ctx, { brief: { goal: "g", repo: tmpDir() } }, () => 1, s));
