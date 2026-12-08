@@ -74,6 +74,15 @@
 .pc-assistant-run[data-live=true] .pc-btn.pc-assistant-tool__head{padding-inline:var(--space-2\.5)}
 .pc-assistant-run[data-live=true] .pc-assistant-tool__result{padding-left:var(--space-8)}
 @media (forced-colors:active){.pc-assistant-run__spinner{border-color:currentColor}}
+/* A streaming answer ends in a blinking caret (AssistantSheet2 board). Reduced motion and Still aurora keep it steady. */
+@keyframes pc-assistant-caret{0%,49%{opacity:1}50%,100%{opacity:0}}
+.pc-assistant-answer[data-streaming=true] .pc-prose>:last-child:not(ul,ol,pre)::after,.pc-assistant-answer[data-streaming=true] .pc-prose>:is(ul,ol):last-child>li:last-child::after,.pc-assistant-answer[data-streaming=true] .pc-prose>pre:last-child>code::after{content:"";display:inline-block;width:var(--size-7);height:var(--size-14);margin-left:var(--space-1);vertical-align:text-bottom;background:var(--ink)}
+@media (prefers-reduced-motion:no-preference){.pc-assistant-answer[data-streaming=true] .pc-prose>:last-child:not(ul,ol,pre)::after,.pc-assistant-answer[data-streaming=true] .pc-prose>:is(ul,ol):last-child>li:last-child::after,.pc-assistant-answer[data-streaming=true] .pc-prose>pre:last-child>code::after{animation:pc-assistant-caret var(--motion-loading) linear infinite}}
+@media (forced-colors:active){.pc-assistant-answer[data-streaming=true] .pc-prose>:last-child:not(ul,ol,pre)::after,.pc-assistant-answer[data-streaming=true] .pc-prose>:is(ul,ol):last-child>li:last-child::after,.pc-assistant-answer[data-streaming=true] .pc-prose>pre:last-child>code::after{background:currentColor}}
+/* Still aurora (Settings: "Reduce assistant motion") stills the running turn too, in the sheet and the full view. */
+.pc-assistant-turn[data-still=true] .pc-assistant-run__spinner,.pc-assistant-turn[data-still=true] .pc-assistant-answer[data-streaming=true] .pc-prose>:last-child:not(ul,ol,pre)::after,.pc-assistant-turn[data-still=true] .pc-assistant-answer[data-streaming=true] .pc-prose>:is(ul,ol):last-child>li:last-child::after,.pc-assistant-turn[data-still=true] .pc-assistant-answer[data-streaming=true] .pc-prose>pre:last-child>code::after{animation:none}
+.pc-assistant-turn[data-still=true] .pc-aurora-thinking__spinner{display:none}
+.pc-assistant-turn[data-still=true] .pc-aurora-thinking__spinner+svg{display:inline}
 .pc-assistant-tool{display:flex;flex-direction:column}
 .pc-assistant-tool__head{display:flex;align-items:center;gap:var(--space-2);width:100%;min-height:var(--size-26);color:var(--ink-secondary);font-size:var(--type-caption-size);line-height:var(--type-caption-line);text-align:left}
 .pc-btn.pc-assistant-tool__head{justify-content:flex-start;padding:0;border-color:transparent;background:transparent;font-weight:var(--type-body-weight)}

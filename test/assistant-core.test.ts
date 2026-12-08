@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildCard } from "../src/assistant/actions";
-import { createRedactor } from "../src/assistant/redact";
+import { createRedactor, createStreamRedactor } from "../src/assistant/redact";
 import { assistantDatabase, conversationTurns, conversationWindow, readConversationContext, readSummary, unsummarised, writeConversationContext, writeSummary, deleteConversations, enforceRetention, finishTurn, forkConversation, getTurn, listConversations, readBackendSession, readSettings, settleInterruptedTurns, startTurn, turnsToday, usageToday, writeBackendSession, writeSettings } from "../src/assistant/store";
 import { RESULT_CAP_BYTES, READ_TOOLS, runReadTool, type ReadOp } from "../src/assistant/tools";
 import type { AssistantScope } from "../src/assistant/types";
@@ -9,6 +9,73 @@ import { fakeCtx } from "./helpers";
 
 const dispatch: AssistantScope = { kind: "dispatch", days: 7 };
 const redactor = createRedactor(["hunter2-endpoint-key"], "/home/alice");
+
+describe("streamed text is redacted across deltas", () => {
+  const j = (...parts: string[]) => parts.join("");
+  const sk = j("sk", "-abcdefghijklmnopqrstuvwx"), pem = j("-----BEGIN ", "PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END ", "PRIVATE KEY-----");
+  const secrets = ["exact-secret-value", sk, "MIIEvQ", "/home/alice", "zzzzzzzz1234", "abcdefghijkl.mno", "qwertyuiop"];
+  const text = `Here is a exact-secret-value and ${sk} then\n${pem}\nhome /home/alice/work, api_key=zzzzzzzz1234 and Bearer abcdefghijkl.mno then\nauthorization: Basic qwertyuiop\ndone.`;
+  /** Every way of cutting the text into deltas of `size` characters. */
+  const cuts = (size: number) => Array.from({ length: Math.ceil(text.length / size) }, (_, i) => text.slice(i * size, (i + 1) * size));
+
+  for (const size of [1, 2, 3, 5, 7, 13]) test(`no secret leaks when the text arrives ${size} characters at a time`, () => {
+    const stream = createStreamRedactor(createRedactor(["exact-secret-value"], "/home/alice"));
+    const shown: string[] = [];
+    for (const delta of cuts(size)) shown.push(stream.push(delta));
+    shown.push(stream.flush());
+    const all = shown.join("");
+    for (const leaked of secrets) expect(all).not.toContain(leaked);
+    // Nothing is lost or repeated: what was shown is the whole redacted text.
+    expect(all).toBe(createRedactor(["exact-secret-value"], "/home/alice").text(text));
+    // And it was shown as it came, not only at the end.
+    expect(shown.filter(Boolean).length).toBeGreaterThan(5);
+  });
+
+  /** Push the text in pieces of `size`; returns what was shown after each piece, then after the flush. */
+  const shownAlong = (r: ReturnType<typeof createRedactor>, whole: string, size: number) => {
+    const stream = createStreamRedactor(r);
+    let shown = "";
+    const along: string[] = [];
+    for (let i = 0; i < whole.length; i += size) { shown += stream.push(whole.slice(i, i + size)); along.push(shown); }
+    shown += stream.flush();
+    along.push(shown);
+    return along;
+  };
+
+  for (const size of [1, 2, 3, 4, 6, 9]) test(`no part of a secret or home path with spaces streams, ${size} characters at a time`, () => {
+    const r = createRedactor(["correct horse battery staple"], "/Users/Jane Doe");
+    const whole = "The pass is correct horse battery staple, kept in /Users/Jane Doe/notes. Correct, horses eat hay; Jane said so.";
+    const along = shownAlong(r, whole, size);
+    for (const shown of along.slice(0, -1)) {
+      // Anything shown before the end is a prefix of the redacted whole: no fragment of the secret or the home path.
+      expect(r.text(whole).startsWith(shown)).toBe(true);
+    }
+    expect(along.at(-1)).toBe(r.text(whole));
+    expect(along.at(-1)).not.toContain("horse battery");
+    expect(along.at(-1)).not.toContain("Jane Doe");
+  });
+
+  test("Bearer before a line break, and the word authorization in prose, do not stop the stream", () => {
+    const r = createRedactor([], "/home/alice");
+    for (const whole of [
+      `use Bearer\n${"abcdefghij0123456789"} to call it, then check the rest of the answer here.`,
+      "The authorization step comes first, then the review, then the merge of the whole change.",
+    ]) {
+      const along = shownAlong(r, whole, 3);
+      // Well before the end the stream has moved past the word.
+      expect(along[along.length - 4]!.length).toBeGreaterThan(whole.length - 30);
+      expect(along.at(-1)).toBe(r.text(whole));
+    }
+  });
+
+  test("a word is held until it ends, then shown", () => {
+    const stream = createStreamRedactor(createRedactor([], "/home/alice"));
+    expect(stream.push("Two tasks ne")).toBe("Two tasks ");
+    expect(stream.push("ed you")).toBe("need ");
+    expect(stream.flush()).toBe("you");
+    expect(stream.flush()).toBe("");
+  });
+});
 
 describe("redactor", () => {
   const r = createRedactor(["exact-secret-value"], "/home/alice");

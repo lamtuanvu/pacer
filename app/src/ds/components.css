@@ -358,7 +358,8 @@ button.pc-comment-pin{cursor:pointer}
 .pc-prose p{margin:0;white-space:pre-wrap}.pc-prose ul{margin:0;padding-left:var(--space-5)}
 .pc-prose li+li{margin-top:var(--space-2)}.pc-prose strong{font-weight:var(--type-body-strong-weight)}
 .pc-prose code{font-family:var(--font-mono);font-size:var(--type-code-size);line-height:var(--type-code-line);white-space:pre;overflow-wrap:normal;word-break:normal}
-.pc-prose p:has(code),.pc-prose li:has(code){overflow-x:auto}
+/* A list item never clips: overflow on it hides its outside bullet. A long code span scrolls on its own (max-width 100%). */
+.pc-prose p:has(code){overflow-x:auto}
 .pc-prose pre{max-width:100%;overflow:auto;margin:0;padding:var(--space-3);background:var(--surface-card);border:1px solid var(--line);border-radius:var(--radius-md)}
 .pc-attachments{display:flex;flex-direction:column;gap:var(--space-2);padding:0;margin:0;list-style:none}
 .pc-attachments>li{display:flex;align-items:center;gap:var(--space-3);padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-md)}
@@ -678,6 +679,9 @@ button.pc-comment-pin{cursor:pointer}
 .pc-aurora-avatar--sm{width:var(--size-20);height:var(--size-20)}
 .pc-aurora-thinking{display:inline-flex;align-items:center;gap:var(--space-1\.5);color:var(--ink-secondary)}
 .pc-aurora-thinking .pc-icon,.pc-aurora-thinking svg{width:var(--size-16);height:var(--size-16)}
+.pc-aurora-thinking__spinner{display:none;flex:none;box-sizing:border-box;width:var(--size-12);height:var(--size-12);margin-inline:var(--size-2);border:var(--size-2) solid var(--line);border-top-color:var(--ink);border-radius:var(--radius-full)}
+@media (prefers-reduced-motion:no-preference){.pc-aurora-thinking__spinner{display:inline-block;animation:pc-icon-spin var(--motion-loading) linear infinite}.pc-aurora-thinking__spinner+svg{display:none}}
+@media (forced-colors:active){.pc-aurora-thinking__spinner{border-color:currentColor}}
 .pc-aurora-composer{display:flex;flex-direction:row;align-items:center;gap:var(--space-1\.5);padding:var(--space-1\.5);border-radius:var(--radius-xl);background:var(--surface-card);border:1px solid var(--line)}
 .pc-aurora-composer .pc-input{flex:1;min-width:0;border:0;background:transparent;box-shadow:none}
 .pc-aurora-composer{position:relative}

@@ -18,7 +18,8 @@ export function suggestions({ pending, proposal, available, moved, chatLoad, sum
 export function ChatMessages({ assistant }: { assistant: Assistant }) {
   const { api, status, available, chatLoad, notice, forkError, rows, turns, liveTurnId, pending, onTryAgain } = assistant;
   // The service pushes live updates that re-render the whole app; rebuild (and re-parse) the conversation only when it changes.
-  const conversation = useMemo(() => <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} onTryAgain={onTryAgain} />, [rows, turns, liveTurnId, pending?.status, onTryAgain]);
+  const still = assistant.preferences.stillAurora;
+  const conversation = useMemo(() => <Transcript rows={rows} turns={turns} liveTurnId={liveTurnId} status={pending?.status ?? "Thinking…"} still={still} onTryAgain={onTryAgain} />, [rows, turns, liveTurnId, pending?.status, still, onTryAgain]);
   if (assistant.setup) return <RunsOn setup api={api!} onStart={assistant.refresh} />;
   return <>
     {chatLoad && !chatLoad.error && <p className="pc-assistant-state" role="status">Loading this chat…</p>}
