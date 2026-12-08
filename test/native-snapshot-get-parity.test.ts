@@ -4,6 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callOp } from "../src/api/ops";
+import { coreReady } from "./core-ready";
 import { fakeCtx } from "./helpers";
 import { closedPort, pinnedEnv as pinnedPort, spawnPinned } from "./pinned-port";
 import { createTask, updateTask } from "../src/tasks/store";
@@ -43,11 +44,7 @@ async function httpSnapshot(home: string, forward: boolean) {
         // Parity compares against the Core-backed body, so wait until Core can
         // answer even for the native door (otherwise the read cache can freeze a
         // cold "starting" projection before the first status lands).
-        const probe = await fetch(`${base}/v2/hello`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(500),
-        });
-        if (probe.ok) break;
+        if (await coreReady(base, token, 500)) break;
       } catch {}
       await Bun.sleep(20);
     }

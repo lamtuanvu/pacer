@@ -7,6 +7,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { coreReady } from "./core-ready";
 import { closedPort, pinnedEnv as pinnedPort, spawnPinned } from "./pinned-port";
 import { fakeServiceManager } from "./child-env";
 
@@ -45,14 +46,8 @@ async function start(fixture: ReturnType<typeof setup>, forward: string | null) 
   for (let n = 0; n < 1000; n++) {
     try {
       token = readFileSync(join(fixture.env.PACER_HOME, "token"), "utf8").trim();
-      // Native meta routes answer without Core; a PACER_FORWARD_OPS escape needs
-      // Core. /health only reflects the door, so wait on /v2/hello when forwarding.
-      const probe = forward
-        ? await fetch(`${base}/v2/hello`, {
-            headers: { Authorization: `Bearer ${token}` },
-            signal: AbortSignal.timeout(500),
-          })
-        : await fetch(`${base}/health`, { signal: AbortSignal.timeout(500) });
+      // /health only reflects the door; wait until Core serves (see ./core-ready).
+      const probe = { ok: await coreReady(base, token, 500) };
       if (probe.ok) break;
     } catch {}
     await Bun.sleep(20);

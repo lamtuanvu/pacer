@@ -21,9 +21,9 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | `binary-e2e` | 19 | 16 | 3 | 4854 |
 | `src-unit` | 1104 | 1009 | 95 | 184051 |
 | `kept` | 398 | 284 | 114 | 43567 |
-| `parity` | 173 | 160 | 13 | 35013 |
+| `parity` | 173 | 160 | 13 | 35005 |
 | `plugin` | 49 | 42 | 7 | 10237 |
-| **Total** | 1743 | 1511 | 232 | 277722 |
+| **Total** | 1743 | 1511 | 232 | 277714 |
 
 Data files: 306 in 62 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
@@ -1042,7 +1042,7 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/native-machine-parity.test.ts` | test | `parity` | parity | 174 | 5 | yes | native |
 | `test/native-managed-attention-parity.test.ts` | test | `parity` | parity | 56 | 4 | yes | native |
 | `test/native-meta-ops-parity.test.ts` | test | `parity` | parity | 92 | 1 | yes | native |
-| `test/native-meta-routes-parity.test.ts` | test | `parity` | parity | 239 | 0 | no | native |
+| `test/native-meta-routes-parity.test.ts` | test | `parity` | parity | 234 | 0 | no | native |
 | `test/native-msg-live-answer-parity.test.ts` | test | `parity` | parity | 127 | 6 | yes | native |
 | `test/native-msg-policy-parity.test.ts` | test | `parity` | parity | 157 | 5 | yes | native |
 | `test/native-msg-reads-parity.test.ts` | test | `parity` | parity | 221 | 5 | yes | native |
@@ -1077,7 +1077,7 @@ Code files that reach `src/` transitively: 1423, of which 108 are `kept` (direct
 | `test/native-setup-doctor-parity.test.ts` | test | `parity` | parity | 245 | 5 | yes | native |
 | `test/native-setup-gate-parity.test.ts` | test | `parity` | parity | 216 | 7 | yes | native |
 | `test/native-setup-parity.test.ts` | test | `parity` | parity | 401 | 2 | yes | native |
-| `test/native-snapshot-get-parity.test.ts` | test | `parity` | parity | 428 | 3 | yes | native |
+| `test/native-snapshot-get-parity.test.ts` | test | `parity` | parity | 425 | 3 | yes | native |
 | `test/native-status-goldens.test.ts` | test | `src-unit` | src | 618 | 13 | yes | native |
 | `test/native-status-parity.test.ts` | test | `parity` | parity | 524 | 6 | yes | native |
 | `test/native-stdio-request-id-parity.test.ts` | test | `parity` | parity | 67 | 0 | yes | native |
