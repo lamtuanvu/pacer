@@ -11,6 +11,7 @@ const calls: string[] = [];
 let refreshed = false;
 let accountCount = 1;
 let claudeOnly = false;
+let listMode: "ok" | "fail" | "bare" = "ok";
 let mode: "success" | "hold" | "fail" = "success";
 let release: () => void = () => {};
 let pending: Promise<void> = Promise.resolve();
@@ -33,6 +34,9 @@ beforeAll(async () => {
     if (!path.startsWith("/ops/")) return new Response(`<html data-density="compact"><div id="root"></div><style>${styles}</style><script type="module">${script}</script>`, { headers: { "Content-Type": "text/html" } });
     const op = path.slice(5);
     calls.push(op);
+    if (op === "account.list" && listMode === "fail") return Response.json({ code: "internal", message: "Service unavailable" }, { status: 500 });
+    // A service older than the app sends rows without usageCheck.
+    if (op === "account.list" && listMode === "bare") return Response.json([{ name: "work", kind: "codex", usageState: usageState("work", 20, "session-log") }]);
     if (op === "account.list" && claudeOnly) return Response.json([{ name: "personal", kind: "claude", usageCheck: { action: "probe", consentRequired: true, description: "Runs a small Claude Code task." },
       diagnostics: { owner: { kind: "login", shared: true } },
       usageState: usageState("personal", 20, "session-log") }]);
@@ -89,6 +93,25 @@ browserTest("Usage offers no refresh when every account only reports through Cla
     expect(await dialog.getByRole("button", { name: "Close" }).count()).toBe(1);
     expect(calls).toEqual(["account.list"]);
   } finally { claudeOnly = false; await page.close(); }
+}, 15_000);
+
+browserTest("Usage says how to retry when accounts cannot be loaded, and offers no refresh it cannot back", async () => {
+  const page = await browser.newPage();
+  try {
+    listMode = "fail";
+    await page.goto(String(server.url));
+    await page.getByRole("button", { name: /Usage details/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Usage details" });
+    await dialog.getByRole("alert").getByText("Could not load usage. Close and open Usage to try again.").waitFor();
+    expect(await dialog.getByRole("button", { name: "Refresh usage" }).count()).toBe(0);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    // Rows without usageCheck still list their usage; refresh stays hidden because the app cannot tell it exists.
+    listMode = "bare";
+    await page.getByRole("button", { name: /Usage details/ }).click();
+    await dialog.getByText("Codex session logs").waitFor();
+    expect(await dialog.getByText("20%", { exact: true }).count()).toBe(1);
+    expect(await dialog.getByRole("button", { name: "Refresh usage" }).count()).toBe(0);
+  } finally { listMode = "ok"; await page.close(); }
 }, 15_000);
 
 browserTest("Usage refresh shows busy and error states without claiming an update", async () => {

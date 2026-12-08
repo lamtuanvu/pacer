@@ -133,8 +133,9 @@ export async function readAccountUsage(ctx: Ctx, account: AccountCfg, runners: R
     return unfiled;
   }
   // A source that reports windows without saying when (a log line with no timestamp) cannot be
-  // filed. It is shown once as a reading of unknown age, unless the ledger already has a dated one.
-  if (filed.capturedAt === null && !collected.error && collected.capturedAt === null && collected.windows.length) {
+  // filed. It is shown as a reading of unknown age, unless the ledger already has a dated one. A
+  // later collection that fails keeps it, with the failure beside it, like any other reading.
+  if (filed.capturedAt === null && collected.capturedAt === null && collected.windows.length) {
     const { alternatives: _alternatives, collectedAt: _asked, ...undated } = collected;
     return undated;
   }

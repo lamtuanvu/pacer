@@ -99,6 +99,22 @@ test("a malformed Ark CLI refresh keeps the measured windows and reports the fai
   expect(reading.error).toBe("invalid coding-plan subscription response");
 });
 
+test("an undated Codex reading stays, with the failure beside it, when a later refresh fails", async () => {
+  const ctx = setup(), strategy = loadStrategy(ctx), account = strategy.accounts.codex;
+  const sessions = join(ctx.home, ".codex", "sessions");
+  mkdirSync(sessions, { recursive: true });
+  // A log line with no timestamp: it has windows but cannot be filed in the ledger.
+  writeFileSync(join(sessions, "rollout-undated.jsonl"), JSON.stringify({ payload: { rate_limits: { primary: { used_percent: 28, window_minutes: 300, resets_in_seconds: 3600 } } } }) + "\n");
+  const first = await readAccountUsage(ctx, account, [strategy.runners.codex]);
+  expect(first).toMatchObject({ capturedAt: null, windows: [{ name: "5h", usedPct: 28 }] });
+  expect(first.error).toBeUndefined();
+  const { failure } = syntheticCodex(ctx, 50);
+  writeFileSync(failure, "");
+  const after = await readAccountUsage({ ...ctx, now: ctx.now + 5 }, account, [strategy.runners.codex], true);
+  expect(after.error).toBeDefined();
+  expect(after).toMatchObject({ capturedAt: null, windows: [{ name: "5h", usedPct: 28 }] });
+});
+
 test("passive Claude refresh reports unchanged rather than making old data fresh", async () => {
   const ctx = setup();
   const result = await refreshAccountUsage(ctx, "claude-code");
