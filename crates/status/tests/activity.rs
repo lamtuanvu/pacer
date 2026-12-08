@@ -199,7 +199,7 @@ fn run_ops(ctx: &Ctx, ops: &Value, rt: &tokio::runtime::Runtime) -> Value {
                 now,
             );
             profile = Some(
-                rt.block_on(build_activity(&c, lookback, threshold))
+                rt.block_on(build_activity(&c, lookback, threshold, false))
                     .unwrap(),
             );
         } else if let Some(l) = op.get("load") {
@@ -417,4 +417,99 @@ process.exit(tryActivityLock(c) ? 0 : 2);
         "a fresh Rust lock must block the TypeScript side: {}",
         String::from_utf8_lossy(&result2.stderr)
     );
+}
+
+fn cursor_keys(ctx: &Ctx) -> Vec<String> {
+    let text = std::fs::read_to_string(ctx.pacer_home.join("state/activity-cursors.json")).unwrap();
+    let v: Value = serde_json::from_str(&text).unwrap();
+    let mut keys: Vec<String> = v["files"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| {
+            k.strip_prefix(&format!("{}/", ctx.home.display()))
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// The scan picks exactly what `Bun.Glob` does: `projects/*/*.jsonl` and
+/// `sessions/**/rollout-*.jsonl`, nothing deeper under projects, no other
+/// names, nothing past the age cut-off, hidden entries skipped, and no
+/// descent through a symlinked directory loop.
+#[test]
+fn log_scan_matches_the_typescript_globs() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().to_path_buf();
+    let now = 100.0 * 86400.0;
+    let ctx = Ctx::with(home.clone(), home.join(".pacer"), HashMap::new(), now);
+    let line = "{\"timestamp\":\"1970-04-01T00:00:00.000Z\"}";
+    let fresh = Some(now - 60.0);
+    for rel in [
+        "~/.claude/projects/p/a.jsonl",
+        "~/.claude/projects/p/sess/subagents/b.jsonl",
+        "~/.claude/projects/p/notes.txt",
+        "~/.claude/projects/top.jsonl",
+        "~/.claude/projects/.hidden/h.jsonl",
+        "~/.codex/sessions/x/y/rollout-x.jsonl",
+        "~/.codex/sessions/rollout-top.jsonl",
+        "~/.codex/sessions/x/other.jsonl",
+        "~/.codex/sessions/x/rollout-x.txt",
+    ] {
+        write_file(&ctx, rel, line, fresh);
+    }
+    write_file(
+        &ctx,
+        "~/.claude/projects/p/old.jsonl",
+        line,
+        Some(now - 40.0 * 86400.0),
+    );
+    write_file(
+        &ctx,
+        "~/.codex/sessions/x/rollout-old.jsonl",
+        line,
+        Some(now - 40.0 * 86400.0),
+    );
+    std::os::unix::fs::symlink(
+        home.join(".codex/sessions"),
+        home.join(".codex/sessions/x/loop"),
+    )
+    .unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(build_activity(&ctx, 28.0, 0.2, false)).unwrap();
+    assert_eq!(
+        cursor_keys(&ctx),
+        vec![
+            ".claude/projects/p/a.jsonl".to_string(),
+            ".codex/sessions/rollout-top.jsonl".to_string(),
+            ".codex/sessions/x/y/rollout-x.jsonl".to_string(),
+        ]
+    );
+}
+
+/// A read-only build never writes the cursor store (`ctx.readOnly`); a
+/// read-only load with no `activity.json` leaves neither file behind.
+#[test]
+fn read_only_load_writes_neither_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().to_path_buf();
+    let now = 100.0 * 86400.0;
+    let ctx = Ctx::with(home.clone(), home.join(".pacer"), HashMap::new(), now);
+    write_file(
+        &ctx,
+        "~/.claude/projects/p/a.jsonl",
+        "{\"timestamp\":\"1970-04-01T00:00:00.000Z\"}",
+        Some(now - 60.0),
+    );
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let profile = rt
+        .block_on(load_activity(&ctx, true, &quiet()))
+        .unwrap()
+        .unwrap();
+    assert!(profile.get("bins").is_some(), "a profile is still built");
+    assert!(!ctx.pacer_home.join("activity.json").exists());
+    assert!(!ctx.pacer_home.join("state/activity-cursors.json").exists());
 }

@@ -2223,6 +2223,7 @@ dependencies = [
  "chrono-tz",
  "futures",
  "hex",
+ "nix 0.31.3",
  "pacer-config",
  "pacer-engine",
  "pacer-foundation",

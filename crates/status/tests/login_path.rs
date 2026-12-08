@@ -39,6 +39,8 @@ fn env_with_shell(dir: &tempfile::TempDir, cwd: &str) -> HashMap<String, String>
     );
     env.insert("PATH".to_string(), "/usr/bin:/bin".to_string());
     env.insert("PWD".to_string(), cwd.to_string());
+    // Independent of an ambient PACER_LOGIN_ENV=off.
+    env.insert("PACER_LOGIN_ENV".to_string(), "on".to_string());
     env
 }
 
@@ -57,10 +59,13 @@ fn make_cwd() -> (tempfile::TempDir, String) {
 }
 
 fn env_with(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs
+    let mut env: HashMap<String, String> = pairs
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+        .collect();
+    env.entry("PACER_LOGIN_ENV".to_string())
+        .or_insert_with(|| "on".to_string());
+    env
 }
 
 /// `onPath` resolves an executable by name over absolute PATH entries,
@@ -260,5 +265,115 @@ fn hanging_login_is_timed_out_and_cached() {
     assert_eq!(
         count, 1,
         "the failed first capture is cached; a second warm must not spawn again"
+    );
+}
+
+/// Run `warm` for a fake shell in a child test process (re-exec of this
+/// binary) so its stderr can be captured. Returns the child's stderr.
+fn warm_in_child(test_name: &str, shell_dir: &Path) -> (std::process::Output, std::time::Duration) {
+    let started = std::time::Instant::now();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test_name, "--exact", "--nocapture", "--ignored"])
+        .env("B12_CHILD_SHELL_DIR", shell_dir)
+        .output()
+        .unwrap();
+    (out, started.elapsed())
+}
+
+fn child_warm() {
+    let dir = std::path::PathBuf::from(std::env::var("B12_CHILD_SHELL_DIR").unwrap());
+    let cwd = tempfile::tempdir().unwrap();
+    let mut env = HashMap::new();
+    env.insert(
+        "SHELL".to_string(),
+        dir.join("fake").to_string_lossy().into_owned(),
+    );
+    env.insert("PATH".to_string(), "/usr/bin:/bin".to_string());
+    env.insert("PACER_LOGIN_ENV".to_string(), "on".to_string());
+    let lp = LoginPaths::new();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(lp.warm(&env, cwd.path()));
+}
+
+/// Child entry point: only runs when the parent re-execs it (`--ignored`).
+#[test]
+#[ignore]
+fn child_warm_stderr() {
+    if std::env::var("B12_CHILD_SHELL_DIR").is_ok() {
+        child_warm();
+    }
+}
+
+/// Profile output on stderr never reaches the service's own stderr (the
+/// TypeScript runner pipes and discards it).
+#[test]
+fn login_shell_stderr_is_discarded() {
+    let dir = fake_shell("echo SECRET_PROFILE_STDERR_MARKER >&2");
+    let (out, _) = warm_in_child("child_warm_stderr", dir.path());
+    assert!(out.status.success(), "child ran: {:?}", out.status);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !err.contains("SECRET_PROFILE_STDERR_MARKER"),
+        "login shell stderr leaked: {err}"
+    );
+}
+
+/// The 5 s deadline covers the exit as well as the stdout read: a shell that
+/// closes stdout and then sleeps cannot hold `warm`.
+#[test]
+fn closed_stdout_then_sleep_is_bounded() {
+    let lp = LoginPaths::new();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (_cwd_dir, cwd) = make_cwd();
+    let dir = fake_shell("exec >&-; exec sleep 30");
+    let env = env_with_shell(&dir, &cwd);
+    let started = std::time::Instant::now();
+    rt.block_on(lp.warm(&env, Path::new(&cwd)));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "warm must be bounded by the deadline, took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(lp.cached(&env, Path::new(&cwd)), None);
+}
+
+fn pid_alive(pid: i32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// A background process started by the profile is killed with the group on
+/// timeout (`killTree(-pid)`), not left running.
+#[test]
+fn timeout_kills_the_whole_process_group() {
+    let lp = LoginPaths::new();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (_cwd_dir, cwd) = make_cwd();
+    let pidfile = Path::new(&cwd).join("bgpid");
+    let dir = fake_shell(&format!(
+        "sleep 40 &\necho $! > {}\nexec sleep 30",
+        pidfile.display()
+    ));
+    let env = env_with_shell(&dir, &cwd);
+    rt.block_on(lp.warm(&env, Path::new(&cwd)));
+    let pid: i32 = std::fs::read_to_string(&pidfile)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let mut gone = false;
+    for _ in 0..50 {
+        if !pid_alive(pid) {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        gone,
+        "background profile process {pid} survived the timeout"
     );
 }

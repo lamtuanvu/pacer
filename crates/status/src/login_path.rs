@@ -155,9 +155,32 @@ fn compose_path(service: &HashMap<String, String>, login: &HashMap<String, Strin
     env.get("PATH").cloned().unwrap_or_default()
 }
 
+/// Kills the login shell's whole process group (`killTree(-pid)` in
+/// process.ts) when dropped while armed: on timeout, overflow, error and when
+/// the future is cancelled. Disarmed after a clean exit.
+struct GroupKill {
+    pgid: Option<nix::unistd::Pid>,
+}
+
+impl GroupKill {
+    fn kill(&self) {
+        if let Some(pgid) = self.pgid {
+            let _ = nix::sys::signal::killpg(pgid, nix::sys::signal::Signal::SIGKILL);
+        }
+    }
+}
+
+impl Drop for GroupKill {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
 /// Run the login shell and learn the PATH it would set (the `capture`
 /// reduced to the composed PATH). `tokio::process::Command` with stdin
-/// `/dev/null`, `kill_on_drop`, a 5 s timeout and a 4 MiB stdout cap.
+/// `/dev/null`, stdout piped and capped at 4 MiB, stderr discarded (profile
+/// output must not reach the service log), its own process group, and one 5 s
+/// deadline that covers the read and the exit.
 async fn capture(
     shell: &Path,
     spawn_env: &HashMap<String, String>,
@@ -169,6 +192,8 @@ async fn capture(
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
         .kill_on_drop(true)
         .env_clear()
         .env("PWD", cwd);
@@ -178,8 +203,11 @@ async fn capture(
     let mut child = command
         .spawn()
         .map_err(|e| format!("the login shell could not be started: {e}"))?;
+    let mut group = GroupKill {
+        pgid: child.id().map(|id| nix::unistd::Pid::from_raw(id as i32)),
+    };
     let stdout = child.stdout.take();
-    let read = async {
+    let run = async {
         let mut buf: Vec<u8> = Vec::new();
         if let Some(mut s) = stdout {
             use tokio::io::AsyncReadExt;
@@ -187,22 +215,27 @@ async fn capture(
             let _ = limited.read_to_end(&mut buf).await;
         }
         let overflow = buf.len() > MAX_STDOUT;
+        if !overflow {
+            let _ = child.wait().await;
+        }
         (buf, overflow)
     };
-    let res = tokio::time::timeout(LOGIN_ENV_TIMEOUT, read).await;
-    let (out, overflow) = match res {
+    let (out, overflow) = match tokio::time::timeout(LOGIN_ENV_TIMEOUT, run).await {
         Err(_) => {
+            group.kill();
             return Err(format!(
                 "the login shell did not finish within {}s",
                 LOGIN_ENV_TIMEOUT.as_secs()
             ));
         }
-        Ok((buf, overflow)) => (buf, overflow),
+        Ok(done) => done,
     };
-    let _ = child.wait().await;
     if overflow {
+        group.kill();
         return Err("the login shell printed too much output".to_string());
     }
+    // A clean exit: the group is done, nothing left to kill.
+    group.pgid = None;
     let text = String::from_utf8_lossy(&out);
     match parse_login_env(&text) {
         Some(login) => Ok(compose_path(spawn_env, &login)),

@@ -11,6 +11,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
 futures = "0.3"
 hex = "0.4"
+nix = { version = "0.31", features = ["signal", "process"] }
 pacer-config = { path = "../config" }
 pacer-engine = { path = "../engine" }
 pacer-foundation = { path = "../foundation", features = ["async"] }

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadStrategy, validateStrategy } from "../src/config/strategy";
@@ -53,6 +53,8 @@ type Spec = {
   strategy: Record<string, unknown>;
   readings?: Record<string, UsageReading>;
   files?: Record<string, unknown>;
+  /** Log files whose mtime is set to just before NOW, so the activity scan sees them. */
+  logs?: Record<string, string>;
   env?: Record<string, string>;
   options?: Options;
   check?: (status: any) => void;
@@ -142,6 +144,10 @@ function build(spec: Spec, home: string): Ctx {
   }
   put(home, ".pacer/strategy.yaml", strategyWith(spec.strategy));
   for (const [name, content] of Object.entries(spec.files ?? {})) put(home, name, content);
+  for (const [name, content] of Object.entries(spec.logs ?? {})) {
+    put(home, name, content);
+    utimesSync(join(home, name), NOW - 60, NOW - 60);
+  }
   const env: Record<string, string> = {
     HOME: home,
     PATH: join(home, "bin"),
@@ -194,14 +200,15 @@ function probe(home: string, args: unknown, fn = "compute_status", env: Record<s
 }
 
 /** `useProfile` "file": no explicit profile on either side; both load `$PACER_HOME/activity.json`. */
-async function parity(base: Spec, useProfile: boolean | "file") {
+/** `useProfile` "scan": no `activity.json`, so both sides run the real log scan. */
+async function parity(base: Spec, useProfile: boolean | "file" | "scan") {
   const spec: Spec = useProfile === "file"
     ? { ...base, files: { ...base.files, ".pacer/activity.json": { ...PROFILE, builtAt: NOW - 3600 } } }
     : base;
-  const home = join(tmpdir(), `m3-status-${spec.name.replace(/[^a-z0-9]+/gi, "-")}-${useProfile === "file" ? "f" : useProfile ? "p" : "n"}`);
+  const home = join(tmpdir(), `m3-status-${spec.name.replace(/[^a-z0-9]+/gi, "-")}-${useProfile === "file" ? "f" : useProfile === "scan" ? "s" : useProfile ? "p" : "n"}`);
   rmSync(home, { recursive: true, force: true });
   const readings = spec.readings ?? defaultReadings();
-  const profile = useProfile === "file" ? undefined : useProfile ? PROFILE : null;
+  const profile = useProfile === "file" || useProfile === "scan" ? undefined : useProfile ? PROFILE : null;
 
   // Copy A: TypeScript.
   const a = build(spec, home);
@@ -483,6 +490,31 @@ for (const spec of cases) {
 for (const name of ["quota-accounts", "planner-reserve"]) {
   test(`computeStatus parity: ${name} (profile loaded from activity.json)`, async () => {
     await parity(cases.find(c => c.name === name)!, "file");
+  });
+}
+
+// A real log scan on both sides (no `activity.json`): only `projects/*/*.jsonl` and
+// `rollout-*.jsonl` count, so the nested and renamed logs must not move the pace fields.
+{
+  const stamps = (hour: number, days = 9) => Array.from({ length: days }, (_, d) => {
+    const t = Math.floor((NOW - 86_400 * (d + 1)) / 86_400) * 86_400 + hour * 3600 + 5;
+    return `{"timestamp":"${new Date(t * 1000).toISOString()}"}\n`;
+  }).join("");
+  test("computeStatus parity: activity profile from a real log scan", async () => {
+    await parity({
+      name: "activity-scan",
+      strategy: base(),
+      readings: defaultReadings(),
+      options: { readOnly: true },
+      logs: {
+        ".claude/projects/p/a.jsonl": stamps(10),
+        ".claude/projects/p/sess/subagents/b.jsonl": stamps(20),
+        ".claude/projects/p/notes.txt": stamps(21),
+        ".codex/sessions/x/y/rollout-x.jsonl": stamps(11),
+        ".codex/sessions/x/other.jsonl": stamps(22),
+      },
+      check: (s) => expect(s.calendarPace).toBe(false),
+    }, "scan");
   });
 }
 

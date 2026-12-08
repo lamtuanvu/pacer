@@ -107,40 +107,81 @@ struct LogFile {
     info: (f64, f64, u64),
 }
 
-fn walk_files(dir: &Path, since: f64, out: &mut Vec<LogFile>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+/// Candidate log file: a regular file (symlinks followed, like `stat`) whose
+/// mtime in seconds is at or after `since` (`info.mtimeMs / 1000 >= since`).
+fn push_if_recent(path: PathBuf, since: f64, out: &mut Vec<LogFile>) {
+    let Ok(meta) = std::fs::metadata(&path) else {
         return;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = std::fs::metadata(&path) else {
+    if !meta.is_file() {
+        return;
+    }
+    let mtime_ms = meta.mtime() as f64 * 1000.0 + meta.mtime_nsec() as f64 / 1e6;
+    if mtime_ms / 1000.0 >= since {
+        out.push(LogFile {
+            path,
+            info: (meta.len() as f64, mtime_ms, meta.ino()),
+        });
+    }
+}
+
+/// Entries of `dir` that a non-dot glob (`Bun.Glob`, `dot: false`) visits:
+/// names not starting with `.`, with whether the entry is a real directory
+/// (symlinked directories are not followed, `followSymlinks: false`).
+fn glob_entries(dir: &Path) -> Vec<(PathBuf, String, bool)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                return None;
+            }
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            Some((e.path(), name, is_dir))
+        })
+        .collect()
+}
+
+/// `projects/*/*.jsonl` under `~/.claude`: exactly two levels.
+fn claude_files(projects: &Path, since: f64, out: &mut Vec<LogFile>) {
+    for (dir, _, is_dir) in glob_entries(projects) {
+        if !is_dir {
             continue;
-        };
-        if meta.is_dir() {
-            walk_files(&path, since, out);
-        } else if meta.is_file() {
-            let mtime = meta.mtime() as f64 * 1000.0;
-            if mtime >= since {
-                out.push(LogFile {
-                    path,
-                    info: (meta.len() as f64, mtime, meta.ino()),
-                });
+        }
+        for (path, name, is_dir) in glob_entries(&dir) {
+            if !is_dir && name.ends_with(".jsonl") {
+                push_if_recent(path, since, out);
             }
         }
     }
 }
 
-/// `logFiles` (activity.ts:29-47): hand-written walks for
-/// `~/.claude/projects/*/*.jsonl` and `~/.codex/sessions/**/rollout-*.jsonl`.
+/// `**/rollout-*.jsonl` under `~/.codex/sessions`: any depth, real
+/// directories only, so symlink loops are never entered.
+fn codex_files(dir: &Path, since: f64, out: &mut Vec<LogFile>) {
+    for (path, name, is_dir) in glob_entries(dir) {
+        if is_dir {
+            codex_files(&path, since, out);
+        } else if name.starts_with("rollout-") && name.ends_with(".jsonl") {
+            push_if_recent(path, since, out);
+        }
+    }
+}
+
+/// `logFiles` (activity.ts:29-47): `~/.claude/projects/*/*.jsonl` and
+/// `~/.codex/sessions/**/rollout-*.jsonl`.
 fn log_files(ctx: &Ctx, since: f64) -> Vec<LogFile> {
     let mut out = Vec::new();
-    for base in [
-        ctx.home.join(".claude").join("projects"),
-        ctx.home.join(".codex").join("sessions"),
-    ] {
-        if base.exists() {
-            walk_files(&base, since, &mut out);
-        }
+    let claude = ctx.home.join(".claude");
+    if claude.exists() {
+        claude_files(&claude.join("projects"), since, &mut out);
+    }
+    let codex = ctx.home.join(".codex").join("sessions");
+    if codex.exists() {
+        codex_files(&codex, since, &mut out);
     }
     out
 }
@@ -272,6 +313,7 @@ pub async fn build_activity(
     ctx: &Ctx,
     lookback_days: f64,
     threshold: f64,
+    read_only: bool,
 ) -> Result<Value, CoreError> {
     let since = ctx.now - lookback_days * 86400.0;
     let now = ctx.now;
@@ -286,7 +328,7 @@ pub async fn build_activity(
             .clone()
     };
     let profile = store
-        .run(false, move |cursors| {
+        .run(read_only, move |cursors| {
             let files = log_files_for(&home, since);
             let live: HashSet<String> =
                 files.iter().map(|f| f.path.display().to_string()).collect();
@@ -495,7 +537,7 @@ fn write_activity(ctx: &Ctx, profile: &Value) {
 /// `rebuildActivity` (activity.ts:195-203): rescan, write the cache, then
 /// release the lock this process holds.
 pub async fn rebuild_activity(ctx: &Ctx) -> Result<Value, CoreError> {
-    let built = build_activity(ctx, 28.0, 0.2).await;
+    let built = build_activity(ctx, 28.0, 0.2, false).await;
     if let Ok(p) = &built {
         write_activity(ctx, p);
     }
@@ -506,6 +548,20 @@ pub async fn rebuild_activity(ctx: &Ctx) -> Result<Value, CoreError> {
 /// In-process replacement for `backgroundRebuild` (activity.ts:207-229): runs
 /// the rebuild on a blocking thread (no `pacer _activity` child), then
 /// releases the lock held by the caller.
+struct RebuildGuard {
+    rebuilds: Arc<ActivityRebuilds>,
+    ctx: Ctx,
+}
+
+impl Drop for RebuildGuard {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            release_activity_lock(&self.ctx);
+        }
+        self.rebuilds.running.store(false, Ordering::SeqCst);
+    }
+}
+
 pub struct ActivityRebuilds {
     running: AtomicBool,
 }
@@ -532,6 +588,11 @@ impl ActivityRebuilds {
         }
         let this = self.clone();
         std::thread::spawn(move || {
+            // Released on every exit, including a panic in the rebuild.
+            let _release = RebuildGuard {
+                rebuilds: this,
+                ctx: ctx.clone(),
+            };
             let rt = tokio::runtime::Runtime::new();
             match rt {
                 Ok(rt) => {
@@ -539,7 +600,6 @@ impl ActivityRebuilds {
                 }
                 Err(_) => release_activity_lock(&ctx),
             }
-            this.running.store(false, Ordering::SeqCst);
         });
     }
 }
@@ -554,7 +614,7 @@ pub async fn load_activity(
     let cached = match cached {
         Some(value) if is_valid_profile(&value) => value,
         _ => {
-            let fresh = build_activity(ctx, 28.0, 0.2).await?;
+            let fresh = build_activity(ctx, 28.0, 0.2, read_only).await?;
             if !read_only {
                 write_activity(ctx, &fresh);
             }
