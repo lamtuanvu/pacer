@@ -13,7 +13,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `src/cli.ts`, `src/commands/` | CLI dispatcher and subcommands. Compiled into the bun CLI `dist/pacer-core`; the Rust front door `dist/pacer` execs it when a command is not yet native. |
 | `src/api/` | Versioned protocol (`protocol.ts`, now 3.0.0), operation registry (`ops.ts`), HTTP and stdio JSON-RPC transports, `v2-compat` adapter, read model |
 | `src/serve/`, `src/service/` | The local service: HTTP/SSE/WebSocket, app auth and panel. Installed under launchd or as a systemd user unit. |
-| `src/core/`, `src/engine/`, `src/tasks/`, `src/strategy/`, `src/config/` | Domain core: ranking, slots, verdicts, tasks, strategy and config. `CoreError` lives in `src/core/errors.ts`. |
+| `src/core/`, `src/engine/`, `src/tasks/`, `src/strategy/`, `src/config/` | Domain core: ranking, slots, verdicts, tasks, strategy and config. `CoreError` lives in `packages/protocol-schema/src/errors.ts` (re-exported from `src/core/errors.ts`). |
 | `src/usage/` | Usage broker: cache, aggregation, auth/exhausted marks and remote merge; quota and metered readers live in `plugins/pacer-usage/` |
 | `src/attention/`, `src/activity/`, `src/notify/`, `src/jobs/` | Attention, activity log (JSONL, mode 0600), notifications (host policy/ledger, notifier plugin delivery), jobs |
 | `src/exec/`, `src/supervisor/`, `src/remote/`, `src/session/` | Execution backends (direct, Orca), supervised runs and worktrees, SSH remote hosts, PTY live sessions |
@@ -23,6 +23,7 @@ pacer paces AI coding work across subscription budgets. A planner plans and revi
 | `src/plugins/` | Plugin host: protocol schemas, manifest, registry and lifecycle, stdio subprocess transport, capability broker, `pacer plugin run` |
 | `plugins/` | Bundled reference plugins (`plugins/bundled.ts`), compiled into the binary |
 | `packages/plugin-sdk/` | `@pacer/plugin`, the plugin-side runtime (bun workspace) |
+| `packages/protocol-schema/` | `@pacer/protocol-schema`, the wire schemas (plugin protocol, errors, usage, shared values); imports zod only. `src/` keeps one-line re-export shims |
 | `conformance/` | Host-neutral plugin conformance suite and fixture plugins; run by `test/plugin-conformance.test.ts` |
 | `src/link/` | Outbox, pump and event publication; ported in M3 B1 and deleted with `src/` in M3 D3 |
 | `app/` | Preact web UI and tray popover served at `/app/`, with its design system in `app/src/ds/`. The bundle manifest is tracked in `app/assets.generated.json` and embedded by the Rust build; `src/app/assets.generated.ts` is a generated shim over it. |

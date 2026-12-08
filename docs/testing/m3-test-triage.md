@@ -19,15 +19,15 @@ A snapshot of every file under `test/`, classified for the M3 program (`docs/spe
 | Bucket | Code files | Tests | Support | Code lines |
 | --- | ---: | ---: | ---: | ---: |
 | `binary-e2e` | 18 | 15 | 3 | 5482 |
-| `src-unit` | 1081 | 990 | 91 | 178415 |
-| `kept` | 393 | 280 | 113 | 42970 |
+| `src-unit` | 1082 | 991 | 91 | 178501 |
+| `kept` | 393 | 280 | 113 | 42978 |
 | `parity` | 166 | 153 | 13 | 32675 |
 | `plugin` | 48 | 41 | 7 | 9506 |
-| **Total** | 1706 | 1479 | 227 | 269048 |
+| **Total** | 1707 | 1480 | 227 | 269142 |
 
 Data files: 282 in 60 groups. 4 groups have no referencing file; 5 group(s) are referenced only from `scripts/`, `conformance/` or `crates/`.
 
-Code files that reach `src/` transitively: 1504, of which 220 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
+Code files that reach `src/` transitively: 1505, of which 220 are `kept` (direct imports only). Check the column before treating a `kept` row as src-free.
 
 ## Code files
 
@@ -377,7 +377,7 @@ Code files that reach `src/` transitively: 1504, of which 220 are `kept` (direct
 | `test/bench-metrics.test.ts` | test | `src-unit` | src | 92 | 2 | yes | bench |
 | `test/bench.test.ts` | test | `plugin` | plugin | 174 | 10 | yes | bench |
 | `test/build-core-compiled.test.ts` | test | `src-unit` | src | 33 | 1 | yes | build |
-| `test/build-version.test.ts` | test | `kept` | none | 56 | 0 | yes | build |
+| `test/build-version.test.ts` | test | `kept` | none | 59 | 0 | yes | build |
 | `test/byteplus.test.ts` | test | `src-unit` | src | 74 | 2 | yes | byteplus |
 | `test/cache.test.ts` | test | `src-unit` | src | 32 | 2 | yes | cache |
 | `test/caller-policy.test.ts` | test | `src-unit` | src | 313 | 10 | yes | caller |
@@ -404,7 +404,7 @@ Code files that reach `src/` transitively: 1504, of which 220 are `kept` (direct
 | `test/canvas-watch.test.ts` | test | `src-unit` | src | 166 | 3 | yes | canvas |
 | `test/child-env.test.ts` | test | `kept` | none | 25 | 0 | no | child |
 | `test/child-env.ts` | support | `kept` | none | 41 | 0 | no | child |
-| `test/ci-selection.test.ts` | test | `kept` | none | 225 | 0 | no | ci |
+| `test/ci-selection.test.ts` | test | `kept` | none | 230 | 0 | no | ci |
 | `test/ci-service-survival.test.ts` | test | `kept` | none | 25 | 0 | no | ci |
 | `test/ci-sharding.test.ts` | test | `binary-e2e` | e2e | 171 | 0 | no | ci |
 | `test/classify-config.test.ts` | test | `src-unit` | src | 108 | 2 | yes | classify |
@@ -1296,6 +1296,7 @@ Code files that reach `src/` transitively: 1504, of which 220 are `kept` (direct
 | `test/project-strategy-cli.test.ts` | test | `src-unit` | src | 73 | 3 | yes | project |
 | `test/project-task-policy.test.ts` | test | `src-unit` | src | 173 | 10 | yes | project |
 | `test/prompt.test.ts` | test | `src-unit` | src | 70 | 1 | yes | prompt |
+| `test/protocol-schema-package.test.ts` | test | `src-unit` | src | 86 | 4 | yes | protocol |
 | `test/protocol-schema.test.ts` | test | `src-unit` | src | 31 | 1 | yes | protocol |
 | `test/queue-helpers.ts` | support | `src-unit` | src | 13 | 4 | yes | queue |
 | `test/rank.test.ts` | test | `src-unit` | src | 195 | 3 | yes | rank |
