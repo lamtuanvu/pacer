@@ -1,0 +1,43 @@
+use pacer_foundation::api::NativeOp;
+use pacer_machine_ops::client_ops;
+
+pub(crate) fn ops() -> &'static [NativeOp] {
+    &[
+        NativeOp {
+            name: "client.register",
+            call: client_ops::client_register,
+        },
+        NativeOp {
+            name: "client.heartbeat",
+            call: client_ops::client_heartbeat,
+        },
+        NativeOp {
+            name: "client.list",
+            call: client_ops::client_list,
+        },
+        NativeOp {
+            name: "client.control.enroll",
+            call: client_ops::control_stub,
+        },
+        NativeOp {
+            name: "client.control.targets",
+            call: client_ops::control_stub,
+        },
+        NativeOp {
+            name: "client.control.request",
+            call: client_ops::control_stub,
+        },
+        NativeOp {
+            name: "client.control.result",
+            call: client_ops::control_stub,
+        },
+        NativeOp {
+            name: "client.control.claim",
+            call: client_ops::control_stub,
+        },
+        NativeOp {
+            name: "client.control.complete",
+            call: client_ops::control_stub,
+        },
+    ]
+}

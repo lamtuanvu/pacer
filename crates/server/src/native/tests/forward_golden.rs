@@ -126,3 +126,38 @@ fn forward_writes_golden() {
     std::fs::write(&path, text).unwrap();
     eprintln!("wrote {}", path.display());
 }
+
+/// The HTTP and stdio doors both call `forward::stays_forwarded`; it must
+/// reproduce the origin decisions frozen in `crates/server/golden_forward.json`
+/// for every v3 op, over the representative contexts and params.
+#[test]
+fn forward_matches_golden() {
+    let golden: Value =
+        serde_json::from_str(include_str!("../../../golden_forward.json")).unwrap();
+    let golden = golden.as_object().expect("golden is an object");
+    for op in ops() {
+        let by_ctx = golden
+            .get(&op)
+            .unwrap_or_else(|| panic!("op {op} missing from golden"));
+        for (ctx_name, env, now) in CONTEXTS {
+            let ctx = make_ctx(env, *now);
+            let expected = &by_ctx[*ctx_name];
+            let got_empty =
+                crate::native::forward::stays_forwarded(&ctx, &op, &json!({}));
+            assert_eq!(
+                got_empty,
+                expected["empty"].as_bool().unwrap(),
+                "op {op} ctx {ctx_name} (empty params)"
+            );
+            let rep = representative_params(&op);
+            if rep != json!({}) {
+                let got_rep = crate::native::forward::stays_forwarded(&ctx, &op, &rep);
+                assert_eq!(
+                    got_rep,
+                    expected["representative"].as_bool().unwrap(),
+                    "op {op} ctx {ctx_name} (representative params)"
+                );
+            }
+        }
+    }
+}
