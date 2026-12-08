@@ -16,7 +16,7 @@ import { issueWorkGrant, registerWork } from "../src/dispatch/work";
 import { startServer } from "../src/serve/http";
 
 const HUMAN = { participant: "human" };
-const CANVAS_TOOLS = ["canvas_project_open", "canvas_project_create", "canvas_get", "canvas_board_set", "canvas_attach", "canvas_comments_list", "canvas_comments_wait", "canvas_comment_reply", "canvas_comment_addressed"];
+const CANVAS_TOOLS = ["canvas_project_open", "canvas_project_create", "canvas_get", "canvas_board_set", "canvas_board_screenshot", "canvas_attach", "canvas_comments_list", "canvas_comments_wait", "canvas_comment_reply", "canvas_comment_addressed"];
 const entry = (id: string) => ({ id, file: `${id}.html`, title: id, x: 0, y: 0, w: 400, h: 300, status: "draft" });
 const at = { board: "a", view: "base", file: "a.html", selector: "h1", boardX: 1, boardY: 2 };
 
@@ -235,4 +235,29 @@ test("canvas_comments_list shows a grant executor neither a never-sent comment n
     expect(text).not.toContain("NEVER-SENT-DRAFT");
     expect(text).not.toContain("UNSENT-FOLLOW-UP");
   } finally { await server.stop(); }
+});
+
+test("canvas_board_screenshot asks the service, from a planner and from a grant", async () => {
+  const { call, id, ctx } = await setup();
+  expect((await call("canvas_board_screenshot", { id, board: "a", width: 10 })).structuredContent).toEqual({ error: "Give width and height together." });
+  expect((await call("canvas_board_screenshot", { id, board: "a" })).structuredContent).toEqual({ error: "This operation requires a running service" });
+  const grant = fakeCtx({ env: { PACER_WORK_GRANT: "grant-token" } });
+  const asked: unknown[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    const { pathname } = new URL(req.url);
+    if (pathname === "/health") return new Response("ok", { headers: { "x-pacer": "1" } });
+    asked.push([req.headers.get("authorization"), pathname, await req.json()]);
+    return Response.json({ result: { path: "/shots/a.png", width: 390, height: 844 } });
+  } });
+  try {
+    for (const c of [ctx, grant]) { mkdirSync(c.pacerHome, { recursive: true }); writeFileSync(join(c.pacerHome, "token"), "operator"); c.env.PACER_PORT = String(server.port); }
+    const [ct, st] = InMemoryTransport.createLinkedPair(), other = new Client({ name: "test", version: "0.0.1" });
+    await createMcpServer(() => grant).connect(st);
+    await other.connect(ct);
+    const args = { id, board: "a", width: 390, height: 844, theme: "dark" }, shot = { path: "/shots/a.png", width: 390, height: 844 };
+    expect((await call("canvas_board_screenshot", args)).structuredContent).toEqual(shot);
+    expect((await other.callTool({ name: "canvas_board_screenshot", arguments: args }) as Reply).structuredContent).toEqual(shot);
+    const sent = { id, board: "a", viewport: { w: 390, h: 844 }, theme: "dark" };
+    expect(asked).toEqual([["Bearer operator", "/v3/ops/canvas.board.screenshot", sent], ["Bearer grant-token", "/v3/ops/canvas.board.screenshot", sent]]);
+  } finally { server.stop(true); }
 });

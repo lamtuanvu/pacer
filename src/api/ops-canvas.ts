@@ -35,6 +35,9 @@ import {
 } from "../canvas/store";
 import { BASE_VIEW, gitCommonDir, gitToplevel, mainCheckout, projectPlace, rememberCheckout, taskView, VIEW_PATTERN } from "../canvas/views";
 import { pokeCanvas } from "../canvas/watch";
+import { forgetReports, requestReport, type ReportOptions } from "../canvas/report";
+import { forgetShots, screenshotBoard } from "../canvas/screenshot";
+import { VIEWPORT_WIDTHS } from "../canvas/report-schema";
 import { agentThread, exportThreads } from "../canvas/comments";
 import { listAttachments, publicAttachment } from "../canvas/attach";
 
@@ -116,6 +119,12 @@ export function assertCanvasPathAllowed(ctx: Ctx, path: string): void {
   if (!within(realOrAncestor(path), worktree)) throw new CoreError("not_allowed", OUTSIDE_WORKTREE);
 }
 
+/** The operations an executor never runs: closing the person's project (its preview token, pictures and reports go with it), and removing or restoring a board. */
+const NOT_FOR_EXECUTORS = new Set(["canvas.project.close", "canvas.board.remove", "canvas.board.restore"]);
+const executorRefusal = (ctx: Ctx, name: string): void => {
+  if (NOT_FOR_EXECUTORS.has(name) && (ctx.env.PACER_WORK_GRANT || isExecutorSession(ctx))) throw new CoreError("not_allowed", "PACER_ROLE=executor: closing a canvas project and removing or restoring a board are for the person and the planner.");
+};
+
 /** What only the person does, with the refusal an agent caller gets; null for anything else. */
 function personOnly(name: string, params: Record<string, unknown>): string | null {
   if (name === "canvas.board.set" && params?.status === "approved") return CANVAS_APPROVE_REFUSAL;
@@ -131,6 +140,7 @@ export const CANVAS_APPROVE_REFUSAL = "Setting a board's status to approved is f
 /** Caller checks shared by the operations and, before a call is forwarded on the
  *  operator token, by assertCallerCanInvoke: what only the person does, and the executor's worktree scope. */
 export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, unknown>, deps: OpDeps = {}, clientSide = false): void {
+  executorRefusal(ctx, name);
   const refusal = personOnly(name, params);
   if (refusal !== null) {
     let me: string;
@@ -149,9 +159,14 @@ export function assertCanvasCall(ctx: Ctx, name: string, params: Record<string, 
   if (typeof params?.id === "string" && name.startsWith("canvas.") && name !== "canvas.project.list") {
     // A client never creates the canvas tables: it peeks read-only, and the service decides.
     const place = clientSide ? peekProject(ctx, params.id) : getProject(ctx, params.id);
-    if (place !== null) projectFolder(ctx, place);
+    if (place !== null) {
+      const access = projectFolder(ctx, place);
+      // A board in another task's view is not the executor's to read or picture.
+      if (VIEW_READS.has(name) && typeof params.view === "string" && !seesView(access, params.view)) throw new CoreError("not_found", `unknown board ${String(params.board)} in view ${params.view}`);
+    }
   }
 }
+const VIEW_READS = new Set(["canvas.board.get", "canvas.board.report", "canvas.board.screenshot"]);
 
 type Place = Pick<ProjectRow, "root" | "repo" | "relPath" | "commonDir">;
 
@@ -264,6 +279,27 @@ function openRoot(ctx: Ctx, folder: string, chosen?: string): ProjectRow {
 async function settled(ctx: Ctx, access: Pick<Access, "taskId">, id: string): Promise<ProjectState> {
   await pokeCanvas(ctx, id);
   return scoped(access, projectState(ctx, id));
+}
+
+/** The board a caller means: in the view it names, else base, or for an executor its own changed copy when it has one. */
+function boardFor(ctx: Ctx, p: { id: string; board: string; view?: string }): { project: ProjectRow; board: BoardState } {
+  const access = requireProject(ctx, p.id);
+  const state = scoped(access, projectState(ctx, p.id));
+  const find = (v: string) => state.boards.find(b => b.id === p.board && b.view === v);
+  const wanted = p.view ?? BASE_VIEW;
+  const board = p.view === undefined && find(access.view) || find(wanted);
+  if (!board) throw new CoreError("not_found", `unknown board ${p.board} in view ${wanted}`);
+  return { project: state.project, board };
+}
+
+const renderParams = z.object({ id: projectId, board: boardId, view: view.optional(), viewport: z.object({ w: z.number().int().min(1).max(4096), h: z.number().int().min(1).max(8192) }).optional(), theme: z.enum(["light", "dark"]).optional() });
+
+/** What a caller wants rendered, with the board's own size and light unless it says otherwise. */
+function renderArgs(ctx: Ctx, p: z.infer<typeof renderParams>): [Ctx, string, string, ReportOptions] {
+  const { board } = boardFor(ctx, p);
+  const size = (n: number, max: number) => Math.min(max, Math.max(1, Math.round(n)));
+  const viewport = p.viewport ?? { w: size(board.viewport ? VIEWPORT_WIDTHS[board.viewport] : board.w, 4096), h: size(board.h, 8192) };
+  return [ctx, p.id, board.id, { view: board.view, viewport, theme: p.theme ?? "light" }];
 }
 
 const previewBase = (project: ProjectRow): string => `/canvas-preview/${project.token}/`;
@@ -594,11 +630,14 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Close a canvas project: it leaves the list and its preview token stops working; its boards are reported removed. Files, revisions and the id are kept; opening the folder again reuses the id.",
     params: z.object({ id: projectId }),
     handler: async (ctx, p) => {
+      executorRefusal(ctx, "canvas.project.close");
       requireProject(ctx, p.id);
       let boards: BoardState[] = [];
       try { boards = scanProject(ctx, p.id, { commit: false }).state.boards; } catch { /* a gone folder: no boards to report */ }
       closeProject(ctx, p.id);
       forgetProjectState(ctx, p.id);
+      forgetShots(ctx, p.id);
+      forgetReports(ctx, p.id);
       // A project removal implies its boards' removal; both are said, for subscribers that track boards.
       await publish(ctx, [
         ...boards.map(b => ({ type: "entity" as const, data: { kind: "canvas_board" as const, id: `${p.id}/${boardKey(b)}`, removed: true as const } })),
@@ -628,14 +667,22 @@ export const canvasOps: Record<string, OpDef> = {
     description: "One board in a view plus preview_url. Without a view, base; for an executor, its own changed copy when it has one.",
     params: z.object({ id: projectId, board: boardId, view: view.optional() }),
     handler: (ctx, p) => {
-      const access = requireProject(ctx, p.id);
-      const state = scoped(access, projectState(ctx, p.id));
-      const find = (v: string) => state.boards.find(b => b.id === p.board && b.view === v);
-      const wanted = p.view ?? BASE_VIEW;
-      const board = p.view === undefined && find(access.view) || find(wanted);
-      if (!board) throw new CoreError("not_found", `unknown board ${p.board} in view ${wanted}`);
-      return { ...board, preview_url: previewUrl(state.project, board) };
+      const { project, board } = boardFor(ctx, p);
+      return { ...board, preview_url: previewUrl(project, board) };
     },
+  }),
+  "canvas.board.report": op({
+    description: "Have a pacer page that shows this project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page shows the canvas, timeout, report_failed.",
+    params: renderParams,
+    handler: async (ctx, p) => {
+      const { path, report } = await requestReport(...renderArgs(ctx, p));
+      return { path, truncated: report.truncated, elements: report.elements.length };
+    },
+  }),
+  "canvas.board.screenshot": op({
+    description: "Show a board in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer, with no network, and return the path, width and height of a PNG of it. The same board content, shared files, viewport and theme give the stored picture. Without a viewport, the board's own size; without a theme, light. Takes up to 20 seconds. unavailable: no_renderer when no such browser is installed or it does not start, timeout, screenshot_failed.",
+    params: renderParams,
+    handler: (ctx, p) => screenshotBoard(...renderArgs(ctx, p)),
   }),
   "canvas.board.set": op({
     description: "Change a board's index entry: title, position, size, section, viewport, status or variant_of (null clears the optional ones). Takes expect_rev; a stale revision returns conflict. Status approved needs the human participant and records the person's approval of the board's current content; any other status clears it.",
@@ -676,6 +723,7 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Remove a board from the index; its file stays. Boards that were variants of it lose variant_of. Takes expect_rev.",
     params: z.object({ id: projectId, board: boardId, expect_rev: expectRev }),
     handler: async (ctx, p) => {
+      executorRefusal(ctx, "canvas.board.remove");
       const access = requireProjectFiles(ctx, p.id);
       const { project, root } = access;
       const index = currentIndex(ctx, project, root, p.expect_rev);
@@ -686,7 +734,7 @@ export const canvasOps: Record<string, OpDef> = {
         return rest;
       });
       writeProjectIndex(ctx, p.id, p.expect_rev, validIndex({ ...index, boards }), root, { base: access.view === BASE_VIEW });
-      if (access.view === BASE_VIEW) clearApproval(ctx, p.id, p.board);
+      if (access.view === BASE_VIEW) { clearApproval(ctx, p.id, p.board); forgetShots(ctx, p.id, p.board); forgetReports(ctx, p.id, p.board); }
       return settled(ctx, access, p.id);
     },
   }),
@@ -708,6 +756,7 @@ export const canvasOps: Record<string, OpDef> = {
     description: "Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev. A revision whose stored content no longer matches its hash is refused before the file is touched.",
     params: z.object({ id: projectId, board: boardId, hash, expect_rev: expectRev }),
     handler: async (ctx, p) => {
+      executorRefusal(ctx, "canvas.board.restore");
       const access = requireProjectFiles(ctx, p.id);
       const { project, root } = access;
       const index = currentIndex(ctx, project, root, p.expect_rev);

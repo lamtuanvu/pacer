@@ -38,6 +38,50 @@
         }
       },
       {
+        "name": "canvas_board_screenshot",
+        "description": "Look at a board: pacer shows it in a headless Chrome, Chromium, Edge or Brave with no network and returns { path, width, height } of a PNG to read. Give width and height together, in pixels, for another size than the board's own; theme is light unless you say dark. view defaults to your own changed copy, else base. Takes up to 20 seconds and needs a running pacer service. no_renderer means no such browser is installed or it does not start; other failures are timeout and screenshot_failed.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "board": {
+              "type": "string",
+              "minLength": 1
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            },
+            "theme": {
+              "type": "string",
+              "enum": [
+                "light",
+                "dark"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "board"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
         "name": "canvas_board_set",
         "description": "Change a board's index entry: title, position, size, section, viewport, status (draft or ready; approved is the person's) or variant_of (null clears the optional ones). expect_rev is the project's rev from canvas_get; a stale revision returns conflict. Returns the project state.",
         "inputSchema": {
@@ -2853,6 +2897,112 @@
         }
       },
       {
+        "name": "canvas_board_screenshot",
+        "field": "id",
+        "args": {
+          "id": 42,
+          "board": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "board": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received number at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "view",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "view": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received number at view"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "width": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected number, received string at width"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "height": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected number, received string at height"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "theme",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "theme": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid option: expected one of \"light\"|\"dark\" at theme"
+            }
+          ]
+        }
+      },
+      {
         "name": "canvas_board_set",
         "field": "id",
         "args": {
@@ -5351,6 +5501,38 @@
         }
       },
       {
+        "name": "canvas_board_screenshot",
+        "field": "id",
+        "args": {
+          "board": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "board",
+        "args": {
+          "id": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received undefined at board"
+            }
+          ]
+        }
+      },
+      {
         "name": "canvas_board_set",
         "field": "id",
         "args": {
@@ -7692,6 +7874,164 @@
         }
       },
       {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"This operation requires a running service\"\n}",
+          "structuredContent": {
+            "error": "This operation requires a running service"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"This operation requires a running service\"\n}",
+          "structuredContent": {
+            "error": "This operation requires a running service"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected int, received number at width"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Too small: expected number to be >=1 at width"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "4096",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"This operation requires a running service\"\n}",
+          "structuredContent": {
+            "error": "This operation requires a running service"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "4097",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Too big: expected number to be <=4096 at width"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected number, received Infinity at width"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"This operation requires a running service\"\n}",
+          "structuredContent": {
+            "error": "This operation requires a running service"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"This operation requires a running service\"\n}",
+          "structuredContent": {
+            "error": "This operation requires a running service"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected int, received number at height"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Too small: expected number to be >=1 at height"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "8192",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"This operation requires a running service\"\n}",
+          "structuredContent": {
+            "error": "This operation requires a running service"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "8193",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Too big: expected number to be <=8192 at height"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected number, received Infinity at height"
+        }
+      },
+      {
         "name": "canvas_comments_list",
         "field": "limit",
         "input": "1.0",
@@ -9810,6 +10150,50 @@
         }
       },
       {
+        "name": "canvas_board_screenshot",
+        "description": "Look at a board: pacer shows it in a headless Chrome, Chromium, Edge or Brave with no network and returns { path, width, height } of a PNG to read. Give width and height together, in pixels, for another size than the board's own; theme is light unless you say dark. view defaults to your own changed copy, else base. Takes up to 20 seconds and needs a running pacer service. no_renderer means no such browser is installed or it does not start; other failures are timeout and screenshot_failed.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The canvas project id (cnv_...)."
+            },
+            "board": {
+              "type": "string",
+              "minLength": 1
+            },
+            "view": {
+              "type": "string",
+              "minLength": 1
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            },
+            "theme": {
+              "type": "string",
+              "enum": [
+                "light",
+                "dark"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "board"
+          ],
+          "$schema": "http://json-schema.org/draft-07/schema#"
+        }
+      },
+      {
         "name": "canvas_board_set",
         "description": "Change a board's index entry: title, position, size, section, viewport, status (draft or ready; approved is the person's) or variant_of (null clears the optional ones). expect_rev is the project's rev from canvas_get; a stale revision returns conflict. Returns the project state.",
         "inputSchema": {
@@ -11133,6 +11517,112 @@
             {
               "type": "text",
               "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received number at lease"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "id",
+        "args": {
+          "id": 42,
+          "board": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received number at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "board",
+        "args": {
+          "id": "fixture",
+          "board": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received number at board"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "view",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "view": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received number at view"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "width": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected number, received string at width"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "height": "not a number"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected number, received string at height"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "theme",
+        "args": {
+          "id": "fixture",
+          "board": "fixture",
+          "theme": 42
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid option: expected one of \"light\"|\"dark\" at theme"
             }
           ]
         }
@@ -12535,6 +13025,38 @@
             {
               "type": "text",
               "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_attach: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "id",
+        "args": {
+          "board": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received undefined at id"
+            }
+          ]
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "board",
+        "args": {
+          "id": "fixture"
+        },
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected string, received undefined at board"
             }
           ]
         }
@@ -14504,6 +15026,164 @@
         "response": {
           "isError": true,
           "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_set: Invalid input: expected number, received Infinity at h"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected int, received number at width"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Too small: expected number to be >=1 at width"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "4096",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "4097",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Too big: expected number to be <=4096 at width"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "width",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected number, received Infinity at width"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "1.0",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "1e2",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "1.5",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected int, received number at height"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "0",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Too small: expected number to be >=1 at height"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "8192",
+        "acceptedBySchema": true,
+        "response": {
+          "isError": true,
+          "message": "{\n \"error\": \"unknown canvas project cnv_aaaaaaaaaa\"\n}",
+          "structuredContent": {
+            "error": "unknown canvas project cnv_aaaaaaaaaa"
+          }
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "8193",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Too big: expected number to be <=8192 at height"
+        }
+      },
+      {
+        "name": "canvas_board_screenshot",
+        "field": "height",
+        "input": "1e400",
+        "acceptedBySchema": false,
+        "response": {
+          "isError": true,
+          "message": "MCP error -32602: Input validation error: Invalid arguments for tool canvas_board_screenshot: Invalid input: expected number, received Infinity at height"
         }
       },
       {

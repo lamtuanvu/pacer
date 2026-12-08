@@ -38,6 +38,7 @@ linux test/app-immediate-save-browser.test.tsx
 linux test/app-pacing-browser.test.ts
 linux test/app-terminal-browser.test.ts
 linux test/canvas-guard-browser.test.ts
+linux test/canvas-report-browser.test.ts
 mixed test/commands-account-wizard.test.ts
 linux test/install-ownership-handback.test.ts
 linux test/native-dispatch.test.ts

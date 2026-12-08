@@ -66,6 +66,12 @@ export function registerCanvasTools(server: McpServer, run: CanvasRun): void {
       section: z.string().max(128).nullable().optional(), viewport: z.enum(["phone", "tablet", "desktop"]).nullable().optional(),
       status: z.enum(["draft", "ready", "approved"]).optional(), variant_of: z.string().min(1).nullable().optional(),
     }, p => ({ op: "canvas.board.set", params: { ...p } }));
+  tool("canvas_board_screenshot", "Look at a board: pacer shows it in a headless Chrome, Chromium, Edge or Brave with no network and returns { path, width, height } of a PNG to read. Give width and height together, in pixels, for another size than the board's own; theme is light unless you say dark. view defaults to your own changed copy, else base. Takes up to 20 seconds and needs a running pacer service. no_renderer means no such browser is installed or it does not start; other failures are timeout and screenshot_failed.",
+    { id, board: z.string().min(1), view: z.string().min(1).optional(), width: z.number().int().min(1).max(4096).optional(), height: z.number().int().min(1).max(8192).optional(), theme: z.enum(["light", "dark"]).optional() },
+    p => {
+      if ((p.width === undefined) !== (p.height === undefined)) throw new Error("Give width and height together.");
+      return { op: "canvas.board.screenshot", params: { id: p.id, board: p.board, view: p.view, viewport: p.width === undefined ? undefined : { w: p.width, h: p.height }, theme: p.theme } };
+    });
   tool("canvas_attach", "Attach this agent to a view of a canvas project (default: your own view, else base) so the person's comments reach you. Returns the attachment with its lease; keep it private and pass it to canvas_comments_wait, canvas_comments_list, canvas_comment_reply. Call again with the lease to renew. A view held by a live attachment returns conflict; one not renewed for 60 s is replaced.",
     { id, view: z.string().min(1).optional(), lease: lease.optional() }, p => ({ op: "canvas.attach", params: { id: p.id, view: p.view, lease: p.lease } }));
   tool("canvas_comments_list", "The project's comment threads, oldest first; optionally one board's, state's or delivery state's. more is true when threads follow (pass the last id as after). Pass lease to confirm the listed comments a canvas_comments_wait handed over.",

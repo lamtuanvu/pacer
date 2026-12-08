@@ -1458,6 +1458,59 @@
       "additionalProperties": false
     }
   },
+  "canvas.board.report": {
+    "description": "Have a pacer page that shows this project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page shows the canvas, timeout, report_failed.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            }
+          },
+          "required": [
+            "w",
+            "h"
+          ],
+          "additionalProperties": false
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "board"
+      ],
+      "additionalProperties": false
+    }
+  },
   "canvas.board.restore": {
     "description": "Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev. A revision whose stored content no longer matches its hash is refused before the file is touched.",
     "params": {
@@ -1508,6 +1561,59 @@
         "view": {
           "type": "string",
           "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        }
+      },
+      "required": [
+        "id",
+        "board"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "canvas.board.screenshot": {
+    "description": "Show a board in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer, with no network, and return the path, width and height of a PNG of it. The same board content, shared files, viewport and theme give the stored picture. Without a viewport, the board's own size; without a theme, light. Takes up to 20 seconds. unavailable: no_renderer when no such browser is installed or it does not start, timeout, screenshot_failed.",
+    "params": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^cnv_[a-z2-7]{10}$"
+        },
+        "board": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+        },
+        "view": {
+          "type": "string",
+          "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "w": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "h": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8192
+            }
+          },
+          "required": [
+            "w",
+            "h"
+          ],
+          "additionalProperties": false
+        },
+        "theme": {
+          "type": "string",
+          "enum": [
+            "light",
+            "dark"
+          ]
         }
       },
       "required": [
@@ -2049,7 +2155,7 @@
     }
   },
   "client.control.claim": {
-    "description": "Page worker polls for an action; renews its 60-second lease. Worker credential must remain private.",
+    "description": "Page worker polls for an action; renews its lease (60 seconds, 150 for a canvas page). Worker credential must remain private.",
     "params": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -2155,6 +2261,15 @@
             "main",
             "tray"
           ]
+        },
+        "features": {
+          "description": "What the worker is for: canvas.report:<project id> renders boards of the canvas project the page shows and uploads their layout; such a worker is no target for other actions. Unknown ones are ignored.",
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
         }
       },
       "required": [

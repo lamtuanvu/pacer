@@ -77,6 +77,8 @@ test("parseToFrame validates host messages and drops extras", () => {
   expect(parseToFrame({ t: "locate", id: 1.5, anchors: [] })).toBeNull();
   expect(parseToFrame({ t: "locate", id: 1, anchors: Array.from({ length: 201 }, (_, i) => ({ key: String(i) })) })).toBeNull();
   expect(parseToFrame({ t: "locate", id: 1, anchors: [{ key: "k", text: "x".repeat(201) }] })).toBeNull();
+  expect(parseToFrame({ t: "report", id: 2, x: 1 })).toEqual({ t: "report", id: 2 });
+  expect(parseToFrame({ t: "report", id: "2" })).toBeNull();
   expect(parseToFrame({ t: "nope" })).toBeNull();
   expect(parseToFrame(null)).toBeNull();
   expect(parseToFrame("pick")).toBeNull();
@@ -112,7 +114,7 @@ test("the protocol constants", () => {
 });
 
 test("BRIDGE_SOURCE is small, one IIFE, and uses no storage, network or cookie API", () => {
-  expect(new TextEncoder().encode(BRIDGE_SOURCE).length).toBeLessThan(8 * 1024);
+  expect(new TextEncoder().encode(BRIDGE_SOURCE).length).toBeLessThan(16 * 1024);
   expect(BRIDGE_SOURCE.startsWith("(function(){")).toBe(true);
   expect(BRIDGE_SOURCE.endsWith("})();")).toBe(true);
   expect(BRIDGE_SOURCE.toLowerCase()).not.toContain("</script");
@@ -366,4 +368,100 @@ test("probe and step are validated and bounded like the other messages", () => {
   expect(fromFrameSchema.safeParse({ t: "element", id: 1, hit, extra: 1 }).success).toBe(false);
   expect(fromFrameSchema.safeParse({ t: "element", id: 1, hit: { ...hit, selector: "x".repeat(513) } }).success).toBe(false);
   expect(fromFrameSchema.safeParse({ t: "scrolled", x: Infinity, y: 0 }).success).toBe(false);
+});
+
+/** Gives the fake board elements with a computed style, as a browser would. */
+function reportable(b: ReturnType<typeof runBridge>, els: FakeEl[], styles: (e: FakeEl) => Record<string, string> = () => ({})) {
+  for (const e of els) Object.assign(e, { getAttribute: (k: string) => (e as any).attrs?.[k] ?? (k === "id" ? e.id || null : null), getClientRects: () => [1], querySelector: () => null, scrollWidth: 30, clientWidth: 30, scrollHeight: 40, clientHeight: 40, tabIndex: -1, ...(e as any).over });
+  b.doc.querySelectorAll = (s: string) => s === "*" ? els : els.filter(e => `#${e.id}` === s);
+  b.win.getComputedStyle = (e: FakeEl) => ({ color: "rgb(1, 2, 3)", backgroundColor: "rgb(255, 255, 255)", backgroundImage: "none", fontFamily: "Arial", fontSize: "16px", fontWeight: "400", lineHeight: "normal",
+    borderTopLeftRadius: "4px", borderTopRightRadius: "4px", borderBottomRightRadius: "4px", borderBottomLeftRadius: "50%", paddingTop: "1px", paddingRight: "2px", paddingBottom: "3px", paddingLeft: "4px",
+    display: "block", visibility: "visible", overflowX: "visible", overflowY: "visible", ...styles(e) });
+}
+async function reported(b: ReturnType<typeof runBridge>) {
+  b.posted.length = 0;
+  b.toFrame({ t: "report", id: 9 });
+  for (let i = 0; i < 500 && !b.posted.at(-1)?.last; i++) await new Promise(r => setTimeout(r, 10));
+  for (const m of b.posted) expect(fromFrameSchema.safeParse(m).error?.issues ?? []).toEqual([]);
+  expect(b.posted.map(m => m.seq)).toEqual(b.posted.map((_, i) => i));
+  return b.posted as { elements: any[]; truncated: boolean; last: boolean }[];
+}
+
+test("a report gives each element's computed style, overflow and accessible name", async () => {
+  const b = runBridge();
+  const save = el("button", { id: "save", text: "  Save  now " }), box = el("div"), hidden = el("p", { id: "hidden" }), pic = el("svg"), path = el("path", {}, );
+  Object.assign(save, { firstChild: { nodeType: 3, data: "  Save  now ", nextSibling: null }, over: { tabIndex: 0 } });
+  Object.assign(box, { over: { scrollWidth: 90 }, attrs: { role: "Tooltip x", "aria-label": "Box" } });
+  Object.assign(hidden, { over: {} });
+  Object.assign(path, { ownerSVGElement: pic });
+  const root = el("html", {}, el("body", {}, save, box, hidden, pic));
+  reportable(b, [...walk(root), path], (e): Record<string, string> => e === box ? { overflowX: "hidden", display: "flex", flexDirection: "row", columnGap: "8px", backgroundImage: 'url("http://127.0.0.1/canvas-preview/secret/a.png")' } : e === hidden ? { visibility: "hidden" } : {});
+  b.init();
+  const chunks = await reported(b);
+  expect(chunks).toHaveLength(1);
+  expect(chunks[0]).toMatchObject({ last: true, truncated: false });
+  const by = new Map(chunks[0]!.elements.map(e => [e.selector, e]));
+  expect([...by.keys()]).toEqual(["html", "html > body", "#save", "html > body > div", "html > body > svg"]);
+  expect(by.get("#save")).toEqual({ selector: "#save", tag: "button", rect: { x: 10, y: 20, w: 30, h: 40 }, text: "Save now", color: "rgb(1, 2, 3)", background: "rgb(255, 255, 255)",
+    fontFamily: "Arial", fontSize: 16, fontWeight: 400, lineHeight: 19.2, radius: [4, 4, 4, 15], padding: [1, 2, 3, 4], gap: null, overflowX: false, overflowY: false, clipped: false,
+    role: "button", name: "Save now", focusable: true, href: null });
+  expect(by.get("html > body > div")).toMatchObject({ overflowX: true, overflowY: false, clipped: true, gap: 8, role: "tooltip", name: "Box", background: "rgb(255, 255, 255) url()" });
+  expect(JSON.stringify(chunks)).not.toContain("secret");
+});
+
+test("a board of 6000 elements yields 5000, truncated, in chunks of at most 200 the host's rate limit lets through", async () => {
+  const b = runBridge();
+  const kids = Array.from({ length: 6000 }, () => el("p")), root = el("html", {}, el("body", {}, ...kids));
+  reportable(b, walk(root));
+  b.init();
+  const start = performance.now();
+  const chunks = await reported(b), took = performance.now() - start;
+  expect(chunks.reduce((n, c) => n + c.elements.length, 0)).toBe(5000);
+  expect(Math.max(...chunks.map(c => c.elements.length))).toBe(200);
+  expect(chunks.map(c => c.truncated)).toEqual([...Array(chunks.length - 1).fill(false), true]);
+  expect(chunks.length / Math.max(1, took / 1000)).toBeLessThan(FRAME_MESSAGE_RATE);
+  expect(chunks[1]!.elements[0].selector).toMatch(/^html > body > p:nth-of-type\(\d+\)$/);
+}, 20000);
+
+test("a board that keeps growing and scrolling while it reports sends nothing else until it is done", async () => {
+  const b = runBridge();
+  const root = el("html", {}, el("body", {}, ...Array.from({ length: 1000 }, () => el("p"))));
+  reportable(b, walk(root));
+  b.init();
+  let h = 500;
+  const timer = setInterval(() => { (b.doc.documentElement as any).scrollHeight = ++h; b.observers[0]!(); for (const f of b.frames.splice(0)) f(); b.fire("scroll", {}); }, 5);
+  b.fire("scroll", {}); // one is waiting to be sent when the report starts
+  try {
+    b.posted.length = 0;
+    b.toFrame({ t: "report", id: 9 });
+    while (!b.posted.some(m => m.last)) await new Promise(r => setTimeout(r, 5));
+  } finally { clearInterval(timer); }
+  const sent = b.posted.slice(0, b.posted.findIndex(m => m.last) + 1);
+  expect(new Set(sent.map(m => m.t))).toEqual(new Set(["report"]));
+  expect(sent.length).toBeGreaterThan(3);
+  expect(sent.flatMap(m => m.elements)).toHaveLength(1002);
+  await new Promise(r => setTimeout(r, 80)); // a scroll that was waiting
+  (b.doc.documentElement as any).scrollHeight = ++h;
+  // The host still learns the size it ended with.
+  b.observers[0]!();
+  for (const f of b.frames.splice(0)) f();
+  expect(b.posted.at(-1)).toEqual({ t: "resized", size: { w: 300, h } });
+}, 20000);
+
+test("large elements stay under the report's and a chunk's size", async () => {
+  const b = runBridge();
+  const kids = Array.from({ length: 4000 }, () => Object.assign(el("p"), { firstChild: { nodeType: 3, data: "x".repeat(500), nextSibling: null } }));
+  reportable(b, walk(el("html", {}, el("body", {}, ...kids))), () => ({ fontFamily: "f".repeat(500) }));
+  b.init();
+  const chunks = await reported(b), size = (v: unknown) => JSON.stringify(v).length;
+  expect(chunks.at(-1)!.truncated).toBe(true);
+  expect(size(chunks.flatMap(c => c.elements))).toBeLessThanOrEqual(2.1 * 1024 * 1024);
+  for (const c of chunks) expect(size(c.elements)).toBeLessThan(140 * 1024);
+}, 20000);
+
+test("a board with a shadow root reports itself incomplete", async () => {
+  const b = runBridge();
+  reportable(b, walk(el("html", {}, el("body", {}, Object.assign(el("x-card"), { shadowRoot: {} })))));
+  b.init();
+  expect((await reported(b)).at(-1)!.truncated).toBe(true);
 });

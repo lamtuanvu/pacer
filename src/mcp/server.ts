@@ -13,7 +13,8 @@ import pkg from "../../package.json";
 import { KINDS } from "../config/strategy";
 import * as core from "../core";
 import { toolDefinitions } from "../assistant/tools";
-import { isExecutorSession } from "../install/role";
+import { inProcessExecutor, isExecutorSession } from "../install/role";
+import { assertCallerCanInvoke } from "../api/caller-policy";
 import { callerParticipant } from "../messaging/participants";
 import { DEFAULT_PORT } from "../serve/constants";
 import { registerCanvasTools } from "./canvas-tools";
@@ -388,7 +389,17 @@ export function createMcpServer(getCtx: () => Ctx, opts: { spawnRunner?: SpawnRu
   }, async (p) => json(await callOp(getCtx(), "msg.policy", p, msgDeps()) as Record<string, unknown>));
 
   // The request's own signal reaches the operation, so a wait stops when the client goes away.
-  registerCanvasTools(server, (op, params, signal) => callOp(signal ? { ...getCtx(), operation: { signal } } : getCtx(), op, params, msgDeps()));
+  registerCanvasTools(server, async (op, params, signal) => {
+    if (op === "canvas.board.screenshot" && !inProcessExecutor(getCtx())) {
+      // The service runs the browser, on the operator's token: the caller's own scope is checked here first.
+      assertCallerCanInvoke(getCtx(), op, params);
+      const client = await connectClient(getCtx(), { protocol: 3 }), stop = () => client.close();
+      if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
+      try { return await client.call(op, params); }
+      finally { signal?.removeEventListener("abort", stop); client.close(); }
+    }
+    return callOp(signal ? { ...getCtx(), operation: { signal } } : getCtx(), op, params, msgDeps());
+  });
 
   server.registerTool("task_stop", {
     description: "Stop a delegated task and kill its executor.",
