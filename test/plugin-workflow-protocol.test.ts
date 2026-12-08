@@ -11,7 +11,7 @@ const base = {
 };
 
 test("workflow extension point and definitions method ship in 1.12.0", () => {
-  expect(PLUGIN_PROTOCOL_VERSION).toBe("1.12.0");
+  expect(PLUGIN_PROTOCOL_VERSION).toBe("1.13.0");
   expect(EXTENSION_POINTS).toContain("workflow");
   expect(EXTENSION_METHODS["workflow.definitions"]?.deadlineMs).toBe(WORKFLOW_DEFINITIONS_DEADLINE_MS);
   expect(workflowDefinitionsParams.safeParse({}).success).toBe(true);

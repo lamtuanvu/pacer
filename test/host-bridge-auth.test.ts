@@ -3,8 +3,8 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import { callNativeOwner, holdOwnerKey, type NativeOwnerCall } from "../src/plugins/host-bridge";
-import { authed, useOwnerKey } from "./fixtures/owner-auth";
+import { callNativeOwner, heldOwnerKey, holdOwnerKey, type NativeOwnerCall } from "../src/plugins/host-bridge";
+import { authed, ownerKey, useOwnerKey } from "./fixtures/owner-auth";
 import { tmpDir } from "./helpers";
 
 // Core's side of the owner credential (#918): read from the stdin secrets frame at
@@ -120,4 +120,14 @@ test("a call proven to the owner reaches it; an owner that restarted with a new 
     hint: expect.stringMatching(/restarted, reconnect.*not this connection's plugin owner/),
   });
   expect(served).toEqual([]);
+});
+
+test("a stand-in owner's key is the one Core holds, even after another test file replaced Core's", () => {
+  const key = useOwnerKey();
+  holdOwnerKey("a".repeat(64));
+  expect(ownerKey()).toEqual(key);
+  expect(heldOwnerKey()).toBe(key.toString("hex"));
+  holdOwnerKey("not-a-key");
+  ownerKey();
+  expect(heldOwnerKey()).toBe(key.toString("hex"));
 });

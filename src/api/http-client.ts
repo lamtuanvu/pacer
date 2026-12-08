@@ -1,13 +1,16 @@
 import type { LinkSnapshot } from "../link/envelope";
 import { ApiError, type ApiClient, type Hello } from "./client-types";
+import { PLUGIN_RUN_OPS, PLUGIN_RUN_TIMEOUT_MS } from "./plugin-call-names";
 import type { ApiErrorBody, ApiEvent } from "./protocol";
 
-/** Operations that wait for a board to render, longer than the usual timeout allows. */
-const RENDER_OPS = new Set(["canvas.board.report", "canvas.board.screenshot"]), RENDER_TIMEOUT_MS = 30_000;
+/** Operations that wait for a board to render, longer than the usual timeout allows. A check waits for a report and then for the plugins; checking every board of a project takes several of those. */
+const RENDER_OPS = new Set(["canvas.board.report", "canvas.board.screenshot", "canvas.board.set"]), RENDER_TIMEOUT_MS = 30_000, CHECK_RUN_TIMEOUT_MS = 180_000;
+const atLeastMs = (op: string) => op === "canvas.check.run" ? CHECK_RUN_TIMEOUT_MS : RENDER_OPS.has(op) ? RENDER_TIMEOUT_MS : PLUGIN_RUN_OPS.includes(op) ? PLUGIN_RUN_TIMEOUT_MS : 0;
 
 export class HttpClient implements ApiClient {
   readonly kind = "http";
   private readonly controller = new AbortController();
+  private session: string | null = null;
   private readonly subscriptions = new Set<() => void>();
 
   constructor(
@@ -27,7 +30,7 @@ export class HttpClient implements ApiClient {
     const response = await fetch(`${this.base}${path}`, {
       signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(Math.max(this.o.timeoutMs ?? 15000, atLeastMs))]),
       method: params === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json", ...(this.session ? { "x-pacer-session": this.session } : {}) },
       ...(params === undefined ? {} : { body: JSON.stringify(params) }),
     });
     if (!response.ok) {
@@ -36,7 +39,7 @@ export class HttpClient implements ApiClient {
       let error: ApiErrorBody["error"] | undefined;
       try { error = (JSON.parse(text) as ApiErrorBody).error; } catch { /* not a v2 error body */ }
       if (error) throw new ApiError(error.code, error.message, error.hint);
-      throw new ApiError(response.status === 401 ? "not_allowed" : "internal", `pacer serve: HTTP ${response.status} ${text.trim()}`.trim());
+      throw new ApiError(response.status === 401 || response.status === 403 ? "not_allowed" : "internal", `pacer serve: HTTP ${response.status} ${text.trim()}`.trim());
     }
     return await response.json() as T;
   }
@@ -46,8 +49,35 @@ export class HttpClient implements ApiClient {
     return this.request(`/v${this.o.protocol ?? 2}/snapshot`);
   }
   async call<T = unknown>(op: string, params?: unknown): Promise<T> {
-    const body = await this.request<{ result: T }>(`/v${this.o.protocol ?? 2}/ops/${encodeURIComponent(op)}`, params ?? {}, RENDER_OPS.has(op) ? RENDER_TIMEOUT_MS : 0);
+    const body = await this.request<{ result: T }>(`/v${this.o.protocol ?? 2}/ops/${encodeURIComponent(op)}`, params ?? {}, atLeastMs(op));
     return body.result;
+  }
+
+  /**
+   * Act as the person at this terminal: exchange the token for an app session and send it with every later request.
+   * The caller checks `localHuman` first. If the exchange fails, requests stay those of an unnamed local caller.
+   */
+  async useHumanSession(): Promise<void> {
+    try {
+      const response = await fetch(`${this.base.replace(/\/$/, "")}/v3/session/exchange?for=terminal`, {
+        method: "POST", headers: { authorization: `Bearer ${this.token}` },
+        signal: AbortSignal.any([this.controller.signal, AbortSignal.timeout(this.o.timeoutMs ?? 15000)]),
+      });
+      const cookie = response.ok ? response.headers.get("set-cookie") ?? "" : "";
+      this.session = /(?:^|[;,]\s*)pacer_session=([0-9a-f]{64})/.exec(cookie)?.[1] ?? null;
+    } catch { this.session = null; }
+  }
+
+  /** Ends the session `useHumanSession` got: a terminal's call is one call, and the record is not left for 30 days. Best effort. */
+  async endHumanSession(): Promise<void> {
+    const session = this.session;
+    this.session = null;
+    if (!session) return;
+    try {
+      await fetch(`${this.base.replace(/\/$/, "")}/v3/session/end`, {
+        method: "POST", headers: { authorization: `Bearer ${this.token}`, "x-pacer-session": session }, signal: AbortSignal.timeout(5000),
+      });
+    } catch { /* the record expires on its own */ }
   }
 
   subscribe(since: number, onEvent: (e: ApiEvent) => void): () => void {

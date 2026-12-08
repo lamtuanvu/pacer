@@ -44,6 +44,9 @@ const isObj = (v: unknown): v is Keyed => typeof v === "object" && v !== null &&
 const boardKey = (b: Pick<BoardState, "view" | "id">) => `${b.view}/${b.id}`;
 const errorCode = (e: unknown): string | undefined => isObj(e) && typeof e.code === "string" ? e.code : undefined;
 const REQUEST_LOST = /^(TypeError: )?(Failed to fetch|Load failed|NetworkError)/i;
+/** The service names the findings gate in `data.reason`, so it is told apart from a stale revision (both are `conflict`). */
+const FINDINGS_BLOCK = "findings_block";
+const isFindingsGate = (e: unknown): boolean => isObj(e) && isObj(e.data) && e.data.reason === FINDINGS_BLOCK;
 const errorText = (e: unknown): string => e instanceof Error ? e.message : String(e);
 
 /** Event data arrives as the entity value ({ id, removed } when gone); the {kind, id, value} envelope is unwrapped. */
@@ -106,7 +109,10 @@ export function canvasStore(client: CanvasClient) {
       adopt(await client.call<ProjectState>(op, { id: current.project.id, ...params, expect_rev: current.project.rev }));
       return true;
     } catch (e) {
-      if (errorCode(e) === "conflict") {
+      if (errorCode(e) === "conflict" && isFindingsGate(e)) {
+        // Not a stale revision: nothing to refetch. The service's reason names the findings (a plugin's words are attributed to it there).
+        message.value = errorText(e);
+      } else if (errorCode(e) === "conflict") {
         message.value = CONFLICT_MESSAGE;
         try { await open(current.project.id); } catch (again) { message.value = `${CONFLICT_MESSAGE} ${errorText(again)}`; }
       } else {

@@ -160,9 +160,9 @@ async fn conformance_fixture_handshake_and_ping() {
     spec.argv = vec!["bun".into(), "main.ts".into()];
     spec.cwd = dir.clone();
     let child = PluginProcess::spawn(&spec).unwrap();
-    let hello = child.request("plugin.hello", json!({"protocol":"1.12.0","pacer":"0.2.0","manifest":manifest,"config":{},"grants":[],"features":[]}), Duration::from_secs(5), None).await.unwrap();
+    let hello = child.request("plugin.hello", json!({"protocol":"1.13.0","pacer":"0.2.0","manifest":manifest,"config":{},"grants":[],"features":[]}), Duration::from_secs(5), None).await.unwrap();
     assert_eq!(hello["id"], "fx-serial");
-    assert_eq!(hello["protocol"], "1.12.0");
+    assert_eq!(hello["protocol"], "1.13.0");
     let ping = child
         .request_with_handler(
             "diagnostic.ping",
@@ -600,4 +600,63 @@ async fn bounded_notification_is_written_as_javascript_writes_it() {
         "{\"jsonrpc\":\"2.0\",\"method\":\"$/event\",\"params\":{\"type\":\"task\",\"seq\":3000000000005,\"data\":{\"usd\":1e+21,\"z\":1,\"a\":0.1}}}\n"
     );
     child.terminate().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_oversized_reply_fails_its_call_at_once_and_leaves_the_child_usable() {
+    // The id comes first, then last; the third reply is an ordinary one.
+    let child = PluginProcess::spawn(&peer(
+        r#"const big = JSON.stringify("x".repeat(1200000));
+const replies = [`{"jsonrpc":"2.0","id":1,"result":${big}}`, `{"jsonrpc":"2.0","result":${big},"id":2}`, `{"jsonrpc":"2.0","id":3,"result":"fine"}`];
+for await (const line of console) process.stdout.write(replies.shift() + "\n");"#,
+    ))
+    .unwrap();
+    for _ in 0..2 {
+        let error = child
+            .request("mcpTool.call", json!({}), Duration::from_secs(20), None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("too_large"), "{error}");
+    }
+    let value = child
+        .request("mcpTool.call", json!({}), Duration::from_secs(20), None)
+        .await
+        .unwrap();
+    assert_eq!(value, json!("fine"));
+}
+
+#[test]
+fn only_a_dropped_reply_names_the_request_it_answered() {
+    let id = |head: &str, tail: &str| {
+        DroppedEnds {
+            head: head.as_bytes().to_vec(),
+            tail: tail.bytes().collect(),
+        }
+        .reply_id()
+    };
+    assert_eq!(
+        id(r#"{"jsonrpc":"2.0","id":7,"result":{"x":""#, "xx\"}}"),
+        Some(7)
+    );
+    assert_eq!(id(r#"{"id":7,"jsonrpc":"2.0","error":{"#, "xx}}"), Some(7));
+    assert_eq!(
+        id(
+            r#"{"jsonrpc":"2.0","result":{"id":9,"x":""#,
+            r#"xx"},"id":7}"#
+        ),
+        Some(7)
+    );
+    assert_eq!(
+        id(r#"{"jsonrpc":"2.0","result":{"x":{"id":9"#, r#""id":9}}"#),
+        None
+    );
+    assert_eq!(
+        id(
+            r#"{"id":7,"method":"capability.log","params":{"result":"#,
+            "}}"
+        ),
+        None
+    );
+    assert_eq!(id("xxxxxxxx", "xxxxxxxx"), None);
 }

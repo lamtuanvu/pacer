@@ -141,6 +141,7 @@ test.skipIf(!browserPath)(`Plugins ${pluginPage ? 'page' : 'section'} grants onl
     await dialog.waitFor();
     expect(await dialog.textContent()).toContain('config.read');
     expect(await dialog.textContent()).toContain('settings pages');
+    expect(await dialog.textContent()).toContain("Add commands and tools that agents can call. When an agent calls one, it can work inside that agent's task folder. Tools: echo. Commands: count. Add skills to the agents you have connected to pacer. A skill is text those agents follow; pacer removes it when you disable the plugin. Skills: design.");
     expect(await mutations(page)).toEqual([{ op: 'plugin.enable', params: { id: 'checklist' } }]);
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Enable checklist');

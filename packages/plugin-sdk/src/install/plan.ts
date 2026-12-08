@@ -11,6 +11,21 @@ export interface PlanIO {
   read(path: string): Promise<{ text: string; mode: number } | null>;
   signal?: AbortSignal;
 }
+/**
+ * What the host answers for a plugin skill path where the person has a link, a directory, a special file or a file
+ * with several links. It is not a real file's text (it holds a NUL); it only tells the planner "not a regular file
+ * pacer may read or write", so the path is kept and never followed.
+ */
+export const NOT_A_REGULAR_FILE = "\u0000pacer:not-a-regular-file\u0000";
+/** A skill an enabled plugin contributes; the host has read, bounded and de-duplicated it. */
+export interface PlanSkill {
+  plugin: string;
+  name: string;
+  installedName: string;
+  description: string;
+  body: string;
+  tools?: string[];
+}
 export interface PlanEnv {
   now: number;
   pacerArgv: string[];
@@ -21,6 +36,10 @@ export interface PlanEnv {
   configEnv?: Record<string, string>;
   mode?: "connect" | "reconcile";
   skillFolder?: string;
+  /** Skills of enabled plugins (protocol 1.13.0). Absent means the host did not say: remove nothing. */
+  skills?: PlanSkill[];
+  /** Installed names the host holds in place: neither written nor removed. */
+  skillsKeep?: string[];
 }
 export interface PendingFile {
   path: string;
@@ -96,40 +115,108 @@ export class InstallPlan {
     }
   }
   edit(path: string, fn: (old: string | null) => string, undo: UndoOp[], backupDir?: string): Promise<boolean> {
+    return this.sequence(() => this.stage(path, fn, undo, backupDir));
+  }
+  private async stage(path: string, fn: (old: string | null) => string, undo: UndoOp[], backupDir?: string): Promise<boolean> {
+    const image = await this.image(path), old = image?.text ?? null;
+    this.active();
+    let next: string;
+    try { next = fn(old); }
+    catch (error) { throw new InstallError(`cannot update ${path}: ${error instanceof Error ? error.message : String(error)}`); }
+    this.active();
+    const prior = this.record.files.find(file => file.path === path);
+    if (prior?.action === "moved") throw new InstallError(`cannot update ${path}: already moved aside`);
+    if (!prior && next === old) return false;
+    const change = prior ? structuredClone(prior) : {
+      path, action: old === null ? "created" as const : "edited" as const,
+      backup: old === null ? undefined : await this.backup(backupDir ? join(backupDir, basename(path)) : path),
+      exact: true, undo: [] as UndoOp[],
+    };
+    if (prior && (old === null || sha256(old) !== change.afterHash)) change.exact = false;
+    change.undo = mergeUndo(change.undo, undo);
+    change.afterHash = sha256(next);
+    change.managed = { schema: 1, hash: sha256(managedContent(next, change.undo)) };
+    this.active();
+    // Publish only after every read/probe/computation succeeds. The first
+    // observed before bytes/mode remain the future host commit precondition.
+    if (!prior && change.backup) this.pending.set(change.backup, {
+      path: change.backup, before: null, after: old, mode: image!.mode & 0o700,
+    });
+    if (prior) this.record.files[this.record.files.indexOf(prior)] = change;
+    else this.record.files.push(change);
+    const pending = this.pending.get(path);
+    this.pending.set(path, {
+      path, before: pending ? pending.before : old, after: next,
+      beforeMode: pending ? pending.beforeMode : image === null ? undefined : image.mode & 0o700,
+    });
+    if (next !== old && !this.touched.includes(path)) this.touched.push(path);
+    return next !== old;
+  }
+  /**
+   * Write a file pacer may own, never one it does not. A file that exists and that pacer did not record is kept as
+   * it is: no backup, no record, a note. A recorded file the person has not edited follows the new text; an edited
+   * one is left and reported; one that was deleted comes back.
+   */
+  createIfAbsent(path: string, text: string): Promise<"created" | "updated" | "unchanged" | "restored" | "kept" | "edited"> {
     return this.sequence(async () => {
-      const image = await this.image(path), old = image?.text ?? null;
-      this.active();
-      let next: string;
-      try { next = fn(old); }
-      catch (error) { throw new InstallError(`cannot update ${path}: ${error instanceof Error ? error.message : String(error)}`); }
+      const image = await this.image(path);
       this.active();
       const prior = this.record.files.find(file => file.path === path);
-      if (prior?.action === "moved") throw new InstallError(`cannot update ${path}: already moved aside`);
-      if (!prior && next === old) return false;
-      const change = prior ? structuredClone(prior) : {
-        path, action: old === null ? "created" as const : "edited" as const,
-        backup: old === null ? undefined : await this.backup(backupDir ? join(backupDir, basename(path)) : path),
-        exact: true, undo: [] as UndoOp[],
-      };
-      if (prior && (old === null || sha256(old) !== change.afterHash)) change.exact = false;
-      change.undo = mergeUndo(change.undo, undo);
-      change.afterHash = sha256(next);
-      change.managed = { schema: 1, hash: sha256(managedContent(next, change.undo)) };
+      if (prior?.action === "moved") {
+        this.notes.push(`kept ${path}: pacer moved the original aside`);
+        return "kept";
+      }
+      if (image?.text === NOT_A_REGULAR_FILE) {
+        if (prior) this.record.files.splice(this.record.files.indexOf(prior), 1);
+        this.notes.push(prior ? `left ${path}: it is no longer a regular file pacer wrote, so pacer forgot it`
+          : `kept ${path}: something that is not a regular file is there, and pacer did not write it`);
+        return "kept";
+      }
+      if (!prior) {
+        if (image !== null) {
+          this.notes.push(`kept ${path}: it already exists and pacer did not write it`);
+          return "kept";
+        }
+        await this.stage(path, () => text, []);
+        return "created";
+      }
+      if (image === null) {
+        // The person deleted it; a fresh record entry says pacer wrote this copy.
+        this.record.files.splice(this.record.files.indexOf(prior), 1);
+        await this.stage(path, () => text, []);
+        return "restored";
+      }
+      if (sha256(image.text) !== prior.afterHash) {
+        this.notes.push(`left ${path} as you changed it`);
+        return "edited";
+      }
+      return (await this.stage(path, () => text, [])) ? "updated" : "unchanged";
+    });
+  }
+  /**
+   * Stop owning a recorded file pacer created. Unedited, it is removed; edited, it stays and is reported. Either way
+   * the record forgets it. A path pacer never recorded is not touched.
+   */
+  removeOwned(path: string): Promise<"removed" | "edited" | "absent" | "unowned"> {
+    return this.sequence(async () => {
+      const prior = this.record.files.find(file => file.path === path);
+      if (!prior || prior.action !== "created") return "unowned";
+      const image = await this.image(path);
       this.active();
-      // Publish only after every read/probe/computation succeeds. The first
-      // observed before bytes/mode remain the future host commit precondition.
-      if (!prior && change.backup) this.pending.set(change.backup, {
-        path: change.backup, before: null, after: old, mode: image!.mode & 0o700,
-      });
-      if (prior) this.record.files[this.record.files.indexOf(prior)] = change;
-      else this.record.files.push(change);
-      const pending = this.pending.get(path);
-      this.pending.set(path, {
-        path, before: pending ? pending.before : old, after: next,
-        beforeMode: pending ? pending.beforeMode : image === null ? undefined : image.mode & 0o700,
-      });
-      if (next !== old && !this.touched.includes(path)) this.touched.push(path);
-      return next !== old;
+      this.record.files.splice(this.record.files.indexOf(prior), 1);
+      if (image === null) return "absent";
+      if (image.text === NOT_A_REGULAR_FILE) {
+        this.notes.push(`left ${path}: it is no longer a regular file pacer wrote, so pacer forgot it`);
+        return "edited";
+      }
+      if (sha256(image.text) !== prior.afterHash) {
+        this.notes.push(`left ${path} as you changed it`);
+        return "edited";
+      }
+      const staged = this.pending.get(path);
+      this.pending.set(path, { path, before: staged ? staged.before : image.text, after: null, beforeMode: staged ? staged.beforeMode : image.mode & 0o700 });
+      if (!this.touched.includes(path)) this.touched.push(path);
+      return "removed";
     });
   }
   moveAside(path: string): Promise<void> {

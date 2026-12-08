@@ -846,13 +846,23 @@ fn plugins(raw: Option<&Value>, problems: &mut Vec<String>) -> Value {
                     ));
                     continue;
                 }
-                if let Some(workflows) = g.get("workflows")
-                    && workflows
-                        .as_array()
-                        .is_none_or(|v| v.iter().any(|x| !x.is_string()))
-                {
+                // Contributed names the person agreed to (protocols 1.12.0 and 1.13.0).
+                const NAME_LISTS: [&str; 5] = [
+                    "workflows",
+                    "mcpTools",
+                    "commands",
+                    "agentSkills",
+                    "canvasChecks",
+                ];
+                if let Some(field) = NAME_LISTS.into_iter().find(|field| {
+                    g.get(*field).is_some_and(|names| {
+                        names
+                            .as_array()
+                            .is_none_or(|v| v.iter().any(|x| !x.is_string()))
+                    })
+                }) {
                     problems.push(format!(
-                        "plugins.installed.{id}.workflows must be a list of names"
+                        "plugins.installed.{id}.{field} must be a list of names"
                     ));
                     continue;
                 }
@@ -867,12 +877,13 @@ fn plugins(raw: Option<&Value>, problems: &mut Vec<String>) -> Value {
                 if let Some(v) = g.get("policy").filter(|v| v.is_boolean()) {
                     out["policy"] = v.clone();
                 }
-                // Protocol 1.12.0: consent covers contributed workflow names.
-                if let Some(v) = g
-                    .get("workflows")
-                    .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()))
-                {
-                    out["workflows"] = v.clone();
+                for field in NAME_LISTS {
+                    if let Some(v) = g
+                        .get(field)
+                        .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+                    {
+                        out[field] = v.clone();
+                    }
                 }
                 installed.insert(id.clone(), out);
             }

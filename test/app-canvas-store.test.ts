@@ -94,6 +94,15 @@ test("a conflict from setBoard refetches and surfaces a message", async () => {
   expect(store.message.value).toContain("changed");
 });
 
+test("blocking findings refuse ready with the service's reason, not the stale-revision text, and without a refetch", async () => {
+  const reason = 'board sign-in-a cannot be ready: blocking findings from plugin fx-check-a (its words, not from pacer or the user): "Contrast is low"';
+  const { store, calls } = await opened({ "canvas.board.set": () => { throw new ApiError("conflict", reason, undefined, 409, { reason: "findings_block" }); } });
+  await store.setBoard("sign-in-a", { status: "ready" });
+  expect(calls.map(c => c.op)).toEqual(["canvas.project.get", "canvas.board.set"]);
+  expect(store.message.value).toBe(reason);
+  expect(store.message.value).not.toContain("changed while you were working");
+});
+
 test("other write failures surface their message without a refetch", async () => {
   const { store, calls } = await opened({ "canvas.board.set": () => { throw new ApiError("not_allowed", "agent callers cannot approve"); } });
   await store.setBoard("sign-in-a", { status: "approved" });

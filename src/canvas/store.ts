@@ -44,6 +44,16 @@ export function resetCanvasSchemaReadyForTests(): void {
   ready = new WeakSet();
 }
 
+/**
+ * Whether any canvas project was ever recorded, answered by a read that creates nothing and takes no write lock. The
+ * service asks this on a timer; `canvasDatabase` runs its DDL in a write transaction, which would create the canvas
+ * tables in every home that never used the canvas and wait on whoever holds the writer, in the service's main thread.
+ */
+export function canvasInUse(ctx: Ctx): boolean {
+  const db = taskDatabase(ctx);
+  return ready.has(db) || db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas_projects'").get() !== null;
+}
+
 export function canvasDatabase(ctx: Ctx): Database {
   const db = taskDatabase(ctx);
   if (ready.has(db)) return db;
@@ -86,6 +96,20 @@ export function canvasDatabase(ctx: Ctx): Database {
         hook_family TEXT NULL, kind TEXT NOT NULL DEFAULT 'session', ref TEXT NOT NULL DEFAULT '',
         attached_at REAL NOT NULL, last_seen_at REAL NOT NULL, waiting_until REAL NULL,
         PRIMARY KEY(project_id, view));
+      -- Phase 3: check findings. One run replaces a board's whole set; a person's override is by board and content hash; the ledger says which content a board's findings were made for.
+      CREATE TABLE IF NOT EXISTS canvas_findings(
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, project_id TEXT NOT NULL, view TEXT NOT NULL, board TEXT NOT NULL, hash TEXT NOT NULL,
+        plugin TEXT NOT NULL, rule TEXT NOT NULL, severity TEXT NOT NULL, message TEXT NOT NULL, selector TEXT NULL, viewport TEXT NULL, theme TEXT NULL);
+      CREATE INDEX IF NOT EXISTS canvas_findings_board ON canvas_findings(project_id, view, board);
+      CREATE TABLE IF NOT EXISTS canvas_finding_overrides(
+        project_id TEXT NOT NULL, view TEXT NOT NULL, board TEXT NOT NULL, key TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project_id, view, board, key));
+      CREATE TABLE IF NOT EXISTS canvas_check_kinds(
+        project_id TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(project_id, kind));
+      CREATE TABLE IF NOT EXISTS canvas_check_projects(
+        project_id TEXT PRIMARY KEY, applies INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS canvas_checks(
+        project_id TEXT NOT NULL, view TEXT NOT NULL, board TEXT NOT NULL, key TEXT NOT NULL, signature TEXT NOT NULL, hash TEXT NOT NULL, at REAL NOT NULL,
+        PRIMARY KEY(project_id, view, board));
     `);
     const columns = db.query<{ name: string }, []>("PRAGMA table_info(canvas_projects)").all().map(c => c.name);
     if (!columns.includes("index_hash")) db.exec("ALTER TABLE canvas_projects ADD COLUMN index_hash TEXT NULL");

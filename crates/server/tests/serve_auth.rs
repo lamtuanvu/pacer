@@ -411,6 +411,27 @@ fn token_replacement_is_atomic_and_private() {
     );
 }
 
+/// A terminal's session (`terminal: true`, made by the core for one call) is short and never slid to a month when a cookie checks it.
+#[test]
+fn a_terminal_session_is_never_slid_to_a_month() {
+    use sha2::{Digest, Sha256};
+    let (_dir, mut ctx) = fixture();
+    let value = "ab".repeat(32);
+    let path = ctx.pacer_home.join("app/sessions.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let record = serde_json::json!([{"hash": hex::encode(Sha256::digest(value.as_bytes())), "expiresAt": ctx.now + 120.0, "terminal": true}]);
+    std::fs::write(&path, record.to_string()).unwrap();
+    ctx.now += 100.0;
+    assert!(sessions::check(&ctx, &value).unwrap());
+    let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        kept[0]["expiresAt"],
+        serde_json::json!(ctx.now - 100.0 + 120.0)
+    );
+    ctx.now += 21.0;
+    assert!(!sessions::check(&ctx, &value).unwrap());
+}
+
 #[test]
 fn invalid_session_records_and_io_errors() {
     let (_dir, ctx) = fixture();

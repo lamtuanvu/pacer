@@ -1,6 +1,7 @@
 import { clientIdentity } from "./client-identity";
 import { toV2Snapshot, V2_PROTOCOL, callV2Op, v2Hello } from "./v2-compat";
 import { sessionCookie } from "../serve/app-routes";
+import { endSession } from "../serve/app-auth";
 import * as core from "../core";
 import type { Status } from "../engine/status";
 import type { Ctx } from "../types";
@@ -60,7 +61,15 @@ export async function handleV2(req: Request, deps: { getCtx: () => Ctx; opDeps?:
       return errorResponse({ code: "not_allowed", message: "Work grants only allow scoped protocol 3 operations" }, 403);
     if (pathname === "/v2/session/exchange") {
       if (req.method !== "POST") return errorResponse({ code: "invalid_input", message: "method not allowed" }, 405);
-      return new Response(null, { status: 204, headers: { "Set-Cookie": sessionCookie(deps.getCtx()), "Cache-Control": "no-store" } });
+      return new Response(null, { status: 204, headers: { "Set-Cookie": sessionCookie(deps.getCtx(), { terminal: version === 3 && url.searchParams.get("for") === "terminal" }), "Cache-Control": "no-store" } });
+    }
+    // Protocol 3 only (API-7): a terminal's session exists only for clients that speak it.
+    if (pathname === "/v2/session/end" && version === 3) {
+      if (req.method !== "POST") return errorResponse({ code: "invalid_input", message: "method not allowed" }, 405);
+      // The holder of a session ends it; the value comes in the same header it is used in.
+      const session = req.headers.get("x-pacer-session") ?? "";
+      if (/^[0-9a-f]{64}$/.test(session)) endSession(deps.getCtx(), session);
+      return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
     }
     if (pathname.startsWith("/v2/ops/")) {
       if (req.method !== "POST") return errorResponse({ code: "invalid_input", message: "method not allowed" }, 405);

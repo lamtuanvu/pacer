@@ -17,6 +17,8 @@ struct Host {
     calls: Vec<String>,
     pending: bool,
     ttl: Value,
+    /// What Core answers to `changed`: the notes about plugin skill files.
+    changed: Value,
 }
 impl MutationRuntime for Host {
     fn refresh(&mut self, ctx: &Ctx) -> Result<Vec<Entry>, CoreError> {
@@ -86,7 +88,8 @@ impl MutationRuntime for Host {
         }
     }
     fn changed<'a>(&'a mut self, _: &'a Ctx, _: &'a str, _: bool) -> OpFuture<'a> {
-        Box::pin(async { Ok(json!(null)) })
+        let answer = self.changed.clone();
+        Box::pin(async move { Ok(answer) })
     }
     fn log(&mut self, _: &Ctx, _: &str, _: &str) {}
 }
@@ -118,6 +121,7 @@ fn fixture() -> (tempfile::TempDir, Ctx, Host, MutationOperations) {
         calls: vec![],
         pending: false,
         ttl: json!(60),
+        changed: json!(null),
     };
     (dir, ctx, host, MutationOperations::default())
 }
@@ -247,6 +251,35 @@ async fn enable_settings_visibility_render_action_disable_remove() {
             .unwrap_err()
             .code,
         Code::NotAllowed
+    );
+}
+
+/// The planner opt-in belongs to the plugin the person allowed, not to whatever takes its id later.
+#[tokio::test]
+async fn a_first_grant_and_a_removal_forget_the_planner_opt_in() {
+    let (_dir, ctx, mut host, ops) = fixture();
+    let file = ctx.pacer_home.join("plugin-tools.json");
+    let allow = || fs::write(&file, "{\"v\":1,\"planner\":[\"fx-ui\",\"other\"]}\n").unwrap();
+    let left = "{\"v\":1,\"planner\":[\"other\"]}\n";
+    let grant = json!({"id":"fx-ui","grant":true});
+    allow();
+    ops.call(&ctx, &mut host, "plugin.enable", grant.clone())
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), left);
+    allow();
+    ops.call(&ctx, &mut host, "plugin.enable", grant)
+        .await
+        .unwrap();
+    assert!(fs::read_to_string(&file).unwrap().contains("fx-ui"));
+    ops.call(&ctx, &mut host, "plugin.remove", json!({"id":"fx-ui"}))
+        .await
+        .unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), left);
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&file).unwrap().permissions())
+            & 0o777,
+        0o600
     );
 }
 
@@ -478,4 +511,148 @@ async fn shared_operation_number_matrix() {
             }
         }
     }
+}
+
+/// Enabling names the skills a plugin adds, records the names the person agreed to, and asks again for a new one.
+#[tokio::test]
+async fn enable_asks_for_skills_by_name_like_typescript() {
+    let (_dir, ctx, mut host, ops) = fixture();
+    let skills = |names: &[&str]| json!({"id":"fx-ui","version":"1.0.0","publisher":"fixture","host":">=1.13.0","capabilities":[],"contributes":{"agentSkill":{"skills":names.iter().map(|name| json!({"name":name,"description":"d","file":format!("{name}.md")})).collect::<Vec<_>>()}}});
+    host.entries[0].manifest = Some(skills(&["review", "design"]));
+    let enable = |grant: bool| json!({"id":"fx-ui","grant":grant});
+    assert_eq!(
+        ops.call(&ctx, &mut host, "plugin.enable", json!({"id":"fx-ui"}))
+            .await
+            .unwrap(),
+        json!({"id":"fx-ui","state":"needs_grant","needs":[],"agentSkills":["design","review"]})
+    );
+    ops.call(&ctx, &mut host, "plugin.enable", enable(true))
+        .await
+        .unwrap();
+    let recorded = || {
+        pacer_plugin_ops::public_config(&ctx).unwrap()["installed"]["fx-ui"]["agentSkills"].clone()
+    };
+    assert_eq!(recorded(), json!(["design", "review"]));
+    // A new name asks again; dropping one does not and re-records the shorter list.
+    host.entries[0].manifest = Some(skills(&["design", "review", "more"]));
+    host.entries[0].state = "needs_grant".into();
+    assert_eq!(
+        ops.call(&ctx, &mut host, "plugin.enable", json!({"id":"fx-ui"}))
+            .await
+            .unwrap()["agentSkills"],
+        json!(["design", "more", "review"])
+    );
+    host.entries[0].manifest = Some(skills(&["design"]));
+    host.entries[0].state = "idle".into();
+    assert_eq!(
+        ops.call(&ctx, &mut host, "plugin.enable", json!({"id":"fx-ui"}))
+            .await
+            .unwrap()["state"],
+        "idle"
+    );
+    assert_eq!(recorded(), json!(["design"]));
+}
+
+/// Enabling names the canvas kind a check plugin checks, records it, and asks again when an update adds one.
+#[tokio::test]
+async fn enable_asks_for_canvas_checks_by_kind_like_typescript() {
+    let (_dir, ctx, mut host, ops) = fixture();
+    let checker = |kind: Option<&str>| {
+        let mut m = json!({"id":"fx-ui","version":"1.0.0","publisher":"fixture","host":">=1.13.0","capabilities":[],"contributes":{}});
+        if let Some(kind) = kind {
+            m["contributes"]["canvasCheck"] = json!({"kind":{"id":kind,"title":"Kind"}});
+        }
+        m
+    };
+    host.entries[0].manifest = Some(checker(Some("design")));
+    assert_eq!(
+        ops.call(&ctx, &mut host, "plugin.enable", json!({"id":"fx-ui"}))
+            .await
+            .unwrap(),
+        json!({"id":"fx-ui","state":"needs_grant","needs":[],"canvasChecks":["design"]})
+    );
+    ops.call(
+        &ctx,
+        &mut host,
+        "plugin.enable",
+        json!({"id":"fx-ui","grant":true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        pacer_plugin_ops::public_config(&ctx).unwrap()["installed"]["fx-ui"]["canvasChecks"],
+        json!(["design"])
+    );
+    // Another kind asks again.
+    host.entries[0].manifest = Some(checker(Some("other")));
+    host.entries[0].state = "needs_grant".into();
+    assert_eq!(
+        ops.call(&ctx, &mut host, "plugin.enable", json!({"id":"fx-ui"}))
+            .await
+            .unwrap()["canvasChecks"],
+        json!(["other"])
+    );
+    // A plugin enabled with nothing, then updated to add a check, asks too.
+    let (_dir, ctx, mut host, ops) = fixture();
+    host.entries[0].manifest = Some(checker(None));
+    ops.call(
+        &ctx,
+        &mut host,
+        "plugin.enable",
+        json!({"id":"fx-ui","grant":true}),
+    )
+    .await
+    .unwrap();
+    host.entries[0].manifest = Some(checker(Some("design")));
+    host.entries[0].state = "needs_grant".into();
+    assert_eq!(
+        ops.call(&ctx, &mut host, "plugin.enable", json!({"id":"fx-ui"}))
+            .await
+            .unwrap()["state"],
+        "needs_grant"
+    );
+}
+
+#[tokio::test]
+async fn enable_disable_and_remove_pass_on_the_notes_core_wrote_about_plugin_skills() {
+    let (_dir, ctx, mut host, ops) = fixture();
+    let enable = json!({"id":"fx-ui","grant":true});
+    // Nothing, null or something that is not a list of text: the answer is exactly what it was.
+    for answer in [
+        json!(null),
+        json!({}),
+        json!({"skillNotes":"no"}),
+        json!({"skillNotes":[]}),
+        json!({"skillNotes":[1,null]}),
+    ] {
+        host.changed = answer;
+        let out = ops
+            .call(&ctx, &mut host, "plugin.enable", enable.clone())
+            .await
+            .unwrap();
+        assert_eq!(out.get("skillNotes"), None, "{out}");
+    }
+    let notes = json!({"skillNotes":["codex: kept /h/skills/fx-ui-design/SKILL.md: it already exists and pacer did not write it", 7, "second"]});
+    host.changed = notes;
+    let expected = json!([
+        "codex: kept /h/skills/fx-ui-design/SKILL.md: it already exists and pacer did not write it",
+        "second"
+    ]);
+    let out = ops
+        .call(&ctx, &mut host, "plugin.enable", enable)
+        .await
+        .unwrap();
+    assert_eq!(out["skillNotes"], expected);
+    assert_eq!(out["state"], "idle");
+    let out = ops
+        .call(&ctx, &mut host, "plugin.disable", json!({"id":"fx-ui"}))
+        .await
+        .unwrap();
+    assert_eq!(out["skillNotes"], expected);
+    let out = ops
+        .call(&ctx, &mut host, "plugin.remove", json!({"id":"fx-ui"}))
+        .await
+        .unwrap();
+    assert_eq!(out["skillNotes"], expected);
+    assert_eq!(out["removed"], true);
 }

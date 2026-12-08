@@ -29,6 +29,19 @@ export function activeCanvasWatchResources(): { timers: number; handles: number 
 let registered: { pacerHome: string; watcher: CanvasWatcher } | null = null;
 
 /**
+ * Who wants to know a project's boards changed: the thread that runs checks (check-schedule.ts). The watcher may run in
+ * the background worker, where there is no plugin host, so it only says "changed" (`onChanged` of the watcher, which the
+ * worker forwards to the service) and never checks anything itself.
+ */
+type ChangeListener = (ctx: Ctx, projectId: string) => void;
+const listeners = new Set<ChangeListener>();
+export function onCanvasChanged(listener: ChangeListener): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+const notify = (ctx: Ctx, projectId: string) => { for (const l of listeners) { try { l(ctx, projectId); } catch { /* a listener must not stop a scan */ } } };
+
+/**
  * Asks for a scan of one project after a change. A watcher running in this thread
  * for the same data home takes the poke (debounced); otherwise the project is
  * scanned now and its events are published to the event stream. Never rejects.
@@ -40,7 +53,7 @@ export async function pokeCanvas(ctx: Ctx, projectId: string): Promise<void> {
   }
   // An unknown or unreadable project has nothing to publish; a failed publish marks the
   // project, so the next scan re-emits the change. The caller's write already succeeded.
-  await publishScan(ctx, projectId, e => publishOutbox(ctx, e));
+  await publishScan(ctx, projectId, e => publishOutbox(ctx, e), undefined, id => notify(ctx, id));
 }
 
 /**
@@ -50,7 +63,7 @@ export async function pokeCanvas(ctx: Ctx, projectId: string): Promise<void> {
  * delivery: the change is re-emitted by the next scan of that project (at the latest the
  * next poll).
  */
-export function startCanvasWatcher(ctx: () => Ctx, publish: (events: () => CanvasEvent[]) => unknown): CanvasWatcher {
+export function startCanvasWatcher(ctx: () => Ctx, publish: (events: () => CanvasEvent[]) => unknown, onChanged?: (projectId: string) => void): CanvasWatcher {
   let stopped = false;
   const pending = new Map<string, { timer: ReturnType<typeof setTimeout>; since: number }>();
   const watches = new Map<string, { handle: FSWatcher; projects: Set<string> }>();
@@ -95,7 +108,7 @@ export function startCanvasWatcher(ctx: () => Ctx, publish: (events: () => Canva
   const scan = (projectId: string, c: Ctx = ctx()) => {
     if (stopped) return;
     // A closed or removed project has nothing to publish.
-    void publishScan(c, projectId, events => (stopped ? true : publish(events)));
+    void publishScan(c, projectId, events => (stopped ? true : publish(events)), undefined, id => { notify(c, id); onChanged?.(id); });
   };
 
   const poke = (projectId: string) => {

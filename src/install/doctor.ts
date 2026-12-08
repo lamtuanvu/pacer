@@ -22,6 +22,7 @@ import { formatRunnerId, runnerDefaults } from "../config/runner-id";
 import type { RunnerCfg } from "../config/accounts";
 import { executorsFor } from "../engine/rank";
 import { readText, sha256 } from "./fsx";
+import { isPluginSkillFile, plannerSkillsFor } from "./plugin-skills";
 import { piecesPresent, readManifest, type FileChange } from "./manifest";
 import { pruneExpiredUndoSnapshots } from "./undo-store";
 import { withInstallLock } from "./lock";
@@ -223,7 +224,10 @@ export async function runDoctor(ctx: Ctx, deps: { status?: (ctx: Ctx) => Promise
     const records = Object.entries(readManifest(ctx).planners);
     if (!records.length) checks.push({ name: "Installs", level: "warn", detail: "no install records" });
     for (const [target, record] of records) {
-      const broken = record.files.filter(file => !fileIntact(file));
+      // A plugin skill the person edited is theirs: it is reported, never a repair.
+      const pluginSkills = record.files.filter(file => isPluginSkillFile(file.path));
+      const editedSkills = pluginSkills.filter(file => !fileIntact(file) && readText(file.path) !== null);
+      const broken = record.files.filter(file => !fileIntact(file) && !editedSkills.includes(file));
       // agent.connect addresses one target per agent; other recorded targets go to an agent task.
       const agent = connectableAgent(ctx, strategy, target);
       const review = agent ? { remedy: remedies.review(agent) } : {};
@@ -250,6 +254,12 @@ export async function runDoctor(ctx: Ctx, deps: { status?: (ctx: Ctx) => Promise
         }
       }
       for(const skill of record.files.filter(f=>f.path.endsWith("/skills/pacer/SKILL.md")))checks.push({name:`Skill ${target}`,level:fileIntact(skill)?"ok":"warn",detail:skill.path,...(!fileIntact(skill)?{fix:`pacer install ${target}`,...review}:{})});
+      if (pluginSkills.length) {
+        const missing = pluginSkills.filter(file => readText(file.path) === null);
+        checks.push(missing.length ? { name: `Plugin skills ${target}`, level: "warn", detail: `missing: ${missing.map(file => file.path).join(", ")}`, fix: `pacer install ${target}`, ...review }
+          : editedSkills.length ? { name: `Plugin skills ${target}`, level: "info", detail: `you changed, so pacer leaves: ${editedSkills.map(file => file.path).join(", ")}` }
+          : { name: `Plugin skills ${target}`, level: "ok", detail: `${pluginSkills.length} installed` });
+      }
       const service = record.planner === "service";
       checks.push({ name: `Install ${target}`, level: broken.length ? "warn" : "ok",
         detail: broken.length ? `missing or changed: ${broken.map(file => file.path).join(", ")}` : "installed files intact (configuration only; runtime unverified)",
@@ -258,6 +268,13 @@ export async function runDoctor(ctx: Ctx, deps: { status?: (ctx: Ctx) => Promise
     }
   } catch (e) {
     checks.push({ name: "Installs", level: "warn", detail: errorText(e) });
+  }
+  try {
+    const { skipped, notes } = plannerSkillsFor(ctx);
+    for (const note of notes) checks.push({ name: `Plugin skills ${note.split(" ")[1] ?? ""}`.trim(), level: "info", detail: note });
+    if (skipped.length) checks.push({ name: "Plugin skills", level: "warn", detail: `not installed: ${skipped.join("; ")}`, fix: "rename or shorten the skills, or disable a plugin" });
+  } catch (e) {
+    checks.push({ name: "Plugin skills", level: "warn", detail: errorText(e), evidence: "unverified" });
   }
   if (existsSync(join(ctx.home, ".claude", "scripts", "budget", "subagent_guard.py"))) {
     checks.push({ name: "Legacy guard", level: "warn", detail: "legacy subagent_guard.py present",

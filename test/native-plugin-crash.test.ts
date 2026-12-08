@@ -238,6 +238,32 @@ test.skipIf(!front)("an attached stdio connection cannot restart a plugin the se
   }
 }, 90000);
 
+test.skipIf(!front)("an enable from an attached CLI door does not reset the service while the owner still refuses", async () => {
+  const h = makeHome();
+  crashMain(h);
+  const service = await serve(h, "", ownerOn);
+  const s = await stdio(h, "", ownerOn);
+  const entry = async () => (await service.call("plugin.list", {})).json.result.plugins.find((p: any) => p.id === "fx-ui");
+  try {
+    await service.call("plugin.enable", { id: "fx-ui", grant: true });
+    const doctor = async () => (await service.call("plugin.doctor", { id: "fx-ui" })).json.result.reports[0];
+    expect((await doctor()).ok).toBe(true);
+    for (const n of [1, 2]) { await crash(h, service.call); expect(await doctor()).toMatchObject({ ok: true, restarts: n }); }
+    await crash(h, service.call);
+    expect(await entry()).toMatchObject({ state: "failing" });
+    // The CLI's enable reaches its own Core and writes the marker, but the owner's mark is the service's to clear.
+    expect(semantic(await s.call("plugin.enable", { id: "fx-ui", grant: true }))).toMatchObject({ id: "fx-ui" });
+    await Bun.sleep(300);
+    expect(await entry()).toMatchObject({ state: "failing" });
+    // An enable through the service clears both.
+    await service.call("plugin.enable", { id: "fx-ui", grant: true });
+    expect(await entry()).not.toMatchObject({ state: "failing" });
+  } finally {
+    await s.stop();
+    await service.stop(); h.done();
+  }
+}, 90000);
+
 test.skipIf(!front)("serve shutdown escalates to SIGKILL and leaves no plugin child behind", async () => {
   const h = makeHome();
   crashMain(h, true);
