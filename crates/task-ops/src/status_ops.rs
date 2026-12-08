@@ -408,7 +408,7 @@ mod tests {
         std::fs::create_dir_all(&pacer_home).unwrap();
         std::fs::write(
             pacer_home.join("strategy.yaml"),
-            "planner: claude-code\nproviders:\n  claude-code: {}\n",
+            "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n",
         )
         .unwrap();
         let ctx = Ctx::with(home, pacer_home, HashMap::new(), 1.0);
@@ -483,7 +483,7 @@ mod tests {
         std::fs::create_dir_all(&pacer_home).unwrap();
         let ctx = Ctx::with(dir.path().into(), pacer_home.clone(), HashMap::new(), 1.0);
         assert!(task_retry_options_stays_forwarded(&ctx));
-        let local = "planner: claude-code\nproviders:\n  claude-code: {}\n  codex: {}\n";
+        let local = "planner: claude-code\naccounts:\n  claude: {kind: claude}\n  codex: {kind: codex}\nrunners:\n  claude-code: {}\n  codex: {}\n";
         std::fs::write(pacer_home.join("strategy.yaml"), local).unwrap();
         assert!(!task_retry_options_stays_forwarded(&ctx));
         let policy = pacer_home.join("project-strategies.json");
@@ -525,12 +525,14 @@ mod tests {
     /// without the snapshot field falls back to the host's own read.
     #[test]
     fn parts_strategy_uses_the_snapshot_text_and_falls_back_to_disk() {
-        let (_dir, ctx) = route_ctx("planner: claude-code\nproviders:\n  claude-code: {}\n");
+        let (_dir, ctx) = route_ctx(
+            "planner: claude-code\naccounts:\n  claude: {kind: claude}\nrunners:\n  claude-code: {}\n",
+        );
         let snapshot = json!({
             "strategy": {
                 "path": "/pacer/strategy.yaml",
                 "name": "default",
-                "text": "planner: codex\nproviders:\n  codex: {}\n",
+                "text": "planner: codex\naccounts:\n  codex: {kind: codex}\nrunners:\n  codex: {}\n",
             }
         });
         assert_eq!(
@@ -603,8 +605,16 @@ mod tests {
         for (name, rust_loads) in [(absolute.as_str(), true), ("none/../local", false)] {
             std::fs::write(home.join("active"), format!("{name}\n")).unwrap();
             assert_eq!(load_strategy(home).is_ok(), rust_loads, "{name}");
-            assert!(routing_route_stays_forwarded(&ctx, &json!({})), "{name}");
-            assert!(task_retry_options_stays_forwarded(&ctx), "{name}");
+            assert_eq!(
+                routing_route_stays_forwarded(&ctx, &json!({})),
+                !rust_loads,
+                "{name}"
+            );
+            assert_eq!(
+                task_retry_options_stays_forwarded(&ctx),
+                !rust_loads,
+                "{name}"
+            );
         }
         std::fs::write(home.join("active"), "local\n").unwrap();
         assert!(!routing_route_stays_forwarded(&ctx, &json!({})));

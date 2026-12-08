@@ -191,7 +191,7 @@ fn empty_xdg_config_home_uses_relative_orca_directory_on_linux() {
 async fn strategy_list_and_show_read_named_files_without_publishing() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
-    let yaml = "# A work plan\nplanner: codex\nproviders:\n  codex: {}\n";
+    let yaml = "# A work plan\nplanner: codex\naccounts:\n  codex: {kind: codex}\n";
     std::fs::write(home.join("strategy.yaml"), yaml).unwrap();
     std::fs::create_dir(home.join("strategies")).unwrap();
     std::fs::write(home.join("strategies/work.yaml"), yaml).unwrap();
@@ -445,7 +445,7 @@ async fn planner_and_backend_refusals_run_natively_without_writes() {
             &ctx,
             json!({"key":"execution.backend","value":"elsewhere"}),
             Code::InvalidInput,
-            "execution.backend must be orca or direct",
+            "execution.backend must be auto, orca or direct",
             None,
         ),
     ];
