@@ -67,6 +67,7 @@ import { markServeRegistry, shutdownPlugins } from "./plugins";
 import { holdOwnerKey } from "./plugins/host-bridge";
 import { CORE_SECRETS_ENV, CORE_SECRETS_STDIN, LEGACY_CORE_SECRETS, legacyCoreSecrets, readCoreSecrets, scrubCoreSecrets, type CoreSecrets } from "./core-secrets";
 import { runStdio } from "./api/stdio";
+import { toV2Snapshot } from "./api/v2-compat";
 import { StringDecoder } from "node:string_decoder";
 import { renderHook } from "./render/hook";
 import { lineFields, renderLine } from "./render/line";
@@ -220,10 +221,12 @@ async function status(args: string[], ctx: Ctx): Promise<Result> {
       try {
         const token = readFileSync(join(ctx.pacerHome, "token"), "utf8").trim();
         if (!token) throw Error("token missing");
-        const response = await fetch(`http://127.0.0.1:${ctx.env.PACER_PORT ?? DEFAULT_PORT}/v2/snapshot`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(300), redirect: "error" });
+        const response = await fetch(`http://127.0.0.1:${ctx.env.PACER_PORT ?? DEFAULT_PORT}/v3/snapshot`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(300), redirect: "error" });
         if (!response.ok) { await response.body?.cancel(); throw Error("service unavailable"); }
-        const body = await response.json() as { snapshot?: ClientSnapshot };
-        if (body.snapshot && lineFields(body.snapshot).online) return lineResult(body.snapshot);
+        const body = await response.json() as { snapshot?: Parameters<typeof toV2Snapshot>[0] };
+        // The line keeps the v2 view it has always shown (⚑ count without v3-only items); see toV2Snapshot.
+        const snapshot = body.snapshot ? toV2Snapshot(body.snapshot) as unknown as ClientSnapshot : undefined;
+        if (snapshot && lineFields(snapshot).online) return lineResult(snapshot);
       } catch { /* The local link is also available while the service restarts. */ }
       try {
         const snapshot = JSON.parse(readFileSync(join(ctx.pacerHome, "link", "latest.json"), "utf8")) as ClientSnapshot;

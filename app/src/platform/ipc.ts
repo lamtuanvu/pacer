@@ -203,7 +203,7 @@ export function createIpcTransport(core: IpcCore | undefined) {
       return source as unknown as EventSource;
     },
     attachTerminal(url: string): SessionSocket {
-      // The shared terminal still constructs v2 URLs for browser compatibility; IPC always uses v3.
+      // Older callers may still hand over a v2 URL; IPC accepts either version and always attaches over v3.
       const parsed = new URL(url,'http://ipc.invalid'), path = parsed.pathname;
       const match = /^\/v[23]\/(tasks|terminals)\/([^/]+)\/session$/.exec(path);
       if (!match) throw Error('Unsupported terminal target');

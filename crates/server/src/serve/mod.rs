@@ -2,6 +2,7 @@
 pub mod app_assets;
 pub mod auth;
 pub mod core_child;
+pub mod deprecation;
 pub mod discovery;
 #[cfg(test)]
 #[path = "tests/discovery.rs"]
@@ -101,6 +102,15 @@ async fn forward_plugin_read(
 }
 
 async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
+    let v2 = deprecation::is_v2_path(req.uri().path());
+    let mut response = respond(State(state), req).await;
+    if v2 {
+        deprecation::mark(&mut response);
+    }
+    response
+}
+
+async fn respond(State(state): State<Arc<Listener>>, req: Request<Body>) -> Response {
     // Session expiry is checked against the time of this request, never the start-up time.
     let ctx = state.ctx.at_now();
     let auth = match auth::classify(&req, state.port, &state.token, &ctx) {

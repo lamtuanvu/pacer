@@ -17,18 +17,18 @@ test("browser negotiates v3 once for concurrent reads then routes desktop operat
     await api.hello(); expect(paths.at(-1)).toBe("/v3/hello"); // probes must recheck expired sessions
   } finally { fetchSpy.mockRestore(); }
 });
-for (const response of [404, 426, "4.0.0"] as const) test(`browser falls back only after explicit unsupported protocol (${response})`, async () => {
+for (const response of [404, 426, "4.0.0"] as const) test(`browser refuses an unsupported protocol without falling back to v2 (${response})`, async () => {
   const paths: string[] = [];
   const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (url: string) => {
     paths.push(url);
     if (url === "/v3/hello") return typeof response === "number" ? new Response(null, { status: response }) : Response.json(hello(response));
-    return Response.json(url.endsWith("hello") ? hello("2.1.0") : { result: "legacy" });
+    return Response.json({ result: "legacy" });
   }) as typeof fetch);
   try {
-    const api = createApi(); expect((await api.hello()).protocol).toBe("2.1.0");
-    await api.call("update.check"); expect(paths.at(-1)).toBe("/v2/ops/update.check");
-    await expect(api.call("desktop.update.check")).rejects.toThrow();
-    expect(paths.some(path => path.includes("ops/desktop.update"))).toBe(false);
+    const api = createApi();
+    await expect(api.hello()).rejects.toThrow("This service protocol is not supported.");
+    await expect(api.call("update.check")).rejects.toThrow("This service protocol is not supported.");
+    expect(paths).toEqual(["/v3/hello", "/v3/hello"]);
   } finally { fetchSpy.mockRestore(); }
 });
 for (const failure of [401, 403, 500, "network", "malformed"] as const) test(`browser does not downgrade ${failure} failures`, async () => {
@@ -58,11 +58,6 @@ test("v3 store subscribes to matching event endpoint", async () => {
   class Events { constructor(url: string) { urls.push(url); } close() {} addEventListener() {} }
   const store = createStore({ hello: async () => hello(), snapshot: async () => ({ protocol: "3.0.0", seq: 6, snapshot: emptySnapshot() }), call: async <T>() => ({} as T) }, Events as unknown as typeof EventSource);
   const stop = store.start(); await new Promise(resolve => setTimeout(resolve, 0)); stop(); expect(urls).toEqual(["/v3/events?since=6"]);
-});
-test("fallback capability filtering persists across session probes", async () => {
-  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (url: string) => url === "/v3/hello" ? new Response(null, { status: 404 }) : Response.json(hello("2.1.0"))) as typeof fetch);
-  try { const api = createApi(); await api.hello(); expect((await api.hello()).ops).toEqual([]); expect((await api.hello()).events).not.toContain("desktop.update"); }
-  finally { fetchSpy.mockRestore(); }
 });
 test("v3 planner events refresh the same planner read model", () => {
   const state = reduceStore(reduceStore(initialState(), { type: "hello", hello: hello() }), { type: "snapshot", snapshot: { ...emptySnapshot(), seq: 1 } });

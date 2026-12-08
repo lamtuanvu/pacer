@@ -4,6 +4,14 @@ Notable changes are recorded here, following [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+### Deprecated
+
+- **Protocol 2 (`/v2`, and stdio `hello` without `protocol: 3`) is removed in 0.23.0.** Responses carry `Deprecation` and `Sunset` headers and a `successor-version` link to `/v3`, and `hello` reports `removedIn`. Move clients to `/v3`; v3 `hello` reports `previousRemovedIn`.
+
+### Changed
+
+- `pacer status --line` and the bundled desktop, dashboard, setup and doctor checks read `/v3/snapshot`. The status line output does not change.
+
 ### Fixed
 
 - A list item with code in it (a task id, a setup step) lost its bullet in the assistant and wherever pacer shows formatted text: the item clipped its own overflow, which hides an outside bullet. Long code still scrolls within the line.
