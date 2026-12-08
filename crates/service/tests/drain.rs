@@ -458,3 +458,47 @@ async fn the_resolved_repository_is_written_back_onto_the_task() {
     );
     assert_eq!(read_task(&ctx, "t-20260101-000000-bbbb")["rev"], rev);
 }
+
+/// The same refusal for a task whose repository the drain resolves itself: the
+/// write-back moves the task's revision, and the failure must still land.
+#[tokio::test]
+async fn a_forbidden_executor_fails_a_task_whose_repository_was_just_resolved() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = fixture(dir.path(), strategy());
+    let checkout = dir.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&checkout)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let path = checkout.to_string_lossy().into_owned();
+    let key = pacer_repos::resolve_repo_read_only(&ctx, &path, false).unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut store = TaskStore::open(&ctx.pacer_home).unwrap();
+    for id in ["t-20260101-000000-aaaa", "t-20260101-000000-bbbb"] {
+        let rev = store.read(id).unwrap().unwrap()["rev"].as_i64().unwrap();
+        store
+            .update(id, rev, ctx.now, |t| t["brief"]["repo"] = json!(path))
+            .unwrap();
+    }
+    std::fs::write(
+        ctx.pacer_home.join("project-strategies.json"),
+        json!({"version":1,"projects":{key.clone():{"rev":1,"executors":["claude-code#claude-code@local"]}}})
+            .to_string(),
+    )
+    .unwrap();
+    drain_once(&ctx).await.unwrap();
+    assert_eq!(states(&ctx), vec!["failed", "failed"]);
+    let task = read_task(&ctx, "t-20260101-000000-aaaa");
+    assert_eq!(
+        task["result"]["report"],
+        format!("CoreError: codex is forbidden by project policy for {key}")
+    );
+    assert_eq!(task["repo"]["key"], key);
+}

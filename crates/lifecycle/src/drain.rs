@@ -210,13 +210,15 @@ impl AdmissionState {
         });
         let mut spawned = Vec::new();
         let mut budget = std::time::Duration::from_secs(10);
-        for (task, _) in ranked {
+        for (mut task, _) in ranked {
             if options.policy_plugins > 0 && budget.is_zero() {
                 break;
             }
             let id = task["id"]
                 .as_str()
-                .ok_or_else(|| AdmissionError("Invalid task id".into()))?;
+                .ok_or_else(|| AdmissionError("Invalid task id".into()))?
+                .to_owned();
+            let id = id.as_str();
             let mut rev = task["rev"].as_i64().unwrap_or(1);
             if self.work(id)?.is_some_and(|w| {
                 w["options"]["expiresAt"]
@@ -244,7 +246,10 @@ impl AdmissionState {
                             current["repo"] = repo;
                             Ok(())
                         }) {
-                            Ok(updated) => rev = updated["rev"].as_i64().unwrap_or(rev),
+                            Ok(updated) => {
+                                rev = updated["rev"].as_i64().unwrap_or(rev);
+                                task = updated;
+                            }
                             Err(StoreError::Unchanged | StoreError::Conflict) => continue,
                             Err(error) => return Err(error.into()),
                         }
