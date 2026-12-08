@@ -3,12 +3,13 @@ import { useWorkspaceKey, useWorkspaceState } from '../../workspace/state';
 import { Button } from "../../ds/Button";
 import type { ApiTask } from "@pacer/view-model/read-model/types";
 import { sessionTime, timelineCopy } from "@pacer/view-model/copy";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TaskDetail } from '@pacer/view-model/wire/core';
 import type { ClientTask } from '@pacer/view-model/snapshot';
 import { markAgent } from "@pacer/view-model/agents";
 import { clock } from "@pacer/view-model/time";
-import { scopedTaskTree, taskTree, workTasks, type WorkRow } from "@pacer/view-model/task-tree";
+import { visibleOnOrdinarySurface } from "@pacer/view-model/workflow/ordinary-visibility";
+import { tasksScreenTree, taskTree, type WorkRow } from "@pacer/view-model/task-tree";
 import { withQuery, type RouteQuery } from "../../router";
 import { useQuery, useTaskContext } from "../task-shared";
 import { TasksPage } from "./TasksPage";
@@ -17,7 +18,7 @@ import type { TaskDiff } from "./SessionPanel";
 import type { SessionData } from './types';
 /** Before the first snapshot arrives, history alone still renders, with the same descriptor. */
 function scopedHistory(history:ApiTask[],repo:string|null){
- return taskTree({tasks:history.filter(t=>!repo||t.repo?.key===repo)},{now:Date.now()/1000}).filter(node=>!node.active);
+ return taskTree({tasks:history.filter(t=>visibleOnOrdinarySurface(t)&&(!repo||t.repo?.key===repo))},{now:Date.now()/1000}).filter(node=>!node.active);
 }
 export function sessionRow(task:ClientTask):SessionData {
  return {id:task.id,title:task.fullTitle ?? task.title,goal:task.goal,state:task.state,reviewRequest:task.reviewRequest,review:task.review,resolved:task.resolved,dismissed:task.dismissed,retriedBy:task.retriedBy,executor:task.executor,agent:markAgent(task.executor??'unknown'),repo:task.repo?.label??'Repository unknown',machine:task.host,
@@ -46,13 +47,12 @@ export function Sessions({query}:{query:RouteQuery}) {
  });}},[page.data,page.loading,page.error,cursor]);
  const [workBefore,setWorkBefore]=useWorkspaceState<string|undefined>(key,'workBefore',undefined);
  const [workRows,setWorkRows]=useWorkspaceState<WorkRow[]>(key,'workRows',[]);
- const work=useQuery<{tasks:WorkRow[];next:string|null}>("dispatch.list",{relation:"all",limit:100,...(repoScope === query.repo && workBefore?{before:workBefore}:{}),...(query.repo?{repo:query.repo}:{})}, "", true);
+ const work=useQuery<{tasks:WorkRow[];next:string|null}>("dispatch.list",{relation:"all",limit:100,exclude_run_steps:true,...(repoScope === query.repo && workBefore?{before:workBefore}:{}),...(query.repo?{repo:query.repo}:{})}, "", true);
  useEffect(()=>{if(work.data && !work.loading && !work.error){workSource.current=work.data;setWorkRows(previous=>[...new Map([...(workBefore?previous:[]),...work.data!.tasks].map(row=>[row.id,row])).values()]);}},[work.data,work.loading,work.error,workBefore]);
  if (repoScope !== query.repo) {
   setRepoScope(query.repo); setCursor(undefined); setWorkBefore(undefined);
  }
- const extra=useMemo(()=>[...workTasks(workRows),...history],[workRows,history]);
- const nextNodes=snapshot?scopedTaskTree(snapshot,{repo:query.repo||null},{now:Date.now()/1000,extra}):history.length?scopedHistory(history,query.repo||null):undefined;
+ const nextNodes=snapshot?tasksScreenTree(snapshot,workRows,history,{repo:query.repo||null},Date.now()/1000):history.length?scopedHistory(history,query.repo||null):undefined;
  // The snapshot can filter immediately, but historical rows need both reads.
  const held = useRef(nextNodes);
  const pending = page.loading || work.loading

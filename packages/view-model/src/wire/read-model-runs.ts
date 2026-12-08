@@ -20,5 +20,5 @@ export interface SnapshotRun {
   paused_reason?: string;
   waits_on: SnapshotWaitsOn;
   steps: SnapshotRunSteps;
-  orchestrator: { state: string; planner?: string; reason?: string; next_wake_at?: number };
+  orchestrator: { state: string; planner?: string; reason?: string; next_wake_at?: number; session_id?: string };
 }

@@ -2011,10 +2011,11 @@ export class PluginRegistry {
     const owner = this.nativeObservationOwner(ctx, id, generation);
     owner.assertGranted("events.subscribe");
     const { eventsSince } = await import("../api/events");
+    const { pluginEvent } = await import("./policy-protocol");
     const batch = eventsSince(owner.readContext(), since ?? 0, 3);
     if (since === null) return { last: batch.last };
     const wanted = new Set(types);
-    return { events: batch.events.filter(event => event.type === "reset" || wanted.has(event.type)), last: batch.last, reset: batch.reset };
+    return { events: batch.events.filter(event => event.type === "reset" || wanted.has(event.type)).map(pluginEvent), last: batch.last, reset: batch.reset };
   }
 
   /** The owner frames the reply to the child and re-checks its size against the request it answers. */

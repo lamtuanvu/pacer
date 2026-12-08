@@ -4,6 +4,7 @@ import { TIERS } from "@pacer/protocol-schema/dispatch/tiers";
 import { fallbackTier } from "@pacer/view-model/dispatch/tier-select";
 import { selectModel } from "@pacer/view-model/dispatch/tier-select";
 import { executorLabel } from "@pacer/view-model/words";
+import type { ProjectStrategyView } from "./project-strategies";
 import type { Rule } from "./executors";
 import { difficultyLabels, displayModel, tierLabels } from "./executor-models";
 import { DIFFICULTIES, type Difficulty, type RatedTier } from "./tier-targets";
@@ -18,6 +19,8 @@ import { DIFFICULTIES, type Difficulty, type RatedTier } from "./tier-targets";
 export interface HubAgent {
   runner: string;
   name: string;
+  failedTest?: boolean;
+  reference?: string;
   /** executorReadiness(row): absent while the snapshot does not list the agent. */
   readiness?: { label: string; tone: string; reason: string; availability?: "takes" | "skipped" | "off" | "blocked" };
 }
@@ -282,75 +285,63 @@ function overviewSummary({ rows, tiles, plannerRunner, nameOf, modelAt }: {
 
 // --- Who can run what ---
 
-/** Why an agent is not taking work, in a phrase that follows "is"/"are". */
-function blockedPhrase(agent: HubAgent | undefined): string {
-  const readiness = agent?.readiness;
-  if (readiness?.availability === "off") return "off";
-  const reason = readiness?.reason ?? "";
-  if (readiness?.availability === "skipped") {
-    if (reason === "All parallel slots are in use") return "skipped while all parallel slots are in use";
-    if (reason === "Refresh to confirm availability") return "skipped until a refresh confirms it can take work";
-    return "skipped until its usage reading is refreshed";
+/** Count everyone in an ordered list. The planner does not take ordinary delegated work. */
+export function listAvailability(list: readonly string[], agents: readonly HubAgent[], planner?: string | null) {
+  const usable = list.filter(id => id !== planner && agents.find(agent => agent.runner === id)?.readiness?.availability === "takes");
+  const held = list.length - usable.length;
+  return { usable, held, text: `${usable.length} of ${list.length} can take work`,
+    tone: !usable.length ? "warn" as const : held ? "neutral" as const : "good" as const };
+}
+
+export function rulesSummary({ list, agents, plannerRunner }: {
+  list: readonly string[]; agents: readonly HubAgent[]; plannerRunner?: string | null;
+}) {
+  const counts = listAvailability(list, agents, plannerRunner);
+  const find = (id: string) => agents.find(agent => agent.runner === id);
+  const names = counts.usable.map(id => find(id)!.name);
+  const skipped = list.filter(id => id !== plannerRunner && find(id)?.readiness?.availability === "skipped");
+  const headline = names.length ? `${joinNames(names)} can take new work from the saved default list.`
+    : "No agent in the saved default list is ready for ordinary delegated work.";
+  return { ...counts, headline, skipped };
+}
+
+export function repositoryGroups(policies: readonly ProjectStrategyView[], defaults: readonly string[], agents: readonly HubAgent[] = []) {
+  const groups = new Map<string, { ids: string[]; repos: ProjectStrategyView["repo"][]; caption: string }>();
+  for (const policy of policies) {
+    if (!policy.executors?.length) continue;
+    const key = JSON.stringify(policy.executors);
+    let group = groups.get(key);
+    if (!group) {
+      const ids = policy.executors.map(ref => policy.available.find(agent => agent.reference === ref)?.id ?? agents.find(agent => agent.reference === ref)?.runner ?? ref);
+      const removed = defaults.filter(id => !ids.includes(id)), added = ids.filter(id => !defaults.includes(id));
+      const words = [];
+      if (ids[0] !== defaults[0]) words.push(`${executorLabel(ids[0]!)} first`);
+      if (removed.length) words.push(`no ${joinNames(removed.map(id => executorLabel(id)))}`);
+      if (added.length) words.push(`adds ${joinNames(added.map(id => executorLabel(id)))}`);
+      const caption = words.length ? words.join(", ") : JSON.stringify(ids) === JSON.stringify(defaults) ? "Same as the default list" : "Same agents in a different order";
+      group = { ids, repos: [], caption };
+      groups.set(key, group);
+    }
+    group.repos.push(policy.repo);
   }
-  if (reason === "Out of quota") return "out of quota";
-  if (reason === "Sign-in is required") return "signed out";
-  if (reason === "No active subscription") return "without a subscription";
-  return "unable to take work";
+  return [...groups.values()];
 }
 
-/** "Add tse and oc-go", or "Add 4 agents" for a long list. */
-export function addLabel(names: readonly string[]): string {
-  return names.length <= 3 ? `Add ${joinNames(names)}` : `Add ${names.length} agents`;
+export function listWarnings(ids: readonly string[], agents: readonly HubAgent[], planner?: string | null) {
+  const onlyPlanner = ids.length > 0 && ids.every(id => id === planner);
+  const unavailable = ids.filter(id => {
+    const agent = agents.find(item => item.runner === id);
+    return agent?.readiness?.availability === "off" || agent?.failedTest;
+  });
+  return { onlyPlanner, noneReady: agents.length > 0 && !listAvailability(ids, agents, planner).usable.length, unavailable };
 }
 
-export interface RulesSummary extends Summary { usable: string[]; add: string[]; skipped: string[] }
-/**
- * "Right now" on Who can run what: how many agents in the default list can take work, why the others cannot,
- * where work goes as a result, and agents that could take work but are not listed. The planner is left out: it
- * takes work only through the tier fallback, whatever the list says.
- */
-export function rulesSummary({ list: all, agents, available, plannerRunner, repoLists }: {
-  /** The default list (the rule without task kinds), in order. */
-  list: readonly string[];
-  agents: readonly HubAgent[];
-  /** Every executor the default list can hold (routing.get `available`). */
-  available: readonly string[];
-  plannerRunner?: string | null;
-  /** Repositories with their own list: their tasks ignore the default list. Undefined while unknown. */
-  repoLists?: number;
-}): RulesSummary {
-  const agentOf = (runner: string) => agents.find(agent => agent.runner === runner);
-  const nameOf = (runner: string) => agentOf(runner)?.name ?? executorLabel(runner);
-  const list = all.filter(runner => runner !== plannerRunner);
-  const usable = list.filter(runner => canTakeWork(agentOf(runner)));
-  const blocked = list.filter(runner => !usable.includes(runner));
-  const skipped = blocked.filter(runner => agentOf(runner)?.readiness?.availability === "skipped");
-  const add = available.filter(runner => runner !== plannerRunner && !list.includes(runner) && !!agentOf(runner) && canTakeWork(agentOf(runner)));
-  const where = repoLists === 0 ? "tasks" : "tasks outside repositories with their own list";
-  const headline = !list.length ? "The default list is empty."
-    : !usable.length ? "No agent in the default list can take work right now."
-    : !blocked.length ? (list.length === 1 ? "The one agent in the default list can take work." : `All ${list.length} agents in the default list can take work.`)
-    : `Only ${agentsWord(usable.length)} of ${list.length} in the default list can take work.`;
-  const groups = new Map<string, string[]>();
-  for (const runner of blocked) { const phrase = blockedPhrase(agentOf(runner)); groups.set(phrase, [...(groups.get(phrase) ?? []), nameOf(runner)]); }
-  const reasons = [...groups].map(([phrase, names]) => `${joinNames(names)} ${plural(names.length, "is", "are")} ${phrase}`);
-  // A Skipped agent is still ranked as an unconfirmed fallback, so work goes there rather than waiting.
-  const outcome = !list.length ? `${where} wait in the queue`
-    : usable.length ? `${where} go to ${joinNames(usable.map(nameOf))}${usable.length > 1 ? ", in the order Pacer chooses" : ""}`
-    : skipped.length ? `${where} go to ${joinNames(skipped.map(nameOf))} as an unconfirmed fallback`
-    : `${where} wait in the queue`;
-  const sentences = [
-    !list.length ? `Add an agent to it, or ${where} wait in the queue.` : reasons.length ? `${joinNames(reasons)}, so ${outcome}.` : `${capitalize(outcome)}.`,
-    add.length ? `${joinNames(add.map(nameOf))} can take work but ${plural(add.length, "isn't", "aren't")} in this list.` : "",
-  ];
-  return { headline, consequence: sentences.filter(Boolean).join(" "), usable, add, skipped, ...(add.length ? { action: { label: addLabel(add.map(nameOf)) } } : {}) };
-}
-
-/** "N of M can take work" for a repository's own list. */
-export function listAvailability(list: readonly string[], agents: readonly HubAgent[]): { text: string; tone: "good" | "warn" | "bad" } {
-  const usable = list.filter(runner => canTakeWork(agents.find(agent => agent.runner === runner))).length;
-  return { text: `${usable} of ${list.length} can take work`, tone: !usable ? "bad" : usable < list.length ? "warn" : "good" };
-}
+export const POLICY_COPY: Record<string, string> = {
+  priority: "Follow the pacing order, moving expiring capacity forward and ahead-of-pace agents back.",
+  even: "Prefer accounts furthest below their pace, with a boost for expiring capacity.",
+  "burn-before-reset": "Prefer more unused capacity per active hour left, with a boost for expiring capacity.",
+  "cheapest-first": "Prefer unmetered, then quota or reactive, then metered accounts, using pace within each tier.",
+};
 
 /** The default list is the rule without task kinds (routing keeps it last). */
 export const defaultRuleIndex = (rules: readonly Rule[]) => rules.findIndex(rule => !rule.kinds);
@@ -370,6 +361,8 @@ const sizeWord = (tier: unknown) => tier === "small" || tier === "medium" || tie
 
 /** The facts of a profile the comparison names, read from the strategy YAML that strategy.preview returns. */
 export interface ProfileFacts {
+  switchedOff: string[];
+  firstDefault?: string;
   /** The planner as a runner reference (`claude-code`, or `claude-code#claude1` for the object form). */
   planner: string | null;
   policy: string;
@@ -384,7 +377,7 @@ export interface ProfileFacts {
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** Read a profile with a real YAML parser; missing keys take the service defaults. Invalid YAML yields null. */
-export function profileFacts(yaml: string): ProfileFacts | null {
+export function profileFacts(yaml: string, resolvedRules?: readonly Rule[]): ProfileFacts | null {
   let raw: unknown;
   try { raw = parseYaml(yaml); } catch { return null; }
   const root = isObject(raw) ? raw : {};
@@ -404,20 +397,34 @@ export function profileFacts(yaml: string): ProfileFacts | null {
   const engine = typeof dispatch.engine === "string" && dispatch.engine !== "ladder" ? dispatch.engine : null;
   const method = `${engine ? `Plugin ${engine}; ` : ""}${steps.map(stepName).join(", then ")}; if nobody fits, ${onNoMatch === "fail" ? "reports it" : "waits"}`;
   const models: Record<string, string> = {};
+  const switchedOff: string[] = [];
   const runners = isObject(root.runners) ? root.runners : {};
   for (const [id, value] of Object.entries(runners)) {
     if (!isObject(value)) continue;
+    if (value.enabled === false) switchedOff.push(id);
     const list = Array.isArray(value.models) ? value.models.map(item => isObject(item) && typeof item.id === "string" ? `${displayModel(item.id)} (${sizeWord(item.tier)})` : typeof item === "string" ? displayModel(item) : "").filter(Boolean) : [];
     const fallbackModel = typeof value.model === "string" ? `default ${displayModel(value.model)}` : "";
     const text = [list.join(", "), fallbackModel].filter(Boolean).join("; ");
     if (text) models[id] = text;
   }
+  let firstDefault: string | undefined;
+  const disabled = new Set(switchedOff);
+  if (Array.isArray(root.routing)) root.routing.forEach((rule, index) => {
+    if (!isObject(rule)) return;
+    const refs = Array.isArray(rule.default) ? rule.default : rule.executors;
+    if (!Array.isArray(refs)) return;
+    if (Array.isArray(rule.default) && typeof refs[0] === "string") firstDefault ??= refs[0];
+    refs.forEach((ref, i) => {
+      const resolved = resolvedRules?.[index]?.executors[i];
+      if (resolved && disabled.has(ref)) disabled.add(resolved);
+    });
+  });
   return {
     planner, policy: typeof pacing.policy === "string" ? pacing.policy : "priority",
     reserve: Number.isFinite(reserve) && pacing.planner_reserve !== undefined ? reserve : 15,
     fallback: pacing.planner_tier_fallback === "off" ? "off" : "on",
     targets: { simple: tier("simple"), standard: tier("standard"), complex: tier("complex") },
-    method, models,
+    method, models, firstDefault, switchedOff: [...disabled],
   };
 }
 const DEFAULT_CONFIG = dispatchConfigSchema.parse({});
@@ -430,7 +437,7 @@ export interface ProfileChange { what: string; from: string; to: string }
 export interface ProfileComparison { changes: ProfileChange[]; unchanged: string[] }
 
 export function profileSide(preview: ProfilePreview): ProfileSide | null {
-  const facts = preview.ok ? profileFacts(preview.yaml) : null;
+  const facts = preview.ok ? profileFacts(preview.yaml, preview.routing.draft) : null;
   return facts ? { facts, ranking: preview.ranking.draft, routing: preview.routing.draft } : null;
 }
 
@@ -442,17 +449,17 @@ export function compareProfiles({ active, target, label }: {
   /** Display name for a runner or agent id. */
   label: (id: string) => string;
 }): ProfileComparison {
-  const names = (ids: readonly string[]) => ids.length ? ids.map(label).join(", ") : "Nobody";
+  const names = (ids: readonly string[]) => ids.length ? ids.map(id => label(id)).join(", ") : "Nobody";
   const kindLists = (rules: readonly Rule[]) => rules.filter(rule => rule.kinds?.length).map(rule => `${rule.kinds!.join(", ")}: ${names(rule.executors)}`).join("; ") || "None";
   const sizes = (targets: TierTargets) => DIFFICULTIES.map(difficulty => size(targets[difficulty])).join(", ");
   const a = active.facts, b = target.facts;
   const planner = (facts: ProfileFacts) => facts.planner ? label(facts.planner) : "Not set";
   const facts: { what: string; from: string; to: string; unchanged: string }[] = [
-    { what: "Planner", from: planner(a), to: planner(b), unchanged: `the planner (${planner(a)})` },
-    { what: "Planner reserve", from: `Keeps ${a.reserve}% back`, to: `Keeps ${b.reserve}% back`, unchanged: `the planner keeps ${a.reserve}% back` },
     { what: "Default list", from: names(defaultList(active.routing)), to: names(defaultList(target.routing)), unchanged: "the default list" },
     { what: "Task-kind lists", from: kindLists(active.routing), to: kindLists(target.routing), unchanged: "the task-kind lists" },
     { what: "Pacing", from: `${policyLabel(a.policy)}: ${names(active.ranking)}`, to: `${policyLabel(b.policy)}: ${names(target.ranking)}`, unchanged: `pacing (${policyLabel(a.policy).toLowerCase()})` },
+    { what: "Planner reserve", from: `Keeps ${a.reserve}% back`, to: `Keeps ${b.reserve}% back`, unchanged: `the planner keeps ${a.reserve}% back` },
+    { what: "Planner", from: planner(a), to: planner(b), unchanged: `the planner (${planner(a)})` },
     { what: "Choice method", from: a.method, to: b.method, unchanged: "the choice method" },
     { what: "Model size for each difficulty", from: sizes(a.targets), to: sizes(b.targets), unchanged: "model sizes for each difficulty" },
     { what: "Planner fallback", from: a.fallback === "on" ? "On" : "Off", to: b.fallback === "on" ? "On" : "Off", unchanged: `the planner fallback (${a.fallback})` },
@@ -474,4 +481,15 @@ export function profileRowFacts(summary: string): ProfileRowFacts | null {
   if (!match) return null;
   const first = match[1]?.replace(/^(.+?) \((.+)\)$/, "$1 · $2");
   return { ...(first ? { first } : {}), reserve: Number(match[2]), policy: policyLabel(match[3] ?? "priority") };
+}
+
+
+/** strategy.list generates summary from pacing.order, planner, reserve and policy on every read. */
+export function profileSummary(summary: string, yaml?: string): string {
+  const saved = yaml ? profileFacts(yaml) : null;
+  if (saved?.firstDefault) return `${executorLabel(saved.firstDefault)} first · ${policyLabel(saved.policy)} · ${saved.planner ? executorLabel(saved.planner) : "Planner"} keeps ${saved.reserve}%`;
+  const facts = profileRowFacts(summary);
+  if (!facts) return summary;
+  const planner = /, (.+?) keeps [\d.]+%/.exec(summary)?.[1] ?? "Planner";
+  return [facts.first && `${facts.first} first in pacing order`, facts.policy, `${planner} keeps ${facts.reserve}%`].filter(Boolean).join(" · ");
 }

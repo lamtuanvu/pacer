@@ -48,8 +48,8 @@ export function desktopUpdateView(update: UpdateStatus): DesktopUpdateView {
     downloading: ["Downloading update", "info", "↓", update.totalBytes && update.totalBytes > 0 ? `${Math.min(100, Math.max(0, Math.floor(update.downloadedBytes / update.totalBytes * 100)))}% downloaded. You can keep working.` : "Downloading the update. You can keep working."],
     ready: ["Update ready", "info", "↑", "The update is downloaded. Restart when you're ready."],
     waiting: ["Waiting for work to finish", "warn", "…", update.blockers.length
-      ? `Update will install when ${update.blockers.length} running task${update.blockers.length === 1 ? " finishes" : "s finish"}. You can cancel while it waits.`
-      : "The update will start after active work and sessions finish. You can cancel while it waits."],
+      ? `Update will install when ${update.blockers.length} running task${update.blockers.length === 1 ? " finishes" : "s finish"}. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update.`
+      : "The update will start after active work finishes. After about 2 minutes, pacer pauses running tasks so it can install; paused work resumes after the update."],
     reserved: ["Preparing update", "info", "…", "Installation has started. Cancellation is no longer available."],
     installing: ["Installing update", "info", "…", "pacer will restart when installation finishes. Cancellation is no longer available."],
     verifying: ["Starting the updated app", "info", "…", "Checking that the updated app and service are ready."],
@@ -173,8 +173,22 @@ export function desktopUpdateModel(current: string | null, report?: UpdateCheck)
 export function updateNoticeKey(status: UpdateStatus): string {
   return JSON.stringify([status.installationId, status.target]);
 }
-export function updateNotice(updates: UpdateStatus[] = [], dismissed: ReadonlySet<string>): UpdateStatus | null {
-  return updates.find(status => status.phase === "ready" && !!status.target && status.actions.includes("restart") && !dismissed.has(updateNoticeKey(status))) ?? null;
+/** Positive when `a` is a newer x.y.z release than `b`; null when either is not a plain version. */
+function newerRelease(a: string, b: string): boolean | null {
+  const parse = (v: string) => /^(\d+)\.(\d+)\.(\d+)$/.exec(v)?.slice(1).map(Number);
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return null;
+  const d = x.map((part, i) => part - y[i]!).find(part => part !== 0) ?? 0;
+  return d > 0;
+}
+/**
+ * The ready, authorized update to offer, if any. It must be newer than both its installation's
+ * version and the running service (`running`): a stale entry must never offer a downgrade.
+ */
+export function updateNotice(updates: UpdateStatus[] = [], dismissed: ReadonlySet<string>, running?: string | null): UpdateStatus | null {
+  return updates.find(status => status.phase === "ready" && !!status.target && status.actions.includes("restart")
+    && newerRelease(status.target, status.current) !== false && (!running || newerRelease(status.target, running) !== false)
+    && !dismissed.has(updateNoticeKey(status))) ?? null;
 }
 
 const CONNECTION_ERROR_DETAIL: Record<string, string> = {

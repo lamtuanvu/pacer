@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Button, IconButton } from "../../ds/Button";
 
-/** The composer's "+" menu: only what works here, which is a fresh conversation and the context choice. */
-export function ComposerMenu({ canStartNew, busy, sheetOpen, onNew, onContext }: { canStartNew: boolean; busy: boolean; sheetOpen: boolean; onNew: () => void; onContext: () => void }) {
+/** The composer's "+" menu: only what works here, which is a fresh conversation, the context choice and something to mention. */
+export function ComposerMenu({ canStartNew, busy, sheetOpen, onNew, onContext, onMention }: { canStartNew: boolean; busy: boolean; sheetOpen: boolean; onNew: () => void; onContext: () => void; onMention?: () => void }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
   // Closing the sheet (Escape, the shortcut, the launcher) closes the menu with it, so it is never open when the sheet returns.
@@ -28,10 +28,11 @@ export function ComposerMenu({ canStartNew, busy, sheetOpen, onNew, onContext }:
     items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
   };
   return <div ref={root} className="pc-aurora-menu-anchor" onKeyDown={onKey} onFocusOut={onBlur}>
-    <IconButton ref={trigger} icon="plus" size="sm" variant="quiet" className="pc-aurora-tool" aria-label="Conversation options" title="New conversation or change context" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)} />
+    <IconButton ref={trigger} icon="plus" size="sm" variant="quiet" className="pc-aurora-tool" aria-label="Conversation options" title="New conversation, change context or mention something" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)} />
     {open && <div role="menu" aria-label="Conversation options" className="pc-aurora-menu">
-      {canStartNew && !busy && <Button role="menuitem" variant="quiet" size="sm" onClick={() => { close(); onNew(); }}>New conversation</Button>}
-      <Button role="menuitem" variant="quiet" size="sm" onClick={() => { close(false); onContext(); }}>Change context</Button>
+      {canStartNew && !busy && <Button role="menuitem" tabIndex={-1} variant="quiet" size="sm" onClick={() => { close(); onNew(); }}>New conversation</Button>}
+      <Button role="menuitem" tabIndex={-1} variant="quiet" size="sm" onClick={() => { close(false); onContext(); }}>Change context</Button>
+      {onMention && <Button role="menuitem" tabIndex={-1} variant="quiet" size="sm" onClick={() => { close(false); onMention(); }}>Mention a task, agent or repository</Button>}
     </div>}
   </div>;
 }

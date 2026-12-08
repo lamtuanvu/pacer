@@ -17,6 +17,7 @@ import {
   openBlockingPersonQuestionAskerIds,
   suppressOrdinaryQuestionItems,
 } from "../workflow/attention";
+import { deriveCanvasAttention } from "../canvas/attention";
 import { assertDismissable } from "../workflow/review";
 
 /** Ordinary attention never surfaces engine-owned tasks (D2.12). */
@@ -26,18 +27,18 @@ function attentionTasks(ctx: Ctx) {
 
 function mergeAttention(ctx: Ctx, ordinary: ReturnType<typeof deriveItems>) {
   const filtered = suppressOrdinaryQuestionItems(ordinary, openBlockingPersonQuestionAskerIds(ctx));
-  return [...filtered, ...deriveWorkflowAttention(ctx)];
+  return [...filtered, ...deriveWorkflowAttention(ctx), ...deriveCanvasAttention(ctx)];
 }
 
 async function raisedItems(ctx: Ctx) {
   let strategy;
   try { strategy=loadStrategy(ctx); } catch {
     const context=await readModelContext(ctx);
-    const tasks = snapshotTasks(ctx, attentionTasks(ctx).map(t => taskRecordStatus(ctx, t)));
+    const tasks = snapshotTasks(ctx, attentionTasks(ctx).map(t => taskRecordStatus(ctx, t)), { includeRunSteps: true });
     return mergeAttention(ctx, deriveItems({now:ctx.now,tasks,executors:[],accounts:[],planner:null,setup:buildSetup(context.setup),update:null,retryTarget:()=>null,discovery:discoveryRuleInput(ctx,ctx.now)}));
   }
   const [status,context]=await Promise.all([computeStatus({...ctx,readOnly:true},strategy),readModelContext(ctx)]);
-  const tasks=snapshotTasks(ctx,attentionTasks(ctx).map(t=>taskRecordStatus(ctx,t)));
+  const tasks=snapshotTasks(ctx,attentionTasks(ctx).map(t=>taskRecordStatus(ctx,t)),{includeRunSteps:true});
   const executors=buildExecutors(status,strategy,tasks,ctx.now);
   const accounts=buildAccounts(status,strategy,ctx);
   return mergeAttention(ctx, deriveItems({now:ctx.now,tasks,executors,accounts,planner:buildPlanner(status),setup:buildSetup(context.setup),update:null,retryTarget:t=>retryTargetFor(t,strategy,executors),discovery:discoveryRuleInput(ctx,ctx.now)}));

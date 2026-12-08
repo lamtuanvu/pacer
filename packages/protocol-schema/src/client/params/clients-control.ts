@@ -10,3 +10,5 @@ export const clientAction = z.discriminatedUnion('type', [
   z.object({type: z.literal('quit')}),
 ]);
 export type ClientAction = z.infer<typeof clientAction>;
+/** Internal: only the service asks for a layout report (src/canvas/report.ts), so it is not in the public union above. */
+export interface ReportAction { type: 'canvas.report'; project: string; view: string; board: string; hash: string; viewport: { w: number; h: number }; theme: 'light' | 'dark'; /** What is left of the caller's wait when a page claims it. */ timeout_ms: number }

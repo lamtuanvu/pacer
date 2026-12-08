@@ -15,9 +15,9 @@ export function panBy(view: BoardView, dx: number, dy: number): BoardView {
   return { x: round(view.x + dx), y: round(view.y + dy), k: view.k };
 }
 
-/** Zoom by `factor` keeping the point (cx, cy), in viewport pixels, fixed on screen. */
-export function zoomAt(view: BoardView, factor: number, cx: number, cy: number): BoardView {
-  const k = clampZoom(view.k * factor);
+/** Zoom by `factor` keeping the point (cx, cy), in viewport pixels, fixed on screen. `bounds` defaults to the Live board's range. */
+export function zoomAt(view: BoardView, factor: number, cx: number, cy: number, bounds: { min: number; max: number } = { min: MIN_ZOOM, max: MAX_ZOOM }): BoardView {
+  const k = Math.min(bounds.max, Math.max(bounds.min, view.k * factor));
   if (k === view.k) return view;
   const ratio = k / view.k;
   return { x: round(cx - (cx - view.x) * ratio), y: round(cy - (cy - view.y) * ratio), k: round(k * 1000) / 1000 };

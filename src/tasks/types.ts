@@ -262,6 +262,17 @@ export interface TaskRecord {
   requestId?: string;
   /** The host created this task for a workflow step, or as its child or retry: it launches headless. */
   workflowStep?: boolean;
+  /**
+   * Host-only tool route for a workflow step (D9). Set when the step declares `needs`.
+   * `chosen` stays null until a runner that advertises every need is picked.
+   */
+  toolRoute?: {
+    needs: import("../workflow/schema").EvidenceNeed[];
+    qualified: string[];
+    missing: import("../workflow/schema").EvidenceNeed[];
+    chosen: string | null;
+    why: string;
+  };
   repo?: RepoRef;
   client?: string;
   /** Checkpoint for the in-flight attempt, retained when its runner resumes. */
@@ -314,6 +325,11 @@ export interface TaskRecord {
    * when the turn started; `replay` launches fresh with the brief and the thread after a failed resume.
    */
   pendingTurn?: { id: string; executor: string; at: number; session?: NativeAgentSession; replay?: boolean };
+  /**
+   * Set for an orchestrator turn. `resume` asks the planner runner's existing headless
+   * resume path to continue `id`; otherwise the launch assigns `id` as a new session.
+   */
+  orchestratorSession?: { id: string; resume: boolean };
   /** A message turn typed into the live session; `statusAt` is the session status mtime at delivery. */
   liveTurn?: { id: string; at: number; statusAt: number };
   /** Why pending messages are not typed into the live session yet. */
@@ -335,6 +351,8 @@ export interface TaskRecord {
   fromPanel?: boolean;
   /** The diagnostics check this task was started to fix (`doctor.fix.delegate`). */
   diagnosticCheck?: string;
+  /** The canvas comment batch this task was started for. */
+  canvas?: { projectId: string; view: string; batchId: string };
   /** The rerun of `diagnosticCheck` after the task was accepted; passed only if the check passes. */
   diagnosticRecheck?: TaskDiagnosticRecheck;
   childPid?: number;

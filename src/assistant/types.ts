@@ -1,5 +1,5 @@
-import { assistantLimitsSchema, retentionSchema, scopeSchema } from "@pacer/protocol-schema/client/params/assistant-types";
-export { assistantLimitsSchema, backendSchema, retentionSchema, scopeSchema } from "@pacer/protocol-schema/client/params/assistant-types";
+import { assistantLimitsSchema, mentionSchema, retentionSchema } from "@pacer/protocol-schema/client/params/assistant-types";
+export { assistantLimitsSchema, backendSchema, limitsPatchSchema, MAX_MENTIONS, mentionSchema, mentionsSchema, retentionPatchSchema, retentionSchema, scopeSchema } from "@pacer/protocol-schema/client/params/assistant-types";
 import { z } from "zod";
 import { type AssistantBackend } from "../plugins/protocol";
 
@@ -9,8 +9,8 @@ export type AssistantLimits = z.infer<typeof assistantLimitsSchema>;
 
 export type AssistantRetention = z.infer<typeof retentionSchema>;
 
-export type { ActionCard, AssistantSettings, AssistantScope, TurnView } from "@pacer/view-model/wire/assistant";
-import type { ActionCard, AssistantSettings, AssistantScope, TurnView } from "@pacer/view-model/wire/assistant";
+export type { ActionCard, AssistantScope, AssistantSettings, ConversationView, TurnView } from "@pacer/view-model/wire/assistant";
+export type { Mention } from "@pacer/view-model/wire/assistant";
 
 export type Coverage = "measured" | "partial" | "unknown";
 export interface AssistantUsage { input: number; output: number; cacheRead?: number; cacheWrite?: number; coverage: Coverage }
@@ -21,4 +21,3 @@ export const ACTION_OPS = ["dispatch.retry", "task.retry", "dispatch.stop", "tas
 export type ActionOp = (typeof ACTION_OPS)[number];
 
 export interface Citation { label: string; href: string }
-export interface ConversationView { id: string; title: string; updatedAt: number; turns: number }

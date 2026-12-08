@@ -25,7 +25,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
 ];
 
 /** Sections that are now part of another page; their deep links keep working. */
-const SETTINGS_PAGE_OF: Readonly<Record<string, string>> = { updates: 'app', notifications: 'app', appearance: 'app', agents: 'dispatcher', rules: 'dispatcher', profiles: 'dispatcher' };
+const SETTINGS_PAGE_OF: Readonly<Record<string, string>> = { updates: 'app', notifications: 'app', appearance: 'app', agents: 'dispatcher', rules: 'dispatcher' };
 
 export function settingsPageId(section = ''): string {
   return SETTINGS_PAGE_OF[section] ?? section;

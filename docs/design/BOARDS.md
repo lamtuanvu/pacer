@@ -52,3 +52,6 @@ Generated from `project/canvas.json` (canvas order by row). Size is the frame on
 | `TaskPageFailed.dc.html` | 25c · Task page: failed | 1440×1240 · fill · interactive |
 | `Workspace.dc.html` | 26 · Workspace: tasks with their sessions, open panels, task details | 1440×900 · fill · interactive |
 | `Loading.dc.html` | 27 · Loading: page-shaped skeleton, no spinner text | 1440×900 · fill |
+| `Canvas.dc.html` | 29 · Canvas: live boards, incoming variants, problems | 1440×900 · fill · interactive |
+| `CanvasEmpty.dc.html` | 29b · Canvas states: empty, project picker, index error, missing view, revisions | 1440×1720 |
+| `CanvasComments.dc.html` | 29c · Canvas comments: pins, composer, Comments tab, send bar | 1460×5000 |

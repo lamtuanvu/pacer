@@ -4,18 +4,19 @@ import { MAX_PROBES_PER_DAY, MAX_COST_PCT } from "@pacer/view-model/certificatio
 import { executorLabel } from "@pacer/view-model/words";
 import type { RouteExplanation } from "@pacer/view-model/wire/dispatch-explain";
 import { explainHeadline, modelCopy, plannerCopy, reasonCopy, reasonSeverity, type ExplainLabels } from "@pacer/view-model/route-explain";
-import type { StrategyDraft } from "../../model/dispatcher-setup";
+import type { Rule } from "../../model/executors";
+import type { ProjectStrategyView } from "../../model/project-strategies";
+import { kinds as taskKinds } from "../../model/tasks";
 import { clock } from "@pacer/view-model/time";
 import type { RouteQuery } from "../../router";
 import type { BrowserApi } from "../../data/api";
-import { useEffect, useLayoutEffect, useRef, useState, useId } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { SortableList, useStableKeys } from "../../ds/SortableList";
 import { DispatcherGuidedSetup } from "./DispatcherSetup";
-import { DispatcherProfiles } from "./DispatcherProfiles";
 import { useDispatcherStyles } from "./dispatcher-styles";
 import { Button, TextAction } from "../../ds/Button";
-import { Checkbox, Disclosure, Field, TextInput } from "../../ds/Controls";
+import { Checkbox, Disclosure, Field, TextArea, TextInput } from "../../ds/Controls";
 import { ChoicePicker } from "../../ds/ChoicePicker";
 import { AgentMark } from "../../ds/AgentMark";
 import { SettingRow } from "../../ds/SettingRow";
@@ -290,14 +291,13 @@ export function DispatcherOverview({previewOpen=false,onPreview}:{previewOpen?:b
   </div>;
 }
 
-/** Dispatcher › Profiles (saved setups); kept under its old name for the screens and tests that import it. */
+/** The profile list on Who can run what, also rendered in isolation by settings tests. */
 export { DispatcherProfiles as SavedSetups } from "./DispatcherProfiles";
 
-type DispatcherTab = "overview" | "rules" | "profiles";
-/** One Dispatcher tab: Overview (model choice, preview and native subagent control), Who can run what (guided rules) or Profiles (saved setups). */
+type DispatcherTab = "overview" | "rules";
+/** Dispatcher Overview and the combined routing settings page. */
 export function DispatcherSection({query,tab="overview"}:{query:RouteQuery;tab?:DispatcherTab}) {
   const {state}=useTaskContext();
-  if(tab==="profiles")return <DispatcherProfiles query={query}/>;
   if(!state.features.ops.has("dispatch.config.get"))return <Section id="dispatcher" title="Dispatcher"><p>This service does not support dispatcher settings yet. Update the service to view the decision ladder.</p></Section>;
   return <DispatcherContent query={query} tab={tab}/>;
 }
@@ -309,11 +309,9 @@ function DispatcherContent({query,tab}:{query:RouteQuery;tab:"overview"|"rules"}
   const {state}=useTaskContext();
   const config=useResource<DispatcherConfigView>("dispatch.config.get");
   const models=useResource<DispatcherInventory>("dispatch.models");
-  const [ladderDraft,setLadderDraft]=useState<StrategyDraft>();
   const [previewOpen,setPreviewOpen]=useState(false);
   const canPreview=state.features.ops.has("dispatch.explain")||state.features.ops.has("dispatch.preview");
-  const preview=canPreview&&<DispatcherPreviewForm query={query} draft={tab==="rules"?ladderDraft:undefined} focusOnMount={tab==="overview"}/>;
-  // Preview a task opens the form under the intro and puts the cursor in its Task field.
+  const preview=canPreview&&<DispatcherPreviewForm query={query} focusOnMount={tab==="overview"}/>;
   // Try a task opens the form under the intro; the form puts the cursor in its Task field when it mounts.
   const openPreview=()=>setPreviewOpen(open=>!open);
   if(!config.data)return <Section id="dispatcher" title="Dispatcher"><p role={config.error?"alert":undefined}>{config.error?"Dispatcher settings could not be loaded.":"Loading dispatcher settings…"}</p></Section>;
@@ -321,7 +319,7 @@ function DispatcherContent({query,tab}:{query:RouteQuery;tab:"overview"|"rules"}
     {tab==="overview"?<><DispatcherOverview previewOpen={previewOpen} onPreview={canPreview?openPreview:undefined}/>
       {previewOpen&&preview}
       <DispatcherModelChoice initialConfig={config.data} initialInventory={models.data} onSaved={()=>{config.reload();models.reload();}}/></>
-      :<><DispatcherGuidedSetup view={config.data} onLadderDraft={setLadderDraft} onSaved={()=>{config.reload();models.reload();}}/>{preview}</>}
+      :<DispatcherGuidedSetup view={config.data} onSaved={()=>{config.reload();models.reload();}}/>}
     {tab==="overview"&&(state.features.ops.has("dispatch.enforcement")?<DispatcherEnforcement query={query}/>:<Section id="native-control" title="Native subagent control"><p>Update the service to inspect managed delegation enforcement.</p></Section>)}
   </>;
 }
@@ -477,32 +475,50 @@ function DispatcherEnforcement({query}:{query:RouteQuery}){
 
 /** A strategy draft the preview explains with: the unsaved ladder, or a saved profile (`{from}` alone). */
 export type PreviewDraft = { from?: string; set?: Record<string, unknown> };
-export function DispatcherPreviewForm({query,draft,draftNote,title="Try a task",focusOnMount=false}:{query:RouteQuery;draft?:PreviewDraft;draftNote?:string;title?:string;focusOnMount?:boolean}) {
-  const taskInput=useRef<HTMLInputElement>(null);
+interface PreviewLists { rules?: Rule[]; policies?: ProjectStrategyView[] }
+function RoutingSteps({ taskKind, decision, repo, rules, policies }: PreviewLists & { taskKind?: string | null; decision: string; repo: string }) {
+  const policy = policies?.find(p => p.repo.key === repo);
+  const kind = rules?.find(rule => taskKind && rule.kinds?.includes(taskKind));
+  const fallback = rules?.find(rule => !rule.kinds);
+  const names = (ids: string[]) => ids.map(id => executorLabel(id)).join(" → ");
+  const projectList = policy?.executors?.map(ref => policy.available.find(row => row.reference === ref)?.id ?? ref);
+  const known = policies !== undefined;
+  const steps = [
+    { title: "Repository list", applied: known ? !!projectList : null, detail: projectList ? names(projectList) : known ? "No repository list" : "Repository list unavailable" },
+    { title: "Task-kind list", applied: projectList ? false : known && rules ? !!kind : null, detail: projectList ? "Repository list takes precedence" : kind ? `${taskKind} · ${names(kind.executors)}` : !rules ? "List unavailable" : "No matching task-kind list" },
+    { title: "Default list", applied: projectList || kind ? false : known && rules ? !!fallback : null, detail: projectList || kind ? "A more specific list applies" : fallback ? names(fallback.executors) : "List unavailable" },
+    { title: "How Pacer picks", applied: true, detail: decision },
+  ];
+  return <ol className="pc-route-steps" aria-label="Routing steps">{steps.map((step, i) => <li key={step.title} className={step.applied ? undefined : "u3-muted"}>
+    <strong><span aria-hidden="true">{step.applied ? "✓" : "–"} </span>{i + 1} · {step.title}</strong><span>{step.applied === null ? "Unconfirmed" : step.applied ? "Applied" : "Skipped"} · {step.detail}</span>
+  </li>)}</ol>;
+}
+
+export function DispatcherPreviewForm({query,draft,draftNote,title="Try a task",focusOnMount=false,rules,policies}:PreviewLists & {query:RouteQuery;draft?:PreviewDraft;draftNote?:string;title?:string;focusOnMount?:boolean}) {
+  const taskInput=useRef<HTMLTextAreaElement>(null);
   useEffect(()=>{if(focusOnMount)taskInput.current?.focus();},[]);
   const {state,api}=useTaskContext();
   const repos=state.snapshot?.repos??[];
-  const [repo,setRepo]=useState(query.repo??""),[goal,setGoal]=useState(""),[kind,setKind]=useState(""),[tier,setTier]=useState(""),[tools,setTools]=useState(false);
+  const [repo,setRepo]=useState(query.repo??""),[goal,setGoal]=useState(""),[kind,setKind]=useState("");
   const [busy,setBusy]=useState(false),[error,setError]=useState<unknown>(),[result,setResult]=useState<DispatchPreview>(),[explained,setExplained]=useState<RouteExplanation>();
-  const explain=state.features.ops.has("dispatch.explain"),[useDraft,setUseDraft]=useState(true);
+  const explain=state.features.ops.has("dispatch.explain");
   const request=useRef(0),inFlight=useRef(false);
   const [announcement,setAnnouncement]=useState("");
   const [goalError,setGoalError]=useState("");
-  const draftHelpId=useId();
   useEffect(()=>{if(!repo&&repos.length)setRepo(repos[0]!.key);},[repo,repos.length]);
   useLayoutEffect(()=>{
     request.current++;inFlight.current=false;setBusy(false);setResult(undefined);setExplained(undefined);setError(undefined);setAnnouncement("");
     return ()=>{request.current++;};
-  },[draft,useDraft,repo,goal,kind,tier,tools,explain]);
+  },[JSON.stringify([draft, rules, policies]),repo,goal,kind,explain]);
   const submit=async(event:Event)=>{
     event.preventDefault();if(inFlight.current)return;
     if(!goal.trim()){setGoalError("Describe the task to preview where it would go.");return;}
     setGoalError("");if(!repo)return;
     const id=++request.current;inFlight.current=true;setBusy(true);setError(undefined);setResult(undefined);setExplained(undefined);setAnnouncement("Previewing…");
-    const params={repo,goal:goal.trim(),...(kind.trim()?{kind:kind.trim()}:{}),requirements:{...(tier?{minTier:tier}:{}),...(tools?{tools:true}:{})}};
+    const params={repo,goal:goal.trim(),...(kind.trim()?{kind:kind.trim()}:{}),requirements:{}};
     try{
       if(explain){
-        const next=await api.call<RouteExplanation>("dispatch.explain",{via:"dispatch",...params,...(draft?.from&&useDraft?{strategyDraft:draft}:{})});
+        const next=await api.call<RouteExplanation>("dispatch.explain",{via:"dispatch",...params,...(draft?.from?{strategyDraft:draft}:{})});
         if(id===request.current){setExplained(next);setAnnouncement(explainHeadline(next,{executor:executorLabel,step:stepTitle,now:Date.now()/1000,outcome:next.outcome}));}
       }else{
         const next=await api.call<DispatchPreview>("dispatch.preview",params);
@@ -512,18 +528,21 @@ export function DispatcherPreviewForm({query,draft,draftNote,title="Try a task",
     finally{if(id===request.current){inFlight.current=false;setBusy(false);}}
   };
   return <Section id="dispatch-preview" title={title} detail={explain?"See where a task would go, using recent readings. This does not start work or reserve capacity.":"See where a task would go, using saved settings and recent readings. This does not start work or reserve capacity."}>
+    {explain && draft?.from && <p className="u3-muted">{draftNote ?? "This preview uses your unsaved capacity steps and the saved routing lists."}</p>}
     <span className="sr-only" role="status">{announcement}</span>
     <form className="dispatcher-preview-form pc-dispatcher-preview" onSubmit={event=>void submit(event)}>
       <div className="dispatcher-preview-row">
         {repos.length?<ChoicePicker aria-label="Repository" className="pc-choice-picker--mono" value={repo} searchable options={repos.map(item=>({value:item.key,label:item.label}))} onValueChange={setRepo}/>:<p>Choose a repository from the repository picker before previewing.</p>}
-        <ChoicePicker aria-label="Task kind" value={kind} options={[{value:"",label:"Any kind"}, ...["tests","feature","debug","docs","review","refactor"].map(value=>({value,label:value}))]} onValueChange={setKind}/>
-        <TextInput ref={taskInput} aria-label="Task" aria-invalid={!!goalError} aria-describedby={goalError ? "dispatch-preview-goal-error" : undefined} value={goal} maxLength={8000} placeholder="What work should Pacer assign?" onInput={event=>{setGoal(event.currentTarget.value);setGoalError("");}}/>
-        <div className="dispatcher-preview-submit"><Button type="submit" busy={busy}>Preview</Button></div>
+        <ChoicePicker aria-label="Task kind" value={kind} options={[{value:"",label:"Detect from goal"}, ...taskKinds.map(value=>({value,label:value}))]} onValueChange={setKind}/>
+        <TextArea rows={3} ref={taskInput} aria-label="Task" aria-invalid={!!goalError} aria-describedby={goalError ? "dispatch-preview-goal-error" : undefined} value={goal} maxLength={8000} placeholder="What work should Pacer assign?" onInput={event=>{setGoal(event.currentTarget.value);setGoalError("");}}/>
+        <div className="dispatcher-preview-submit"><Button type="submit" variant="secondary" busy={busy} disabled={!repo}>Show where it goes</Button></div>
       </div>
       {goalError&&<p id="dispatch-preview-goal-error" className="pc-field__error" role="alert">{goalError}</p>}
     </form>
     <ErrorMessage error={error}/>
-    {result&&<DispatcherPreviewResult preview={result}/>}
-    {explained&&<RouteExplanationResult result={explained} draftNote={draftNote}/>}
+    {result && <>{rules && <RoutingSteps rules={rules} policies={policies} repo={repo} taskKind={result.request?.task.kind ?? kind}
+      decision={result.proposal?.state === "ranked" ? stepTitle(result.proposal.step) : previewHeadline(result)} />}<DispatcherPreviewResult preview={result}/></>}
+    {explained&&<>{rules && <RoutingSteps taskKind={explained.kind.value} repo={repo} rules={rules} policies={policies}
+      decision={explained.step ? stepTitle(explained.step.id) : explainHeadline(explained, {executor: executorLabel, step: stepTitle, now: explained.at, outcome: explained.outcome})} />}<RouteExplanationResult result={explained} draftNote={draftNote}/></>}
   </Section>;
 }

@@ -5,7 +5,7 @@ export type ApiErrorCode =
   | "too_large" | "internal" | "unavailable" | "rate_limited" | "plugin_timeout" | "plugin_unavailable"
   | "plugin_refused" | "capability_denied" | "unknown_plugin";
 
-export type Hello = { protocol: string; previous?: string; pacer: string; ops: string[]; events: string[]; desktopBuildDiagnostic?: unknown };
+export type Hello = { protocol: string; previous?: string; pacer: string; ops: string[]; events: string[]; desktopBuildDiagnostic?: unknown; desktopServiceOrigin?: unknown };
 
 export interface ApiClient {
   kind: "inprocess" | "http" | "stdio";
@@ -23,12 +23,12 @@ export interface ApiEvent {
     | "desktop.update" | "plugin" | "pause" | "planner" | "executor" | "account" | "host" | "repo" | "counts"
     | "attention" | "activity" | "job" | "notify" | "message" | "liveness" | "machine" | "run" | "decision"
     | "question" | "budget" | "task" | "mode" | "alert" | "config" | "reset" | "assistant" | "discovery.found"
-    | "control" | "terminal";
+    | "control" | "terminal" | "canvas_project" | "canvas_board" | "canvas_comment" | "canvas_attachment";
   data: unknown;
 }
 
 export type ApiEventV2 = Omit<ApiEvent, "type"> & {
-  type: Exclude<ApiEvent["type"], "planner" | "desktop.update" | "assistant" | "machine" | "message" | "discovery.found" | "run" | "decision" | "question" | "terminal">;
+  type: Exclude<ApiEvent["type"], "planner" | "desktop.update" | "assistant" | "machine" | "message" | "discovery.found" | "run" | "decision" | "question" | "control" | "terminal" | "canvas_project" | "canvas_board" | "canvas_comment" | "canvas_attachment">;
 };
 
 export type ApiEventV3 = Omit<ApiEvent, "type"> & { type: Exclude<ApiEvent["type"], "budget" | "alert"> };

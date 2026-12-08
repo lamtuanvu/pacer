@@ -14,7 +14,8 @@ import { listDispatchModels, refreshObservations } from "../dispatch/refresh";
 import { insightsSummary } from "../insights/summary";
 import { dispatchAnalytics, resetLearning, recordWorkReview } from "../dispatch/learning";
 import { getWork } from "../dispatch/work";
-import { isEngineOwnedKind } from "../tasks/engine-owned";
+import { loadRunStepIndex, ordinaryVisibilityOfRecord } from "../workflow/ordinary-list";
+import { pageVisibleTasks } from "../workflow/task-page";
 import { dispatchConfigSchema } from "../dispatch/types";
 import { explainDispatch } from "../core/dispatch-explain";
 import { searchFiles } from "../core/files-search";
@@ -51,6 +52,8 @@ import { checkRunner, type RunnerCheckDeps } from "../core/runner-check";
 import { sessionOps } from "./ops-session";
 import { msgOps } from "./ops-msg";
 import { workflowOps } from "./ops-workflow";
+import { canvasOps } from "./ops-canvas";
+import { canvasCommentOps } from "./ops-canvas-comments";
 import { terminalOps } from "./ops-terminal";
 import { assistantOps } from "./ops-assistant";
 import { discoveryOps } from "./ops-discovery";
@@ -237,7 +240,7 @@ export const OPS: Record<string, OpDef> = {
       return { protocol: PROTOCOL_VERSION, pacer: pkg.version, name: p.name,
         description: OPS[p.name].description, params: z.toJSONSchema(OPS[p.name].params) };
     } }),
- ...sessionOps, ...msgOps, ...workflowOps, ...terminalOps, ...desktopOps, ...assistantOps, ...discoveryOps,
+ ...sessionOps, ...msgOps, ...workflowOps, ...canvasOps, ...canvasCommentOps, ...terminalOps, ...desktopOps, ...assistantOps, ...discoveryOps,
   ...desktopUpdateOps, ...desktopReconciliationOps,
   "project.strategy.list": op({ ...OP_SCHEMAS["project.strategy.list"], handler: ctx => projectStrategies.list(ctx) }),
   "project.strategy.get": op({ ...OP_SCHEMAS["project.strategy.get"], handler: (ctx, p) => projectStrategies.get(ctx, p.repo) }),
@@ -377,25 +380,12 @@ export const OPS: Record<string, OpDef> = {
   "task.prune": op({ ...OP_SCHEMAS["task.prune"], handler: (ctx, p) => pruneTasks(ctx, { dryRun: p.dry_run }) }),
   "task.restore": op({ ...OP_SCHEMAS["task.restore"], handler: async (ctx, p) => summarizeTask(await restoreTask(ctx, p.id)) }),
   "task.list": op({ ...OP_SCHEMAS["task.list"], handler: (ctx,p) => {
-    const limit=p.limit??20, {q,...rest}=p;
-    // Loop past engine-owned kinds until the page is full (D2.12); a fixed +20
-    // over-fetch is not enough when many workflow-root/orchestrate rows sit first.
-    const visible: ReturnType<typeof core.tasks.list> = [];
-    let cursor = p.before;
-    while (visible.length <= limit) {
-      const batch = core.tasks.list(ctx, { ...rest, query: q, limit: Math.max(21, limit + 1 - visible.length + 20), before: cursor });
-      if (!batch.length) break;
-      const last = batch[batch.length - 1]!.id;
-      if (cursor === last) break;
-      for (const t of batch) {
-        if (!isEngineOwnedKind(t.kind)) visible.push(t);
-        if (visible.length > limit) break;
-      }
-      cursor = last;
-      if (visible.length > limit) break;
-    }
-    const page={tasks:apiTaskPage(ctx,visible.slice(0,limit)),next:visible.length>limit?visible[limit-1]!.id:null};
-    if([p.before,p.repo,p.states,p.executor,p.since,p.q].every(v=>v===undefined))Object.defineProperty(page,LEGACY_TASK_LIST,{value:visible.slice(0,limit).map(summarizeTask)});
+    const limit=p.limit??20, {q,include_run_steps:includeRunSteps,...rest}=p;
+    const selected=pageVisibleTasks(ctx,{...rest,query:q,limit,includeRunSteps:includeRunSteps===true});
+    const index=includeRunSteps?loadRunStepIndex(ctx):null;
+    const tasks=apiTaskPage(ctx,selected.tasks).map(t=>index&&ordinaryVisibilityOfRecord({id:t.id,kind:t.kind},index)==="run-step"?{...t,runStep:true as const}:t);
+    const page={tasks,next:selected.next};
+    if([p.before,p.repo,p.states,p.executor,p.since,p.q].every(v=>v===undefined))Object.defineProperty(page,LEGACY_TASK_LIST,{value:selected.tasks.map(summarizeTask)});
     return page;
   } }),
   "task.delegate": op({ ...OP_SCHEMAS["task.delegate"], handler: async (ctx, p, deps) => {
@@ -543,7 +533,7 @@ export const OPS: Record<string, OpDef> = {
   "dispatch.submit": op({ ...OP_SCHEMAS["dispatch.submit"], handler:async(ctx,p,deps)=>{const {acceptance_timeout_min,...input}=p;return summarizeTask(await submitWork(ctx,{...input,acceptanceTimeoutMin:acceptance_timeout_min},deps.spawnRunner??spawnRunner));} }),
   "dispatch.child": op({ ...OP_SCHEMAS["dispatch.child"], handler:async(ctx,p,deps)=>{const {acceptance_timeout_min,...input}=p;return summarizeTask(await delegateChild(ctx,{...input,acceptanceTimeoutMin:acceptance_timeout_min},deps.spawnRunner??spawnRunner));} }),
   "dispatch.tree": op({ ...OP_SCHEMAS["dispatch.tree"], handler:(ctx,p)=>scopedWorkTree(ctx,p.id) }),
-  "dispatch.list": op({ ...OP_SCHEMAS["dispatch.list"], handler:(ctx,p)=>listWork(ctx,p) }),
+  "dispatch.list": op({ ...OP_SCHEMAS["dispatch.list"], handler:(ctx,p)=>listWork(ctx,{...p,excludeRunSteps:p.exclude_run_steps}) }),
   "dispatch.events": op({ ...OP_SCHEMAS["dispatch.events"], handler:(ctx,p)=>scopedWorkEvents(ctx,p.id,p.after??0) }),
   "dispatch.wait": op({ ...OP_SCHEMAS["dispatch.wait"], handler:async(ctx,p)=>summarizeTask(await waitWork(ctx,p.id,p.timeout_s??600)) }),
   "dispatch.review": op({ ...OP_SCHEMAS["dispatch.review"], handler:(ctx,p)=>reviewWork(ctx,p.id,p.accepted,p.note,p.expect_rev) }),

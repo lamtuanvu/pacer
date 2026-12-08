@@ -28,6 +28,8 @@ export interface RunStepRow {
   startedAt: number;
   endedAt?: number;
   trigger?: string;
+  /** Present when the step's task recorded a tool route (D9). */
+  routing?: { chosen: string | null; why: string; missing: string[]; qualified: string[] };
 }
 
 export interface RunGraphSummary {

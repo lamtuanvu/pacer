@@ -1,168 +1,115 @@
-import { useEffect, useLayoutEffect, useState } from "preact/hooks";
-import { markAgent } from "@pacer/view-model/agents";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { executorLabel } from "@pacer/view-model/words";
-import type { RouteQuery } from "../../router";
-import { AgentMark } from "../../ds/AgentMark";
 import { Button } from "../../ds/Button";
-import { Field, TextArea, TextInput } from "../../ds/Controls";
+import { Disclosure, Field, TextArea, TextInput } from "../../ds/Controls";
 import { Dialog } from "../../ds/Dialog";
-import { Identicon } from "../../ds/Identicon";
-import { Icon } from "../../ds/icons";
-import { Card } from "../../ds/Patterns";
 import { Pill } from "../../ds/Pill";
 import { SectionHeading } from "../../ds/SectionHeading";
-import { compareProfiles, joinNames, profileRowFacts, profileSide, type ProfileComparison, type ProfilePreview } from "../../model/dispatcher-hub";
+import { compareProfiles, profileSide, profileSummary, type ProfileChange, type ProfilePreview } from "../../model/dispatcher-hub";
 import type { StrategyRow } from "../../model/strategy";
-import { FrameSlot, useFrame } from "../../shell/slots";
 import { ErrorMessage, useTaskContext } from "../task-shared";
-import { DispatcherPreviewForm } from "./Dispatcher";
-import { useDispatcherStyles } from "./dispatcher-styles";
-import { Feedback, ResourceState, resourceRevision, useOperation, useResource } from "./shared";
+import { Feedback, ResourceState, useOperation, useResource } from "./shared";
 
-const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
-type Loaded = { key: string; comparison?: ProfileComparison; error?: unknown };
-
-/**
- * Reads the active and the compared profile through strategy.preview (validates, writes nothing) and compares them.
- * Every "from" fact comes from the active profile's own preview. The key follows the profile list and every
- * invalidation the service publishes, so a change from any client recomputes it.
- */
-function useComparison(active: string | undefined, target: string | undefined, signature: string): Loaded | undefined {
-  const { api, state } = useTaskContext();
-  const [loaded, setLoaded] = useState<Loaded>();
-  const key = `${active}\n${target}\n${signature}\n${resourceRevision("strategy.preview", state.invalidations)}`;
-  useEffect(() => {
-    if (!active || !target || !state.features.ops.has("strategy.preview")) return;
-    let live = true;
-    const read = (name: string) => api.call<ProfilePreview>("strategy.preview", { draft: { from: name } });
-    void Promise.all([read(active), read(target)]).then(([current, next]) => {
-      if (!live) return;
-      const from = profileSide(current), to = profileSide(next);
-      if (!from) { setLoaded({ key, error: new Error(`The active profile, ${active}, could not be read${current.errors?.length ? `: ${current.errors.join(" ")}` : "."}`) }); return; }
-      if (!to) { setLoaded({ key, error: new Error(`${target} could not be read${next.errors?.length ? `: ${next.errors.join(" ")}` : "."}`) }); return; }
-      setLoaded({ key, comparison: compareProfiles({ active: from, target: to, label: id => executorLabel(id) }) });
-    }, error => { if (live) setLoaded({ key, error }); });
-    return () => { live = false; };
-  }, [key, api]);
-  return loaded?.key === key ? loaded : undefined;
+export function SaveProfileDialog({ close, save }: { close: () => void; save: (name: string, reason: string) => Promise<void> }) {
+  const { state } = useTaskContext();
+  const profiles = useResource<StrategyRow[]>("strategy.list", {}, undefined, state.features.ops.has("strategy.list"));
+  const [name, setName] = useState(""), [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState<unknown>();
+  const invalid = name === "default" ? "Choose another name. The default profile is protected."
+    : name && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(name) ? "Use lowercase letters, numbers and hyphens, starting with a letter or number."
+    : profiles.data?.some(row => row.name === name) ? "A profile with this name already exists." : "";
+  const submit = async () => {
+    if (!name || invalid || busy) return;
+    setBusy(true); setError(undefined);
+    try { await save(name, reason.trim()); close(); }
+    catch (failure) { setError(failure); }
+    finally { setBusy(false); }
+  };
+  return <Dialog title="Save as new profile" close={() => { if (!busy) close(); }}>
+    <form className="pc-stack pc-stack--normal" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <p>Saves these settings under a new name. Switch to the copy when you want to use it.</p>
+      <Field label="Profile name" error={invalid || undefined}><TextInput autoFocus required maxLength={40} value={name} disabled={busy} onInput={e => setName(e.currentTarget.value)} /></Field>
+      <Field label="What is it for?" help="Optional. Saved with the profile."><TextInput maxLength={500} value={reason} disabled={busy} onInput={e => setReason(e.currentTarget.value)} /></Field>
+      <ErrorMessage error={error} />
+      <div className="u3-actions"><Button variant="ghost" disabled={busy} onClick={close}>Cancel</Button><Button type="submit" busy={busy} disabled={!name || !!invalid}>Save profile</Button></div>
+    </form>
+  </Dialog>;
 }
 
-/**
- * Dispatcher › Profiles: the saved profiles (switch with an explicit button), what switching to one changes
- * compared with the active profile (the shell's side panel, or in page when panels cannot show), creating one from
- * a brief and saving the current settings as a new one.
- */
-export function DispatcherProfiles({ query: route, onActivated, initialData }: { query?: RouteQuery; onActivated?: () => void; initialData?: StrategyRow[] }) {
-  useDispatcherStyles();
-  const { state, api } = useTaskContext(), frame = useFrame();
-  const query = useResource<StrategyRow[]>("strategy.list", {}, initialData), action = useOperation(query.reload);
-  const rows = query.data ?? [];
-  const active = rows.find(row => row.active);
-  const [picked, setPicked] = useState<string>();
-  const compared = rows.find(row => row.name === picked && !row.active) ?? rows.find(row => !row.active);
-  const [building, setBuilding] = useState(false), [brief, setBrief] = useState("");
-  const [saving, setSaving] = useState(false), [name, setName] = useState(""), [about, setAbout] = useState(""), [saveError, setSaveError] = useState<unknown>(), [savingBusy, setSavingBusy] = useState(false);
-  const [trying, setTrying] = useState<string>();
-  const comparison = useComparison(active?.name, compared?.name, JSON.stringify(rows));
-  const canCompare = state.features.ops.has("strategy.preview");
-  const canTry = state.features.ops.has("dispatch.explain") || state.features.ops.has("dispatch.preview");
-  const side = !!frame?.right && !frame.inline;
-  // The comparison belongs in the shell's side panel: open it once there is something to compare (never an empty
-  // panel while the list loads or when only one profile exists).
-  const hasCompare = !!compared;
-  useLayoutEffect(() => { if (hasCompare && frame?.details && !frame.details.open && !frame.inline) frame.details.toggle(); }, [!!frame?.details, hasCompare]);
-  const switchTo = (target: string) => void action.run("strategy.use", { name: target }, () => { setTrying(undefined); onActivated?.(); });
-  const nameError = !name ? "" : !NAME.test(name) ? "Use lowercase letters, numbers and hyphens, starting with a letter or number."
-    : name === "default" ? "default is protected; choose another name." : rows.some(row => row.name === name) ? "A profile with this name exists; choose another name." : "";
-  const saveCurrent = async () => {
-    if (!active || !name || nameError || savingBusy) return;
-    setSavingBusy(true); setSaveError(undefined);
-    try {
-      await api.call("strategy.save", { name, draft: { from: active.name, ...(about.trim() ? { description: about.trim() } : {}) }, reason: about.trim() || "Saved the current settings as a profile" });
-      setSaving(false); setName(""); setAbout(""); query.reload(); setPicked(name);
-    } catch (failure) { setSaveError(failure); } finally { setSavingBusy(false); }
-  };
-  // An agent the snapshot knows by the summary's display name gets its mark.
-  const markFor = (label: string) => state.snapshot?.executors?.find(row => executorLabel(row.id) === label);
-  const about_ = (row: StrategyRow) => row.description && row.description !== row.summary ? row.description : undefined;
-  const changes = comparison?.comparison?.changes ?? [];
+const sections: Record<string, string> = { "Default list": "3 · Default list", "Task-kind lists": "2 · Task-kind lists", Pacing: "4 · Pacing" };
+function Differences({ changes }: { changes: ProfileChange[] }) {
+  return <dl className="pc-hub-diff">{changes.map(change => <div key={change.what} className="pc-hub-diff__row">
+    <dt>{sections[change.what] ?? change.what}</dt><dd><del>{change.from}</del><span aria-label="becomes">→</span>{change.to}</dd>
+  </div>)}</dl>;
+}
 
-  const panel = compared && <section className="pc-hub-compare pc-stack pc-stack--normal" aria-labelledby="profile-compare-h">
-    <SectionHeading id="profile-compare-h">What switching to {compared.name} changes</SectionHeading>
-    <Card tone="sunken" className="pc-hub-compare__card">
-      {about_(compared) && <p className="pc-hub-compare__about">{about_(compared)}</p>}
-      {!active ? <p role="status">No profile is active, so there is nothing to compare with. Switch to a profile first.</p>
-        : !canCompare ? <p className="u3-muted">Update the service to compare profiles before switching.</p>
-        : !comparison ? <p className="u3-muted" role="status">Reading {compared.name}…</p>
-        : comparison.error ? <ErrorMessage error={comparison.error} />
-        : <>
-          {changes.length ? <dl className="pc-hub-diff">{changes.map(change => <div key={change.what} className="pc-hub-diff__row">
-            <dt>{change.what}</dt>
-            <dd><span className="pc-hub-diff__from">{change.from}</span><span className="pc-hub-diff__arrow" role="img" aria-label="becomes"><Icon name="chevron-right" /></span><span className="pc-hub-diff__to">{change.to}</span></dd>
-          </div>)}</dl> : <p>Switching to {compared.name} changes nothing Pacer compares here.</p>}
-          <p className="u3-muted">Unchanged: {joinNames(comparison.comparison!.unchanged)}.</p>
-        </>}
-      <div className="pc-hub-compare__actions">
-        <Button size="sm" variant={changes.length ? "primary" : "secondary"} disabled={!!action.unavailable || action.busy} busy={action.busy} onClick={() => switchTo(compared.name)}>Switch to {compared.name}</Button>
-        {canTry && <Button size="sm" variant="secondary" aria-expanded={trying === compared.name} aria-controls="dispatch-preview"
-          onClick={() => setTrying(trying === compared.name ? undefined : compared.name)}>Try a task with it</Button>}
-      </div>
-    </Card>
-    <p className="u3-muted">Running tasks keep their agent. New tasks use the profile from the moment you switch.</p>
-  </section>;
-
-  return <div className="pc-hub pc-stack pc-stack--section" id="saved-profiles">
-    <div className="pc-hub-intro">
-      <p>A profile stores the planner, pacing, the default and task-kind lists, the choice method, model sizes for each difficulty and each agent's models. Switching changes them together. Repository lists stay as they are.</p>
-      <div className="pc-hub-intro__actions">
-        <Button size="sm" variant="secondary" aria-expanded={building} onClick={() => setBuilding(value => !value)}>Create from a brief</Button>
-        <Button size="sm" variant="secondary" disabled={!active} onClick={() => { setSaving(true); setSaveError(undefined); }}>Save current as a profile</Button>
-      </div>
-    </div>
-    {building && <form className="pc-card pc-stack pc-stack--normal" onSubmit={event => { event.preventDefault(); void action.run("strategy.build", { brief }); }}>
-      <Field label="What should this profile do?"><TextArea value={brief} maxLength={2000} required onInput={event => setBrief(event.currentTarget.value)} /></Field>
-      <div><Button type="submit" disabled={!!action.unavailable || action.busy}>Build profile</Button></div>
-      <p className="u3-muted">Opens a planning session that drafts a profile from your description, or returns a command to run. Nothing is switched until you review it here.</p>
-    </form>}
-    <section className="pc-stack pc-stack--normal" aria-labelledby="profiles-list-h">
-      <SectionHeading id="profiles-list-h">Saved profiles{rows.length ? ` · ${rows.length}` : ""}</SectionHeading>
-      <ResourceState resource={query} empty="No saved profiles yet.">
-        <ul className="pc-hub-profiles">{rows.map(row => {
-          const comparing = row.name === compared?.name, facts = profileRowFacts(row.summary), first = facts?.first ? markFor(facts.first) : undefined;
-          return <li key={row.name} className={["pc-hub-profile", row.active && "pc-hub-profile--active", comparing && "pc-hub-profile--selected"].filter(Boolean).join(" ")}>
-            <span className="pc-setup-icon"><Identicon seed={row.name} /></span>
-            <span className="pc-hub-profile__text">
-              <span className="pc-hub-profile__name"><code>{row.name}</code>{row.active && <Pill tone="good">Active</Pill>}{comparing && <Pill tone="info">Comparing</Pill>}</span>
-              {about_(row) && <span>{about_(row)}</span>}
-              {facts ? <span className="pc-hub-profile__facts">
-                {facts.first && <span className="pc-hub-profile__first">First: {first && <AgentMark agent={markAgent(first.id, first.account)} size={16} labelled={false} />}{facts.first}</span>}
-                <span>Planner keeps {facts.reserve}% back</span>
-                <span>{facts.policy}</span>
-              </span> : <span className="u3-muted">{row.summary}</span>}
-            </span>
-            {!row.active && <span className="pc-hub-profile__actions">
-              {!comparing && canCompare && <Button size="sm" variant="quiet" aria-label={`Compare ${row.name}`} onClick={() => setPicked(row.name)}>Compare</Button>}
-              {!comparing && <Button size="sm" variant="secondary" aria-label={`Switch to ${row.name}`} disabled={!!action.unavailable || action.busy} onClick={() => switchTo(row.name)}>Switch to it</Button>}
-            </span>}
-          </li>;
-        })}</ul>
-      </ResourceState>
-      <Feedback action={action} />
-    </section>
-    <FrameSlot name="right">{side ? panel || (query.data && <section className="pc-hub-compare" aria-label="Compare profiles"><p className="u3-muted">Only one profile is saved. Save the current settings as a profile to compare it with the active one.</p></section>) : null}</FrameSlot>
-    {!side && panel}
-    {trying && <DispatcherPreviewForm query={route ?? { repo: null, scope: null }} draft={{ from: trying }} focusOnMount draftNote={`Uses the ${trying} profile, not the active one.`} title={`Try a task with ${trying}`} />}
-    {saving && <Dialog title="Save current as a profile" close={() => setSaving(false)}>
-      <form className="pc-stack pc-stack--normal" onSubmit={event => { event.preventDefault(); void saveCurrent(); }}>
-        <p className="u3-muted">Saves a copy of the active profile, {active?.name}, under a new name. The active profile stays as it is.</p>
-        <Field label="Profile name" help="Lowercase letters, numbers and hyphens." error={nameError || undefined}><TextInput value={name} maxLength={40} autoFocus required disabled={savingBusy} onInput={event => setName(event.currentTarget.value)} /></Field>
-        <Field label="What is it for?" help="Optional. Shown in the list."><TextInput value={about} maxLength={500} disabled={savingBusy} onInput={event => setAbout(event.currentTarget.value)} /></Field>
-        <ErrorMessage error={saveError} />
-        <div className="u3-actions">
-          <Button variant="ghost" disabled={savingBusy} onClick={() => setSaving(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" busy={savingBusy} disabled={!name || !!nameError || savingBusy}>Save profile</Button>
-        </div>
-      </form>
-    </Dialog>}
+function Comparison({ active, target, repoLists }: { active: string; target: string; repoLists?: number }) {
+  const current = useResource<ProfilePreview>("strategy.preview", { draft: { from: active } });
+  const incoming = useResource<ProfilePreview>("strategy.preview", { draft: { from: target } });
+  if (current.error || incoming.error) return <ErrorMessage error={current.error || incoming.error} />;
+  if (!current.data || !incoming.data) return <p role="status">Reading profiles…</p>;
+  const from = profileSide(current.data), to = profileSide(incoming.data);
+  if (!from || !to) return <p role="alert">{[...(current.data.errors ?? []), ...(incoming.data.errors ?? [])].join(" ") || "The profile settings could not be compared."}</p>;
+  const diff = compareProfiles({ active: from, target: to, label: executorLabel });
+  const modelChanges = diff.changes.filter(c => c.what.endsWith(" models"));
+  const changes = diff.changes.filter(c => !modelChanges.includes(c));
+  const incomingAgents = [...new Set(to.routing.flatMap(rule => rule.executors))];
+  const off = incomingAgents.filter(id => to.facts.switchedOff.includes(id));
+  return <div className="pc-stack pc-stack--compact">
+    {changes.length ? <Differences changes={changes} /> : <p>The compared routing settings match.</p>}
+    {modelChanges.length ? <Disclosure summary={`Models change for ${modelChanges.length} agent${modelChanges.length === 1 ? "" : "s"}`}><Differences changes={modelChanges} /></Disclosure> : <p className="u3-muted">No model changes.</p>}
+    {off.length > 0 && <Pill tone="warn">{off.length} of {incomingAgents.length} listed agents switched off in this profile</Pill>}
+    <p className="u3-muted">{repoLists ?? "All"} {repoLists === 1 ? "repository keeps its list" : "repositories keep their own lists"}. Running tasks keep their agent.</p>
   </div>;
+}
+
+/** Read only visible rows. strategy.show reads saved settings without polling usage or ranking agents. */
+function SavedProfileSummary({ row }: { row: StrategyRow }) {
+  const { state } = useTaskContext();
+  const saved = useResource<{yaml: string}>("strategy.show", { name: row.name }, undefined, state.features.ops.has("strategy.show"));
+  const text = useMemo(() => profileSummary(row.summary, saved.data?.yaml), [row.summary, saved.data?.yaml]);
+  return <p className="u3-muted">{text}</p>;
+}
+
+export function DispatcherProfiles({ onActivated, onCopy, dirty = false, disabled, repoLists, initialData }: {
+  onActivated?: () => void; onCopy?: () => void; dirty?: boolean; disabled?: boolean; repoLists?: number; initialData?: StrategyRow[];
+}) {
+  const { state } = useTaskContext();
+  const query = useResource<StrategyRow[]>("strategy.list", {}, initialData);
+  const action = useOperation(query.reload);
+  const [picked, setPicked] = useState(""), [all, setAll] = useState(false);
+  const [building, setBuilding] = useState(false), [brief, setBrief] = useState("");
+  const rows = [...(query.data ?? [])].sort((a, b) => Number(b.active) - Number(a.active));
+  const active = rows.find(r => r.active);
+  useEffect(() => setPicked(""), [active?.name]);
+  const ops = state.features.ops;
+  return <section className="pc-hub pc-stack pc-stack--normal" aria-labelledby="profiles-list-h">
+    <SectionHeading id="profiles-list-h">Switch profile{query.data && ` · ${rows.length} saved`}</SectionHeading>
+    <div className="pc-hub-intro__actions">
+      {ops.has("strategy.build") && <Button aria-expanded={building} onClick={() => setBuilding(!building)}>Create from a brief</Button>}
+      {onCopy && <Button disabled={disabled} onClick={onCopy}>Save current as a profile</Button>}
+    </div>
+    {building && <form className="pc-stack pc-stack--compact" onSubmit={e => { e.preventDefault(); void action.run("strategy.build", { brief }); }}>
+      <Field label="What should this profile do?"><TextArea required maxLength={2000} value={brief} onInput={e => setBrief(e.currentTarget.value)} /></Field>
+      <Button type="submit" busy={action.busy} disabled={!brief.trim() || !!action.unavailable}>Build profile</Button>
+    </form>}
+    {query.data?.length && !active ? <p>No profile is active, so there is nothing to compare with.</p> : null}
+    <ResourceState resource={query} empty="No saved profiles yet.">
+      <ul className="pc-hub-profiles">{(all ? rows : rows.slice(0, 4)).map(row => <li key={row.name} className={`pc-hub-profile${row.active ? " pc-hub-profile--active" : ""}`}>
+        <div className="pc-hub-profile__name"><code>{row.name}</code>{row.active ? <Pill tone="info">Active</Pill>
+          : <Button variant="quiet" aria-label={`Compare ${row.name}`} aria-expanded={picked === row.name} onClick={() => setPicked(picked === row.name ? "" : row.name)}>Compare</Button>}</div>
+        <SavedProfileSummary row={row} />
+        {!row.active && picked === row.name && <div className="pc-stack pc-stack--compact">
+          {active && ops.has("strategy.preview") ? <Comparison key={active.name + "/" + row.name} active={active.name} target={row.name} repoLists={repoLists} />
+            : <p>Comparison unavailable.</p>}
+          {dirty && <p>Switching discards your unsaved edits. Save them first to keep them.</p>}
+          <div className="pc-hub-compare__actions">{ops.has("strategy.use") && <Button disabled={disabled || !!action.unavailable} busy={action.busy}
+            onClick={() => void action.run("strategy.use", { name: row.name }, () => { setPicked(""); onActivated?.(); })}>Switch to {row.name}</Button>}
+            <Button variant="ghost" onClick={() => setPicked("")}>Close</Button></div>
+        </div>}
+      </li>)}</ul>
+    </ResourceState>
+    {rows.length > 4 && <Button variant="quiet" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer profiles" : `Show ${rows.length - 4} more`}</Button>}
+    <Feedback action={action} />
+  </section>;
 }

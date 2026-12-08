@@ -3195,6 +3195,9 @@ impl<'de> ::serde::Deserialize<'de> for TaskHandBackParamsId {
 ///      "maxLength": 128,
 ///      "minLength": 1
 ///    },
+///    "include_run_steps": {
+///      "type": "boolean"
+///    },
 ///    "limit": {
 ///      "type": "integer",
 ///      "maximum": 200.0,
@@ -3244,6 +3247,8 @@ pub struct TaskListParams {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub executor: ::std::option::Option<TaskListParamsExecutor>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub include_run_steps: ::std::option::Option<bool>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<::std::num::NonZeroU64>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub q: ::std::option::Option<TaskListParamsQ>,
@@ -3260,6 +3265,7 @@ impl ::std::default::Default for TaskListParams {
             all: Default::default(),
             before: Default::default(),
             executor: Default::default(),
+            include_run_steps: Default::default(),
             limit: Default::default(),
             q: Default::default(),
             repo: Default::default(),

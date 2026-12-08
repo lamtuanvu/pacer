@@ -97,7 +97,8 @@ async function serve(home: string, forward: boolean) {
     if (child.exitCode === null) { child.kill("SIGTERM"); await Promise.race([child.exited, Bun.sleep(5000)]); if (child.exitCode === null) { child.kill("SIGKILL"); await child.exited; } }
     return stderr;
   };
-  return { post, stop };
+  const request = (path: string, init: RequestInit = {}) => fetch(`${base}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers }, signal: AbortSignal.timeout(20000) });
+  return { post, request, stop };
 }
 const httpMarkers = (stderr: string) => stderr.split("\n").filter(line => /^native client\.[\w.]+$/.test(line));
 const stdioMarkers = (stderr: string) => stderr.split("\n").filter(line => /^native client\.[\w.]+ \d+$/.test(line)).map(line => line.replace(/ \d+$/, ""));
@@ -348,6 +349,39 @@ test.skipIf(!front)("the control worker loop matches forced forwarding over HTTP
   expect(native.log).toEqual(forwarded.log);
   expect(httpMarkers(native.stderr).length).toBe(native.log.length);
   expect(httpMarkers(forwarded.stderr)).toEqual([]);
+}, 60000);
+
+test.skipIf(!front)("a page enrolls for a canvas, claims a layout report and uploads one over the operation limit through the door", async () => {
+  const home = tempHome(), root = join(home, "design");
+  mkdirSync(root);
+  writeFileSync(join(root, "canvas.json"), JSON.stringify({ v: 1, name: "App", boards: [{ id: "a", file: "a.html", title: "A", x: 0, y: 0, w: 400, h: 300, status: "draft" }] }));
+  writeFileSync(join(root, "a.html"), "<p>a</p>");
+  const service = await serve(home, false);
+  try {
+    const call = async (op: string, params: unknown) => { const reply = await service.post(op, JSON.stringify(params)); return { status: reply.status, ...JSON.parse(reply.body) }; };
+    const id = (await call("canvas.project.open", { path: root })).result.project.id as string;
+    expect(await call("canvas.board.report", { id, board: "a" })).toMatchObject({ error: { code: "unavailable", message: "no_renderer" } });
+    const { client_id, worker_token } = (await call("client.control.enroll", { kind: "app", window: "main", features: [`canvas.report:${id}`] })).result;
+    const asked = call("canvas.board.report", { id, board: "a" });
+    let claimed: any = null;
+    for (let i = 0; i < 100 && !claimed; i++) { claimed = (await call("client.control.claim", { client_id, worker_token })).result; if (!claimed) await Bun.sleep(20); }
+    expect(claimed.action).toEqual({ type: "canvas.report", project: id, view: "base", board: "a", hash: expect.any(String), viewport: { w: 400, h: 300 }, theme: "light", timeout_ms: expect.any(Number) });
+    const element = { selector: "#a", tag: "p", rect: { x: 0, y: 0, w: 10, h: 10.25 }, text: "\u00e9", color: "rgb(0, 0, 0)", background: "rgb(0, 0, 0)", fontFamily: "Arial", fontSize: 16, fontWeight: 400, lineHeight: 19.2,
+      radius: [0, 0, 0, 0], padding: [0, 0, 0, 0], gap: null, overflowX: false, overflowY: false, clipped: false, role: null, name: null, focusable: false, href: null };
+    const body = JSON.stringify({ v: 1, truncated: false, elements: Array.from({ length: 3000 }, () => element) });
+    expect(body.length).toBeGreaterThan(2 * 256 * 1024);
+    const upload = (worker: string, sent: string) => service.request(`/v3/canvas/report/${claimed.request_id}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Pacer-Client-Worker": worker }, body: sent });
+    expect((await upload(T, "{}")).status).toBe(403);
+    expect((await service.request(`/v3/canvas/report/${claimed.request_id}`, { method: "POST", headers: { Authorization: "Bearer wrong", "X-Pacer-Client-Worker": worker_token }, body: "{}" })).status).toBe(401);
+    expect((await upload(worker_token, " ".repeat(2 * 1024 * 1024 + 1))).status).toBe(413);
+    expect((await upload(worker_token, body)).status).toBe(200);
+    expect((await call("client.control.complete", { request_id: claimed.request_id, worker_token, result: {} })).status).toBe(200);
+    const { result } = await asked;
+    expect(result).toEqual({ path: expect.stringContaining(join(".pacer", "canvas", "reports", id, "a")), truncated: false, elements: 3000 });
+    expect(JSON.parse(readFileSync(result.path, "utf8")).elements[0]).toEqual(element);
+    const markers = httpMarkers(await service.stop());
+    for (const op of ["enroll", "claim", "complete"]) expect(markers).toContain(`native client.control.${op}`);
+  } finally { await service.stop(); rmSync(home, { recursive: true, force: true }); }
 }, 60000);
 
 test.skipIf(!front)("values serde cannot repeat exactly are answered by Core", async () => {

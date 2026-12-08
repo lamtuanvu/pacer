@@ -37,7 +37,8 @@ import {
 } from "../workflow/schema";
 import { requireStepWorker } from "../workflow/step-identity";
 import { type SpawnRunner } from "../tasks/api";
-import { orchestratorTaskIdForGrant, verifyRunGrant } from "../workflow/run-grant";
+import { readTask } from "../tasks/store";
+import { callerRunParticipant, canReadRun, includeRunDecisions, orchestratorTaskIdForGrant, runReadDenial, verifyRunGrant } from "../workflow/run-grant";
 import { PLANNERS } from "../config/strategy";
 import { callerParticipant, localHuman } from "../messaging/participants";
 import { publish } from "../link/publish";
@@ -50,13 +51,30 @@ import { markRunSeen, storeRunSummary } from "../workflow/summary";
 const op = <P extends z.ZodTypeAny>(def: OpDef<P>) => def as unknown as OpDef;
 
 /** Workflow and run operations are for the person and the planner; an executor's
- *  only frame operation is step.result. A run-grant caller is never a person
+ *  only frame writes are step.result and step.artifact. A run-grant caller is never a person
  *  caller (use run.decide / run.choose). assertCallerCanInvoke answers the same
  *  way for CLI paths, so every transport refuses with one text. */
 function assertPersonCaller(ctx: Ctx): void {
   if (ctx.env.PACER_RUN_GRANT) throw new CoreError("not_allowed", "A run grant cannot call person-only workflow operations");
   if (isOrchestratorSession(ctx)) throw new CoreError("not_allowed", WORKFLOW_OPS_REFUSAL);
   if (isExecutorSession(ctx)) throw new CoreError("not_allowed", WORKFLOW_OPS_REFUSAL);
+}
+
+/** Decision reasons stay with the person. The same verified principal that authorized the read. */
+function includeDecisions(ctx: Ctx): boolean {
+  return includeRunDecisions(ctx);
+}
+
+/** Person, or a live grant / resolved participant. Ordinary executors keep the person-only refusal. */
+function assertRunReader(ctx: Ctx): void {
+  if (ctx.env.PACER_RUN_GRANT) {
+    if (!verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT)) {
+      throw new CoreError("not_allowed", "Expired or revoked run grant");
+    }
+    return;
+  }
+  if (callerRunParticipant(ctx)) return;
+  assertPersonCaller(ctx);
 }
 
 /** step.result identity: the step's worker, or a live run-grant whose task is a step of the grant's run. */
@@ -158,7 +176,7 @@ function definitionErrors(sourceText: string): { def?: WorkflowDef; errors: Work
 
 export const workflowOps: Record<string, OpDef> = {
   "workflow.validate": op({ ...OP_SCHEMAS["workflow.validate"], handler: (ctx, p) => {
-      assertPersonCaller(ctx);
+      assertRunReader(ctx);
       const { errors } = definitionErrors(p.source);
       return { ok: errors.length === 0, errors };
     } }),
@@ -172,7 +190,7 @@ export const workflowOps: Record<string, OpDef> = {
       return addDefinition(ctx, def, p.source);
     } }),
   "workflow.list": op({ ...OP_SCHEMAS["workflow.list"], handler: ctx => {
-      assertPersonCaller(ctx);
+      assertRunReader(ctx);
       return listDefinitions(ctx);
     } }),
   "run.start": op({ ...OP_SCHEMAS["run.start"], handler: async (ctx, p, deps) => {
@@ -203,19 +221,22 @@ export const workflowOps: Record<string, OpDef> = {
       }, spawn, engine);
     } }),
   "run.get": op({ ...OP_SCHEMAS["run.get"], handler: (ctx, p) => {
-      // R3-I2: grants may read their own run (CLI sync/publish fetch expect_rev via run.get).
-      // Foreign/unknown ids refuse with the same text so a grant cannot probe other runs.
-      if (ctx.env.PACER_RUN_GRANT) {
-        const grant = verifyRunGrant(ctx, ctx.env.PACER_RUN_GRANT);
-        if (!grant || rootRunId(ctx, p.id) !== grant.runId) {
-          throw new CoreError("not_found", `unknown run ${p.id}`);
-        }
-      } else {
-        assertPersonCaller(ctx);
+      // Own-tree grants and resolved participants may read. A run they may not
+      // read looks the same as an unknown id. Decisions stay person-only.
+      assertRunReader(ctx);
+      if (!canReadRun(ctx, p.id) && (ctx.env.PACER_RUN_GRANT || callerRunParticipant(ctx))) {
+        throw runReadDenial(ctx, p.id) ?? new CoreError("not_found", `unknown run ${p.id}`);
       }
       const run = getRun(ctx, p.id);
       if (!run) throw new CoreError("not_found", `unknown run ${p.id}`);
-      const steps = stepsOfRun(ctx, p.id);
+      const steps = stepsOfRun(ctx, p.id).map(step => {
+        const route = step.taskId ? readTask(ctx, step.taskId)?.toolRoute : undefined;
+        if (!route) return step;
+        return {
+          ...step,
+          routing: { chosen: route.chosen, why: route.why, missing: route.missing, qualified: route.qualified },
+        };
+      });
       // Additive graph projection for clients (TUI tree): types + edges from the
       // exact stored definition only — never fall back to another version's graph
       // (clients render a flat startedAt order when the exact def is missing).
@@ -270,14 +291,16 @@ export const workflowOps: Record<string, OpDef> = {
         graphs: listGraphSummaries(ctx, p.id),
         artifacts: listArtifacts(ctx, p.id),
         // Person-only: the decision log with reasons (the app run view's conversation rail).
-        ...(ctx.env.PACER_RUN_GRANT ? {} : { decisions: listDecisions(ctx, p.id) }),
+        ...(includeDecisions(ctx) ? { decisions: listDecisions(ctx, p.id) } : {}),
         ...(definition ? { definition } : {}),
         ...(pendingApproval ? { pendingApproval } : {}),
       };
     } }),
   "run.list": op({ ...OP_SCHEMAS["run.list"], handler: (ctx, p) => {
-      assertPersonCaller(ctx);
-      return listRuns(ctx, p.status as RunStatus | undefined);
+      assertRunReader(ctx);
+      const rows = listRuns(ctx, p.status as RunStatus | undefined);
+      if (!ctx.env.PACER_RUN_GRANT && !ctx.env.PACER_WORK_GRANT && !callerRunParticipant(ctx)) return rows;
+      return rows.filter(run => canReadRun(ctx, run.id));
     } }),
   "run.answer": op({ ...OP_SCHEMAS["run.answer"], handler: async (ctx, p, deps) => {
       assertPersonCaller(ctx);

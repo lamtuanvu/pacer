@@ -108,6 +108,13 @@ export interface TaskResult {
   executor: string | null;
   model: string | null;
   report: string;
+  /**
+   * The runner set this from the attempt's own stdout and stderr when a native resume
+   * was refused. Settlement must not infer that from `report`, which can drop stderr.
+   */
+  resumeRejected?: boolean;
+  /** Set when one caller has claimed the same-turn handover for this refusal. */
+  resumeClaim?: string;
   backend: string;
   worktree?: string;
   brokenExecutor?: string;

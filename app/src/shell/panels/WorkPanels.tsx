@@ -32,10 +32,16 @@ import {
   useTaskContext,
 } from "../../screens/task-shared";
 import { withQuery, type RouteQuery } from "../../router";
+import { visibleOnOrdinarySurface } from "@pacer/view-model/workflow/ordinary-visibility";
 import { FrameSlot, useFrame } from "../slots";
 import styles from "./work-panels.css" with { type: "text" };
 
 const styled = new WeakSet<Document>();
+
+/** Ordinary work for the inspector fallback and the repository counts. Run steps and engine rows stay on the run. */
+export function ordinaryPanelTasks<T extends { runStep?: boolean; engineOwned?: boolean; kind?: string | null }>(tasks: readonly T[]): T[] {
+  return tasks.filter(task => visibleOnOrdinarySurface(task));
+}
 const panelButtonStyle = {
   width: "var(--size-24)",
   height: "var(--size-24)",
@@ -339,7 +345,8 @@ export function WorkPanels({
     styled.add(document);
   }, []);
   if (!snapshot) return null;
-  const scoped = snapshot.tasks.filter(
+  const ordinary = ordinaryPanelTasks(snapshot.tasks);
+  const scoped = ordinary.filter(
     (task) => !query.repo || task.repo?.key === query.repo,
   );
   const id =
@@ -449,7 +456,7 @@ export function WorkPanels({
               <span className="pc-work-panel-row__name mono">{repo.label}</span>
               <span className="pc-work-panel-caption">
                 {
-                  snapshot.tasks.filter((task) => task.repo?.key === repo.key)
+                  ordinary.filter((task) => task.repo?.key === repo.key)
                     .length
                 }
               </span>

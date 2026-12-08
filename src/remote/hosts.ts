@@ -98,7 +98,7 @@ export async function detail(ctx: Ctx, alias: string): Promise<HostDetail> {
     return t.run?.host === alias && t.state === "done" && at >= ctx.now - 7 * 86400 && at <= ctx.now;
   });
   return { ...row, checkedAt: stored?.at ?? null, reachableAt: readHostReachability(ctx, host)?.at ?? null,
-    facts: stored?.facts ?? null, checks, executors: buildExecutors(await computeStatus({...ctx,readOnly:true},loadStrategy(ctx)),loadStrategy(ctx),snapshotTasks(ctx,listActiveAndRecentTasks(ctx)),ctx.now,ctx).filter(e=>e.host===alias),
+    facts: stored?.facts ?? null, checks, executors: buildExecutors(await computeStatus({...ctx,readOnly:true},loadStrategy(ctx)),loadStrategy(ctx),snapshotTasks(ctx,listActiveAndRecentTasks(ctx),{includeRunSteps:true}),ctx.now,ctx).filter(e=>e.host===alias),
     doneThisWeek: { done: done.length, accepted: done.filter(t => t.review?.accepted).length },
     repos: Object.entries(host.repos).map(([key, path]) => {
       const checkout = checks.find(c => c.name === `checkout ${key}`), identity = checks.find(c => c.name === `identity ${key}`);
