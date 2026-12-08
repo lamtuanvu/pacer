@@ -36,20 +36,28 @@ Discuss significant changes in an issue first. Keep pull requests focused, expla
 
 CI runs `bun scripts/gate/m3.ts --ratchet --against <base>` on every pull request and push to main. It measures the
 TypeScript and bridge dependencies M3 removes (see `bun run gate:m3 --report`) on the merge-base tree and on your
-branch with the same code, and fails when a ratcheted row is higher on your branch. Lower or equal is fine and
-needs no file update. A failure lists the new hits as `file:line`; `forward_terms` and `forward_unclassified` count
-the places where a router hands an operation to TypeScript, so moving a forward into a helper or another file
-raises one of them. An ERROR row means a gate input is missing or unreadable, which is never a lower count.
+branch with the same code, and fails when an enforced row is higher on your branch. Lower or equal is fine and
+needs no file update. A failure lists the new hits as `file:line`.
 
-If a change must raise a row on purpose, add a git trailer to a commit in the pull request:
+Enforced rows (printed at the top of the output): `selective`, `proxy_forward`, `internal_http`, `internal_stdio`,
+`stdio_ts_methods`, `core_bridge_sync`, `exec_core`, `cli_case`, `cli_extra`, `core_child_spawn`, `bundled_ts`,
+`app_src_imports`, `consumer_src_imports`, `build_rs_src`, `release_pacer_core`, `ts_service_timers`. An ERROR row
+means a gate input is missing or unreadable (for example the two ledger layouts disagree), never a lower count.
+
+Reported only, never failing: `forward_terms` and `forward_unclassified` (a name-matched Rust text heuristic that is
+known to undercount on duplicate function names, glob imports of `proxy` and Core writers bound via `.lock()`; ratchet
+them with `--ratchet-heuristic`), and the TypeScript rows `src_ts_lines` and `catalog_unregistered` (`--ratchet-ts`).
+
+If a change must raise an enforced row on purpose, put a trailer in a commit message in the pull request:
 
 ```text
 M3-Ratchet-Raise: <row> <n> <reason>
 ```
 
-`<row>` is the row id, `<n>` is an integer from 1 to 50 (the most the row may rise, summed over trailers) and the
-reason is mandatory; the gate prints every accepted raise. The TypeScript rows `src_ts_lines` and
-`catalog_unregistered` are reported but not ratcheted yet.
+`<row>` is the row id, `<n>` is an integer from 1 to 50 and the reason is mandatory. The totals of all trailers for a
+row are capped at 50 across the pull request, and the gate prints every accepted raise. On the pull request the line
+must be in the trailer block at the end of a commit message; after a squash merge the push run also accepts it
+anywhere in the squashed message.
 
 ## Developer Certificate of Origin
 

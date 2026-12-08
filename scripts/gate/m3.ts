@@ -25,11 +25,17 @@ export interface Row { id: RowId; label: string; count: number; hits: Hit[]; abs
 
 /** TypeScript rows are reported but only ratcheted with `--ratchet-ts` (a maintainer decision is pending). */
 export const TS_ROWS: RowId[] = ["src_ts_lines", "catalog_unregistered"];
+/**
+ * Rows measured by a Rust text heuristic (name-matched; known to undercount on duplicate fn names, glob imports of
+ * `proxy` and Core writers bound via `.lock()`). Reported, not ratcheted, unless `--ratchet-heuristic`.
+ * The enforced forwarding measures are `selective` and `proxy_forward`.
+ */
+export const HEURISTIC_ROWS: RowId[] = ["forward_terms", "forward_unclassified"];
 
 const LABELS: Record<RowId, string> = {
   selective: "Selective operations in the M2 ledger",
-  forward_terms: "router terms that hand an operation to TypeScript (omissions listed below the table)",
-  forward_unclassified: "forward and Core-unavailable sites in crates/server outside the two doors",
+  forward_terms: "HEURISTIC, reported only: router terms that hand an operation to TypeScript (omissions listed below the table)",
+  forward_unclassified: "HEURISTIC, reported only: forward and Core-unavailable sites in crates/server outside the two doors",
   proxy_forward: "proxy::forward call sites in Rust",
   internal_http: "distinct /_internal HTTP routes in src/serve/http.ts",
   internal_stdio: "distinct _internal stdio methods in src/api/stdio.ts",
@@ -67,7 +73,10 @@ export const FORWARD_TERMS_NOTE =
   "`forward_terms` counts the guards of the HTTP and stdio routers only. It does not count scoped_work, AuthKind::Task, "
   + "AuthKind::Preview, forward_events, forward_log_follow, PACER_FORWARD_OPS, the app-page and unknown-route fallbacks, "
   + "or the `*_bridge` and HttpEffects bridges. Sites outside the two doors are the `forward_unclassified` row. "
-  + "Function pointers, `pub use` re-exports and functions whose name is defined twice are not followed.";
+  + "Function pointers, `pub use` re-exports and functions whose name is defined twice are not followed. "
+  + "Both forwarding rows are a name-matched text heuristic, known to undercount on duplicate fn names, glob imports of `proxy` "
+  + "and Core writers bound via `.lock()`: they are reported, not ratcheted (`--ratchet-heuristic` ratchets them). "
+  + "The enforced forwarding measures are `selective` and `proxy_forward`.";
 
 interface Counted { hits: Hit[]; count: number; absent?: boolean }
 interface Named extends Hit { name: string }
@@ -172,6 +181,17 @@ function selective(root: string): Counted {
         const label = String(op.name);
         const index = lines.findIndex(line => line.includes(`"name": ${JSON.stringify(label)}`));
         hits.push({ file, line: index + 1, text: label });
+      }
+    }
+    const md = readText(root, LEDGER);
+    if (md !== null) {
+      const declared = selectiveDeclared(root);
+      const line = md.split("\n").find(l => l.startsWith("Selective operations:"));
+      const listed = line === undefined ? null : [...line.matchAll(/`[^`]+`/g)].length;
+      for (const [what, n] of [["states Selective: **N**", declared], ["lists Selective operations", listed]] as const) {
+        if (n !== null && n !== hits.length) {
+          throw new GateError(`selective: ${LEDGER} ${what} as ${n} but ${LEDGER_DIR}/ holds ${hits.length} selective operations; the two ledger layouts disagree`);
+        }
       }
     }
     return perHit(hits);
@@ -523,7 +543,14 @@ export function parseRaises(values: string): Raise[] {
   return out;
 }
 
-export interface RatchetOptions { raises?: Raise[]; includeTs?: boolean }
+export interface RatchetOptions { raises?: Raise[]; includeTs?: boolean; includeHeuristic?: boolean }
+
+export const MAX_RAISE_PER_ROW = 50;
+
+/** The `M3-Ratchet-Raise:` lines anywhere in one commit message (a squash merge can leave a trailer mid-body), as trailer values. */
+export function raiseValuesFromBody(message: string): string {
+  return message.split("\n").flatMap(l => (/^M3-Ratchet-Raise:[ \t]+(.*)$/.exec(l) ? [l.replace(/^M3-Ratchet-Raise:[ \t]+/, "")] : [])).join("\n");
+}
 
 /** Per-hit growth of `row` over `base`, as `+` diagnostic lines (the last hits of a key whose multiplicity rose). */
 function growth(row: Row, base: Row): string[] {
@@ -552,10 +579,19 @@ export function compareRows(head: Row[], base: Row[], root: string, options: Rat
   const lines: string[] = [];
   let failed = false;
   const raises = options.raises ?? [];
+  const enforced = head.map(r => r.id).filter(id =>
+    (options.includeTs || !TS_ROWS.includes(id)) && (options.includeHeuristic || !HEURISTIC_ROWS.includes(id)));
+  lines.push(`ratcheted rows (${enforced.length}): ${enforced.join(", ")}`);
   for (const row of head) {
-    if (row.error) { failed = true; lines.push(`FAIL \`${row.id}\`: ${row.error}`); continue; }
+    const exempt = (TS_ROWS.includes(row.id) && !options.includeTs) || (HEURISTIC_ROWS.includes(row.id) && !options.includeHeuristic);
     const before = base.find(r => r.id === row.id);
-    const exempt = TS_ROWS.includes(row.id) && !options.includeTs;
+    if (exempt) {
+      const heuristic = HEURISTIC_ROWS.includes(row.id) ? " (heuristic)" : "";
+      if (row.error) lines.push(`warning \`${row.id}\`${heuristic}: ${row.error}`);
+      else lines.push(`reported \`${row.id}\`${heuristic}: ${row.count}${before && !before.error && !before.absent ? ` (base ${before.count})` : ""}, not ratcheted`);
+      continue;
+    }
+    if (row.error) { failed = true; lines.push(`FAIL \`${row.id}\`: ${row.error}`); continue; }
     if (row.id === "selective" && row.absent && before && !before.absent && !before.error) {
       failed = true;
       lines.push("FAIL `selective`: the ledger inputs exist on the base and are missing on HEAD; that is not a lower count");
@@ -566,14 +602,13 @@ export function compareRows(head: Row[], base: Row[], root: string, options: Rat
       lines.push(`not comparable \`${row.id}\`: ${row.count} on HEAD, ${before?.error ? `base is broken (${before.error})` : "the base tree lacks its inputs"}`);
       continue;
     }
-    if (exempt) { lines.push(`reported \`${row.id}\`: ${row.count} (base ${before.count}), not ratcheted`); continue; }
     if (row.count <= before.count) {
       if (row.count < before.count) lines.push(`lower \`${row.id}\`: ${row.count} < base ${before.count}; nothing to update`);
       continue;
     }
     const rise = row.count - before.count;
     const allowed = raises.filter(r => r.row === row.id);
-    const max = allowed.reduce((sum, r) => sum + r.max, 0);
+    const max = Math.min(MAX_RAISE_PER_ROW, allowed.reduce((sum, r) => sum + r.max, 0));
     if (rise <= max) {
       lines.push(`accepted raise \`${row.id}\`: +${rise} of at most ${max} (${allowed.map(r => r.reason).join("; ")})`);
     } else {
@@ -584,7 +619,7 @@ export function compareRows(head: Row[], base: Row[], root: string, options: Rat
   }
   for (const id of new Set(raises.map(r => r.row))) {
     const mine = raises.filter(r => r.row === id);
-    lines.push(`raise trailers \`${id}\`: cumulative +${mine.reduce((sum, r) => sum + r.max, 0)} allowed (${mine.map(r => `${r.max}: ${r.reason}`).join("; ")})`);
+    lines.push(`raise trailers \`${id}\`: cumulative +${Math.min(MAX_RAISE_PER_ROW, mine.reduce((sum, r) => sum + r.max, 0))} allowed (cap ${MAX_RAISE_PER_ROW}) (${mine.map(r => `${r.max}: ${r.reason}`).join("; ")})`);
   }
   const mismatch = selectiveMismatch(root, head);
   if (mismatch) { failed = true; lines.push(`FAIL \`selective\`: ${mismatch}`); }
@@ -611,8 +646,12 @@ function ratchetAgainst(root: string, ref: string, rows: Row[], options: Ratchet
     const untar = Bun.spawnSync(["tar", "-x", "-C", dir], { stdin: archive.stdout, stderr: "pipe" });
     if (untar.exitCode !== 0) { console.error(`gate:m3 --ratchet: tar failed: ${untar.stderr.toString().trim()}`); return 2; }
     const base = collect(dir);
-    const trailers = git(root, ["log", "--format=%(trailers:key=M3-Ratchet-Raise,valueonly,unfold)", `${mergeBase.out}..HEAD`]);
-    const raises = parseRaises(trailers.out);
+    const range = `${mergeBase.out}..HEAD`;
+    // On the push path (one commit, a squash merge) a trailer of a non-final commit sits mid-body: accept it anywhere there.
+    const single = ref === "HEAD~1" && git(root, ["rev-list", "--count", range]).out === "1";
+    const raises = parseRaises(single
+      ? raiseValuesFromBody(git(root, ["log", "-1", "--format=%B", "HEAD"]).out)
+      : git(root, ["log", "--format=%(trailers:key=M3-Ratchet-Raise,valueonly,unfold)", range]).out);
     const result = compareRows(rows, base, root, { ...options, raises });
     console.log(`base: ${mergeBase.out} (merge-base of HEAD and ${ref})`);
     console.log(result.lines.join("\n"));
@@ -623,8 +662,8 @@ function ratchetAgainst(root: string, ref: string, rows: Row[], options: Ratchet
 }
 
 const MODES = ["--report", "--check", "--json", "--ratchet"];
-const FLAGS = ["--verbose", "--ratchet-ts"];
-const USAGE = "usage: bun scripts/gate/m3.ts [--report | --check | --json | --ratchet --against <ref> [--ratchet-ts]] [--verbose] [--root <dir>]";
+const FLAGS = ["--verbose", "--ratchet-ts", "--ratchet-heuristic"];
+const USAGE = "usage: bun scripts/gate/m3.ts [--report | --check | --json | --ratchet --against <ref> [--ratchet-ts] [--ratchet-heuristic]] [--verbose] [--root <dir>]";
 
 /** Removes `flag <value>` from argv; `value` is null when the flag is absent and undefined when its value is missing. */
 function takeValue(argv: string[], flag: string): { rest: string[]; value: string | null | undefined } {
@@ -647,7 +686,7 @@ export function main(argv: string[]): number {
   const modes = rest.filter(arg => MODES.includes(arg));
   if (modes.length > 1 || rest.some(arg => !FLAGS.includes(arg) && !MODES.includes(arg))) { console.error(USAGE); return 2; }
   const mode = modes[0] ?? "--report";
-  if ((mode === "--ratchet") !== (against.value !== null) || (rest.includes("--ratchet-ts") && mode !== "--ratchet")) {
+  if ((mode === "--ratchet") !== (against.value !== null) || ((rest.includes("--ratchet-ts") || rest.includes("--ratchet-heuristic")) && mode !== "--ratchet")) {
     console.error(USAGE);
     return 2;
   }
@@ -655,7 +694,7 @@ export function main(argv: string[]): number {
   const rootDir = root.value !== null ? resolve(root.value) : REPO_ROOT;
   const rows = collect(rootDir);
   if (mode === "--ratchet") {
-    return ratchetAgainst(rootDir, against.value!, rows, { includeTs: rest.includes("--ratchet-ts") });
+    return ratchetAgainst(rootDir, against.value!, rows, { includeTs: rest.includes("--ratchet-ts"), includeHeuristic: rest.includes("--ratchet-heuristic") });
   }
   if (mode === "--json") console.log(JSON.stringify(rows, null, 2));
   else console.log(renderReport(rows, rest.includes("--verbose")));

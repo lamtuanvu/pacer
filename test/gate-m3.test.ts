@@ -4,7 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { tmpDir } from "./helpers";
 import { maskRust } from "../scripts/gate/forward-terms";
 import {
-  collect, compareRows, main, parseRaises, renderReport, rustNonTest, selectiveDeclared, selectiveMismatch, type RowId,
+  collect, compareRows, main, parseRaises, raiseValuesFromBody, renderReport, rustNonTest, selectiveDeclared, selectiveMismatch, type RowId,
 } from "../scripts/gate/m3";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "gate-m3");
@@ -228,13 +228,20 @@ test("selective counts status selective across the generated ledger directory", 
     "docs/testing/m2-ledger/a.json": area("a", ["native", "selective", "selective"]),
     "docs/testing/m2-ledger/b.json": area("b", ["selective", "native"]),
     "docs/testing/m2-ledger/notes.txt": "selective",
-    "docs/testing/m2-ledger.md": "Selective: **99**.\n\nSelective operations: `x`.\n",
   });
   const row = rowOf(root, "selective");
   expect(row.count).toBe(3);
   expect(row.hits.map(h => h.text)).toEqual(["a.op1", "a.op2", "b.op0"]);
   expect(row.hits[0]).toMatchObject({ file: "docs/testing/m2-ledger/a.json", line: 11 });
   expect(selectiveMismatch(root, collect(root))).toBeNull();
+  // Both layouts present: the md figure and list must agree with the directory.
+  const files = { "docs/testing/m2-ledger/a.json": area("a", ["selective", "native"]) };
+  const agree = tree({ ...files, "docs/testing/m2-ledger.md": "Selective: **1**.\n\nSelective operations: `a.op0`.\n" });
+  expect(rowOf(agree, "selective").error).toBeUndefined();
+  const stated = tree({ ...files, "docs/testing/m2-ledger.md": "Selective: **99**.\n" });
+  expect(rowOf(stated, "selective").error).toContain("layouts disagree");
+  const listed = tree({ ...files, "docs/testing/m2-ledger.md": "Selective operations: `x`, `y`.\n" });
+  expect(rowOf(listed, "selective").error).toContain("layouts disagree");
   const broken = tree({ "docs/testing/m2-ledger/a.json": "{" });
   expect(rowOf(broken, "selective").error).toContain("not valid JSON");
 });
@@ -500,11 +507,46 @@ test("--ratchet --against ignores a raise line that is not in the trailer block"
   expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
 });
 
-test("--ratchet --against fails on a door error and ignores TS rows unless --ratchet-ts", () => {
+test("--ratchet --against reports TS and heuristic rows; --ratchet-ts and --ratchet-heuristic enforce them", () => {
   const root = repo();
   commit(root, "ts grows", { "src/a.ts": "a\nb\n" });
   expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
   expect(main(["--ratchet", "--ratchet-ts", "--against", "main", "--root", root])).toBe(1);
+  // A door error is a warning for the heuristic rows unless they are ratcheted.
   commit(root, "half a router", { "crates/server/src/serve/mod.rs": FWD });
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
+  expect(main(["--ratchet", "--ratchet-heuristic", "--against", "main", "--root", root])).toBe(1);
+});
+
+test("heuristic rows rising do not fail --ratchet but fail with --ratchet-heuristic", () => {
+  const root = repo();
+  commit(root, "doors", { "crates/server/src/serve/mod.rs": HTTP, "crates/server/src/stdio_proxy.rs": STDIO });
+  git(root, "branch", "-f", "main", "HEAD");
+  commit(root, "another gate", {
+    "crates/server/src/stdio_proxy.rs": STDIO.replace("!crate::native::b_gate(&c)", "!crate::native::b_gate(&c) && !crate::native::c_gate(&c)"),
+  });
+  expect(count(root, "forward_terms")).toBeGreaterThan(0);
+  expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(0);
+  expect(main(["--ratchet", "--ratchet-heuristic", "--against", "main", "--root", root])).toBe(1);
+  const out = compareRows(
+    [row("forward_terms", 3), row("proxy_forward", 1)], [row("forward_terms", 2), row("proxy_forward", 1)], tmpDir(),
+  ).lines.join("\n");
+  expect(out).toContain("ratcheted rows (");
+  expect(out).not.toContain("forward_terms, ");
+  expect(out).toContain("reported `forward_terms` (heuristic): 3 (base 2), not ratcheted");
+});
+
+test("the cumulative raise total per row is capped at 50", () => {
+  const raises = [{ row: "exec_core" as RowId, max: 40, reason: "a" }, { row: "exec_core" as RowId, max: 40, reason: "b" }];
+  expect(compareRows([row("exec_core", 61)], [row("exec_core", 0)], tmpDir(), { raises }).failed).toBe(true);
+  expect(compareRows([row("exec_core", 50)], [row("exec_core", 0)], tmpDir(), { raises }).failed).toBe(false);
+});
+
+test("a squash message with a mid-body raise is accepted on the push path only", () => {
+  const squash = "feat: x (#1)\n\n* first commit\n\nM3-Ratchet-Raise: ts_service_timers 1 squashed reason\n\n* second commit\n\nSigned-off-by: t <t@example.invalid>\n";
+  expect(parseRaises(raiseValuesFromBody(squash))).toEqual([{ row: "ts_service_timers", max: 1, reason: "squashed reason" }]);
+  const root = repo();
+  commit(root, squash, { "src/serve/http.ts": "setInterval(a, 1);\nnew Worker(u);\n" });
+  expect(main(["--ratchet", "--against", "HEAD~1", "--root", root])).toBe(0);
   expect(main(["--ratchet", "--against", "main", "--root", root])).toBe(1);
 });
