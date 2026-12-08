@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ModelRecord, TierTargets } from "../src/dispatch/types";
 import { fallbackTier } from "../src/dispatch/tier-fallback";
+import { stringifyStrategyYaml } from "../src/strategy/yaml";
 import { canTakeWork, compareProfiles, isRankable, joinNames, listAvailability, overviewModel, profileFacts, listWarnings, repositoryGroups, profileSummary, profileRowFacts, profileSide, rulesSummary, type HubAgent, type ProfilePreview } from "../app/src/model/dispatcher-hub";
 
 const targets: TierTargets = { simple: "small", standard: "medium", complex: "frontier" };
@@ -131,8 +132,8 @@ test("repository lists count who is taking work; Skipped, Off and Cannot take wo
   expect(listAvailability(["a"], people)).toMatchObject({ text: "1 of 1 can take work", tone: "good" });
 });
 
-// Profiles read the YAML strategy.preview returns (Bun.YAML.stringify(raw, null, 2) in src/strategy/service.ts).
-const yaml = (raw: Record<string, unknown>) => Bun.YAML.stringify(raw, null, 2);
+// Profiles read the YAML strategy.preview returns (stringifyStrategyYaml in src/strategy/yaml.ts).
+const yaml = (raw: Record<string, unknown>) => stringifyStrategyYaml(raw);
 const base = { planner: "claude-code", pacing: { policy: "priority", planner_reserve: 15 }, routing: [{ kinds: ["docs"], executors: ["codex", "cursor"] }, { executors: ["codex", "cursor"] }],
   runners: { "claude-code": { models: [{ id: "opus", tier: "frontier" }, { id: "sonnet", tier: "medium" }] } } };
 const side = (raw: Record<string, unknown>, ranking: string[] = ["codex", "cursor"]) => profileSide({ ok: true, yaml: yaml(raw), ranking: { current: [], draft: ranking }, routing: { current: [], draft: raw.routing as never } })!;

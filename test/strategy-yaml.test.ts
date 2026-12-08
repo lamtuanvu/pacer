@@ -19,6 +19,11 @@ describe("stringifyStrategyYaml", () => {
   ];
   for (const [name, value, yaml] of cases) test(name, () => expect(stringifyStrategyYaml(value)).toBe(yaml));
 
+  test("special numbers and escaped strings", () => {
+    expect(stringifyStrategyYaml({ z: -0, nan: NaN, inf: Infinity, ninf: -Infinity, big: 1e21, ml: "a\nb", u: "x\u2028y" }))
+      .toBe("z: -0\nnan: .nan\ninf: .inf\nninf: -.inf\nbig: 1e+21\nml: \"a\\nb\"\nu: \"x\\Ly\"\n");
+  });
+
   test("round-trips through the parser", () => {
     for (const [, value] of cases) expect(Bun.YAML.parse(stringifyStrategyYaml(value))).toEqual(value);
   });
