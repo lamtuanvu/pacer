@@ -328,6 +328,13 @@ pub struct Upload {
 /// [`Upload::finish`] once the stream ends.
 pub fn begin_upload(mut store: TaskStore, now: f64, input: UploadInput<'_>) -> Result<Upload> {
     let home = store.home.clone();
+    // `requireDraft` comes first (src/attachments/store.ts): a missing draft is
+    // a 404 and nothing, not even the private directory, is created for it.
+    {
+        let db = store.connection().map_err(internal)?;
+        ensure(db)?;
+        require_draft(db, input.draft_id, now)?;
+    }
     if !valid_batch(input.batch_id)
         || input.name.chars().count() > 4096
         || input.mime.chars().count() > 128
@@ -341,8 +348,6 @@ pub fn begin_upload(mut store: TaskStore, now: f64, input: UploadInput<'_>) -> R
     let temp = PathBuf::from(format!("{}.upload", path.to_string_lossy()));
     {
         let db = store.connection().map_err(internal)?;
-        ensure(db)?;
-        require_draft(db, input.draft_id, now)?;
         immediate(db, |db| {
             let count: i64 = db
                 .query_row(
@@ -617,6 +622,20 @@ mod tests {
         (dir, store)
     }
 
+    fn store_with_draft(id: &str) -> (tempfile::TempDir, TaskStore) {
+        let (dir, mut store) = store();
+        ensure_schema(&mut store).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO attachment_drafts VALUES(?,?,NULL)",
+                params![id, 100.0],
+            )
+            .unwrap();
+        (dir, store)
+    }
+
     #[test]
     fn missing_draft_creates_schema_and_reads_none() {
         let (_dir, mut store) = store();
@@ -661,6 +680,43 @@ mod tests {
         assert_eq!(expired, None);
         let claimed = list_draft(&mut store, "c", 1e12).unwrap().unwrap();
         assert_eq!(claimed[0].size, 2);
+    }
+
+    #[test]
+    fn upload_to_a_missing_draft_is_not_found_and_creates_no_directory() {
+        let (dir, store) = store();
+        let input = UploadInput {
+            draft_id: "missing-draft",
+            batch_id: "batch",
+            name: "a.txt",
+            mime: "text/plain",
+        };
+        let error = begin_upload(store, 100.0, input).err().unwrap();
+        assert_eq!(error.code, Code::NotFound);
+        assert!(
+            error.message.contains("expired"),
+            "unexpected message: {}",
+            error.message
+        );
+        assert!(
+            !attachment_root(dir.path())
+                .unwrap()
+                .join("missing-draft")
+                .exists()
+        );
+        // Metadata is only judged once the draft exists.
+        let (dir, store) = store_with_draft("d");
+        let bad = UploadInput {
+            batch_id: "bad batch!",
+            draft_id: "d",
+            name: "a.txt",
+            mime: "text/plain",
+        };
+        assert_eq!(
+            begin_upload(store, 100.0, bad).err().unwrap().code,
+            Code::InvalidInput
+        );
+        drop(dir);
     }
 
     #[test]
