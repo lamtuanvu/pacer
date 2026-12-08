@@ -1,6 +1,6 @@
 /** What the canvas says about findings, in words: counts per board, severity names, and the groups a panel lists. */
 import type { BoardState } from "../../../../src/canvas/scan";
-import { groupFindings, type Finding, type FindingRow, type FindingSeverity } from "../../../../src/canvas/findings";
+import { groupFindings, type Finding, type FindingRow, type FindingSeverity } from "../../../../src/canvas/finding-rows";
 
 /** The rule pacer itself raises for a board no page could render; the message is exactly `Not verified: no renderer`. */
 export const UNVERIFIED_RULE = "render.unverified";
