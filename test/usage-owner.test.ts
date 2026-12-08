@@ -6,7 +6,7 @@ import type { AccountCfg } from "../src/config/accounts";
 import type { HostCfg } from "../src/config/hosts";
 import type { Ctx } from "../src/types";
 import { writeLedger } from "../src/usage/ledger";
-import { accountOwners, claudeLoginOwner, claudeOwner, claudeSessionOwner, codexFolderOwner, readAccountLedger } from "../src/usage/owner";
+import { accountOwners, claudeAccountOwner, claudeLoginOwner, claudeOwner, claudeSessionOwner, codexFolderOwner, readAccountLedger } from "../src/usage/owner";
 
 const NOW = 1_800_000_000;
 const account = (over: Partial<AccountCfg> = {}): AccountCfg => ({
@@ -163,4 +163,19 @@ test("a session started with a token in its environment owns its reading alone",
     expect(accountOwners(ctx, account()).map(o => o.owner.id)).not.toContain(owner.id);
     expect(owner.id).not.toContain("synthetic");
   }
+});
+
+test("an account pacer names the folder for is owned by the login recorded inside that folder", () => {
+  const ctx = fakeCtx({ now: NOW });
+  const base = join(ctx.home, ".claude");
+  signIn(ctx, base, LOGIN_A); // beside the folder
+  writeFileSync(join(base, ".claude.json"), JSON.stringify({ oauthAccount: LOGIN_B })); // inside it
+  // The default account on the home default folder: Claude Code runs with the variable unset.
+  expect(claudeAccountOwner(ctx, account())).toEqual(claudeLoginOwner(ctx, base)!);
+  // A named account whose home is that same folder: pacer sets the variable.
+  expect(claudeAccountOwner(ctx, account({ name: "claude1", source: "pacer", home: "~/.claude" }))).toEqual(claudeLoginOwner(ctx, base, true)!);
+  // The default account when the login profile names the folder.
+  mkdirSync(join(ctx.pacerHome, "state"), { recursive: true });
+  writeFileSync(join(ctx.pacerHome, "state", "default-account-folders.json"), JSON.stringify({ claude: base }));
+  expect(claudeAccountOwner(ctx, account())).toEqual(claudeLoginOwner(ctx, base, true)!);
 });

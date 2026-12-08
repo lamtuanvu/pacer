@@ -4,7 +4,7 @@ import type { AccountCfg } from "../config/accounts";
 import { defaultAccountFolder } from "../exec/account-folder";
 import { claudeCacheFile, claudeWindows } from "../usage/claude";
 import { writeLedger, type LedgerOwner } from "../usage/ledger";
-import { claudeOwner, claudeSessionOwner, localAccountFolder } from "../usage/owner";
+import { claudeAccountOwner, claudeSessionOwner } from "../usage/owner";
 import { loadStrategy } from "../config/strategy";
 import { writeJsonAtomic } from "../fsutil";
 import { renderLine } from "../render/line";
@@ -25,10 +25,8 @@ function accountsOwnedBy(ctx: Ctx, owner: LedgerOwner): AccountCfg[] {
   catch { return sessionFolder(ctx) === resolve(defaultAccountFolder(ctx, "claude")) ? [DEFAULT_ACCOUNT] : []; }
   return accounts.filter(account => {
     if (account.kind !== "claude") return false;
-    const folder = localAccountFolder(ctx, account);
-    if (!folder) return false;
-    const own = claudeOwner(ctx, folder);
-    return own.kind === owner.kind && own.id === owner.id;
+    const own = claudeAccountOwner(ctx, account);
+    return own !== null && own.kind === owner.kind && own.id === owner.id;
   });
 }
 const DEFAULT_ACCOUNT = { source: "default" } as AccountCfg;

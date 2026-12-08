@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import type { AccountCfg } from "../config/accounts";
 import type { HostCfg } from "../config/hosts";
-import { defaultAccountFolder } from "../exec/account-folder";
+import { defaultAccountFolder, recordedDefaultFolder } from "../exec/account-folder";
 import { readJson } from "../fsutil";
 import { orcaAccountHome } from "../orca/accounts";
 import type { Ctx, UsageReading } from "../types";
@@ -63,6 +63,18 @@ export function localAccountFolder(ctx: Ctx, account: AccountCfg): string | null
 /** The account's Codex folder on a host as configured there; Codex's own default when none is declared. */
 export const remoteCodexFolder = (host: HostCfg, account: AccountCfg): string => host.accounts[account.name]?.home ?? "~/.codex";
 
+/**
+ * The owner of a Claude account's readings. pacer names the folder to Claude Code for every
+ * account except the default one on its home default folder, and Claude Code then reads the
+ * login recorded inside the folder; the account's owner is resolved the same way.
+ */
+export function claudeAccountOwner(ctx: Ctx, account: AccountCfg): LedgerOwner | null {
+  const folder = localAccountFolder(ctx, account);
+  if (!folder) return null;
+  const named = account.source !== "default" || recordedDefaultFolder(ctx, "claude") !== null;
+  return claudeOwner(ctx, folder, named);
+}
+
 export const codexFolderOwner = (host: string | null, folder: string): LedgerOwner =>
   ({ kind: "folder", id: ownerId(["codex", host ?? "local", folder]) });
 
@@ -76,8 +88,8 @@ export interface AccountOwner { agent: LedgerAgent; owner: LedgerOwner; host: st
 export function accountOwners(ctx: Ctx, account: AccountCfg, hosts: Record<string, HostCfg> = {}): AccountOwner[] {
   if (account.kind === "claude") {
     if (account.usage !== "quota") return [];
-    const folder = localAccountFolder(ctx, account);
-    return folder ? [{ agent: "claude", owner: claudeOwner(ctx, folder), host: null }] : [];
+    const owner = claudeAccountOwner(ctx, account);
+    return owner ? [{ agent: "claude", owner, host: null }] : [];
   }
   if (account.kind === "codex") {
     if (account.usage !== "quota") return [];

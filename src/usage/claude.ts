@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { Ctx, UsageReading, UsageWindow } from "../types";
 import { isObj, parseTs } from "../util";
 import { writeLedger } from "./ledger";
-import { claudeOwner, localAccountFolder } from "./owner";
+import { claudeAccountOwner } from "./owner";
 
 /** Claude Code's rate-limit object in pacer's window names. A window that was not reported is left out. */
 export function claudeWindows(limits: Record<string, unknown>): UsageWindow[] {
@@ -61,8 +61,8 @@ export function captureClaudeStreamUsage(ctx: Ctx, account: AccountCfg, stdout: 
   // The same reading, filed in the ledger under whoever is signed in to the account's folder.
   // Filing it must not fail a capture that succeeded.
   try {
-    const folder = localAccountFolder(ctx, account);
-    if (folder) writeLedger(ctx, "claude", claudeOwner(ctx, folder), { capturedAt: ctx.now, source: "session-log", windows: claudeWindows(windows) });
+    const owner = claudeAccountOwner(ctx, account);
+    if (owner) writeLedger(ctx, "claude", owner, { capturedAt: ctx.now, source: "session-log", windows: claudeWindows(windows) });
   } catch { /* the next capture retries */ }
   return true;
 }
