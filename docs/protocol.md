@@ -3762,7 +3762,7 @@ Params JSON Schema:
 
 ### `desktop.update.cancel`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -3796,7 +3796,7 @@ Params JSON Schema:
 
 ### `desktop.update.check`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -3830,7 +3830,7 @@ Params JSON Schema:
 
 ### `desktop.update.configure`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -3868,7 +3868,7 @@ Params JSON Schema:
 
 ### `desktop.update.download`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -3902,7 +3902,7 @@ Params JSON Schema:
 
 ### `desktop.update.restart`
 
-Retired: the desktop app manages its own updates. Always fails with not_allowed; removed in the next protocol major.
+Retired: the desktop app manages its own updates. Always fails with not_allowed, whose hint says how to get the latest app when the installation's app is older than this service; removed in the next protocol major.
 
 Params JSON Schema:
 
@@ -3941,7 +3941,7 @@ Params JSON Schema:
 
 ### `desktop.update.status`
 
-Read a registered desktop installation's update status. The desktop app manages its own updates: the phase is idle with no update actions unless an older version's updater is still finishing its install.
+Read a registered desktop installation's update status. The desktop app manages its own updates: the phase is idle with no update actions unless an older version's updater is still finishing its install. An app older than this service sees phase error with no actions, and the error's hint says where to get the latest app.
 
 Params JSON Schema:
 

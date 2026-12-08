@@ -9,7 +9,8 @@ import { publish } from "../src/link/publish";
 import { startServer } from "../src/serve/http";
 import { HttpClient } from "../src/api/http-client";
 import { helloBody } from "../src/api/protocol";
-import { createDesktopUpdateRuntime, bindDesktopUpdateRuntime, type NativeAuthorityProvider, type VerifiedNativeSession } from "../src/update/desktop/service";
+import { APP_OLDER_THAN_SERVICE, APP_OLDER_THAN_SERVICE_MESSAGE, LATEST_RELEASE_URL, appOlderThan, createDesktopUpdateRuntime, bindDesktopUpdateRuntime, type NativeAuthorityProvider, type VerifiedNativeSession } from "../src/update/desktop/service";
+import * as oldClient from "./fixtures/desktop-update/v0.22.0-update-view";
 import { FrameDecoder, encodeFrame, parseAdapterCommand, type VerifiedPipeFactory, type AdapterCommand } from "../src/update/desktop/adapter";
 import { requestRestart } from "../src/update/desktop/policy";
 import { readUpdate, writeUpdate } from "../src/update/desktop/store";
@@ -25,9 +26,9 @@ function deferred<T>() { let resolve!: (v:T) => void; const promise = new Promis
  * older version's helper installed this release and left a transaction in a pending phase, which
  * this service recovers through the helper and ends in `complete`/`restored`.
  */
-function fixture(options: { ownership?: "managed"|"attached"; hold?: Promise<void>; late?: boolean; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void> } = {}) {
+function fixture(options: { ownership?: "managed"|"attached"; hold?: Promise<void>; late?: boolean; outcome?: "committed"|"restored"|"recovery-failed"; attempted?: boolean; publish?: (status: UpdateStatus) => Promise<void>; release?: () => Promise<void>; version?: string; serviceVersion?: string } = {}) {
   const ctx = fakeCtx(); mkdirSync(ctx.pacerHome);
-  const installation: Installation = { id: "desktop", appPath: "/tmp/private-desktop.app", bundleId:"dev.pacer.desktop", ownerUid:process.getuid?.()??0, arch:"aarch64", pacerHome:ctx.pacerHome, port:7433, serviceLabel:"com.pacer.serve", ownership:options.ownership??"managed", version:"1.0.0" };
+  const installation: Installation = { id: "desktop", appPath: "/tmp/private-desktop.app", bundleId:"dev.pacer.desktop", ownerUid:process.getuid?.()??0, arch:"aarch64", pacerHome:ctx.pacerHome, port:7433, serviceLabel:"com.pacer.serve", ownership:options.ownership??"managed", version:options.version??"1.0.0" };
   const closed=deferred<void>(); let visible=!options.late; let alive=true, boot="boot-1", now=100, reconnects=0;
   const session: VerifiedNativeSession = { installation, desktopClientId:"native-desktop", sessionId:"native-session", bootId:boot,
     desktop:{pid:101,bootId:boot,birth:"desktop-birth"},service:{pid:102,bootId:boot,birth:"service-birth"}, alive:()=>alive, closed:closed.promise };
@@ -57,6 +58,7 @@ function fixture(options: { ownership?: "managed"|"attached"; hold?: Promise<voi
     admission:{reserveIdle:async()=>{calls.push("reserve");return{reserved:true,blockers:[]};},
       releaseReservation:async()=>{calls.push("release");await options.release?.();held=null;},reconcileAdmission:async()=>{},currentReservation:()=>held},
     handover:async()=>{handovers.push(readUpdate(ctx,"desktop").phase);return{summary:"handed over"};},
+    serviceVersion:options.serviceVersion??"1.0.0",
   });
   const unbind=bindDesktopUpdateRuntime(ctx,runtime);cleanups.push(runtime.stop); cleanups.push(unbind);
   const journal=(tx:string)=>join(ctx.pacerHome,"desktop-updates","native","desktop",tx);
@@ -491,4 +493,74 @@ test("a deleted record or journal folder is never an error state", async () => {
   expect(f.runtime.status("desktop")).toMatchObject({ phase: "idle", error: null, actions: [] });
   expect(f.commands).toEqual([]);
   hold.resolve();
+});
+
+/*
+ * B2: an app released before the app updated itself drives its update only from this status. When
+ * its version is older than this service's, it is told how to get the latest app, never a bare idle.
+ */
+const GUIDANCE = { code: "not_allowed", message: APP_OLDER_THAN_SERVICE_MESSAGE, hint: `Get the latest pacer app at ${LATEST_RELEASE_URL}` };
+const FIVE = (base: { installationId: string; requestId: string; expectRevision: number }) => [["desktop.update.check", base], ["desktop.update.download", base],
+  ["desktop.update.restart", { ...base, version: "1.1.0" }], ["desktop.update.cancel", base], ["desktop.update.configure", { ...base, autoDownload: false }]] as const;
+
+test("an app older than this service gets download guidance in status and in each of the five refusals", async () => {
+  for (const [app, service] of [["0.22.0", "0.23.0"], ["1.0.0-nightly.202612010000", "1.0.0"], ["1.0.0", "1.0.1-nightly.202612010000"]]) {
+    const f = fixture({ version: app, serviceVersion: service }); await f.runtime.start(); await f.runtime.settled();
+    const status = f.runtime.status("desktop");
+    expect(status).toMatchObject({ phase: "error", actions: [], target: null, transactionId: null, current: app,
+      error: { code: APP_OLDER_THAN_SERVICE, message: APP_OLDER_THAN_SERVICE_MESSAGE, hint: expect.stringContaining(LATEST_RELEASE_URL) } });
+    expect(LATEST_RELEASE_URL).toBe("https://github.com/lamtuanvu/pacer/releases/latest");
+    for (const [op, params] of FIVE(f.request("old-app"))) await expect(callOp(f.ctx, op, params)).rejects.toMatchObject(GUIDANCE);
+    expect(() => f.runtime.configure({ ...f.request("old-app"), autoDownload: true })).toThrow(APP_OLDER_THAN_SERVICE_MESSAGE);
+    // The guidance is only presentation: nothing is persisted or started.
+    await f.runtime.settled();
+    expect(f.commands).toEqual([]); expect(f.calls).toEqual([]);
+    expect(readUpdate(f.ctx, "desktop")).toMatchObject({ phase: "idle", revision: 0, error: null });
+  }
+});
+
+test("a stale old-updater record for an older app also shows the guidance, not update available", async () => {
+  const f = fixture({ late: true, version: "0.22.0", serviceVersion: "0.23.0" }); const value = readUpdate(f.ctx, "desktop");
+  writeUpdate(f.ctx, { ...value, phase: "ready", candidate, downloadedBytes: 10, totalBytes: 10, checkedAt: 100 }, value.revision);
+  await f.runtime.start(); f.register(); await f.runtime.tick(); await f.runtime.settled();
+  expect(f.runtime.status("desktop")).toMatchObject({ phase: "error", target: null, releaseNotes: null, actions: [], error: { code: APP_OLDER_THAN_SERVICE } });
+});
+
+test("an app at this service's version or newer, or of unknown version, keeps idle and the Settings refusal", async () => {
+  for (const [app, service] of [["0.23.0", "0.23.0"], ["0.23.1", "0.23.0"], ["0.23.0", "0.23.0-nightly.202612010000"], ["not-a-version", "0.23.0"], ["0.22.0", "0.0.0-dev"], ["0.22.0", "garbage"]]) {
+    const f = fixture({ version: app, serviceVersion: service }); await f.runtime.start(); await f.runtime.settled();
+    expect(f.runtime.status("desktop")).toMatchObject({ phase: "idle", actions: [], error: null });
+    for (const [op, params] of FIVE(f.request("current-app"))) await expect(callOp(f.ctx, op, params)).rejects.toMatchObject(REFUSED);
+  }
+  // No registered installation: the version is unknown, so the Settings refusal applies.
+  const f = fixture({ late: true, version: "0.22.0", serviceVersion: "0.23.0" }); await f.runtime.start();
+  await expect(f.runtime.check({ installationId: "unregistered", requestId: "r", expectRevision: 0 })).rejects.toMatchObject(REFUSED);
+  expect(appOlderThan(undefined, "0.23.0")).toBe(false); expect(appOlderThan(null, "0.23.0")).toBe(false);
+});
+
+test("an inbound transaction for an older app still reports its real phase, then the installed version decides", async () => {
+  const hold = deferred<void>(), f = fixture({ hold: hold.promise, version: "0.22.0", serviceVersion: "1.1.0" }); const tx = f.seedPending("reserved");
+  await f.runtime.start();
+  for (let i = 0; i < 100 && f.commands.length === 0; i++) await Bun.sleep(1);
+  expect(f.runtime.status("desktop")).toMatchObject({ phase: "reserved", transactionId: tx, target: "1.1.0", actions: [], error: null });
+  hold.resolve(); await f.runtime.settled();
+  expect(readUpdate(f.ctx, "desktop").phase).toBe("complete");
+  // The helper installed the service's version: the app is current, so it is idle.
+  expect(f.runtime.status("desktop")).toMatchObject({ phase: "idle", current: "1.1.0", error: null });
+});
+
+test("the 0.22.0 client renders the guidance as a visible problem with its hint and no update button", async () => {
+  const f = fixture({ version: "0.22.0", serviceVersion: "0.23.0" }); await f.runtime.start(); await f.runtime.settled();
+  const status = f.runtime.status("desktop");
+  const view = oldClient.desktopUpdateView(status);
+  expect(view).toMatchObject({ label: "Update needs attention", tone: "bad", glyph: "!", detail: APP_OLDER_THAN_SERVICE_MESSAGE, action: null, primary: null, cancellable: false });
+  // Its Settings page prints `error.hint` under the view and offers buttons only for `actions`.
+  expect(status.error?.hint).toContain(LATEST_RELEASE_URL); expect(status.actions).toEqual([]);
+  // Settings attention and the tray rank it (not hidden as a self-retrying check).
+  expect(oldClient.desktopUpdateIndicator([status])).toMatchObject({ label: "Update needs attention", tone: "bad", detail: APP_OLDER_THAN_SERVICE_MESSAGE, action: null, route: "/settings/updates" });
+  // The update notice never offers "Restart to update".
+  expect(oldClient.updateNotice([status], new Set(), "0.23.0")).toBeNull();
+  // A current app keeps idle, which the old client shows without attention.
+  const current = fixture({ version: "0.23.0", serviceVersion: "0.23.0" }); await current.runtime.start(); await current.runtime.settled();
+  expect(oldClient.desktopUpdateIndicator([current.runtime.status("desktop")])).toBeNull();
 });

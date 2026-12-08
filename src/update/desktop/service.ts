@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { CoreError } from "../../core/errors";
 import type { Ctx } from "../../types";
 import { publish } from "../../link/publish";
-import { compareVersions } from "../version";
+import { compareVersions, currentVersion, isVersion } from "../version";
 import * as admission from "./admission";
 import { ownProcessIdentity, sameProcess, type ProcessIdentity } from "./process-identity";
 import { AdapterError, runAdapterCommand, type PreparedFrame, type VerifiedPipeFactory } from "./adapter";
@@ -47,6 +47,8 @@ export interface DesktopUpdateDeps {
   publish?: (status: UpdateStatus) => Promise<void>;
   /** The native commit signal: ask older runners to hand over once (ADR 2026-11-25 point 4). */
   handover?: (ctx: Ctx) => Promise<{ summary: string }>;
+  /** This service's version; defaults to the running build's. */
+  serviceVersion?: string;
 }
 export interface DesktopUpdateRuntime {
   status(installationId: string): UpdateStatus;
@@ -59,6 +61,8 @@ export interface DesktopUpdateRuntime {
   adopt(request: UpdateRequest): Promise<UpdateStatus>;
   adoptCancel(request: UpdateRequest): Promise<UpdateStatus>;
   configure(request: UpdateRequest & { autoDownload: boolean }): UpdateStatus;
+  /** The error every retired initiating operation fails with for this installation. */
+  refusal(installationId: string): CoreError;
   start(): Promise<void>;
   stop(): void;
   tick(): Promise<void>;
@@ -72,6 +76,27 @@ export interface DesktopUpdateRuntime {
  */
 export const appManagesUpdates = () => new CoreError("not_allowed", "The desktop app manages its own updates",
   "Open pacer and use Settings > Updates.");
+/** Where a person gets the latest desktop app by hand. */
+export const LATEST_RELEASE_URL = "https://github.com/lamtuanvu/pacer/releases/latest";
+/**
+ * Status error code for a desktop app older than this service. An app released before the app
+ * updated itself (0.22.x and earlier) drives its update only from this service's status, which no
+ * longer offers one, so it is told how to get the latest app instead. The code is deliberately not
+ * a check code (`check_unavailable`, `check_interrupted`): the old client hides those as
+ * self-retrying checks. Its message and hint render as-is in that client's Settings and tray.
+ */
+export const APP_OLDER_THAN_SERVICE = "app_older_than_service";
+export const APP_OLDER_THAN_SERVICE_MESSAGE = "This pacer app is older than its service and can't update itself. Download the latest pacer app to update.";
+export const APP_OLDER_THAN_SERVICE_HINT = `Get the latest pacer app at ${LATEST_RELEASE_URL}`;
+export const appOlderThanService = () => new CoreError("not_allowed", APP_OLDER_THAN_SERVICE_MESSAGE, APP_OLDER_THAN_SERVICE_HINT);
+/**
+ * True only when both versions are valid and the app's is lower by semver precedence (a nightly
+ * `X.Y.Z-nightly.N` is older than `X.Y.Z`). Anything unknown or unparseable is treated as not older.
+ */
+export function appOlderThan(appVersion: string | null | undefined, serviceVersion: string): boolean {
+  if (!appVersion || !isVersion(appVersion) || !isVersion(serviceVersion)) return false;
+  try { return compareVersions(appVersion, serviceVersion) < 0; } catch { return false; }
+}
 /** A journal unchanged this long, with no recovery running here, belongs to no live helper (its own deadlines are minutes). */
 export const STUCK_JOURNAL_MS = 15 * 60_000;
 /** A reservation no record or adoption names is released after this, unless found at service start. */
@@ -145,6 +170,17 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
   let unsubscribe: (() => void) | undefined, cancelTimer: (() => void) | undefined;
   let runtimeError = false;
   const ctx = () => ({ ...getCtx(), now: clock.nowS() });
+  const serviceVersion = deps.serviceVersion ?? currentVersion();
+  /*
+   * The app's version is the registered installation's `version` (`known`, which `status` reports
+   * as `current`). It comes only from native registration: the service inspects the signed bundle's
+   * release metadata and Info.plist (inspectInstallation) and refuses a hello whose reported version
+   * differs, and refreshes it on every new native session. The public `client.register` version is
+   * never used. With no registered installation, or a version that does not parse, the app is
+   * treated as not older: status stays idle and refusals keep the Settings hint.
+   */
+  const appIsOlder = (id: string) => { let version: string | undefined; try { version = installation(id).version; } catch { return false; } return appOlderThan(version, serviceVersion); };
+  const refusal = (id: string) => appIsOlder(id) ? appOlderThanService() : appManagesUpdates();
   const record = (id: string) => readUpdate(ctx(), id);
   const liveSession = (id: string): VerifiedNativeSession | undefined => native.sessions().find(s => s.installation.id === id && s.alive() && s.bootId === clock.bootId());
   const isCurrent = (session: VerifiedNativeSession) => {
@@ -454,6 +490,10 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
       const source = currentAdoption ?? adopted?.authority;
       if(source) status.adoption={phase:adopted?.phase??"available",revision:adopted?.revision??value.revision,previousInstallationId:id,resultingInstallationId:adopted?.resultingInstallationId??null,currentServiceExecutable:source.oldServiceExecutable,replacementServiceExecutable:source.newServiceExecutable,serviceLabel:source.target.serviceLabel,port:source.target.port,blockers:adopted?.blockers??[],error:adopted?.error??null};
       if(adopted&&adoptionPending(adopted))return{...status,actions:adopted.phase==="waiting"?["adoptCancel"]:[]};
+      // An app older than this service has no update path here: show the way out instead of a bare
+      // idle. No action is offered, not even adopt, whose view would replace this guidance.
+      if (!OPEN_PHASES.has(recorded.phase) && appOlderThan(recorded.current, serviceVersion)) Object.assign(status, { phase: "error", actions: [],
+        error: { code: APP_OLDER_THAN_SERVICE, message: APP_OLDER_THAN_SERVICE_MESSAGE, hint: APP_OLDER_THAN_SERVICE_HINT } });
       if (runtimeError || coordinationErrors.has(id)) return { ...status, actions: [], error: {
         code: "coordination_failed", message: "Desktop update paused. Rechecking the connection and saved update state.",
         hint: "Pacer will retry automatically. If this persists, quit and reopen Pacer; keep update recovery files in place.",
@@ -468,10 +508,11 @@ export function createDesktopUpdateRuntime(getCtx: () => Ctx, deps: DesktopUpdat
     },
     listStatuses: () => [...new Set([...known.keys(),...listAdoptions(ctx()).map(value=>value.installationId)])].map(id => runtime.status(id)),
     boundClientId: id => requireSession(id).desktopClientId,
-    check: async () => { throw appManagesUpdates(); }, download: async () => { throw appManagesUpdates(); },
-    restart: async () => { throw appManagesUpdates(); },
-    cancel: async () => { throw appManagesUpdates(); },
-    configure: () => { throw appManagesUpdates(); },
+    check: async request => { throw refusal(request.installationId); }, download: async request => { throw refusal(request.installationId); },
+    restart: async request => { throw refusal(request.installationId); },
+    cancel: async request => { throw refusal(request.installationId); },
+    configure: request => { throw refusal(request.installationId); },
+    refusal,
     async adopt(request){operational();installation(request.installationId);await adoption.adopt(request);return runtime.status(request.installationId);},
     async adoptCancel(request){operational();installation(request.installationId);await adoption.cancel(request);return runtime.status(request.installationId);},
     async start() {
