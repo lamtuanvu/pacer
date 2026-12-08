@@ -204,6 +204,8 @@ pub const V3_ONLY_OPS: &[&str] = &[
     "canvas.comment.setState",
     "canvas.comment.send",
     "canvas.comment.wait",
+    "canvas.board.report",
+    "canvas.board.screenshot",
     "session.agent.list",
     "session.agent.get",
     "session.agent.create",

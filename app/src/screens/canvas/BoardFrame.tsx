@@ -15,12 +15,13 @@ import type { BoardStatus } from "../../../../src/canvas/schema";
 
 /**
  * The one place a board preview URL is built: `[origin]<preview_base><view>/<file>`, plus `?rev=<hash>` for a recorded
- * revision. In the browser the page is served by the service, so the URL stays relative to it. In the desktop app the
+ * revision and `theme=` to show it in one theme. In the browser the page is served by the service, so the URL stays relative to it. In the desktop app the
  * page comes from the app bundle, so `origin` is the loopback service origin the shell reported (see previewOrigin).
  */
-export function previewSrc(previewBase: string, board: Pick<BoardState, "view" | "file">, rev?: string, origin = ""): string {
+export function previewSrc(previewBase: string, board: Pick<BoardState, "view" | "file">, rev?: string, origin = "", theme?: "light" | "dark"): string {
+  const query = [rev && `rev=${encodeURIComponent(rev)}`, theme && `theme=${theme}`].filter(Boolean).join("&");
   const path = board.file.split(/[/\\]/).map(encodeURIComponent).join("/");
-  return `${origin}${previewBase}${encodeURIComponent(board.view)}/${path}${rev ? `?rev=${encodeURIComponent(rev)}` : ""}`;
+  return `${origin}${previewBase}${encodeURIComponent(board.view)}/${path}${query ? `?${query}` : ""}`;
 }
 
 /** The origin previews load from: the desktop shell's loopback service origin in the desktop app, else none (relative). */

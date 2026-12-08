@@ -14,6 +14,8 @@ import { desktopCaptureRoute } from "./desktop-capture";
 import { attachmentRoute } from "./attachment-routes";
 import { artifactRoute } from "./artifact-routes";
 import { canvasPreviewRoute } from "./canvas-preview-routes";
+import { canvasReportRoute } from "./canvas-report";
+import { profileDirs, stopScreenshots, sweepProfiles } from "../canvas/screenshot";
 import { resetCaptureBroker } from "../desktop/capture-broker";
 import { configuredNativeServices } from "../update/desktop/native-provider";
 import type { PairedNativeBootstrap } from "../update/desktop/native-paired-bootstrap";
@@ -105,6 +107,7 @@ export function startServer(
       .then(({ syncAllPluginWorkflows }) => syncAllPluginWorkflows(getCtx()))
       .catch(() => { /* workflow sync is best-effort */ });
   }, 0);
+  setTimeout(() => sweepProfiles(profileDirs(initialCtx.pacerHome)), 0);
   recoverJobs(initialCtx, undefined, async () => recoverFixtureHandover(initialCtx.pacerHome, compiledNativeFixture(),
     async () => (await triggerHandover({ ...getCtx(), now: Date.now() / 1000 })).summary));
   // Serving diagnostics must not wait on account configuration writes. New local
@@ -794,6 +797,8 @@ export function startServer(
       if (artifactResponse) return artifactResponse;
       const captureResponse = await desktopCaptureRoute(req, getCtx());
       if (captureResponse) return captureResponse;
+      const reportResponse = await canvasReportRoute(req, getCtx());
+      if (reportResponse) return reportResponse;
       if (/^\/v[23]\//.test(pathname)) {
         // The local TUI holds the bearer token and proves the human with an app session it exchanged for
         // (X-Pacer-Session). A bearer alone stays the non-privileged `external:local`, and only identity changes:
@@ -1134,7 +1139,7 @@ export function startServer(
     writeBgDiag();
     for (const watcher of watchers) watcher.close();
     server.stop(true);
-    stopPromise = Promise.all([bgStopped, history.stop(), shutdownPlugins(initialCtx)]).then(() => {
+    stopPromise = Promise.all([bgStopped, history.stop(), shutdownPlugins(initialCtx), stopScreenshots()]).then(() => {
       bgDiag.state = "stopped";
       writeBgDiag();
     });

@@ -1922,6 +1922,65 @@ Params JSON Schema:
 }
 ```
 
+### `canvas.board.report`
+
+Have a pacer page that shows this project's canvas render a board out of sight and report its computed layout: for each element its selector, rectangle, colours, font, sizes, overflow, role and accessible name. Returns the report file's path, whether it was truncated, and how many elements it has. The same board content, shared files, viewport and theme give the stored report. Without a viewport, the board's own size; without a theme, light. Takes up to 15 seconds. unavailable: no_renderer when no page shows the canvas, timeout, report_failed.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "viewport": {
+      "type": "object",
+      "properties": {
+        "w": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        }
+      },
+      "required": [
+        "w",
+        "h"
+      ],
+      "additionalProperties": false
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "board"
+  ],
+  "additionalProperties": false
+}
+```
+
 ### `canvas.board.restore`
 
 Write a recorded revision of a board back to its file in the base view, atomically, and record it as a new revision by restore. Takes expect_rev. A revision whose stored content no longer matches its hash is refused before the file is touched.
@@ -1983,6 +2042,65 @@ Params JSON Schema:
     "view": {
       "type": "string",
       "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    }
+  },
+  "required": [
+    "id",
+    "board"
+  ],
+  "additionalProperties": false
+}
+```
+
+### `canvas.board.screenshot`
+
+Show a board in a headless Chrome, Chromium, Edge or Brave on the machine that runs pacer, with no network, and return the path, width and height of a PNG of it. The same board content, shared files, viewport and theme give the stored picture. Without a viewport, the board's own size; without a theme, light. Takes up to 20 seconds. unavailable: no_renderer when no such browser is installed or it does not start, timeout, screenshot_failed.
+
+Params JSON Schema:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^cnv_[a-z2-7]{10}$"
+    },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "view": {
+      "type": "string",
+      "pattern": "^(?:base|task:[A-Za-z0-9_-]{1,128}|checkout:[A-Za-z0-9_-]{1,32})$"
+    },
+    "viewport": {
+      "type": "object",
+      "properties": {
+        "w": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "h": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        }
+      },
+      "required": [
+        "w",
+        "h"
+      ],
+      "additionalProperties": false
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "light",
+        "dark"
+      ]
     }
   },
   "required": [
@@ -2616,7 +2734,7 @@ Params JSON Schema:
 
 ### `client.control.claim`
 
-Page worker polls for an action; renews its 60-second lease. Worker credential must remain private.
+Page worker polls for an action; renews its lease (60 seconds, 150 for a canvas page). Worker credential must remain private.
 
 Params JSON Schema:
 
@@ -2738,6 +2856,15 @@ Params JSON Schema:
         "main",
         "tray"
       ]
+    },
+    "features": {
+      "description": "What the worker is for: canvas.report:<project id> renders boards of the canvas project the page shows and uploads their layout; such a worker is no target for other actions. Unknown ones are ignored.",
+      "maxItems": 16,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      }
     }
   },
   "required": [
@@ -11511,7 +11638,15 @@ HTTP `subscribe` reconnects with `Last-Event-ID` to resume from the last seen ev
 
 ## Design canvas previews
 
-`GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>]` (and HEAD) serves a canvas project's board files and shared assets to the canvas screen. `<token>` is the project's unguessable preview token, given as the `preview_base` path by `canvas.project.get`; it is the only key, and no cookie or bearer token is read. `<view>` is `base`, `task:<task id>` or `checkout:<name>`; `?rev=<hash>` serves a recorded board revision instead of the file on disk. Every response, including refusals, carries `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; ...; connect-src 'none'; form-action 'none'; base-uri 'none'; ...`, `Connection-Allowlist: (response-origin)`, `Cross-Origin-Resource-Policy: cross-origin`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so a board runs in an opaque origin even when opened top-level and cannot call the service. Files that are not boards get the same policy without scripts. HTML is served with two scripts added (a guard that removes WebRTC, child frames and `<link>` elements, then the comment bridge) and with `<link>`, `srcdoc` and `shadowrootmode` rewritten, also in inline scripts (plain JavaScript and JSON keep their meaning; JSX, text templates and `String.raw` do not), so the bytes differ from the file's. This limits network access but does not rule it out: see the known gaps in conformance/canvas-surface. Other methods return 405; an unknown token, view or path returns 404 with no body. Board files are limited to 5 MiB and asset files to 64 MiB. While `canvas.json` cannot be parsed the route serves the last good index's boards. The route is not versioned.
+`GET /canvas-preview/<token>/<view>/<path>[?rev=<hash>][&theme=light|dark]` (and HEAD) serves a canvas project's board files and shared assets to the canvas screen. `<token>` is the project's unguessable preview token, given as the `preview_base` path by `canvas.project.get`; it is the only key, and no cookie or bearer token is read. `<view>` is `base`, `task:<task id>` or `checkout:<name>`; `?rev=<hash>` serves a recorded board revision instead of the file on disk. `theme=light` or `theme=dark` adds a script to a board that replaces a `theme-light` or `theme-dark` class on its root with the one asked for and sets its colour scheme; any other value is ignored. Every response, including refusals, carries `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; ...; connect-src 'none'; form-action 'none'; base-uri 'none'; ...`, `Connection-Allowlist: (response-origin)`, `Cross-Origin-Resource-Policy: cross-origin`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so a board runs in an opaque origin even when opened top-level and cannot call the service. Files that are not boards get the same policy without scripts. HTML is served with two scripts added (a guard that removes WebRTC, child frames and `<link>` elements, then the comment bridge) and with `<link>`, `srcdoc` and `shadowrootmode` rewritten, also in inline scripts (plain JavaScript and JSON keep their meaning; JSX, text templates and `String.raw` do not), so the bytes differ from the file's. This limits network access but does not rule it out: see the known gaps in conformance/canvas-surface. Other methods return 405; an unknown token, view or path returns 404 with no body. Board files are limited to 5 MiB and asset files to 64 MiB. While `canvas.json` cannot be parsed the route serves the last good index's boards. The route is not versioned.
+
+## Canvas layout reports
+
+`canvas.board.report` asks a pacer page that shows the project's canvas to render a board out of sight; without one it fails with `unavailable` (`no_renderer`). Such a page offers this, while it shows the project, with a worker of its own: `client.control.enroll` with `features: ["canvas.report:<project id>"]` (main window only). The first page to claim a request gets it; a `control` event with `{ action: "canvas.report", recipients }` tells it to claim at once, and the claimed action is `{ type: "canvas.report", project, view, board, hash, viewport, theme, timeout_ms }`. The page uploads the result before it acknowledges:
+
+`POST /v3/canvas/report/<request_id>` with `X-Pacer-Client-Worker: <worker_token>` and a JSON body `{ v: 1, truncated, elements }` of at most 2 MiB and 5,000 elements. Only the page that claimed the request may upload, once; the normal authentication, Host and Origin checks apply. Returns `{ result: { ok: true } }`.
+
+A report is measured inside the board, whose own script can forge it: treat it as evidence of quality, never as a permission.
 
 ## Desktop capture images
 

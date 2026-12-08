@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { locate as resolve, type Anchor, type ElementHit, type Located } from "../../../../src/canvas/anchor";
 import { BRIDGE_INIT_TYPE, BRIDGE_VERSION, FRAME_MESSAGE_RATE, fromFrameSchema, LOCATE_MAX, type ToFrame } from "../../../../src/canvas/bridge-protocol";
+import { REPORT, type LayoutReport } from "../../../../src/canvas/report-schema";
 
 // The app's CSP forbids the code zod would generate for speed.
 z.config({ jitless: true });
@@ -34,6 +35,8 @@ export interface FrameBridge {
   /** The next or previous element in reading order; null past the last one, undefined no answer. */
   step(from: string | null, by: 1 | -1): Promise<ElementHit | null | undefined>;
   locate(anchors: { key: string; anchor: Anchor }[]): void;
+  /** The board's computed layout, one at a time; undefined when it did not give a valid one. A board may never answer: the caller keeps the time and calls `close`. */
+  report(): Promise<Pick<LayoutReport, "truncated" | "elements"> | undefined>;
   close(): void;
 }
 
@@ -41,6 +44,7 @@ export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: ()
   let port: MessagePort | null = null, own: Window | null = null, picking = false, ids = 0, from = -Infinity, heard = 0;
   const asked = new Map<number, (hit: ElementHit | null | undefined) => void>();
   const lookups = new Map<number, Map<string, Anchor>>();
+  let report: { id: number; seq: number; elements: LayoutReport["elements"]; done(truncated?: boolean): void } | null = null;
 
   const post = (m: ToFrame) => { port?.postMessage(m); };
   const hangUp = () => {
@@ -48,13 +52,14 @@ export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: ()
     for (const answer of asked.values()) answer(undefined);
     asked.clear();
     lookups.clear();
+    report?.done();
   };
   const hear = (data: unknown) => {
     const t = now();
     if (t - from >= 1000) { from = t; heard = 0; }
     if (++heard > FRAME_MESSAGE_RATE) return;
     const parsed = fromFrameSchema.safeParse(data);
-    if (!parsed.success) return;
+    if (!parsed.success) { if (report && (data as { t?: unknown } | null)?.t === "report") report.done(); return; }
     const m = parsed.data;
     switch (m.t) {
       case "ready": on.ready(m.size); break;
@@ -70,6 +75,12 @@ export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: ()
         }));
         break;
       }
+      case "report":
+        if (report?.id !== m.id) break;
+        // A gap is a chunk the rate limit dropped.
+        if (m.seq !== report.seq++ || report.elements.push(...m.elements) > REPORT.elements) report.done();
+        else if (m.last) report.done(m.truncated);
+        break;
       // "hit": a click the board reports by itself. A board could invent one, so the page finds its own clicks and probes.
     }
   };
@@ -100,6 +111,12 @@ export function connectFrame(iframe: HTMLIFrameElement, on: FrameEvents, now: ()
     pick(value) { if (value !== picking) { picking = value; post({ t: "pick", on: value }); } },
     probe: at => ask(id => ({ t: "probe", id, x: at.x, y: at.y })),
     step: (selector, by) => ask(id => ({ t: "step", id, from: selector, by })),
+    report: () => new Promise(answer => {
+      if (!port || report) return answer(undefined);
+      const id = ++ids, elements: LayoutReport["elements"] = [];
+      report = { id, seq: 0, elements, done(truncated) { report = null; answer(truncated === undefined ? undefined : { truncated, elements }); } };
+      post({ t: "report", id });
+    }),
     locate(anchors) {
       if (!port) return;
       for (let i = 0; i < anchors.length; i += LOCATE_MAX) {

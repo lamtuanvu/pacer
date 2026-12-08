@@ -9,7 +9,7 @@ import type { Ctx } from "../src/types";
 import { fakeCtx, tmpDir } from "./helpers";
 import { createTask, updateTask } from "../src/tasks/store";
 
-const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
+const USAGE_TEXT = "usage: pacer canvas list | open <path> | create <path> --name <name> | show <id> | boards <id> | board get <id> <board> [--view <view>] | board set <id> <board> [--title <t>] [--status draft|ready|approved] [--x <n> --y <n> --w <n> --h <n>] [--section <s>] [--viewport phone|tablet|desktop] [--variant-of <board>|none] | board remove <id> <board> | revisions <id> <board> | restore <id> <board> <hash> | export <id> --out <dir> | close <id> | screenshot <id> <board> [--view <view>] [--viewport <w>x<h>] [--theme light|dark] [--out <file>] | set <id> --send-mode batch|immediate | attach <id> [--view <view>] [--lease <lease>] | detach <id> --lease <lease> [--view <view>] | comments <id> [--board <b>] [--state open|addressed|resolved] [--lease <lease>] | reply <thread> <text> [--lease <lease>] | addressed <thread> --revision <hash> | resolve <thread> | reopen <thread> | comment <id> <board> <text> [--at <x>,<y>] [--view <view>] | send <id> [--new-agent] [--view <view>] | wait <id> --lease <lease> [--view <view>] [--confirm <hand_over>] [--timeout <s>] | -- <text> (after --, the rest is text: pacer canvas reply <thread> -- <text>)";
 const HUMAN = { participant: "human" };
 const entry = (id: string, extra: Record<string, unknown> = {}) => ({ id, file: `${id}.html`, title: id.toUpperCase(), x: 0, y: 0, w: 400, h: 300, status: "draft", ...extra });
 
@@ -394,4 +394,30 @@ test("send says why a batch is still queued", async () => {
   const { ctx, id } = await fixture();
   await canvasCmd(["comment", id, "a", "x"], ctx, person);
   expect((await canvasCmd(["send", id], ctx, person)).out).toContain("(No agent is attached.)");
+});
+
+test("screenshot: the service takes it, --out gets a copy, and bad flags are refused", async () => {
+  const { ctx, id } = await fixture();
+  expect(await canvasCmd(["screenshot", id, "a"], ctx)).toMatchObject({ code: 2, out: "", err: expect.stringContaining("requires a running service") });
+  for (const bad of [[id], [id, "a", "--viewport", "390"], [id, "a", "--viewport", "390x844x2"], [id, "a", "--theme", "blue"]]) expect((await canvasCmd(["screenshot", ...bad], ctx)).err).toBe(`pacer: ${USAGE_TEXT}`);
+  // A stand-in for the service.
+  const shot = join(tmpDir(), "shot.png"), asked: unknown[] = [];
+  writeFileSync(shot, "PNG");
+  let reply = () => Response.json({ result: { path: shot, width: 390, height: 844 } });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    const { pathname } = new URL(req.url);
+    if (pathname === "/health") return new Response("ok", { headers: { "x-pacer": "1" } });
+    asked.push([pathname, await req.json()]);
+    return reply();
+  } });
+  try {
+    writeFileSync(join(ctx.pacerHome, "token"), "t");
+    const live: Ctx = { ...ctx, env: { ...ctx.env, PACER_API: undefined, PACER_PORT: String(server.port) } }, out = join(tmpDir(), "out.png");
+    expect((await canvasCmd(["screenshot", id, "a"], live)).out).toBe(`${shot}  390x844`);
+    expect(JSON.parse((await canvasCmd(["screenshot", id, "a", "--viewport", "390x844", "--theme", "dark", "--view", "task:t", "--out", out, "--json"], live)).out)).toEqual({ path: out, width: 390, height: 844 });
+    expect(readFileSync(out, "utf8")).toBe("PNG");
+    expect(asked).toEqual([["/v3/ops/canvas.board.screenshot", { id, board: "a" }], ["/v3/ops/canvas.board.screenshot", { id, board: "a", view: "task:t", viewport: { w: 390, h: 844 }, theme: "dark" }]]);
+    reply = () => Response.json({ error: { code: "unavailable", message: "no_renderer", hint: "Install one." } }, { status: 503 });
+    expect((await canvasCmd(["screenshot", id, "a"], live)).err).toBe("pacer: no_renderer: Install one.");
+  } finally { server.stop(true); }
 });

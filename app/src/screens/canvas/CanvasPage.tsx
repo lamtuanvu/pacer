@@ -19,6 +19,8 @@ import type { ApiEvent } from "../../../../src/api/protocol";
 import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, ZOOM_MAX } from "./canvas-layout";
 import { boardKeyOf, CanvasStage, layoutBoards } from "./CanvasStage";
 import { previewOrigin } from "./BoardFrame";
+import { offerReports } from "./report";
+import { VIEWPORT_WIDTHS } from "../../../../src/canvas/report-schema";
 import { isDesktop } from "../../data/desktop";
 import { CREATE_COMMAND, OpenFolderForm, ProjectPicker } from "./ProjectPicker";
 import { CanvasSidePanel, type CanvasPanelTab, type NumberedRevision } from "./SidePanel";
@@ -37,8 +39,7 @@ function useCanvasStyles() {
   }, []);
 }
 
-/** Frame widths for the viewport toggle (phone, tablet, desktop). */
-export const VIEWPORT_WIDTHS = { phone: 375, tablet: 768, desktop: 1440 } as const;
+export { VIEWPORT_WIDTHS };
 type Viewport = keyof typeof VIEWPORT_WIDTHS;
 const VIEWPORT_ICONS: Record<Viewport, string> = {
   desktop: "M3 4h18v12H3zM8 20h8M12 16v4",
@@ -139,6 +140,17 @@ export function CanvasPage({ projectId, board: routeBoard, query }: { projectId?
     for (const e of fresh) if (e.type === "canvas_project") store.applyEvent(e);
     if (!projectId) applied.current = fresh.at(-1)!.seq;
   }, [app.canvas, state, store, projectId]);
+
+  // This page renders boards for layout reports while it shows their project, and at no other time.
+  const reportable = app.features.ops.has("canvas.board.report") && !loadError && state?.project.id === projectId ? projectId : undefined;
+  const serviceOrigin = useRef(app.desktopServiceOrigin), reports = useRef<ReturnType<typeof offerReports>>();
+  serviceOrigin.current = app.desktopServiceOrigin;
+  useEffect(() => {
+    if (!reportable) return;
+    const offered = reports.current = offerReports(api, reportable, () => serviceOrigin.current);
+    return () => { reports.current = undefined; offered.stop(); };
+  }, [api, reportable]);
+  useEffect(() => { if (app.invalidations.control) reports.current?.poke(); }, [app.invalidations.control]);
 
   const boards = state?.boards ?? [];
   // Frames that loaded while canvas.json was unreadable load again once it is readable (BUG-1).

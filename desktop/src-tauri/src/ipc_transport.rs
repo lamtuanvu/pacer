@@ -99,6 +99,9 @@ pub fn uuid(id: &str) -> bool {
             }
         })
 }
+pub fn worker_token(token: &str) -> bool {
+    token.len() == 64 && token.bytes().all(|c| c.is_ascii_hexdigit())
+}
 pub fn task_id(id: &str) -> bool {
     // Task IDs are t-YYYYMMDD-HHMMSS-<four lowercase hex digits>.
     id.is_ascii()
@@ -793,6 +796,35 @@ pub async fn attachment_upload(
     )
     .await
 }
+/// A page's layout report of a canvas board; the service checks the worker token and the report.
+#[tauri::command]
+pub async fn canvas_report_upload(
+    window: WebviewWindow,
+    app: AppHandle,
+    instance: String,
+    id: String,
+    worker: String,
+    body: String,
+) -> Result<Reply, String> {
+    let session = session(&window, &app, &instance, true)?;
+    require_id(uuid(&id) && worker_token(&worker))?;
+    if body.len() > 2 * 1024 * 1024 {
+        return Err("Report exceeds 2 MiB".into());
+    }
+    reply(
+        request(
+            &session,
+            Method::POST,
+            &format!("/v3/canvas/report/{id}"),
+            &instance,
+        )?
+        .header("x-pacer-client-worker", worker)
+        .header("content-type", "application/json")
+        .body(body),
+        64 * 1024,
+    )
+    .await
+}
 #[tauri::command]
 pub async fn attachment_list(
     window: WebviewWindow,
@@ -1264,6 +1296,13 @@ mod tests {
         }
     }
     #[test]
+    fn worker_tokens_are_hex_of_one_length() {
+        assert!(worker_token(&"0a".repeat(32)));
+        for bad in ["", "0a", &"0g".repeat(32), &"0a".repeat(33), &format!("{}\r\n", "0a".repeat(31))] {
+            assert!(!worker_token(bad));
+        }
+    }
+    #[test]
     fn identifiers_cannot_escape_fixed_routes() {        assert!(uuid("12345678-1234-1234-1234-123456789abc"));
         assert!(task_id("t-20261102-090145-e376"));
         assert!(turn_id("turn-12345678-abc"));
@@ -1293,6 +1332,7 @@ mod tests {
             "allow-assistant-turn-stream",
             "allow-task-log-follow",
             "allow-attachment-upload",
+            "allow-canvas-report-upload",
             "allow-attachment-list",
             "allow-attachment-read",
             "allow-attachment-delete",

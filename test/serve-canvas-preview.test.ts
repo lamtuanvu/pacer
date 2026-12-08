@@ -511,3 +511,18 @@ test("placement is linear time on many comments and ignores a doctype inside a s
   expect(r.text.indexOf(BRIDGE_TAG)).toBeLessThan(r.text.indexOf('var s = '));
   expect(unbridged(r.text)).toBe(trap);
 });
+
+test("?theme adds one script after the bridge, to a board and for light or dark only", async () => {
+  const { url, ctx, project } = await serve();
+  const text = async (path: string) => (await fetch(url(path))).text();
+  const plain = await text("a.html"), hash = scanProject(ctx, project.id).state.boards.find(b => b.id === "a")!.hash;
+  for (const theme of ["light", "dark"]) for (const path of [`a.html?theme=${theme}`, `a.html?rev=${hash}&theme=${theme}`]) {
+    const body = await text(path), at = plain.indexOf(BRIDGE_TAG) + BRIDGE_TAG.length;
+    expect(body.startsWith(plain.slice(0, at) + "<script>")).toBe(true);
+    expect(body.endsWith(plain.slice(at))).toBe(true);
+    expect(body.slice(at)).toContain(`theme-${theme}`);
+    expect(Number((await fetch(url(path), { method: "HEAD" })).headers.get("content-length"))).toBe(Buffer.byteLength(body));
+  }
+  for (const bad of ["", "blue", "dark%22);alert(1)//", "Dark"]) expect(await text(`a.html?theme=${bad}`)).toBe(plain);
+  expect(await text("system/tokens.css?theme=dark")).toBe(":root { --ink: #000; }");
+});
