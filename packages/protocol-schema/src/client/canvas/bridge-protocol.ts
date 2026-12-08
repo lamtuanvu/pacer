@@ -5,7 +5,7 @@
 // `Function.prototype.toString`, so each one is self-contained: no imports, no module constants,
 // no helper calls; they may read the `LIMITS` object, which the script declares before them.
 import { z } from "zod";
-import { SELECTOR_MAX, TEXT_MAX, type ElementHit } from "./anchor";
+import { SELECTOR_MAX, TEXT_MAX, type ElementHit } from "../params/canvas";
 import { REPORT, reportElementSchema, type ReportElement } from "./report-schema";
 
 export const BRIDGE_VERSION = 1;

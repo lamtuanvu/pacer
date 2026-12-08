@@ -5,8 +5,8 @@
  */
 import { z } from "zod";
 import { locate as resolve, type Anchor, type ElementHit, type Located } from "@pacer/view-model/canvas/anchor";
-import { BRIDGE_INIT_TYPE, BRIDGE_VERSION, FRAME_MESSAGE_RATE, fromFrameSchema, LOCATE_MAX, type ToFrame } from "@pacer/view-model/canvas/bridge-protocol";
-import { REPORT, type LayoutReport } from "@pacer/view-model/canvas/report-schema";
+import { BRIDGE_INIT_TYPE, BRIDGE_VERSION, FRAME_MESSAGE_RATE, fromFrameSchema, LOCATE_MAX, type ToFrame } from "@pacer/protocol-schema/client/canvas/bridge-protocol";
+import { REPORT, type LayoutReport } from "@pacer/protocol-schema/client/canvas/report-schema";
 
 // The app's CSP forbids the code zod would generate for speed.
 z.config({ jitless: true });

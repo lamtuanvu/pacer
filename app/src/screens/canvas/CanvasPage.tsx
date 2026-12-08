@@ -20,7 +20,7 @@ import { FIT_ZOOM_MIN, fitToBoards, LABEL_ROOM, ZOOM_MAX } from "./canvas-layout
 import { boardKeyOf, CanvasStage, layoutBoards } from "./CanvasStage";
 import { previewOrigin } from "./BoardFrame";
 import { offerReports } from "./report";
-import { VIEWPORT_WIDTHS } from "@pacer/view-model/canvas/report-schema";
+import { VIEWPORT_WIDTHS } from "@pacer/protocol-schema/client/canvas/report-schema";
 import { isDesktop } from "../../data/desktop";
 import { CREATE_COMMAND, OpenFolderForm, ProjectPicker } from "./ProjectPicker";
 import { CanvasSidePanel, type CanvasPanelTab, type NumberedRevision } from "./SidePanel";

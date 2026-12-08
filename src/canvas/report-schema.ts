@@ -1,1 +1,1 @@
-export * from "@pacer/view-model/canvas/report-schema";
+export * from "@pacer/protocol-schema/client/canvas/report-schema";

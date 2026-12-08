@@ -1,1 +1,1 @@
-export * from "@pacer/view-model/canvas/bridge-protocol";
+export * from "@pacer/protocol-schema/client/canvas/bridge-protocol";

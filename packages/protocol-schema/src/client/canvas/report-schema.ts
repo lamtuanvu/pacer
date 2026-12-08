@@ -2,7 +2,7 @@
 // of an untrusted board, so every string and list in it is bounded. A board's own script can also forge its report: it is
 // evidence of quality, never a permission.
 import { z } from "zod";
-import { SELECTOR_MAX, TEXT_MAX } from "./anchor";
+import { SELECTOR_MAX, TEXT_MAX } from "../params/canvas";
 
 export const REPORT_MAX_ELEMENTS = 5000, REPORT_MAX_BYTES = 2 * 1024 * 1024, REPORT_TIMEOUT_MS = 15000;
 /** A page looks for a request this often when no event told it. A free page that has not claimed one after

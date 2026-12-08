@@ -1,15 +1,8 @@
 // Comment anchors (phase 2). The types and the pure locator live here so the thread store
 // (comments.ts), the host that answers lookups from the rendered frame, and the app share one
 // definition. This module imports only zod and types: no node imports.
-import { anchorSchema, SELECTOR_MAX, TEXT_MAX, type Anchor } from "@pacer/protocol-schema/client/params/canvas";
-export { anchorSchema, SELECTOR_MAX, TEXT_MAX, type Anchor };
-
-/** An element found in a rendered board: its selector, its text, and its rectangle in board coordinates. */
-export interface ElementHit {
-  selector: string;
-  text: string;
-  rect: { x: number; y: number; w: number; h: number };
-}
+import { anchorSchema, SELECTOR_MAX, TEXT_MAX, type Anchor, type ElementHit } from "@pacer/protocol-schema/client/params/canvas";
+export { anchorSchema, SELECTOR_MAX, TEXT_MAX, type Anchor, type ElementHit };
 
 /** Where a thread resolves to on the board, and which rule found it. */
 export interface Located {
