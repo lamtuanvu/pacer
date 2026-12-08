@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { appUpdateView, type AppUpdateState } from "../../../../src/view-model/app-update";
-import { channelCatchUpNote, NIGHTLY_CHANNEL_WARNING } from "../../../../src/view-model/updates";
-import { configureAppUpdate, readAppUpdate, runAppUpdate, watchAppUpdate, type AppUpdateCommand } from "../../data/desktop";
+import { configureAppUpdate, readAppUpdate, runAppUpdate, watchAppUpdate, type AppUpdateCommand, type DesktopUpdateConnection } from "../../data/desktop";
+import { platform } from "../../platform";
+import type { ConfigData } from "../../model/strategy";
 import { Button, TextAction } from "../../ds/Button";
 import { Disclosure, Switch } from "../../ds/Controls";
-import { SegmentedControl } from "../../ds/Patterns";
 import { SettingRow } from "../../ds/SettingRow";
 import { StatusPill } from "../../ds/StatusPill";
 import { ErrorMessage, useTaskContext } from "../task-shared";
 import { time, useResource } from "./shared";
 import type { ServiceWork } from "./RunningWork";
+import { ServiceTakeoverOffer, useDesktopUpdateConnection } from "./DesktopUpdateConnection";
+import { UpdateChannel } from "./UpdateChannel";
 
 /** The shell's update state, kept current by its `app-update` event. Null until read, or when the shell has no updater. */
 export function useAppUpdate(): { state: AppUpdateState | null; loaded: boolean; set(next: AppUpdateState | null): void } {
@@ -29,8 +31,9 @@ function RunningCount({ children }: { children: (running: number) => preact.Comp
 }
 
 /** Settings > Updates on the desktop: the app updates itself and the service follows it. */
-export function AppUpdateSection({ update, serviceVersion, set }: { update: AppUpdateState; serviceVersion?: string | null; set(next: AppUpdateState | null): void }) {
+export function AppUpdateSection({ update, serviceVersion, set, initialConfig, initialConnection }: { update: AppUpdateState; serviceVersion?: string | null; set(next: AppUpdateState | null): void; initialConfig?: ConfigData; initialConnection?: DesktopUpdateConnection }) {
   const { state } = useTaskContext();
+  const connection = useDesktopUpdateConnection(platform.desktop, initialConnection);
   const [error, setError] = useState<unknown>(), [sending, setSending] = useState(false);
   const group = useRef<HTMLDivElement>(null);
   async function send(action: () => Promise<AppUpdateState | null>) {
@@ -59,19 +62,19 @@ export function AppUpdateSection({ update, serviceVersion, set }: { update: AppU
     </div>;
   };
   const supported = update.phase !== "unsupported";
-  const note = channelCatchUpNote(update.current, update.channel);
+  const working = update.phase === "checking" || update.phase === "downloading" || update.phase === "installing";
+  // The setting is pacer's own (`update_channel`); a saved change asks for a check, without moving focus.
+  const checkChannel = () => void runAppUpdate("check").then(set, setError);
   return <section id="updates" className="pc-preferences-section" aria-labelledby="updates-h">
     <h2 id="updates-h" className="pc-settings-board__label">Updates</h2>
     {state.features.ops.has("service.work") ? <RunningCount>{card}</RunningCount> : card(0)}
     {serviceVersion && <p className="u3-muted">{serviceVersion === update.current ? `Service ${serviceVersion}` : `Service ${serviceVersion} · updates to match the app when the app restarts`}</p>}
+    <ServiceTakeoverOffer connection={connection}/>
     {supported && <>
       <SettingRow variant="board" label="Install updates automatically" description="When the window isn't in use. Running tasks pause and resume.">
         <Switch checked={update.auto} disabled={sending} onChange={event => { const auto = event.currentTarget.checked; void send(() => configureAppUpdate({ auto })); }}/>
       </SettingRow>
-      <SettingRow variant="board" label="Update channel" description={update.channel === "nightly" ? NIGHTLY_CHANNEL_WARNING : undefined}>
-        <SegmentedControl variant="board" label="Update channel" value={update.channel} disabled={sending} options={[{ value: "stable", label: "Stable" }, { value: "nightly", label: "Nightly" }]} onChange={next => void send(() => configureAppUpdate({ channel: next === "nightly" ? "nightly" : "stable" }))}/>
-      </SettingRow>
-      {note && <p className="u3-muted">{note}</p>}
+      <UpdateChannel installed={update.current} initialData={initialConfig} disabled={sending || working} onSaved={checkChannel}/>
     </>}
   </section>;
 }

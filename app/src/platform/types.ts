@@ -31,7 +31,7 @@ export interface Platform {
   openDesktopTakeover(): Promise<void>;
   readAppUpdate(): Promise<import('./native').AppUpdateState | null>;
   runAppUpdate(command: import('./native').AppUpdateCommand): Promise<import('./native').AppUpdateState | null>;
-  configureAppUpdate(settings: { channel?: "stable" | "nightly"; auto?: boolean }): Promise<import('./native').AppUpdateState | null>;
+  configureAppUpdate(settings: { auto: boolean }): Promise<import('./native').AppUpdateState | null>;
   watchAppUpdate(change: (state: import('./native').AppUpdateState) => void): Promise<() => void>;
   reportSessionEnded(): void;
   clientControl(action: ClientAction): Promise<unknown>;

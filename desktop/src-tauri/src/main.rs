@@ -72,6 +72,10 @@ struct Shell {
     maintenance: AtomicBool,
     /// Whether the last snapshot showed an update or adoption transaction in flight.
     update_transaction: AtomicBool,
+    /// "Try again" was clicked: the lifecycle drops its service backoff.
+    retry_service: AtomicBool,
+    /// The last snapshot's menu-bar item without its update indicator, and the indicator shown.
+    tray_base: Mutex<Option<(TrayModel, Option<tray_model::UpdateIndicator>)>>,
     /// Whether the tray icon currently carries the red attention dot.
     tray_alert: AtomicBool,
     #[cfg(target_os = "macos")]
@@ -130,6 +134,8 @@ impl Default for Shell {
             adoption: Mutex::new(None),
             maintenance: AtomicBool::new(false),
             update_transaction: AtomicBool::new(false),
+            retry_service: AtomicBool::new(false),
+            tray_base: Mutex::new(None),
             tray_alert: AtomicBool::new(false),
             #[cfg(target_os = "macos")]
             relaunch: Mutex::new(None),
@@ -882,8 +888,6 @@ fn recovery(app: &AppHandle, state: &str) {
                     "sessionExpired" => "sessionExpired",
                     "installing" => "installing",
                     "rollingBack" => "rollingBack",
-                    "restored" => "restored",
-                    "recoveryFailed" => "recoveryFailed",
                     _ => "starting",
                 },
                 None,
@@ -918,11 +922,9 @@ fn recovery(app: &AppHandle, state: &str) {
         "protocol" => "Unable to connect to pacer",
         "installing" => "Installing update",
         "rollingBack" => "Restoring the previous version",
-        "restored" => "Previous version restored",
-        "recoveryFailed" => "Recovery needs attention",
         _ => "Starting pacer…",
     };
-    let alert = matches!(state, "stuck" | "recoveryFailed" | "takeoverFailed");
+    let alert = matches!(state, "stuck" | "takeoverFailed");
     shell.tray_alert.store(alert, Ordering::SeqCst);
     set_error_dot(app, alert);
     if changed {
@@ -934,6 +936,7 @@ fn recovery(app: &AppHandle, state: &str) {
                 tooltip: title.into(),
                 alert,
                 transaction: None,
+                adoption: None,
             },
         );
     }
@@ -993,7 +996,37 @@ fn set_error_dot(app: &AppHandle, error: bool) {
         }
     }
 }
+/// The menu-bar item for a service snapshot, with the app's own update state.
+pub(crate) fn update_tray_snapshot(app: &AppHandle, snapshot: &Value) {
+    let base = TrayModel::without_update(snapshot);
+    let update = current_update_indicator(app);
+    *app.state::<Shell>().tray_base.lock().unwrap() = Some((base.clone(), update));
+    apply_tray(app, base.with_update(update));
+}
+/// Redraws a snapshot's menu-bar item when the app's update state changes what it says.
+pub(crate) fn refresh_tray_update(app: &AppHandle) {
+    let update = current_update_indicator(app);
+    let model = {
+        let shell = app.state::<Shell>();
+        let mut base = shell.tray_base.lock().unwrap();
+        let Some((model, shown)) = base.as_mut().filter(|(_, shown)| *shown != update) else {
+            return;
+        };
+        *shown = update;
+        model.clone().with_update(update)
+    };
+    apply_tray(app, model);
+}
+fn current_update_indicator(app: &AppHandle) -> Option<tray_model::UpdateIndicator> {
+    app.try_state::<app_update::AppUpdate>()
+        .and_then(|updates| tray_model::app_update_indicator(&updates.state()))
+}
+/// A menu-bar item that does not come from a snapshot, such as a recovery page.
 fn update_tray(app: &AppHandle, model: TrayModel) {
+    app.state::<Shell>().tray_base.lock().unwrap().take();
+    apply_tray(app, model);
+}
+fn apply_tray(app: &AppHandle, model: TrayModel) {
     if let Some(transaction) = model.transaction {
         app.state::<Shell>()
             .update_transaction
@@ -1108,7 +1141,7 @@ fn dispatch_action(app: &AppHandle, action: Value) {
                 .await;
             }
             if let Ok(snapshot) = session.json("/v3/snapshot").await {
-                update_tray(&app, TrayModel::from_snapshot(&snapshot));
+                update_tray_snapshot(&app, &snapshot);
             }
         }
     });
@@ -1612,7 +1645,7 @@ fn main() {
                     }
                 })
                 .build(app)?;
-            update_tray(&handle, TrayModel::from_snapshot(&Value::Null));
+            update_tray_snapshot(&handle, &Value::Null);
             #[cfg(not(feature = "ota-fixture"))]
             {
                 let links = handle.clone();

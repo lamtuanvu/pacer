@@ -6,7 +6,9 @@
 use std::path::{Path, PathBuf};
 
 /// Labels of the old updater's recovery jobs. Production labels carry a transaction id.
-pub const RECOVERY_PREFIXES: [&str; 2] = ["com.pacer.update.", "com.pacer.takeover-recovery."];
+/// Takeover recovery jobs (`com.pacer.takeover-recovery.`) are not leftovers: service
+/// takeover is a live flow.
+pub const RECOVERY_PREFIXES: [&str; 1] = ["com.pacer.update."];
 
 /// The recorded owner (ADR 0021) is the desktop app and names this bundle's CLI.
 pub fn owns(pacer_home: &Path, bundled_cli: &Path) -> bool {
@@ -109,10 +111,7 @@ mod tests {
     #[test]
     fn only_recovery_jobs_of_the_old_updater_are_selected() {
         let listing = "PID\tStatus\tLabel\n-\t0\tcom.pacer.serve\n812\t0\tcom.pacer.update.abc.def-1\n-\t78\tcom.pacer.takeover-recovery.tx_9\n-\t0\tcom.apple.update.x\n-\t0\tcom.pacer.update.bad label\n";
-        assert_eq!(
-            recovery_labels(listing, &RECOVERY_PREFIXES),
-            ["com.pacer.update.abc.def-1", "com.pacer.takeover-recovery.tx_9"]
-        );
+        assert_eq!(recovery_labels(listing, &RECOVERY_PREFIXES), ["com.pacer.update.abc.def-1"]);
         assert!(recovery_labels(listing, &["com.pacer.live.only"]).is_empty());
     }
 
@@ -158,7 +157,18 @@ mod tests {
         }
         assert_eq!(
             recovery_plists(agents.path(), &RECOVERY_PREFIXES),
-            [agents.path().join("com.pacer.takeover-recovery.t.plist"), agents.path().join("com.pacer.update.a.b.plist")]
+            [agents.path().join("com.pacer.update.a.b.plist")]
         );
+    }
+
+    #[test]
+    fn a_takeover_recovery_job_and_its_plist_are_left_alone() {
+        let listing = "PID\tStatus\tLabel\n-\t0\tcom.pacer.takeover-recovery.tx_9\n812\t0\tcom.pacer.takeover-recovery.running\n";
+        assert!(recovery_labels(listing, &RECOVERY_PREFIXES).is_empty());
+        let agents = tempfile::tempdir().unwrap();
+        let plist = agents.path().join("com.pacer.takeover-recovery.tx_9.plist");
+        std::fs::write(&plist, b"").unwrap();
+        assert!(recovery_plists(agents.path(), &RECOVERY_PREFIXES).is_empty());
+        assert!(plist.is_file());
     }
 }

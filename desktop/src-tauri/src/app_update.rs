@@ -31,7 +31,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const AUTO_RETRY: Duration = Duration::from_secs(5 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Channel {
     #[default]
@@ -42,13 +42,12 @@ pub enum Channel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prefs {
-    pub channel: Channel,
     /// Install found updates while the window is not in use.
     pub auto: bool,
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Self { channel: Channel::Stable, auto: true }
+        Self { auto: true }
     }
 }
 
@@ -97,19 +96,67 @@ pub struct State {
     pub failure: Option<Failure>,
     /// Milliseconds since the epoch of the last completed check.
     pub checked_at: Option<u64>,
+    /// The `update_channel` the last check used (ADR 0028). The setting is pacer's.
     pub channel: Channel,
     pub auto: bool,
     /// Where "Download the latest version" goes.
     pub download_page: String,
 }
 
-pub fn feed(channel: Channel) -> &'static str {
+/// The feeds a check reads. Nightly installs take the newer of stable and nightly.
+pub fn feeds(channel: Channel) -> Vec<&'static str> {
     if let Some(feed) = FIXTURE_FEED {
-        return feed;
+        return vec![feed];
     }
     match channel {
-        Channel::Stable => STABLE_FEED,
-        Channel::Nightly => NIGHTLY_FEED,
+        Channel::Stable => vec![STABLE_FEED],
+        Channel::Nightly => vec![STABLE_FEED, NIGHTLY_FEED],
+    }
+}
+
+/// The channel in `pacer config get update_channel --json`.
+pub fn parse_channel(reply: &str) -> Option<Channel> {
+    let reply: serde_json::Value = serde_json::from_str(reply).ok()?;
+    match reply["value"].as_str()? {
+        "stable" => Some(Channel::Stable),
+        "nightly" => Some(Channel::Nightly),
+        _ => None,
+    }
+}
+
+/// The highest offer newer than `current` across the feeds that answered. A feed that
+/// failed does not hide another's update; the check fails only when every feed failed.
+pub fn pick<T>(
+    current: &str,
+    results: Vec<Result<Option<T>, Failure>>,
+    version: impl Fn(&T) -> &str,
+) -> Result<Option<T>, Failure> {
+    let current = semver::Version::parse(current).ok();
+    let mut best: Option<(semver::Version, T)> = None;
+    let mut failed = None;
+    let mut answered = false;
+    for result in results {
+        match result {
+            Err(failure) => {
+                failed.get_or_insert(failure);
+            }
+            Ok(offer) => {
+                answered = true;
+                let Some(offer) = offer else { continue };
+                let Ok(offered) = semver::Version::parse(version(&offer)) else { continue };
+                // Never a downgrade, and never the installed version again.
+                if current.as_ref().is_some_and(|current| offered <= *current) {
+                    continue;
+                }
+                if best.as_ref().is_none_or(|(highest, _)| offered > *highest) {
+                    best = Some((offered, offer));
+                }
+            }
+        }
+    }
+    match failed {
+        Some(failure) if !answered => Err(failure),
+        _ => Ok(best.map(|(_, offer)| offer)),
     }
 }
 
@@ -165,7 +212,7 @@ impl AppUpdate {
                 total: None,
                 failure: None,
                 checked_at: None,
-                channel: prefs.channel,
+                channel: Channel::default(),
                 auto: prefs.auto,
                 download_page: download_page(None),
             }),
@@ -241,10 +288,11 @@ pub fn plugin<R: tauri::Runtime>() -> Option<tauri::plugin::TauriPlugin<R, tauri
 
 fn emit(app: &AppHandle, state: &State) {
     let _ = app.emit(EVENT, state);
+    crate::refresh_tray_update(app);
 }
 
-async fn find(app: &AppHandle, channel: Channel) -> Result<Option<tauri_plugin_updater::Update>, Failure> {
-    let endpoint = feed(channel).parse().map_err(|_| Failure {
+async fn find(app: &AppHandle, feed: &str) -> Result<Option<tauri_plugin_updater::Update>, Failure> {
+    let endpoint = feed.parse().map_err(|_| Failure {
         kind: FailureKind::Other,
         message: "The update feed address is invalid".into(),
     })?;
@@ -257,15 +305,28 @@ async fn find(app: &AppHandle, channel: Channel) -> Result<Option<tauri_plugin_u
         .map_err(|error| classify(&error))
 }
 
-/// Checks the feed. Returns the offered update when there is one.
+/// Checks the channel's feeds. Returns the offered update when there is one.
 async fn check(app: &AppHandle) -> Option<tauri_plugin_updater::Update> {
     let updates = app.state::<AppUpdate>();
-    let channel = updates.state().channel;
     emit(app, &updates.change(|state| {
         state.phase = Phase::Checking;
         state.failure = None;
     }));
-    match find(app, channel).await {
+    let channel = crate::client::read_update_channel_setting()
+        .await
+        .and_then(|reply| parse_channel(&reply))
+        .unwrap_or(updates.state().channel);
+    updates.change(|state| state.channel = channel);
+    let mut results = Vec::new();
+    for feed in feeds(channel) {
+        let result = find(app, feed).await;
+        if let Err(failure) = &result {
+            desktop_log!("pacer update: feed {feed} failed: {}", failure.message);
+        }
+        results.push(result);
+    }
+    let current = updates.state().current;
+    match pick(&current, results, |update| &update.version) {
         Ok(Some(update)) => {
             emit(app, &updates.change(|state| {
                 state.phase = Phase::Available;
@@ -432,24 +493,16 @@ pub fn app_update_install(window: WebviewWindow, app: AppHandle) -> Result<State
 pub fn app_update_configure(
     window: WebviewWindow,
     app: AppHandle,
-    channel: Option<Channel>,
-    auto: Option<bool>,
+    auto: bool,
 ) -> Result<State, String> {
     crate::authorized(&window, &app)?;
     let updates = app.state::<AppUpdate>();
-    let before = updates.state();
-    let state = updates.change(|state| {
-        state.channel = channel.unwrap_or(state.channel);
-        state.auto = auto.unwrap_or(state.auto);
-    });
+    let state = updates.change(|state| state.auto = auto);
     if let Some(path) = &updates.prefs_path {
-        write_prefs(path, Prefs { channel: state.channel, auto: state.auto })
+        write_prefs(path, Prefs { auto })
             .map_err(|error| format!("Unable to save update settings: {error}"))?;
     }
     emit(&app, &state);
-    if state.channel != before.channel {
-        start(&app, |_| false);
-    }
     Ok(state)
 }
 
@@ -468,10 +521,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_channel_reads_its_own_second_generation_feed() {
-        assert!(feed(Channel::Stable).ends_with("/desktop-updates/stable-2.json"));
-        assert!(feed(Channel::Nightly).ends_with("/desktop-updates/nightly-2.json"));
-        assert!(feed(Channel::Stable).starts_with("https://"));
+    fn stable_reads_one_second_generation_feed_and_nightly_reads_both() {
+        assert_eq!(feeds(Channel::Stable), [STABLE_FEED]);
+        assert_eq!(feeds(Channel::Nightly), [STABLE_FEED, NIGHTLY_FEED]);
+        assert!(STABLE_FEED.ends_with("/desktop-updates/stable-2.json"));
+        assert!(NIGHTLY_FEED.ends_with("/desktop-updates/nightly-2.json"));
+        assert!(STABLE_FEED.starts_with("https://"));
+    }
+
+    #[test]
+    fn the_channel_is_read_from_the_config_command() {
+        assert_eq!(parse_channel(r#"{"value":"nightly","source":"strategy.yaml"}"#), Some(Channel::Nightly));
+        assert_eq!(parse_channel("{\"value\": \"stable\", \"source\": \"default\"}\n"), Some(Channel::Stable));
+        for reply in ["", "nightly", "{}", r#"{"value":"beta"}"#] {
+            assert_eq!(parse_channel(reply), None, "{reply}");
+        }
+    }
+
+    fn picked(current: &str, results: &[Result<Option<&str>, ()>]) -> Result<Option<String>, ()> {
+        let down = || Failure { kind: FailureKind::Network, message: "down".into() };
+        let results = results.iter().map(|result| result.map_err(|()| down())).collect();
+        pick(current, results, |version: &&str| version)
+            .map(|offer| offer.map(str::to_owned))
+            .map_err(|_| ())
+    }
+
+    #[test]
+    fn the_highest_newer_version_wins() {
+        let nightly = "1.2.0-nightly.202612080000";
+        assert_eq!(picked("1.0.0", &[Ok(Some("1.1.0")), Ok(Some(nightly))]), Ok(Some(nightly.into())));
+        // A stable X.Y.Z is higher than any X.Y.Z-nightly.N.
+        assert_eq!(picked("1.1.0", &[Ok(Some("1.2.0")), Ok(Some(nightly))]), Ok(Some("1.2.0".into())));
+        assert_eq!(picked(nightly, &[Ok(Some("1.2.0")), Ok(None)]), Ok(Some("1.2.0".into())));
+        assert_eq!(
+            picked("1.0.0", &[Ok(Some("1.2.0-nightly.202612090000")), Ok(Some(nightly))]),
+            Ok(Some("1.2.0-nightly.202612090000".into()))
+        );
+    }
+
+    #[test]
+    fn nothing_older_or_equal_is_ever_offered() {
+        let nightly = "1.2.0-nightly.202612080000";
+        assert_eq!(picked(nightly, &[Ok(Some("1.1.9"))]), Ok(None));
+        assert_eq!(picked("1.2.0", &[Ok(Some("1.2.0")), Ok(Some(nightly))]), Ok(None));
+        assert_eq!(picked("1.0.0", &[Ok(Some("not-a-version"))]), Ok(None));
+    }
+
+    #[test]
+    fn one_failed_feed_neither_hides_an_update_nor_fails_the_check() {
+        assert_eq!(picked("1.0.0", &[Err(()), Ok(Some("1.1.0"))]), Ok(Some("1.1.0".into())));
+        assert_eq!(picked("1.0.0", &[Ok(Some("1.1.0")), Err(())]), Ok(Some("1.1.0".into())));
+        assert_eq!(picked("1.0.0", &[Ok(None), Err(())]), Ok(None));
+        assert_eq!(picked("1.0.0", &[Err(()), Err(())]), Err(()));
+        assert_eq!(picked("1.0.0", &[Err(())]), Err(()));
     }
 
     #[test]
@@ -522,15 +624,16 @@ mod tests {
     }
 
     #[test]
-    fn preferences_default_to_stable_and_automatic_and_survive_a_restart() {
+    fn preferences_default_to_automatic_and_survive_a_restart() {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join("nested/updates.json");
         assert_eq!(read_prefs(&path), Prefs::default());
         assert!(Prefs::default().auto);
-        write_prefs(&path, Prefs { channel: Channel::Nightly, auto: false }).unwrap();
-        let updates = AppUpdate::new("1.0.0", true, Some(path.clone()));
-        assert_eq!(updates.state().channel, Channel::Nightly);
-        assert!(!updates.state().auto);
+        write_prefs(&path, Prefs { auto: false }).unwrap();
+        assert!(!AppUpdate::new("1.0.0", true, Some(path.clone())).state().auto);
+        // A file from a build that kept its own channel still loads.
+        std::fs::write(&path, br#"{"channel":"nightly","auto":false}"#).unwrap();
+        assert_eq!(read_prefs(&path), Prefs { auto: false });
         std::fs::write(&path, b"not json").unwrap();
         assert_eq!(read_prefs(&path), Prefs::default());
     }

@@ -534,6 +534,10 @@ pub struct ServiceRestartInput<'a> {
     pub app: &'a str,
     pub live_service: Option<&'a str>,
     pub job_state: JobState,
+    /// The installation record names this app's bundled CLI (ADR 0021).
+    pub owner: bool,
+    /// The loaded job runs the bundled CLI and no old update journal holds it.
+    /// Consulted only when the app is not the recorded owner.
     pub owned: bool,
     pub attached: bool,
     pub maintenance: bool,
@@ -542,22 +546,30 @@ pub struct ServiceRestartInput<'a> {
     pub already_attempted: bool,
 }
 
-/// Whether an older service owned by this desktop may be restarted onto the
-/// bundled binary. Pure decision used by `connected()` and the outdated-service
-/// page's **Update service** action.
+/// Whether to put the answering service onto the bundled binary.
+///
+/// The recorded owner restarts any version difference, and an unloaded job; no update
+/// state gates it (ADR 0034). `maintenance` is an old version's helper still working.
+/// Without an owner record only an older, running job of this bundle is restarted.
 pub fn service_restart_decision(input: ServiceRestartInput<'_>) -> ServiceRestartDecision {
-    if input.already_attempted
+    let blocked = input.already_attempted
         || input.attached
         || input.maintenance
-        || input.update_transaction
         || input.adoption
-        || !input.owned
-        || input.job_state != JobState::Running
-        || service_release(input.app, input.live_service) != ServiceRelease::Older
-    {
-        return ServiceRestartDecision::NoRestart;
+        || input.job_state == JobState::Foreign;
+    let wanted = if input.owner {
+        input.live_service != Some(input.app) || input.job_state == JobState::NotLoaded
+    } else {
+        !input.update_transaction
+            && input.owned
+            && input.job_state == JobState::Running
+            && service_release(input.app, input.live_service) == ServiceRelease::Older
+    };
+    if !blocked && wanted {
+        ServiceRestartDecision::Restart
+    } else {
+        ServiceRestartDecision::NoRestart
     }
-    ServiceRestartDecision::Restart
 }
 
 pub fn handover_decision(
@@ -698,7 +710,7 @@ mod service_restart_tests {
     #[test]
     fn owned_older_restarts() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
             ServiceRestartDecision::Restart
         );
     }
@@ -706,7 +718,7 @@ mod service_restart_tests {
     #[test]
     fn foreign_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: false, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: false, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
     }
@@ -714,7 +726,7 @@ mod service_restart_tests {
     #[test]
     fn attached_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: true, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: true, attached: true, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
     }
@@ -722,15 +734,15 @@ mod service_restart_tests {
     #[test]
     fn in_flight_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: true, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: true, attached: false, maintenance: true, update_transaction: false, adoption: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: true, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: true, attached: false, maintenance: false, update_transaction: true, adoption: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: true, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: true, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
     }
@@ -738,7 +750,7 @@ mod service_restart_tests {
     #[test]
     fn already_attempted_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: true }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Running, owner: false, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: true }),
             ServiceRestartDecision::NoRestart
         );
     }
@@ -746,11 +758,11 @@ mod service_restart_tests {
     #[test]
     fn same_or_newer_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.5"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.5"), job_state: JobState::Running, owner: false, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.6"), job_state: JobState::Running, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.6"), job_state: JobState::Running, owner: false, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
     }
@@ -758,9 +770,185 @@ mod service_restart_tests {
     #[test]
     fn stopped_does_not_restart() {
         assert_eq!(
-            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Stopped, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
+            service_restart_decision(ServiceRestartInput { app: "0.18.5", live_service: Some("0.18.4"), job_state: JobState::Stopped, owner: false, owned: true, attached: false, maintenance: false, update_transaction: false, adoption: false, already_attempted: false }),
             ServiceRestartDecision::NoRestart
         );
+    }
+
+    fn owner(live_service: Option<&str>, job_state: JobState) -> ServiceRestartInput<'_> {
+        ServiceRestartInput {
+            app: "0.18.5",
+            live_service,
+            job_state,
+            owner: true,
+            owned: false,
+            attached: false,
+            maintenance: false,
+            update_transaction: false,
+            adoption: false,
+            already_attempted: false,
+        }
+    }
+
+    #[test]
+    fn the_owner_converges_every_version_difference() {
+        use JobState::{Running, Stopped, Unknown};
+        use ServiceRestartDecision::{NoRestart, Restart};
+        for job in [Running, Stopped, Unknown] {
+            for live in [Some("0.18.4"), Some("0.18.6"), Some("0.18.5-nightly.1"), None] {
+                assert_eq!(service_restart_decision(owner(live, job)), Restart, "{live:?} {job:?}");
+            }
+            assert_eq!(service_restart_decision(owner(Some("0.18.5"), job)), NoRestart, "{job:?}");
+        }
+        // An unloaded job is registered again even when the answering version matches.
+        assert_eq!(service_restart_decision(owner(Some("0.18.5"), JobState::NotLoaded)), Restart);
+        // A job serving another pacer folder is never touched.
+        assert_eq!(service_restart_decision(owner(Some("0.18.4"), JobState::Foreign)), NoRestart);
+    }
+
+    #[test]
+    fn only_work_in_flight_defers_the_owner() {
+        use ServiceRestartDecision::{NoRestart, Restart};
+        let older = owner(Some("0.18.4"), JobState::Running);
+        // A transaction an old service still reports is leftover state.
+        assert_eq!(
+            service_restart_decision(ServiceRestartInput { update_transaction: true, ..older }),
+            Restart
+        );
+        for deferred in [
+            ServiceRestartInput { maintenance: true, ..older },
+            ServiceRestartInput { adoption: true, ..older },
+            ServiceRestartInput { attached: true, ..older },
+            ServiceRestartInput { already_attempted: true, ..older },
+        ] {
+            assert_eq!(service_restart_decision(deferred), NoRestart, "{deferred:?}");
+        }
+    }
+
+    #[test]
+    fn the_owner_installs_a_service_that_is_not_answering() {
+        use HealthProbe::{NoAnswer, Refused, Unreachable};
+        use JobState::{NotLoaded, Running, Stopped, Unknown};
+        // Nothing listens and the job is not running: at once.
+        for (job, action) in [
+            (NotLoaded, RecoveryAction::Install),
+            (Stopped, RecoveryAction::Start),
+            (Unknown, RecoveryAction::Start),
+        ] {
+            let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+            assert_eq!(lifecycle.step(0, Refused, job, false), action, "{job:?}");
+            assert_eq!(service_steps(action, true), ["install"], "{job:?}");
+        }
+        // Otherwise after 30 seconds of silence.
+        for (health, job) in [
+            (Refused, Running),
+            (NoAnswer, Running),
+            (Unreachable, Running),
+            (NoAnswer, NotLoaded),
+            (NoAnswer, Stopped),
+            (NoAnswer, Unknown),
+            (Unreachable, NotLoaded),
+            (Unreachable, Stopped),
+            (Unreachable, Unknown),
+        ] {
+            let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+            for now in [0, 15, 29] {
+                assert_eq!(lifecycle.step(now, health, job, false), RecoveryAction::Wait, "{health:?} {job:?}");
+            }
+            assert_eq!(lifecycle.step(30, health, job, false), RecoveryAction::Restart, "{health:?} {job:?}");
+        }
+        for health in [Refused, NoAnswer, Unreachable] {
+            let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+            for now in [0, 30, 60, 90] {
+                assert!(
+                    matches!(
+                        lifecycle.step(now, health, JobState::Foreign, false),
+                        RecoveryAction::Foreign | RecoveryAction::Wait
+                    ),
+                    "{health:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_owner_retries_every_20_seconds_then_every_5_minutes() {
+        use HealthProbe::Refused;
+        let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+        // Each attempt takes 5 s on this fake clock and fails.
+        let mut now = 0;
+        for wait in [20, 20, 300, 300] {
+            assert_eq!(lifecycle.step(now, Refused, JobState::NotLoaded, false), RecoveryAction::Install, "at {now}");
+            now += 5;
+            lifecycle.failed(now);
+            assert!(lifecycle.failing());
+            assert_eq!(lifecycle.step(now + wait - 1, Refused, JobState::NotLoaded, false), RecoveryAction::Wait, "before {wait}");
+            now += wait;
+        }
+        // The user's retry is immediate, and starts the count again.
+        assert_eq!(lifecycle.step(now, Refused, JobState::NotLoaded, false), RecoveryAction::Install);
+        lifecycle.failed(now);
+        lifecycle.retry();
+        assert!(!lifecycle.failing());
+        assert_eq!(lifecycle.step(now + 1, Refused, JobState::NotLoaded, false), RecoveryAction::Install);
+        // A healthy service ends the backoff.
+        for _ in 0..3 {
+            lifecycle.failed(now);
+        }
+        assert_eq!(lifecycle.step(now + 2, HealthProbe::Ready, JobState::Running, false), RecoveryAction::Connect);
+        assert!(!lifecycle.failing());
+    }
+
+    #[test]
+    fn the_backoff_also_holds_a_silent_running_service_but_not_a_retry() {
+        use HealthProbe::NoAnswer;
+        let mut lifecycle = Lifecycle { owner: true, ..Lifecycle::default() };
+        for _ in 0..3 {
+            lifecycle.failed(0);
+        }
+        for now in [0, 40, 80, 299] {
+            assert_eq!(lifecycle.step(now, NoAnswer, JobState::Running, false), RecoveryAction::Wait, "at {now}");
+        }
+        assert_eq!(lifecycle.step(300, NoAnswer, JobState::Running, false), RecoveryAction::Restart);
+        lifecycle.retry();
+        assert_eq!(lifecycle.step(301, NoAnswer, JobState::Running, false), RecoveryAction::Restart);
+        assert_eq!(lifecycle.step(302, NoAnswer, JobState::Running, false), RecoveryAction::Wait);
+    }
+
+    #[test]
+    fn without_an_owner_record_failures_do_not_back_off() {
+        let mut lifecycle = Lifecycle::default();
+        for now in [0, 20, 40, 60] {
+            assert_eq!(lifecycle.step(now, HealthProbe::Refused, JobState::NotLoaded, false), RecoveryAction::Install);
+            lifecycle.failed(now);
+        }
+        assert!(!lifecycle.failing());
+    }
+
+    #[test]
+    fn try_again_is_offered_only_by_the_stuck_page() {
+        let url = Url::parse("tauri://localhost/action/retry-service").unwrap();
+        assert_eq!(shell_action_url(&url), Some(ShellAction::RetryService));
+        assert_eq!(shell_action_url(&Url::parse("tauri://localhost/action/retry-service?x=1").unwrap()), None);
+        let mut page = MainPage::default();
+        for (state, allowed) in [("stuck", true), ("starting", false), ("relink", false)] {
+            page.shell_state(state);
+            assert_eq!(page.allows_shell_action(ShellAction::RetryService), allowed, "{state}");
+        }
+    }
+
+    #[test]
+    fn without_an_owner_record_silence_from_an_unloaded_job_still_waits() {
+        let mut lifecycle = Lifecycle::default();
+        for now in [0, 30, 60] {
+            for health in [HealthProbe::NoAnswer, HealthProbe::Unreachable] {
+                assert_eq!(lifecycle.step(now, health, JobState::NotLoaded, false), RecoveryAction::Wait);
+            }
+        }
+        // ready() keeps who owns the installation.
+        lifecycle.owner = true;
+        lifecycle.ready();
+        assert!(lifecycle.owner);
     }
 }
 
@@ -862,6 +1050,8 @@ pub enum ShellAction {
     /// From the restored outcome: acknowledge it and review the offer again.
     TakeoverRetry,
     TakeoverConfirm { relink: bool },
+    /// "Try again" on the page that shows why the service did not start.
+    RetryService,
 }
 
 /// A takeover token is 32 random bytes in lowercase hex.
@@ -925,7 +1115,8 @@ impl MainPage {
             | (Some("existing"),ShellAction::UseApp | ShellAction::KeepMine)
             | (Some("relink"),ShellAction::Relink)
             | (Some("incomplete"),ShellAction::Download)
-            | (Some("outdatedService" | "unverifiedService"),ShellAction::ContinueOldService))
+            | (Some("outdatedService" | "unverifiedService"),ShellAction::ContinueOldService)
+            | (Some("stuck"),ShellAction::RetryService))
     }
     pub fn in_shell_state(&self, state: &str) -> bool { self.shell_state.as_deref()==Some(state) }
     pub fn takeover_page(&self) -> Option<TakeoverPage> {
@@ -1048,6 +1239,7 @@ pub fn shell_action_url(url: &Url) -> Option<ShellAction> {
         "/action/relink" => Some(ShellAction::Relink),
         "/action/download" => Some(ShellAction::Download),
         "/action/continue-old-service" => Some(ShellAction::ContinueOldService),
+        "/action/retry-service" => Some(ShellAction::RetryService),
         _ => None,
     }
 }
@@ -1345,8 +1537,13 @@ pub enum RecoveryAction {
     Foreign,
 }
 /// Ordered manager actions; a failed install must not run the following start.
-pub fn service_steps(action: RecoveryAction) -> &'static [&'static str] {
+/// The recorded owner has one action: the bundled CLI's `service install` registers,
+/// loads and restarts, so a second step would restart the service it just started.
+pub fn service_steps(action: RecoveryAction, owner: bool) -> &'static [&'static str] {
     match action {
+        RecoveryAction::Install | RecoveryAction::Start | RecoveryAction::Restart if owner => {
+            &["install"]
+        }
         RecoveryAction::Install => &["install", "start"],
         RecoveryAction::Start => &["start"],
         RecoveryAction::Restart => &["restart"],
@@ -1356,11 +1553,22 @@ pub fn service_steps(action: RecoveryAction) -> &'static [&'static str] {
 /// One owner schedules lifecycle actions. Timestamps are monotonic elapsed seconds.
 #[derive(Default)]
 pub struct Lifecycle {
+    /// The app is the recorded owner (ADR 0021): a service that stays silent is
+    /// reinstalled whatever its job state (ADR 0034).
+    pub owner: bool,
     hung_since: Option<u64>,
     failed_probes: u32,
     next_action: u64,
     restart_delay: u64,
+    /// Service actions that failed in a row; the owner backs off on them.
+    failures: u32,
+    /// The user asked to try again: act on the next silent probe.
+    retry_now: bool,
 }
+/// The owner's `service install` runs at most this often, and after three failures in a
+/// row only every five minutes (ADR 0034 design, part 2).
+const OWNER_RETRY_SECS: u64 = 20;
+const OWNER_BACKOFF_SECS: u64 = 300;
 impl Lifecycle {
     pub fn step(
         &mut self,
@@ -1370,6 +1578,10 @@ impl Lifecycle {
         waiting: bool,
     ) -> RecoveryAction {
         use RecoveryAction::*;
+        let retry_now = std::mem::take(&mut self.retry_now);
+        if health == HealthProbe::Ready {
+            self.failures = 0;
+        }
         if waiting {
             self.hung_since = None;
             self.failed_probes = 0;
@@ -1379,25 +1591,34 @@ impl Lifecycle {
                 Wait
             };
         }
-        if job == JobState::Foreign && matches!(health, HealthProbe::Refused | HealthProbe::NoAnswer) {
+        let silent = matches!(health, HealthProbe::NoAnswer | HealthProbe::Refused)
+            || (self.owner && health == HealthProbe::Unreachable);
+        if job == JobState::Foreign && silent {
             self.hung_since = None;
             self.failed_probes = 0;
             return Foreign;
         }
-        if !matches!(health, HealthProbe::NoAnswer | HealthProbe::Refused) {
+        if !silent {
             self.hung_since = None;
             self.failed_probes = 0;
         }
         match health {
             HealthProbe::Ready | HealthProbe::Starting => Connect,
             HealthProbe::Invalid => Protocol,
-            HealthProbe::Refused | HealthProbe::NoAnswer if job == JobState::Running => {
+            // The owner treats silence from an unloaded or unreadable job the same way;
+            // a refused port there is handled at once by the arm below.
+            _ if (job == JobState::Running && silent)
+                || (self.owner && silent && health != HealthProbe::Refused) =>
+            {
                 // Require sustained failure, whether the listener is absent,
                 // unresponsive, or reports a stale backend heartbeat.
                 let since = *self.hung_since.get_or_insert(now);
                 self.failed_probes = self.failed_probes.saturating_add(1);
                 let delay = self.restart_delay.max(30);
-                if self.failed_probes >= 3 && now.saturating_sub(since) >= delay && now >= self.next_action {
+                let sustained = self.failed_probes >= 3
+                    && now.saturating_sub(since) >= delay
+                    && now >= self.next_action;
+                if retry_now || sustained {
                     self.hung_since = None;
                     self.failed_probes = 0;
                     self.restart_delay = (delay * 2).min(80);
@@ -1418,8 +1639,30 @@ impl Lifecycle {
             _ => Wait,
         }
     }
+    /// A service action that finished at `now` and failed.
+    pub fn failed(&mut self, now: u64) {
+        if !self.owner {
+            return;
+        }
+        self.failures = self.failures.saturating_add(1);
+        let wait = if self.failures >= 3 { OWNER_BACKOFF_SECS } else { OWNER_RETRY_SECS };
+        self.next_action = self.next_action.max(now.saturating_add(wait));
+    }
+    /// Whether the last service action failed, so its error is still the one to show.
+    pub fn failing(&self) -> bool {
+        self.failures > 0
+    }
+    /// The user asked to try again: forget the backoff and act at once.
+    pub fn retry(&mut self) {
+        self.ready();
+        self.retry_now = true;
+    }
     pub fn ready(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            owner: self.owner,
+            retry_now: self.retry_now,
+            ..Self::default()
+        };
     }
 }
 /// A gateway outage is a disconnect once this desktop has used the service.
@@ -1630,35 +1873,22 @@ pub fn shell_page(
     }
 }
 
-/// A terminal native update journal that explains why the service is not answering.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JournalCopy {
-    Restored,
-    RecoveryFailed,
-}
-
-/// Bundled update explanation for a window that would otherwise say "Starting pacer…".
+/// Bundled update explanation for a window that would otherwise say "Starting pacer…",
+/// during a launch made by an old version's update helper.
 /// More specific guidance (permission, install, foreign, protocol pages) always wins.
 /// The result only selects copy: it never grants authority or triggers an effect.
-/// - `recoveryFailed`: the newest journal for this installation is recovery-failed.
 /// - `rollingBack`: the helper launched this desktop as the old release to restore it.
-/// - `restored`: the newest journal recently restored the previous version.
 /// - `installing`: the service acknowledged maintenance (installation) for this desktop.
-pub fn update_page(
-    page: &'static str,
-    maintenance: bool,
-    restoring: bool,
-    journal: Option<JournalCopy>,
-) -> &'static str {
+pub fn update_page(page: &'static str, maintenance: bool, restoring: bool) -> &'static str {
     if page != "starting" {
         return page;
     }
-    match journal {
-        Some(JournalCopy::RecoveryFailed) => "recoveryFailed",
-        _ if restoring => "rollingBack",
-        Some(JournalCopy::Restored) => "restored",
-        None if maintenance => "installing",
-        None => page,
+    if restoring {
+        "rollingBack"
+    } else if maintenance {
+        "installing"
+    } else {
+        page
     }
 }
 
@@ -1735,7 +1965,7 @@ pub fn service_navigation(url: &Url, origin: Option<&str>) -> bool {
         && matches!(url.path(), "/app" | "/app/" | "/app/auth")
 }
 
-/// Where the bundled recovery-failed page sends the user to report the problem.
+/// Where the bundled takeover-failed page sends the user to report the problem.
 pub const RECOVERY_REPORT_URL: &str = "https://github.com/lamtuanvu/pacer/issues";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2493,26 +2723,18 @@ mod tests {
 
     #[test]
     fn update_pages_replace_only_the_generic_starting_page() {
-        use JournalCopy::*;
-        assert_eq!(update_page("starting", false, false, None), "starting");
-        assert_eq!(update_page("starting", true, false, None), "installing");
-        assert_eq!(update_page("starting", true, true, None), "rollingBack");
-        assert_eq!(update_page("starting", false, false, Some(Restored)), "restored");
-        // A recent restoration outranks a stale maintenance flag; a rollback launch outranks both.
-        assert_eq!(update_page("starting", true, false, Some(Restored)), "restored");
-        assert_eq!(update_page("starting", true, true, Some(Restored)), "rollingBack");
-        assert_eq!(
-            update_page("starting", true, true, Some(RecoveryFailed)),
-            "recoveryFailed"
-        );
+        assert_eq!(update_page("starting", false, false), "starting");
+        assert_eq!(update_page("starting", true, false), "installing");
+        // A rollback launch outranks the maintenance flag.
+        assert_eq!(update_page("starting", true, true), "rollingBack");
         for page in ["permission", "foreign", "install", "oldService", "oldApp", "protocol"] {
-            assert_eq!(update_page(page, true, true, Some(RecoveryFailed)), page);
+            assert_eq!(update_page(page, true, true), page);
         }
     }
 
     #[test]
     fn recovery_report_link_opens_only_from_the_bundled_shell() {
-        let shell = Url::parse("tauri://localhost/index.html?state=recoveryFailed").unwrap();
+        let shell = Url::parse("tauri://localhost/index.html?state=takeoverFailed").unwrap();
         let service = Url::parse("http://127.0.0.1:7432/app/").unwrap();
         let report = Url::parse(RECOVERY_REPORT_URL).unwrap();
         let origin = Some("http://127.0.0.1:7432");
@@ -3138,7 +3360,7 @@ mod tests {
         let mut state = Lifecycle::default();
         let action = state.step(0, Refused, JobState::NotLoaded, false);
         assert_eq!(action, Install);
-        assert_eq!(service_steps(action), &["install", "start"]);
+        assert_eq!(service_steps(action, false), &["install", "start"]);
         // A pending manager action is not duplicated on the next probe.
         assert_eq!(state.step(1, Refused, JobState::Stopped, false), Wait);
         assert_eq!(state.step(20, Refused, JobState::Stopped, false), Start);
@@ -3146,7 +3368,7 @@ mod tests {
         state.ready();
         let refused = state.step(22, Refused, JobState::Running, false);
         assert_eq!(refused, Wait);
-        assert_eq!(service_steps(refused), &[] as &[&str]);
+        assert_eq!(service_steps(refused, false), &[] as &[&str]);
         assert_eq!(state.step(23, Ready, JobState::Running, false), Connect);
     }
     #[test]

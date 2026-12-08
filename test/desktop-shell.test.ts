@@ -561,22 +561,27 @@ test("relink offers recreation and a dismissal for this launch", () => {
   expect(page.element("#spinner").hidden).toBe(false);
 });
 
-test("OTA fallback pages distinguish installation, rollback, restored and failed recovery without private errors", () => {
-  const copy = {
-    installing: "Installing update", rollingBack: "Restoring the previous version",
-    restored: "Previous version restored", recoveryFailed: "Recovery needs attention",
-  };
+test("an old helper's launch distinguishes installation and rollback without private errors", () => {
+  const copy = { installing: "Installing update", rollingBack: "Restoring the previous version" };
   for (const [state, title] of Object.entries(copy)) {
     const page = shell(`?state=${state}`); page.render({ page: state, error: "private-path-and-nonce" });
     expect(page.element("h1").textContent).toBe(title);
     expect(page.element("#message").textContent).not.toContain("private-path-and-nonce");
     expect(page.element("#privacy").hidden).toBe(true); expect(page.element("#install-help").hidden).toBe(true);
   }
-  expect(shell("?state=restored").element("#message").textContent).toBe("The update couldn't start. Your previous version has been restored.");
-  expect(shell("?state=recoveryFailed").element("#message").textContent).not.toContain("has been restored");
   // The tray popover has no report button, so its text names where to report.
-  expect(shell("?state=recoveryFailed&compact=1").element("#message").textContent).toContain("report the problem at github.com/lamtuanvu/pacer/issues.");
-  expect(shell("?state=recoveryFailed").element("#message").textContent).not.toContain("github.com");
+  expect(shell("?state=takeoverFailed&compact=1").element("#message").textContent).toContain("report the problem at github.com/lamtuanvu/pacer/issues.");
+  expect(shell("?state=takeoverFailed").element("#message").textContent).not.toContain("github.com");
+});
+
+test("the page that shows why the service did not start offers Try again", () => {
+  const page = shell("?state=stuck");
+  expect(page.element("#retry-service").hidden).toBe(false);
+  expect(page.element("#retry-service").textContent).toBe("Try again");
+  expect(page.element("#retry-service").href).toBe("tauri://localhost/action/retry-service");
+  page.render({ page: "starting" });
+  expect(page.element("#retry-service").hidden).toBe(true);
+  expect(shell("?state=stuck&compact=1").element("#retry-service").hidden).toBe(true);
 });
 
 test("reduced motion keeps a visible static spinner arc and the report action is centred", async () => {
@@ -625,7 +630,7 @@ test("older or unverified service guidance is local, bounded and does not offer 
 
 
 test("bundled fallback guidance is available on connection and recovery states", () => {
-  for (const state of ["unavailable", "startFailed", "oldService", "oldApp", "protocol", "stuck", "sessionExpired", "recoveryFailed"]) {
+  for (const state of ["unavailable", "startFailed", "oldService", "oldApp", "protocol", "stuck", "sessionExpired"]) {
     const page = shell(`?state=${state}`);
     expect(page.element("#service-fallback").hidden).toBe(false);
   }

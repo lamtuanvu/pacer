@@ -10,8 +10,6 @@ const pages = {
   incomplete: ['This copy of pacer is incomplete', "The app runs pacer through a command-line tool that should come inside it, and it's missing. Download pacer again and replace this app. Your settings are kept."],
   installing: ['Installing update', 'pacer will restart when installation finishes. Cancellation is no longer available.'],
   rollingBack: ['Restoring the previous version', "The update couldn't start. Restoring your previous version."],
-  restored: ['Previous version restored', "The update couldn't start. Your previous version has been restored."],
-  recoveryFailed: ['Recovery needs attention', "An update didn't finish, and pacer couldn't put the previous version back on its own. Your tasks and settings are safe. Keep this app installed and leave the files in your pacer folder as they are: pacer needs them to recover. Quit pacer, then report the problem."],
   stuck: ['pacer could not finish signing in', 'The desktop app could not connect and sign in to the local pacer service. Retrying automatically in the background.'],
   install: ['pacer needs its command-line tool', "The pacer app runs its background service through the pacer command-line tool, which isn't installed. Install it and this window continues on its own."],
   foreign: ['Another pacer is running', 'The background service belongs to the pacer folder {path}, and this app uses a different one.'],
@@ -92,6 +90,17 @@ reportActions.className = 'actions actions--center';
 reportActions.hidden = true;
 reportActions.append(report);
 document.querySelector('main').append(reportActions);
+const retry = document.createElement('a');
+retry.id = 'retry-service';
+retry.textContent = 'Try again';
+retry.href = 'tauri://localhost/action/retry-service';
+retry.className = 'button primary';
+retry.hidden = true;
+const retryActions = document.createElement('div');
+retryActions.className = 'actions actions--center';
+retryActions.hidden = true;
+retryActions.append(retry);
+document.querySelector('main').append(retryActions);
 const progress = ['installing', 'rollingBack', 'takeoverProgress'];
 const pathChoice = document.querySelector('#path');
 const pathRow = document.querySelector('#path-row');
@@ -107,7 +116,7 @@ function renderShell(detail) {
     document.querySelector(`#${page}`).hidden = permission || (page === 'outdated-service'
       ? !['outdatedService', 'unverifiedService'].includes(detail.page) : detail.page !== page);
   }
-  document.querySelector('#service-fallback').hidden = permission || compact || !['unavailable', 'startFailed', 'oldService', 'oldApp', 'protocol', 'stuck', 'sessionExpired', 'recoveryFailed'].includes(detail.page);
+  document.querySelector('#service-fallback').hidden = permission || compact || !['unavailable', 'startFailed', 'oldService', 'oldApp', 'protocol', 'stuck', 'sessionExpired'].includes(detail.page);
   document.querySelector('#takeover').hidden = permission || compact || detail.page !== 'takeover';
   document.querySelector('#takeover-restored').hidden = permission || compact || detail.page !== 'takeoverRestored';
   document.querySelector('#live-service-version').textContent = detail.installed || 'Unknown';
@@ -135,12 +144,14 @@ function renderShell(detail) {
   const status = document.querySelector('#message');
   status.textContent = permission
     ? `macOS needs your permission for pacer to read ${target}. Click Allow in the macOS dialog.`
-    : (['recoveryFailed', 'takeoverFailed'].includes(detail.page) && compact ? message.replace('report the problem.', 'report the problem at github.com/lamtuanvu/pacer/issues.') : message).replace('{path}', () => detail.path || 'another folder').replace('{port}', () => detail.port).replace('{appPort}', () => detail.appPort) + (detail.page === 'stuck' ? ` Last error: ${detail.error || 'Waiting for sign-in to complete'}. Logs: ~/Library/Logs/pacer/desktop.log (Linux: ~/.local/state/pacer/desktop.log).` : '');
+    : (detail.page === 'takeoverFailed' && compact ? message.replace('report the problem.', 'report the problem at github.com/lamtuanvu/pacer/issues.') : message).replace('{path}', () => detail.path || 'another folder').replace('{port}', () => detail.port).replace('{appPort}', () => detail.appPort) + (detail.page === 'stuck' ? ` Last error: ${detail.error || 'Waiting for sign-in to complete'}. Logs: ~/Library/Logs/pacer/desktop.log (Linux: ~/.local/state/pacer/desktop.log).` : '');
   status.hidden = !status.textContent;
   document.querySelector('#privacy').hidden = !permission;
   document.querySelector('#install-help').hidden = permission || detail.page !== 'install';
   // The compact tray popover cannot open external links, so it shows no dead action.
-  report.hidden = reportActions.hidden = permission || !['recoveryFailed', 'takeoverFailed'].includes(detail.page) || compact;
+  report.hidden = reportActions.hidden = permission || detail.page !== 'takeoverFailed' || compact;
+  // Actions run only from the main window, so the tray popover shows none.
+  retry.hidden = retryActions.hidden = permission || detail.page !== 'stuck' || compact;
   // Starting and update progress pages spin; permission and error pages ask for something.
   document.querySelector('#spinner').hidden = permission || (Boolean(pages[detail.page]) && !progress.includes(detail.page));
 }

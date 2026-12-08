@@ -2,6 +2,7 @@ import { agentInfo, markAgent } from "../../../src/view-model/agents";
 import { policyCaption } from "../../../src/view-model/words";
 import { usageView, windowWords, resetWords } from "../../../src/view-model/usage";
 import { desktopUpdateIndicator } from "../../../src/view-model/updates";
+import { appUpdateAttention, appUpdateView, type AppUpdateState } from "../../../src/view-model/app-update";
 import { OutcomeError } from "../../../src/view-model/run-gate";
 import { settingsPath } from "../router";
 import type { Action } from "../../../src/attention/types";
@@ -73,7 +74,24 @@ export function offExecutorLabel(executor: ExecutorRow): string {
     : executor.reason ?? (executor.state === "down" ? "unavailable" : /eligible/i.test(executor.sub) ? "unable to take work" : executor.sub);
   return `${name}: ${reason || "unable to take work"}`;
 }
-export function trayModel(snapshot: ClientSnapshot, activity: ActivityEntry[] = []) {
+/** `null`: this shell has no updater of its own. `"loading"`: not answered yet, so nothing is claimed. */
+export type TrayAppUpdate = AppUpdateState | "loading" | null;
+/** A service adoption is the service's own flow: read it without the record's update fields. */
+function adoptionIndicator(updates: ClientSnapshot["desktopUpdates"]) {
+  return desktopUpdateIndicator(updates?.filter(item => item.adoption).map(item => ({ ...item, phase: "idle" as const, target: null, error: null })));
+}
+/**
+ * The popover's update row. With the app's own updater (ADR 0034) the update comes from the app and only a
+ * service adoption from the service; an older shell keeps the service's status.
+ */
+export function trayUpdate(updates: ClientSnapshot["desktopUpdates"], app: TrayAppUpdate = null) {
+  if (!app) return desktopUpdateIndicator(updates);
+  const adoption = adoptionIndicator(updates);
+  if (app === "loading" || !appUpdateAttention(app)) return adoption;
+  const { label, tone, glyph } = appUpdateView(app);
+  return adoption && (adoption.tone === "bad" || tone !== "bad") ? adoption : { label, tone, glyph, route: "/settings/updates" };
+}
+export function trayModel(snapshot: ClientSnapshot, activity: ActivityEntry[] = [], appUpdate: TrayAppUpdate = null) {
   const attention = needsYou(snapshot, { repo: null });
   const recommendedId = attention.slice(0, 3).find(item => {
     const action = primaryAction(item.actions);
@@ -84,6 +102,6 @@ export function trayModel(snapshot: ClientSnapshot, activity: ActivityEntry[] = 
   const queued = tasks.filter(t => t.state === "queued").sort((a, b) => (a.queue?.position ?? Infinity) - (b.queue?.position ?? Infinity) || (a.queue?.since ?? a.updatedAt) - (b.queue?.since ?? b.updatedAt));
   const reviews = [...snapshot.tasks.flatMap(t => t.review?.accepted ? [t.review.at] : []),
     ...activity.filter(e => e.kind === "verdict" && /^Accepted\b/.test(e.text)).map(e => e.at)];
-  return { policy: policyCaption(snapshot.policy), update: desktopUpdateIndicator(snapshot.desktopUpdates), attention, recommendedId, active, queued, waiting: queued.length, needsCount: counts(snapshot)?.attention ?? attention.length,
+  return { policy: policyCaption(snapshot.policy), update: trayUpdate(snapshot.desktopUpdates, appUpdate), attention, recommendedId, active, queued, waiting: queued.length, needsCount: counts(snapshot)?.attention ?? attention.length,
     done: snapshot.today?.done ?? 0, lastReview: reviews.length ? Math.max(...reviews) : null, executors: capacity(snapshot).filter(row => row.rank !== "planner" && row.id !== snapshot.planner?.runner) };
 }

@@ -27,14 +27,16 @@ import type { Status } from "../../../src/view-model/words";
 import { Switch } from "../ds/Controls";
 import { Kbd } from "../ds/Kbd";
 import { appHref, type TrayIpc } from "./ipc";
-import { actionError, actionRoute, actionSupported, visibleFailure, executorUsage, executorValue, offExecutorLabel, primaryAction, shortTitle, trayModel } from "./model";
+import { actionError, actionRoute, actionSupported, visibleFailure, executorUsage, executorValue, offExecutorLabel, primaryAction, shortTitle, trayModel, type TrayAppUpdate } from "./model";
 import { windowWords, resetWords } from "../../../src/view-model/usage";
 
 export interface TrayProps { snapshot: ClientSnapshot | null; api: BrowserApi; ipc: TrayIpc; connected?: boolean; sessionEnded?: boolean; activity?: ActivityEntry[]; ops?: ReadonlySet<string>;
   /** Fetches the snapshot until the row an action was taken on has left it. */
   onRefresh?: (item: { id: string; since: number }) => void;
   /** How long an accepted row stays Done before its button works again. */
-  settleMs?: number }
+  settleMs?: number;
+  /** The app's own update state (ADR 0034). */
+  appUpdate?: TrayAppUpdate }
 /** One short verb per row, as on the board; the full label stays in the tooltip. */
 export function rowLabel(label: string): string {
   const short = shortActionLabel(label);
@@ -83,7 +85,7 @@ export async function dismissTray(closeMenus: () => void, hide: () => Promise<un
   try { await hide(); }
   catch (error) { report(error instanceof Error ? error.message : "Could not hide tray"); }
 }
-export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = false, activity = [], ops = new Set(), onRefresh, settleMs = SETTLE_MS }: TrayProps) {
+export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = false, activity = [], ops = new Set(), onRefresh, settleMs = SETTLE_MS, appUpdate = null }: TrayProps) {
   const root = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
@@ -91,7 +93,7 @@ export function Tray({ snapshot, api, ipc, connected = true, sessionEnded = fals
   const [strategiesOpen, setStrategiesOpen] = useState(false);
   const [login, setLogin] = useState<boolean | null>(null);
   const strip = useRef<HTMLElement>(null);
-  const model = snapshot && trayModel(snapshot, activity);
+  const model = snapshot && trayModel(snapshot, activity, appUpdate);
   // Read by a settling row's timer, which outlives the render that started it.
   const rows = useRef(snapshot?.attention);
   rows.current = snapshot?.attention;

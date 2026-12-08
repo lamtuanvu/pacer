@@ -9,10 +9,32 @@ import type { AppUpdateState } from "../src/view-model/app-update";
 
 const api = { call: async <T,>() => ({} as T), hello: async () => ({ protocol: "3.0.0", pacer: "1.0.0", ops: [], events: [] }), snapshot: async () => ({ protocol: "3.0.0", seq: 0, snapshot: emptySnapshot() }) };
 const base: AppUpdateState = { phase: "upToDate", current: "1.0.0", version: null, notes: null, received: 0, total: null, failure: null, checkedAt: 1_800_000_000_000, channel: "stable", auto: true, downloadPage: "https://example.test/releases/latest" };
-const render = (update: AppUpdateState, serviceVersion: string | null = "1.0.0") => renderToString(
+const config = (channel: string) => ({ keys: { update_channel: { value: channel, source: "strategy.yaml" } } }) as never;
+const render = (update: AppUpdateState, serviceVersion: string | null = "1.0.0", extra: Partial<Parameters<typeof AppUpdateSection>[0]> = {}) => renderToString(
   <TaskContext.Provider value={{ api, state: { ...initialState(), connected: true, features: { readModel: true, ops: new Set<string>() } } } as never}>
-    <AppUpdateSection update={update} serviceVersion={serviceVersion} set={() => {}}/>
+    <AppUpdateSection update={update} serviceVersion={serviceVersion} set={() => {}} initialConfig={config("stable")} {...extra}/>
   </TaskContext.Provider>);
+
+test("the channel shown is pacer's update_channel setting, not the last check's", () => {
+  const html = render({ ...base, channel: "stable" }, "1.0.0", { initialConfig: config("nightly") });
+  expect(html).toContain("Update channel");
+  expect(html).toContain("Nightly builds are untested daily snapshots of main.");
+  expect(render({ ...base, channel: "nightly" })).not.toContain("Nightly builds are untested");
+});
+
+test("the service replacement offer stays reachable, without the old updater's diagnostics", () => {
+  const offered = render(base, "1.0.0", { initialConnection: { state: "unavailable", reason: "service-takeover" } });
+  expect(offered).toContain("The pacer service was replaced by another build.");
+  expect(offered).toContain("Review service replacement");
+  expect(offered).not.toContain("Automatic desktop updates are unavailable");
+  expect(offered).not.toContain("Automatic updates are paused");
+  for (const reason of ["service-identity", "handshake", "connection"] as const) {
+    const html = render(base, "1.0.0", { initialConnection: { state: "unavailable", reason } });
+    expect(html).not.toContain("Review service replacement");
+    expect(html).not.toContain("Automatic desktop updates are unavailable");
+    expect(html).not.toContain("desktop update");
+  }
+});
 
 test("an available update shows one install button and the release notes", () => {
   const html = render({ ...base, phase: "available", version: "1.1.0", notes: "Faster starts." });

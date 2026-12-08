@@ -96,7 +96,7 @@ export async function runAppUpdate(command: AppUpdateCommand, host: DesktopHost 
   if (!invoke) throw Error("App updates unavailable");
   return parseAppUpdate(await invoke(`app_update_${command}`));
 }
-export async function configureAppUpdate(settings: { channel?: "stable" | "nightly"; auto?: boolean }, host: DesktopHost = desktopHost()): Promise<AppUpdateState | null> {
+export async function configureAppUpdate(settings: { auto: boolean }, host: DesktopHost = desktopHost()): Promise<AppUpdateState | null> {
   const invoke = host.__TAURI__?.core?.invoke;
   if (!invoke) throw Error("App updates unavailable");
   return parseAppUpdate(await invoke("app_update_configure", settings));

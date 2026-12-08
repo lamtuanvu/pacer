@@ -18,6 +18,8 @@
     "allow-session-expired",
     "allow-app-update-state",
     "allow-app-update-install",
-    "allow-app-update-download-page"
+    "allow-app-update-download-page",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }

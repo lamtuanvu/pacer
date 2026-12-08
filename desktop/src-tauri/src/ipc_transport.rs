@@ -1383,6 +1383,8 @@ mod tests {
             "allow-app-update-state",
             "allow-app-update-install",
             "allow-app-update-download-page",
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
         ];
         assert_eq!(main["permissions"], json!(&expected_main[..]));
         assert_eq!(tray["permissions"], json!(expected_tray));

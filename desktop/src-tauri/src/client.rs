@@ -1,4 +1,4 @@
-use crate::{link, logic, logic::same_path, profile, tray_model::TrayModel, Shell};
+use crate::{link, logic, logic::same_path, profile, Shell};
 use futures_util::StreamExt;
 use reqwest::{Client, Url};
 use serde_json::Value;
@@ -733,9 +733,9 @@ async fn perform_consent_takeover(app: &AppHandle, _cli: &Cli, first_run: &mut F
     crate::recovery(app, "starting");
 }
 
-/// Restart an owned older service onto the bundled binary outside any session
+/// Restart an owned service onto the bundled binary outside any session
 /// `select!`, so the child is not killed mid-restart. Uses the bundled CLI's own
-/// `pacer service restart` with a generous timeout.
+/// `pacer service install` with a generous timeout.
 async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
     let Some(bundled) = bundled_binary() else {
         desktop_log!("pacer lifecycle: owned service restart failed: bundled pacer CLI is missing");
@@ -746,19 +746,19 @@ async fn perform_owned_service_restart(app: &AppHandle, cli: &Cli) {
         path: cli.path.clone(),
         pacer_home: cli.pacer_home.clone(),
     };
-    desktop_log!("pacer lifecycle: restarting older owned service onto app {}", env!("CARGO_PKG_VERSION"));
+    desktop_log!("pacer lifecycle: installing the owned service from app {}", env!("CARGO_PKG_VERSION"));
     match restart_cli
         // `install` also loads a job that is not loaded; `restart` fails on one.
         .run_timeout(&["service", "install"], Duration::from_secs(150))
         .await
     {
         Ok(_) => {
-            desktop_log!("pacer lifecycle: older owned service restart succeeded; reconnecting");
+            desktop_log!("pacer lifecycle: owned service restart succeeded; reconnecting");
             crate::recovery(app, "starting");
         }
         Err(error) => {
             desktop_log!(
-                "pacer lifecycle: older owned service restart failed: {error}; showing outdated service page"
+                "pacer lifecycle: owned service restart failed: {error}; reconnecting"
             );
             crate::recovery(app, "starting");
         }
@@ -1641,6 +1641,11 @@ fn record_native_update_error(shell: &Shell, error: pacer_desktop::ota::OtaError
     }
 }
 
+/// The installation record names this app's bundled CLI (ADR 0021).
+fn recorded_owner(pacer_home: &Path) -> bool {
+    bundled_binary().is_some_and(|bundled| crate::service_sync::owns(pacer_home, &bundled))
+}
+
 /// This bundle's CLI when the app owns the installation (ADR 0021), else `None`.
 fn owned_cli(cli: Option<&Cli>) -> Option<Cli> {
     let cli = cli?;
@@ -1650,6 +1655,26 @@ fn owned_cli(cli: Option<&Cli>) -> Option<Cli> {
         path: cli.path.clone(),
         pacer_home: cli.pacer_home.clone(),
     })
+}
+
+/// The installation's `update_channel` as the bundled CLI prints it. The command reads
+/// the strategy itself, so it answers while the service is down.
+pub(crate) async fn read_update_channel_setting() -> Option<String> {
+    let cli = Cli {
+        binary: bundled_binary()?,
+        path: std::env::var("PATH").unwrap_or_default(),
+        pacer_home: pacer_home(),
+    };
+    match cli
+        .run_timeout(&["config", "get", "update_channel", "--json"], Duration::from_secs(10))
+        .await
+    {
+        Ok(reply) => Some(reply),
+        Err(error) => {
+            desktop_log!("pacer update: could not read update_channel ({error}); using the last one");
+            None
+        }
+    }
 }
 
 /// Asks the service to pause running work before this app replaces itself (ADR 0034).
@@ -1725,10 +1750,6 @@ async fn owned_service_restartable(pacer_home: &Path) -> bool {
     let Ok(home) = required_home(std::env::var_os("HOME").as_deref()) else {
         return false;
     };
-    // The owning app restarts its own job whatever an old updater left on disk (ADR 0034).
-    if bundled_binary().is_some_and(|bundled| crate::service_sync::owns(pacer_home, &bundled)) {
-        return owned_service_job(pacer_home).await;
-    }
     owned_service_job(pacer_home).await
         && pacer_desktop::ota::control::owned_service_restart_clear(&home, pacer_home, service_port(), &trust)
 }
@@ -1981,9 +2002,9 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
             }
         }
     }
-    // Manual installs: an owned older service is restarted onto the bundled
-    // binary once per (service version, app version) pair per launch, so the
-    // existing step-0 handover/remember logic can run after reconnect.
+    // An owned service on another version is restarted onto the bundled binary
+    // once per (service version, app version) pair per launch, so the existing
+    // step-0 handover/remember logic can run after reconnect.
     let service_version = session.service_version().unwrap_or("").to_owned();
     let app_version = env!("CARGO_PKG_VERSION").to_owned();
     let already_attempted = app
@@ -1992,11 +2013,13 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
         .lock()
         .unwrap()
         .contains(&(service_version.clone(), app_version.clone()));
-    let owned_job = owned_service_restartable(&cli.pacer_home).await;
+    let owner = recorded_owner(&cli.pacer_home);
+    let owned_job = !owner && owned_service_restartable(&cli.pacer_home).await;
     let restart_decision = logic::service_restart_decision(logic::ServiceRestartInput {
         app: env!("CARGO_PKG_VERSION"),
         live_service: session.service_version.as_deref(),
         job_state,
+        owner,
         owned: owned_job,
         attached,
         maintenance: app.state::<Shell>().maintenance.load(Ordering::SeqCst),
@@ -2011,7 +2034,7 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
             .unwrap()
             .insert((service_version.clone(), app_version.clone()));
         desktop_log!(
-            "pacer lifecycle: restarting older owned service {} onto app {}",
+            "pacer lifecycle: restarting owned service {} onto app {}",
             service_version,
             app_version
         );
@@ -2177,7 +2200,7 @@ async fn connected(app: &AppHandle, cli: &Cli, first_run: &mut FirstRun) -> Resu
     session.set_capture_token(capture_token.clone());
     *app.state::<Shell>().session.lock().unwrap() = Some(session.clone());
     crate::activate(app, &session.origin, web_auth)?;
-    crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
+    crate::update_tray_snapshot(app, &snapshot);
     keep_session_alive(app, cli, &session, &client_id, supervision, capture_token, None).await
 }
 /// Fingerprint compared on reuse probes. Includes owner and hello fields that exist on today's
@@ -2829,7 +2852,7 @@ async fn listen(
                         // that is not a store rewind and must not manufacture a resync.
                         seq = logic::snapshot_seq(seq, &snapshot, reset);
                         app.state::<crate::ipc_transport::Bridge>().cursor.lock().unwrap().seq = Some(seq);
-                        crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
+                        crate::update_tray_snapshot(app, &snapshot);
                     }
                     Err(message) => {
                         // Keep the stream; a single slow snapshot must not drop the session.
@@ -2867,7 +2890,7 @@ async fn listen(
             match wait_for_snapshot(app, session).await {
                 Ok(snapshot) => {
                     session_strikes.observe(&Ok(()));
-                    crate::update_tray(app, TrayModel::from_snapshot(&snapshot));
+                    crate::update_tray_snapshot(app, &snapshot);
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
                 Err(message) => {
@@ -3076,6 +3099,12 @@ impl FirstRun {
                 logic::ShellAction::Begin => {
                     *app.state::<Shell>().onboarding_page.lock().unwrap() =
                         Some(logic::Onboarding::Consent);
+                }
+                logic::ShellAction::RetryService => {
+                    app.state::<Shell>().retry_service.store(true, Ordering::SeqCst);
+                    app.state::<Shell>().service_restart_attempted_pairs.lock().unwrap().clear();
+                    app.state::<Shell>().startup.lock().unwrap().ready();
+                    crate::recovery(app, "starting");
                 }
                 logic::ShellAction::Download => crate::open_external(
                     &Url::parse("https://github.com/lamtuanvu/pacer/releases/latest").unwrap(),
@@ -3451,9 +3480,7 @@ pub async fn run(app: AppHandle) {
         return;
     }
     // An old helper that launched this process is still finishing; leave its files alone.
-    if !app.state::<Shell>().maintenance.load(Ordering::SeqCst)
-        && bundled_binary().is_some_and(|bundled| crate::service_sync::owns(&pacer_home(), &bundled))
-    {
+    if !app.state::<Shell>().maintenance.load(Ordering::SeqCst) && recorded_owner(&pacer_home()) {
         clear_old_updater_leftovers(&pacer_home()).await;
     }
     let mut path = Cli::login_path().await;
@@ -3488,11 +3515,14 @@ pub async fn run(app: AppHandle) {
             path = Cli::login_path().await;
         }
         let probe = health(&probe_client, previously_connected).await;
+        lifecycle.owner = recorded_owner(&pacer_home());
         // Preserve ownership for sustained failed probes, including stale heartbeats.
         let (job, owner) = if matches!(
             probe,
             logic::HealthProbe::Refused | logic::HealthProbe::NoAnswer
         ) || first_run.reinstall
+            // The owner may reinstall a silent service, so it must rule out a foreign job.
+            || (lifecycle.owner && probe == logic::HealthProbe::Unreachable)
         {
             job_state(&pacer_home(), service_port()).await
         } else {
@@ -3537,6 +3567,9 @@ pub async fn run(app: AppHandle) {
         } else {
             first_run.recovery_state(probe, job)
         };
+        if app.state::<Shell>().retry_service.swap(false, Ordering::SeqCst) {
+            lifecycle.retry();
+        }
         let action = lifecycle.step(
             clock.elapsed().as_secs(),
             recovery_probe,
@@ -3566,11 +3599,7 @@ pub async fn run(app: AppHandle) {
             cli.is_some(),
             cfg!(target_os = "macos"),
         );
-        let page = update_copy(
-            &app,
-            page,
-            matches!(probe, logic::HealthProbe::Ready | logic::HealthProbe::Starting),
-        );
+        let page = update_copy(&app, page);
         let detail = match (page, &owner) {
             ("permission", _) => logic::diagnosis(page, waiting),
             ("foreign", Some(owner)) => logic::foreign_diagnosis(
@@ -3609,7 +3638,7 @@ pub async fn run(app: AppHandle) {
                     continue;
                 }
                 let mut action_job = job;
-                for name in logic::service_steps(action) {
+                for name in logic::service_steps(action, lifecycle.owner) {
                     if app.state::<Shell>().maintenance.load(Ordering::SeqCst) {
                         break;
                     }
@@ -3649,6 +3678,7 @@ pub async fn run(app: AppHandle) {
                             break;
                         }
                         Err(error) => {
+                            lifecycle.failed(clock.elapsed().as_secs());
                             app.state::<Shell>().startup.lock().unwrap().failed(
                                 std::time::Instant::now(),
                                 &format!("Service {name} failed: {error}"),
@@ -3732,14 +3762,8 @@ pub async fn run(app: AppHandle) {
                                     if app.state::<Shell>().session.lock().unwrap().is_some() {
                                         lifecycle.ready();
                                     }
-                                    let page = update_copy(
-                                        &app,
-                                        logic::recovery_page(&error),
-                                        !matches!(
-                                            logic::session_end_code(&error),
-                                            "stopped" | "diagnose" | "reuseFailed"
-                                        ),
-                                    );
+                                    let page =
+                                        update_copy(&app, logic::recovery_page(&error));
                                     crate::diagnostic_recovery(
                                         &app,
                                         &logic::diagnosis(page, None),
@@ -3761,6 +3785,8 @@ pub async fn run(app: AppHandle) {
                 }
             }
             logic::RecoveryAction::Protocol => crate::recovery(&app, "protocol"),
+            // While backing off, the failed action stays the error on the page.
+            logic::RecoveryAction::Wait if lifecycle.failing() => {}
             logic::RecoveryAction::Wait => {
                 app.state::<Shell>().startup.lock().unwrap().failed(std::time::Instant::now(), match probe {
                     logic::HealthProbe::NoAnswer => "The local service accepts connections but is not answering health checks",
@@ -4981,17 +5007,15 @@ fn this_installation() -> Option<crate::update_journal::ThisInstallation> {
 }
 
 /// Replace the generic starting page with bundled update copy. The journal check is
-/// read-only, runs only while the service is not answering, and only selects copy.
-fn update_copy(app: &AppHandle, page: &'static str, answering: bool) -> &'static str {
+/// read-only, runs only in a launch with an old helper's ticket, and only selects copy.
+fn update_copy(app: &AppHandle, page: &'static str) -> &'static str {
     if page != "starting" {
         return page;
     }
     let shell = app.state::<Shell>();
     let maintenance = shell.maintenance.load(Ordering::SeqCst);
     let ticket = shell.navigation.lock().unwrap().ticket().cloned();
-    let installation = (ticket.is_some() || !answering)
-        .then(this_installation)
-        .flatten();
+    let installation = ticket.is_some().then(this_installation).flatten();
     let restoring = match (&ticket, &installation) {
         (Some(ticket), Some(installation)) => crate::update_journal::restoration_launch(
             installation,
@@ -5003,7 +5027,7 @@ fn update_copy(app: &AppHandle, page: &'static str, answering: bool) -> &'static
     };
     // ADR 0034: an old update journal never selects a page. Only a launch by an old
     // version's helper (a ticket) still shows its update copy.
-    let selected = logic::update_page(page, maintenance, restoring, None);
+    let selected = logic::update_page(page, maintenance, restoring);
     if selected != page && shell.recovery.lock().unwrap().as_str() != selected {
         desktop_log!("pacer lifecycle: showing bundled update page {selected}");
     }
