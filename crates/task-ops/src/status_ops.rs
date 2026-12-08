@@ -602,7 +602,8 @@ mod tests {
         std::fs::create_dir_all(home.join("strategies")).unwrap();
         std::fs::write(home.join("strategies/local.yaml"), LOCAL).unwrap();
         let absolute = elsewhere.join("local").to_str().unwrap().to_owned();
-        for (name, rust_loads) in [(absolute.as_str(), true), ("none/../local", false)] {
+        // R1: an absolute or `..` name is not a strategy name, so neither loads.
+        for (name, rust_loads) in [(absolute.as_str(), false), ("none/../local", false)] {
             std::fs::write(home.join("active"), format!("{name}\n")).unwrap();
             assert_eq!(load_strategy(home).is_ok(), rust_loads, "{name}");
             assert_eq!(
