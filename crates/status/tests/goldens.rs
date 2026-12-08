@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 //! B12-1 golden tests replaying the TypeScript-recorded fixtures
 //! (`test/fixtures/m3/status/`) against the Rust pacer-status ports.
 use pacer_status::{evidence, freshness, usage_store};

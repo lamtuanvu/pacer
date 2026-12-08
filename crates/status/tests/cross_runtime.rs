@@ -56,24 +56,22 @@ fn typescript_and_rust_share_the_evidence_lock_and_revision() {
         .parent()
         .and_then(Path::parent)
         .unwrap();
-    let script = format!(
-        r#"
-import {{mergeEvidence}} from './src/core/evidence.ts';
-import {{evidenceFact, emptyEvidence}} from './src/engine/evidence.ts';
+    let script = r#"
+import {mergeEvidence} from './src/core/evidence.ts';
+import {evidenceFact, emptyEvidence} from './src/engine/evidence.ts';
 const id = 'a'.repeat(64);
-const scope = {{account:'one', identity:id}};
-const c = {{home:process.env.TEST_HOME, pacerHome:process.env.TEST_HOME+'/.pacer', now:1000000,
-  env:{{HOME:process.env.TEST_HOME}}, run:async()=>({{code:127,stdout:'',stderr:''}}), which:()=>null}};
-for (let i = 0; i < 50; i++) {{
+const scope = {account:'one', identity:id};
+const c = {home:process.env.TEST_HOME, pacerHome:process.env.TEST_HOME+'/.pacer', now:1000000,
+  env:{HOME:process.env.TEST_HOME}, run:async()=>({code:127,stdout:'',stderr:''}), which:()=>null};
+for (let i = 0; i < 50; i++) {
   const f = evidenceFact(scope, 'ts', 999000, 1000000 + i, 'cross_runtime', 'ready');
-  await mergeEvidence(c, scope, {{...emptyEvidence(), availability:[f]}});
-}}
+  await mergeEvidence(c, scope, {...emptyEvidence(), availability:[f]});
+}
 process.exit(0);
-"#
-    );
+"#;
     let result = Command::new("bun")
         .arg("-e")
-        .arg(&script)
+        .arg(script)
         .env("TEST_HOME", home.path())
         .current_dir(root)
         .output()

@@ -86,7 +86,7 @@ fn build(door: Arc<DoorPlugins>) -> Arc<StatusRuntime> {
         usage: pacer_status::usage::NativeUsage::new(door.clone()),
         door,
         login: Arc::new(LoginPaths::default()),
-        activity: Arc::new(ActivityRebuilds::default()),
+        activity: Arc::new(ActivityRebuilds),
     })
 }
 

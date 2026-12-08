@@ -55,14 +55,13 @@ impl<W: tokio::io::AsyncWrite + Unpin + Send> Bridge for StdioBridge<'_, W> {
         let core = &mut *self.core;
         let frames = &mut *self.frames;
         Box::pin(async move {
-            status_runtime::pump_frames(parts, frames, core)
-                .await
-                .unwrap_or_else(|error| {
-                    Err(pacer_foundation::api::CoreError::new(
-                        pacer_foundation::api::Code::Internal,
-                        error.to_string(),
-                    ))
-                })
+            match status_runtime::pump_frames(parts, frames, core).await {
+                Ok(reply) => reply,
+                Err(error) => Err(pacer_foundation::api::CoreError::new(
+                    pacer_foundation::api::Code::Internal,
+                    error.to_string(),
+                )),
+            }
         })
     }
     fn parts(&mut self, params: Value) -> OpFuture<'_> {

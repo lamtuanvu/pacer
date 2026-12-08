@@ -3,6 +3,7 @@
 //! synchronous prefix of a builder cannot delay a warm read; a rebuild error
 //! never discards a successful value. Cold builds are coalesced: concurrent
 //! readers share one build.
+#![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 use pacer_foundation::api::{Code, CoreError, OpFuture};
 use serde_json::Value;
 use serde_json::json;
@@ -71,9 +72,7 @@ impl ReadCache {
                 if inner.stopped {
                     return Ok(value);
                 }
-                let stale = inner
-                    .built_at
-                    .map_or(true, |at| at.elapsed() >= self.max_age);
+                let stale = inner.built_at.is_none_or(|at| at.elapsed() >= self.max_age);
                 if !stale {
                     return Ok(value);
                 }
@@ -116,8 +115,7 @@ impl ReadCache {
     async fn cold_build(self: &Arc<Self>) -> BuildResult {
         // Coalesce concurrent cold builders: hold the lock across the build so
         // a later caller sees the populated value instead of building again.
-        let result = self.build_under_lock().await;
-        result
+        self.build_under_lock().await
     }
 
     async fn build_under_lock(self: &Arc<Self>) -> BuildResult {
@@ -127,9 +125,7 @@ impl ReadCache {
         }
         // Another caller may have populated a fresh value while we awaited the lock.
         if let Some(value) = inner.value.clone() {
-            let stale = inner
-                .built_at
-                .map_or(true, |at| at.elapsed() >= self.max_age);
+            let stale = inner.built_at.is_none_or(|at| at.elapsed() >= self.max_age);
             if !stale {
                 return Ok(value);
             }

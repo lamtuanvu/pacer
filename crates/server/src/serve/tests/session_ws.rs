@@ -82,8 +82,12 @@ async fn listener(home: &std::path::Path, env: HashMap<String, String>) -> (u16,
         .unwrap();
     let port = socket.local_addr().unwrap().port();
     let ctx = Ctx::with(home.into(), home.into(), env, 1000.0);
+    let core = Arc::new(core_child::CoreChild::unavailable());
+    let core_build = Arc::new(meta_routes::CoreBuild::from_core(&[], &HashMap::new()));
+    let snapshot_cache = meta_routes::snapshot_cache(core.clone(), ctx.clone());
     let state = Arc::new(Listener {
-        core: Arc::new(core_child::CoreChild::unavailable()),
+        core: core.clone(),
+        status: crate::native::status_runtime::serve_runtime(core),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
         ctx,
         port,
@@ -93,6 +97,11 @@ async fn listener(home: &std::path::Path, env: HashMap<String, String>) -> (u16,
         plugins: crate::native::plugins::Service::default(),
         forward_log_follow: false,
         forward_events: false,
+        core_build,
+        snapshot_cache,
+        forward_hello: false,
+        forward_snapshot: false,
+        forward_session_exchange: false,
     });
     let app = Router::new().fallback(any(handle)).with_state(state);
     let server = tokio::spawn(async move {

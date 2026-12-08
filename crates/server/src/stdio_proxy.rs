@@ -937,7 +937,7 @@ async fn forward_input<
                         &mut core,
                     )
                     .await
-                    .unwrap_or_else(|error| Err(CoreError::new(Code::Internal, error.to_string())))
+                    .unwrap_or_else(pump_failed)
                 } else if crate::native::needs_task_read_bridge(op.name) {
                     let task_id = params
                         .get("id")
@@ -1040,7 +1040,7 @@ async fn forward_input<
                         &mut core,
                     )
                     .await
-                    .unwrap_or_else(|error| Err(CoreError::new(Code::Internal, error.to_string())))
+                    .unwrap_or_else(pump_failed)
                 } else if crate::native::needs_session_probe(op.name) {
                     call_native(
                         &request_ctx,
@@ -1434,6 +1434,12 @@ async fn proxy(core: Vec<String>, env: HashMap<String, String>) -> io::Result<i3
     };
     ownership.finish().await;
     code
+}
+
+/// A status frame pump that failed on the door's own I/O answers as `internal`.
+#[allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
+fn pump_failed(error: impl std::fmt::Display) -> Result<Value, CoreError> {
+    Err(CoreError::new(Code::Internal, error.to_string()))
 }
 
 #[cfg(test)]

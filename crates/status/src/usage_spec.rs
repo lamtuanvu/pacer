@@ -5,16 +5,25 @@
 use pacer_foundation::Ctx;
 use pacer_plugin_ops::{extension::find, public::Entry};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::folders::{claude_cache_paths, default_account_folder, orca_account_home};
 
 /// The proxy variables `codex-live` may pass to a provider command
 /// (`src/plugins/capability-spawn.ts:48`). No keys or secrets are included.
 const NETWORK_ENV: &[&str] = &[
-    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
-    "ssl_cert_file", "ssl_cert_dir", "node_extra_ca_certs",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+    "ssl_cert_file",
+    "ssl_cert_dir",
+    "node_extra_ca_certs",
 ];
 
 /// `readPluginUsage` without the call: an immediate reading when no plugin is
@@ -53,15 +62,15 @@ fn resolve(path: &str, ctx: &Ctx) -> String {
 }
 
 fn tilde(path: &str, ctx: &Ctx) -> String {
-    if let Some(rest) = path.strip_prefix('~') {
-        if rest.is_empty() || rest.starts_with('/') {
-            return format!("{}{}", ctx.home.to_string_lossy(), rest);
-        }
+    if let Some(rest) = path.strip_prefix('~')
+        && (rest.is_empty() || rest.starts_with('/'))
+    {
+        return format!("{}{}", ctx.home.to_string_lossy(), rest);
     }
     path.to_string()
 }
 
-fn path_text(path: &PathBuf) -> String {
+fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
@@ -82,7 +91,8 @@ pub fn provider_cfg(account: &Value, runners: &[Value]) -> Value {
         .cloned()
         .or_else(|| account.get("model").cloned())
         .unwrap_or(Value::Null);
-    let arkcli = text(account, "quotaSource") == "arkcli" || text(account, "usageSource") == "arkcli";
+    let arkcli =
+        text(account, "quotaSource") == "arkcli" || text(account, "usageSource") == "arkcli";
     let mut cfg = json!({
         "id": id,
         "via": if kind == "endpoint" { Value::from("opencode") } else { Value::Null },
@@ -140,12 +150,21 @@ pub fn usage_call_spec(
         return immediate(Some(format!("no quota source for {id}")), None);
     };
     let plugin = find(entries, "usage", |contribution| {
-        contribution["providers"].as_array().is_some_and(|providers| {
-            providers.iter().any(|candidate| candidate == &Value::from(provider.as_str()))
-        })
+        contribution["providers"]
+            .as_array()
+            .is_some_and(|providers| {
+                providers
+                    .iter()
+                    .any(|candidate| candidate == &Value::from(provider.as_str()))
+            })
     });
     let Some(plugin) = plugin else {
-        return immediate(Some(format!("no enabled plugin reads {provider} usage (pacer plugin list)")), None);
+        return immediate(
+            Some(format!(
+                "no enabled plugin reads {provider} usage (pacer plugin list)"
+            )),
+            None,
+        );
     };
 
     let mut resources = json!({"reads": [], "commands": [], "stores": []});
@@ -167,8 +186,8 @@ pub fn usage_call_spec(
                 .collect(),
         );
     } else if usage == "quota" && id == "codex" {
-        let home = if account.is_some_and(|a| text(a, "source") == "orca") {
-            orca_account_home(ctx, "codex", text(account.unwrap(), "orcaAccount")).map(|p| path_text(&p))
+        let home = if let Some(a) = account.filter(|a| text(a, "source") == "orca") {
+            orca_account_home(ctx, "codex", text(a, "orcaAccount")).map(|p| path_text(&p))
         } else if let Some(h) = account.and_then(|a| a.get("home")).and_then(Value::as_str) {
             if h.is_empty() {
                 None
@@ -194,12 +213,20 @@ pub fn usage_call_spec(
             "root": root,
         }]);
         if refresh {
-            let env: serde_json::Map<String, Value> = ["HOME", "PATH", "TMPDIR", "LANG", "XDG_CONFIG_HOME"]
-                .iter()
-                .chain(NETWORK_ENV.iter())
-                .filter_map(|key| ctx.env.get(*key).map(|v| (key.to_string(), Value::from(v.as_str()))))
-                .chain(std::iter::once(("CODEX_HOME".to_string(), Value::from(home.as_str()))))
-                .collect();
+            let env: serde_json::Map<String, Value> =
+                ["HOME", "PATH", "TMPDIR", "LANG", "XDG_CONFIG_HOME"]
+                    .iter()
+                    .chain(NETWORK_ENV.iter())
+                    .filter_map(|key| {
+                        ctx.env
+                            .get(*key)
+                            .map(|v| (key.to_string(), Value::from(v.as_str())))
+                    })
+                    .chain(std::iter::once((
+                        "CODEX_HOME".to_string(),
+                        Value::from(home.as_str()),
+                    )))
+                    .collect();
             resources["commands"] = json!([{
                 "argv": ["codex", "-s", "read-only", "-a", "never", "app-server"],
                 "timeoutMs": 10_000,
@@ -249,5 +276,10 @@ pub fn usage_call_spec(
         "refresh": refresh,
         "resources": input_resources,
     });
-    UsageCall::Plugin { plugin, params, resources, account_home }
+    UsageCall::Plugin {
+        plugin,
+        params,
+        resources,
+        account_home,
+    }
 }

@@ -147,7 +147,7 @@ impl Harness {
             usage: NativeUsage::new(door.clone()),
             door,
             login: Arc::new(LoginPaths::default()),
-            activity: Arc::new(ActivityRebuilds::default()),
+            activity: Arc::new(ActivityRebuilds),
         })
     }
 }

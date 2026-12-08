@@ -6,6 +6,7 @@
 //! When `PACER_FORWARD_OPS` names one of the paired `http.*` escapes, or
 //! `PACER_WORK_GRANT` is set, `route` falls through with `None` so the caller
 //! forwards the request exactly as before.
+#![allow(clippy::result_large_err)] // CoreError is the shared public operation ABI.
 use super::{
     core_child::CoreChild,
     read_cache::{self, ReadCache},
@@ -234,9 +235,10 @@ fn session_exchange_path(ctx: &Ctx) -> Response {
         sessions::SESSION_SECONDS as u64
     );
     let mut response = StatusCode::NO_CONTENT.into_response();
-    response
-        .headers_mut()
-        .insert("set-cookie", HeaderValue::from_str(&cookie).unwrap());
+    let Ok(cookie) = HeaderValue::from_str(&cookie) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    response.headers_mut().insert("set-cookie", cookie);
     no_store(&mut response);
     x_pacer(&mut response);
     response

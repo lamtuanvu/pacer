@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 use super::{find, find_all};
 use crate::public::Entry;
 use serde_json::{Value, json};
@@ -37,17 +38,15 @@ fn entry_without_manifest(id: &str, bundled: bool, state: &str) -> Entry {
 #[test]
 fn find_prefers_bundled_enabled_and_skips_disabled() {
     let entries = vec![
-        entry(
-            "z-installed",
-            false,
-            "ready",
-            json!({ "assistant": {} }),
-        ),
+        entry("z-installed", false, "ready", json!({ "assistant": {} })),
         entry("b-bundled", true, "idle", json!({ "assistant": {} })),
         entry("a-bundled", true, "failing", json!({ "assistant": {} })),
     ];
     // `failing` is not enabled; bundled shipping comes before installed ones.
-    assert_eq!(find(&entries, "assistant", |_| true), Some("b-bundled".into()));
+    assert_eq!(
+        find(&entries, "assistant", |_| true),
+        Some("b-bundled".into())
+    );
 }
 
 #[test]

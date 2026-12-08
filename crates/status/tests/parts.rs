@@ -63,7 +63,7 @@ impl pacer_plugin_ops::extension::ExtensionCalls for FakeCalls {
             let mut inner = self.inner.lock().unwrap();
             let name = params["account"].as_str().unwrap_or("").to_string();
             inner.calls.push(name.clone());
-            (name, inner.replies.pop_front().unwrap_or_else(|| reading()))
+            (name, inner.replies.pop_front().unwrap_or_else(reading))
         };
         let _ = name;
         Box::pin(async move { Ok(json!({"reading": reply})) })
@@ -120,7 +120,7 @@ fn harness() -> Harness {
         usage: NativeUsage::new(door.clone()),
         door,
         login: Arc::new(LoginPaths::default()),
-        activity: Arc::new(ActivityRebuilds::default()),
+        activity: Arc::new(ActivityRebuilds),
     };
     Harness {
         rt,

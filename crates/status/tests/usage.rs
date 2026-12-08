@@ -42,7 +42,9 @@ struct FakeCalls {
 
 impl PluginDoor for FakeDoor {
     fn calls(&self) -> Box<dyn pacer_plugin_ops::extension::ExtensionCalls + '_> {
-        Box::new(FakeCalls { inner: self.inner.clone() })
+        Box::new(FakeCalls {
+            inner: self.inner.clone(),
+        })
     }
 }
 
@@ -52,12 +54,22 @@ impl pacer_plugin_ops::extension::ExtensionCalls for FakeCalls {
         Box::pin(async move { Ok(entries) })
     }
 
-    fn call<'a>(&'a mut self, _: &'a Ctx, id: &'a str, method: &'a str, params: Value) -> OpFuture<'a> {
+    fn call<'a>(
+        &'a mut self,
+        _: &'a Ctx,
+        id: &'a str,
+        method: &'a str,
+        params: Value,
+    ) -> OpFuture<'a> {
         let reply = {
             let mut inner = self.inner.lock().unwrap();
-            inner.calls.push((id.to_string(), method.to_string(), params));
+            inner
+                .calls
+                .push((id.to_string(), method.to_string(), params));
             inner.replies.pop_front().unwrap_or_else(|| {
-                Reply::Value(json!({"reading": {"windows": [], "capturedAt": null, "stale": false}}))
+                Reply::Value(
+                    json!({"reading": {"windows": [], "capturedAt": null, "stale": false}}),
+                )
             })
         };
         Box::pin(async move {
@@ -96,7 +108,9 @@ fn harness(replies: Vec<Reply>, entries: Vec<Entry>) -> (Arc<NativeUsage>, Arc<M
         calls: Vec::new(),
         replies: VecDeque::from(replies),
     }));
-    let door = Arc::new(FakeDoor { inner: inner.clone() });
+    let door = Arc::new(FakeDoor {
+        inner: inner.clone(),
+    });
     (NativeUsage::new(door), inner)
 }
 
@@ -109,7 +123,10 @@ fn ctx(home: &std::path::Path, now: f64) -> Ctx {
             ("PATH".to_string(), "/usr/bin:/bin".to_string()),
             ("TMPDIR".to_string(), "/tmp".to_string()),
             ("LANG".to_string(), "en_US.UTF-8".to_string()),
-            ("XDG_CONFIG_HOME".to_string(), home.join(".config").to_string_lossy().into_owned()),
+            (
+                "XDG_CONFIG_HOME".to_string(),
+                home.join(".config").to_string_lossy().into_owned(),
+            ),
         ]),
         now,
     )
@@ -135,7 +152,8 @@ fn reply(reading: Value) -> Reply {
 }
 
 fn tokens(value: &Value, home: &std::path::Path) -> Value {
-    let text = serde_json::to_string(value).unwrap()
+    let text = serde_json::to_string(value)
+        .unwrap()
         .replace("{{PACER_HOME}}", &home.join(".pacer").to_string_lossy())
         .replace("{{HOME}}", &home.to_string_lossy());
     serde_json::from_str(&text).unwrap()
@@ -157,7 +175,12 @@ fn usage_call_spec_matches_typescript_goldens() {
             .as_object()
             .unwrap()
             .iter()
-            .map(|(k, v)| (k.clone(), tokens(v, home).as_str().unwrap_or("").to_string()))
+            .map(|(k, v)| {
+                (
+                    k.clone(),
+                    tokens(v, home).as_str().unwrap_or("").to_string(),
+                )
+            })
             .collect();
         let ctx = Ctx::with(
             home.to_path_buf(),
@@ -191,11 +214,21 @@ fn usage_call_spec_matches_typescript_goldens() {
             &entries,
         ) {
             UsageCall::Immediate(reading) => reading,
-            UsageCall::Plugin { plugin, params, resources, account_home } => json!({
+            UsageCall::Plugin {
+                plugin,
+                params,
+                resources,
+                account_home,
+            } => json!({
                 "plugin": plugin, "params": params, "resources": resources, "accountHome": account_home,
             }),
         };
-        assert_eq!(out, tokens(&case["expected"], home), "case {}", case["name"]);
+        assert_eq!(
+            out,
+            tokens(&case["expected"], home),
+            "case {}",
+            case["name"]
+        );
     }
 }
 
@@ -208,9 +241,15 @@ async fn two_reads_within_the_memo_window_make_one_call() {
     );
     let a = account("claude", "claude");
     let c = ctx(dir.path(), 1000.0);
-    let first = usage.read_account_usage(&c, &a, &[], &json!({}), ReadMode::default()).await.unwrap();
+    let first = usage
+        .read_account_usage(&c, &a, &[], &json!({}), ReadMode::default())
+        .await
+        .unwrap();
     let later = ctx(dir.path(), 1059.0);
-    let second = usage.read_account_usage(&later, &a, &[], &json!({}), ReadMode::default()).await.unwrap();
+    let second = usage
+        .read_account_usage(&later, &a, &[], &json!({}), ReadMode::default())
+        .await
+        .unwrap();
     assert_eq!(first, second);
     assert_eq!(inner.lock().unwrap().calls.len(), 1);
 }
@@ -220,7 +259,10 @@ async fn refresh_while_a_read_is_pending_waits_then_calls_again() {
     let dir = tempfile::tempdir().unwrap();
     let (usage, inner) = harness(
         vec![
-            Reply::Delayed(json!({"reading": reading(1000.0, 20.0)}), Duration::from_millis(150)),
+            Reply::Delayed(
+                json!({"reading": reading(1000.0, 20.0)}),
+                Duration::from_millis(150),
+            ),
             reply(reading(1100.0, 30.0)),
         ],
         vec![usage_plugin()],
@@ -230,11 +272,22 @@ async fn refresh_while_a_read_is_pending_waits_then_calls_again() {
     let usage2 = usage.clone();
     let first_account = a.clone();
     let first = tokio::spawn(async move {
-        usage2.read_account_usage(&c, &first_account, &[], &json!({}), ReadMode::default()).await
+        usage2
+            .read_account_usage(&c, &first_account, &[], &json!({}), ReadMode::default())
+            .await
     });
     tokio::task::yield_now().await;
     let current = usage
-        .read_account_usage(&ctx(dir.path(), 1000.0), &a, &[], &json!({}), ReadMode { refresh: true, ..ReadMode::default() })
+        .read_account_usage(
+            &ctx(dir.path(), 1000.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode {
+                refresh: true,
+                ..ReadMode::default()
+            },
+        )
         .await
         .unwrap();
     let first = first.await.unwrap().unwrap();
@@ -254,9 +307,27 @@ async fn a_failed_refresh_keeps_the_last_good_reading_stale() {
         vec![usage_plugin()],
     );
     let a = account("claude", "claude");
-    usage.read_account_usage(&ctx(dir.path(), 1000.0), &a, &[], &json!({}), ReadMode::default()).await.unwrap();
+    usage
+        .read_account_usage(
+            &ctx(dir.path(), 1000.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode::default(),
+        )
+        .await
+        .unwrap();
     let out = usage
-        .read_account_usage(&ctx(dir.path(), 1100.0), &a, &[], &json!({}), ReadMode { refresh: true, ..ReadMode::default() })
+        .read_account_usage(
+            &ctx(dir.path(), 1100.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode {
+                refresh: true,
+                ..ReadMode::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(out["stale"], true);
@@ -272,11 +343,32 @@ async fn authentication_failure_replaces_history() {
         "capturedAt": 1100.0, "stale": false, "source": "session-log",
         "availability": {"reason": "authentication_failed"},
     });
-    let (usage, _) = harness(vec![reply(reading(1000.0, 20.0)), reply(fresh.clone())], vec![usage_plugin()]);
+    let (usage, _) = harness(
+        vec![reply(reading(1000.0, 20.0)), reply(fresh.clone())],
+        vec![usage_plugin()],
+    );
     let a = account("claude", "claude");
-    usage.read_account_usage(&ctx(dir.path(), 1000.0), &a, &[], &json!({}), ReadMode::default()).await.unwrap();
+    usage
+        .read_account_usage(
+            &ctx(dir.path(), 1000.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode::default(),
+        )
+        .await
+        .unwrap();
     let out = usage
-        .read_account_usage(&ctx(dir.path(), 1100.0), &a, &[], &json!({}), ReadMode { refresh: true, ..ReadMode::default() })
+        .read_account_usage(
+            &ctx(dir.path(), 1100.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode {
+                refresh: true,
+                ..ReadMode::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(out, fresh);
@@ -290,9 +382,27 @@ async fn a_regressed_captured_at_keeps_the_previous_reading() {
         vec![usage_plugin()],
     );
     let a = account("claude", "claude");
-    let first = usage.read_account_usage(&ctx(dir.path(), 1000.0), &a, &[], &json!({}), ReadMode::default()).await.unwrap();
+    let first = usage
+        .read_account_usage(
+            &ctx(dir.path(), 1000.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode::default(),
+        )
+        .await
+        .unwrap();
     let second = usage
-        .read_account_usage(&ctx(dir.path(), 1100.0), &a, &[], &json!({}), ReadMode { refresh: true, ..ReadMode::default() })
+        .read_account_usage(
+            &ctx(dir.path(), 1100.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode {
+                refresh: true,
+                ..ReadMode::default()
+            },
+        )
         .await
         .unwrap();
     assert_eq!(second, first);
@@ -304,7 +414,13 @@ async fn a_call_that_never_answers_times_out_after_ten_seconds() {
     let (usage, _) = harness(vec![Reply::Hang], vec![usage_plugin()]);
     let a = account("codex", "codex");
     let out = usage
-        .read_account_usage(&ctx(dir.path(), 1000.0), &a, &[], &json!({}), ReadMode::default())
+        .read_account_usage(
+            &ctx(dir.path(), 1000.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode::default(),
+        )
         .await
         .unwrap();
     assert_eq!(out["error"], "Error: usage source codex timed out");
@@ -318,10 +434,22 @@ async fn cache_only_without_a_memo_or_store_makes_no_call() {
     let (usage, inner) = harness(vec![], vec![usage_plugin()]);
     let a = account("claude", "claude");
     let out = usage
-        .read_account_usage(&ctx(dir.path(), 1000.0), &a, &[], &json!({}), ReadMode { cache_only: true, ..ReadMode::default() })
+        .read_account_usage(
+            &ctx(dir.path(), 1000.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode {
+                cache_only: true,
+                ..ReadMode::default()
+            },
+        )
         .await
         .unwrap();
-    assert_eq!(out, json!({"windows": [], "capturedAt": null, "stale": true}));
+    assert_eq!(
+        out,
+        json!({"windows": [], "capturedAt": null, "stale": true})
+    );
     assert_eq!(inner.lock().unwrap().calls.len(), 0);
 }
 
@@ -337,7 +465,16 @@ async fn read_only_leaves_no_store_file_or_auth_mark() {
     );
     let a = account("claude", "claude");
     usage
-        .read_account_usage(&ctx(dir.path(), 1000.0), &a, &[], &json!({}), ReadMode { read_only: true, ..ReadMode::default() })
+        .read_account_usage(
+            &ctx(dir.path(), 1000.0),
+            &a,
+            &[],
+            &json!({}),
+            ReadMode {
+                read_only: true,
+                ..ReadMode::default()
+            },
+        )
         .await
         .unwrap();
     assert!(!dir.path().join(".pacer/state/usage").exists());
@@ -349,10 +486,14 @@ async fn metered_readings_aggregate_per_model() {
     let dir = tempfile::tempdir().unwrap();
     let (usage, inner) = harness(
         vec![
-            reply(json!({"windows": [{"name": "7d", "usedPct": 20, "resetsAt": null, "lengthS": 604800, "paced": false}],
-                "capturedAt": 1000.0, "stale": false, "spendUsd": 1.0, "source": "metered"})),
-            reply(json!({"windows": [{"name": "7d", "usedPct": 30, "resetsAt": null, "lengthS": 604800, "paced": false}],
-                "capturedAt": 900.0, "stale": false, "spendUsd": 2.0, "source": "metered"})),
+            reply(
+                json!({"windows": [{"name": "7d", "usedPct": 20, "resetsAt": null, "lengthS": 604800, "paced": false}],
+                "capturedAt": 1000.0, "stale": false, "spendUsd": 1.0, "source": "metered"}),
+            ),
+            reply(
+                json!({"windows": [{"name": "7d", "usedPct": 30, "resetsAt": null, "lengthS": 604800, "paced": false}],
+                "capturedAt": 900.0, "stale": false, "spendUsd": 2.0, "source": "metered"}),
+            ),
         ],
         vec![usage_plugin()],
     );
@@ -363,7 +504,13 @@ async fn metered_readings_aggregate_per_model() {
     });
     let runners = vec![json!({"model": "public/a"}), json!({"model": "public/b"})];
     let out = usage
-        .read_account_usage(&ctx(dir.path(), 1000.0), &a, &runners, &json!({}), ReadMode::default())
+        .read_account_usage(
+            &ctx(dir.path(), 1000.0),
+            &a,
+            &runners,
+            &json!({}),
+            ReadMode::default(),
+        )
         .await
         .unwrap();
     assert_eq!(inner.lock().unwrap().calls.len(), 2);
@@ -378,7 +525,8 @@ async fn a_newer_cached_remote_reading_comes_first_with_local_alternative() {
     let c = ctx(dir.path(), 1000.0);
     let a = account("codex", "codex");
     let remote = reading(1200.0, 70.0);
-    let hosts = json!({"remote": {"alias": "remote", "ssh": null, "accounts": {"codex": {"home": null}}}});
+    let hosts =
+        json!({"remote": {"alias": "remote", "ssh": null, "accounts": {"codex": {"home": null}}}});
     let mut remote_with_host = remote.clone();
     remote_with_host["remoteHost"] = Value::from("remote");
     let identity = pacer_config::evidence::evidence_identity(&a, &json!({}));
@@ -398,7 +546,11 @@ async fn a_newer_cached_remote_reading_comes_first_with_local_alternative() {
     assert_eq!(out["capturedAt"], 1200.0);
     // The cached reading in the fixture has no remoteHost, so it is the stale
     // copy; the local sitrep is still carried as an alternative.
-    assert!(out["alternatives"].as_array().is_some_and(|a| !a.is_empty()));
+    assert!(
+        out["alternatives"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+    );
 }
 
 fn strategy(dir: &std::path::Path, accounts: Value, runners: Value) {
@@ -438,14 +590,21 @@ async fn refresh_rejects_an_unknown_account_with_a_hint() {
         .unwrap_err();
     assert_eq!(error.code, Code::InvalidInput);
     assert_eq!(error.message, "Unknown account x");
-    assert_eq!(error.hint.as_deref(), Some("Run pacer account list to see configured accounts."));
+    assert_eq!(
+        error.hint.as_deref(),
+        Some("Run pacer account list to see configured accounts.")
+    );
     assert_eq!(inner.lock().unwrap().calls.len(), 0);
 }
 
 #[tokio::test]
 async fn refresh_of_an_unavailable_capability_makes_no_call() {
     let dir = tempfile::tempdir().unwrap();
-    strategy(dir.path(), json!({"idle": {"name": "idle", "kind": "cursor", "usage": "reactive", "source": "default"}}), json!({}));
+    strategy(
+        dir.path(),
+        json!({"idle": {"name": "idle", "kind": "cursor", "usage": "reactive", "source": "default"}}),
+        json!({}),
+    );
     let (usage, inner) = harness(vec![], vec![usage_plugin()]);
     let out = usage
         .refresh_account_usage(&ctx(dir.path(), 1000.0), "idle", false)
@@ -472,8 +631,14 @@ async fn automatic_refresh_twice_within_fifteen_minutes_is_unchanged() {
         ],
         vec![usage_plugin()],
     );
-    let first = usage.refresh_account_usage(&ctx(dir.path(), 1000.0), "claude", true).await.unwrap();
-    let second = usage.refresh_account_usage(&ctx(dir.path(), 1060.0), "claude", true).await.unwrap();
+    let first = usage
+        .refresh_account_usage(&ctx(dir.path(), 1000.0), "claude", true)
+        .await
+        .unwrap();
+    let second = usage
+        .refresh_account_usage(&ctx(dir.path(), 1060.0), "claude", true)
+        .await
+        .unwrap();
     assert_eq!(first["outcome"], "updated");
     assert_eq!(second["outcome"], "unchanged");
     assert_eq!(inner.lock().unwrap().calls.len(), 1);
@@ -489,7 +654,10 @@ async fn two_concurrent_refreshes_share_one_job() {
     );
     let (usage, inner) = harness(
         vec![
-            Reply::Delayed(json!({"reading": {"windows": [], "capturedAt": null, "stale": true}}), Duration::from_millis(150)),
+            Reply::Delayed(
+                json!({"reading": {"windows": [], "capturedAt": null, "stale": true}}),
+                Duration::from_millis(150),
+            ),
             reply(reading(1100.0, 30.0)),
         ],
         vec![usage_plugin()],
@@ -498,7 +666,10 @@ async fn two_concurrent_refreshes_share_one_job() {
     let one = usage.clone();
     let first = tokio::spawn(async move { one.refresh_account_usage(&c, "claude", false).await });
     tokio::task::yield_now().await;
-    let second = usage.refresh_account_usage(&ctx(dir.path(), 1000.0), "claude", false).await.unwrap();
+    let second = usage
+        .refresh_account_usage(&ctx(dir.path(), 1000.0), "claude", false)
+        .await
+        .unwrap();
     let first = first.await.unwrap().unwrap();
     assert_eq!(first, second);
     assert_eq!(inner.lock().unwrap().calls.len(), 1);

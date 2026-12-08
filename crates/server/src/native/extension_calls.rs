@@ -37,15 +37,21 @@ pub(crate) struct DoorCalls {
 
 impl DoorCalls {
     pub(crate) fn new(link: CoreLink) -> Self {
-        Self { link: LinkSource::Ready(link) }
+        Self {
+            link: LinkSource::Ready(link),
+        }
     }
 
     pub(crate) fn http(core: Arc<CoreChild>) -> Self {
-        Self { link: LinkSource::Http(core) }
+        Self {
+            link: LinkSource::Http(core),
+        }
     }
 
     pub(crate) fn stdio(link: Arc<PluginLink>) -> Self {
-        Self { link: LinkSource::Stdio(link) }
+        Self {
+            link: LinkSource::Stdio(link),
+        }
     }
 
     async fn core_link(&self) -> Option<CoreLink> {
@@ -64,7 +70,10 @@ fn internal(e: impl std::fmt::Display) -> CoreError {
 impl ExtensionCalls for DoorCalls {
     fn entries<'a>(&'a mut self, _: &'a Ctx) -> EntriesFuture<'a> {
         Box::pin(async move {
-            let link = self.core_link().await.ok_or_else(|| internal("core plugin channel is not ready"))?;
+            let link = self
+                .core_link()
+                .await
+                .ok_or_else(|| internal("core plugin channel is not ready"))?;
             let mut entries = vec![];
             let _value = pacer_plugin_ops::ipc::request(
                 &*link.0,
@@ -81,9 +90,18 @@ impl ExtensionCalls for DoorCalls {
         })
     }
 
-    fn call<'a>(&'a mut self, _: &'a Ctx, id: &'a str, method: &'a str, params: Value) -> OpFuture<'a> {
+    fn call<'a>(
+        &'a mut self,
+        _: &'a Ctx,
+        id: &'a str,
+        method: &'a str,
+        params: Value,
+    ) -> OpFuture<'a> {
         Box::pin(async move {
-            let link = self.core_link().await.ok_or_else(|| internal("core plugin channel is not ready"))?;
+            let link = self
+                .core_link()
+                .await
+                .ok_or_else(|| internal("core plugin channel is not ready"))?;
             let mut entries = vec![];
             let value = pacer_plugin_ops::ipc::request(
                 &*link.0,
@@ -104,11 +122,15 @@ pub(crate) struct DoorPlugins {
 
 impl DoorPlugins {
     pub(crate) fn http(core: Arc<CoreChild>) -> Self {
-        Self { link: LinkSource::Http(core) }
+        Self {
+            link: LinkSource::Http(core),
+        }
     }
 
     pub(crate) fn stdio(link: Arc<PluginLink>) -> Self {
-        Self { link: LinkSource::Stdio(link) }
+        Self {
+            link: LinkSource::Stdio(link),
+        }
     }
 }
 

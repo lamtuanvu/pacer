@@ -17,7 +17,8 @@ use serde_json::Value;
 use std::{future::Future, pin::Pin};
 
 /// The current registry snapshot, as `PluginRegistry.refresh` then its entries.
-pub type EntriesFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<Entry>, CoreError>> + Send + 'a>>;
+pub type EntriesFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Vec<Entry>, CoreError>> + Send + 'a>>;
 
 /// The plugin registry as a native op sees it. Implemented by the server over
 /// `/_internal/plugins` until B0c moves the registry into Rust; tests implement
@@ -26,7 +27,13 @@ pub trait ExtensionCalls: Send {
     /// `PluginRegistry.refresh` then its entries (private kind `snapshot`).
     fn entries<'a>(&'a mut self, ctx: &'a Ctx) -> EntriesFuture<'a>;
     /// The TS call site for `method`, with its options (private kind `extension`).
-    fn call<'a>(&'a mut self, ctx: &'a Ctx, id: &'a str, method: &'a str, params: Value) -> OpFuture<'a>;
+    fn call<'a>(
+        &'a mut self,
+        ctx: &'a Ctx,
+        id: &'a str,
+        method: &'a str,
+        params: Value,
+    ) -> OpFuture<'a>;
 }
 
 /// The contribution `point` on an entry, as the TS call site passes it: the

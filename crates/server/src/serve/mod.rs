@@ -884,8 +884,7 @@ async fn handle(State(state): State<Arc<Listener>>, req: Request<Body>) -> Respo
         )
         .await;
     }
-    if let Some(response) = meta_routes::route(&state, &ctx, req.uri().path(), &req.method()).await
-    {
+    if let Some(response) = meta_routes::route(&state, &ctx, req.uri().path(), req.method()).await {
         return response;
     }
     if let Some(response) = app_assets::route(&req) {

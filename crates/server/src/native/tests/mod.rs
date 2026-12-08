@@ -570,10 +570,11 @@ fn service_registers_plugin_reads_and_mutations_with_individual_fallbacks() {
 /// DoorCalls carries host-originated plugin extension calls over Core's private
 /// HTTP channel: `snapshot` returns the registry entries, `extension` the value.
 #[tokio::test]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 async fn extension_calls_reach_core_over_http() {
-    use std::{collections::HashMap, sync::Arc};
     use pacer_foundation::Ctx;
     use pacer_plugin_ops::extension::ExtensionCalls;
+    use std::{collections::HashMap, sync::Arc};
     let script = r#"const server = Bun.serve({hostname:'127.0.0.1',port:0,async fetch(req){if(new URL(req.url).pathname!=='/_internal/plugins')return new Response('not found',{status:404});const body=await req.text();const {kind}=JSON.parse(body);if(kind==='snapshot')return Response.json({value:null,entries:[{id:'fx-ui',bundled:true,state:'idle',manifest:{contributes:{assistant:{}}},grant:null,error:null,pid:null,served:[],protocol:null,restarts:0}]});if(kind==='extension')return Response.json({value:'ok',entries:[]});return Response.json({error:{code:'invalid_input',message:'invalid private plugin request'},entries:[]});}});console.log(JSON.stringify({internal:{port:server.port}}));"#;
     let bun = std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .map(|dir| dir.join("bun"))
@@ -622,6 +623,7 @@ async fn extension_calls_reach_core_over_http() {
 /// Core answers `snapshot` with the usage plugin entry and `extension` with a
 /// `{reading}` value, which `NativeUsage` returns as the usage reading.
 #[tokio::test]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 async fn usage_read_reaches_core_over_http() {
     use pacer_foundation::Ctx;
     use pacer_status::usage::{NativeUsage, ReadMode, UsageReads};
@@ -633,7 +635,11 @@ async fn usage_read_reaches_core_over_http() {
         .find(|path| path.is_file())
         .unwrap();
     let core = Arc::new(crate::serve::core_child::CoreChild::spawn(
-        vec![bun.to_string_lossy().into_owned(), "-e".into(), script.into()],
+        vec![
+            bun.to_string_lossy().into_owned(),
+            "-e".into(),
+            script.into(),
+        ],
         HashMap::new(),
         None,
     ));

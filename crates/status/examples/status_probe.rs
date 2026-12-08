@@ -55,7 +55,13 @@ impl ExtensionCalls for FakeCalls<'_> {
         params: Value,
     ) -> OpFuture<'a> {
         let name = params["account"].as_str().unwrap_or("").to_string();
-        let reading = self.door.readings.lock().unwrap().get(&name).cloned();
+        let reading = self
+            .door
+            .readings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&name)
+            .cloned();
         Box::pin(async move {
             if method != "usage.read" {
                 return Ok(Value::Null);
@@ -150,15 +156,13 @@ fn files(root: &Path) -> io::Result<Vec<(String, String)>> {
 
 fn options(args: &Value) -> StatusOptions<'_> {
     let o = &args["options"];
-    let profile = if let Some(value) = o.get("profile") {
-        Some(if value.is_null() {
+    let profile = o.get("profile").map(|value| {
+        if value.is_null() {
             None
         } else {
             Some(value.clone())
-        })
-    } else {
-        None
-    };
+        }
+    });
     StatusOptions {
         read_only: o["readOnly"].as_bool().unwrap_or(false),
         include_planner_sign_in: o["includePlannerSignIn"].as_bool().unwrap_or(false),
@@ -223,7 +227,7 @@ async fn run(input: &Value) -> Result<Value, String> {
                     readings: readings.clone(),
                 }),
                 login: Arc::new(pacer_status::compute::LoginPaths::default()),
-                activity: Arc::new(pacer_status::compute::ActivityRebuilds::default()),
+                activity: Arc::new(pacer_status::compute::ActivityRebuilds),
             };
             let mut opts = options(args);
             opts.readings = Some(&readings);

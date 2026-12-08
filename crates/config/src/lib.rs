@@ -13,8 +13,8 @@ mod sections;
 pub mod ssh_config;
 pub mod strategy;
 pub mod strategy_write;
-pub mod usage_refresh;
 mod temp_file;
+pub mod usage_refresh;
 pub mod write;
 
 pub use js_semantics::normalize_json;

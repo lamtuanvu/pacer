@@ -404,9 +404,9 @@ pub fn reconcile_evidence(
     facts["spending"] = json!(
         array_values(&facts["spending"])
             .into_iter()
-            .cloned()
             .filter(|f| f["validUntil"].is_null()
                 || f["validUntil"].as_f64().is_some_and(|t| t > prune_cutoff))
+            .cloned()
             .collect::<Vec<Value>>()
     );
 

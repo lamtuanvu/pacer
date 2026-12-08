@@ -18,13 +18,10 @@ pub fn remote_usage_cache_path(ctx: &Ctx, name: &str) -> std::path::PathBuf {
 /// the host table; `None` is TypeScript's "hosts not provided" case (an empty
 /// table with a `remoteHost` that is not present counts as a mismatch).
 pub fn cached_remote_usage(ctx: &Ctx, account: &Value, hosts: Option<&Value>) -> Option<Value> {
-    let cache: Map<String, Value> = match read_json(&remote_usage_cache_path(
+    let cache: Map<String, Value> = read_json(&remote_usage_cache_path(
         ctx,
         account.get("name").and_then(Value::as_str).unwrap_or(""),
-    )) {
-        Some(c) => c,
-        None => return None,
-    };
+    ))?;
     let reading = cache.get("reading").cloned().unwrap_or(Value::Null);
     let version = cache.get("version").and_then(Value::as_f64);
     let identity = cache.get("identity").and_then(Value::as_str);
@@ -80,9 +77,10 @@ fn origin(host: &Value, account: &Value) -> String {
         .and_then(|h| h.get("home"))
         .cloned()
         .unwrap_or(Value::Null);
-    let mut arr = Vec::new();
-    arr.push(host.get("alias").cloned().unwrap_or(Value::Null));
-    arr.push(host.get("ssh").cloned().unwrap_or(Value::Null));
-    arr.push(home);
+    let arr = vec![
+        host.get("alias").cloned().unwrap_or(Value::Null),
+        host.get("ssh").cloned().unwrap_or(Value::Null),
+        home,
+    ];
     pacer_js_json::stringify(&Value::Array(arr))
 }
