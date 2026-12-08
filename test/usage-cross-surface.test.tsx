@@ -150,7 +150,7 @@ for (const state of states) {
     const figureRe = /Out of quota|No usage figure|Unmetered|Usage unknown|\d+%/;
     expect(["popover figure", popoverSection.match(figureRe)?.[0]]).toEqual(["popover figure", expected.figure]);
     expect(["popover reset", popoverSection.match(/resets [^<"]*|reset due|reset unknown/)?.[0] ?? ""]).toEqual(["popover reset", expected.reset]);
-    expect(["popover freshness", popoverSection.match(/Updated \S+ ago|Reading \S+ old · refresh|Reading of unknown age · refresh/)?.[0] ?? null]).toEqual(["popover freshness", expected.freshness || null]);
+    expect(["popover freshness", popoverSection.match(/Updated \S+ ago|Last reported \S+ ago|Last reported at an unknown time/)?.[0] ?? null]).toEqual(["popover freshness", expected.freshness || null]);
 
     // Dispatcher › Agents: each agent's Usage card quotes its own record — a live record states figure, window
     // and reset, a historical one states the reading's age instead of a reset (UI-10).

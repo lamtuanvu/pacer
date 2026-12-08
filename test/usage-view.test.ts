@@ -85,8 +85,8 @@ test("the one reset format: same day time, weekday within 7 days, date beyond", 
 
 test("freshness words: fresh, historical and unknown", () => {
   expect(freshnessWords(state({ freshness: "fresh", observedAt: now - 3600 }), now)).toBe("Updated 1h ago");
-  expect(freshnessWords(state({ freshness: "historical", observedAt: now - 26 * 3600 }), now)).toBe("Reading 26h old · refresh");
-  expect(freshnessWords(state({ freshness: "historical", observedAt: null }), now)).toBe("Reading of unknown age · refresh");
+  expect(freshnessWords(state({ freshness: "historical", observedAt: now - 26 * 3600 }), now)).toBe("Last reported 1d ago");
+  expect(freshnessWords(state({ freshness: "historical", observedAt: null }), now)).toBe("Last reported at an unknown time");
   expect(freshnessWords(state({ freshness: "unknown", observedAt: null }), now)).toBe("");
 });
 
@@ -104,8 +104,11 @@ test("window words come from the window name, never assumed", () => {
 
 test("source labels come from the one map", () => {
   expect(usageSources["provider-cli"]).toBe("Provider reading");
-  expect(usageSourceWords("status-line")).toBe("Status line");
-  expect(usageSourceWords("reactive")).toBe("Observed limits");
+  expect(usageSourceWords("status-line")).toBe("Reported by Claude Code sessions");
+  expect(usageSourceWords("session-log")).toBe("Session logs");
+  expect(usageSourceWords("session-log", "claude")).toBe("Reported by Claude Code sessions");
+  expect(usageSourceWords("session-log", "codex")).toBe("Codex session logs");
+  expect(usageSourceWords("reactive")).toBe("Limits learned from failed runs");
   expect(usageSourceWords("unmetered")).toBe("No quota limit");
   expect(usageSourceWords("unknown")).toBe("Source unknown");
   expect(usageSourceWords(undefined)).toBe("Source unknown");
