@@ -1,4 +1,5 @@
 mod config_writes;
+mod forward_golden;
 use super::registry;
 
 #[test]

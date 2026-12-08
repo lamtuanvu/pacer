@@ -1,0 +1,4930 @@
+{
+  "account.add": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "account.adopt": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "account.edit": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "account.list": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "account.models": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "account.remove": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "account.signin": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "account.test": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "account.usage.check": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "activity.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "agent.connect": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "agent.detect": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "agent.disconnect": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "agent.preview": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "agent.undo": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "api.describe": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "api.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.ask": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.cancel": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.candidates": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "assistant.card.record": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.card.refresh": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.conversation": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.conversations": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.delete": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.fork": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.settings.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.settings.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.status": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.summarise": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "assistant.turn": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "attention.dismiss": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "attention.snooze": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "client.control.claim": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "client.control.complete": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "client.control.enroll": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "client.control.request": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "client.control.result": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "client.control.targets": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "client.heartbeat": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "client.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "client.register": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "config.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "config.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "delegation.pause": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "delegation.resume": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.capture.claim": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.capture.complete": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.capture.register": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.capture.request": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.capture.result": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.capture.targets": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.reconcile.cancel": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.reconcile.request": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.reconcile.status": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.update.adopt": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.update.adoptCancel": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.update.cancel": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.update.check": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.update.configure": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.update.download": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.update.restart": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "desktop.update.status": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "discovery.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "discovery.network.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "discovery.network.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "discovery.respond": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "discovery.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.analytics": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.answer": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.child": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.config.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.dependencies": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.dependencies.waive": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.enforcement": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "dispatch.enforcement.consent": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.enforcement.denied": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.enforcement.probe": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.events": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.explain": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "dispatch.learning.reset": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.models": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.preview": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "dispatch.refresh": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "dispatch.retry": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.review": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.stop": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.submit": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.tierTargets.get": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "dispatch.tierTargets.set": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "dispatch.tree": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "dispatch.wait": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "doctor.fix.delegate": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "doctor.run": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "executor.models.available": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "executor.setup.candidates": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "executor.setup.connect": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "executor.setup.models": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "files.search": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.account.add": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.add": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.check": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.clean": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.remove": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.repo.map": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.repo.setup": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.suggest": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "host.terminal": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "insights.summary": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "issue.import": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "issue.search": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "job.cancel": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "job.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "job.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "limits.check": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "limits.refresh": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "limits.report": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "machine.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "machine.rotate": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "machine.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "mode.hold": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "mode.release": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "msg.close": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "msg.confirm": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "msg.inbox": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "msg.log": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "msg.policy": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "msg.read": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "msg.send": {
+    "base": {
+      "empty": false,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": true
+    },
+    "late": {
+      "empty": false,
+      "representative": true
+    }
+  },
+  "msg.wait": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "notifications.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "notifications.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "onboarding.skip": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "onboarding.try": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "project.messaging.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "project.messaging.remove": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "project.messaging.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "project.strategy.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "project.strategy.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "project.strategy.remove": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "project.strategy.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "repo.add": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "repo.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "repo.remove": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "routing.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "routing.route": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "routing.set": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "routing.status": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "runner.add": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "runner.block": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "runner.check": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "runner.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "runner.models.get": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "runner.models.set": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "runner.models.set_many": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "runner.remove": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "runner.reorder": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "runner.set": {
+    "base": {
+      "empty": false,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": true
+    },
+    "late": {
+      "empty": false,
+      "representative": true
+    }
+  },
+  "runner.settings.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "runner.settings.save": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "runner.unblock": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "service.handover": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "service.install": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "service.status": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "service.work": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.agent.create": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.agent.end": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.agent.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.agent.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.agent.resume": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.agent.retry": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.attachment.prepare": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.context": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.create": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.draft.create": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.end": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.file.read": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.prepare": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "session.resume": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "setup.check": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "setup.health": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "setup.init": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "snapshot.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "strategy.build": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "strategy.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "strategy.preview": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "strategy.remove": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "strategy.save": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "strategy.show": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "strategy.use": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.answer": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.ask": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.attach": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.delegate": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.diff": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.dismiss": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.hand_back": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.log": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.prune": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.request_review": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.restore": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.retry": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.retry_all": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.retry_options": {
+    "base": {
+      "empty": true,
+      "representative": true
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": true,
+      "representative": true
+    },
+    "late": {
+      "empty": true,
+      "representative": true
+    }
+  },
+  "task.review": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.send": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.session": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.stop": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.takeover": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "task.wait": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "terminal.close": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "terminal.create": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "terminal.list": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "terminal.rename": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "tree.status": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": true,
+      "representative": true
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "update.apply": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": true,
+      "representative": true
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "update.check": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  },
+  "version.get": {
+    "base": {
+      "empty": false,
+      "representative": false
+    },
+    "work-grant": {
+      "empty": false,
+      "representative": false
+    },
+    "enforcement": {
+      "empty": false,
+      "representative": false
+    },
+    "executor": {
+      "empty": false,
+      "representative": false
+    },
+    "late": {
+      "empty": false,
+      "representative": false
+    }
+  }
+}
