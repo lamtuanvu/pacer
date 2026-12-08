@@ -52,6 +52,7 @@ export function useAssistantHost() {
 
 /**
  * The assistant's size and its full view's panels, kept for this browser: the sheet opens at the size it was left at.
+ * A change made in another window applies at this window's next open; it never resizes a sheet already open here.
  * `full` is whether the full view is on screen now; the shell then hides the page's own side panels and lends the full
  * view its panel toggles (the top bar's, ⌘B and ⌥⌘B), and `close` asks the host to leave it (⌘W in the desktop app).
  */
@@ -79,8 +80,8 @@ export const assistantView = {
   close: (): boolean => !!full && !!closer?.(),
   watch(watcher: () => void): () => void {
     viewWatchers.add(watcher);
-    // Another window of this browser changed it.
-    const storage = (event: StorageEvent) => { if (event.key === VIEW_KEY || event.key === null) { view = null; watcher(); } };
+    // Another window of this browser changed it: read again at the next open, never under a sheet already on screen.
+    const storage = (event: StorageEvent) => { if (event.key === VIEW_KEY || event.key === null) view = null; };
     window.addEventListener("storage", storage);
     return () => { viewWatchers.delete(watcher); window.removeEventListener("storage", storage); };
   },

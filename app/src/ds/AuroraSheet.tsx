@@ -146,6 +146,14 @@ export function AuroraLauncher({ open, onClick, shortcut, controls, className }:
   </button>;
 }
 
+/** A pill group of the sheet's header controls (size and close), one Tab stop each, named for assistive technology. */
+export function AuroraControls({ label, children }: { label: string; children: ComponentChildren }) {
+  return <div role="group" aria-label={label} className="pc-aurora-controls">{children}</div>;
+}
+
+/** The full view's title: the chat's name in the shared headline style, cut by layout with the full name kept in `title`. */
+export function AuroraTitle({ title }: { title: string }) { return <h2 className="pc-aurora-title" title={title}>{title}</h2>; }
+
 /** The assistant's mark: a decorative radial swatch from the aurora tokens. */
 export function AuroraAvatar({ size = "md" }: { size?: "sm" | "md" }) { return <span className={classes("pc-aurora-avatar", size === "sm" && "pc-aurora-avatar--sm")} aria-hidden="true" />; }
 

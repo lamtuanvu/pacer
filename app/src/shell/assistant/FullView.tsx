@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { AuroraAvatar } from "../../ds/AuroraSheet";
+import { AuroraAvatar, AuroraControls, AuroraTitle } from "../../ds/AuroraSheet";
 import { Button, IconButton } from "../../ds/Button";
 import { SearchInput } from "../../ds/Controls";
 import { Icon } from "../../ds/icons";
@@ -27,23 +27,23 @@ const keyLabel = (keys: string) => mac() ? keys.replace("Mod", "⌘").replace("A
 /** The sheet's one control group at its top right: Expand (or Collapse in the full view) and Close. */
 export function SizeControls({ assistant, narrow }: { assistant: Assistant; narrow: boolean }) {
   const full = assistant.full, size = shiftModLabel(ASSISTANT_SIZE_KEYS);
-  return <div role="group" aria-label="Assistant size" className="pc-assistant-size">
+  return <AuroraControls label="Assistant size">
     {!narrow && <Tooltip text={full ? "Collapse to the sheet" : "Expand to the full view"} shortcut={size}>
-      <Button size="sm" variant="quiet" className="pc-assistant-size__toggle" aria-label={full ? "Collapse assistant" : "Expand assistant"} aria-keyshortcuts={mac() ? "Shift+Meta+E" : "Shift+Control+E"} onClick={() => { assistant.toggleSize(); assistant.focusEntry(); }}>
+      <Button size="sm" variant="quiet" shape="pill" aria-label={full ? "Collapse assistant" : "Expand assistant"} aria-keyshortcuts={mac() ? "Shift+Meta+E" : "Shift+Control+E"} onClick={() => { assistant.toggleSize(); assistant.focusEntry(); }}>
         <Icon name={full ? "back-to-sheet" : "full-view"} /><span>{full ? "Collapse" : "Expand"}</span>
       </Button>
     </Tooltip>}
     <Tooltip text="Close" shortcut={narrow ? undefined : mac() ? "⌘J" : "Ctrl J"}>
-      <IconButton icon="close" size="sm" variant="quiet" className="pc-assistant-size__close" aria-label="Close assistant" onClick={assistant.close} />
+      <IconButton icon="close" size="sm" variant="quiet" shape="pill" aria-label="Close assistant" onClick={assistant.close} />
     </Tooltip>
-  </div>;
+  </AuroraControls>;
 }
 
 /** Shows or hides one of the full view's panels. It stays where it is in both states, so it keeps focus. */
 export function PanelToggle({ assistant, side }: { assistant: Assistant; side: "chats" | "details" }) {
   const open = assistant.panels[side], name = side === "chats" ? "chats" : "chat details";
   return <Tooltip text={`${open ? "Hide" : "Show"} ${name}`} shortcut={keyLabel(side === "chats" ? "Mod-B" : "Alt-Mod-B")}>
-    <IconButton icon={side === "chats" ? "panel-left" : "panel-right"} size="sm" variant="quiet" className="pc-assistant-panel-toggle" aria-label={`${open ? "Hide" : "Show"} ${name}`} aria-pressed={open} aria-controls={open ? `assistant-${side}-panel` : undefined}
+    <IconButton icon={side === "chats" ? "panel-left" : "panel-right"} size="sm" variant="glass" shape="pill" className="pc-assistant-panel-toggle" aria-label={`${open ? "Hide" : "Show"} ${name}`} aria-pressed={open} aria-controls={open ? `assistant-${side}-panel` : undefined}
       onClick={() => assistant.panels.set({ [side]: !open })} />
   </Tooltip>;
 }
@@ -52,10 +52,10 @@ export function PanelToggle({ assistant, side }: { assistant: Assistant; side: "
 export function FullTitle({ assistant }: { assistant: Assistant }) {
   const { title, pending, fork, forking } = assistant;
   return <div className="pc-assistant-full__title">
-    <h2 title={title}>{title}</h2>
+    <AuroraTitle title={title} />
     {pending && <Pill tone="info">Working</Pill>}
     <span className="grow" />
-    {fork && <Button size="sm" variant="secondary" className="pc-assistant-full__fork" busy={forking} aria-label="Fork chat" title="Copy this chat into a new one" onClick={() => void fork()}><Icon name="fork" /><span>Fork chat</span></Button>}
+    {fork && <Button size="sm" variant="secondary" shape="pill" busy={forking} aria-label="Fork chat" title="Copy this chat into a new one" onClick={() => void fork()}><Icon name="fork" /><span>Fork chat</span></Button>}
   </div>;
 }
 
@@ -75,7 +75,7 @@ export function ChatPanel({ assistant }: { assistant: Assistant }) {
   useLayoutEffect(() => { if (at.current && document.activeElement === document.body) root.current?.querySelector<HTMLElement>(`[data-chat="${CSS.escape(at.current)}"]`)?.focus(); });
   return <nav ref={root} id="assistant-chats-panel" className="pc-assistant-chat-panel" aria-label="Chats" data-assistant-chats>
     <div className="pc-assistant-chat-panel__head"><AuroraAvatar size="sm" /><strong className="grow">Chats</strong><Button size="sm" onClick={() => { setQuery(""); assistant.newChat(); }}>New chat</Button></div>
-    <SearchInput label="Find a chat" placeholder="Find a chat" value={query} onInput={event => setQuery(event.currentTarget.value)} />
+    <div className="pc-assistant-chat-panel__find"><SearchInput label="Find a chat" placeholder="Find a chat" value={query} onInput={event => setQuery(event.currentTarget.value)} /></div>
     <div className="pc-assistant-chat-panel__list"><ChatList assistant={assistant} grouped query={query} /></div>
     {kept && <p className="pc-assistant-chats__note">Chats are kept {kept}.</p>}
   </nav>;

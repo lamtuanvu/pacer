@@ -2360,7 +2360,7 @@ browserTest("assistant_full_view_shows_the_sheets_chat_and_returns_to_it", async
     expect(await page.locator(".pc-aurora-launcher").count()).toBe(0);
     await expect(draft(page).count()).resolves.toBe(1);
     // The footer keeps the + menu, context and agent: the chats and the size controls are in the header.
-    expect(await page.locator(".pc-assistant-composer .pc-assistant-chats, .pc-assistant-composer .pc-assistant-size").count()).toBe(0);
+    expect(await page.locator(".pc-assistant-composer .pc-assistant-chats, .pc-assistant-composer .pc-aurora-controls").count()).toBe(0);
     // Escape collapses first; the next one closes.
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Expand assistant" }).waitFor();
@@ -4544,5 +4544,64 @@ browserTest("assistant_change_of_size_moves_only_with_motion_allowed", async () 
       if (reducedMotion === "reduce") expect(await sheet(page).evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThan(700);
       await page.close();
     }
+  } finally { await browser.close(); }
+}, 30_000);
+
+// F2: the chat on screen is marked in the frosted chats panel by more than a tint: an inset bar of at least 3:1, in both themes.
+browserTest("assistant_full_view_marks_the_current_chat_visibly_on_the_frosted_panel", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    for (const colorScheme of ["light", "dark"] as const) {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme });
+      await open(page, built, "?hold&chats");
+      await page.evaluate(() => { location.hash = "#/assistant"; });
+      await column(page).locator('[aria-current="true"]').waitFor();
+      const bar = await column(page).locator('[aria-current="true"]').evaluate(el => {
+        const shadow = getComputedStyle(el).boxShadow, panel = getComputedStyle(el.closest(".pc-aurora__panel")!).backgroundColor;
+        return { shadow, panel };
+      });
+      expect(bar.shadow, colorScheme).toContain("inset");
+      // rgb(r, g, b) from the shadow; color(srgb r g b / a) from the glass, a colour mix (its alpha is close to 1 and ignored).
+      const parse = (s: string) => { const srgb = /color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/.exec(s); return srgb ? srgb.slice(1, 4).map(v => parseFloat(v) * 255) : (/rgba?\(([^)]+)\)/.exec(s)?.[1] ?? "").split(",").map(v => parseFloat(v)); };
+      const lum = (c: number[]) => c.slice(0, 3).map(v => { const x = v / 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i]!, 0);
+      const [a, b] = [lum(parse(bar.shadow)), lum(parse(bar.panel))].sort((x, y) => y - x);
+      expect((a! + .05) / (b! + .05), colorScheme).toBeGreaterThanOrEqual(3);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+}, 30_000);
+
+// F3: where a press does not focus a button (WebKit), the tooltip still shows when the keyboard reaches it later.
+browserTest("assistant_tooltip_shows_on_keyboard_focus_after_a_press_that_did_not_focus", async () => {
+  await inFullView("?hold&chats", async page => {
+    await transcript(page).getByText(A).waitFor();
+    const toggle = page.getByRole("button", { name: "Hide chat details" });
+    // A press with no focus, as WebKit does for a button.
+    await toggle.evaluate(el => { el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true })); });
+    await page.getByRole("button", { name: "Collapse assistant" }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await focused(page, '[aria-label="Hide chat details"]');
+    await page.getByRole("tooltip").filter({ hasText: "Hide chat details" }).waitFor({ timeout: 2000 });
+  });
+}, 30_000);
+
+// F4: the size and panels are remembered for the next open; a sheet already open in another window keeps its size.
+browserTest("assistant_size_from_another_window_applies_at_the_next_open_only", async () => {
+  const built = await build();
+  const browser = await chromium.launch({ executablePath: browserPath!, headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const [one, two] = [await context.newPage(), await context.newPage()];
+    for (const page of [one, two]) { await open(page, built, "?hold&chats"); await openSheet(page); }
+    await one.keyboard.press("Meta+Shift+e");
+    await one.waitForFunction(() => !!document.querySelector(".pc-aurora--max"));
+    await two.waitForTimeout(500);
+    expect(await two.evaluate(() => !!document.querySelector(".pc-aurora--max"))).toBe(false);
+    expect(await two.evaluate(() => (document.querySelector(".pc-work") as HTMLElement).inert)).toBe(false);
+    // Closed and opened again, window two takes the remembered size.
+    await two.keyboard.press("Escape");
+    await two.keyboard.press("Meta+j");
+    await two.waitForFunction(() => !!document.querySelector(".pc-aurora--max"));
   } finally { await browser.close(); }
 }, 30_000);

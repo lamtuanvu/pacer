@@ -106,6 +106,9 @@ export function useAssistant({ route, repo, repoLabel, onNewTask, narrow = false
   // The sheet's size and the full view's panels, kept for this browser.
   const [view, setView] = useState(assistantView.get);
   useEffect(() => assistantView.watch(() => setView(assistantView.get())), []);
+  // Each open reads what was last chosen, in any window of this browser, before it is drawn.
+  const openedRef = useRef(false);
+  useLayoutEffect(() => { if (open && !openedRef.current) setView(assistantView.get()); openedRef.current = open; }, [open]);
   const expanded = onPage || view.expanded;
   // How full the chat on screen is: from its last read, then live.
   const [contextFigure, setContextFigure] = useState<ContextFigure | null>(null);

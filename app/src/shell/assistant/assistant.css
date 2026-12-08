@@ -175,33 +175,15 @@
 .pc-assistant-wait{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-5)}
 .pc-assistant-wait :is(h1,p){margin:0}
 .pc-assistant-wait h1{font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight)}
-/* The covered page keeps its side panels mounted, out of sight, while the full view fills the content area. */
-.pc-app--covered>.pc-body>:not(.pc-rail):not(.pc-work-wrap){display:none}
-
-/* The header's controls (AssistantSheet2 and AssistantFull boards): one group for the size and close, and the panel toggles. */
-.pc-assistant-size{display:inline-flex;align-items:center;gap:var(--size-2);padding:var(--size-2);border:1px solid var(--line);border-radius:var(--radius-full);background:var(--surface-card)}
-.pc-assistant-size .pc-tooltip{display:inline-flex}
-.pc-assistant-size .pc-btn{border-radius:var(--radius-full)}
-.pc-btn.pc-assistant-size__toggle{gap:var(--space-1\.5);padding:0 var(--space-2\.5) 0 var(--space-2);color:var(--ink);font-weight:var(--type-label-weight)}
-.pc-assistant-size svg,.pc-assistant-panel-toggle svg{width:var(--size-14);height:var(--size-14)}
-.pc-btn.pc-assistant-panel-toggle{border:1px solid var(--assistant-glass-line);border-radius:var(--radius-full);background:var(--assistant-glass);color:var(--ink)}
-.pc-btn.pc-assistant-panel-toggle[aria-pressed=false]{color:var(--ink-secondary)}
-.pc-aurora__lead .pc-tooltip,.pc-aurora__actions .pc-tooltip{display:inline-flex}
+/* The full view's header: the chats menu in the lead takes the room it needs, and all of it on narrow screens. */
 .pc-aurora__lead .pc-assistant-chats{max-width:var(--size-320)}
-.pc-aurora__lead .pc-btn.pc-assistant-pill{background:var(--surface-card)}
 .pc-aurora--narrow .pc-aurora__lead .pc-assistant-chats{flex:1;max-width:none}
 .pc-assistant-full__title{display:flex;align-items:center;gap:var(--space-2\.5);min-width:0}
-.pc-assistant-full__title h2{margin:0;min-width:0;font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pc-assistant-full__title>.pc-pill{flex:none}
-.pc-btn.pc-assistant-full__fork{flex:none;gap:var(--space-1\.5);border-color:var(--line);border-radius:var(--radius-full);background:var(--surface-card);color:var(--ink)}
-.pc-btn.pc-assistant-full__fork svg{width:var(--size-14);height:var(--size-14)}
-/* Below 900px the header's buttons are icons (their names stay), so the chat's title keeps room to be read. */
-@media (max-width:899px){.pc-btn.pc-assistant-full__fork>span,.pc-btn.pc-assistant-size__toggle>span{display:none}.pc-btn.pc-assistant-size__toggle{padding:0 var(--space-2)}}
 
 /* The full view's panels: the chats, and the chat's details. The frosted card itself is the DS panel. */
 .pc-assistant-chat-panel{box-sizing:border-box;display:flex;flex-direction:column;gap:var(--space-3);min-height:0;padding:var(--space-3) var(--space-2)}
 .pc-assistant-chat-panel__head{display:flex;flex:none;align-items:center;gap:var(--space-2);padding:0 var(--space-1)}
-.pc-assistant-chat-panel__head strong{font-size:var(--type-session-title-size);line-height:var(--type-session-title-line);font-weight:var(--type-session-title-weight)}
-.pc-assistant-chat-panel .pc-search-input{flex:none;margin:0 var(--space-1)}
+.pc-assistant-chat-panel__find{flex:none;padding:0 var(--space-1)}
 .pc-assistant-chat-panel__list{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:var(--space-3)}
 .pc-assistant-details-panel{box-sizing:border-box;min-height:0;overflow-y:auto}

@@ -49,7 +49,8 @@ export function Tooltip({ text, shortcut, children }: { text: string; shortcut?:
   return <span ref={trigger} className="pc-tooltip"
     onMouseEnter={() => { dismissed.current = false; hovered.current = true; sync(); }} onMouseLeave={() => { hovered.current = false; sync(); }}
     // Focus shows it, unless a press of the pointer put it there: then the bubble goes when the pointer leaves, as after a hover.
-    onPointerDown={() => { pressed.current = true; }}
+    // A press only counts until it ends: where a press does not focus the button (WebKit), keyboard focus later still shows it.
+    onPointerDown={() => { pressed.current = true; }} onPointerUp={() => { pressed.current = false; }} onPointerCancel={() => { pressed.current = false; }}
     onFocusIn={() => { dismissed.current = false; focused.current = !pressed.current; sync(); }} onFocusOut={() => { focused.current = false; pressed.current = false; sync(); }}
     // Escape with the bubble shown dismisses only the bubble; with none shown it reaches whatever owns Escape around it.
     onKeyDown={e => { if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); dismissed.current = true; setOpen(false); } }}>

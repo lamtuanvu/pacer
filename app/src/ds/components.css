@@ -689,6 +689,16 @@ button.pc-comment-pin{cursor:pointer}
 .pc-aurora__panel--start{grid-column:1}
 .pc-aurora__panel--end{grid-column:3}
 .pc-aurora__panel>*{flex:1;min-height:0}
+/* The item on screen in a frosted panel (the current chat): an inset bar in ink, not only a tint that the glass can wash out. */
+.pc-aurora__panel .pc-btn[aria-current=true]{box-shadow:inset var(--stroke-focus) 0 0 var(--ink)}
+/* The header's controls (AssistantSheet2 and AssistantFull boards): tooltips wrap them inline; one pill group for size and close. */
+.pc-aurora__bar .pc-tooltip{display:inline-flex}
+.pc-aurora-controls{display:inline-flex;align-items:center;gap:var(--size-2);padding:var(--size-2);border:1px solid var(--line);border-radius:var(--radius-full);background:var(--surface-card)}
+.pc-aurora-controls .pc-btn--quiet{color:var(--ink)}
+.pc-aurora-controls .pc-btn--pill:not(.pc-icon-button){padding:0 var(--space-2\.5) 0 var(--space-2);font-weight:var(--type-label-weight)}
+.pc-aurora-title{margin:0;min-width:0;font-size:var(--type-headline-size);line-height:var(--type-headline-line);font-weight:var(--type-headline-weight);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Below 900px the header's labelled pills show their icon only (their names stay), so the chat's title keeps room. */
+@media (max-width:899px){.pc-aurora__bar .pc-btn--pill:not(.pc-icon-button)>svg+span{display:none}.pc-aurora__bar .pc-btn--pill:not(.pc-icon-button),.pc-aurora-controls .pc-btn--pill:not(.pc-icon-button){padding:0 var(--space-2)}}
 .pc-aurora__chips{display:flex;flex-wrap:wrap;gap:var(--space-1\.5)}
 @media (forced-colors:active){
  .pc-aurora__veil,.pc-aurora__glow{display:none}
@@ -1498,3 +1508,10 @@ a.pc-btn--primary:hover{color:var(--ink-on-ink)}
 .pc-selectable-row.pc-selectable-row--list{min-height:var(--size-40);height:auto;padding:var(--space-1\.5) var(--space-2);border:0;border-left:var(--stroke-focus) solid transparent;border-radius:var(--radius-sm);color:var(--ink);font-weight:var(--type-body-weight)}
 .pc-selectable-row.pc-selectable-row--list:hover{background:var(--surface-lane)}
 .pc-selectable-row.pc-selectable-row--list:is([aria-pressed=true],[aria-current=true]){background:var(--surface-lane);border-left-color:var(--ink)}
+/* Button shape and glass variant (after the density rules, which also set a radius). */
+.pc-btn.pc-btn--pill{border-radius:var(--radius-full)}
+.pc-btn.pc-btn--pill svg{width:var(--size-14);height:var(--size-14)}
+.pc-btn.pc-btn--glass{border-color:var(--assistant-glass-line);background:var(--assistant-glass);color:var(--ink)}
+.pc-btn.pc-btn--glass:hover{background:var(--surface-card)}
+.pc-btn.pc-btn--glass[aria-pressed=false]{color:var(--ink-secondary)}
+@media (forced-colors:active){.pc-btn.pc-btn--glass{border-color:currentColor}}

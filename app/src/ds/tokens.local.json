@@ -345,7 +345,7 @@
       {
         "name": "assistant-glass",
         "value": {
-          "light": "color-mix(in srgb, var(--surface-card) 90%, transparent)",
+          "light": "color-mix(in srgb, var(--surface-card) 92%, transparent)",
           "dark": "color-mix(in srgb, var(--surface-card) 82%, transparent)"
         },
         "usage": "Frosted panels floating on the assistant's aurora (full view); text on it keeps 4.5:1 over the brightest aurora.",

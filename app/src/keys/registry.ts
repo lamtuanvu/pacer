@@ -3,7 +3,7 @@ import { isMacPlatform } from "./commands";
 export interface Shortcut { keys: string; label: string; scope: "global" | string; run: () => void; allowInControl?: boolean }
 export interface KeyInput {
   key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey?: boolean;
-  /** The physical key ("KeyE"): with Shift held, browsers disagree on the case of `key`. */
+  /** The physical key ("KeyE"), used only when `key` is not a letter. */
   code?: string;
   target: unknown; preventDefault(): void; defaultPrevented?: boolean;
 }
@@ -54,7 +54,8 @@ export function createKeyRegistry(opts: { controlActive: () => boolean; blocked?
       if (claimed) pending = null;
       // Shift-Mod-<letter>: ⇧⌘ on macOS, Ctrl+Shift elsewhere. Only a registered one is taken; any other falls through as before.
       if (e.shiftKey && !e.altKey && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
-        const letter = e.code && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
+        // The character, as everywhere in this registry, so it follows the layout; the physical key only when no letter came through.
+        const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : e.code && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
         const match = active().find(s => s.keys === `Shift-Mod-${letter}`);
         if (match) { pending = null; e.preventDefault(); match.run(); return true; }
       }
