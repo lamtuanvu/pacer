@@ -14,20 +14,6 @@ use tokio::{
     sync::Mutex,
 };
 
-/// Local cleanup needs no Core step: auto-clean's only remaining effect is the
-/// remote worktree leg, which the caller sends through `_internal.msg.effects`.
-struct NoCleanEffects;
-
-impl pacer_service::CoreEffects for NoCleanEffects {
-    fn call<'a>(
-        &'a self,
-        _request: Value,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, CoreError>> + Send + 'a>>
-    {
-        Box::pin(async { Ok(json!({"ok":true})) })
-    }
-}
-
 /// Generated from the TypeScript hello bodies; the parity test catches drift.
 /// Two fields are never in the generated file. `pacer` changes with every
 /// release, so it is package.json's version, which the TypeScript hello reports
@@ -1052,20 +1038,19 @@ async fn forward_input<
                                 let prefix = sync.0;
                                 let key = sync.1;
                                 Box::pin(async move {
-                                    for id in &ids {
-                                        pacer_service::auto_clean_task(&ctx, id, &NoCleanEffects)
-                                            .await
-                                            .map_err(|error| {
-                                                CoreError::new(Code::Internal, error.to_string())
-                                            })?;
-                                    }
+                                    let requests =
+                                        crate::native::msg_clean::auto_clean_requests(&ctx, &ids)
+                                            .await?;
                                     let mut bridge = crate::native::msg_write_sync::StdioBridge {
                                         core: core_ref,
                                         prefix,
                                         key,
                                         replies: replies_ref,
                                     };
-                                    bridge.send(json!({"kind":"clean.remote","ids":ids})).await
+                                    for request in requests {
+                                        bridge.send(request).await?;
+                                    }
+                                    Ok(Value::Null)
                                 })
                                     as pacer_foundation::api::OpFuture<'_>
                             };
