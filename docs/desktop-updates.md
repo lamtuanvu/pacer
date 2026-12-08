@@ -25,7 +25,33 @@ When a version is available, choose **Install** *version* in Settings, or
 3. replaces `pacer.app` and relaunches on the same page;
 4. restarts the service on the new version, which resumes the paused work.
 
-An install you ask for is never refused.
+An install you ask for is never refused. One asked for while a background check
+is running is not dropped: it installs what that check finds.
+
+A release is installed only if its signature also names its version, so a feed
+cannot offer an older package under a newer version number.
+
+Settings and the tray take the update state from the app itself, not from the
+service. The relaunch keeps a custom `PACER_HOME` or `PACER_PORT`.
+
+The tray popover keeps showing an available update after the service stops
+answering. A popover opened before the app first reached the service shows the
+service page instead, and the menu-bar item marks an update only while it is
+showing the service's status.
+
+### When the service is not working
+
+The update needs no service. The pages the app shows when it cannot start, reach,
+sign in to or use the service, or the service belongs to another installation,
+offer **Install the latest version** and **Download the latest version**. Only the
+download is offered while a download or install is already running, or when the
+app cannot replace itself. These actions are in the main window, not the tray
+popover, and the setup, permission and service replacement pages do not have them.
+
+When the app owns the installation and `pacer service install` fails, it checks
+for a newer release at once, at most once every five minutes, instead of waiting
+for the next scheduled check. A release found this way follows the automatic
+install setting.
 
 ### Running tasks
 
@@ -69,7 +95,9 @@ stable release newer than the installed nightly ships.
 
 ### When an update fails
 
-A failed update leaves the installed app in place. Each failure offers
+A failed update leaves the installed app in place. A download that receives
+nothing for 60 seconds, or is still running after 30 minutes, fails like an
+unreachable server. Each failure offers
 **Download the latest version**, which opens the release page; install the
 `.dmg` over the old app as for a [new install](../README.md#macos-desktop-app).
 
@@ -79,6 +107,11 @@ A failed update leaves the installed app in place. Each failure offers
 | "The download didn't pass its signature check, so it was not installed." | The package was damaged or not signed with pacer's key. **Try again**; if it repeats, download the latest version and report it. |
 | "pacer can't replace itself in the folder it is installed in." | Your user cannot write to that folder. Install the downloaded `.dmg` by hand, or move the app to a folder you can write to. Pacer never asks for administrator rights. |
 | "The update couldn't finish." | Anything else. **Try again**, or download the latest version. The app log has the error. |
+
+**Move pacer to Applications** means the app cannot replace itself where it runs:
+it was opened from the folder it was downloaded to (macOS runs a read-only copy),
+or it is on a read-only disk. Only the download is offered. Move `pacer.app` to
+Applications and open it again.
 
 **Updates unavailable** means this is a development build without an update key.
 
@@ -96,6 +129,10 @@ update or to start the service. To recover:
 4. Open the app. It removes the old updater's leftover files and background jobs
    and registers the service again.
 
+If the old version's own updater installs the new app, the new app holds back its
+cleanup, service restarts and automatic installs until that updater exits, for at
+most three minutes. An install you ask for in that time downloads and then waits.
+
 ## The service follows the app
 
 When the desktop app owns the installation, it runs the bundled
@@ -104,10 +141,22 @@ registered or loaded, it stops answering, or it runs another version than the
 app. This is the same step after an update, a crash or a manual install. If it
 fails, the app shows the reason and keeps retrying.
 
-On every launch the owning app also deletes what the old updater left behind: its
-recovery jobs, and its transaction folders and records under
+A service that answers but refuses sign-in for 30 seconds is registered again.
+Because that restarts running agents, the next such attempts wait 5, then 15, then
+30 minutes each. A successful sign-in resets the wait. **Try again** signs in at
+once and clears the wait; if sign-in is still refused 30 seconds later, the
+service is registered again.
+
+Moving `pacer.app` keeps it the owner: when the app command recorded as owner no
+longer exists, the moved app records its new path. A second copy of the app does
+not take over while the recorded one is still there.
+
+On every launch the owning app also deletes what the old updater left behind: the
+recovery jobs of the installations recorded under this `PACER_HOME`, and its
+transaction folders and records under
 `$PACER_HOME/desktop-updates/`. The transaction folders held full copies of the
-app, so this frees disk space.
+app, so this frees disk space. Another pacer home's jobs and service takeover
+recovery jobs are not touched.
 
 On Linux the app does not restart the service unit itself.
 
@@ -189,7 +238,9 @@ Updates in the app. An app older than this service (for example
 0.22.x connected to a newer service installed by Homebrew, `pacer update` or
 the CLI) instead sees phase `error` with no actions, telling it to download the
 latest pacer app from the releases page; the five refused operations return the
-same guidance for it. These
+same guidance for it. That
+message is for apps from 0.22.x and earlier: an app with its own updater takes
+its update state from itself and does not show it. These
 commands are separate from `pacer update`, which updates standalone CLI
 installations.
 

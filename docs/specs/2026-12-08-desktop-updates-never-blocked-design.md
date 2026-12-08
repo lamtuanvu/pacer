@@ -19,6 +19,10 @@ Runs inside the desktop app, in `desktop/src-tauri/src/app_update.rs`.
 3. **Install.** The updater replaces the app bundle (an atomic swap on APFS).
 4. **Relaunch.** The app restarts itself from the same path.
 
+A download that receives no bytes for 60 seconds, or runs for 30 minutes, fails as unreachable. An install requested while a check is running is recorded and honored.
+
+The install action needs no service, so the app's service-failure pages offer it next to "Download the latest version".
+
 State is held in memory only: `idle`, `checking`, `upToDate`, `available`, `downloading` (with progress), `installing`, `failed`. Nothing is written to `PACER_HOME`. A relaunch starts again from `idle`.
 
 Failures and what the user gets:
@@ -45,10 +49,13 @@ The app compares the service with itself:
 | Registration file missing, or it runs another executable | `service install` |
 | Job not loaded | `service install` |
 | Loaded but not answering for 30 s | `service install` |
+| Answers health but refuses sign-in for 30 s | `service install`, backed off (below) |
 | Answering, version differs from the app | `service install` |
 | Answering, same version | nothing |
 
 `service install` is the bundled CLI's existing command: it writes the registration, reloads the job and waits for health. The new service then resumes paused work (part 4). It is idempotent. The app runs it at most once every 20 s and backs off to 5 min after three failures; the failure text goes to the diagnostics page with "Try again".
+
+A reinstall restarts running agents, so reinstalls for a refused sign-in wait 5, then 15, then 30 minutes each. A successful sign-in resets the wait, and "Try again" clears it.
 
 Nothing else gates this step: no update journal, reservation, identity handshake or maintenance flag. When the owner is the CLI or another pacer home, the app does not touch the service, as today.
 
@@ -56,7 +63,7 @@ Nothing else gates this step: no update journal, reservation, identity handshake
 
 On every launch, before part 2, the app:
 
-- unloads and deletes launchd jobs and plists whose label starts with the old updater's recovery prefix for this installation;
+- unloads and deletes the old updater's recovery jobs and plists, only for installation ids found under this `PACER_HOME`; takeover recovery jobs are never touched;
 - deletes `PACER_HOME/desktop-updates/native` and the per-installation record;
 - never reads their contents to decide anything.
 

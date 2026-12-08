@@ -61,7 +61,7 @@ const realExec=process.execPath, own={pid:process.pid,bootId:"boot",birth:"core"
 let phase="", received=0, sent=0, checks=0, lastFd=-1, helperFd=-1, acknowledged=0;
 Object.defineProperty(process,"platform",{value:"darwin"});
 mock.module("node:fs",()=>({...fs,realpathSync:(p)=>p===realExec?corePath:rawRealpath(p),writeSync:(fd,b)=>{if(fd!==0||Buffer.from(b).toString()!=="S")throw Error("bad shutdown");sent++;return 1;}}));
-mock.module("./src/update/desktop/process-identity.ts",()=>({ownProcessIdentity:()=>own,processIdentity:()=>parent,sameProcess:(a,b)=>!!a&&!!b&&a.pid===b.pid&&a.bootId===b.bootId&&a.birth===b.birth}));
+mock.module("./src/update/desktop/process-identity.ts",()=>({ownProcessIdentity:()=>own,processIdentity:()=>parent,sameProcess:(a,b)=>!!a&&!!b&&a.pid===b.pid&&a.bootId===b.bootId&&a.birth===b.birth,signalSameProcess:()=>{throw Error("bootstrap must not signal a process");}}));
 mock.module("./src/update/desktop/native-fixture.ts",()=>({compiledNativeFixture:()=>null,verifyNativeFixture(){}}));
 mock.module("./src/update/desktop/native-os.ts",()=>({compiledSignerPins:()=>phase==="unconfigured"?null:{signingCertSha1:"A".repeat(40)},DarwinAuthority:{configured:()=>({
 verifyPeer(token,role,expected){checks++;if(phase==="parent-signature")throw Error("signature");if(token.length!==32||role!=="cli"||expected.pid!==parent.pid||new DataView(token.buffer,token.byteOffset,token.byteLength).getUint32(20,true)!==parent.pid)throw Error("peer contract");return{process:{...parent,birth:phase==="parent-incarnation"?"wrong":parent.birth},uid:process.getuid(),executable:phase==="sibling"?join(resources,"other"):frontPath,auditToken:token,role:"cli"};},
