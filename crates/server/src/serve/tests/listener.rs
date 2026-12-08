@@ -28,6 +28,7 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         .unwrap();
     let port = socket.local_addr().unwrap().port();
     let session = sessions::create(&ctx.at_now()).unwrap();
+    let code = app_codes::create(&ctx.at_now()).unwrap();
     let state = Arc::new(Listener {
         core: core.clone(),
         heartbeat: Arc::new(heartbeat::Heartbeat::new()),
@@ -65,9 +66,9 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
         ("HEAD", "/app/app.js", bearer, "200"),
         ("GET", "/app/app.js", bearer, "200"),
         ("GET", "/v3/hello", "", "401"),
-        ("GET", "/app/auth", bearer, "502"),
-        ("GET", "/app/missing.js", bearer, "502"),
-        ("GET", "/app/missing.js/", bearer, "502"),
+        ("GET", "/app/auth", bearer, "403"),
+        ("GET", "/app/missing.js", bearer, "404"),
+        ("GET", "/app/missing.js/", bearer, "404"),
         ("GET", "/v3/attachments", bearer, "404"),
         (
             "GET",
@@ -90,6 +91,22 @@ async fn public_listener_routes_static_and_forwards_fallbacks() {
             );
         }
     }
+    // A one-time sign-in code redeems natively and sets the session cookie; a replay
+    // cannot mint a second session. Neither reaches Core.
+    let sign_in = format!("/app/auth?code={code}");
+    let response = request(port, "GET", &sign_in, bearer).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(
+        response
+            .to_ascii_lowercase()
+            .contains("set-cookie: pacer_session="),
+        "{response}"
+    );
+    assert!(!response.contains("core:"), "{response}");
+    let replay = request(port, "GET", &sign_in, bearer).await;
+    assert!(replay.starts_with("HTTP/1.1 403"), "{replay}");
+    assert!(!replay.contains("core:"), "{replay}");
+
     let first = request(port, "GET", "/app/app.js", bearer).await;
     let etag = first
         .lines()
@@ -270,7 +287,10 @@ async fn public_listener_forwards_to_available_core() {
         .await
         .unwrap();
     });
-    for (path, status) in [("/app/auth", "200"), ("/app/missing.js/", "404")] {
+    for (path, status) in [(
+        "/v3/runs/run_aaaaaaaaaa/artifacts/art_aaaaaaaaaa",
+        "200",
+    )] {
         let response = request(port, "GET", path, "Authorization: Bearer token\r\n").await;
         assert!(
             response.starts_with(&format!("HTTP/1.1 {status}")),
@@ -280,6 +300,15 @@ async fn public_listener_forwards_to_available_core() {
             response.contains(&format!("core:{path}")),
             "{path}: {response}"
         );
+    }
+    // The sign-in hop and app error pages are native even while Core is available.
+    for (path, status) in [("/app/auth", "403"), ("/app/missing.js/", "404")] {
+        let response = request(port, "GET", path, "Authorization: Bearer token\r\n").await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status}")),
+            "{path}: {response}"
+        );
+        assert!(!response.contains("core:"), "{path}: {response}");
     }
     // Attachments used to fall through to Core; the front door owns them now.
     let attachments = request(
