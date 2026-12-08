@@ -285,7 +285,7 @@ test.skipIf(!front)("HTTP leaves dismiss and archive of a held task to Core, whi
     let token = "", ready = false;
     for (let n = 0; n < 500 && !ready; n++) {
       try { token = readFileSync(join(fixture.env.PACER_HOME!, "token"), "utf8").trim();
-        ready = (await fetch(base + "/v3/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
+        ready = (await fetch(base + "/v2/hello", { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(500) })).ok;
       } catch {}
       if (!ready) await Bun.sleep(20);
     }
