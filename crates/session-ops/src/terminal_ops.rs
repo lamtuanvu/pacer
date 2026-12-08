@@ -22,7 +22,7 @@ use crate::terminals::{
     read_stored, reservation_get, reservation_set, root, shell_argv, write_stored,
 };
 
-fn providers(ctx: &Ctx) -> Vec<String> {
+pub(crate) fn providers(ctx: &Ctx) -> Vec<String> {
     load_strategy(&ctx.pacer_home)
         .ok()
         .and_then(|s| {

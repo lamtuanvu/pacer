@@ -28,13 +28,17 @@ fn inside(root: &Path, path: &Path) -> bool {
     rel.components().all(|c| c != Component::ParentDir)
 }
 
+/// True when `root` is within one pacer task worktree,
+/// `<state>/worktrees/<repo>-<8 hex>/<task id>` (`insideTaskWorktree` in `src/session/files.ts`);
+/// the per-repo and worktrees directories never qualify.
 fn inside_task_worktree(ctx: &Ctx, state: &Path, root: &Path) -> bool {
     let worktrees = state.join("worktrees");
-    let task_worktrees = ctx.pacer_home.join("state/worktrees");
-    if !worktrees.is_dir() {
+    let task_worktrees = ctx.pacer_home.join("worktrees");
+    let Ok(info) = std::fs::symlink_metadata(&task_worktrees) else {
         return false;
-    }
-    if std::fs::canonicalize(&task_worktrees).ok().as_deref() != Some(state) {
+    };
+    if !info.is_dir() || std::fs::canonicalize(&task_worktrees).ok().as_deref() != Some(&worktrees)
+    {
         return false;
     }
     if !inside(&worktrees, root) {
@@ -50,13 +54,20 @@ fn inside_task_worktree(ctx: &Ctx, state: &Path, root: &Path) -> bool {
     let Some(task) = parts.next().and_then(|c| c.as_os_str().to_str()) else {
         return false;
     };
-    let Some(hex) = tag.split('-').next_back() else {
-        return false;
-    };
-    hex.len() == 8
-        && hex.bytes().all(|b| b.is_ascii_hexdigit())
-        && task.starts_with("t-")
-        && task.len() == 22
+    let bytes = tag.as_bytes();
+    bytes.len() >= 9
+        && bytes[bytes.len() - 9] == b'-'
+        && bytes[bytes.len() - 8..]
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+        && is_task_id(task)
+}
+
+fn unavailable() -> CoreError {
+    CoreError::new(
+        Code::NotAllowed,
+        "File is unavailable or cannot be previewed",
+    )
 }
 
 #[cfg(unix)]
@@ -126,6 +137,10 @@ fn read_workspace_file(
             )
         })?;
         if last {
+            // Only a regular file: a FIFO, socket, device or directory is refused before any read.
+            if info.st_mode & nix::libc::S_IFMT != nix::libc::S_IFREG {
+                return Err(unavailable());
+            }
             if info.st_size as u64 > MAX_FILE_BYTES {
                 return Err(CoreError::new(
                     Code::TooLarge,
@@ -134,12 +149,14 @@ fn read_workspace_file(
             }
             let mut file = std::fs::File::from(fd);
             let mut bytes = vec![0u8; info.st_size as usize];
-            file.read_exact(&mut bytes).map_err(|_| {
-                CoreError::new(
-                    Code::NotAllowed,
-                    "File is unavailable or cannot be previewed",
-                )
-            })?;
+            file.read_exact(&mut bytes).map_err(|_| unavailable())?;
+            let after = fstat(&file).map_err(|_| unavailable())?;
+            if after.st_size != info.st_size
+                || (after.st_mtime, after.st_mtime_nsec) != (info.st_mtime, info.st_mtime_nsec)
+            {
+                // "File changed while reading" in TypeScript, reported as unavailable.
+                return Err(unavailable());
+            }
             let modified = format!("{}:{}:{}", info.st_ino, info.st_size, info.st_mtime);
             return Ok((bytes, info.st_size as u64, modified));
         }
