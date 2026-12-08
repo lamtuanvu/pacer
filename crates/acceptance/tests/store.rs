@@ -185,8 +185,10 @@ fn f1_the_first_core_off_start_imports_a_typescript_home_once() {
 /// After the import, a lost `tasks.db` stops the core-off start instead of
 /// rebuilding from the JSON frozen at the cutover (which would bring finished
 /// tasks back as queued or running). The explicit recovery
-/// (`pacer_store::recover_from_json`, the `pacer-store-recover` command) then
-/// rebuilds it with live tasks stopped, and the next start serves it.
+/// (`pacer_store::recover_from_json`, the internal `pacer-store-recover`
+/// command) refuses while the service runs, then rebuilds the database with
+/// live tasks stopped, and the next start serves it. The refusal names only
+/// the backup restore: users do not have the internal command.
 #[test]
 fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
     let sb = off();
@@ -199,18 +201,29 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
         &home.join(format!("tasks/{}.json", id(2))),
         &record(&sb, 2, 2, "done"),
     );
-    {
+    let first = {
         let service = sb.serve();
         assert_eq!(listed(&sb, &service), vec![id(1), id(2)]);
-    }
-    let first = fs::read(home.join("state/json-import.json")).unwrap();
+        let first = fs::read(home.join("state/json-import.json")).unwrap();
+        // The database is lost while the service still runs: the recovery
+        // refuses, because the service owns the home.
+        for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
+            let _ = fs::remove_file(home.join("state").join(name));
+        }
+        let error = pacer_store::recover_from_json(&home, now()).unwrap_err();
+        assert!(error.to_string().contains("pacer is running"), "{error}");
+        first
+    };
     for name in ["tasks.db", "tasks.db-wal", "tasks.db-shm"] {
         let _ = fs::remove_file(home.join("state").join(name));
     }
     let refused = sb.cli(&["serve", "--port", "0"]);
     assert_ne!(refused.code, 0, "serve started on a lost database");
     assert!(
-        refused.stderr.contains("pacer-store-recover"),
+        refused
+            .stderr
+            .contains("restore state/tasks.db from a backup")
+            && !refused.stderr.contains("pacer-store-recover"),
         "{}",
         refused.stderr
     );
@@ -218,7 +231,11 @@ fn f1_a_lost_database_stops_the_start_until_it_is_recovered() {
     // The recovery refuses a database that records the import, so its
     // success also shows the refused start imported nothing.
     let report = pacer_store::recover_from_json(&home, now()).unwrap();
-    assert_eq!((report.imported, report.rows), (2, 2), "{report:?}");
+    assert_eq!(
+        (report.imported, report.rows, report.stopped),
+        (2, 2, 1),
+        "{report:?}"
+    );
     assert_eq!(
         fs::read(home.join("state/json-import.json")).unwrap(),
         first

@@ -6,6 +6,9 @@
 //! each local commit, and a watcher polls `PRAGMA data_version` every 250 ms so
 //! commits from other connections and processes wake waiters too.
 //!
+//! The owner holds a shared lock on `state/tasks.lock` while it lives, which is
+//! how the explicit recovery of a lost database knows a service owns the home.
+//!
 //! Only `pacer serve` installs an owner (one per home per process). Other
 //! processes, and request paths whose callers still need a `TaskStore`, use a
 //! short-lived `TaskStore::open` with the same pragmas; SQLite serialises them.
@@ -104,6 +107,9 @@ pub struct StoreOwner {
     notifier: Arc<ChangeNotifier>,
     /// The `state/tasks.db` inode the writer and readers opened.
     inode: u64,
+    /// Shared lock on `state/tasks.lock` for the owner's lifetime: the
+    /// explicit recovery refuses while it is held.
+    _lease: Option<std::fs::File>,
 }
 
 fn reader(path: &Path) -> Result<Connection> {
@@ -121,6 +127,7 @@ impl StoreOwner {
     /// the writer and the `data_version` watcher.
     pub fn open(home: impl AsRef<Path>) -> Result<Arc<Self>> {
         let home = home.as_ref().to_path_buf();
+        let lease = crate::task::json_import::owner_lease(&home)?;
         let mut store = TaskStore::open(&home)?;
         let inode = store.inode();
         let path = home.join("state/tasks.db");
@@ -165,6 +172,7 @@ impl StoreOwner {
             },
             notifier,
             inode,
+            _lease: lease,
         }))
     }
 

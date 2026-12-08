@@ -7,13 +7,14 @@
 //! import while `state/json-import.json` says it ran, because importing the
 //! JSON again would revert every change made after the cutover. This command is
 //! the explicit way out when no backup of `tasks.db` exists: it imports the
-//! JSON copies with every queued or running task forced to `stopped` (nothing
-//! is dispatched again), writes `state/json-recovery-<ms>.json` and leaves the
-//! import marker untouched. Tasks created or changed after the cutover exist
-//! only in the lost database and are not recovered.
+//! JSON copies, then forces every queued or running task (imported, or already
+//! in the database) to `stopped` (nothing is dispatched again), writes
+//! `state/json-recovery-<ms>.json` and leaves the import marker untouched.
+//! Tasks created or changed after the cutover exist only in the lost database
+//! and are not recovered. It refuses while a pacer service owns the home.
 //!
-//! It is not part of the `pacer` CLI: with core off the CLI reaches the store
-//! only through the service, which refuses to start on such a database.
+//! It is not part of the `pacer` CLI and is not shipped, so the user-facing
+//! refusal names only the backup restore until a shipped subcommand exists.
 use std::{env, path::PathBuf, process::ExitCode, time::SystemTime};
 
 fn main() -> ExitCode {
@@ -29,14 +30,20 @@ fn main() -> ExitCode {
     match pacer_store::recover_from_json(&home, now) {
         Ok(report) => {
             println!(
-                "recovered {} task rows from {} JSON copies ({} imported, {} corrupt); queued and running tasks are stopped",
+                "recovered {} task rows from {} JSON copies ({} imported, {} corrupt); stopped {} queued or running tasks",
                 report.rows,
                 report.files,
                 report.imported,
-                report.corrupt.len()
+                report.corrupt.len(),
+                report.stopped
             );
             for path in &report.corrupt {
                 println!("skipped corrupt copy {path}");
+            }
+            if report.rows == 0 {
+                eprintln!(
+                    "pacer-store-recover: warning: no task JSON copy was found, so 0 task rows were rebuilt; state/tasks.db is now empty"
+                );
             }
             ExitCode::SUCCESS
         }

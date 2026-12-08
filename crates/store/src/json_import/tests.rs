@@ -119,7 +119,13 @@ fn a_lost_database_is_refused_and_never_rebuilt_from_json() {
         matches!(error, StoreError::ImportRecoveryRequired),
         "{error}"
     );
-    assert!(error.to_string().contains("pacer-store-recover"), "{error}");
+    // Users have only `pacer` and `pacer-core`: the message names the backup
+    // restore, never the internal recovery binary.
+    assert!(
+        !error.to_string().contains("pacer-store-recover"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("backup"), "{error}");
     // Every later open refuses too, and nothing was imported.
     assert!(matches!(
         TaskStore::open(h).err().unwrap(),
@@ -199,10 +205,12 @@ fn recovery_stops_live_tasks_writes_its_own_marker_and_runs_once() {
 
     let report = recover(h, 1793300000.5).unwrap();
     assert_eq!((report.files, report.imported, report.rows), (3, 3, 3));
+    assert_eq!(report.stopped, 2);
     assert_eq!(fs::read(h.join(MARKER)).unwrap(), first);
     let name = format!("{RECOVERY_PREFIX}1793300000500.json");
     let written: Value = serde_json::from_slice(&fs::read(h.join(&name)).unwrap()).unwrap();
     assert_eq!(written["rows"], 3);
+    assert_eq!(written["stopped"], 2);
     assert_eq!(written["recoveredAt"], 1793300000.5);
     let mode = fs::metadata(h.join(&name)).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
@@ -472,4 +480,192 @@ fn a_directory_or_dangling_symlink_copy_is_reported_and_skipped() {
 #[test]
 fn the_crash_seam_exists_only_with_debug_assertions() {
     assert_eq!(CRASH_SEAM, cfg!(debug_assertions));
+}
+
+fn user_version(h: &Path) -> i64 {
+    rusqlite::Connection::open(h.join("state/tasks.db"))
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// R1: the database already holds live rows at a revision equal to or higher
+/// than their JSON copies (a backup from before the cutover, or a database
+/// whose `user_version` was lost), and one live row has no copy at all. The
+/// revision guard keeps those rows, so the recovery stops them itself:
+/// nothing stays queued or running.
+#[test]
+fn recovery_stops_live_rows_that_outrank_their_json() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    // The JSON frozen at the cutover.
+    put(
+        &h.join(format!("tasks/{}.json", id(1))),
+        &record(1, 2, "running"),
+    );
+    put(
+        &h.join(format!("tasks/{}.json", id(2))),
+        &record(2, 3, "queued"),
+    );
+    put(
+        &h.join(format!("tasks/{}.json", id(3))),
+        &record(3, 1, "queued"),
+    );
+    drop(TaskStore::open(h).unwrap());
+    assert!(marker(h).is_some());
+    // The database as a pre-cutover backup leaves it: live rows at a higher
+    // (task 1) or equal (task 2) revision than the JSON, one live row with no
+    // copy (task 4), one row the JSON outranks (task 3), and `user_version=0`.
+    {
+        let mut store = TaskStore::open(h).unwrap();
+        store
+            .update(&id(1), 2, 2000.0, |t| t["title"] = json!("later"))
+            .unwrap();
+        store.insert(&record(4, 5, "running"), 2000.0).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute_batch(&format!(
+                "UPDATE tasks SET rev=0 WHERE id='{}'; PRAGMA user_version=0",
+                id(3)
+            ))
+            .unwrap();
+    }
+    assert_eq!(user_version(h), 0);
+    assert!(matches!(
+        TaskStore::open(h).err().unwrap(),
+        StoreError::ImportRecoveryRequired
+    ));
+
+    let report = recover(h, 1793300000.5).unwrap();
+    // Task 3 is imported (and stopped); tasks 1, 2 and 4 are stopped in place.
+    assert_eq!((report.imported, report.rows, report.stopped), (1, 4, 4));
+    let name = format!("{RECOVERY_PREFIX}1793300000500.json");
+    let written: Value = serde_json::from_slice(&fs::read(h.join(&name)).unwrap()).unwrap();
+    assert_eq!(written["stopped"], 4);
+    assert_eq!(user_version(h), SCHEMA_VERSION);
+
+    let mut store = TaskStore::open(h).unwrap();
+    assert!(store.list_live().unwrap().is_empty());
+    let live: i64 = store
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM tasks WHERE state IN ('queued','running')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(live, 0);
+    for (n, rev, was) in [(1, 4, "running"), (2, 4, "queued"), (4, 6, "running")] {
+        let task = store.read(&id(n)).unwrap().unwrap();
+        assert_eq!(task["state"], "stopped", "{n}");
+        assert_eq!(task["rev"], rev, "{n}: the stop bumps the revision");
+        assert_eq!(
+            task["recoveredFromJson"],
+            json!({"at": 1793300000.5, "state": was}),
+            "{n}"
+        );
+        assert_eq!(task["settledAt"], 1793300000.5, "{n}");
+        let (column, settled): (String, f64) = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT t.state, f.at FROM tasks t JOIN task_first_settle f ON f.task_id=t.id WHERE t.id=?",
+                [id(n)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((column.as_str(), settled), ("stopped", 1793300000.5));
+    }
+    assert_eq!(store.read(&id(1)).unwrap().unwrap()["title"], "later");
+    let three = store.read(&id(3)).unwrap().unwrap();
+    assert_eq!(three["state"], "stopped");
+}
+
+/// The recovery refuses while a service's store owner holds the home, and a
+/// store owner cannot start while a recovery runs.
+#[test]
+fn recovery_refuses_while_a_store_owner_holds_the_home() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    put(
+        &h.join(format!("tasks/{}.json", id(1))),
+        &record(1, 1, "running"),
+    );
+    let owner = crate::StoreOwner::open(h).unwrap();
+    remove_database(h);
+    let error = recover(h, 1793300000.5).err().unwrap();
+    assert!(error.to_string().contains("pacer is running"), "{error}");
+    // Nothing was imported or recorded.
+    assert_eq!(user_version(h), 0);
+    assert!(fs::read_dir(h.join("state")).unwrap().all(|e| {
+        !e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("json-recovery-")
+    }));
+    drop(owner);
+
+    let lease = recovery_lease(h).unwrap();
+    let error = crate::StoreOwner::open(h).err().unwrap();
+    assert!(error.to_string().contains("recovery"), "{error}");
+    drop(lease);
+
+    let report = recover(h, 1793300000.5).unwrap();
+    assert_eq!((report.rows, report.stopped), (1, 1));
+    drop(crate::StoreOwner::open(h).unwrap());
+}
+
+/// A marker that is missing while the database records the import (its write
+/// failed, or it was lost) is written again by the next open, so a later loss
+/// of the database is still refused rather than re-imported.
+#[test]
+fn a_missing_marker_is_written_again_by_the_next_open() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    put(
+        &h.join(format!("tasks/{}.json", id(1))),
+        &record(1, 1, "queued"),
+    );
+    drop(TaskStore::open(h).unwrap());
+    fs::remove_file(h.join(MARKER)).unwrap();
+    drop(TaskStore::open(h).unwrap());
+    let restored = marker(h).unwrap();
+    assert_eq!(restored["restored"], true);
+    assert_eq!(restored["rows"], 1);
+    let mode = fs::metadata(h.join(MARKER)).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    remove_database(h);
+    assert!(matches!(
+        TaskStore::open(h).err().unwrap(),
+        StoreError::ImportRecoveryRequired
+    ));
+}
+
+/// `user_version` is committed by the finishing import pass itself, also when
+/// there is nothing to import, and a plain reconcile pass leaves it.
+#[test]
+fn the_finishing_pass_commits_the_version_itself() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    let mut db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE tasks (id TEXT PRIMARY KEY, rev INTEGER, state TEXT, created_at REAL, updated_at REAL, settled_at REAL NULL, repo TEXT NULL, record TEXT NOT NULL, json_mtime REAL, archived INTEGER NOT NULL DEFAULT 0); CREATE TABLE task_first_settle(task_id TEXT PRIMARY KEY, at REAL NOT NULL);").unwrap();
+    let version = |db: &rusqlite::Connection| -> i64 {
+        db.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap()
+    };
+    run(&mut db, h).unwrap();
+    assert_eq!(version(&db), 0);
+    run_with(&mut db, h, None, true).unwrap();
+    assert_eq!(version(&db), SCHEMA_VERSION);
+    db.execute_batch("PRAGMA user_version=0").unwrap();
+    for n in 0..70 {
+        put(
+            &h.join(format!("tasks/{}.json", id(n))),
+            &record(n, 1, "queued"),
+        );
+    }
+    let report = run_with(&mut db, h, None, true).unwrap();
+    assert_eq!((report.imported, version(&db)), (70, SCHEMA_VERSION));
 }

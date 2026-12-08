@@ -14,9 +14,17 @@
 //!
 //! Recovery is an explicit operator step: [`recover`], run by the internal
 //! `pacer-store-recover <PACER_HOME>` binary of this crate while pacer is
-//! stopped. It imports the frozen copies with every queued or running record
-//! forced to `stopped` (nothing is dispatched again), records itself in
+//! stopped (it refuses while a service's store owner holds
+//! `state/tasks.lock`). It imports the frozen copies, then forces every task
+//! still queued or running, imported or already in the database, to `stopped`
+//! (nothing is dispatched again), records itself in
 //! `state/json-recovery-<ms>.json` and leaves the import marker as it is.
+//!
+//! Durability: `user_version` is set inside the last import transaction,
+//! committed with `synchronous=FULL`, and the marker is written and fsynced
+//! (file and directory) only after it. A marker that could not be written is
+//! written again by the next open, so the refusal above keeps protecting the
+//! home.
 //!
 //! JSON is only read: it is never written, renamed or deleted. Corrupt or
 //! invalid copies are reported on stderr and in the marker, and left in place;
@@ -42,6 +50,49 @@ pub struct ImportReport {
     /// Task rows in the database after the pass (a resumed import counts
     /// earlier passes here, not in `imported`).
     pub rows: i64,
+    /// Recovery only: queued or running tasks forced to `stopped`, both the
+    /// imported copies and the rows already in the database.
+    pub stopped: usize,
+}
+
+/// The service's store owner holds a shared lock on this file for its
+/// lifetime; the recovery takes it exclusively, so neither runs while the
+/// other does. The kernel releases it when the process dies.
+pub const OWNER_LOCK: &str = "state/tasks.lock";
+
+fn lock_file(home: &Path) -> io::Result<File> {
+    private_dir(&home.join("state"))?;
+    private_file(&home.join(OWNER_LOCK))
+}
+
+/// The service owner's shared lease on the home's task store. Refuses while a
+/// recovery holds it. A filesystem without `flock` support runs unleased.
+pub(crate) fn owner_lease(home: &Path) -> Result<Option<File>> {
+    let file = lock_file(home)?;
+    match file.try_lock_shared() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Err(StoreError::Admission(
+            "a recovery of state/tasks.db is running on this home; start pacer again once it finishes"
+                .into(),
+        )),
+        Err(fs::TryLockError::Error(error)) if error.kind() == io::ErrorKind::Unsupported => {
+            eprintln!("pacer: task store: {OWNER_LOCK} cannot be locked here: {error}");
+            Ok(None)
+        }
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// The recovery's exclusive lease: refuses while any service owns the home.
+fn recovery_lease(home: &Path) -> Result<File> {
+    let file = lock_file(home)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => Err(StoreError::Admission(format!(
+            "pacer is running on this home (its service holds {OWNER_LOCK}); stop pacer, then run the recovery again"
+        ))),
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
 }
 
 /// The marker as written, or None when it is absent or unreadable. It records
@@ -74,19 +125,41 @@ pub fn has_candidates(home: &Path) -> io::Result<bool> {
 /// ([`recover`]).
 pub(crate) fn ensure(db: &mut Connection, home: &Path) -> Result<Option<ImportReport>> {
     if done(db)? {
+        restore_marker(db, home);
         return Ok(None);
     }
     if fs::symlink_metadata(home.join(MARKER)).is_ok() {
         return Err(StoreError::ImportRecoveryRequired);
     }
-    let report = run(db, home)?;
-    db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    // `user_version` commits in the last batch, fully synced, before the
+    // marker exists: a power loss never leaves a marker without the version.
+    let report = run_with(db, home, None, true)?;
     // The import is complete once `user_version` is set; the marker is only a
-    // record of it, so failing to write it must not fail the open.
-    if let Err(error) = write_marker(home, &report) {
-        eprintln!("pacer: task import: cannot record {MARKER}: {error}");
+    // record of it, so failing to write it must not fail the open. The next
+    // open writes it again (`restore_marker`).
+    if let Err(error) = write_record(home, MARKER, &report, Record::Import) {
+        eprintln!("pacer: task import: cannot record {MARKER}: {error}; the next open retries");
     }
     Ok(Some(report))
+}
+
+/// Writes the marker again when the database records the import but the
+/// marker is missing (its write failed or was lost), so a later loss of the
+/// database is still refused instead of re-imported.
+fn restore_marker(db: &Connection, home: &Path) {
+    match fs::symlink_metadata(home.join(MARKER)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        _ => return,
+    }
+    let report = ImportReport {
+        rows: db
+            .query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))
+            .unwrap_or(0),
+        ..Default::default()
+    };
+    if let Err(error) = write_record(home, MARKER, &report, Record::Restored) {
+        eprintln!("pacer: task import: cannot record {MARKER}: {error}; the next open retries");
+    }
 }
 
 /// Where an explicit recovery records itself; the import marker is never
@@ -95,11 +168,14 @@ pub const RECOVERY_PREFIX: &str = "state/json-recovery-";
 
 /// The explicit operator recovery for a lost `tasks.db` (see [`ensure`]):
 /// imports the frozen JSON copies into a database that does not record the
-/// import, with every `queued` or `running` record forced to `stopped` (so
-/// nothing is dispatched again) and annotated `recoveredFromJson`. Writes its
-/// own `state/json-recovery-<ms>.json` and leaves `state/json-import.json`
-/// as it is. Refuses a database that already records the import.
+/// import, then forces every task still `queued` or `running` to `stopped`
+/// (so nothing is dispatched again), annotated `recoveredFromJson`: the
+/// imported copies and the rows the database already held at an equal or
+/// higher revision alike. Writes its own `state/json-recovery-<ms>.json` and
+/// leaves `state/json-import.json` as it is. Refuses a database that already
+/// records the import, and refuses while a service owns the home.
 pub fn recover(home: &Path, now: f64) -> Result<ImportReport> {
+    let _lease = recovery_lease(home)?;
     let mut store = TaskStore::open_with(home, false)?;
     let db = &mut store.db;
     if done(db)? {
@@ -107,20 +183,21 @@ pub fn recover(home: &Path, now: f64) -> Result<ImportReport> {
             "tasks.db already records the task import; there is nothing to recover".into(),
         ));
     }
-    let report = run_with(db, home, Some(now))?;
-    db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    let report = run_with(db, home, Some(now), true)?;
     let name = format!("{RECOVERY_PREFIX}{}.json", (now * 1000.0) as i64);
-    write_record(home, &name, &report, Some(now))?;
+    write_record(home, &name, &report, Record::Recovery(now))?;
     Ok(report)
 }
 
-/// One full pass over every candidate copy. Read-only on JSON.
+/// One full pass over every candidate copy. Read-only on JSON; leaves
+/// `user_version` as it is.
 pub(crate) fn run(db: &mut Connection, home: &Path) -> Result<ImportReport> {
-    run_with(db, home, None)
+    run_with(db, home, None, false)
 }
 
-/// Forces a live record to `stopped` for a recovery at `at`.
-fn stop_recovered(task: &mut Value, at: f64) {
+/// Forces a live record to `stopped` for a recovery at `at`; true when it was
+/// live.
+fn stop_recovered(task: &mut Value, at: f64) -> bool {
     let state = field(task, "state").unwrap_or_default().to_owned();
     if state == "queued" || state == "running" {
         task["state"] = json!("stopped");
@@ -128,17 +205,70 @@ fn stop_recovered(task: &mut Value, at: f64) {
         if task.get("settledAt").is_none_or(Value::is_null) {
             task["settledAt"] = js_number(at);
         }
+        return true;
     }
+    false
 }
 
-fn run_with(db: &mut Connection, home: &Path, recovery: Option<f64>) -> Result<ImportReport> {
+/// Recovery's last step, inside the final import transaction: every row still
+/// `queued` or `running` (one the revision guard kept over its JSON copy, or
+/// one with no copy at all) is stopped through the table's `stop` row, with
+/// the same annotation and `settledAt` as the imported copies and its `rev`
+/// bumped.
+fn stop_live(tx: &Connection, at: f64) -> Result<usize> {
+    let live: Vec<(String, String)> = tx
+        .prepare("SELECT id, record FROM tasks WHERE state IN ('queued','running')")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, text) in &live {
+        let mut task = parse_record(text)?;
+        let rev = revision(&task).ok_or(StoreError::InvalidRecord)?;
+        let prior = field(&task, "state").unwrap_or_default().to_owned();
+        Transition::Stop.check(Some(&prior), "stopped")?;
+        stop_recovered(&mut task, at);
+        task["rev"] = json!(rev + 1);
+        if !valid(&task, id) {
+            return Err(StoreError::InvalidRecord);
+        }
+        if let Some(settled) = number(task.get("settledAt")) {
+            tx.execute(
+                "INSERT OR IGNORE INTO task_first_settle(task_id,at) VALUES(?,?)",
+                params![id, settled],
+            )?;
+        }
+        let values = row_values(&task, at)?;
+        let changed = tx.execute(
+            "UPDATE tasks SET rev=?,state=?,created_at=?,updated_at=?,settled_at=?,repo=?,record=?,archived=? WHERE id=?",
+            params_from_iter(values.into_iter().skip(1).chain([SqlValue::Text(id.clone())])),
+        )?;
+        if changed != 1 {
+            return Err(StoreError::Conflict);
+        }
+    }
+    Ok(live.len())
+}
+
+/// One pass. `finish` sets `user_version` inside the last transaction (an
+/// empty one when there is no copy), after the recovery's `stop_live`.
+fn run_with(
+    db: &mut Connection,
+    home: &Path,
+    recovery: Option<f64>,
+    finish: bool,
+) -> Result<ImportReport> {
     let files = candidates(home)?;
     let mut report = ImportReport {
         files: files.len(),
         ..Default::default()
     };
     let mut seen = 0usize;
-    for chunk in files.chunks(BATCH) {
+    let mut chunks: Vec<&[(String, PathBuf)]> = files.chunks(BATCH).collect();
+    if chunks.is_empty() && finish {
+        chunks.push(&[]);
+    }
+    let last = chunks.len().saturating_sub(1);
+    for (index, chunk) in chunks.into_iter().enumerate() {
+        let finishing = finish && index == last;
         let mut rows = Vec::with_capacity(chunk.len());
         for (id, path) in chunk {
             let parsed = candidate(id, path).map_err(|error| {
@@ -151,11 +281,9 @@ fn run_with(db: &mut Connection, home: &Path, recovery: Option<f64>) -> Result<I
                 )
             })?;
             match parsed {
-                Ok(Some(mut row)) => {
-                    if let Some(at) = recovery {
-                        stop_recovered(&mut row.0, at);
-                    }
-                    rows.push(row)
+                Ok(Some((mut task, mtime))) => {
+                    let stopped = recovery.is_some_and(|at| stop_recovered(&mut task, at));
+                    rows.push((task, mtime, stopped))
                 }
                 Ok(None) => (),
                 Err(reason) => {
@@ -172,17 +300,21 @@ fn run_with(db: &mut Connection, home: &Path, recovery: Option<f64>) -> Result<I
         // Import commits are as durable as transitions: the marker that follows
         // must never outlive the rows it vouches for.
         db.pragma_update(None, "synchronous", "FULL")?;
-        let committed = (|| -> Result<usize> {
+        let committed = (|| -> Result<(usize, usize)> {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mut accepted = 0;
-            for (task, mtime) in &rows {
+            let (mut accepted, mut stopped) = (0, 0);
+            for (task, mtime, live) in &rows {
                 seen += 1;
                 crash_seam(seen);
                 let values = row_values(task, activity_at(task))?;
-                accepted += tx.execute(
+                let written = tx.execute(
                     UPSERT,
                     params_from_iter(values.into_iter().chain([SqlValue::Real(*mtime)])),
                 )?;
+                accepted += written;
+                if written == 1 && *live {
+                    stopped += 1;
+                }
                 if let Some(at) = number(task.get("settledAt")) {
                     tx.execute(
                         "INSERT OR IGNORE INTO task_first_settle(task_id,at) VALUES(?,?)",
@@ -190,11 +322,19 @@ fn run_with(db: &mut Connection, home: &Path, recovery: Option<f64>) -> Result<I
                     )?;
                 }
             }
+            if finishing {
+                if let Some(at) = recovery {
+                    stopped += stop_live(&tx, at)?;
+                }
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
             tx.commit()?;
-            Ok(accepted)
+            Ok((accepted, stopped))
         })();
         db.pragma_update(None, "synchronous", "NORMAL")?;
-        report.imported += committed?;
+        let (accepted, stopped) = committed?;
+        report.imported += accepted;
+        report.stopped += stopped;
     }
     report.rows = db.query_row("SELECT COUNT(*) FROM tasks", [], |r| r.get(0))?;
     Ok(report)
@@ -302,16 +442,18 @@ fn parse(id: &str, bytes: &[u8], mtime: f64) -> Parsed {
     Ok(Some((task, mtime)))
 }
 
-fn write_marker(home: &Path, report: &ImportReport) -> Result<()> {
-    write_record(home, MARKER, report, None)
+/// Which record [`write_record`] writes.
+enum Record {
+    /// The one-time import's marker.
+    Import,
+    /// The marker written again by a later open (`restore_marker`).
+    Restored,
+    /// A recovery's own record, at the given time.
+    Recovery(f64),
 }
 
-fn write_record(
-    home: &Path,
-    name: &str,
-    report: &ImportReport,
-    recovered: Option<f64>,
-) -> Result<()> {
+/// Writes a record durably (file and directory fsynced).
+fn write_record(home: &Path, name: &str, report: &ImportReport, kind: Record) -> Result<()> {
     private_dir(&home.join("state"))?;
     let mut marker = json!({
         "version": 1,
@@ -321,11 +463,16 @@ fn write_record(
         "rows": report.rows,
         "corrupt": report.corrupt,
     });
-    if let Some(at) = recovered {
-        marker["recoveredAt"] = js_number(at);
-        marker["stoppedLive"] = json!(true);
+    match kind {
+        Record::Import => (),
+        Record::Restored => marker["restored"] = json!(true),
+        Record::Recovery(at) => {
+            marker["recoveredAt"] = js_number(at);
+            marker["stoppedLive"] = json!(true);
+            marker["stopped"] = json!(report.stopped);
+        }
     }
-    crate::file::atomic(&home.join(name), &crate::file::json_bytes(&marker)?)?;
+    crate::file::atomic_durable(&home.join(name), &crate::file::json_bytes(&marker)?)?;
     Ok(())
 }
 
